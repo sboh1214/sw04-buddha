@@ -13,7 +13,7 @@
  * which deletes the account's `session` rows to sign it out everywhere (#171), an account closure,
  * which deletes them too (#140), and the worker's `retention.purge`, which deletes the sessions
  * whose period has passed since their expiry (#339, ADR-0181).
- * `user.account_type` and its partial unique index are ours too (#115, ADR-0108), and so is
+ * `user.account_type` and its partial unique indexes are ours too (#115, #433), and so is
  * `session_expires_at_idx` (#339, ADR-0181: the purge's batches): add them back after a
  * regenerate.
  * Re-run the generator only on a better-auth upgrade and diff against this file.
@@ -42,7 +42,8 @@ export const user = pgTable(
      * The account's type (#115, ADR-0107 결정 4): '일반 사용자' for every sign-up and every account
      * made before migration 0059 — the database default, so better-auth never writes it and no
      * client input can (it is no `additionalFields` entry) — or '운영 마켓메이커' for the one
-     * account `ensureMarketMakerAccount` makes (account-types.ts). Fixed at creation: a trigger
+     * account `ensureMarketMakerAccount` makes, or the dedicated automatic draft author
+     * (`ensureAutomationAccount`, #433). Fixed at creation: a trigger
      * refuses any change, whoever writes (migration 0059). Read through the one rule
      * (`isHumanAccountTypeSql`, `is_human_account`), never compared.
      */
@@ -54,6 +55,10 @@ export const user = pgTable(
     uniqueIndex('user_market_maker_uidx')
       .on(table.accountType)
       .where(sql`${table.accountType} = 'market_maker'`),
+    // The new enum label cannot appear as an enum literal in the transaction adding it.
+    uniqueIndex('user_automation_uidx')
+      .on(table.accountType)
+      .where(sql`${table.accountType} NOT IN ('member', 'market_maker')`),
   ],
 );
 

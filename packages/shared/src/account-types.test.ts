@@ -1,14 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { closedAccountEmail } from './account-closure.js';
-import { MARKET_MAKER_ACCOUNT_EMAIL, isHumanAccountType } from './account-types.js';
+import {
+  AUTOMATION_ACCOUNT_EMAIL,
+  MARKET_MAKER_ACCOUNT_EMAIL,
+  isHumanAccountType,
+} from './account-types.js';
 import { NO_EMAIL_DOMAIN, isNoEmailAddress } from './constants.js';
 import { ACCOUNT_TYPES, ROLES } from './enums.js';
 
 describe('account types (#115)', () => {
-  it('has the two types the owner named, and no test-account or system type', () => {
-    // ADR-0107 결정 4 #115: '일반 사용자'와 '운영 마켓메이커' 둘; 결정 2 #73 11항: 금고·담보는
-    // 계정 유형이 아니다.
-    expect(ACCOUNT_TYPES).toEqual(['member', 'market_maker']);
+  it('has a distinct draft author with no human role or reachable address', () => {
+    expect(ACCOUNT_TYPES).toEqual(['member', 'market_maker', 'automation']);
+    expect(isHumanAccountType('automation')).toBe(false);
+    expect(isNoEmailAddress(AUTOMATION_ACCOUNT_EMAIL)).toBe(true);
+    expect(AUTOMATION_ACCOUNT_EMAIL).not.toBe(MARKET_MAKER_ACCOUNT_EMAIL);
+    expect(AUTOMATION_ACCOUNT_EMAIL).not.toContain('_');
     // A value of its own, not the role's 'user' (the admin role is separate, #177 13항).
     expect(ACCOUNT_TYPES.filter((type) => (ROLES as readonly string[]).includes(type))).toEqual([]);
   });

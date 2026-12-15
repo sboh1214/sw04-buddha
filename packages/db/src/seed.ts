@@ -17,7 +17,7 @@ import {
 } from '@buddha/shared';
 import { hashPassword } from 'better-auth/crypto';
 import { and, eq, sql } from 'drizzle-orm';
-import { ensureMarketMakerAccount } from './account-types.js';
+import { ensureAutomationAccount, ensureMarketMakerAccount } from './account-types.js';
 import { closeDb, createDb, type Db } from './client.js';
 import { loadRootEnv } from './env.js';
 import type { MarketRowWrite } from './market-stats.js';
@@ -917,6 +917,7 @@ try {
   await seedSources(db);
   await seedChargePackages(db);
   await seedMarketMakerAccount(db);
+  await db.transaction((tx) => ensureAutomationAccount(tx));
   if (firstAdmin) {
     const adminId = await seedAdmins(db, firstAdmin, secondAdmin);
     if (adminId) {

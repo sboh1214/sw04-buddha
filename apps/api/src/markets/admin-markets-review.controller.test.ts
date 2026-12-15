@@ -15,12 +15,15 @@
  * (inspected with a BullMQ Queue on the test Redis, as the worker sees them); no route opens a
  * market otherwise. Skips when TEST_* are unset.
  */
-import { schema } from '@buddha/db';
+import { ensureAutomationAccount, runMarketReconciliation, schema } from '@buddha/db';
 import {
+  closeAccount,
   completeOnboarding,
+  createAdminDraftMarket,
   createCategory,
   createMarket,
   createMarketInReview,
+  createPosition,
   createScheduledMarket,
   createSeedScheduledMarket,
   prepareMarketMakerOpening,
@@ -790,6 +793,166 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       .filter((row) => row.type === 'market_create' || row.type === 'market_update')
       .map((row) => [row.type, row.adminId, row.payload?.['newContentVersion'] ?? null]);
   }
+
+  it('names the automated author from draft to approval and keeps the human edits and decision (#433)', async () => {
+    const { id } = await ensureAutomationAccount(t.db);
+    const author = { id, nickname: '자동 생성' };
+    const closeMs = week();
+    const draft = await createAdminDraftMarket(t.db, {
+      createdBy: id,
+      categoryId: category.id,
+      tags: ['검수'],
+      assignedAdminId: creator.id,
+      priceProtectionTicks: TEST_PRICE_PROTECTION_TICKS,
+      scheduledOpenAt: new Date(closeMs - 2 * DAY_MS),
+      closeAt: new Date(closeMs),
+    });
+    const shown = detail(await get(marketUrl(draft.id)));
+    expect(shown.review.createdBy).toEqual(author);
+    expect(shown.review.contentVersion).toEqual({
+      version: 1,
+      changedItems: [],
+      by: author,
+      at: draft.createdAt.toISOString(),
+    });
+    expect(shown.review.editors).toEqual([]);
+    expect(await versionRecordsFor(draft.id)).toEqual([]);
+
+    const member = await signUpTestUser(t);
+    await completeOnboarding(t.db, { userId: member.id });
+    const list = await get(`/api/v1/markets?ids=${draft.id}`, member);
+    expect(list.statusCode).toBe(200);
+    expect(data<Market[]>(list)).toEqual([]);
+    expect((await get(`/api/v1/markets/${draft.id}`, member)).statusCode).toBe(404);
+    expect((await publicDetail(draft.slug)).statusCode).toBe(404);
+
+    const edited = await configureLiquidity(draft.id, second);
+    expect(edited.review.contentVersion).toMatchObject({ version: 2, by: await actorOf(second) });
+    expect((await submit(draft.id, creator)).statusCode).toBe(200);
+    // Returning to draft also ends this exact pending request.
+    const pending = await pendingId(draft.id);
+    await expect(
+      t.db.transaction(async (tx) => {
+        const [event] = await tx
+          .insert(schema.marketEvents)
+          .values({
+            marketId: draft.id,
+            type: 'reverted',
+            actorId: creator.id,
+            fromStatus: 'review',
+            toStatus: 'draft',
+            payload: { approvalId: pending },
+          })
+          .returning({ id: schema.marketEvents.id });
+        await tx
+          .update(schema.markets)
+          .set({ status: 'draft', statusEventId: event!.id })
+          .where(eq(schema.markets.id, draft.id));
+      }),
+    ).rejects.toMatchObject({ cause: { code: '23514', constraint: 'markets_automation' } });
+    for (const end of [
+      () => revert(draft.id, creator),
+      () => revert(draft.id, third),
+      () => reject(draft.id, third),
+    ]) {
+      const ended = await end();
+      expect(ended.statusCode, ended.body).toBe(200);
+      expect((await submit(draft.id, creator)).statusCode).toBe(200);
+    }
+    expect((await queue()).json<QueuePage>().data).toMatchObject([
+      {
+        marketId: draft.id,
+        createdBy: author,
+        requestedBy: await actorOf(creator),
+      },
+    ]);
+    const decision = await approve(draft.id, third);
+    expect(decision.statusCode).toBe(200);
+    const review = detail(decision).review;
+    expect(review.createdBy).toEqual(author);
+    expect(review.editors).toEqual([await actorOf(second)]);
+    expect(review.log[0]).toMatchObject({
+      type: 'approved',
+      author,
+      actor: await actorOf(third),
+      editors: [await actorOf(second)],
+    });
+
+    // A new event cannot revive a used approval. A real edit opens a fresh review.
+    await expect(
+      t.db
+        .update(schema.markets)
+        .set({ title: '바뀐 제목' })
+        .where(eq(schema.markets.id, draft.id)),
+    ).rejects.toMatchObject({
+      cause: { code: '23514', constraint: 'markets_automation_approval' },
+    });
+    await expect(
+      t.db.delete(schema.marketSources).where(eq(schema.marketSources.marketId, draft.id)),
+    ).rejects.toMatchObject({ cause: { code: '23514', constraint: 'market_sources_automation' } });
+    const previous = (await requestsFor(draft.id)).find((r) => r.status === 'approved')!.id;
+    await expect(
+      t.db.transaction(async (tx) => {
+        const [event] = await tx
+          .insert(schema.marketEvents)
+          .values({
+            marketId: draft.id,
+            type: 'approval_released',
+            actorId: third.id,
+            fromStatus: 'scheduled',
+            toStatus: 'review',
+            payload: { approvalId: previous, releasedApprovalId: previous },
+          })
+          .returning({ id: schema.marketEvents.id });
+        await tx
+          .update(schema.markets)
+          .set({ status: 'review', statusEventId: event!.id })
+          .where(eq(schema.markets.id, draft.id));
+      }),
+    ).rejects.toMatchObject({ cause: { code: '23514', constraint: 'markets_automation' } });
+    const changed = await patch(marketUrl(draft.id), second, {
+      noCondition: '사건 기한까지 위 조건을 충족하지 않으면 NO.',
+      releaseApproval: true,
+      reason: 'NO 조건 명확화',
+    });
+    expect(changed.statusCode, changed.body).toBe(200);
+    expect(detail(changed).status).toBe('review');
+    expect((await approve(draft.id, third)).statusCode).toBe(200);
+
+    // Publication still permits the reconciliation worker to freeze trading.
+    await prepareMarketMakerOpening(t.db, draft.id);
+    const opened = await reschedule(draft.id, second, {
+      scheduledOpenAt: iso(floorToMinute(Date.now()) - HOUR_MS),
+    });
+    expect(detail(opened).status).toBe('open');
+    await createPosition(t.db, { marketId: draft.id, userId: member.id, outcome: 'YES', qty: 1 });
+    const audit = await t.db.transaction((tx) =>
+      runMarketReconciliation(tx, draft.id, { source: 'scheduled' }),
+    );
+    expect(audit.hold).not.toBeNull();
+    expect(audit.systemPause).toMatchObject({ marketId: draft.id });
+    expect((await eventsFor(draft.id)).at(-1)).toMatchObject({
+      type: 'paused',
+      actorId: null,
+      payload: { reason: 'ledger_failure' },
+    });
+  });
+
+  it('keeps a closed human author unnamed even with an automation account (#433)', async () => {
+    await ensureAutomationAccount(t.db);
+    const review = await submitted({}, second);
+    await t.db
+      .update(schema.profiles)
+      .set({ role: 'user' })
+      .where(eq(schema.profiles.userId, second.id));
+    await closeAccount(t.db, second.id);
+    const closed = { id: second.id, nickname: null };
+    expect(detail(await get(marketUrl(review.id))).review.createdBy).toEqual(closed);
+    expect((await queue()).json<QueuePage>().data[0]?.createdBy).toEqual(closed);
+    const decision = await approve(review.id, third);
+    expect(decision.statusCode).toBe(200);
+    expect(detail(decision).review.log[0]?.author).toEqual(closed);
+  });
 
   it('approves only the 내용 버전 its screen read: after another admin’s edit an old screen is refused as not the latest, and the approval records the changes (#399 인수 1·2)', async () => {
     const draft = await createDraft();

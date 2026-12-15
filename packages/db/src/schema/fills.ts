@@ -92,6 +92,10 @@ export const fills = pgTable(
     index('fills_market_id_incoming_owner_id_idx').on(t.marketId, t.incomingOwnerId),
     index('fills_market_id_resting_owner_id_idx').on(t.marketId, t.restingOwnerId),
     check('fills_qty_check', sql`${t.qty} BETWEEN 1 AND 1000000`),
+    check(
+      'fills_trading_types_check',
+      sql`${t.incomingAccountType} IN ('member', 'market_maker') AND ${t.restingAccountType} IN ('member', 'market_maker')`,
+    ),
     check('fills_price_coin_check', sql`${t.priceCoin} BETWEEN 1 AND 99`),
     check(
       'fills_yes_price_coin_check',

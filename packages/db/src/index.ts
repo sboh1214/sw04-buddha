@@ -1,4 +1,6 @@
 export {
+  automationAccountId,
+  ensureAutomationAccount,
   ensureMarketMakerAccount,
   isHumanAccount,
   isHumanAccountSql,

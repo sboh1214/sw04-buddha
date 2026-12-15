@@ -176,9 +176,21 @@ export async function holderLedgerAccount(
   ownerId: string,
   marketId: string,
 ): Promise<LedgerAccountRef> {
-  return (await isHumanAccount(executor, ownerId))
-    ? { kind: 'user', userId: ownerId }
-    : { kind: 'market_maker_funds', marketId };
+  const account = await findHolderLedgerAccount(executor, ownerId, marketId);
+  if (!account) throw new Error('position owner has no trading account');
+  return account;
+}
+
+/** Missing and draft-only identities cannot draw on the operating market maker's funds. */
+export async function findHolderLedgerAccount(
+  executor: Reader,
+  ownerId: string,
+  marketId: string,
+): Promise<LedgerAccountRef | null> {
+  if (await isHumanAccount(executor, ownerId)) return { kind: 'user', userId: ownerId };
+  return (await marketMakerAccountId(executor)) === ownerId
+    ? { kind: 'market_maker_funds', marketId }
+    : null;
 }
 
 /** One event as one account sees it: signed (`+` in, `−` out) and that side's total after it. */

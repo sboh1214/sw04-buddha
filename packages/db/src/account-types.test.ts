@@ -60,7 +60,7 @@ const HANDED_TO_THE_RULE = /isHumanAccountTypeSql\(\s*[\w.]+\.accountType\s*\)/g
 const MARKET_MAKER_NAMESPACED_KEY =
   /(['"])market_maker\.(?:recall|refresh|scan|reduce_at_bp|halt_at_bp|reduce_ratio_bp|concentration_top_n)\1/g;
 /** The type named as itself: its values, its column, its field. */
-const NAMES_THE_TYPE = /\bmarket_maker\b|\baccount_type\b|\baccountType\b/;
+const NAMES_THE_TYPE = /\bmarket_maker\b|['"]automation['"]|\baccount_type\b|\baccountType\b/;
 /** Exact #72 and #411 setting literals do not inspect an account type. No prefix exemption. */
 const LIQUIDITY_SETTING_LITERAL =
   /(['"])market_maker\.default_(?:budget_coin|max_loss_coin|b|levels|quantity|safety_ticks|supply_increase_cap|supply_decrease_cap)\1/g;
@@ -112,6 +112,7 @@ describe('the one rule of a person’s account (#115, static)', () => {
     expect(strip("eq(schema.user.accountType, 'member')")).toBe(true);
     expect(strip("sql`u.account_type = 'member'`")).toBe(true);
     expect(strip("type === 'market_maker'")).toBe(true);
+    expect(strip("type === 'automation'")).toBe(true);
   });
 
   it('allows only the six exact liquidity setting literals, not adjacent type uses', () => {
