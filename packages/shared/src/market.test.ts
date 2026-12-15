@@ -58,6 +58,7 @@ const issuePaths = (result: { error?: { issues: { path: PropertyKey[] }[] } }) =
 // ---- read models ---------------------------------------------------------------------
 const summary = {
   representativeTheme: null,
+  series: null,
   id: marketId,
   slug: 'kospi-3000-2026',
   title: '2026년 안에 코스피 3000?',
@@ -199,6 +200,14 @@ const position = {
 };
 
 describe('read DTOs', () => {
+  it('keeps only the public series destination on summaries and details (#447)', () => {
+    const visible = { id: marketId, name: '월간 물가', themeSlug: 'monthly-prices' };
+    const series = { ...visible, sourceId: 9, ruleVersion: 2, occurrences: [] };
+    expect(marketSummarySchema.parse({ ...summary, series }).series).toEqual(visible);
+    expect(marketSchema.parse({ ...market, series }).series).toEqual(visible);
+    expect(marketSchema.parse(market).series).toBeNull();
+  });
+
   it('includes only the public theme destination on summaries and detail (#445)', () => {
     const theme = { id: marketId, name: '한국 증시', slug: 'korean-stocks' };
     const representativeTheme = { ...theme, featuredPosition: 4, publishedAt: at };

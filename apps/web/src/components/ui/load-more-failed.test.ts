@@ -165,6 +165,7 @@ describe('the notice above a 더 보기 that failed', () => {
         'app/admin/regrants/admin-regrants.tsx',
         'app/admin/reports/admin-reports.tsx',
         'app/admin/retention/admin-retention-purges.tsx',
+        'app/admin/series/rule.tsx',
         'app/admin/settings/admin-release-settings.tsx',
         'app/admin/themes/[id]/admin-theme-detail.tsx',
         'app/admin/themes/admin-themes.tsx',

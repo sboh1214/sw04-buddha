@@ -119,7 +119,15 @@ export const representativeThemeSchema = z
   .meta({ id: 'RepresentativeTheme' });
 export type RepresentativeTheme = z.infer<typeof representativeThemeSchema>;
 
+// #447. The name links to the public series list on its parent theme.
+// No schedules, template text, audit data or unpublished occurrences.
+export const publicSeriesSchema = z
+  .object({ id: z.uuid(), name: z.string(), themeSlug: z.string() })
+  .meta({ id: 'PublicSeries' });
+export type PublicSeries = z.infer<typeof publicSeriesSchema>;
+
 const marketSummaryFields = {
+  series: publicSeriesSchema.nullable(),
   representativeTheme: representativeThemeSchema.nullable(),
   id: z.uuid(),
   slug: z.string(),

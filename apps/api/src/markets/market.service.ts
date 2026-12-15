@@ -36,6 +36,7 @@ import {
   type MarketTimes,
   type PriceSeries,
   type PriceTick,
+  type PublicSeries,
   type RepresentativeTheme,
   type TickBucketSeconds,
   type TicksQuery,
@@ -59,7 +60,7 @@ import { AppError } from '../common/errors/app-error.js';
 import { DB } from '../infra/db/db.provider.js';
 import { type Page } from '../wallet/wallet.service.js';
 import { marketOrder } from './market-order.js';
-import { publicRepresentativeTheme } from './market-theme.js';
+import { publicMarketSeries, publicRepresentativeTheme } from './market-theme.js';
 import { readMarketSources, type MarketSources } from './market-sources.js';
 import { readMarketJudgingRecord } from './market-judging-record.js';
 import { readPublicRuleVersions } from './market-supplement.js';
@@ -97,13 +98,17 @@ export interface CategoryRef {
   nameKo: string;
 }
 
-type CardMarket = MarketRow & { representativeTheme: RepresentativeTheme | null };
+type CardMarket = MarketRow & {
+  representativeTheme: RepresentativeTheme | null;
+  series: PublicSeries | null;
+};
 
-/** The market, its public representative, and its category (inner join). */
+/** The market, its public representative and series, and its category (inner join). */
 export const marketWithCategory = {
   market: {
     ...getTableColumns(schema.markets),
     representativeTheme: publicRepresentativeTheme(schema.markets.id),
+    series: publicMarketSeries(schema.markets.id, schema.markets.status),
   },
   category: { slug: schema.categories.slug, nameKo: schema.categories.nameKo },
 };
@@ -152,6 +157,7 @@ export function toMarketSummary(
   const display = displayStateOf(row);
   return {
     representativeTheme: row.representativeTheme,
+    series: row.series,
     id: row.id,
     slug: row.slug,
     title: row.title,

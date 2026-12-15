@@ -23,6 +23,7 @@ import NextLink from 'next/link';
 import { Fragment, type ReactNode, useEffect, useState } from 'react';
 import { SummaryFacts } from '@/components/market/core-rules';
 import { MarketJudgingRecord } from '@/components/market/market-judging-record';
+import { MarketSeriesOrTheme } from '@/components/market/market-series-or-theme';
 import { MarketShareButton } from '@/components/market/market-share-button';
 import { CountdownBadge } from '@/components/market/countdown-badge';
 import { MyPosition } from '@/components/market/my-position';
@@ -34,7 +35,6 @@ import { MarketPriceAlert } from '@/components/market/price-alert-switch';
 import { ProbabilityChart } from '@/components/market/probability-chart';
 import { ProbabilityDisplay } from '@/components/market/probability-display';
 import { RecentFills } from '@/components/market/recent-fills';
-import { RepresentativeTheme } from '@/components/market/representative-theme';
 import { SignInPrompt } from '@/components/market/sign-in-prompt';
 import { WatchButton } from '@/components/market/watch-button';
 import { MyMarketTrades } from '@/components/orders/my-market-trades';
@@ -527,7 +527,7 @@ function OrderColumnBody() {
 }
 
 /**
- * 요약's first row — 카테고리 · 대표 주제 · 상태 · 마감 카운트다운 · 관심 등록 — over the question.
+ * 요약's first row — 카테고리 · 시리즈 또는 대표 주제 · 상태 · 마감 카운트다운 · 관심 등록 — over the question.
  *
  * The status badge is rendered for every status, including 거래 중, because it is the one
  * reading that says what the server currently thinks this market is — and it is what a
@@ -555,7 +555,7 @@ function OrderColumnBody() {
  * of a market before its close the question moves down once when the watch state lands (accepted:
  * 146-12 puts it near the watch button).
  */
-function MarketHeaderRow({
+export function MarketHeaderRow({
   market,
   now,
   shareable,
@@ -582,7 +582,7 @@ function MarketHeaderRow({
             <Tag.Label>{trail}</Tag.Label>
           </NextLink>
         </Tag.Root>
-        <RepresentativeTheme theme={market.representativeTheme} />
+        <MarketSeriesOrTheme market={market} />
         <Badge
           colorPalette={MARKET_STATUS_PALETTE[market.status]}
           variant="subtle"

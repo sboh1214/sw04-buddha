@@ -13,6 +13,7 @@ const CLOSED: MarketSummary = {
   title: '기준금리 인하?',
   category: { slug: 'economy', nameKo: '경제' },
   representativeTheme: null,
+  series: null,
   imageUrl: null,
   status: 'closed',
   judgementDelayed: false,
@@ -64,6 +65,32 @@ describe('representative theme (#445)', () => {
     const html = renderWithQueries(<MarketCard market={market} interactive={false} />);
     expect(html).toContain(theme.name);
     expect(byTagName(html, 'a')).toEqual([]);
+  });
+
+  it('keeps the full series name and links only to its theme anchor, with or without a representative (#447)', () => {
+    const series = {
+      id: 'a499670e-bf8e-49e2-864f-e79bcc5885b6',
+      name: '월간경제지표'.repeat(16),
+      themeSlug: 'monthly-economy',
+    };
+    for (const base of [market, CLOSED]) {
+      const html = draw({ ...base, series });
+      expect(byTagName(html, 'a').map(({ attributes }) => attributes.href)).toEqual([
+        '/?category=economy',
+        `/themes/monthly-economy#series-${series.id}`,
+        '/markets/rate-cut-2026',
+      ]);
+      expect(byTestId(html, 'market-card-series')).toMatchObject({
+        text: series.name,
+        attributes: { title: series.name, 'aria-label': `시리즈 ${series.name}` },
+      });
+      expect(byTestId(html, 'market-card-representative-theme')).toBeUndefined();
+    }
+    const preview = renderWithQueries(
+      <MarketCard market={{ ...market, series }} interactive={false} />,
+    );
+    expect(preview).toContain(series.name);
+    expect(byTagName(preview, 'a')).toEqual([]);
   });
 });
 

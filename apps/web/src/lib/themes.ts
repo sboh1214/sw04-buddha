@@ -317,13 +317,18 @@ export function themePath(slug: string): string {
   return `/themes/${slug}`;
 }
 
+/** Both the market link and its destination use the series id, even for duplicate names. */
+export function seriesAnchor(id: string): string {
+  return `series-${id}`;
+}
+
 /**
  * The slug a route segment names, as the API takes it: a Korean slug may reach the segment still
  * percent-encoded, and decoding a segment that is already decoded changes nothing — a slug holds
  * no `%`. A segment that does not decode (a stray `%`) is passed as it is, and the API answers it
- * as an unknown theme rather than the page failing.
+ * as an unknown market or theme.
  */
-export function themeSlugParam(segment: string): string {
+export function routeSlugParam(segment: string): string {
   try {
     return decodeURIComponent(segment);
   } catch {

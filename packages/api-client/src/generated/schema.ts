@@ -6148,6 +6148,7 @@ export type components = {
             scheduledJudgementAt: string | null;
             /** Format: date-time */
             scheduledOpenAt: string | null;
+            series: components["schemas"]["PublicSeries"] | null;
             /** Format: date-time */
             settledAt: string | null;
             settlementSteps: components["schemas"]["AdminSettlementStep"][];
@@ -6779,6 +6780,7 @@ export type components = {
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
             scheduledOpenAt: string | null;
+            series: components["schemas"]["PublicSeries"] | null;
             slug: string;
             statsRevision: string;
             /** @enum {string} */
@@ -7234,6 +7236,7 @@ export type components = {
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
             scheduledOpenAt: string | null;
+            series: components["schemas"]["PublicSeries"] | null;
             slug: string;
             statsRevision: string;
             /** @enum {string} */
@@ -7504,6 +7507,7 @@ export type components = {
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
             scheduledOpenAt: string | null;
+            series: components["schemas"]["PublicSeries"] | null;
             slug: string;
             statsRevision: string;
             /** @enum {string} */
@@ -8421,6 +8425,7 @@ export type components = {
             scheduledJudgementAt: string | null;
             /** Format: date-time */
             scheduledOpenAt: string | null;
+            series: components["schemas"]["PublicSeries"] | null;
             /** Format: date-time */
             settledAt: string | null;
             slug: string;
@@ -8970,6 +8975,7 @@ export type components = {
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
             scheduledOpenAt: string | null;
+            series: components["schemas"]["PublicSeries"] | null;
             slug: string;
             statsRevision: string;
             /** @enum {string} */
@@ -9946,6 +9952,12 @@ export type components = {
             member: components["schemas"]["ProfileMember"];
             postCount: number;
             receivedLikeCount: number;
+        };
+        PublicSeries: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            themeSlug: string;
         };
         PublishedComment: {
             author: components["schemas"]["PostAuthor"];
@@ -10987,6 +10999,12 @@ export type components = {
             name: string;
             notices: components["schemas"]["ThemeNotice"][];
             publicMarketCount: number;
+            series: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                publicMarketCount: number;
+            }[];
             slug: string;
             /** Format: date */
             startDate: string | null;
@@ -11417,6 +11435,7 @@ export type components = {
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
             scheduledOpenAt: string | null;
+            series: components["schemas"]["PublicSeries"] | null;
             slug: string;
             statsRevision: string;
             /** @enum {string} */

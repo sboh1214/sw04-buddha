@@ -27,8 +27,7 @@ function adminPages(): string[] {
     .sort();
 }
 
-const linksOf = (area: AdminNavArea) =>
-  area.items.flatMap((item) => (item.kind === 'link' ? [item.href as string] : []));
+const linksOf = (area: AdminNavArea) => area.items.map((item) => item.href as string);
 const areaOf = (key: AdminNavAreaKey, nav: readonly AdminNavArea[] = ADMIN_NAV) => {
   const area = nav.find((candidate) => candidate.key === key);
   if (area === undefined) throw new Error(`no area ${key}`);
@@ -59,6 +58,7 @@ const REACHED_FROM: Readonly<Record<string, string>> = {
   '/admin/notices/[noticeId]/revisions/[revisionId]': '/admin/notices/[noticeId]',
   '/admin/notices/new': '/admin/notices',
   '/admin/proposals/[id]': '/admin/proposals',
+  '/admin/series/[id]': '/admin/series',
   '/admin/themes/[id]': '/admin/themes',
 };
 
@@ -104,6 +104,7 @@ const ADDED_SINCE_395 = [
   // 운영 캘린더 (#435) takes the schedule slot in 주제·시리즈.
   '/admin/calendar',
   '/admin/issues',
+  '/admin/series',
 ];
 
 describe('ADMIN_NAV', () => {
@@ -119,7 +120,7 @@ describe('ADMIN_NAV', () => {
     expect(ADMIN_NAV.map((area) => area.key)).toEqual([...ADMIN_NAV_AREA_KEYS]);
   });
 
-  it('puts 운영 캘린더 after 출처 under 주제·시리즈, with only 시리즈 pending', () => {
+  it('links the series screen after 이슈 검토 under 주제·시리즈', () => {
     expect(areaOf('topics').items).toEqual([
       { kind: 'link', href: '/admin/themes', label: copy.adminThemes },
       { kind: 'link', href: '/admin/categories', label: copy.adminCategories },
@@ -128,12 +129,8 @@ describe('ADMIN_NAV', () => {
       { kind: 'link', href: '/admin/sources', label: '출처' },
       { kind: 'link', href: '/admin/calendar', label: '운영 캘린더' },
       { kind: 'link', href: '/admin/issues', label: '이슈 검토' },
-      { kind: 'pending', key: 'series', label: '시리즈' },
+      { kind: 'link', href: '/admin/series', label: '시리즈' },
     ]);
-    // Only 주제·시리즈 holds places: every other entry is a screen there is.
-    for (const area of ADMIN_NAV.filter((candidate) => candidate.key !== 'topics')) {
-      expect(area.items.every((item) => item.kind === 'link')).toBe(true);
-    }
   });
 
   it('files every other screen there is under one of the five, as ADR-0216 reads §9', () => {

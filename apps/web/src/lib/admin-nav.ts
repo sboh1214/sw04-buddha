@@ -25,13 +25,7 @@ export const ADMIN_NAV_AREA_KEYS = [
 ] as const;
 export type AdminNavAreaKey = (typeof ADMIN_NAV_AREA_KEYS)[number];
 
-/** 주제·시리즈 now has its calendar (#435); only the series screen is pending. */
-export type AdminNavPendingKey = 'series';
-
-/** A screen's link, or a place for a screen not built yet: its name and '준비 중', no link. */
-export type AdminNavItem =
-  | { kind: 'link'; href: Route; label: string }
-  | { kind: 'pending'; key: AdminNavPendingKey; label: string };
+export type AdminNavItem = { kind: 'link'; href: Route; label: string };
 
 export interface AdminNavArea {
   key: AdminNavAreaKey;
@@ -42,12 +36,6 @@ export interface AdminNavArea {
 }
 
 const link = (href: Route, label: string): AdminNavItem => ({ kind: 'link', href, label });
-const pending = (key: AdminNavPendingKey, label: string): AdminNavItem => ({
-  kind: 'pending',
-  key,
-  label,
-});
-
 /**
  * Next 16 types `href`, so the entries are routes rather than plain strings. Where a screen goes
  * when N07 §9's table does not name it is ADR-0216's reading (I-1): 시장 제안 is the members'
@@ -71,7 +59,7 @@ export const ADMIN_NAV: readonly AdminNavArea[] = [
       link('/admin/sources', copy.adminNavSources),
       link('/admin/calendar', copy.adminNavSchedules),
       link('/admin/issues', copy.adminNavIssues),
-      pending('series', copy.adminNavSeries),
+      link('/admin/series', copy.adminNavSeries),
     ],
   },
   {

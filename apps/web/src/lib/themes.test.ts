@@ -22,7 +22,7 @@ import {
   themeResultLabel,
   themeResultMark,
   themeResultsKey,
-  themeSlugParam,
+  routeSlugParam,
 } from './themes';
 
 const ID = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
@@ -162,11 +162,11 @@ describe('labels and addresses', () => {
 
   it('addresses a theme by its slug and reads the segment back however it arrived', () => {
     expect(themePath('2026-election')).toBe('/themes/2026-election');
-    expect(themeSlugParam('2026-election')).toBe('2026-election');
-    expect(themeSlugParam(encodeURIComponent('노벨상-주간'))).toBe('노벨상-주간');
-    expect(themeSlugParam('노벨상-주간')).toBe('노벨상-주간');
+    expect(routeSlugParam('2026-election')).toBe('2026-election');
+    expect(routeSlugParam(encodeURIComponent('노벨상-주간'))).toBe('노벨상-주간');
+    expect(routeSlugParam('노벨상-주간')).toBe('노벨상-주간');
     // A stray % does not decode: passed on, for the API to answer as an unknown theme.
-    expect(themeSlugParam('%E0%A4%A')).toBe('%E0%A4%A');
+    expect(routeSlugParam('%E0%A4%A')).toBe('%E0%A4%A');
   });
 });
 

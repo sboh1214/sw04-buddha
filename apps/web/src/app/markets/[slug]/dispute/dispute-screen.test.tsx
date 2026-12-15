@@ -17,6 +17,7 @@ const DEADLINE = '2026-12-01T03:00:00.000Z';
  */
 const provisional: Market = {
   representativeTheme: null,
+  series: null,
   id: MARKET_ID,
   slug: 'first-snow',
   title: '첫눈이 올까?',

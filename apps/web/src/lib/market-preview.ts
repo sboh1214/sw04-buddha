@@ -52,6 +52,7 @@ export function toPreviewMarket(
   const history = previewHistory(base);
   return {
     representativeTheme: base?.representativeTheme ?? null,
+    series: base?.series ?? null,
     id: PREVIEW_ID,
     slug: body.slug ?? PREVIEW_SLUG,
     // The ordering key of `market:status` (A-M3-19), which only a live subscriber compares —

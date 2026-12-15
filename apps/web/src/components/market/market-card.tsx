@@ -33,7 +33,7 @@ import {
 import { marketStatusLabel } from '@/lib/market-status';
 import { CategoryIcon } from './category-icon';
 import { CountdownBadge } from './countdown-badge';
-import { RepresentativeTheme } from './representative-theme';
+import { MarketSeriesOrTheme } from './market-series-or-theme';
 
 /**
  * One market in the home grid (PLAN 11.4 MarketCard, PLAN 11.1's Polymarket note), drawn as
@@ -329,11 +329,7 @@ export function MarketCard({
                 {categoryHeader}
               </HStack>
             )}
-            <RepresentativeTheme
-              theme={market.representativeTheme}
-              card
-              interactive={interactive}
-            />
+            <MarketSeriesOrTheme market={market} card interactive={interactive} />
           </HStack>
           {/* An open market's state is the countdown below; anything else is worth naming. */}
           {market.status !== 'open' && (

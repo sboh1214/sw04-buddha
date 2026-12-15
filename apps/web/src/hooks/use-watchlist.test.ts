@@ -223,6 +223,7 @@ describe('the watchlist queries', () => {
     const queryClient = getQueryClient();
     const card: MarketSummary = {
       representativeTheme: null,
+      series: null,
       id: market,
       slug: 'rate-cut-2026',
       title: '기준금리 인하?',
@@ -573,6 +574,7 @@ describe('the account the toggle draws and names (ADR-0091)', () => {
 /** A watchlist row (#146): the card's row and the watch's switch. */
 const listed = (id: string, priceAlert: boolean): WatchlistItem => ({
   representativeTheme: null,
+  series: null,
   id,
   slug: `market-${id}`,
   title: '기준금리 인하?',
