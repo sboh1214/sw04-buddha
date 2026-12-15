@@ -1,5 +1,6 @@
 import { MARKET_MAKER_STAGE_SETTINGS, runsM15Rules } from '@buddha/shared';
 import { eq, inArray, sql } from 'drizzle-orm';
+import { isMarketMakerTypeSql } from './account-types.js';
 import type { Db } from './client.js';
 import { lockOrderHolders } from './contracts.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
@@ -80,7 +81,9 @@ export async function approveMarketMakerTrial(
       key: sql<string | null>`public.market_maker_trial_incident(${key})`,
       count: sql<string>`public.market_maker_trial_fault_count(${key})::text`,
       valid: sql<boolean>`public.market_maker_control_assets_valid(${key})`,
-      cursor: sql<string>`(select coalesce(max(${fills.id}),0)::text from ${fills} where ${fills.marketId}=${key})`,
+      cursor: sql<string>`(select coalesce(max(${fills.id}),0)::text from ${fills}
+        where ${fills.marketId}=${key}
+        and (${isMarketMakerTypeSql(fills.incomingAccountType)} or ${isMarketMakerTypeSql(fills.restingAccountType)}))`,
     })
     .from(marketMakerRuntime)
     .where(eq(marketMakerRuntime.marketId, marketId));

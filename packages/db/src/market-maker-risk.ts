@@ -147,7 +147,9 @@ export async function marketMakerRiskOf(input: {
     ...(input.decreaseOnly ? { decreaseOnly: true, supplyCaps: input.supplyCaps ?? null } : {}),
     limits: { maxLoss: input.config.maxLossCoin },
     book,
-    ...(trialRemainingQty !== undefined ? { trialRemainingQty } : {}),
+    // Re-entry preserves approval history for validation only. #417 sets
+    // the protected order allowance independently of the old trial.
+    ...(!input.decreaseOnly && trialRemainingQty !== undefined ? { trialRemainingQty } : {}),
   };
 }
 
