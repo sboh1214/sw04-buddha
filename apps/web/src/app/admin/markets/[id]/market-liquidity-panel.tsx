@@ -13,6 +13,7 @@ import {
   Text,
 } from '@chakra-ui/react';
 import {
+  type LiquidityPresetRef,
   type MarketLiquiditySettings,
   type MarketSupplyCaps,
   RELEASE_SETTING_STATUS_LABELS,
@@ -32,9 +33,12 @@ import { generatedDraftLocked } from '@/lib/generated-draft';
 import { adminMarketKey, useApplyMarket } from '@/hooks/use-admin-markets';
 import { ADMIN_RELEASE_SETTINGS_KEY } from '@/hooks/use-admin-release-settings';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
+import { liquidityPresetsKey, usePresetSelection } from '@/hooks/use-liquidity-presets';
+import { presetForm, presetRef } from '@/lib/liquidity-presets';
+import { PresetRecord, PresetSelector } from '../liquidity-preset';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { nicknameShown } from '@/lib/account-closure';
-import { type AdminMarket, api, unwrap } from '@/lib/api';
+import { type AdminMarket, api, unwrap, isApiError, validationField } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import {
   LIQUIDITY_FIELDS,
@@ -51,8 +55,6 @@ import {
   liquidityReleasesApproval,
   liquidityVersionChanged,
   m15RulesText,
-  standardSupplyCaps,
-  standardTrialCap,
   supplyCapsText,
   trialCapText,
 } from '@/lib/market-liquidity';
@@ -196,6 +198,11 @@ export function LiquidityPanelBody({
             <Text fontWeight="medium" data-testid="market-liquidity-current-version">
               {copy.marketLiquidityCurrentVersion} {current.version}
             </Text>
+            <PresetRecord
+              preset={current.preset}
+              testId="liquidity-current-preset"
+              reason={current.reason}
+            />
             <LiquidityValues
               settings={current}
               prefix="liquidity-current"
@@ -247,6 +254,10 @@ export function LiquidityPanelBody({
                 <Text whiteSpace="pre-wrap" overflowWrap="anywhere">
                   {version.reason}
                 </Text>
+                <PresetRecord
+                  preset={version.preset}
+                  testId={`liquidity-history-${version.version}-preset`}
+                />
                 <LiquidityValues
                   settings={version}
                   prefix={`liquidity-history-${version.version}`}
@@ -264,6 +275,7 @@ export function LiquidityPanelBody({
 }
 
 export interface LiquidityWrite {
+  preset: LiquidityPresetRef;
   settings: MarketLiquiditySettings;
   /** The new version's 'M15 운영 규칙' 표시 (#410, ADR-0232), always sent as chosen. */
   m15Rules: boolean;
@@ -338,6 +350,8 @@ export function liquidityWriteOptions({
       }
       if (failure.kind === 'field') setFieldError(failure);
       else setRefusal(failure.message);
+      if (isApiError(error, 'VALIDATION_ERROR') && validationField(error) === 'preset')
+        void client.invalidateQueries({ queryKey: liquidityPresetsKey(by) });
       if (failure.refresh) void client.invalidateQueries({ queryKey: adminMarketKey(marketId) });
     },
   };
@@ -353,15 +367,16 @@ export function LiquidityDialog({
 }) {
   const operatorId = useOperatorId();
   const [base] = useState(() => market.liquidity.current);
+  const selection = usePresetSelection(base?.preset);
+  const { selected } = selection;
   // #404 (ADR-0226 I-10): the status the dialog read — its note, whether the save releases the
   // approval (`releaseApproval`), and any later status is stale.
   const [openedStatus] = useState(() => market.status);
   const releases = liquidityReleasesApproval(openedStatus);
-  // The release settings: a first version's suggestions, and for a marked version the supply
-  // caps a save would record now (#411, ADR-0235) — a save recording others is not 'unchanged'.
+  // A first version suggests release defaults with their test/approval status.
   const defaults = useQuery({
     queryKey: liquidityDefaultsKey(operatorId),
-    enabled: (base === null || base.m15Rules) && operatorId !== undefined,
+    enabled: base === null && operatorId !== undefined,
     queryFn: async ({ signal }) =>
       unwrap(await api.GET('/api/v1/admin/release-settings', { signal })).data,
   });
@@ -399,19 +414,21 @@ export function LiquidityDialog({
     reason,
     base,
     m15Rules,
-    base?.m15Rules === true ? standardSupplyCaps(defaults.data) : undefined,
-    base?.m15Rules === true ? standardTrialCap(defaults.data) : undefined,
+    selected?.settings.supplyCaps,
+    selected?.settings.trialCap,
+    selected,
   );
   const mutation = useMutation(
     liquidityWriteOptions({
       client: queryClient,
       marketId: market.id,
-      send: async ({ settings, m15Rules, baseVersion, reason, by }) =>
+      send: async ({ settings, preset, m15Rules, baseVersion, reason, by }) =>
         unwrap(
           await api.POST('/api/v1/admin/markets/{id}/liquidity-settings', {
             params: { path: { id: market.id } },
             body: {
               settings,
+              preset,
               m15Rules,
               baseVersion,
               reason,
@@ -438,7 +455,9 @@ export function LiquidityDialog({
       }
       confirmLabel={copy.save}
       pending={mutation.isPending}
-      confirmDisabled={form === null || !draft.ready || changed || operatorId === undefined}
+      confirmDisabled={
+        !selected || form === null || !draft.ready || changed || operatorId === undefined
+      }
       refusal={
         changed
           ? copy.marketLiquidityStale
@@ -449,6 +468,7 @@ export function LiquidityDialog({
       onClose={onClose}
       onConfirm={() => {
         if (
+          !selected ||
           form === null ||
           !draft.ready ||
           draft.settings === null ||
@@ -459,6 +479,7 @@ export function LiquidityDialog({
         setSent({ ...text });
         mutation.mutate({
           settings: draft.settings,
+          preset: presetRef(selected),
           m15Rules,
           baseVersion,
           reason: draft.reason,
@@ -468,7 +489,20 @@ export function LiquidityDialog({
     >
       <Stack gap="4">
         <Text fontSize="sm">{copy.marketLiquidityReference}</Text>
-        {base === null && form !== null && <LiquidityDefaultNotice sources={form.sources} />}
+        <PresetSelector
+          selection={selection}
+          settings={draft.settings}
+          m15Rules={m15Rules}
+          disabled={mutation.isPending || changed || operatorId === undefined}
+          testId="market-liquidity-preset"
+          apply={(row) => {
+            setRefusal(null);
+            setForm(presetForm(row, defaults.data));
+          }}
+        />
+        {base === null && form !== null && selected?.standard !== false && (
+          <LiquidityDefaultNotice sources={form.sources} />
+        )}
         {form === null && (
           <Stack gap="2" data-testid="market-liquidity-defaults-loading">
             <Text role={defaults.isError ? 'alert' : undefined}>

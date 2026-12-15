@@ -414,6 +414,23 @@ describe('AdminSeedOpening', () => {
     expect(byTestId(html, `seed-opening-review-${MARKET_B}`)?.attributes['data-own']).toBe('true');
   });
 
+  it('compares a pinned version to its preset, even if the release standards later changed', () => {
+    const preset = { id: MARKET_B, version: 7, name: '소규모 시장', deviated: false };
+    const html = drawn(OTHER.id, summary(), [
+      review(MARKET_A, PREPARER, { preset, budgetCoin: '18000' }),
+      review(MARKET_B, PREPARER, { preset: { ...preset, deviated: true } }),
+    ]);
+    expect(byTestId(html, `seed-opening-review-${MARKET_A}-preset`)?.text).toContain('소규모 시장');
+    expect(byTestId(html, `seed-opening-review-${MARKET_A}-off-default`)).toBeUndefined();
+    expect(byTestId(html, `seed-opening-review-${MARKET_A}-preset-warning`)).toBeUndefined();
+    expect(byTestId(html, `seed-opening-review-${MARKET_B}-preset-warning`)?.text).toBe(
+      copy.liquidityPresetWarning,
+    );
+    expect(byTestId(html, `seed-opening-review-${MARKET_B}-liquidity`)?.text).toContain(
+      LIQUIDITY_REASON,
+    );
+  });
+
   it('shows the whole liquidity version each review pins, and a value off its 표준값', () => {
     const html = drawn(OTHER.id, summary(), [
       review(MARKET_A),

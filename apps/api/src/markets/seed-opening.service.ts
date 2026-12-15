@@ -246,6 +246,7 @@ export class SeedOpeningService {
             batchId: body.batchId,
             scheduledOpenAt: body.scheduledOpenAt,
             settings: body.settings,
+            ...(body.preset && { preset: body.preset }),
             m15Rules: body.m15Rules ?? false,
             reason: body.reason,
           },

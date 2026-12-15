@@ -1,0 +1,326 @@
+import { randomUUID } from 'node:crypto';
+import { liquidityPresetListSchema, type LiquidityPresetRef } from '@buddha/shared';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  STANDARD_LIQUIDITY_PRESET_ID as standard,
+  changeLiquidityPreset,
+  listLiquidityPresets,
+  liquidityPresetPinKey,
+  readLiquidityPresetPins,
+} from './liquidity-presets.js';
+import { readMarketMakerConfig, setMarketLiquidity } from './market-liquidity.js';
+import { liquidityPresetVersions, marketLiquidityVersions, markets } from './schema/index.js';
+import {
+  createMarket,
+  createUser,
+  setReleaseSetting,
+  setSupplyCapStandards,
+} from './test/factories.js';
+import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import { waitForLockWaiter } from './test/wait.js';
+
+const core = {
+  budgetCoin: 10_000n,
+  maxLossCoin: 5_000n,
+  b: 50.25,
+  levels: 3,
+  quantity: 10,
+  safetyTicks: 0,
+};
+const settings = {
+  ...core,
+  budgetCoin: '10000',
+  maxLossCoin: '5000',
+  supplyCaps: { increaseQty: 12, decreaseQty: 45 },
+  trialCap: 4,
+};
+const reason = '표준값과 다른 시장 특성을 확인함';
+type Change = Parameters<typeof changeLiquidityPreset>[2];
+
+describe.skipIf(!hasTestDb())('versioned market liquidity presets (#427)', () => {
+  let t: TestDb;
+  let adminId: string;
+  let marketId: string;
+  beforeAll(async () => {
+    t = await connectTestDb();
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+  beforeEach(async () => {
+    await t.reset();
+    adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+    marketId = (await createMarket(t.db, { status: 'draft', createdBy: adminId })).id;
+  });
+  const change = (body: Change, actor = adminId) =>
+    t.db.transaction((tx) => changeLiquidityPreset(tx, actor, body));
+  const create = (name = '기본 A') => change({ action: 'create', name, settings, reason });
+  const save = (
+    baseVersion: number | null,
+    preset?: LiquidityPresetRef,
+    m15Rules = false,
+    values = core,
+  ) =>
+    t.db.transaction((tx) =>
+      setMarketLiquidity(tx, {
+        actorId: adminId,
+        marketId,
+        settings: values,
+        reason,
+        baseVersion,
+        m15Rules,
+        ...(preset && { preset }),
+      }),
+    );
+  const decide = (suffix: string, value: unknown) =>
+    setReleaseSetting(t.db, {
+      adminId,
+      key: 'market_maker.default_' + suffix,
+      status: value === null ? 'undecided' : 'test',
+      value,
+    });
+
+  it('reads virtual v1 without writes after reset and advances only on effective changes', async () => {
+    const initial = await t.db.transaction(async (tx) => {
+      await tx.execute(sql`SET TRANSACTION READ ONLY`);
+      return listLiquidityPresets(tx);
+    });
+    expect(initial).toMatchObject([
+      { id: standard, standard: true, version: 1, createdBy: null, createdAt: null },
+    ]);
+    expect(Object.values(initial[0]!.settings).every((x) => x === null)).toBe(true);
+    expect(await t.db.select().from(liquidityPresetVersions)).toHaveLength(0);
+
+    const v1 = await save(null);
+    expect(v1).toMatchObject({ presetId: standard, presetVersion: 1, supplyIncreaseCap: null });
+    await decide('supply_increase_cap', 3);
+    expect(await listLiquidityPresets(t.db)).toHaveLength(1);
+    await decide('supply_decrease_cap', 9);
+    await expect(save(1)).rejects.toMatchObject({ code: 'unchanged' });
+    await expect(save(1, { id: standard, version: 1 })).rejects.toMatchObject({ code: 'stale' });
+    // A deliberate change of pin alone is a new content version.
+    const v2 = await save(1, { id: standard, version: 2 });
+    expect(v2).toMatchObject({ version: 2, presetVersion: 2, supplyIncreaseCap: null });
+    await decide('quantity', 13);
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: 'market_maker.default_quantity',
+      value: 13,
+      status: 'proposal',
+    });
+    await decide('quantity', null);
+    const history = await listLiquidityPresets(t.db);
+    expect(history.map((v) => [v.version, v.settings.quantity])).toEqual([
+      [4, null],
+      [3, 13],
+      [2, null],
+      [1, null],
+    ]);
+    const pins = await readLiquidityPresetPins(t.db, [v1, v2]);
+    expect([...pins.values()].map((p) => p.deviated)).toEqual([false, false]);
+    expect(await readMarketMakerConfig(t.db, marketId)).toEqual(v2);
+    expect((await t.db.select().from(markets))[0]!.contentVersion).toBe(3);
+  });
+
+  it('captures all defaults, serializes different concurrent keys, and ignores unset terms when comparing', async () => {
+    await Promise.all([decide('budget_coin', '10000'), decide('max_loss_coin', '5000')]);
+    await decide('b', 50.25);
+    await decide('levels', 3);
+    await decide('quantity', 10);
+    await decide('safety_ticks', 0);
+    await decide('trial_cap', 4);
+    await setSupplyCapStandards(t.db, { adminId, increase: 12, decrease: 45 });
+    const items = await listLiquidityPresets(t.db);
+    expect(items[0]).toMatchObject({ version: 9, settings });
+    expect(items).toHaveLength(9);
+    const v1 = await save(null, undefined, true);
+    const v2 = await save(1, undefined, true, { ...core, b: 100 });
+    await decide('b', 100);
+    const pins = await readLiquidityPresetPins(t.db, [v1, v2]);
+    expect(pins.get(liquidityPresetPinKey(v1))).toEqual({
+      id: standard,
+      version: 9,
+      name: '표준',
+      deviated: false,
+    });
+    expect(pins.get(liquidityPresetPinKey(v2))).toMatchObject({ version: 9, deviated: true });
+    expect(await readLiquidityPresetPins(t.db, [])).toEqual(new Map());
+  });
+
+  it('pins the chosen version, copies custom caps only on M15 and retains old pins after archive', async () => {
+    await decide('trial_cap', 50);
+    const v = await create('  기본 A  ');
+    expect(v).toMatchObject({ name: '기본 A', version: 1, settings, createdBy: adminId, reason });
+    const ref = { id: v.id, version: v.version };
+    const first = await save(null, ref);
+    expect(first).toMatchObject({
+      presetId: v.id,
+      presetVersion: 1,
+      supplyIncreaseCap: null,
+      supplyDecreaseCap: null,
+      trialCap: null,
+    });
+    const second = await save(1, ref, true);
+    expect(second).toMatchObject({ supplyIncreaseCap: 12, supplyDecreaseCap: 45, trialCap: 4 });
+    const third = await save(2, ref, true, { ...core, budgetCoin: 15_000n });
+    const revised = await change({
+      action: 'revise',
+      ...ref,
+      settings: { ...settings, b: 90 },
+      reason,
+    });
+    expect(revised).toMatchObject({ version: 2, name: v.name, settings: { ...settings, b: 90 } });
+    await expect(save(3, ref, true)).rejects.toMatchObject({ code: 'stale' });
+    await change({
+      action: 'revise',
+      id: v.id,
+      version: 2,
+      settings: { ...settings, b: 90, supplyCaps: null, trialCap: null },
+      reason,
+    });
+    const fourth = await save(3, { id: v.id, version: 3 }, true, { ...core, b: 90 });
+    expect(fourth).toMatchObject({
+      supplyIncreaseCap: null,
+      supplyDecreaseCap: null,
+      trialCap: null,
+    });
+    await change({ action: 'archive', id: v.id, version: 3, reason: '더 이상 채택하지 않음' });
+    const items = await listLiquidityPresets(t.db);
+    expect(
+      liquidityPresetListSchema
+        .parse({ items })
+        .items.slice(2)
+        .map((x) => [x.id, x.version, x.archived]),
+    ).toEqual([4, 3, 2, 1].map((n) => [v.id, n, true]));
+    await expect(save(4, { id: v.id, version: 4 })).rejects.toMatchObject({ code: 'archived' });
+    await expect(
+      change({ action: 'revise', id: v.id, version: 4, settings, reason }),
+    ).rejects.toMatchObject({ code: 'archived' });
+    await expect(create('기본 a')).rejects.toMatchObject({ code: 'duplicate' });
+    const rows = [first, second, third, fourth];
+    const pins = await readLiquidityPresetPins(t.db, rows);
+    expect(rows.map((row) => pins.get(liquidityPresetPinKey(row))?.deviated)).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
+    expect(await readMarketMakerConfig(t.db, marketId)).toEqual(fourth);
+  });
+
+  it('refuses unauthorized, mixed, no-op and duplicate changes, and admits only one concurrent revision', async () => {
+    const member = (await createUser(t.db)).user.id;
+    await expect(
+      change({ action: 'create', name: '기본', settings, reason }, member),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(create('표준')).rejects.toMatchObject({ code: 'invalid' });
+    await expect(
+      change({ action: 'archive', id: standard, version: 1, reason }),
+    ).rejects.toMatchObject({ code: 'standard' });
+    const { id, version } = await create();
+    await expect(create()).rejects.toMatchObject({ code: 'duplicate' });
+    const revise = (values: typeof settings) =>
+      change({ action: 'revise', id, version, settings: values, reason });
+    await expect(revise(settings)).rejects.toMatchObject({ code: 'unchanged' });
+    await expect(revise({ ...settings, b: 99, budgetCoin: '20000' })).rejects.toMatchObject({
+      code: 'mixed',
+    });
+    await expect(revise({ ...settings, b: 99, trialCap: 8 })).rejects.toMatchObject({
+      code: 'mixed',
+    });
+    const results = await Promise.allSettled([
+      revise({ ...settings, trialCap: 3 }),
+      revise({ ...settings, b: 30 }),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({
+      reason: { code: 'stale' },
+    });
+    await expect(change({ action: 'archive', id, version, reason })).rejects.toMatchObject({
+      code: 'stale',
+    });
+  });
+
+  it('rechecks the selected revision after waiting for archive', async () => {
+    const { id, version } = await create();
+    const client = await t.db.$client.connect();
+    let pending: ReturnType<typeof save> | undefined;
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO liquidity_preset_versions SELECT
+        id,version+1,name,true,budget_coin,max_loss_coin,b,levels,quantity,safety_ticks,
+        supply_increase_cap,supply_decrease_cap,trial_cap,'보관',created_by,now()
+        FROM liquidity_preset_versions WHERE id=$1`,
+        [id],
+      );
+      pending = save(null, { id, version });
+      const rejected = expect(pending).rejects.toMatchObject({ code: 'archived' });
+      await waitForLockWaiter(client, 'selection waiting for archive');
+      await client.query('COMMIT');
+      await rejected;
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+      await pending?.catch(() => undefined);
+    }
+    expect(await readMarketMakerConfig(t.db, marketId)).toBeNull();
+  });
+
+  it('enforces the same immutable history, group and selection constraints for direct SQL writers', async () => {
+    const { id } = await create();
+    const [v1] = await t.db
+      .select()
+      .from(liquidityPresetVersions)
+      .where(eq(liquidityPresetVersions.id, id));
+    const raw = (patch: Partial<typeof liquidityPresetVersions.$inferInsert>) =>
+      t.db.insert(liquidityPresetVersions).values({ ...v1!, version: 2, ...patch });
+    const member = (await createUser(t.db)).user.id;
+    for (const patch of [
+      { version: 3, b: 100 },
+      { createdBy: member, b: 100 },
+      { reason: '\t', b: 100 },
+      { name: '새 이름', b: 100 },
+      { b: 100, budgetCoin: 20000n },
+      { archived: true, b: 100 },
+      { trialCap: 0 },
+      { supplyIncreaseCap: null },
+      { b: null },
+      { maxLossCoin: 10001n },
+      { id: standard, version: 1, name: '표준', createdBy: null },
+      { id: randomUUID(), version: 1, name: '표준' },
+      {},
+    ]) {
+      await expect(raw(patch)).rejects.toMatchObject({ cause: { code: '23514' } });
+    }
+    await expect(t.db.update(liquidityPresetVersions).set({ b: 20 })).rejects.toMatchObject({
+      cause: { code: '42501' },
+    });
+    await expect(t.db.delete(liquidityPresetVersions)).rejects.toMatchObject({
+      cause: { code: '42501' },
+    });
+    await raw({ b: 100 });
+    const bypass = (presetVersion: number) =>
+      t.db.transaction(async (tx) => {
+        await tx.insert(marketLiquidityVersions).values({
+          marketId,
+          version: 1,
+          ...core,
+          presetId: id,
+          presetVersion,
+          createdBy: adminId,
+          createdAt: new Date(),
+          reason,
+        });
+        await tx
+          .update(markets)
+          .set({ currentLiquidityVersion: 1 })
+          .where(eq(markets.id, marketId));
+      });
+    await expect(bypass(1)).rejects.toMatchObject({ cause: { code: '23514' } });
+    await raw({ version: 3, b: 100, archived: true });
+    await expect(bypass(3)).rejects.toMatchObject({ cause: { code: '23514' } });
+    await expect(raw({ version: 4 })).rejects.toMatchObject({ cause: { code: '23514' } });
+  });
+});

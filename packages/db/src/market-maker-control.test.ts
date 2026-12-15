@@ -299,6 +299,36 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
     }
   });
 
+  it('does not invent a pin when an already-open legacy market takes a control (#427)', async () => {
+    const { id } = await opened();
+    // Model a version that predates 0125 in the isolated test fixture.
+    await t.asOwner('BEGIN');
+    try {
+      await t.asOwner(
+        'ALTER TABLE market_liquidity_versions DISABLE TRIGGER market_liquidity_versions_keep_record',
+      );
+      await t.asOwner(
+        'UPDATE market_liquidity_versions SET preset_id=NULL,preset_version=NULL WHERE market_id=$1',
+        [id],
+      );
+      await t.asOwner('SET CONSTRAINTS ALL IMMEDIATE');
+      await t.asOwner(
+        'ALTER TABLE market_liquidity_versions ENABLE TRIGGER market_liquidity_versions_keep_record',
+      );
+      await t.asOwner('COMMIT');
+    } catch (error) {
+      await t.asOwner('ROLLBACK');
+      throw error;
+    }
+    await fundTestTreasury(t.db, 2000n);
+    await approve((await request(id, increase())).id);
+    expect(await readMarketMakerConfig(t.db, id)).toMatchObject({
+      version: 2,
+      presetId: null,
+      presetVersion: null,
+    });
+  });
+
   it('rejects a changed marker or an unapproved change to the caps in the database (#410, #411, #426)', async () => {
     type Row = typeof marketLiquidityVersions.$inferInsert;
     for (const [m15Rules, change, refusal] of [

@@ -66,6 +66,26 @@ describe('유동성 설정 관리자 카드', () => {
     }
   });
 
+  it('displays archived historical pins and their own deviation flags without another read', () => {
+    const preset = { id: 'old', name: '지역', version: 3, deviated: true };
+    const first = { ...version, preset };
+    const current = { ...version, version: 2, preset: { ...preset, version: 4, deviated: false } };
+    const html = draw({
+      status: 'open',
+      liquidity: { current, openedVersion: 1, history: [current, first] },
+    });
+    expect(byTestId(html, 'liquidity-current-preset')?.text).toContain(
+      `${copy.marketLiquidityVersion} 4`,
+    );
+    expect(byTestId(html, 'liquidity-current-preset-warning')).toBeUndefined();
+    expect(byTestId(html, 'liquidity-history-1-preset')?.text).toContain(
+      `${copy.marketLiquidityVersion} 3`,
+    );
+    expect(byTestId(html, 'liquidity-history-1-preset-warning')?.text).toContain(
+      copy.liquidityPresetWarning,
+    );
+  });
+
   it('locks a seed’s 개장 예정 market, which the server refuses (ADR-0210)', () => {
     const html = renderWithQueries(
       <LiquidityPanelBody

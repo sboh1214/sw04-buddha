@@ -364,6 +364,34 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
     expect(failure).toMatch(message);
   }
 
+  it('keeps the original preset on a live control even when the standard has changed (#427)', async () => {
+    const id = await opened();
+    const before = (await readMarketMakerConfig(t.db, id))!;
+    expect(before.presetVersion).not.toBeNull();
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: 'market_maker.default_quantity',
+      value: 11,
+      status: 'test',
+    });
+    const settings = { ...volume, quantity: 6 };
+    await refused(
+      write(id, settings, { quantity: 6, presetVersion: before.presetVersion! + 1 }),
+      /original preset/,
+    );
+    await refused(
+      write(id, settings, { quantity: 6, presetId: null, presetVersion: null }),
+      /original preset/,
+    );
+    await apply(id, settings);
+    expect(await readMarketMakerConfig(t.db, id)).toMatchObject({
+      version: 2,
+      quantity: 6,
+      presetId: before.presetId,
+      presetVersion: before.presetVersion,
+    });
+  });
+
   it('accepts only the approved volume values and preserves opening terms and capital', async () => {
     const id = await opened();
     await write(id, { ...volume, ...caps, quantity: 6, b: initial.b }, { ...caps, quantity: 6 });

@@ -1,7 +1,12 @@
 'use client';
 
 import { Alert, Button, Card, Field, Heading, Input, Stack, Text } from '@chakra-ui/react';
-import { type MarketLiquiditySettings, SEED_OPENING_CHUNK_MAX, formatCoin } from '@buddha/shared';
+import {
+  type LiquidityPresetRef,
+  type MarketLiquiditySettings,
+  SEED_OPENING_CHUNK_MAX,
+  formatCoin,
+} from '@buddha/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { OperatorFieldset } from '@/components/ui/operator-fieldset';
@@ -14,6 +19,9 @@ import {
 } from '@/hooks/use-admin-seed-opening';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
+import { liquidityPresetsKey, usePresetSelection } from '@/hooks/use-liquidity-presets';
+import { presetRef, presetForm, presetDifferences } from '@/lib/liquidity-presets';
+import { PresetRecord, PresetSelector } from '../liquidity-preset';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { useTreasury } from '@/hooks/use-treasury';
 import { type SeedOpeningPrepareResult, api, unwrap } from '@/lib/api';
@@ -58,6 +66,7 @@ interface PrepareInput {
   batchId: string;
   scheduledOpenAt: string;
   settings: MarketLiquiditySettings;
+  preset: LiquidityPresetRef;
   /** Every version 1's 'M15 운영 규칙' 표시 (#410, ADR-0232), sent as chosen. */
   m15Rules: boolean;
   reason: string;
@@ -114,6 +123,8 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
   const sessionChanged = useSessionChanged();
   const queryClient = useQueryClient();
   const defaults = useReleaseSettings();
+  const selection = usePresetSelection();
+  const { selected } = selection;
   const treasury = useTreasury();
   const [confirming, setConfirming] = useHeldForOperator<true>();
   const [local, setLocal] = useState(() => defaultOpenAtLocal(Date.now()));
@@ -174,6 +185,7 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
             body: {
               batchId,
               marketIds,
+              preset: from.input.preset,
               scheduledOpenAt,
               settings,
               m15Rules,
@@ -195,6 +207,9 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
     // Markets left 개장 예정 or a draft for 검수 중 whether or not the card is still drawn.
     const refreshed = invalidateAfterSeedOpening(queryClient);
     if (gone.current) return;
+    if (results.some((row) => row.error?.field === 'preset')) {
+      void queryClient.invalidateQueries({ queryKey: liquidityPresetsKey(by) });
+    }
     if (end.kind === 'failed' && sessionChanged(end.error)) {
       // Another account's cookie: the reset drops this card, so the refusal is a toast that
       // outlives it, as the other admin writes do.
@@ -302,7 +317,17 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
               <Text fontSize="sm" color="fg.muted">
                 {copy.adminSeedOpeningLiquidityHint}
               </Text>
-              {form !== null && <LiquidityDefaultNotice sources={form.sources} />}
+              <PresetSelector
+                selection={selection}
+                settings={draft.liquidity.settings}
+                m15Rules={m15Rules}
+                disabled={running || confirming !== null}
+                testId="seed-opening-preset"
+                apply={(row) => setForm(presetForm(row, defaults.data))}
+              />
+              {form !== null && selected?.standard !== false && (
+                <LiquidityDefaultNotice sources={form.sources} />
+              )}
             </Stack>
             <LiquidityFields
               text={text}
@@ -373,7 +398,12 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
               alignSelf="start"
               size="sm"
               disabled={
-                operatorId === undefined || !draft.ready || !settled || eligible === 0 || running
+                operatorId === undefined ||
+                !selected ||
+                !draft.ready ||
+                !settled ||
+                eligible === 0 ||
+                running
               }
               onClick={() => {
                 setConfirmation('');
@@ -427,18 +457,26 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
           pending={false}
           confirmDisabled={
             operatorId === undefined ||
+            !selected ||
             !draft.ready ||
             confirmation.trim() !== SEED_OPENING_PREPARE_CONFIRMATION
           }
-          refusal={null}
+          refusal={selected ? null : copy.liquidityPresetStale}
           onClose={() => setConfirming(null)}
           onConfirm={() => {
             const { scheduledOpenAt } = draft;
             const settings = draft.liquidity.settings;
-            if (operatorId === undefined || scheduledOpenAt === null || settings === null) return;
+            if (
+              !selected ||
+              operatorId === undefined ||
+              scheduledOpenAt === null ||
+              settings === null
+            )
+              return;
             setConfirming(null);
             void start({
               batchId: crypto.randomUUID(),
+              preset: presetRef(selected),
               scheduledOpenAt,
               settings,
               m15Rules,
@@ -447,6 +485,17 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
             });
           }}
         >
+          {selected && (
+            <PresetRecord
+              testId="seed-opening-confirm-preset"
+              preset={{
+                ...presetRef(selected),
+                name: selected.name,
+                deviated: presetDifferences(selected, draft.liquidity.settings).length > 0,
+              }}
+              reason={draft.reason}
+            />
+          )}
           <Text fontSize="sm" data-testid="seed-opening-prepare-confirm-m15-rules">
             {copy.marketLiquidityM15Rules}: {m15RulesText(m15Rules)}
           </Text>

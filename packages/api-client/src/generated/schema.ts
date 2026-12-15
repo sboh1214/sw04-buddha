@@ -745,6 +745,24 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/liquidity-presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read immutable liquidity presets, standard first and newest version first. Only active heads may be selected. */
+        get: operations["adminListLiquidityPresets"];
+        put?: never;
+        /** One admin creates, revises one settings group or archives a named liquidity preset. No market changes. */
+        post: operations["adminChangeLiquidityPreset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/market-cancel-requests": {
         parameters: {
             query?: never;
@@ -7712,6 +7730,7 @@ export type components = {
                 levels: number;
                 m15Rules: boolean;
                 maxLossCoin: components["schemas"]["CoinAmount"];
+                preset?: components["schemas"]["LiquidityPresetPin"];
                 quantity: number;
                 reason: string;
                 safetyTicks: number;
@@ -8094,6 +8113,31 @@ export type components = {
             reason: string;
             reviewerId: string;
         };
+        ChangeLiquidityPresetBody: {
+            /** @enum {string} */
+            action: "create";
+            expectedAccountId: string;
+            name: string;
+            reason: string;
+            settings: components["schemas"]["CustomLiquidityPresetValues"];
+        } | {
+            /** @enum {string} */
+            action: "revise";
+            expectedAccountId: string;
+            /** Format: uuid */
+            id: string;
+            reason: string;
+            settings: components["schemas"]["CustomLiquidityPresetValues"];
+            version: number;
+        } | {
+            /** @enum {string} */
+            action: "archive";
+            expectedAccountId: string;
+            /** Format: uuid */
+            id: string;
+            reason: string;
+            version: number;
+        };
         ChangeMarketAssignedAdminBody: {
             assignedAdminId: string;
             expectedAccountId: string;
@@ -8387,6 +8431,17 @@ export type components = {
             cursor?: string;
             /** @default 20 */
             limit: number;
+        };
+        CustomLiquidityPresetValues: {
+            b: number;
+            budgetCoin: string;
+            levels: number;
+            maxLossCoin: string;
+            quantity: number;
+            safetyTicks: number;
+            supplyCaps: components["schemas"]["MarketSupplyCaps"];
+            /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 상한을 정하지 않은 버전이면 null. 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426). */
+            trialCap: number | null;
         };
         DecideDisputeBody: {
             expectedAccountId: string;
@@ -8771,6 +8826,45 @@ export type components = {
             /** Format: uuid */
             marketId: string;
         };
+        LiquidityPreset: {
+            archived: boolean;
+            /** Format: date-time */
+            createdAt: string | null;
+            createdBy: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            reason: string;
+            settings: components["schemas"]["LiquidityPresetValues"];
+            standard: boolean;
+            version: number;
+        };
+        LiquidityPresetList: {
+            items: components["schemas"]["LiquidityPreset"][];
+        };
+        LiquidityPresetPin: {
+            deviated: boolean;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            version: number;
+        };
+        LiquidityPresetRef: {
+            /** Format: uuid */
+            id: string;
+            version: number;
+        };
+        LiquidityPresetValues: {
+            b: number | null;
+            budgetCoin: string | null;
+            levels: number | null;
+            maxLossCoin: string | null;
+            quantity: number | null;
+            safetyTicks: number | null;
+            supplyCaps: components["schemas"]["MarketSupplyCaps"];
+            /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 상한을 정하지 않은 버전이면 null. 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426). */
+            trialCap: number | null;
+        };
         ListMarketMakerMetricsQuery: {
             cursor?: string;
             /** @default 20 */
@@ -9068,6 +9162,7 @@ export type components = {
             /** Format: uuid */
             marketId: string;
             maxLossCoin: components["schemas"]["CoinAmount"];
+            preset?: components["schemas"]["LiquidityPresetPin"];
             quantity: number;
             reason: string;
             safetyTicks: number;
@@ -10175,6 +10270,7 @@ export type components = {
             expectedAccountId: string;
             m15Rules?: boolean;
             marketIds: string[];
+            preset?: components["schemas"]["LiquidityPresetRef"];
             reason: string;
             /** Format: date-time */
             scheduledOpenAt: string;
@@ -11424,6 +11520,7 @@ export type components = {
             baseVersion: number | null;
             expectedAccountId: string;
             m15Rules?: boolean;
+            preset?: components["schemas"]["LiquidityPresetRef"];
             reason: string;
             releaseApproval?: boolean;
             settings: {
@@ -16041,6 +16138,142 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["AdminLinkFlagGroup"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListLiquidityPresets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["LiquidityPresetList"];
+                    };
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminChangeLiquidityPreset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeLiquidityPresetBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["LiquidityPreset"];
                     };
                 };
             };

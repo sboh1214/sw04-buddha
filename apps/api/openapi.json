@@ -17938,6 +17938,186 @@
         ]
       }
     },
+    "/api/v1/admin/liquidity-presets": {
+      "get": {
+        "operationId": "adminListLiquidityPresets",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LiquidityPresetList"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Read immutable liquidity presets, standard first and newest version first. Only active heads may be selected.",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "adminChangeLiquidityPreset",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeLiquidityPresetBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LiquidityPreset"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "One admin creates, revises one settings group or archives a named liquidity preset. No market changes.",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/market-recommendations": {
       "get": {
         "operationId": "adminGetMarketRecommendations",
@@ -43038,6 +43218,13 @@
             "exclusiveMinimum": true,
             "maximum": 9007199254740991
           },
+          "preset": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LiquidityPresetPin"
+              }
+            ]
+          },
           "m15Rules": {
             "type": "boolean",
             "description": "'M15 운영 규칙' 표시 (#410, ADR-0232): the version runs M15's per-market and per-quote market maker and realtime rules (`runsM15Rules`). Chosen by an admin with a new version of a draft or a market in review; an OPEN market's control version carries it unchanged. False on every version before migration 0097."
@@ -43079,6 +43266,34 @@
           "reason",
           "createdAt",
           "createdBy"
+        ],
+        "additionalProperties": false
+      },
+      "LiquidityPresetPin": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "name": {
+            "type": "string"
+          },
+          "deviated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "name",
+          "deviated"
         ],
         "additionalProperties": false
       },
@@ -49286,6 +49501,13 @@
             ],
             "additionalProperties": false
           },
+          "preset": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LiquidityPresetRef"
+              }
+            ]
+          },
           "baseVersion": {
             "nullable": true,
             "type": "integer",
@@ -49314,6 +49536,26 @@
           "baseVersion",
           "reason",
           "expectedAccountId"
+        ],
+        "additionalProperties": false
+      },
+      "LiquidityPresetRef": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "id",
+          "version"
         ],
         "additionalProperties": false
       },
@@ -55312,6 +55554,314 @@
           "expectedAccountId"
         ]
       },
+      "LiquidityPresetList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LiquidityPreset"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "LiquidityPreset": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "name": {
+            "type": "string"
+          },
+          "standard": {
+            "type": "boolean"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/LiquidityPresetValues"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "createdAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "createdBy": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "name",
+          "standard",
+          "archived",
+          "settings",
+          "reason",
+          "createdAt",
+          "createdBy"
+        ],
+        "additionalProperties": false
+      },
+      "LiquidityPresetValues": {
+        "type": "object",
+        "properties": {
+          "budgetCoin": {
+            "nullable": true,
+            "type": "string",
+            "maxLength": 16,
+            "pattern": "^[1-9]\\d*$"
+          },
+          "maxLossCoin": {
+            "nullable": true,
+            "type": "string",
+            "maxLength": 16,
+            "pattern": "^[1-9]\\d*$"
+          },
+          "b": {
+            "nullable": true,
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true
+          },
+          "levels": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "quantity": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "safetyTicks": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "supplyCaps": {
+            "$ref": "#/components/schemas/MarketSupplyCaps"
+          },
+          "trialCap": {
+            "nullable": true,
+            "description": "시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 상한을 정하지 않은 버전이면 null. 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "budgetCoin",
+          "maxLossCoin",
+          "b",
+          "levels",
+          "quantity",
+          "safetyTicks",
+          "supplyCaps",
+          "trialCap"
+        ],
+        "additionalProperties": false
+      },
+      "ChangeLiquidityPresetBody": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "expectedAccountId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "create"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "settings": {
+                "$ref": "#/components/schemas/CustomLiquidityPresetValues"
+              }
+            },
+            "required": [
+              "reason",
+              "expectedAccountId",
+              "action",
+              "name",
+              "settings"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "expectedAccountId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "revise"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "settings": {
+                "$ref": "#/components/schemas/CustomLiquidityPresetValues"
+              }
+            },
+            "required": [
+              "reason",
+              "expectedAccountId",
+              "action",
+              "id",
+              "version",
+              "settings"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "expectedAccountId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "archive"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "reason",
+              "expectedAccountId",
+              "action",
+              "id",
+              "version"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "CustomLiquidityPresetValues": {
+        "type": "object",
+        "properties": {
+          "budgetCoin": {
+            "type": "string",
+            "maxLength": 16,
+            "pattern": "^[1-9]\\d*$"
+          },
+          "maxLossCoin": {
+            "type": "string",
+            "maxLength": 16,
+            "pattern": "^[1-9]\\d*$"
+          },
+          "b": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true
+          },
+          "levels": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "safetyTicks": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "supplyCaps": {
+            "$ref": "#/components/schemas/MarketSupplyCaps"
+          },
+          "trialCap": {
+            "nullable": true,
+            "description": "시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 상한을 정하지 않은 버전이면 null. 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "budgetCoin",
+          "maxLossCoin",
+          "b",
+          "levels",
+          "quantity",
+          "safetyTicks",
+          "supplyCaps",
+          "trialCap"
+        ],
+        "additionalProperties": false
+      },
       "AdminMarketRecommendations": {
         "type": "object",
         "properties": {
@@ -55798,6 +56348,13 @@
             ],
             "additionalProperties": false
           },
+          "preset": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LiquidityPresetRef"
+              }
+            ]
+          },
           "m15Rules": {
             "type": "boolean"
           },
@@ -55999,6 +56556,13 @@
                 "minimum": 0,
                 "exclusiveMinimum": true,
                 "maximum": 9007199254740991
+              },
+              "preset": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/LiquidityPresetPin"
+                  }
+                ]
               },
               "budgetCoin": {
                 "$ref": "#/components/schemas/CoinAmount"

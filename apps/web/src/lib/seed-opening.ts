@@ -294,6 +294,8 @@ export function seedOpeningRunFailure(error: unknown): string {
   if (isApiError(error, 'VALIDATION_ERROR') && validationField(error) === 'batchId') {
     return copy.adminSeedOpeningOtherAdminBatch;
   }
+  if (isApiError(error, 'VALIDATION_ERROR') && validationField(error) === 'preset')
+    return copy.liquidityPresetStale;
   return reviewFailure(error).message;
 }
 
@@ -504,6 +506,8 @@ export function seedOpeningSkipText(
  * own — a request this batch did not make (`not_in_batch`) — in its own words.
  */
 export function seedOpeningRefusalText(error: SeedOpeningError): string {
+  if (error.code === 'VALIDATION_ERROR' && error.field === 'preset')
+    return copy.liquidityPresetStale;
   if (error.reason === SEED_OPENING_NOT_IN_BATCH) return copy.adminSeedOpeningNotInBatch;
   if (error.reason === SEED_OPENING_OTHER_ADMIN_BATCH) return copy.adminSeedOpeningOtherAdminBatch;
   // #402 (ADR-0224): the bulk approval sends no 경고 무시 사유, so a market the 자동 검증 warns on is

@@ -11,6 +11,7 @@ import { liquidityWriteOptions, type LiquidityWrite } from './market-liquidity-p
 const fresh = { id: 'market-a', title: '저장된 시장' } as AdminMarket;
 const current = { ...fresh, title: '새 운영자의 조회 결과' };
 const input: LiquidityWrite = {
+  preset: { id: 'standard', version: 1 },
   by: 'admin-a',
   m15Rules: false,
   baseVersion: 1,

@@ -1,5 +1,6 @@
 import {
   marketLiquiditySettingsInputSchema,
+  type LiquidityPresetRef,
   type MarketLiquidityRefusal,
   type MarketLiquiditySettingsInput,
   type ReleaseSettingsRegistry,
@@ -7,7 +8,7 @@ import {
 import { and, desc, eq } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type * as schema from './schema/index.js';
-import { readSupplyCapStandards } from './market-maker-settings.js';
+import { resolveLiquidityPreset, STANDARD_LIQUIDITY_PRESET_ID } from './liquidity-presets.js';
 import { marketLiquidityVersions, markets, profiles } from './schema/index.js';
 import {
   clockTimestamp,
@@ -68,9 +69,9 @@ export async function readMarketLiquidityHistory(
  * draft): an approved SCHEDULED market is first released to REVIEW by the caller, in the same
  * transaction, and any other status is `non_draft`. The version's 'M15 운영 규칙' 표시 is chosen here
  * only (#410, ADR-0232): an OPEN market's control version carries its current one (migration 0097).
- * A marked version records the supply caps' standard values as they stand (#411, ADR-0235:
- * `readSupplyCapStandards`, none while either is 미정) and the trial cap independently (#420,
- * ADR-0269). Unmarked versions never have caps.
+ * Every new version pins a preset (#427). A caller without a selector uses
+ * the current standard unless the market already names a custom preset.
+ * The marked version copies the selected pair and trial cap independently.
  */
 export async function setMarketLiquidity(
   tx: Writer,
@@ -85,9 +86,10 @@ export async function setMarketLiquidity(
      * this is a new version too.
      */
     m15Rules?: boolean;
+    preset?: LiquidityPresetRef;
     baseVersion: number | null;
     reason: string;
-    /** Where the supply caps' standard values are read (#411): the API's injected registry. */
+    /** Retained for existing callers. Migration 0125 records the standard on release changes. */
     registry?: ReleaseSettingsRegistry;
   },
 ): Promise<MarketLiquidityVersionRow> {
@@ -117,14 +119,24 @@ export async function setMarketLiquidity(
   if (market.currentLiquidityVersion !== input.baseVersion) throw new MarketLiquidityError('stale');
   const current = await readMarketMakerConfig(tx, input.marketId);
   const m15Rules = input.m15Rules ?? current?.m15Rules ?? false;
+  // An older form cannot silently switch a custom market to the standard
+  // or pick up a newer revision. A stale or archived selection must be
+  // replaced explicitly, just as in the current admin screen.
+  const inherited =
+    current?.presetId && current.presetId !== STANDARD_LIQUIDITY_PRESET_ID && current.presetVersion
+      ? { id: current.presetId, version: current.presetVersion }
+      : undefined;
+  const preset = await resolveLiquidityPreset(tx, input.preset ?? inherited);
   const { supplyCaps: caps, trialCap } = m15Rules
-    ? await readSupplyCapStandards(tx, input.registry)
+    ? preset.settings
     : { supplyCaps: null, trialCap: null };
   const supplyIncreaseCap = caps?.increaseQty ?? null;
   const supplyDecreaseCap = caps?.decreaseQty ?? null;
   // A version that would record other caps is a new one, the six values and the marker kept.
   if (
     current &&
+    (!input.preset ||
+      (current.presetId === preset.id && current.presetVersion === preset.version)) &&
     current.m15Rules === m15Rules &&
     current.supplyIncreaseCap === supplyIncreaseCap &&
     current.supplyDecreaseCap === supplyDecreaseCap &&
@@ -141,6 +153,8 @@ export async function setMarketLiquidity(
       marketId: input.marketId,
       version: (market.currentLiquidityVersion ?? 0) + 1,
       ...settings,
+      presetId: preset.id,
+      presetVersion: preset.version,
       m15Rules,
       supplyIncreaseCap,
       supplyDecreaseCap,

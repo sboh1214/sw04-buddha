@@ -389,6 +389,8 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
       ...current.next,
       // Every control keeps the M15 운영 규칙 표시 the market opened with.
       m15Rules: current.config.m15Rules,
+      presetId: current.config.presetId,
+      presetVersion: current.config.presetVersion,
       createdBy: approval.decidedBy,
       reason: approval.decisionReason!,
       createdAt: at,

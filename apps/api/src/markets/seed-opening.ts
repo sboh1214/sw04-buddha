@@ -1,4 +1,6 @@
 import {
+  readLiquidityPresetPins,
+  liquidityPresetPinKey,
   readSemanticReviews,
   schema,
   seedDraftContentEditedSql,
@@ -860,6 +862,12 @@ export async function listSeedOpeningReviews(
   const hasMore = rows.length > limit;
   const kept = hasMore ? rows.slice(0, limit) : rows;
   const last = kept.at(-1);
+  const pins = await readLiquidityPresetPins(
+    db,
+    kept.flatMap((row) =>
+      row.liquidity ? [{ marketId: row.marketId, version: row.liquidity.version }] : [],
+    ),
+  );
   return {
     items: kept.map((row) => ({
       marketId: row.marketId,
@@ -873,7 +881,14 @@ export async function listSeedOpeningReviews(
       createdBy: actor(row.createdBy, row.creatorNickname),
       requestedBy: actor(row.requestedBy, row.requesterNickname),
       requestedAt: row.requestedAt.toISOString(),
-      liquidity: liquidityOf(row.liquidity),
+      liquidity: row.liquidity
+        ? {
+            ...liquidityOf(row.liquidity)!,
+            preset: pins.get(
+              liquidityPresetPinKey({ marketId: row.marketId, version: row.liquidity.version }),
+            ),
+          }
+        : null,
       sameConditionCount: row.sameConditionCount,
     })),
     nextCursor:

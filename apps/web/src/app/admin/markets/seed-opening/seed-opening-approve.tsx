@@ -18,6 +18,7 @@ import NextLink from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { OperatorFieldset } from '@/components/ui/operator-fieldset';
 import { toaster } from '@/components/ui/toaster';
+import { PresetRecord } from '../liquidity-preset';
 import { copy } from '@/copy';
 import { useReleaseSettings } from '@/hooks/use-admin-release-settings';
 import { invalidateAfterSeedOpening, useSeedOpeningReviews } from '@/hooks/use-admin-seed-opening';
@@ -618,9 +619,10 @@ function LiquidityCell({
   liquidity: NonNullable<AdminSeedOpeningReview['liquidity']>;
   defaults: readonly ReleaseSetting[] | undefined;
 }) {
-  const off = liquidityOffDefaults(liquidity, defaults);
+  const off = liquidity.preset ? [] : liquidityOffDefaults(liquidity, defaults);
   return (
     <Stack gap="0.5" data-testid={`seed-opening-review-${marketId}-liquidity`}>
+      <PresetRecord preset={liquidity.preset} testId={`seed-opening-review-${marketId}-preset`} />
       <Text whiteSpace="nowrap">
         {fillText(copy.adminSeedOpeningLiquidityVersion, { n: liquidity.version })}
       </Text>

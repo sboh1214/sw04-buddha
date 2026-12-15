@@ -1,6 +1,8 @@
 import type { APIRequestContext, APIResponse, Page } from '@playwright/test';
 import {
   type AdminMarket,
+  type LiquidityPreset,
+  liquidityPresetSchema,
   type Market,
   type MarketLiquiditySettings,
   type ReleaseSetting,
@@ -27,6 +29,7 @@ async function dataOf<T>(response: APIResponse): Promise<T> {
   expect(response.ok(), `${response.url()} -> ${response.status()} ${body}`).toBe(true);
   return (JSON.parse(body) as { data: T }).data;
 }
+const presetsPath = '/api/v1/admin/liquidity-presets';
 const pathOf = (id: string) => `/api/v1/admin/markets/${id}`;
 const read = (admin: APIRequestContext, id: string) =>
   admin.get(pathOf(id)).then(dataOf<AdminMarket>);
@@ -158,12 +161,16 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     await page
       .getByTestId('market-liquidity-input-maxLossCoin')
       .fill(TEST_MARKET_LIQUIDITY.maxLossCoin);
+    const { items } = await dataOf<{ items: LiquidityPreset[] }>(await admin.get(presetsPath));
+    const standard = items.find((row) => row.standard);
+    if (!standard) throw new Error('Missing standard liquidity preset');
     const firstSave = saveResponse(page, market.id);
     await page.getByTestId('market-liquidity-dialog-confirm').click();
     const first = await firstSave;
     expect(first.status()).toBe(200);
     expect(first.request().postDataJSON()).toEqual({
       settings: TEST_MARKET_LIQUIDITY,
+      preset: { id: standard.id, version: standard.version },
       // Unchecked unless the admin checks it (#410, ADR-0232).
       m15Rules: false,
       baseVersion: null,
@@ -405,6 +412,140 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
       [2, false],
       [1, true],
     ]);
+  });
+
+  test('프리셋으로 저장한 설정은 새 버전과 보관 뒤에도 변경 사유와 검수 경고를 유지한다 (#427)', async ({
+    page,
+    admin,
+  }) => {
+    const market = await createDraftMarket(admin, { liquidity: false });
+    const operator = await accountIdOf(admin);
+    const name = `지역 행사 ${market.tag}`;
+    const settings = {
+      ...TEST_MARKET_LIQUIDITY,
+      supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+      trialCap: 5,
+    };
+    const dialog = page.getByTestId('liquidity-preset-dialog');
+    const confirm = dialog.getByTestId('liquidity-preset-dialog-confirm');
+    async function commit(reason: string) {
+      await expect(confirm).toBeDisabled();
+      await dialog.getByTestId('liquidity-preset-reason').fill(reason);
+      const response = page.waitForResponse(
+        (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === presetsPath,
+      );
+      await confirm.click();
+      const saved = await response;
+      expect(saved.status()).toBe(200);
+      expect(saved.request().postDataJSON()).toMatchObject({ reason, expectedAccountId: operator });
+      const { data } = (await saved.json()) as { data: unknown };
+      await expect(dialog).toHaveCount(0);
+      return liquidityPresetSchema.parse(data);
+    }
+
+    await signIn(page, adminAccount.email, adminAccount.password);
+    await page.goto('/admin/market-makers#liquidity-presets');
+    await page.getByTestId('liquidity-preset-create').click();
+    await dialog.getByTestId('liquidity-preset-name').fill(name);
+    for (const [field, value] of Object.entries(TEST_MARKET_LIQUIDITY)) {
+      await dialog.getByTestId(`market-liquidity-input-${field}`).fill(String(value));
+    }
+    await dialog.getByTestId('liquidity-preset-increaseQty').fill('20');
+    await dialog.getByTestId('liquidity-preset-decreaseQty').fill('100');
+    await dialog.getByTestId('liquidity-preset-trialCap').fill('5');
+    const first = await commit('지역 행사 시장의 첫 기준을 정합니다.');
+    expect(first).toMatchObject({ version: 1, name, standard: false, archived: false, settings });
+    const { id } = first;
+    const row = page.getByTestId(`liquidity-preset-${id}`);
+    await expect(row).toContainText(name);
+
+    await page.goto(`/admin/markets/${market.id}`);
+    await page.getByTestId('market-liquidity-edit').click();
+    const picker = page.getByTestId('market-liquidity-preset');
+    await picker.selectOption(id);
+    const rules = page.getByTestId('market-liquidity-m15-rules');
+    await expect(rules).toHaveAttribute('data-state', 'unchecked');
+    for (const [field, value] of Object.entries(TEST_MARKET_LIQUIDITY)) {
+      await expect(page.getByTestId(`market-liquidity-input-${field}`)).toHaveValue(String(value));
+    }
+    await expect(page.getByTestId('market-liquidity-preset-warning')).toHaveCount(0);
+    await rules.click();
+    await expect(page.getByTestId('market-liquidity-preset-caps')).toContainText('5계약');
+    await page.getByTestId('market-liquidity-input-maxLossCoin').fill('4000');
+    await expect(page.getByTestId('market-liquidity-preset-warning')).toContainText(
+      copy.marketLiquidityMaxLoss,
+    );
+    const save = page.getByTestId('market-liquidity-dialog-confirm');
+    await expect(save).toBeDisabled();
+    const reason = `검토 후 이 시장만 최대 손실을 낮춥니다. ${market.tag}`;
+    await page.getByTestId('market-liquidity-reason').fill(reason);
+    const saving = saveResponse(page, market.id);
+    await save.click();
+    const saved = await saving;
+    expect(saved.status()).toBe(200);
+    expect(saved.request().postDataJSON()).toEqual({
+      settings: { ...TEST_MARKET_LIQUIDITY, maxLossCoin: '4000' },
+      preset: { id, version: 1 },
+      m15Rules: true,
+      reason,
+      baseVersion: null,
+      expectedAccountId: operator,
+    });
+    await expect(page.getByTestId('liquidity-current-preset-warning')).toBeVisible();
+    await page.getByTestId('market-review-submit').click();
+    await expect(page.getByTestId('market-detail-status')).toHaveText(copy.marketStatusReview);
+    await page.getByTestId('market-review-screen-link').click();
+    await expect(page.getByTestId('market-operations-preset-warning')).toHaveText(
+      copy.liquidityPresetWarning,
+    );
+    await expect(page.getByTestId('market-operations-preset')).toContainText(reason);
+    const pinned = (await read(admin, market.id)).liquidity;
+    expect(pinned.current).toMatchObject({
+      preset: { id, version: 1, name, deviated: true },
+      reason,
+      version: 1,
+      maxLossCoin: '4000',
+      supplyCaps: settings.supplyCaps,
+      trialCap: 5,
+    });
+
+    await page.goto('/admin/market-makers#liquidity-presets');
+    await row.getByTestId(`liquidity-preset-revise-${id}`).click();
+    await dialog.getByTestId('market-liquidity-input-b').fill('120');
+    await dialog.getByTestId('market-liquidity-input-quantity').fill('11');
+    await dialog.getByTestId('liquidity-preset-reason').fill('두 묶음은 함께 변경할 수 없습니다.');
+    await expect(dialog.getByTestId('liquidity-preset-dialog-refusal')).toHaveText(
+      copy.liquidityPresetMixed,
+    );
+    await expect(confirm).toBeDisabled();
+    await dialog.getByTestId('liquidity-preset-reason').clear();
+    await dialog
+      .getByTestId('market-liquidity-input-quantity')
+      .fill(String(TEST_MARKET_LIQUIDITY.quantity));
+    const second = await commit('가격 민감도만 변경합니다.');
+    expect(second).toMatchObject({ id, version: 2, name, settings: { ...settings, b: 120 } });
+    await expect(row).toContainText(`${copy.marketLiquidityVersion} 2`);
+    await row.locator('summary').click();
+    await expect(row.getByTestId(`liquidity-preset-${id}-v1`)).toContainText(first.reason);
+    await expect(row.getByTestId(`liquidity-preset-${id}-v2`)).toContainText(second.reason);
+    expect((await read(admin, market.id)).liquidity).toEqual(pinned);
+
+    await row.getByTestId(`liquidity-preset-archive-${id}`).click();
+    const archived = await commit('행사 종료 후 새 시장에서 제외합니다.');
+    expect(archived).toMatchObject({ id, name, archived: true, settings: second.settings });
+    await expect(row).toContainText(copy.liquidityPresetArchived);
+    await expect(row.getByTestId(`liquidity-preset-revise-${id}`)).toHaveCount(0);
+    expect((await read(admin, market.id)).liquidity).toEqual(pinned);
+    await page.goto(`/admin/markets/${market.id}`);
+    await expect(page.getByTestId('liquidity-history-1-preset')).toContainText(name);
+    await expect(page.getByTestId('liquidity-history-1-preset-warning')).toBeVisible();
+    await page.getByTestId('market-liquidity-edit').click();
+    await expect(page.getByTestId('market-liquidity-dialog')).toContainText(
+      copy.liquidityPresetStale,
+    );
+    await expect(picker.locator(`option[value="${id}"]`)).toHaveCount(0);
+    await expect(page.getByTestId('market-liquidity-input-maxLossCoin')).toHaveValue('4000');
+    await expect(save).toBeDisabled();
   });
 
   test('다른 관리자의 최신 버전을 덮지 않고 계정이 바뀐 탭의 저장을 거절한다', async ({
