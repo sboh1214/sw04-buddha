@@ -369,7 +369,10 @@ BEGIN
       RAISE EXCEPTION 'trial window is fixed' USING ERRCODE='check_violation';
     END IF;
     IF OLD.passed_at IS NOT NULL THEN
-      IF (NEW.passed_at,NEW.total_qty,NEW.net_qty) IS DISTINCT FROM (OLD.passed_at,OLD.total_qty,OLD.net_qty)
+      -- A qualifying fill and the human decision must be separate
+      -- transactions, including when a savepoint has already been released.
+      IF market_maker_control_current_write(OLD.xmin)
+        OR (NEW.passed_at,NEW.total_qty,NEW.net_qty) IS DISTINCT FROM (OLD.passed_at,OLD.total_qty,OLD.net_qty)
         OR NEW.expansion_control_generation IS DISTINCT FROM r.control_generation+1
         OR NEW.expansion_generation IS DISTINCT FROM r.generation+1
         OR NOT market_maker_control_assets_valid(t.market_id) OR market_maker_control_held(t.market_id)
@@ -415,6 +418,68 @@ CREATE TRIGGER market_maker_trial_observation_guard BEFORE INSERT OR UPDATE ON m
  FOR EACH ROW EXECUTE FUNCTION market_maker_trial_observation_guard();
 --> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION market_maker_trial_observation_guard() FROM PUBLIC,buddha_app;
+--> statement-breakpoint
+-- A constraint trigger's WHEN runs at INSERT, before an intake updates
+-- the observation or a fresh protection signal supersedes this trial.
+-- The first order's own fills precede its observation INSERT and are
+-- covered by orders_confirm_trial_observation and the exact guard above.
+CREATE FUNCTION market_maker_trial_fill_eligible(mid uuid, fid bigint, incoming uuid, filled_at timestamptz)
+RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+  -- Intake already owns this lock. A direct writer with a fill row
+  -- cannot wait behind a different transaction holding the market.
+  IF NOT pg_try_advisory_xact_lock(hashtext(mid::text)) THEN
+    RAISE EXCEPTION 'market busy during trial fill' USING ERRCODE='lock_not_available';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM (SELECT id,state,trial_after_fill_id FROM market_maker_protection_events
+      WHERE market_id=mid ORDER BY id DESC LIMIT 1) t
+    JOIN market_maker_trial_observations w ON w.trial_id=t.id
+    JOIN orders first_quote ON first_quote.id=w.first_order_id
+    JOIN orders intake ON intake.id=incoming
+    WHERE t.state='trial' AND w.passed_at IS NULL AND fid>t.trial_after_fill_id
+      AND intake.arrival_seq>=first_quote.arrival_seq
+      AND filled_at>=w.started_at AND filled_at<w.deadline
+  ) THEN RETURN false; END IF;
+  RETURN market_maker_trial_incident(mid) IS NULL;
+END;
+$$;
+--> statement-breakpoint
+-- The observation guard enforces exact signed totals on every write.
+-- Each new fill must be covered by that write. Compare the positive
+-- quantity through this fill rather than the eventual transaction total:
+-- later intakes can already be trading under a latched pass or protection,
+-- even in the same millisecond. A later trial's cursor excludes this fill.
+CREATE FUNCTION fills_confirm_trial_observation() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM (SELECT id,trial_after_fill_id FROM market_maker_protection_events
+      WHERE market_id=NEW.market_id AND state='trial' AND trial_after_fill_id<NEW.id
+      ORDER BY id DESC LIMIT 1) t
+    JOIN market_maker_trial_observations w ON w.trial_id=t.id
+    JOIN orders first_quote ON first_quote.id=w.first_order_id
+    WHERE market_maker_control_current_write(w.xmin)
+      AND w.total_qty >= (SELECT sum(f.qty) FROM fills f
+        JOIN orders o ON o.id=f.incoming_order_id
+        WHERE f.market_id=NEW.market_id AND f.id>t.trial_after_fill_id AND f.id<=NEW.id
+          AND o.arrival_seq>=first_quote.arrival_seq
+          AND f.created_at>=w.started_at AND f.created_at<w.deadline
+          AND (f.incoming_account_type='market_maker' OR f.resting_account_type='market_maker'))
+  ) THEN
+    RAISE EXCEPTION 'trial fill requires an updated observation' USING ERRCODE='check_violation';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER fills_confirm_trial_observation AFTER INSERT ON fills
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (
+   (NEW.incoming_account_type='market_maker' OR NEW.resting_account_type='market_maker')
+   AND market_maker_trial_fill_eligible(NEW.market_id,NEW.id,NEW.incoming_order_id,NEW.created_at))
+ EXECUTE FUNCTION fills_confirm_trial_observation();
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION fills_confirm_trial_observation() FROM PUBLIC,buddha_app;
 --> statement-breakpoint
 CREATE FUNCTION market_maker_trial_expansion_applied() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
