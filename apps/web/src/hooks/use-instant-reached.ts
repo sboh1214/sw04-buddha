@@ -18,17 +18,20 @@ import { instantWait, tickingNow } from '@/lib/datetime';
  * Without one, the browser's clock. Never a clock read in render: the first render — the server's
  * HTML — says not come, the caller drawing the API's own flag for it, and the timer runs in an
  * effect. `onReached` runs once `at` comes on screen (the detail reads the market again then).
+ * A server read proving the timer fired early may supply a stable `correction`. The new clock
+ * counts elapsed time from receipt of that read, including across remounts.
  */
 export function useInstantReached(
   at: string | null,
-  anchor?: number,
+  anchor?: number | { serverAt: number; observedAt: number },
   onReached?: () => void,
 ): boolean {
-  // The instant the timer saw come; a later one is waited for afresh.
-  const [reachedAt, setReachedAt] = useState<string | null>(null);
+  const correction = typeof anchor === 'object' ? anchor : undefined;
+  const [reached, setReached] = useState<{ at: string; correction: typeof correction }>();
   // The monotonic origin the anchor's elapsed time counts from, taken once (as CountdownBadge's).
   const originRef = useRef<number | undefined>(undefined);
-  const [anchorAt] = useState(anchor);
+  const [initialAnchor] = useState(typeof anchor === 'number' ? anchor : undefined);
+  const anchorAt = correction?.serverAt ?? initialAnchor;
   const reachedRef = useRef(onReached);
   useEffect(() => {
     reachedRef.current = onReached;
@@ -40,13 +43,13 @@ export function useInstantReached(
   }, []);
   useEffect(() => {
     if (at === null) return;
-    const startedAt = originRef.current ?? performance.now();
+    const startedAt = correction?.observedAt ?? originRef.current ?? performance.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const check = () => {
       const now = tickingNow(anchorAt, performance.now() - startedAt, Date.now());
       const wait = instantWait(at, now);
       if (wait === null) {
-        setReachedAt(at);
+        setReached({ at, correction });
         reachedRef.current?.();
         return;
       }
@@ -55,6 +58,6 @@ export function useInstantReached(
     // Never synchronously in the effect body (`react-hooks/set-state-in-effect`).
     timer = setTimeout(check, 0);
     return () => clearTimeout(timer);
-  }, [at, anchorAt]);
-  return at !== null && reachedAt === at;
+  }, [at, anchorAt, correction]);
+  return at !== null && reached?.at === at && reached.correction === correction;
 }
