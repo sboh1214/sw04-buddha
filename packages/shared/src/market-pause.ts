@@ -160,6 +160,8 @@ export const MARKET_PAUSE_PATH_END_KINDS = {
  *   the pause's (`afterPause`, the database clock's).
  */
 export const MARKET_PAUSE_REFUSALS = {
+  nextNoticeAt: { notAfterNow: 'not after now' },
+  expectedRevision: { stale: 'stale' },
   status: { notOpen: 'not open', notPaused: 'not paused' },
   closeAt: { closed: 'closed' },
   pause: { pending: 'pending', stale: 'stale' },
@@ -222,6 +224,7 @@ export const pauseMarketBodySchema = z
     note: approvalReasonSchema,
     /** A new public note needs an explicit acknowledgement; old clients fail before writes. */
     publicNoteConfirmed: z.literal(true),
+    nextNoticeAt: storableInstantSchema,
     resultPublishedAt: storableInstantSchema.nullish(),
     expectedAccountId: expectedAccountIdSchema,
   })
@@ -243,6 +246,29 @@ export const pauseMarketBodySchema = z
   })
   .meta({ id: 'PauseMarketBody' });
 export type PauseMarketBody = z.infer<typeof pauseMarketBodySchema>;
+
+export const appendPauseNoticeBodySchema = z
+  .object({
+    pauseId: z.uuid(),
+    expectedRevision: z.int32().nonnegative(),
+    note: approvalReasonSchema,
+    publicNoteConfirmed: z.literal(true),
+    nextNoticeAt: storableInstantSchema,
+    expectedAccountId: expectedAccountIdSchema,
+  })
+  .meta({ id: 'AppendPauseNoticeBody' });
+export type AppendPauseNoticeBody = z.infer<typeof appendPauseNoticeBodySchema>;
+
+/** Public fields only. A missing list means the previous API is still in use. */
+export const marketPauseNoticeSchema = z
+  .object({
+    revision: z.int32().positive(),
+    note: z.string(),
+    confirmedAt: z.iso.datetime(),
+    nextNoticeAt: z.iso.datetime(),
+  })
+  .meta({ id: 'MarketPauseNotice' });
+export type MarketPauseNotice = z.infer<typeof marketPauseNoticeSchema>;
 
 /**
  * `POST /admin/markets/:id/pause-decisions` (PAUSED): the pause the request is about — the one its
@@ -355,12 +381,20 @@ export interface MarketEarlyClosedPayload {
  * with `market_update`'s snapshot of the market before and after.
  */
 export interface MarketPauseActionPayload {
+  nextNoticeAt?: string;
   pauseId: string;
   reason: MarketPauseReason;
   note: string;
   resultPublishedAt: string | null;
   before: unknown;
   after: unknown;
+}
+
+export interface MarketPauseNoticeActionPayload {
+  pauseId: string;
+  revision: number;
+  note: string;
+  nextNoticeAt: string;
 }
 
 /** `market_pause_decision_request`'s payload: the request it opened and what it asks for. */
@@ -411,6 +445,7 @@ export interface MarketPauseDecisionRetractActionPayload {
  */
 export const adminMarketPauseSchema = z
   .object({
+    notices: z.array(marketPauseNoticeSchema).optional(),
     id: z.uuid(),
     reason: marketPauseReasonSchema,
     note: z.string(),
@@ -463,6 +498,7 @@ export type MarketPauseDecisionLogEntry = z.infer<typeof marketPauseDecisionLogE
 /** `AdminMarket.pause`, in every status (#114): the pauses, the waiting request, every request. */
 export const adminMarketPauseStateSchema = z
   .object({
+    noticesSupported: z.literal(true).optional(),
     /**
      * Every pause of the market, the newest first: the first is the current one while it has no
      * end (`endedAt` null) — at most one has none.

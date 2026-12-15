@@ -161,6 +161,7 @@ describe('작업 이력 classification (#145, ADR-0164; 145-12, 145-13)', () => 
     expect(byKind('pause')).toEqual(
       [
         'market_pause',
+        'market_pause_notice',
         'market_pause_decision_request',
         'market_pause_decision_approve',
         'market_pause_decision_reject',

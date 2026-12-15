@@ -30,6 +30,7 @@ import {
   pauseDecisionRefusal,
   type AdminMarket,
   type AdminMarketPauseDecisionItem,
+  type AppendPauseNoticeBody,
   type ApprovePauseDecisionBody,
   type CursorQuery,
   type MarketPauseActionPayload,
@@ -39,12 +40,13 @@ import {
   type MarketPauseDecisionRequestActionPayload,
   type MarketPauseDecisionRequestPayload,
   type MarketPauseDecisionRetractActionPayload,
+  type MarketPauseNoticeActionPayload,
   type PauseMarketBody,
   type RejectPauseDecisionBody,
   type RequestPauseDecisionBody,
   type WithoutExpectedAccount,
 } from '@buddha/shared';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { ApprovalService, approvalNotAllowed } from '../approvals/approval.service.js';
 import { AppError } from '../common/errors/app-error.js';
 import { clockTimestamp } from '../infra/db/clock.js';
@@ -53,6 +55,7 @@ import { MarketJobs } from '../jobs/market-jobs.service.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
 import { type Page } from '../wallet/wallet.service.js';
 import { MarketAdminService, decisionInstant, snapshot } from './market-admin.service.js';
+import { assertMarketConflictAdmin } from './market-conflicts.js';
 import { fieldError, lockedMarketRow, type Tx } from './market-item-rules.js';
 import { lockMarket } from './market-lock.js';
 import {
@@ -93,6 +96,8 @@ const REFUSAL_MESSAGES: {
       'This pause closes early only: a pause for an early result, or a market its rules cannot ' +
       'judge, is not resumed',
   },
+  nextNoticeAt: { notAfterNow: 'The next notice must be scheduled after this confirmation' },
+  expectedRevision: { stale: 'The notice revision has changed' },
   resultPublishedAt: {
     required: 'An early_result pause records when the result was published',
     earlyResultOnly: 'Only an early_result pause records when the result was published',
@@ -104,6 +109,27 @@ const REFUSAL_MESSAGES: {
 function refused<P extends RefusalPath>(path: P, refusal: keyof Refusals[P]): AppError {
   const detail = MARKET_PAUSE_REFUSALS[path][refusal] as string;
   return fieldError(path, REFUSAL_MESSAGES[path][refusal], detail);
+}
+
+/** Both write routes require publicNoteConfirmed=true. Never copy an older pause's note. */
+async function recordNotice(
+  tx: Tx,
+  adminId: string,
+  pauseId: string,
+  revision: number,
+  body: Pick<AppendPauseNoticeBody, 'note' | 'publicNoteConfirmed' | 'nextNoticeAt'>,
+  confirmedAt: Date,
+) {
+  const nextNoticeAt = new Date(body.nextNoticeAt);
+  if (nextNoticeAt.getTime() <= confirmedAt.getTime()) throw refused('nextNoticeAt', 'notAfterNow');
+  const notice = { pauseId, revision, note: body.note };
+  await tx
+    .insert(schema.marketPauseNotices)
+    .values({ ...notice, confirmedAt, nextNoticeAt, adminId });
+  return {
+    ...notice,
+    nextNoticeAt: nextNoticeAt.toISOString(),
+  } satisfies MarketPauseNoticeActionPayload;
 }
 
 /** A next path the pause's reason refuses (`pauseDecisionRefusal`), with its message. */
@@ -158,7 +184,8 @@ const END_SKIPS: Readonly<Record<EndPauseSkipReason, () => AppError>> = {
  *   or approve (only the requester decides nothing of theirs).
  *
  * Every write here is one transaction with its `admin_actions` row (`market_pause`,
- * `market_pause_decision_request|approve|reject|retract`), under MarketAdminService's lock order:
+ * `market_pause_notice`, `market_pause_decision_request|approve|reject|retract`), under
+ * MarketAdminService's lock order:
  * the market lock (`lockMarket`), the market row FOR UPDATE, then the shared admin-roles lock and
  * the request row (ApprovalService). So a pause write serialises with the worker's close and with
  * every other writer of the market — of two approvals at once the second finds the request decided
@@ -179,7 +206,7 @@ const END_SKIPS: Readonly<Record<EndPauseSkipReason, () => AppError>> = {
  * of its 재개 or 조기 마감 — the recovery — cancels them the same way at the decision's instant,
  * before the status changes (`endMarketPause`, 결정 4 #178 rows). Both take the market's orders and
  * their owners' Coin accounts (`lockMarketOrders`) before the clock, so balance rows come last: the
- * pause right after the market row (it takes no admin-roles lock), the decision's approval after
+ * pause after the shared admin-roles lock (#462), the decision's approval after
  * the row and `decidable`'s shared admin-roles lock. A refusal rolls every cancel back. Last in
  * the transaction, its one `createNotifications` call: the members' 거래 notices (#134, ADR-0158;
  * 52-3·52-4) — one `orders_cancelled` per member whose orders a pause or an approved end cancelled
@@ -230,6 +257,7 @@ export class MarketPauseService {
     const { market, book, notified } = await this.db.transaction(async (tx) => {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
+      await assertMarketConflictAdmin(tx, adminId);
       // Its resting orders and their owners' Coin accounts, before the clock (#178): the pause
       // cancels them at its instant (but for `ledger_failure`, whose orders wait for the recovery).
       const orders = await lockMarketOrders(tx, id);
@@ -249,6 +277,7 @@ export class MarketPauseService {
         resultPublishedAt: body.resultPublishedAt == null ? null : new Date(body.resultPublishedAt),
       });
       if (!result.paused) throw PAUSE_SKIPS[result.reason]();
+      const notice = await recordNotice(tx, adminId, result.pause.id, 1, body, now);
       const tags = await marketTagNames(tx, id);
       const sources = await readMarketSources(tx, id);
       const { pause } = result;
@@ -256,11 +285,12 @@ export class MarketPauseService {
         adminId,
         type: 'market_pause',
         targetType: 'market',
-        targetId: id,
+        targetId: current.id,
         payload: {
           pauseId: pause.id,
           reason: pause.reason,
           note: pause.note,
+          nextNoticeAt: notice.nextNoticeAt,
           resultPublishedAt: pause.resultPublishedAt?.toISOString() ?? null,
           before: snapshot(current, tags, sources),
           after: snapshot(result.market, tags, sources),
@@ -303,6 +333,62 @@ export class MarketPauseService {
       this.publisher.publishBook(book.marketIds, book.at),
       ...this.publishNotified(notified, book.at),
     ]);
+    return market;
+  }
+
+  /**
+   * #462: a public update belongs to the exact episode and revision the admin saw.
+   * A pending decision or a scheduled close awaiting ledger recovery does not end a
+   * pause. Only its actual end does. Re-announce the unchanged status after commit
+   * so readers refetch, without creating a second transition or notifying holders.
+   */
+  async appendNotice(
+    adminId: string,
+    id: string,
+    body: WithoutExpectedAccount<AppendPauseNoticeBody>,
+  ): Promise<AdminMarket> {
+    const market = await this.db.transaction(async (tx) => {
+      await lockMarket(tx, id);
+      const current = await lockedMarketRow(tx, id);
+      await assertMarketConflictAdmin(tx, adminId);
+      if (current.status !== 'paused') throw refused('status', 'notPaused');
+      const pause = await lastingPause(tx, current);
+      if (pause.id !== body.pauseId.toLowerCase()) throw refused('pause', 'stale');
+      const notices = schema.marketPauseNotices;
+      const [latest] = await tx
+        .select({ revision: notices.revision })
+        .from(notices)
+        .where(eq(notices.pauseId, pause.id))
+        .orderBy(desc(notices.revision))
+        .limit(1);
+      if ((latest?.revision ?? 0) !== body.expectedRevision) {
+        throw refused('expectedRevision', 'stale');
+      }
+      const now = await clockTimestamp(tx);
+      const payload = await recordNotice(
+        tx,
+        adminId,
+        pause.id,
+        body.expectedRevision + 1,
+        body,
+        now,
+      );
+      await tx.insert(schema.adminActions).values({
+        adminId,
+        type: 'market_pause_notice',
+        targetType: 'market',
+        targetId: current.id,
+        payload,
+        createdAt: now,
+      });
+      return this.markets.toAdminMarket(
+        tx,
+        current,
+        await marketTagNames(tx, id),
+        await readMarketSources(tx, id),
+      );
+    });
+    await this.markets.publishStatus(market);
     return market;
   }
 

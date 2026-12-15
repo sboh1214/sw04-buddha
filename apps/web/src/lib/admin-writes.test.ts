@@ -99,7 +99,8 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
   // 마감 요청 (naming the pause its dialog opened on) from their dialogs, then 승인 · 반려 · 철회
   // (each naming the request in its path)
   '../app/admin/markets/[id]/market-pause-dialogs.tsx': [
-    'body: {\n            reason,\n            note,\n            publicNoteConfirmed: true,\n            resultPublishedAt,\n            expectedAccountId: by,\n          },',
+    'body: {\n            reason,\n            note,\n            publicNoteConfirmed: true,\n            nextNoticeAt,\n            resultPublishedAt,\n            expectedAccountId: by,\n          },',
+    'body: {\n            pauseId,\n            expectedRevision,\n            note,\n            publicNoteConfirmed: true,\n            nextNoticeAt,\n            expectedAccountId: by,\n          },',
     'body: { pauseId, path, reviewResult, reason, expectedAccountId: by },',
     'body: { reason, expectedAccountId: by },',
     'body: { expectedAccountId: by },',
@@ -323,10 +324,10 @@ describe('the admin the admin writes name (ADR-0092)', () => {
       // the confirms of 승인, 반려 and 철회 (#80)
       '../app/admin/markets/[id]/market-supplement-dialogs.tsx': 3,
       // the buttons opening 거래 일시 중단 (and the 의미 변경 반려's offer of it), 재개·조기 마감 요청,
-      // 승인, 반려 and 철회 (#114)
-      '../app/admin/markets/[id]/market-pause-panel.tsx': 6,
-      // the confirms of 거래 일시 중단, 재개·조기 마감 요청, 승인, 반려 and 철회 (#114)
-      '../app/admin/markets/[id]/market-pause-dialogs.tsx': 5,
+      // 승인, 반려 and 철회 (#114), and 공개 안내 추가 (#462)
+      '../app/admin/markets/[id]/market-pause-panel.tsx': 7,
+      // 거래 일시 중단, 재개·조기 마감 요청, 승인, 반려, 철회 and 공개 안내 추가
+      '../app/admin/markets/[id]/market-pause-dialogs.tsx': 6,
       // the buttons opening 판정 등록, 판정 정정 (#176), 승인, 반려 and 철회, the form's fields and its
       // 판정 등록 (#152)
       '../app/admin/markets/[id]/market-judgement-panel.tsx': 7,
@@ -835,6 +836,7 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       '../app/admin/markets/[id]/market-pause-panel.tsx': [
         "disabled={operatorId === undefined}\n          onClick={() => onOpen('offer')}",
         "disabled={operatorId === undefined}\n      onClick={() => onOpen('pause')}",
+        "disabled={operatorId === undefined}\n        onClick={() => onOpen('notice')}",
         "disabled={operatorId === undefined}\n        onClick={() => onOpen('request')}",
         "disabled={operatorId === undefined || requester !== false || !approvable}\n          onClick={() => onOpen('approve')}",
         "disabled={operatorId === undefined || requester !== false}\n          onClick={() => onOpen('reject')}",

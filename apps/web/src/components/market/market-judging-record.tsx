@@ -12,7 +12,7 @@ import {
 } from '@chakra-ui/react';
 import { JUDGEMENT_INCIDENT_STATUSES, type MarketStatus } from '@buddha/shared';
 import NextLink from 'next/link';
-import { type ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { DateTimeText } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
 import { fillBusinessInfo } from '@/legal/business-info';
@@ -39,9 +39,11 @@ export type JudgingRecordMarket = Pick<
   | 'judgementTimeZone'
   | 'judgingRecord'
   | 'judgingRecordStale'
+  | 'publicReadRejected'
 >;
 type Judgement = Market['judgingRecord']['versions'][number];
 type Pause = Market['judgingRecord']['pauses'][number];
+type PauseNotice = NonNullable<Pause['notices']>[number];
 type Correction = NonNullable<Market['judgingRecord']['correction']>;
 
 // The notice and timeline must name the same published source (#461).
@@ -156,7 +158,7 @@ export function MarketJudgingRecord({
         </Stack>
       </Card.Header>
       <Card.Body>
-        {market?.judgingRecordStale ? (
+        {market?.judgingRecordStale || market?.publicReadRejected ? (
           <Text color="fg.muted" data-testid={`${testId}-stale`}>
             {copy.judgingRecordStale}
           </Text>
@@ -564,7 +566,45 @@ function CorrectionEntry({
   );
 }
 
+/** Only the active notice can be overdue. Past estimates remain part of the record. */
+export function PauseNoticeTimes({
+  notice,
+  zone,
+  id,
+  overdue,
+}: {
+  notice: PauseNotice;
+  zone: string | null;
+  id: string;
+  overdue?: boolean;
+}) {
+  return (
+    <>
+      <TimeRow
+        label={copy.marketPauseConfirmedAt}
+        iso={notice.confirmedAt}
+        zone={zone}
+        id={`${id}-confirmed-at`}
+      />
+      <RuleRow label={copy.marketPauseNextNoticeAt} testId={`${id}-next`}>
+        <DateTimeText iso={notice.nextNoticeAt} judgementTimeZone={zone} testId={`${id}-next`} />
+        {overdue && (
+          <Badge colorPalette="orange" variant="subtle" ms="2" data-testid={`${id}-next-passed`}>
+            {copy.marketPauseNextNoticePassed}
+          </Badge>
+        )}
+      </RuleRow>
+    </>
+  );
+}
+
 function PauseEntry({ value, zone, id }: { value: Pause; zone: string | null; id: string }) {
+  // A new pause publishes its note as revision 1 at pausedAt. A legacy pause
+  // may first acquire a public notice much later. Keep the original once.
+  const original = value.notices?.find(
+    (notice) =>
+      notice.revision === 1 && notice.confirmedAt === value.pausedAt && notice.note === value.note,
+  );
   const endedLabel =
     value.endKind === 'resumed'
       ? copy.judgingResumedAt
@@ -576,7 +616,7 @@ function PauseEntry({ value, zone, id }: { value: Pause; zone: string | null; id
       <TextRow label={copy.judgingPauseReason} id={`${id}-reason`}>
         {PAUSE_REASON_LABEL[value.reason]}
       </TextRow>
-      {value.note !== null && (
+      {value.note !== null && !original && (
         <TextRow label={copy.judgingPauseNote} id={`${id}-note`}>
           {value.note}
         </TextRow>
@@ -590,6 +630,24 @@ function PauseEntry({ value, zone, id }: { value: Pause; zone: string | null; id
           id={`${id}-result-published`}
         />
       )}
+      {value.notices?.map((notice) => {
+        const noticeId = `${id}-notice-${String(notice.revision)}`;
+        return (
+          <Fragment key={notice.revision}>
+            <TextRow
+              label={notice === original ? copy.judgingPauseNote : copy.judgingPauseUpdate}
+              id={`${noticeId}-note`}
+            >
+              {notice === original ? (
+                <span data-testid={`${id}-note`}>{notice.note}</span>
+              ) : (
+                notice.note
+              )}
+            </TextRow>
+            <PauseNoticeTimes notice={notice} zone={zone} id={noticeId} />
+          </Fragment>
+        );
+      })}
       {value.reviewResult !== null && (
         <TextRow label={copy.judgingPauseReview} id={`${id}-review`}>
           {PAUSE_REVIEW_RESULT_LABEL[value.reviewResult]}

@@ -1576,7 +1576,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Pause an open market’s trading (거래 일시 중단) by one admin, at once: one of the three reasons, a public note with explicit publicNoteConfirmed=true and, for an early result, when the result was published — not after the pause. The close still comes on schedule; resuming or closing early is another admin’s approval of a next-path request */
+        /** Pause an open market’s trading (거래 일시 중단) by one admin, at once: one of the three reasons, a public note with explicit publicNoteConfirmed=true, a future nextNoticeAt and, for an early result, when the result was published — not after the pause. The close still comes on schedule; resuming or closing early is another admin’s approval of a next-path request */
         post: operations["adminPauseMarket"];
         delete?: never;
         options?: never;
@@ -1646,6 +1646,23 @@ export type paths = {
         put?: never;
         /** Retract a waiting next path the acting admin requested (철회), in any status, before anyone decides it; nothing changes */
         post: operations["adminRetractMarketPauseDecision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{id}/pause-notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Append a confirmed public note and a future nextNoticeAt to the current pause. One admin names the pause and its latest notice revision (0 if none). Trading and pending decisions are unchanged */
+        post: operations["adminAppendPauseNotice"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7069,6 +7086,7 @@ export type components = {
             /** Format: uuid */
             id: string;
             note: string;
+            notices?: components["schemas"]["MarketPauseNotice"][];
             /** Format: date-time */
             pausedAt: string;
             pausedBy: components["schemas"]["AdminAccountActor"] | null;
@@ -7100,6 +7118,8 @@ export type components = {
         AdminMarketPauseState: {
             history: components["schemas"]["AdminMarketPause"][];
             log: components["schemas"]["MarketPauseDecisionLogEntry"][];
+            /** @enum {boolean} */
+            noticesSupported?: true;
             pending: components["schemas"]["MarketPauseDecisionPending"] | null;
         };
         AdminMarketRecommendations: {
@@ -7246,7 +7266,7 @@ export type components = {
             /** @enum {string} */
             source: "market_event" | "admin_action" | "settlement_step";
             /** @enum {string} */
-            type: "fill_classification_request" | "fill_classification_approve" | "fill_classification_reject" | "fill_classification_retract" | "market_conflict_declare" | "reconciliation_run" | "reconciliation_recovery_request" | "reconciliation_recovery_approve" | "reconciliation_recovery_reject" | "reconciliation_recovery_retract" | "market_create" | "market_update" | "market_submit" | "market_approve" | "market_semantic_review" | "market_draft_discard" | "market_draft_request" | "market_reject" | "market_revert" | "market_reschedule" | "market_supplement_request" | "market_supplement_approve" | "market_supplement_reject" | "market_supplement_retract" | "market_pause" | "market_pause_decision_request" | "market_pause_decision_approve" | "market_pause_decision_reject" | "market_pause_decision_retract" | "market_judgement_request" | "market_judgement_approve" | "market_judgement_reject" | "market_judgement_retract" | "market_dispute_dismiss" | "market_dispute_accept" | "market_delay_record" | "market_open" | "market_close" | "market_resolve" | "market_link" | "market_unlink" | "market_news_create" | "market_news_update" | "market_news_delete" | "market_recommendation_change" | "proposal_adopt" | "proposal_link" | "market_price_protection_change" | "market_assigned_admin_change" | "market_known_result_hold_set" | "market_known_result_hold_release" | "market_cancel_request" | "market_cancel_approve" | "market_cancel_reject" | "market_cancel_retract" | "market_settlement_retry" | "market_judgement_incident_register" | "market_judgement_incident_confirm" | "market_judgement_incident_dismiss" | "market_judgement_incident_retract" | "market_judgement_compensation_request" | "market_judgement_compensation_approve" | "market_judgement_compensation_reject" | "market_judgement_compensation_retract" | "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "seed_withdrawn" | "seed_scheduled" | "approval_released" | "known_result_hold_set" | "known_result_hold_released" | "settlement_step";
+            type: "fill_classification_request" | "fill_classification_approve" | "fill_classification_reject" | "fill_classification_retract" | "market_conflict_declare" | "reconciliation_run" | "reconciliation_recovery_request" | "reconciliation_recovery_approve" | "reconciliation_recovery_reject" | "reconciliation_recovery_retract" | "market_create" | "market_update" | "market_submit" | "market_approve" | "market_semantic_review" | "market_draft_discard" | "market_draft_request" | "market_reject" | "market_revert" | "market_reschedule" | "market_supplement_request" | "market_supplement_approve" | "market_supplement_reject" | "market_supplement_retract" | "market_pause" | "market_pause_notice" | "market_pause_decision_request" | "market_pause_decision_approve" | "market_pause_decision_reject" | "market_pause_decision_retract" | "market_judgement_request" | "market_judgement_approve" | "market_judgement_reject" | "market_judgement_retract" | "market_dispute_dismiss" | "market_dispute_accept" | "market_delay_record" | "market_open" | "market_close" | "market_resolve" | "market_link" | "market_unlink" | "market_news_create" | "market_news_update" | "market_news_delete" | "market_recommendation_change" | "proposal_adopt" | "proposal_link" | "market_price_protection_change" | "market_assigned_admin_change" | "market_known_result_hold_set" | "market_known_result_hold_release" | "market_cancel_request" | "market_cancel_approve" | "market_cancel_reject" | "market_cancel_retract" | "market_settlement_retry" | "market_judgement_incident_register" | "market_judgement_incident_confirm" | "market_judgement_incident_dismiss" | "market_judgement_incident_retract" | "market_judgement_compensation_request" | "market_judgement_compensation_approve" | "market_judgement_compensation_reject" | "market_judgement_compensation_retract" | "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "seed_withdrawn" | "seed_scheduled" | "approval_released" | "known_result_hold_set" | "known_result_hold_released" | "settlement_step";
         };
         AdminMarketWorkRelatedMarket: {
             /** Format: uuid */
@@ -8026,6 +8046,17 @@ export type components = {
         AnswerInterestsStepBody: {
             categoryIds: number[];
             expectedAccountId: string;
+        };
+        AppendPauseNoticeBody: {
+            expectedAccountId: string;
+            expectedRevision: number;
+            /** Format: date-time */
+            nextNoticeAt: string;
+            note: string;
+            /** Format: uuid */
+            pauseId: string;
+            /** @enum {boolean} */
+            publicNoteConfirmed: true;
         };
         ApplyMarketMakerSettingsBody: {
             baseControlGeneration: string;
@@ -9425,6 +9456,14 @@ export type components = {
         };
         /** @enum {string} */
         MarketPauseEndKind: "resumed" | "early_closed" | "closed_at_close";
+        MarketPauseNotice: {
+            /** Format: date-time */
+            confirmedAt: string;
+            /** Format: date-time */
+            nextNoticeAt: string;
+            note: string;
+            revision: number;
+        };
         /** @enum {string} */
         MarketPausePath: "resume" | "early_close";
         /** @enum {string} */
@@ -10101,6 +10140,8 @@ export type components = {
         Password: string;
         PauseMarketBody: {
             expectedAccountId: string;
+            /** Format: date-time */
+            nextNoticeAt: string;
             note: string;
             /** @enum {boolean} */
             publicNoteConfirmed: true;
@@ -10530,6 +10571,7 @@ export type components = {
             endedAt: string | null;
             endKind: components["schemas"]["MarketPauseEndKind"] | null;
             note: string | null;
+            notices?: components["schemas"]["MarketPauseNotice"][];
             /** Format: date-time */
             pausedAt: string;
             reason: components["schemas"]["MarketPauseReason"];
@@ -20829,6 +20871,87 @@ export interface operations {
                 };
             };
             /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminAppendPauseNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppendPauseNoticeBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminMarket"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
             409: {
                 headers: {
                     [name: string]: unknown;

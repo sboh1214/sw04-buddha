@@ -2134,12 +2134,30 @@ export const copy = {
   adminMarketPausedBy: '중단한 관리자',
   adminMarketPausedAt: '중단 시각',
   adminMarketPauseResultPublishedAt: '결과 공개 시각',
+  adminMarketPauseNoticesUnsupported:
+    '중단 안내를 저장할 수 없습니다. 잠시 뒤 화면을 새로 고쳐 주세요.',
+  adminMarketPauseNoticeLatest: '최근 공개 안내',
+  adminMarketPauseNoticeHistory: '공개 안내 기록',
+  adminMarketPauseNoticeRequired: '다음 안내 시각 필요',
+  adminMarketPauseNoticeOverdue: '갱신 대기',
+  adminMarketPauseNoticeConfirmedAt: '확인 시각',
+  adminMarketPauseNoticeNext: '다음 안내 예정 시각',
+  adminMarketPauseNoticeNextHint:
+    '지금보다 늦은 시각을 KST로 입력해 주세요. 이 시각이 되어도 거래가 자동으로 재개되지는 않습니다.',
+  adminMarketPauseNoticeAdd: '공개 안내 추가',
+  adminMarketPauseNoticeBody:
+    '관리자 한 명이 등록하면 바로 공개됩니다. 이전 기록은 남고 거래 중단과 재개·조기 마감 요청은 그대로 유지됩니다.',
+  adminMarketPauseNoticeAdded: '거래 중단 안내를 추가했습니다.',
+  errMarketPauseNoticeTime: '다음 안내 예정 시각을 확인해 주세요.',
+  errMarketPauseNoticeFuture: '다음 안내 예정 시각은 지금보다 늦어야 합니다.',
+  errMarketPauseNoticeChanged:
+    '중단 상태나 공개 안내가 바뀌었습니다. 창을 닫고 최신 기록을 확인해 주세요.',
   // 일시 중단 창.
   adminMarketPauseTitle: '거래를 일시 중단합니다',
   adminMarketPauseBody:
     '일시 중단하면 바로 거래가 멈추고 공개 화면에 거래 일시 중단으로 보입니다. 걸려 있던 대기 주문은 모두 취소됩니다(담보·원장 장애로 멈추면 재개·조기 마감을 승인할 때 취소됩니다). 거래 마감 시각은 그대로입니다. 재개나 조기 마감은 다른 관리자의 승인으로 합니다.',
   adminMarketPauseNoteHint:
-    '무슨 일이 있었는지 적어 주세요. 이 설명과 중단·결과 공개 시각은 모든 방문자에게 보입니다. 개인정보나 내부 조사 메모는 넣지 마세요. 관리자의 신원은 공개하지 않습니다. 500자까지 쓸 수 있습니다.',
+    '무슨 일이 있었는지 적어 주세요. 이 설명과 확인 시각, 다음 안내 예정 시각은 모든 방문자에게 보입니다. 조기 결과라면 결과 공개 시각도 보입니다. 개인정보나 내부 조사 메모는 넣지 마세요. 관리자의 신원은 공개하지 않습니다. 500자까지 쓸 수 있습니다.',
   adminMarketPausePublicNoteConfirm: '이 설명이 모든 방문자에게 공개되는 것을 확인했습니다.',
   errMarketPausePublicNoteConfirm: '설명의 공개 여부를 확인해 주세요.',
   adminMarketPauseResultPublishedAtHint:
@@ -4659,6 +4677,9 @@ export const copy = {
   // 시각이 지나면 열리지 않는다(ADR-0100).
   marketScheduledNotice: '아직 열리지 않은 시장입니다. 지금은 거래할 수 없습니다.',
   marketPausedNotice: '거래가 일시 중단된 시장입니다. 지금은 거래할 수 없습니다.',
+  marketPauseConfirmedAt: '확인 시각',
+  marketPauseNextNoticeAt: '다음 안내 예정 시각',
+  marketPauseNextNoticePassed: '갱신 대기',
   marketClosedNotice: '마감된 시장입니다. 더 이상 거래할 수 없습니다.',
   // 판정 지연(#173 11항, #22): 예정 판정 시각이 지난 거래 마감 시장. 늦어진 것만으로 결과를 정하지 않는다.
   // 운영자의 판정 지연 기록(#142)이 있으면 그 사유와 다음 검토 시각이 이 문장 아래 줄로 붙는다.
@@ -7188,6 +7209,7 @@ export const copy = {
   judgingPausedAt: '중단 시각',
   judgingPauseReason: '중단 사유',
   judgingPauseNote: '중단 설명',
+  judgingPauseUpdate: '중단 안내',
   judgingResultPublishedAt: '결과 공개 시각',
   judgingPauseReview: '중단 검토 결과',
   judgingResumedAt: '거래 재개 시각',

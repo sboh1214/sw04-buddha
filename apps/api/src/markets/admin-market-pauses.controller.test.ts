@@ -179,10 +179,20 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
 
   const marketUrl = (id: string) => `/api/v1/admin/markets/${id}`;
   const decisionsUrl = (id: string) => `${marketUrl(id)}/pause-decisions`;
+  const noticeBody = (pauseId: string, expectedRevision = 0) => ({
+    pauseId,
+    expectedRevision,
+    note: '안내를 다시 확인했습니다.',
+    publicNoteConfirmed: true,
+    nextNoticeAt: iso(Date.now() + HOUR_MS),
+  });
+  const append = (id: string, body: Record<string, unknown>, who = asker) =>
+    post(`${marketUrl(id)}/pause-notices`, who, body);
   /** 거래 일시 중단: a basis change and the note unless the payload says otherwise. */
   const pause = (id: string, who: TestUser = asker, payload: Record<string, unknown> = {}) =>
     post(`${marketUrl(id)}/pause`, who, {
       publicNoteConfirmed: true,
+      nextNoticeAt: iso(Date.now() + HOUR_MS),
       reason: 'basis_change',
       note: NOTE,
       ...payload,
@@ -399,7 +409,8 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     // The approval (#78) registered the close job at the close; the pause leaves it (#173 item 3).
     await t.app.get(MarketJobs).scheduleClose(market.id, market.closeAt, new Date());
     await listening(market.id, async (received) => {
-      const res = await pause(market.id, asker, { note: `  ${NOTE}  ` });
+      const nextNoticeAt = iso(Date.now() + HOUR_MS);
+      const res = await pause(market.id, asker, { note: `  ${NOTE}  `, nextNoticeAt });
       expect(res.statusCode).toBe(200);
       const answer = detail(res);
       const [row] = await pausesOf(market.id);
@@ -447,6 +458,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       });
       expect(answer.events[0]).toMatchObject({ type: 'paused', actorId: asker.id });
       expect(answer.pause).toEqual({
+        noticesSupported: true,
         history: [
           {
             id: row!.id,
@@ -454,6 +466,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
             note: NOTE,
             resultPublishedAt: null,
             pausedAt: at,
+            notices: [{ revision: 1, note: NOTE, confirmedAt: at, nextNoticeAt }],
             pausedBy: await actorOf(asker),
             reviewResult: null,
             endKind: null,
@@ -483,6 +496,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
           pauseId: row!.id,
           reason: 'basis_change',
           note: NOTE,
+          nextNoticeAt,
           resultPublishedAt: null,
           before: { status: 'open', closeAt: market.closeAt.toISOString() },
           after: { status: 'paused', closeAt: market.closeAt.toISOString() },
@@ -561,6 +575,10 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     const market = await opened();
     // The body's own: the reason (these three only), the note, the publication instant's rule.
     const cases: [Record<string, unknown>, string, string | null][] = [
+      [{ nextNoticeAt: undefined }, 'nextNoticeAt', null],
+      [{ nextNoticeAt: null }, 'nextNoticeAt', null],
+      [{ nextNoticeAt: '내일' }, 'nextNoticeAt', null],
+      [{ nextNoticeAt: iso(Date.now() - MINUTE_MS) }, 'nextNoticeAt', 'not after now'],
       [{ reason: 'bot_stop' }, 'reason', null],
       [{ note: '   ' }, 'note', null],
       [{ note: 'x'.repeat(501) }, 'note', null],
@@ -644,6 +662,165 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     expect((await pause(NO_REQUEST)).statusCode).toBe(404);
   });
 
+  // --- pause notices (#462) -------------------------------------------------------------------
+  it('publishes a manual ledger pause and each confirmed revision, preserving the original and the status key', async () => {
+    const market = await opened();
+    await createWatch(t.db, { userId: third.id, marketId: market.id });
+    const firstAt = iso(Date.now() + HOUR_MS);
+    const initial = await pause(market.id, asker, {
+      reason: 'ledger_failure',
+      nextNoticeAt: firstAt,
+    });
+    expect(initial.statusCode, initial.body).toBe(200);
+    const current = detail(initial).pause.history[0]!;
+    const first = { revision: 1, note: NOTE, confirmedAt: current.pausedAt, nextNoticeAt: firstAt };
+    expect(current.notices).toEqual([first]);
+    const events = await eventsFor(market.id);
+    const notifications = await t.db.select().from(schema.notifications);
+    expect(notifications).toHaveLength(1);
+    const body = { ...noticeBody(current.id, 1), nextNoticeAt: iso(Date.now() + 2 * HOUR_MS) };
+    const publisher = t.app.get(MarketPublisher);
+    const deliveries: number[] = [];
+    const sent = vi.spyOn(publisher, 'publishMarket').mockImplementation(async () => {
+      // A different connection already sees both records at publish time.
+      deliveries.push((await pauseActionsFor(market.id)).length);
+    });
+    try {
+      const res = await append(market.id, { ...body, note: `  ${body.note}  ` }, approver);
+      expect(res.statusCode, res.body).toBe(200);
+      const [latest, prior] = detail(res).pause.history[0]!.notices!;
+      expect(prior).toEqual(first);
+      const [, action] = await pauseActionsFor(market.id);
+      expect(latest).toEqual({
+        revision: 2,
+        confirmedAt: action!.createdAt.toISOString(),
+        note: body.note,
+        nextNoticeAt: body.nextNoticeAt,
+      });
+      expect(action).toMatchObject({
+        adminId: approver.id,
+        type: 'market_pause_notice',
+        targetType: 'market',
+        targetId: market.id,
+        payload: {
+          pauseId: current.id,
+          revision: 2,
+          note: body.note,
+          nextNoticeAt: body.nextNoticeAt,
+        },
+      });
+      const pub = await publicDetail(market.slug);
+      const history = data<Market>(pub).judgingRecord.pauses;
+      expect(history).toEqual(detail(res).judgingRecord.pauses);
+      expect(history[0]).toMatchObject({ note: NOTE, notices: [latest, first] });
+      expect(history[0]!.notices).toEqual([latest, first]);
+      for (const secret of [current.id, asker.id, approver.id, action!.id, 'adminId', 'pauseId']) {
+        expect(pub.body).not.toContain(secret);
+      }
+      expect(await eventsFor(market.id)).toEqual(events);
+      expect(await t.db.select().from(schema.notifications)).toEqual(notifications);
+      expect(deliveries).toEqual([2]);
+      expect(sent.mock.calls).toEqual([
+        [
+          market.id,
+          {
+            type: 'market:status',
+            marketId: market.id,
+            status: 'paused',
+            resolvedResult: null,
+            statusEventId: detail(initial).statusEventId,
+            ts: detail(initial).updatedAt,
+          },
+        ],
+      ]);
+    } finally {
+      sent.mockRestore();
+    }
+  });
+
+  it('updates a legacy pause without exposing its old private note or disturbing a pending decision', async () => {
+    const secret = `비공개 ${randomUUID()}`;
+    const { market, pause: current } = await paused({ note: secret });
+    const request = await requestDecision(market.id, { path: 'resume', reviewResult: 'judgeable' });
+    expect(request.statusCode).toBe(200);
+    const body = noticeBody(current.id);
+    const res = await append(market.id, body);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(detail(res).pause.pending).toEqual(detail(request).pause.pending);
+    expect(detail(res).pause.history[0]?.note).toBe(secret);
+    const pub = await publicDetail(market.slug);
+    expect(pub.body).not.toContain(secret);
+    expect(data<Market>(pub).judgingRecord.pauses[0]).toMatchObject({
+      note: null,
+      notices: [{ revision: 1, note: body.note, nextNoticeAt: body.nextNoticeAt }],
+    });
+    expect((await approve(market.id, await pendingId(market.id))).statusCode).toBe(200);
+    expectRefused(await append(market.id, noticeBody(current.id, 1)), 'status', 'not paused');
+    expect((await pause(market.id)).statusCode).toBe(200);
+    expectRefused(await append(market.id, noticeBody(current.id, 1)), 'pause', 'stale');
+    const renewed = data<Market>(await publicDetail(market.slug)).judgingRecord.pauses;
+    expect(renewed.map((p) => p.notices?.map((n) => n.note))).toEqual([[NOTE], [body.note]]);
+  });
+
+  it('requires an admin, explicit publication, a fresh revision and a future notice time before writing', async () => {
+    const { market, pause: current } = await paused();
+    const body = noticeBody(current.id);
+    const member = await signUpTestUser(t);
+    const sent = vi.spyOn(t.app.get(MarketPublisher), 'publishMarket');
+    try {
+      expect((await append(market.id, body, member)).statusCode).toBe(403);
+      expect((await append(NO_REQUEST, body)).statusCode).toBe(404);
+      for (const [key, value] of [
+        ['publicNoteConfirmed', false],
+        ['publicNoteConfirmed', 'true'],
+        ['note', '  '],
+        ['expectedRevision', -1],
+        ['expectedRevision', undefined],
+        ['nextNoticeAt', undefined],
+      ] as const) {
+        const res = await append(market.id, { ...body, [key]: value });
+        expect(res.statusCode).toBe(400);
+        expect(errorOf(res).details?.map((d) => d.path)).toEqual([[key]]);
+      }
+      expectRefused(
+        await append(market.id, { ...body, nextNoticeAt: iso(Date.now() - MINUTE_MS) }),
+        'nextNoticeAt',
+        'not after now',
+      );
+      expectRefused(
+        await append(market.id, { ...body, expectedRevision: 1 }),
+        'expectedRevision',
+        'stale',
+      );
+      expectRefused(await append(market.id, noticeBody(NO_PAUSE)), 'pause', 'stale');
+      expect(await pauseActionsFor(market.id)).toEqual([]);
+      expect(await t.db.select().from(schema.marketPauseNotices)).toEqual([]);
+      expect(sent).not.toHaveBeenCalled();
+    } finally {
+      sent.mockRestore();
+    }
+  });
+
+  it('checks the role again when access is revoked while waiting for the market lock', async () => {
+    const { market, pause: current } = await paused();
+    const holder = await t.db.$client.connect();
+    let queued: Promise<Res> | undefined;
+    try {
+      await holder.query('SELECT pg_advisory_lock(hashtext($1))', [market.id]);
+      queued = append(market.id, noticeBody(current.id), third);
+      await waitForLockWaiter(holder, 'notice waiting on the market lock');
+      await t.db
+        .update(schema.profiles)
+        .set({ role: 'user' })
+        .where(eq(schema.profiles.userId, third.id));
+    } finally {
+      await holder.query('SELECT pg_advisory_unlock_all()');
+      holder.release();
+    }
+    expect((await queued).statusCode).toBe(403);
+    expect(await pauseActionsFor(market.id)).toEqual([]);
+  });
+
   // --- the next-path request --------------------------------------------------------------------
   it('asks for a next path of the current pause, changing nothing yet', async () => {
     const { market, pause: current } = await paused();
@@ -666,6 +843,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         requestedAt: request!.requestedAt.toISOString(),
       };
       expect(detail(res).pause).toEqual({
+        noticesSupported: true,
         history: [expect.objectContaining({ id: current.id, endKind: null })],
         pending,
         log: [
@@ -1453,6 +1631,8 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       'closed',
     );
     expectRefused(await approve(market.id, requestId), 'closeAt', 'closed');
+    // A notice is still allowed while the ledger pause is active past its scheduled close.
+    expect((await append(other.id, noticeBody(await shownPause(other.id)))).statusCode).toBe(200);
     // The worker ends both at their close (`source: 'job'`) — nobody traded, so it cancels them
     // (#20) — and ends the pauses.
     await workerClose(market.id);
@@ -1677,6 +1857,15 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     );
     expect(pausedFirst.statusCode).toBe(200);
     expectRefused(pausedAgain, 'status', 'not open');
+    const body = noticeBody(await shownPause(market.id), 1);
+    const [added, superseded] = await inTurn(
+      market.id,
+      () => append(market.id, body),
+      () => append(market.id, { ...body, note: '동시에 보낸 다른 안내' }, third),
+    );
+    expect(added.statusCode).toBe(200);
+    expectRefused(superseded, 'expectedRevision', 'stale');
+    expect(detail(await get(marketUrl(market.id))).pause.history[0]!.notices).toHaveLength(2);
     const [taken, waiting] = await inTurn(
       market.id,
       () => requestDecision(market.id, { path: 'resume', reviewResult: 'judgeable' }),
@@ -1762,6 +1951,11 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     const requestId = await pendingId(held.id);
     for (const res of [
       await pause(market.id, third, { expectedAccountId: approver.id }),
+      await append(
+        held.id,
+        { ...noticeBody(await shownPause(held.id)), expectedAccountId: approver.id },
+        third,
+      ),
       await requestDecision(held.id, { path: 'early_close' }, third, {
         expectedAccountId: approver.id,
       }),
@@ -1785,9 +1979,11 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     for (const res of [
       await unnamed(`${marketUrl(market.id)}/pause`, {
         publicNoteConfirmed: true,
+        nextNoticeAt: iso(Date.now() + HOUR_MS),
         reason: 'basis_change',
         note: NOTE,
       }),
+      await unnamed(`${marketUrl(held.id)}/pause-notices`, noticeBody(await shownPause(held.id))),
       await unnamed(decisionsUrl(held.id), {
         pauseId: await shownPause(held.id),
         path: 'resume',
@@ -1937,6 +2133,11 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         resultPublishedAt: iso(Date.now() + HOUR_MS),
       });
       expectRefused(refused, 'resultPublishedAt', 'after the pause');
+      expectRefused(
+        await pause(market.id, asker, { nextNoticeAt: iso(Date.now() - MINUTE_MS) }),
+        'nextNoticeAt',
+        'not after now',
+      );
       for (const order of orders) expect((await orderOf(order.id)).status).toBe('open');
 
       await listening(market.id, async (received) => {
@@ -1971,7 +2172,15 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       // The record is the pause's as before: its cancels are derived (paused, at its instant).
       const [action] = await pauseActionsFor(market.id);
       expect(Object.keys(action!.payload as object).sort()).toEqual(
-        ['after', 'before', 'note', 'pauseId', 'reason', 'resultPublishedAt'].sort(),
+        [
+          'after',
+          'before',
+          'note',
+          'pauseId',
+          'reason',
+          'resultPublishedAt',
+          'nextNoticeAt',
+        ].sort(),
       );
       await expectSound();
     });

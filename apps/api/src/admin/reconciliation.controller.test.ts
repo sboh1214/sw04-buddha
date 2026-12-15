@@ -21,6 +21,7 @@ import {
 import {
   reconciliationHoldDetailSchema,
   reconciliationRunSchema,
+  type AdminMarket,
   type ReconciliationHoldDetail,
   type ReconciliationRun,
   type ReconciliationTarget,
@@ -805,10 +806,31 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
       headers: { cookie: asker.cookie },
     });
     expect(detail.statusCode, detail.body).toBe(200);
-    expect(
-      detail.json<{ data: { pause: { history: { pausedBy: unknown }[] } } }>().data.pause
-        .history[0]!.pausedBy,
-    ).toBeNull();
+    // #462: no made-up times on automatic suspension. The first update does
+    // not clear the hold or send another market_paused notification.
+    const initial = detail.json<{ data: AdminMarket }>().data.pause;
+    expect(initial.noticesSupported).toBe(true);
+    expect(initial.history[0]).toMatchObject({ pausedBy: null, notices: [] });
+    const note = '원장 점검 중입니다.';
+    const update = await t.app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/markets/${market.id}/pause-notices`,
+      headers: { origin, cookie: asker.cookie },
+      payload: {
+        expectedAccountId: asker.id,
+        pauseId: initial.history[0]!.id,
+        expectedRevision: 0,
+        note,
+        publicNoteConfirmed: true,
+        nextNoticeAt: new Date(Date.now() + 3_600_000).toISOString(),
+      },
+    });
+    expect(update.statusCode, update.body).toBe(200);
+    expect(update.json<{ data: AdminMarket }>().data).toMatchObject({
+      status: 'paused',
+      judgingRecord: { pauses: [{ notices: [{ revision: 1, note }] }] },
+    });
+    expect(sent).toHaveLength(audience.length);
     await adjust(-1);
     await run({ scope: 'market', marketId: market.id });
     const direct = await post(`/holds/${failed.hold!.id}/recovery-requests`, asker, {

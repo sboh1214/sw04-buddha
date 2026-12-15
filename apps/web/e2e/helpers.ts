@@ -1987,6 +1987,7 @@ export async function sendPause(
       note,
       resultPublishedAt: published,
       publicNoteConfirmed: true,
+      nextNoticeAt: new Date(Date.now() + 60 * MINUTE_MS).toISOString(),
       expectedAccountId: await accountIdOf(context),
     },
   });

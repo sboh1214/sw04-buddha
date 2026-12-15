@@ -1,4 +1,5 @@
 import { readMarketJudgingRecord } from './market-judging-record.js';
+import { readPauseNotices } from './market-pause-notices.js';
 import { readAdminMarketLiquidity } from './market-liquidity.js';
 import {
   SOURCE_PROBE,
@@ -3455,6 +3456,7 @@ export class MarketAdminService {
     const ruleVersions = await readAdminRuleVersions(executor, row.id);
     const liquidity = await readAdminMarketLiquidity(executor, row);
     const judgementDelays = await readJudgementDelays(executor, row.id);
+    const pauseNotices = await readPauseNotices(executor, row.id);
     // The public detail's baseline, read the same way (#121): the panel shows what visitors see.
     const lastPrice24hAgo = await marketPriceAt(executor, row.id, DAY_AGO);
     const assignedAdmin = await readAssignedAdmin(executor, row);
@@ -3467,7 +3469,7 @@ export class MarketAdminService {
         [],
         judgementDelays,
         lastPrice24hAgo,
-        await readMarketJudgingRecord(executor, row),
+        await readMarketJudgingRecord(executor, row, pauseNotices),
       ),
       ...(generatedDraft && { generatedDraft }),
       // The admin's form of the history, in the public list's place (`AdminMarket.ruleVersions`).
@@ -3489,7 +3491,7 @@ export class MarketAdminService {
         ...(await currentValidation(executor, row, openItems, validatedAt, sources, probed)),
       },
       supplement: await readMarketSupplement(executor, row.id, ruleVersions),
-      pause: await readMarketPause(executor, row.id),
+      pause: await readMarketPause(executor, row.id, pauseNotices),
       cancel: await readMarketCancel(executor, row.id),
       judgement: await readMarketJudgement(
         executor,

@@ -337,6 +337,64 @@ describe('public judging record (#24)', () => {
     expect(byTestId(html, `${ID}-disputes`)?.text).toContain(copy.judgingOperator);
   });
 
+  it('keeps every confirmed update and the original note once after trading resumes (#462)', () => {
+    const first = {
+      revision: 1,
+      note: '발표 기준이 바뀌었습니다.',
+      confirmedAt: '2026-11-08T02:00:00.000Z',
+      nextNoticeAt: '2026-11-08T04:00:00.000Z',
+    };
+    const update = {
+      revision: 2,
+      note: '발표 자료를 확인했습니다.',
+      confirmedAt: '2026-11-08T03:30:00.000Z',
+      nextNoticeAt: '2026-11-08T05:30:00.000Z',
+      adminId: 'private-notice-author',
+    };
+    const pause = {
+      reason: 'basis_change' as const,
+      note: first.note,
+      notices: [update, first],
+      pausedAt: first.confirmedAt,
+      resultPublishedAt: null,
+      reviewResult: 'judgeable' as const,
+      endKind: 'resumed' as const,
+      endedAt: '2026-11-08T05:00:00.000Z',
+    };
+    const market = { ...EMPTY, judgingRecord: { ...EMPTY.judgingRecord, pauses: [pause] } };
+    const html = draw(market);
+    const id = `${ID}-pause-0`;
+    expect(byTestId(html, `${id}-note`)?.text).toBe(first.note);
+    expect(html.split(first.note)).toHaveLength(2);
+    expect(html.indexOf(update.note)).toBeLessThan(html.indexOf(first.note));
+    for (const item of pause.notices) {
+      const noticeId = `${id}-notice-${String(item.revision)}`;
+      expect(byTestId(html, `${noticeId}-note`)?.text).toBe(item.note);
+      expect(byTestId(html, `${noticeId}-confirmed-at-viewer-zone`)?.text).toBe(
+        formatInTimeZone(item.confirmedAt, 'Asia/Seoul'),
+      );
+      expect(byTestId(html, `${noticeId}-next-viewer-zone`)?.text).toBe(
+        formatInTimeZone(item.nextNoticeAt, 'Asia/Seoul'),
+      );
+    }
+    expect(html).not.toContain(update.adminId);
+    expect(html).not.toContain('갱신 대기');
+    for (const guard of [{ judgingRecordStale: true }, { publicReadRejected: true }]) {
+      const hidden = draw({ ...market, ...guard });
+      expect(byTestId(hidden, `${ID}-stale`)).toBeDefined();
+      expect(byTestId(hidden, id)).toBeUndefined();
+    }
+    const older = draw({
+      ...market,
+      judgingRecord: {
+        ...market.judgingRecord,
+        pauses: [{ ...pause, note: null, notices: [{ ...update, revision: 1 }] }],
+      },
+    });
+    expect(byTestId(older, `${id}-note`)).toBeUndefined();
+    expect(byTestId(older, `${id}-notice-1-note`)?.text).toBe(update.note);
+  });
+
   it('omits a withheld legacy note while retaining public pause times and review facts', () => {
     const html = draw({
       ...EMPTY,

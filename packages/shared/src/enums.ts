@@ -727,6 +727,7 @@ export const ADMIN_ACTION_TYPES = [
    * market-pause.ts) — the pause row, the body's fields and `market_update`'s snapshot.
    */
   'market_pause',
+  'market_pause_notice',
   /**
    * An admin asked for a PAUSED market's next path, 재개 or 조기 마감 (#173 item 2), which opens a
    * `market_pause_decision` approval request and changes nothing yet: payload `{approvalId,

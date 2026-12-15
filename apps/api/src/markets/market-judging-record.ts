@@ -9,6 +9,7 @@ import {
 } from '@buddha/shared';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { Executor } from './market-item-rules.js';
+import { readPauseNotices, type PauseNotices } from './market-pause-notices.js';
 import type { MarketRow } from './market.service.js';
 
 const {
@@ -26,6 +27,7 @@ const {
 export async function readMarketJudgingRecord(
   reader: Executor,
   market: Pick<MarketRow, 'id' | 'status' | 'judgementVersion'>,
+  pauseNotices?: PauseNotices,
 ): Promise<MarketJudgingRecord> {
   const versions = await reader
     .select({
@@ -49,6 +51,7 @@ export async function readMarketJudgingRecord(
     .orderBy(desc(marketJudgements.version));
   const pauses = await reader
     .select({
+      pauseId: marketPauses.id,
       reason: marketPauses.reason,
       // Legacy notes were entered under an admin-only promise. Only the matching immutable
       // pause event can prove that this note was written for publication; never select the
@@ -73,6 +76,8 @@ export async function readMarketJudgingRecord(
     )
     .where(eq(marketPauses.marketId, market.id))
     .orderBy(desc(marketPauses.pausedAt), desc(marketPauses.pauseEventId));
+  const notices =
+    pauseNotices ?? (pauses.length > 0 ? await readPauseNotices(reader, market.id) : null);
   const delays = await reader
     .select({
       reason: marketJudgementDelays.reason,
@@ -158,6 +163,7 @@ export async function readMarketJudgingRecord(
     pauses: pauses.map((row) => ({
       reason: row.reason,
       note: row.note,
+      notices: notices?.get(row.pauseId) ?? [],
       resultPublishedAt: row.resultPublishedAt?.toISOString() ?? null,
       pausedAt: row.pausedAt.toISOString(),
       reviewResult: row.reviewResult,

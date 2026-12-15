@@ -14,7 +14,9 @@ import {
   bigint,
   check,
   index,
+  integer,
   pgTable,
+  primaryKey,
   text,
   uniqueIndex,
   uuid,
@@ -132,5 +134,32 @@ export const marketPauses = pgTable(
       .where(sql`${t.endedAt} IS NULL`),
     /** A market's pauses, the newest first (`readMarketPauses`, the admin detail). */
     index('market_pauses_market_id_paused_at_idx').on(t.marketId, t.pausedAt),
+  ],
+);
+
+/** #462. The initial public notice and its later revisions are immutable.
+ * A pause created by the system or an older API starts without a notice. */
+export const marketPauseNotices = pgTable(
+  'market_pause_notices',
+  {
+    pauseId: uuid()
+      .notNull()
+      .references(() => marketPauses.id, { onDelete: 'restrict' }),
+    revision: integer().notNull(),
+    note: text().notNull(),
+    confirmedAt: timestampTz().notNull(),
+    nextNoticeAt: timestampTz().notNull(),
+    adminId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: 'restrict' }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.pauseId, t.revision] }),
+    check('market_pause_notices_revision_check', sql`${t.revision}>0`),
+    check(
+      'market_pause_notices_note_check',
+      sql`btrim(${t.note}) <> '' AND char_length(${t.note}) <= ${sql.raw(String(APPROVAL_REASON_MAX_LENGTH))}`,
+    ),
+    check('market_pause_notices_time_check', sql`${t.nextNoticeAt}>${t.confirmedAt}`),
   ],
 );

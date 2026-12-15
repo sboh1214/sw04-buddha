@@ -100,7 +100,7 @@ const open: AdminMarket = {
   },
   ruleVersions: [],
   supplement: { pending: null, log: [] },
-  pause: { history: [], pending: null, log: [] },
+  pause: { noticesSupported: true, history: [], pending: null, log: [] },
   cancel: { pending: null, log: [] },
   // Not judged (#152): no judgement, none waiting, the dispute window decided.
   judgementVersion: null,
@@ -151,7 +151,7 @@ const earlier: AdminMarketPause = {
 const paused: AdminMarket = {
   ...open,
   status: 'paused',
-  pause: { history: [lasting, earlier], pending: null, log: [] },
+  pause: { noticesSupported: true, history: [lasting, earlier], pending: null, log: [] },
 };
 
 const pending: MarketPauseDecisionPending = {
@@ -168,6 +168,7 @@ const pending: MarketPauseDecisionPending = {
 const waiting: AdminMarket = {
   ...paused,
   pause: {
+    noticesSupported: true,
     history: [lasting, earlier],
     pending,
     log: [
@@ -283,6 +284,72 @@ describe('PausePanelBody', () => {
     expect(isOff(html, 'market-pause-offer-pause')).toBe(false);
     expect(isOff(draw(market, undefined), 'market-pause-offer-pause')).toBe(true);
     expect(byTestId(html, 'market-pause-start')).toBeUndefined();
+  });
+
+  it('disables manual pauses on the old API, with no effect on resume or early close', () => {
+    const old = (market: AdminMarket) =>
+      draw({ ...market, pause: { ...market.pause, noticesSupported: undefined } }, THIRD);
+    expect(byTestId(old(open), 'market-pause-start')).toBeUndefined();
+    expect(byTestId(old(open), 'market-pause-unavailable')?.text).toBe(
+      copy.adminMarketPauseNoticesUnsupported,
+    );
+    expect(byTestId(old(paused), 'market-pause-notice-open')).toBeUndefined();
+    expect(isOff(old(paused), 'market-pause-request')).toBe(false);
+  });
+
+  it('marks a system pause without a notice, including while awaiting another decision', () => {
+    const system: AdminMarket = {
+      ...waiting,
+      pause: {
+        ...waiting.pause,
+        history: [{ ...lasting, pausedBy: null, reason: 'ledger_failure', notices: [] }],
+      },
+    };
+    const html = draw(system, THIRD);
+    expect(byTestId(html, 'market-pause-notice-missing')?.text).toBe('다음 안내 시각 필요');
+    expect(byTestId(html, 'market-pause-notice-next')).toBeUndefined();
+    expect(isOff(html, 'market-pause-notice-open')).toBe(false);
+    expect(isOff(html, 'market-pause-approve')).toBe(false);
+    expect(isOff(draw(system, REQUESTER.id, AFTER_CLOSE), 'market-pause-notice-open')).toBe(false);
+    expect(isOff(draw(system, undefined), 'market-pause-notice-open')).toBe(true);
+  });
+
+  it('shows the latest public sentence and times, keeping all notices in order after resumption', () => {
+    const first = {
+      revision: 1,
+      note: '첫 안내',
+      confirmedAt: '2026-11-05T03:00:00.000Z',
+      nextNoticeAt: '2026-11-05T04:00:00.000Z',
+    };
+    const last = {
+      revision: 2,
+      note: '새 소식을 확인하고 있습니다.',
+      confirmedAt: '2026-11-05T04:00:00.000Z',
+      nextNoticeAt: '2026-11-10T00:00:00.000Z',
+    };
+    const latest = { ...lasting, notices: [last, first] };
+    const market = { ...paused, pause: { ...paused.pause, history: [latest] } };
+    const html = draw(market, THIRD);
+    expect(byTestId(html, 'market-pause-notice-confirmed-at')?.text).toBe(
+      formatKst(last.confirmedAt),
+    );
+    expect(byTestId(html, 'market-pause-notice-next')?.text).toBe(formatKst(last.nextNoticeAt));
+    expect(byTestId(html, 'market-pause-notice-note')?.text).toBe(last.note);
+    expect(byTestId(html, 'market-pause-notice-overdue')?.text).toBe('갱신 대기');
+    expect(byTestId(html, 'market-pause-notice-missing')).toBeUndefined();
+    expect(
+      byTestId(draw(market, THIRD, BEFORE_CLOSE - 1), 'market-pause-notice-overdue'),
+    ).toBeUndefined();
+    const resumed = draw(
+      { ...open, pause: { ...open.pause, history: [{ ...earlier, notices: latest.notices }] } },
+      THIRD,
+    );
+    expect(byTestId(resumed, 'market-pause-notice-open')).toBeUndefined();
+    expect(byTestId(resumed, 'market-pause-history-0-notice-1-note')?.text).toBe(first.note);
+    expect(byTestId(resumed, 'market-pause-history-0-notice-2-note')?.text).toBe(last.note);
+    expect(resumed.indexOf('market-pause-history-0-notice-2')).toBeLessThan(
+      resumed.indexOf('market-pause-history-0-notice-1'),
+    );
   });
 
   it('shows the current pause whole and offers 재개·조기 마감 요청 on a paused market', () => {
@@ -515,6 +582,9 @@ describe('PauseFields', () => {
         publicNoteConfirmed={false}
         onPublicNoteConfirmed={() => {}}
         publicNoteError={null}
+        nextNoticeLocal=""
+        onNextNoticeLocal={() => {}}
+        nextNoticeError={null}
         publishedLocal=""
         onPublishedLocal={() => {}}
         publishedAtError={null}
@@ -531,6 +601,12 @@ describe('PauseFields', () => {
     }
     expect(byTestId(html, 'market-pause-note')).toBeDefined();
     expect(html).toContain(copy.adminMarketPauseNoteHint);
+    expect(html).toContain(copy.adminMarketPauseNoticeNextHint);
+    expect(byTestId(html, 'market-pause-next-notice-at')?.attributes).toMatchObject({
+      type: 'datetime-local',
+      required: '',
+      value: '',
+    });
     expect(byTestId(html, 'market-pause-public-note-confirmed')?.text).toContain(
       copy.adminMarketPausePublicNoteConfirm,
     );

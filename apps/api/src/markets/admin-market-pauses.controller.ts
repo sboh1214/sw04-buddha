@@ -3,6 +3,7 @@ import { ApiCookieAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger'
 import {
   adminMarketPauseDecisionItemSchema,
   adminMarketSchema,
+  appendPauseNoticeBodySchema,
   approvePauseDecisionBodySchema,
   cursorQuerySchema,
   pauseMarketBodySchema,
@@ -12,6 +13,7 @@ import {
   uuidParamSchema,
   type AdminMarket,
   type AdminMarketPauseDecisionItem,
+  type AppendPauseNoticeBody,
   type ApprovePauseDecisionBody,
   type CursorQuery,
   type PauseMarketBody,
@@ -33,8 +35,9 @@ import { MarketPauseService } from './market-pause.service.js';
 
 /**
  * 거래 일시 중단·재개·조기 마감 (#114, ADR-0102; ADR-0093 decision 1 #173 items 1–4): one admin
- * pauses an OPEN market with a reason (the three of #173 item 3), a note and — for an early result
- * — when it was published; then one admin asks for the next path, 재개 (PAUSED → OPEN) or 조기 마감
+ * pauses an OPEN market with a reason, a public note, a next notice time and, for an early
+ * result, its publication time. One admin can post further notices during this pause (#462).
+ * One admin asks for the next path, 재개 (PAUSED → OPEN) or 조기 마감
  * (PAUSED → CLOSED, or → CANCELLED when no person filled, #20), and another approves it. An early
  * end of trading is this, never a one-admin close (the interim `POST …/close` is gone). The
  * decisions name the request in the path (`:requestId`), as #80's do: a market has many over its
@@ -57,15 +60,16 @@ export class AdminMarketPausesController {
     operationId: 'adminPauseMarket',
     summary:
       'Pause an open market’s trading (거래 일시 중단) by one admin, at once: one of the three ' +
-      'reasons, a public note with explicit publicNoteConfirmed=true and, for an early result, when the ' +
-      'result was published — not after the pause. The close still comes on schedule; resuming ' +
+      'reasons, a public note with explicit publicNoteConfirmed=true, a future nextNoticeAt ' +
+      'and, for an early result, when the result was published — not after the pause. The ' +
+      'close still comes on schedule; resuming ' +
       'or closing early is another admin’s approval of a next-path request',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names, from the body, `publicNoteConfirmed`, `reason`, `note` or `resultPublishedAt` ('required' for
   // early_result, 'only for early_result' otherwise, or not an instant); then, in this order,
   // `status` 'not open' (a paused market included), `closeAt` 'closed' (its close has come, by the
-  // clock too) and `resultPublishedAt` 'after the pause'.
+  // clock too), `resultPublishedAt` 'after the pause' and `nextNoticeAt` 'not after now'.
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
   adminPauseMarket(
     @CurrentUser() admin: SessionUser,
@@ -75,6 +79,27 @@ export class AdminMarketPausesController {
     const { expectedAccountId, ...pause } = body;
     assertExpectedAccount(admin.id, expectedAccountId);
     return this.pauses.pause(admin.id, id, pause);
+  }
+
+  @Post(':id/pause-notices')
+  @HttpCode(200)
+  @ApiOperation({
+    operationId: 'adminAppendPauseNotice',
+    summary:
+      'Append a confirmed public note and a future nextNoticeAt to the current pause. One admin ' +
+      'names the pause and its latest notice revision (0 if none). Trading and pending decisions ' +
+      'are unchanged',
+  })
+  @ApiData(adminMarketSchema)
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
+  adminAppendPauseNotice(
+    @CurrentUser() admin: SessionUser,
+    @Param('id', { schema: uuidParamSchema }) id: string,
+    @Body({ schema: appendPauseNoticeBodySchema }) body: AppendPauseNoticeBody,
+  ): Promise<AdminMarket> {
+    const { expectedAccountId, ...notice } = body;
+    assertExpectedAccount(admin.id, expectedAccountId);
+    return this.pauses.appendNotice(admin.id, id, notice);
   }
 
   @Post(':id/pause-decisions')

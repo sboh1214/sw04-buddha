@@ -20,7 +20,15 @@ import {
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { runMarketReconciliation } from './reconciliation-audit.js';
 import { lockMarketOrders } from './order-cancel.js';
-import { approvalRequests, marketEvents, marketPauses, markets, orders } from './schema/index.js';
+import {
+  adminActions,
+  approvalRequests,
+  marketEvents,
+  marketPauseNotices,
+  marketPauses,
+  markets,
+  orders,
+} from './schema/index.js';
 import {
   closeMarketEarly,
   createApprovalRequest,
@@ -81,6 +89,69 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
     t.db.select().from(marketPauses).where(eq(marketPauses.marketId, marketId));
 
   const admin = async () => (await createUser(t.db, { role: 'admin' })).user.id;
+
+  describe('public notices (#462)', () => {
+    it('requires an active admin, consecutive revisions and an exact audit record at commit', async () => {
+      const { market, pause: active } = await createPausedMarket(t.db);
+      const adminId = await admin();
+      const confirmedAt = await clockTimestamp(t.db);
+      const nextNoticeAt = new Date(confirmedAt.getTime() + HOUR_MS);
+      const notice = {
+        pauseId: active.id,
+        note: NOTE,
+        revision: 1,
+        adminId,
+        confirmedAt,
+        nextNoticeAt,
+      };
+      const refused = (message: string) => (error: unknown) =>
+        ((error as Error).cause ?? (error as Error)) instanceof Error &&
+        (((error as Error).cause ?? error) as Error).message.includes(message);
+      const member = (await createUser(t.db)).user.id;
+      await expect(
+        t.db.insert(marketPauseNotices).values({ ...notice, adminId: member }),
+      ).rejects.toSatisfy(refused('administrator no longer active'));
+      await expect(
+        t.db.insert(marketPauseNotices).values({ ...notice, revision: 2 }),
+      ).rejects.toSatisfy(refused('invalid pause notice sequence'));
+      await expect(t.db.insert(marketPauseNotices).values(notice)).rejects.toSatisfy(
+        refused('missing matching pause notice action'),
+      );
+      const publish = async (revision: number) =>
+        t.db.transaction(async (tx) => {
+          await tx.insert(marketPauseNotices).values(notice);
+          await tx.insert(adminActions).values({
+            type: 'market_pause_notice',
+            targetType: 'market',
+            targetId: market.id,
+            adminId,
+            createdAt: confirmedAt,
+            payload: {
+              pauseId: active.id,
+              revision,
+              note: NOTE,
+              nextNoticeAt: nextNoticeAt.toISOString(),
+            },
+          });
+        });
+      await expect(publish(2)).rejects.toSatisfy(refused('missing matching pause notice action'));
+      await publish(1);
+      await expect(
+        t.db
+          .update(marketPauseNotices)
+          .set({ note: '수정' })
+          .where(eq(marketPauseNotices.pauseId, active.id)),
+      ).rejects.toThrow();
+      await expect(
+        t.db.delete(marketPauseNotices).where(eq(marketPauseNotices.pauseId, active.id)),
+      ).rejects.toThrow();
+      await resumeMarket(t.db, market.id);
+      await expect(
+        t.db.insert(marketPauseNotices).values({ ...notice, revision: 2 }),
+      ).rejects.toSatisfy(refused('pause or administrator no longer active'));
+      expect(await t.db.select().from(marketPauseNotices)).toEqual([notice]);
+    });
+  });
 
   /**
    * As the API pauses: the market lock, the row FOR UPDATE after it, its orders locked

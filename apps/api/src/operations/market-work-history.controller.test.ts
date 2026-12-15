@@ -355,6 +355,7 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
   const pause = (id: string) =>
     post(`${marketUrl(id)}/pause`, creator, {
       publicNoteConfirmed: true,
+      nextNoticeAt: new Date(Date.now() + 3_600_000).toISOString(),
       reason: 'basis_change',
       note: PAUSE_NOTE,
     });

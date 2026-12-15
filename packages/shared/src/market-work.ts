@@ -56,6 +56,7 @@ export const MARKET_WORK_ACTION_KIND = {
   market_supplement_retract: 'edit',
   market_price_protection_change: 'edit',
   market_pause: 'pause',
+  market_pause_notice: 'pause',
   market_pause_decision_request: 'pause',
   market_pause_decision_approve: 'pause',
   market_pause_decision_reject: 'pause',
@@ -382,6 +383,7 @@ export const MARKET_WORK_ACTION_REASON: Readonly<
   market_supplement_retract: 'retracted',
   market_price_protection_change: 'recorded',
   market_pause: 'recorded',
+  market_pause_notice: 'recorded',
   market_pause_decision_request: 'recorded',
   market_pause_decision_approve: 'recorded',
   market_pause_decision_reject: 'recorded',
@@ -449,6 +451,7 @@ const RECORDED_REASON_KEY: Partial<Record<MarketWorkActionType, string>> = {
   market_judgement_request: 'description',
   market_judgement_incident_register: 'description',
   market_pause: 'note',
+  market_pause_notice: 'note',
   market_resolve: 'note',
 };
 

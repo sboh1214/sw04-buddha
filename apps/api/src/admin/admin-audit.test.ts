@@ -144,6 +144,7 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   // another admin's decision or its requester's retraction, and only the approval also writes the
   // market's event (`resumed` or `closed`).
   'POST /admin/markets/:id/pause': 'market_pause',
+  'POST /admin/markets/:id/pause-notices': 'market_pause_notice',
   'POST /admin/markets/:id/pause-decisions': 'market_pause_decision_request',
   'POST /admin/markets/:id/pause-decisions/:requestId/approve': 'market_pause_decision_approve',
   'POST /admin/markets/:id/pause-decisions/:requestId/reject': 'market_pause_decision_reject',

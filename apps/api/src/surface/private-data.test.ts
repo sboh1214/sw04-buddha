@@ -4240,6 +4240,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         reason: 'ledger_failure',
         note: f.sentinels.find((s) => s.label === 'pause note')!.value,
         publicNoteConfirmed: true,
+        nextNoticeAt: new Date(Date.now() + 3_600_000).toISOString(),
         expectedAccountId: f.admin.id,
       },
     });

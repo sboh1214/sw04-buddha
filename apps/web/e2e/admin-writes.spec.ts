@@ -325,6 +325,8 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
       const dialog = page.getByTestId('market-pause-dialog');
       await dialog.getByTestId('market-pause-reason-ledger_failure').click();
       await dialog.getByTestId('market-pause-note').fill(note);
+      const nextNoticeAt = minuteIsoOf(Date.now() + 3_600_000);
+      await dialog.getByTestId('market-pause-next-notice-at').fill(kstLocalOf(nextNoticeAt));
       await dialog.getByTestId('market-pause-public-note-confirmed').click();
       const path = `/api/v1/admin/markets/${market.id}/pause`;
       const answered = answerOf(page, 'POST', path);
@@ -342,6 +344,7 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
             note,
             resultPublishedAt: null,
             publicNoteConfirmed: true,
+            nextNoticeAt,
             expectedAccountId: a.id,
           },
         },

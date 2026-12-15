@@ -92,6 +92,7 @@ export const MARKET_WORK_ACTION_LABEL: Readonly<Record<MarketWorkActionType, str
   market_known_result_hold_set: copy.eventKnownResultHoldSet,
   market_known_result_hold_release: copy.eventKnownResultHoldReleased,
   market_pause: copy.eventPaused,
+  market_pause_notice: copy.adminMarketPauseNoticeAdd,
   market_pause_decision_request: copy.adminMarketWorkPauseDecisionRequest,
   market_pause_decision_approve: copy.adminMarketWorkPauseDecisionApprove,
   market_pause_decision_reject: copy.adminMarketWorkPauseDecisionReject,
@@ -373,7 +374,9 @@ const PRICE_PROTECTION = z.object({
 const PAUSE = z.object({
   reason: marketPauseReasonSchema,
   resultPublishedAt: instant.nullable().optional(),
+  nextNoticeAt: instant.optional(),
 });
+const PAUSE_NOTICE = z.object({ nextNoticeAt: instant });
 const PAUSE_DECISION = z.object({ path: marketPausePathSchema });
 const ASSIGNED_ADMIN_CHANGE = z.object({
   beforeSource: z.enum(MARKET_ASSIGNED_ADMIN_SOURCES).nullable(),
@@ -578,10 +581,19 @@ function actionRows(type: MarketWorkActionType, details: unknown): EventRow[] | 
       const published = parsed.data.resultPublishedAt ?? null;
       return [
         { label: copy.adminMarketPauseReason, value: PAUSE_REASON_LABEL[parsed.data.reason] },
+        ...(parsed.data.nextNoticeAt
+          ? [{ label: copy.adminMarketPauseNoticeNext, value: formatKst(parsed.data.nextNoticeAt) }]
+          : []),
         ...(published === null
           ? []
           : [{ label: copy.adminMarketPauseResultPublishedAt, value: formatKst(published) }]),
       ];
+    }
+    case 'market_pause_notice': {
+      const parsed = PAUSE_NOTICE.safeParse(details);
+      return parsed.success
+        ? [{ label: copy.adminMarketPauseNoticeNext, value: formatKst(parsed.data.nextNoticeAt) }]
+        : undefined;
     }
     case 'market_pause_decision_request':
     case 'market_pause_decision_approve':
