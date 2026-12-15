@@ -68,8 +68,8 @@ const createSchema = marketFormSchema();
  * PLAN 12 시장 목록 + 생성 폼. The status filter is every status in lifecycle order, drafts and
  * reviews included, which the public list hides (ADR-0093 decision 1, item 12).
  */
-export function AdminMarkets() {
-  const [status, setStatus] = useState<MarketStatus | ''>('');
+export function AdminMarkets({ initialStatus = '' }: { initialStatus?: 'draft' | '' }) {
+  const [status, setStatus] = useState<MarketStatus | ''>(initialStatus);
   // The admin on screen: 시장 만들기 is drawn again for each (ADR-0092 answer 1, `OperatorFieldset`).
   const operatorId = useOperatorId();
   const me = useMe();
