@@ -149,6 +149,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $
 DECLARE
   closes timestamptz;
   trial_deadline timestamptz;
+  loss_deadline timestamptz;
   earliest timestamptz;
   remaining integer;
 BEGIN
@@ -193,8 +194,19 @@ BEGIN
     RAISE EXCEPTION 'renewal blocked by pending protection'
       USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_signal_pending';
   END IF;
+  -- The aggregation above can itself cross a loss deadline. With the
+  -- policy pinned, preserve_timer checks the same live window and actual
+  -- holdings without first requiring the timer to have matured.
+  IF EXISTS (SELECT 1 FROM market_maker_loss_windows WHERE market_id=NEW.market_id)
+     AND market_maker_trial_signal_pending(NEW.market_id,clock_timestamp(),true) THEN
+    SELECT w.above_since + s.value::numeric * interval '1 second'
+      INTO STRICT loss_deadline FROM market_maker_loss_windows w
+      JOIN release_settings s ON s.key='market_maker.protection_hold_seconds'
+        AND s.updated_at=w.hold_setting_at
+      WHERE w.market_id=NEW.market_id;
+  END IF;
   -- Read the clock after all checks, including any waits in the signal check.
-  IF earliest IS NULL OR clock_timestamp()::timestamptz(3)>=earliest THEN
+  IF earliest IS NULL OR clock_timestamp()::timestamptz(3)>=least(earliest,loss_deadline) THEN
     RAISE EXCEPTION 'renewal missed its deadline' USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_elapsed';
   END IF;
   -- The supported writer uses a separate, bare COMMIT command (Drizzle
