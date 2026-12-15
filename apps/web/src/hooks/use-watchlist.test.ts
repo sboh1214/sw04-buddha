@@ -7,7 +7,7 @@ import {
   type QueryObserverResult,
   hashKey,
 } from '@tanstack/react-query';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
   type MarketSummary,
@@ -16,7 +16,12 @@ import {
   type WatchState,
   type WatchlistItem,
 } from '@/lib/api';
-import { WATCHLIST_PAGES_KEY, watchStateKey, watchlistPagesKey } from '@/lib/market-keys';
+import {
+  WATCHLIST_PAGES_KEY,
+  cardWatchKey,
+  watchStateKey,
+  watchlistPagesKey,
+} from '@/lib/market-keys';
 import {
   type MarketPages,
   applyStatus,
@@ -618,6 +623,102 @@ const switchPress = (enabled: boolean, account = ACCOUNT): PriceAlertVariables =
   marketId: MARKET,
   enabled,
   expectedAccountId: account,
+});
+
+describe('card watches and mounted private lists (#454)', () => {
+  const pages = watchlistPagesKey({});
+  const home = watchlistPagesKey({ status: 'open', sort: 'watched' });
+  const detail = watchStateKey(MARKET, ACCOUNT);
+  const star = cardWatchKey(MARKET, ACCOUNT);
+  const other = listed(UNSEEN_MARKET, false);
+  const row = listed(market, true);
+
+  it('rolls back both stars on a cookie mismatch without any refetch before the session changes', async () => {
+    const client = getQueryClient();
+    client.setQueryData(ME_QUERY_KEY, me(ACCOUNT));
+    const initial = watchlistPages([[row]]);
+    client.setQueryData(pages, initial);
+    client.setQueryData(detail, stateOf(true, true, RULE));
+    client.setQueryData(star, { watched: true });
+    const read = vi.fn().mockResolvedValue(watchlistPages([[other]]));
+    const stops = [pages, detail, star].map((queryKey) =>
+      new QueryObserver(client, { queryKey, queryFn: read }).subscribe(() => undefined),
+    );
+    const changed = vi.fn();
+    try {
+      const mismatch = forAnotherAccount();
+      await expect(
+        toggle(client, () => Promise.reject(mismatch), changed).mutate(press(false)),
+      ).rejects.toBe(mismatch);
+      expect(changed).toHaveBeenCalledOnce();
+      expect(read).not.toHaveBeenCalled();
+      expect(client.getQueryData(star)).toEqual({ watched: true });
+      expect(client.getQueryData(detail)).toEqual(stateOf(true, true, RULE));
+      expect(client.getQueryData(pages)).toEqual(initial);
+      for (const key of [pages, detail, star])
+        expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    } finally {
+      for (const stop of stops) stop();
+      client.clear();
+    }
+  });
+
+  it('removes an unwatched row and alert across pages even if the old read arrives and refresh fails', async () => {
+    const client = getQueryClient();
+    client.setQueryData(ME_QUERY_KEY, me(ACCOUNT));
+    const prior = watchlistPages([[other], [row]]);
+    const oldRead = deferred<InfiniteData<WatchlistPage>>();
+    const read = vi.fn().mockReturnValueOnce(oldRead.promise).mockRejectedValue(outage());
+    client.setQueryData(pages, prior);
+    client.setQueryData(home, watchlistPages([[row, other]]));
+    client.setQueryData(star, { watched: true });
+    const observer = new QueryObserver(client, { queryKey: pages, queryFn: read, retry: false });
+    const stop = observer.subscribe(() => undefined);
+    try {
+      const late = observer.refetch();
+      await toggle(client, () => Promise.resolve(stateOf(false, false, RULE))).mutate(press(false));
+      oldRead.resolve(prior);
+      await late;
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(observer.getCurrentResult().isRefetchError).toBe(true);
+      expect(client.getQueryData(star)).toEqual({ watched: false });
+      expect(client.getQueryData(detail)).toEqual(stateOf(false, false, RULE));
+      expect(client.getQueryData(pages)).toEqual(watchlistPages([[other], []]));
+      expect(client.getQueryData(home)).toEqual(watchlistPages([[other]]));
+      expect(client.getQueryState(home)?.isInvalidated).toBe(true);
+    } finally {
+      stop();
+      client.clear();
+    }
+  });
+
+  it('does not remove or refetch the next account’s rows when a previous unwatch finishes', async () => {
+    const client = getQueryClient();
+    client.setQueryData(ME_QUERY_KEY, me(ACCOUNT));
+    const answer = deferred<WatchState>();
+    const sent = deferred<void>();
+    const pending = toggle(client, () => {
+      sent.resolve();
+      return answer.promise;
+    }).mutate(press(false));
+    await sent.promise;
+    client.setQueryData(ME_QUERY_KEY, me('user-2'));
+    const next = watchlistPages([[row, other]]);
+    client.setQueryData(pages, next);
+    const read = vi.fn().mockResolvedValue(watchlistPages([[]]));
+    const stop = new QueryObserver(client, { queryKey: pages, queryFn: read }).subscribe(
+      () => undefined,
+    );
+    try {
+      answer.resolve(stateOf(false, false, RULE));
+      await pending;
+      expect(client.getQueryData(pages)).toEqual(next);
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      client.clear();
+    }
+  });
 });
 
 describe('the watch press and the 가격 변동 알림 switch (#146, ADR-0183)', () => {
