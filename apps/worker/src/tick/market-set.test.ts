@@ -159,6 +159,7 @@ describe.skipIf(!hasTestDb())('the check tick over the test database (#416)', ()
       const orders = loaded.markets.find((m) => m.id === quoted.id)?.botOrders;
       expect(orders?.map((o) => o.id)).toEqual(live.map((o) => o.id));
       expect(orders?.every((o) => o.marketId === quoted.id && o.side === 'buy')).toBe(true);
+      expect(orders?.every((o) => o.expiresAt === null)).toBe(true);
       expect(loaded.markets.find((m) => m.id === quiet.id)?.botOrders).toEqual([]);
       expect(loaded.botOrderCount).toBe(live.length);
 

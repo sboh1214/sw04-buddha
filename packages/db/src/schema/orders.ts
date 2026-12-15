@@ -98,6 +98,11 @@ export const orders = pgTable(
     /** The intake's instant (the database clock of its transaction). */
     createdAt: createdAt(),
     updatedAt: updatedAt(),
+    /**
+     * Exclusive match deadline stamped at intake on a marked market's resting bot GTC order only
+     * (#424). No default or backfill. A pending expiry still holds its lock until the row ends.
+     */
+    expiresAt: timestampTz(),
     /** When it left the live states; null while it rests. */
     endedAt: timestampTz(),
   },
@@ -116,6 +121,12 @@ export const orders = pgTable(
       .where(sql`${t.status} IN ${LIVE}`),
     index('orders_user_id_arrival_seq_idx').on(t.userId, desc(t.arrivalSeq)),
     index('orders_market_id_user_id_idx').on(t.marketId, t.userId),
+    // 0100's trigger also verifies the owner and marker, and prevents editing a deadline.
+    check(
+      'orders_expiry_check',
+      sql`${t.expiresAt} IS NULL OR (${t.timeInForce} = 'gtc' AND isfinite(${t.expiresAt})
+        AND ${t.expiresAt} > ${t.createdAt})`,
+    ),
     check('orders_limit_price_check', sql`${t.limitPrice} BETWEEN 1 AND 99`),
     check('orders_protected_limit_price_check', sql`${t.protectedLimitPrice} BETWEEN 1 AND 99`),
     check('orders_reference_price_check', sql`${t.referencePrice} BETWEEN 1 AND 99`),

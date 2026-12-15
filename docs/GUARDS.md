@@ -441,6 +441,8 @@ SMS는 모두 `apps/api/src/sms/templates.ts`에서 만들고 `SMS_TEMPLATES`에
 
 마켓메이커 키 가운데 미정이면 개장을 보류하고 봇 호가를 멈추는 것(ADR-0124 결정 4)은 세 위험 단계 키(`MARKET_MAKER_STAGE_SETTINGS`)뿐이다(#410, ADR-0232). `packages/shared/src/release-settings.test.ts`가 그 목록이 셋인 것을 보고, #410 때의 키 목록을 고정해 그 뒤에 등록되는 키는 이름과 상관없이 '지금 동작 유지'(`M15_KEEPS_TODAY`)에 더해야 통과하게 한다. 관리자 화면의 준비 상태(운영 마켓메이커, 시드 시장 일괄 개장)도 그 목록을 읽고(`apps/web/src/lib/seed-opening.test.ts`가 일괄 개장의 목록을 본다), 동일 동작 시험 둘(`packages/shared/src/market-maker/same-behaviour.test.ts`, `apps/worker/src/jobs/market-maker-same-behaviour.test.ts`)이 'M15 운영 규칙' 표시와 미정인 M15 키의 봇 주문 계획을 #410 전(22897a08)의 고정 기준에 묶는다 — 기준 파일은 다시 만들지 않는다. #411의 공급 상한(ADR-0235)은 표시가 있고 상한이 적힌 유동성 버전에만 붙는다: 마이그레이션 0099의 검사가 두 상한을 짝으로, 표시 있는 버전에만, 주문 한 건의 수량 범위 안에 두고, 트리거 함수가 열린 시장의 통제 버전이 상한을 바꾸지 못하게 한다. 동일 동작 시험의 `M15_KEY_VALUES`가 두 표준값을 넣은 표시 없는 시장도 기준과 같은지 본다.
 
+봇 주문 유효기간(#424, ADR-0236)은 표시가 있는 시장에서 `realtime.bot_order_ttl_seconds`가 '승인됨'인 동안 새로 걸리는 봇 지정가 주문에만 붙는다. 워커의 동일 동작 시험은 표시 없는 시장에 승인된 10초를 넣어도 같은 계획을 내는지, 표시와 상태의 조합마다 주문에 저장된 만료 시각이 맞는지 본다. 0100의 `orders_expiry_check`와 `orders_check_expiry`는 회원 주문이나 표시 없는 시장의 주문에 만료 시각을 넣거나 기존 주문의 만료 시각을 바꾸는 쓰기를 막는다. `fills_check`는 체결 시각이 대기 주문의 만료 시각과 같거나 늦으면 거절한다(`packages/db/src/bot-order-deadline.test.ts`).
+
 기존 OPEN 시장·옛 금고 발행·과거 배정에 승인이나 런타임을 추측해 채우지 않는다. 정상 개장 시험은 실제 2인 승인 발행(금고 발행은 2인 그대로다)과 공통 개장 함수를 사용한다. `test/ledger.ts`의 명시적인 TEST 소유자 legacy-capital fixture만 과거 원장 행을 준비할 때 새 결합 트리거를 잠시 제외한다. 이는 앱 역할의 예외나 운영 함수가 아니며, 원장 방향·잔고·체인 검사를 우회하는 운영 경로를 추가하지 않는다.
 
 ## #181 종료 후 회수의 영구 결합

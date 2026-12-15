@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ORDER_ACCEPTING_SETTING } from '@buddha/shared';
+import { BOT_ORDER_TTL_SECONDS_SETTING, ORDER_ACCEPTING_SETTING } from '@buddha/shared';
 import { and, eq } from 'drizzle-orm';
 import { marketMakerAccountId } from './account-types.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
 import * as runtime from './market-maker-runtime.js';
 import * as orderIntake from './orders.js';
+import { expireBotOrders } from './order-cancel.js';
 import { lockForOrder } from './contracts.js';
 import {
   balances,
@@ -27,7 +28,7 @@ import { contractBook, positionOf } from './test/contracts.js';
 import { ledgerAccountBalance, ledgerSupply, mintTestPairs } from './test/ledger.js';
 import { createOrder, openOrderIntake, passMarketClose, placeTestOrder } from './test/orders.js';
 import { waitForLockWaiter } from './test/wait.js';
-import { lockMarket } from './tx-helpers.js';
+import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 const SETTINGS = {
   budgetCoin: 10_000n,
@@ -73,6 +74,165 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
       (await createUser(t.db, { balanceCoin: 4_000n })).user.id,
     ] as const;
   }
+
+  const marked = async () =>
+    (await createOpenedMarket(t.db, { liquiditySettings: SETTINGS, m15Rules: true })).market.id;
+  const approveTtl = (value: number) =>
+    setReleaseSetting(t.db, {
+      adminId,
+      key: BOT_ORDER_TTL_SECONDS_SETTING.key,
+      value,
+      status: 'approved',
+    });
+  async function waitUntilDue(marketId: string) {
+    const book = await live(marketId);
+    expect(book.length).toBeGreaterThan(0);
+    const deadline = Math.max(...book.map((o) => o.expiresAt!.getTime()));
+    const wait = deadline - (await clockTimestamp(t.db)).getTime();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait + 10));
+    return book;
+  }
+
+  it('replaces old untimed levels at activation and re-quotes after one expiry commit (#424)', async () => {
+    const id = await marked();
+    await run(id);
+    const first = await live(id);
+    expect(first.every((o) => o.expiresAt === undefined)).toBe(true);
+    await approveTtl(1);
+    await refresh(id);
+    expect(await run(id)).toMatchObject({ cancelledOrderIds: first.map((o) => o.id) });
+    const timed = await waitUntilDue(id);
+    const supply = await ledgerSupply(t.db);
+    const generation = (await runtime.readMarketMakerRuntime(t.db, id))!.generation;
+    const results = await Promise.all([expireBotOrders(t.db, id), expireBotOrders(t.db, id)]);
+    expect(results.filter(Boolean)).toMatchObject([{ generation: generation + 1n }]);
+    expect(await live(id)).toEqual([]);
+    expect(
+      await ledgerAccountBalance(t.db, { kind: 'market_maker_funds', marketId: id }),
+    ).toMatchObject({ lockedCoin: 0n, availableCoin: 10_000n });
+    expect(await ledgerSupply(t.db)).toEqual(supply);
+    for (const o of timed) {
+      const [row] = await t.db.select().from(orders).where(eq(orders.id, o.id));
+      expect(row).toMatchObject({ status: 'expired', cancelReason: null, expiresAt: o.expiresAt });
+    }
+    expect(await run(id)).toMatchObject({ outcome: 'ready', bookChanged: true });
+    expect(await live(id)).toHaveLength(2);
+  });
+
+  it('expires before reconciling a dirty generation even after the TTL was unset (#424)', async () => {
+    const id = await marked();
+    await approveTtl(1);
+    await run(id);
+    await setting(BOT_ORDER_TTL_SECONDS_SETTING.key, null);
+    const timed = await waitUntilDue(id);
+    await refresh(id);
+    expect(await run(id)).toMatchObject({
+      outcome: 'ready',
+      cancelledOrderIds: [],
+      bookChanged: true,
+    });
+    expect((await live(id)).every((o) => o.expiresAt === undefined)).toBe(true);
+    for (const o of timed) {
+      const [row] = await t.db.select().from(orders).where(eq(orders.id, o.id));
+      expect(row?.status).toBe('expired');
+    }
+    expect(await expireBotOrders(t.db, id)).toBeNull();
+  });
+
+  it('records expiry when a pause beats the tick after the deadline (#424)', async () => {
+    const id = await marked();
+    await approveTtl(1);
+    await run(id);
+    const timed = await waitUntilDue(id);
+    await createMarketPause(t.db, { marketId: id, by: adminId, reason: 'basis_change' });
+    for (const order of timed) {
+      const [row] = await t.db.select().from(orders).where(eq(orders.id, order.id));
+      expect(row).toMatchObject({ status: 'expired', cancelReason: null });
+    }
+    expect(await expireBotOrders(t.db, id)).toBeNull();
+    expect(
+      await ledgerAccountBalance(t.db, { kind: 'market_maker_funds', marketId: id }),
+    ).toMatchObject({ lockedCoin: 0n });
+  });
+
+  it('leaves a ledger-held market and its locked Coin untouched past the deadline (#424)', async () => {
+    const id = await marked();
+    await approveTtl(1);
+    await run(id);
+    await createMarketPause(t.db, { marketId: id, by: adminId, reason: 'ledger_failure' });
+    const timed = await waitUntilDue(id);
+    expect(await expireBotOrders(t.db, id)).toBeNull();
+    expect(await live(id)).toEqual(timed);
+    expect(
+      await ledgerAccountBalance(t.db, { kind: 'market_maker_funds', marketId: id }),
+    ).toMatchObject({ lockedCoin: 960n });
+  });
+
+  it('refuses tick expiry when the locked Coin covers only the due bids (#424)', async () => {
+    const marketId = await marked();
+    await approveTtl(1);
+    await run(marketId);
+    const due = await waitUntilDue(marketId);
+    // Simulate a lock mismatch before reconciliation records a hold. This additional
+    // live bid has no lock and no deadline, so checking just the due orders would pass.
+    await createOrder(t.db, { marketId, userId: due[0]!.owner.id });
+    const book = await live(marketId);
+    const funds = { kind: 'market_maker_funds', marketId } as const;
+    const before = await ledgerAccountBalance(t.db, funds);
+    const runtimeBefore = await runtime.readMarketMakerRuntime(t.db, marketId);
+    await expect(expireBotOrders(t.db, marketId)).rejects.toThrow('coin_lock');
+    expect(await live(marketId)).toEqual(book);
+    expect(await ledgerAccountBalance(t.db, funds)).toEqual(before);
+    expect(await runtime.readMarketMakerRuntime(t.db, marketId)).toEqual(runtimeBefore);
+  });
+
+  it('releases only the unfilled contracts of a timed bot sell and leaves the member bid (#424)', async () => {
+    const marketId = await marked();
+    const [a, b] = await people();
+    const ownerId = (await marketMakerAccountId(t.db))!;
+    await mintTestPairs(t.db, { marketId, yesHolderId: ownerId, noHolderId: a, qty: 3 });
+    await approveTtl(1);
+    const sell = await placeTestOrder(t.db, {
+      marketId,
+      ownerId,
+      outcome: 'YES',
+      side: 'sell',
+      timeInForce: 'gtc',
+      limitPriceCoin: 50,
+      qty: 3,
+      budgetCoin: null,
+    });
+    if (sell.kind !== 'placed') throw new Error(sell.kind);
+    const bid = {
+      marketId,
+      ownerId: b,
+      outcome: 'YES',
+      side: 'buy',
+      timeInForce: 'gtc',
+      limitPriceCoin: 50,
+      qty: 1,
+      budgetCoin: null,
+    } as const;
+    expect(await placeTestOrder(t.db, bid)).toMatchObject({ order: { status: 'filled' } });
+    expect(await placeTestOrder(t.db, { ...bid, limitPriceCoin: 30 })).toMatchObject({
+      order: { status: 'open' },
+    });
+    expect(await positionOf(t.db, ownerId, marketId, 'YES')).toMatchObject({
+      qty: 2,
+      lockedQty: 2,
+    });
+    await waitUntilDue(marketId);
+    expect(await expireBotOrders(t.db, marketId)).not.toBeNull();
+    expect(await positionOf(t.db, ownerId, marketId, 'YES')).toMatchObject({
+      qty: 2,
+      lockedQty: 0,
+    });
+    const [row] = await t.db.select().from(orders).where(eq(orders.id, sell.order.id));
+    expect(row).toMatchObject({ status: 'expired', filledQty: 1, cancelReason: null });
+    expect(await orderIntake.readLiveBook(t.db, marketId)).toMatchObject([
+      { owner: { id: b }, remainingQty: 1 },
+    ]);
+  });
 
   it('posts the inventory ladder and keeps unchanged price-time priority on refresh', async () => {
     const market = await opened();

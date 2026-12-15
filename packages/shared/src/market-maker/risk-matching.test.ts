@@ -60,6 +60,30 @@ const planned = (result: RiskIntakeMatchPlan) => {
 };
 
 describe('sequential bot risk intake', () => {
+  it('reserves elapsed but still locked orders without making them executable (#424)', () => {
+    const resting = bid('resting', 50, 1);
+    const elapsed = bid('elapsed', 50, 2);
+    const snapshot = {
+      book: HOLDINGS,
+      limits: { maxLoss: 100n },
+      liveOrders: [elapsed, resting].map((o) => ({ id: o.id, ...orderOf(o) })),
+    };
+    const result = planned(planRiskIntakeMatch([resting], TERMS, 20, HUMAN, snapshot));
+    expect(result.plan.result.fills).toEqual([]);
+    expect(result.botCancellations.map((o) => o.orderId)).toEqual(['resting']);
+    const incoming = {
+      ...TERMS,
+      outcome: 'NO',
+      qty: 1,
+      limitPriceCoin: 50,
+      timeInForce: 'gtc',
+    } as const;
+    expect(planRiskIntakeMatch([], incoming, 20, BOT, snapshot)).toMatchObject({
+      kind: 'bot_risk_rejected',
+      reason: 'loss_limit',
+    });
+  });
+
   it('keeps projected assets and all retained reservations consistent across arbitrary walks', () => {
     const entry = fc.record({
       owner: fc.constantFrom(BOT, OTHER),

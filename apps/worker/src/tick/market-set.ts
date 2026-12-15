@@ -52,6 +52,8 @@ export interface TickBotOrder {
   readonly filledQty: number;
   readonly arrivalSeq: number;
   readonly createdAt: Date;
+  /** The order's own DB deadline (#424), or null if it has no lifetime. */
+  readonly expiresAt: Date | null;
 }
 
 export interface TickMarketSet {
@@ -159,6 +161,7 @@ async function readBotOrders(tx: ReadTx): Promise<Map<string, TickBotOrder[]>> {
       filledQty: orders.filledQty,
       arrivalSeq: orders.arrivalSeq,
       createdAt: orders.createdAt,
+      expiresAt: orders.expiresAt,
     })
     .from(orders)
     .innerJoin(runtime, eq(runtime.marketId, orders.marketId))

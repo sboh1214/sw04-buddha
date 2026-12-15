@@ -269,13 +269,17 @@ export class MarketPauseService {
       const eventKey = marketEventKey(result.eventId);
       // #134 (ADR-0158, 52-3·52-4): one 취소 notice per member whose orders it cancelled. A
       // `ledger_failure` pause cancelled none: none.
-      const cancelled = orderEndNotificationInputs(result.cancelled.cancelled, {
-        kind: 'cancelled',
-        reason: 'paused',
-        market: { id: result.market.id, title: result.market.title },
-        eventKey,
-        occurredAt: now,
-      });
+      // A bot deadline can beat this pause (#424). Keep those rows for the book event only.
+      const cancelled = orderEndNotificationInputs(
+        result.cancelled.cancelled.filter((row) => row.status !== 'expired'),
+        {
+          kind: 'cancelled',
+          reason: 'paused',
+          market: { id: result.market.id, title: result.market.title },
+          eventKey,
+          occurredAt: now,
+        },
+      );
       // #54 (ADR-0159; 52-1·52-9): the watchers' and holders' 일시 중단 notice with its reason —
       // a `ledger_failure` pause's too — appended to the same call, the transaction's last.
       const paused = marketNotificationInputs(await marketAudience(tx, id), result.market, {
@@ -531,13 +535,16 @@ export class MarketPauseService {
       // ended pause's reason, 조기 마감 or 시장 취소, read at the decision (AC 5) — three types
       // under the one event key (53-4), one call, last in the transaction.
       const notices = [
-        ...orderEndNotificationInputs(result.cancelled.cancelled, {
-          kind: 'cancelled',
-          reason: 'paused',
-          market: { id: result.market.id, title: result.market.title },
-          eventKey,
-          occurredAt: at,
-        }),
+        ...orderEndNotificationInputs(
+          result.cancelled.cancelled.filter((row) => row.status !== 'expired'),
+          {
+            kind: 'cancelled',
+            reason: 'paused',
+            market: { id: result.market.id, title: result.market.title },
+            eventKey,
+            occurredAt: at,
+          },
+        ),
         ...(result.expired.expired.length === 0
           ? []
           : orderEndNotificationInputs(result.expired.expired, {

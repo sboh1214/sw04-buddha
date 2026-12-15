@@ -2,6 +2,7 @@ import * as z from 'zod';
 import { type ValidationIssue } from './api/errors.js';
 import { cursorQuerySchema } from './api/pagination.js';
 import {
+  INT4_MAX,
   ORDER_RATE_LIMIT_MAX,
   MAX_COIN_AMOUNT,
   ORDER_QTY_MAX,
@@ -143,7 +144,7 @@ export type ReleaseSettingValue = Exclude<ReleaseSettingJson, null>;
 /**
  * The approval groups of ADR-0171 결정 10의 1 (#331, ADR-0175; 339-2, ADR-0181; #146's two in the
  * economic group, 146-14, ADR-0183): 경제 값 (22), 관측 값 (7), 보존기간 (9) and 주문 접수 (1) — and
- * 봇 운영 (2), the market maker keys M15 adds (M15-Q7, ADR-0215 결정 7·I-4·I-6; #411, ADR-0235).
+ * 봇 운영 (3), the market maker keys M15 adds (M15-Q7, ADR-0215 결정 7·I-4·I-6; #411, #424).
  */
 export const RELEASE_SETTING_APPROVAL_GROUPS = [
   'economic',
@@ -718,6 +719,21 @@ export const MARKET_MAKER_CONCENTRATION_TOP_N_SETTING = defineReleaseSetting({
   approval: OBSERVATION,
 });
 
+/**
+ * #424 (ADR-0215 결정 7·I-6): only an approved value starts the clock on a new marked bot
+ * order. Whole seconds within a signed 32-bit integer keep the deadline representable when
+ * converted to milliseconds and added to the database time. N07 §6.1's 10 s is a test value.
+ */
+export const BOT_ORDER_TTL_SECONDS_SETTING = defineReleaseSetting({
+  key: 'realtime.bot_order_ttl_seconds',
+  label: '봇 주문 유효기간',
+  unit: '초',
+  description:
+    '승인됨일 때만 M15 운영 규칙 표시가 있는 시장의 새 봇 지정가 주문에 적용한다. DB 시각으로 주문을 만든 뒤 이 시간이 지나면 호가창과 체결에서 제외한다. 미정·설계 제안·시험값이면 새 주문에 유효기간을 붙이지 않는다. 기존 주문의 만료 시각은 바뀌지 않는다. 주문 갱신 기능과 지연·중복·취소 경합 시험을 마치기 전에는 미정으로 둔다.',
+  schema: z.number().int().min(1).max(INT4_MAX),
+  approval: { group: 'bot_operation', reduce: 'lower' },
+});
+
 /** #98: no values/defaults; duration bound is the JavaScript Date range in whole seconds. */
 const anomalyCountSchema = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const anomalySecondsSchema = z.number().int().min(1).max(8_640_000_000_000);
@@ -1051,6 +1067,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
+  BOT_ORDER_TTL_SECONDS_SETTING,
   ...Object.values(TRADING_ANOMALY_SETTINGS),
   ...Object.values(PRICE_ALERT_SETTINGS),
   CONSENT_RECORDS_RETENTION_SETTING,

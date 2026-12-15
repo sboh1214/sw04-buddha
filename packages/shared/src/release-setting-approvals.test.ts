@@ -76,6 +76,7 @@ const EXPECTED: readonly [string, ReleaseSettingApprovalRule][] = [
   ['market_maker.halt_at_bp', economic('lower', 'stop', 'haltAtBp')],
   ['market_maker.reduce_ratio_bp', economic('lower', 'stop', 'reduceRatioBp')],
   ['market_maker.concentration_top_n', OBSERVATION],
+  ['realtime.bot_order_ttl_seconds', BOT_OPERATION('lower')],
   ['trading_anomaly.pair_min_fills', OBSERVATION],
   ['trading_anomaly.pair_window_seconds', OBSERVATION],
   ['trading_anomaly.pair_lookback_seconds', OBSERVATION],
@@ -154,14 +155,14 @@ function classify(
 }
 
 describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
-  it('pins each of the 41 to the owner answers, in registry order', () => {
+  it('pins each of the 42 to the owner answers, in registry order', () => {
     expect([...RELEASE_SETTINGS.values()].map((d) => [d.key, d.approval])).toEqual(EXPECTED);
     for (const { approval } of RELEASE_SETTINGS.values()) {
       expect(releaseSettingApprovalRuleSchema.parse(approval)).toEqual(approval);
     }
   });
 
-  it('counts the groups of ADR-0171 결정 10의 1, 339-2, 146-14 and M15-Q7: economic 22, observation 7, retention 9, order intake 1, bot operation 2', () => {
+  it('counts the groups of ADR-0171 결정 10의 1, 339-2, 146-14 and M15-Q7: economic 22, observation 7, retention 9, order intake 1, bot operation 3', () => {
     const count = (group: string) =>
       [...RELEASE_SETTINGS.values()].filter((d) => d.approval.group === group).length;
     expect([
@@ -170,7 +171,7 @@ describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
       count('retention'),
       count('order_intake'),
       count('bot_operation'),
-    ]).toEqual([22, 7, 9, 1, 2]);
+    ]).toEqual([22, 7, 9, 1, 3]);
   });
 
   it('gives a one-admin direction to exactly the eleven of 331-1, on integer items only', () => {

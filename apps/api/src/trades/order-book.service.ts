@@ -117,7 +117,7 @@ export class OrderBookService {
     market: MarketTradingFacts,
   ): ReturnType<typeof readPublicBookSnapshot> {
     return marketTradingRejectReason(market) === null
-      ? readPublicBookSnapshot(tx, marketId)
+      ? readPublicBookSnapshot(tx, marketId, market.now)
       : { book: [], risk: null };
   }
 

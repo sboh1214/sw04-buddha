@@ -8,9 +8,10 @@
  * ADR-0235) is one admin's at once in any direction, 승인됨 two admins'. The rules key by key
  * are @buddha/shared's (release-setting-approvals.test.ts). Skips when TEST_* are unset.
  */
-import { schema } from '@buddha/db';
+import { readBotOrderTtlSeconds, schema } from '@buddha/db';
 import { completeOnboarding, setReleaseSetting } from '@buddha/db/test';
 import {
+  BOT_ORDER_TTL_SECONDS_SETTING,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
   type ReleaseSetting,
@@ -246,6 +247,26 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
   });
 
   describe('봇 운영 values (M15-Q7, ADR-0235 결정 5)', () => {
+    it('uses the bot order lifetime only while two admins have approved it (#424, ADR-0215 I-6)', async () => {
+      const { key } = BOT_ORDER_TTL_SECONDS_SETTING;
+      expect(await readBotOrderTtlSeconds(t.db)).toBeNull();
+      const change = await patch(key, { status: 'test', value: 10, reason: '유효기간 시험' });
+      expect(data<ReleaseSettingChangeResult>(change).outcome).toBe('applied');
+      expect(await readBotOrderTtlSeconds(t.db)).toBeNull();
+      const pending = await request(key, {
+        status: 'approved',
+        value: 10,
+        reason: '경합 시험 통과',
+      });
+      expect(pending.basis).toBe('approved_target');
+      expect(await readBotOrderTtlSeconds(t.db)).toBeNull();
+      expect((await decide(pending.id, 'approve', b)).statusCode).toBe(200);
+      expect(await readBotOrderTtlSeconds(t.db)).toBe(10);
+      const downgraded = await patch(key, { status: 'proposal', value: 10, reason: '재검토' });
+      expect(data<ReleaseSettingChangeResult>(downgraded).outcome).toBe('applied');
+      expect(await readBotOrderTtlSeconds(t.db)).toBeNull();
+    });
+
     it('lets the last admin enter, raise, lower and clear one at once, recording the basis', async () => {
       // Production's one admin: a 봇 운영 value's change needs no decider.
       await revoke(b);

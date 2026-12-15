@@ -1,4 +1,5 @@
 import {
+  BOT_ORDER_TTL_SECONDS_SETTING,
   MARKET_MAKER_STAGE_SETTINGS,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   RELEASE_SETTINGS,
@@ -7,7 +8,7 @@ import {
   type SupplyCaps,
 } from '@buddha/shared';
 import type { Db } from './client.js';
-import { getReleaseSettings } from './release-settings.js';
+import { getReleaseSetting, getReleaseSettings } from './release-settings.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -48,4 +49,15 @@ export async function readSupplyCapStandards(
   ]);
   if (increase!.status === 'undecided' || decrease!.status === 'undecided') return null;
   return { increaseQty: increase!.value, decreaseQty: decrease!.value };
+}
+
+/** #424: only a marked market's bot GTC orders take an approved lifetime (ADR-0215 I-6).
+ * An injected registry without this optional key keeps the pre-#424 behaviour. */
+export async function readBotOrderTtlSeconds(
+  tx: Db | Tx,
+  registry: ReleaseSettingsRegistry = RELEASE_SETTINGS,
+): Promise<number | null> {
+  if (!registry.has(BOT_ORDER_TTL_SECONDS_SETTING.key)) return null;
+  const ttl = await getReleaseSetting(tx, registry, BOT_ORDER_TTL_SECONDS_SETTING);
+  return ttl.status === 'approved' ? ttl.value : null;
 }

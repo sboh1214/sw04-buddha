@@ -24,7 +24,7 @@
  * call filtered per notice by each member's own settings. Skips when TEST_* are unset.
  */
 import { randomUUID } from 'node:crypto';
-import { lockMarket, schema } from '@buddha/db';
+import { clockTimestamp, lockMarket, marketMakerAccountId, schema } from '@buddha/db';
 import {
   balanceOf,
   checkOrderInvariants,
@@ -42,12 +42,14 @@ import {
   createSupplementRequest,
   createWatch,
   fundMarketMakerFunds,
+  ledgerAccountBalance,
   openOrderIntake,
   placeTestOrder,
   resumeMarket,
   setReleaseSetting,
 } from '@buddha/db/test';
 import {
+  BOT_ORDER_TTL_SECONDS_SETTING,
   MARKET_NO_FILL_CANCEL_REASON,
   MARKET_PAUSE_DECISION_APPROVAL_KIND,
   floorToMinute,
@@ -1942,6 +1944,81 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       );
       await expectSound();
     });
+
+    it.each(['pause', 'resume', 'early_close'] as const)(
+      'expires an overdue bot bid during %s and signals the book without a bot notice (#424)',
+      async (path) => {
+        const market = await opened({
+          m15Rules: true,
+          liquiditySettings: {
+            budgetCoin: 10_000n,
+            maxLossCoin: 5_000n,
+            b: 100,
+            levels: 5,
+            quantity: 20,
+            safetyTicks: 1,
+          },
+        });
+        await setReleaseSetting(t.db, {
+          adminId: asker.id,
+          key: BOT_ORDER_TTL_SECONDS_SETTING.key,
+          value: 1,
+          status: 'approved',
+        });
+        // A mixed batch must still notify its member. The other two cases have only a bot
+        // order, so the book signal must include the expiry even without a cancellation.
+        const person = path === 'resume' ? await member() : null;
+        const bid = person ? await rest(market.id, person.id, { limitPriceCoin: 40 }) : null;
+        const bot = (await marketMakerAccountId(t.db))!;
+        const timed = await rest(market.id, bot, { limitPriceCoin: 45 });
+        if (path !== 'pause') {
+          const held = await pause(market.id, asker, { reason: 'ledger_failure' });
+          expect(held.statusCode, held.body).toBe(200);
+          expect(await orderOf(timed.id)).toEqual(timed);
+          const requested = await requestDecision(market.id, { path });
+          expect(requested.statusCode, requested.body).toBe(200);
+        }
+        const wait = timed.expiresAt!.getTime() - (await clockTimestamp(t.db)).getTime();
+        if (wait > 0) await sleep(wait + 10);
+        await listening(market.id, async (received) => {
+          const res =
+            path === 'pause'
+              ? await pause(market.id)
+              : await approve(market.id, await pendingId(market.id));
+          expect(res.statusCode, res.body).toBe(200);
+          const event = (await eventsFor(market.id)).at(-1)!;
+          expect(await orderOf(timed.id)).toMatchObject({
+            status: 'expired',
+            cancelReason: null,
+            endedAt: event.createdAt,
+          });
+          await waitForMessages(received, 2, 'market status and book after bot expiry');
+          expect(received.map((message) => JSON.parse(message) as unknown)).toEqual([
+            expect.objectContaining({
+              type: 'market:status',
+              status: path === 'pause' ? 'paused' : path === 'resume' ? 'open' : 'cancelled',
+            }),
+            { type: 'market:book', marketId: market.id, ts: event.createdAt.toISOString() },
+          ]);
+        });
+        expect(
+          await ledgerAccountBalance(t.db, { kind: 'market_maker_funds', marketId: market.id }),
+        ).toMatchObject({ lockedCoin: 0n });
+        expect(await t.db.select().from(schema.notifications)).toMatchObject(
+          person ? [{ userId: person.id, type: 'orders_cancelled' }] : [],
+        );
+        if (person && bid) {
+          expect(await orderOf(bid.id)).toMatchObject({
+            status: 'cancelled',
+            cancelReason: 'paused',
+          });
+          expect(await inboxOf(person)).toMatchObject([
+            { type: 'orders_cancelled', params: { orderCount: 1 }, target: { orderId: bid.id } },
+          ]);
+        }
+        await expectSound();
+      },
+    );
 
     it('keeps a ledger failure’s orders locked, refusing the owner’s cancel, until the approval of its 재개 or 조기 마감 cancels them first', async () => {
       const a = await member();

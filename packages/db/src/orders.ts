@@ -1,6 +1,7 @@
 import { lockReconciliationUserKey, reconciliationUserHeld } from './reconciliation-holds.js';
 import {
   idempotencyKeySchema,
+  BOT_ORDER_TTL_SECONDS_SETTING,
   intakeMarketGate,
   marketTradingRejectReason,
   intakeRemainderRelease,
@@ -17,6 +18,7 @@ import {
   RELEASE_SETTINGS,
   requestTermsEqual,
   restingStateAfterFill,
+  runsM15Rules,
   type AccountType,
   type BookOrder,
   type MarketFillStats,
@@ -48,6 +50,8 @@ import type { NotificationInput } from './notifications.js';
 import { restingFillNotificationInputs, type RestingFill } from './order-notifications.js';
 import { latestAdminRevocation } from './role-boundary.js';
 import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
+import { readMarketMakerConfig } from './market-liquidity.js';
+import { readBotOrderTtlSeconds } from './market-maker-settings.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { cancelOrder } from './order-cancel.js';
@@ -114,6 +118,11 @@ export interface PlaceOrderOptions {
    * Default RELEASE_SETTINGS.
    */
   registry?: ReleaseSettingsRegistry;
+  /**
+   * Internal only (#424): the approved duration the bot cycle read once for its marked market,
+   * or null when inactive. A standalone bot placement reads it here. Never a request term.
+   */
+  botOrderTtlSeconds?: number | null;
 }
 
 /**
@@ -173,6 +182,8 @@ export type PlaceOrderResult =
 
 /** A live resting order as the book read gives it: the matcher's entry and its owner's type. */
 export interface LiveBookOrder extends BookOrder {
+  /** Exclusive deadline on a timed bot quote (#424). The raw book still holds its lock. */
+  readonly expiresAt?: Date;
   /** Copied onto the fill (never compared here: `owner.human` is the rule's answer). */
   readonly accountType: AccountType;
 }
@@ -264,6 +275,7 @@ export async function readLiveBook(
       qty: orders.qty,
       filledQty: orders.filledQty,
       arrival: orders.arrivalSeq,
+      expiresAt: orders.expiresAt,
     })
     .from(orders)
     .innerJoin(user, eq(user.id, orders.userId))
@@ -279,7 +291,29 @@ export async function readLiveBook(
     // A live order is a quantity order (orders_status_check).
     remainingQty: row.qty! - row.filledQty,
     arrival: row.arrival,
+    ...(row.expiresAt === null ? {} : { expiresAt: row.expiresAt }),
   }));
+}
+
+/**
+ * A timed quote stops participating at the deadline, even while waiting for the worker to
+ * release its lock. Always reconcile the raw book before this filter (#424).
+ */
+export function executableBookAt(book: readonly LiveBookOrder[], at: Date): LiveBookOrder[] {
+  return book.filter((order) => order.expiresAt === undefined || order.expiresAt > at);
+}
+
+/** A standalone placement and a cycle both use the market's marker and an approved TTL only. */
+async function botOrderTtl(
+  tx: Tx,
+  marketId: string,
+  options: PlaceOrderOptions,
+): Promise<number | null> {
+  const registry = options.registry ?? RELEASE_SETTINGS;
+  if (options.botOrderTtlSeconds === null || !registry.has(BOT_ORDER_TTL_SECONDS_SETTING.key))
+    return null;
+  if (!runsM15Rules(await readMarketMakerConfig(tx, marketId))) return null;
+  return options.botOrderTtlSeconds ?? readBotOrderTtlSeconds(tx, registry);
 }
 
 /**
@@ -346,7 +380,8 @@ function humanOwnersOf(
  *    order '개장 전', '일시 중단' or '마감' with nothing locked (`marketTradingRejectReason`);
  * 4. an immediate order on a market with no width → `closed` (a GTC order never uses it) — 3
  *    and 4 are `intakeMarketGate`;
- * 5. the live book; an immediate order's limit narrowed to the best opposite entry ± the market's
+ * 5. the live book (with deadlines, lock potential counterparties and exclude elapsed orders at
+ *    the fill instant first, #424); an immediate order's limit narrowed to the best opposite entry ± the market's
  *    width (`protectedLimit`, #177 2항 — the own resting order counts as the reference too), the
  *    match and its end state. #128 supplies the evolving market-specific MM risk snapshot to
  *    the same walker and records exact remainder cancellations separately from its fills;
@@ -546,11 +581,34 @@ export async function placeOrder(
   // missing funds are not reclassified as a loss-limit/configuration refusal.
   // Missing legacy settings disable MM participation. Its old locks remain for an explicit
   // cancellation/recovery; human-to-human matching retains its ordinary price/time ordering.
-  const book =
+  const participants =
     snapshot?.kind === 'unavailable' || stopped
       ? liveBook.filter((order) => order.owner.human)
       : liveBook;
+  const ttlSeconds =
+    !owner.human && input.timeInForce === 'gtc' ? await botOrderTtl(tx, marketId, options) : null;
+
+  // An expiry during a balance wait can change the IOC reference and counterparties. Removing
+  // every bot gives the widest reachable human prefix: bot fills can only spend more budget or
+  // quantity, tighten protection or stop the match. Prelock that prefix and the single bot, not
+  // every trader inside the submitted limit. Untimed books keep their exact lock set below.
   const incomingOwner = { id: owner.id, human: owner.human };
+  let lockedAt: Date | undefined;
+  if (participants.some((order) => order.expiresAt !== undefined)) {
+    const humanPlan = planIntakeMatch(
+      participants.filter((order) => order.owner.human),
+      input,
+      market.widthTicks,
+      incomingOwner,
+    );
+    await lockOrderHolders(tx, marketId, [
+      ownerId,
+      ...humanPlan.result.counterpartyOwnerIds,
+      ...(snapshot?.kind === 'ready' ? [snapshot.ownerId] : []),
+    ]);
+    lockedAt = await clockTimestamp(tx);
+  }
+  const book = lockedAt === undefined ? participants : executableBookAt(participants, lockedAt);
   const risk =
     snapshot?.kind === 'ready' && !stopped
       ? planRiskIntakeMatch(book, input, market.widthTicks, incomingOwner, snapshot)
@@ -571,12 +629,14 @@ export async function placeOrder(
 
   // Every owner's Coin account before the first lock, release or fill (ADR-0110 결정 4): the
   // last lock that can wait, so the clock is read after it.
-  await lockOrderHolders(tx, marketId, [
-    ownerId,
-    ...(plan?.result.counterpartyOwnerIds ?? []),
-    ...botCancellations.map((order) => order.ownerId),
-  ]);
-  const at = await clockTimestamp(tx);
+  if (lockedAt === undefined) {
+    await lockOrderHolders(tx, marketId, [
+      ownerId,
+      ...(plan?.result.counterpartyOwnerIds ?? []),
+      ...botCancellations.map((order) => order.ownerId),
+    ]);
+  }
+  const at = lockedAt ?? (await clockTimestamp(tx));
   if (owner.human && (await reconciliationUserHeld(tx, ownerId)))
     return rejected('ledger_hold', at, gateProtection);
   // The close again at the fill instant (#120, ADR-0115): the gate's clock came before
@@ -628,6 +688,10 @@ export async function placeOrder(
     cancelReason: end.cancelReason,
     createdAt: at,
     updatedAt: at,
+    expiresAt:
+      ttlSeconds !== null && isLiveOrderStatus(end.status)
+        ? new Date(at.getTime() + ttlSeconds * 1_000)
+        : null,
     endedAt: isLiveOrderStatus(end.status) ? null : at,
   });
 
