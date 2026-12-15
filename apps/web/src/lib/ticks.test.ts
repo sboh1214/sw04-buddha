@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { type PriceSeries, type PriceTick } from './api';
 import {
   DEFAULT_TICK_RANGE,
+  LIVE_REFRESH_MS,
   type CachedSeries,
   tickRefreshInterval,
   TICK_RANGES,
@@ -318,6 +319,32 @@ describe('live fill sampling', () => {
     expect(next.tradeCount).toBe(42);
   });
 
+  it('keeps a partially clipped bucket intact until the server restores its true opening fill', () => {
+    const second = (n: number) =>
+      new Date(Date.parse('2026-09-07T00:00:00.000Z') + n * 1000).toISOString();
+    const old = series({
+      bucketSeconds: 60,
+      points: [
+        fill('38', 1000, second(1)),
+        fill('40', 7000, second(3)),
+        fill('41', 4000, second(4)),
+      ],
+    });
+    const live = appendTickToSeries(old, tick(second(3602)), '1H')!;
+    expect(live.from).toBe(old.from);
+    expect(live.points[0]?.pYesBp).toBe(1000);
+    expect(tickRefreshInterval(live, '1H')).toBe(3_000);
+    const exact = series({
+      from: second(2),
+      to: second(3602),
+      bucketSeconds: 60,
+      tradeCount: 42,
+      points: [fill('39', 2000, second(2)), ...live.points.slice(1)],
+    });
+    expect(joinSeries(live, exact)).toBe(exact);
+    expect(tickRefreshInterval(exact, '1H')).toBe(MINUTE);
+  });
+
   it('slides only relative windows and retains the inclusive left endpoint', () => {
     const merged = appendTickToSeries(series(), tick(NEXT), '1H')!;
     expect(merged.from).toBe(series().to);
@@ -434,6 +461,12 @@ describe('joinSeries', () => {
 });
 
 describe('tickRefreshInterval', () => {
+  it('detects a missing interior trade after the cumulative count has advanced', () => {
+    const jump = appendTickToSeries(series(), tick(TIME, 6000, 43))!;
+    expect(tickRefreshInterval(jump, 'all', 43)).toBe(3_000);
+    const full = appendTickToSeries(jump, trade('42', 90))!;
+    expect(tickRefreshInterval(full, 'all', 43)).toBe(LIVE_REFRESH_MS);
+  });
   it('permits a quiet window or missed-fill refresh and stops at close', () => {
     expect(tickRefreshInterval(series(), '1H', 41)).toBe(MINUTE);
     expect(tickRefreshInterval(series(), '1D')).toBe(5 * MINUTE);

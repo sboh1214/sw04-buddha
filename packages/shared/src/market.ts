@@ -682,6 +682,8 @@ export type Fill = z.infer<typeof fillSchema>;
 /** What a public fill is made of: a `fills` row (@buddha/db `FillRow`) satisfies it. */
 export interface PublicFillFacts {
   readonly id: number | bigint | string;
+  /** Exact bigserial projected beside the legacy number by the order intake. */
+  readonly idText?: string;
   readonly outcome: Outcome;
   readonly priceCoin: number;
   readonly yesPriceCoin: number;
@@ -697,7 +699,7 @@ export interface PublicFillFacts {
  */
 export function publicFill(fill: PublicFillFacts): Fill {
   return {
-    id: String(fill.id),
+    id: fill.idText ?? String(fill.id),
     outcome: fill.outcome,
     priceCoin: fill.priceCoin,
     yesPriceCoin: fill.yesPriceCoin,

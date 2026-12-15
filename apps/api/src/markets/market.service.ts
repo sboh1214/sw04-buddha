@@ -538,7 +538,15 @@ export class MarketService {
   async listFills(marketId: string): Promise<Fill[]> {
     await this.requirePublic(marketId);
     const rows = await this.db
-      .select()
+      .select({
+        id: sql<string>`${schema.fills.id}::text`,
+        outcome: schema.fills.outcome,
+        priceCoin: schema.fills.priceCoin,
+        yesPriceCoin: schema.fills.yesPriceCoin,
+        qty: schema.fills.qty,
+        amountCoin: schema.fills.amountCoin,
+        createdAt: schema.fills.createdAt,
+      })
       .from(schema.fills)
       .where(eq(schema.fills.marketId, marketId))
       .orderBy(desc(schema.fills.createdAt), desc(schema.fills.id))
