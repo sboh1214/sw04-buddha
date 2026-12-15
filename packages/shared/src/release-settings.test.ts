@@ -1251,6 +1251,18 @@ describe('readReleaseSetting', () => {
 });
 
 describe('DTO schemas', () => {
+  it('keeps the observed timing revision distinct from no row or an omitted revision', () => {
+    const body = { status: 'undecided', reason: '갱신 중지', expectedAccountId: 'admin-1' };
+    for (const expectedUpdatedAt of [null, '2026-12-16T01:02:03.456Z'])
+      expect(releaseSettingChangeBodySchema.parse({ ...body, expectedUpdatedAt })).toEqual({
+        ...body,
+        expectedUpdatedAt,
+      });
+    expect(releaseSettingChangeBodySchema.parse(body)).toEqual(body);
+    expect(
+      releaseSettingChangeBodySchema.safeParse({ ...body, expectedUpdatedAt: '1' }).success,
+    ).toBe(false);
+  });
   it('requires a trimmed, non-empty reason of at most 500 characters', () => {
     const body = { status: 'test', value: 24, expectedAccountId: 'admin-1' };
     expect(

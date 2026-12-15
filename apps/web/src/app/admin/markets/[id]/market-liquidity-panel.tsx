@@ -26,7 +26,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import { generatedDraftLocked } from '@/lib/generated-draft';
@@ -368,6 +368,26 @@ export function LiquidityDialog({
   const operatorId = useOperatorId();
   const [base] = useState(() => market.liquidity.current);
   const selection = usePresetSelection(base?.preset);
+  useEffect(() => {
+    if (selection.denied) onClose();
+  }, [selection.denied, onClose]);
+  if (selection.denied) return null;
+  return <LiquidityEditor {...{ market, onClose, operatorId, base, selection }} />;
+}
+
+function LiquidityEditor({
+  market,
+  onClose,
+  operatorId,
+  base,
+  selection,
+}: {
+  market: LiquidityMarket & { id: string };
+  onClose: () => void;
+  operatorId: ReturnType<typeof useOperatorId>;
+  base: LiquidityMarket['liquidity']['current'];
+  selection: ReturnType<typeof usePresetSelection>;
+}) {
   const { selected } = selection;
   // #404 (ADR-0226 I-10): the status the dialog read — its note, whether the save releases the
   // approval (`releaseApproval`), and any later status is stale.
@@ -496,6 +516,7 @@ export function LiquidityDialog({
           m15Rules={m15Rules}
           disabled={mutation.isPending || changed || operatorId === undefined}
           testId="market-liquidity-preset"
+          standardDisabled={base === null && !defaults.isSuccess}
           apply={(row) => {
             setRefusal(null);
             setForm(presetForm(row, labels));

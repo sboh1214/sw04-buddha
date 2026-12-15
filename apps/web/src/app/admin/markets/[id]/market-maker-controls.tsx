@@ -536,7 +536,7 @@ interface RequestDialogProps {
   onClose: () => void;
 }
 
-function RequestDialog(props: RequestDialogProps) {
+export function RequestDialog(props: RequestDialogProps) {
   const current = useAdminMarketMaker(props.target.maker.marketId);
   return <RequestDialogBody {...props} current={current} />;
 }
@@ -651,6 +651,10 @@ export function RequestDialogBody({
         )}
         {action === 'settings' && (
           <>
+            <Text data-testid="maker-settings-base" overflowWrap="anywhere">
+              {copy.makerControlsVersion}: {base.config!.version} · {copy.makerControlsGeneration}:{' '}
+              {base.runtime!.controlGeneration}
+            </Text>
             <Stack gap="2">
               <Text fontWeight="semibold">{copy.makerSettingsVolume}</Text>
               <Text fontSize="sm">

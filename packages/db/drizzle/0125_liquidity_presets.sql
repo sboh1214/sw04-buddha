@@ -60,6 +60,12 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
   FROM settings;
 $$;
 --> statement-breakpoint
+-- Match JavaScript trim() independently of LC_CTYPE, including U+FEFF.
+CREATE FUNCTION liquidity_preset_trim(text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT SET search_path=pg_catalog,public,pg_temp AS $$
+  SELECT btrim($1, U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF')
+$$;
+--> statement-breakpoint
 -- One serialized stream per preset. Direct writers must follow the same role
 -- lock and revision order as the service. Archive is an immutable last revision.
 CREATE FUNCTION liquidity_preset_guard() RETURNS trigger
@@ -70,7 +76,6 @@ DECLARE
   standard boolean := NEW.id='00000000-0000-4000-8000-000000000427';
   volume boolean;
   sensitivity boolean;
-  whitespace text := U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF';
 BEGIN
   IF NOT standard THEN
     PERFORM pg_advisory_xact_lock_shared(hashtext('buddha:admin_roles'));
@@ -87,9 +92,12 @@ BEGIN
      OR (prev.id IS NULL AND NEW.archived) THEN
     RAISE EXCEPTION 'a preset requires the next active revision of the same name' USING ERRCODE='check_violation';
   END IF;
-  IF NEW.name<>btrim(NEW.name, whitespace)
-     OR NEW.name ~ U&'[\007F-\009F\061C\200E\200F\2028-\202E\2066-\2069]'
-     OR btrim(NEW.reason, whitespace)='' THEN
+  -- liquidityPresetNameSchema normalizes before the reserved-name and uniqueness
+  -- checks. Direct writers must supply NFC. PostgreSQL regular expressions lack
+  -- Unicode property escapes, so spell out the same non-display character set.
+  IF NEW.name IS NOT NFC NORMALIZED OR NEW.name<>liquidity_preset_trim(NEW.name)
+     OR NEW.name COLLATE "C" ~ U&'[\0001-\001F\007F-\009F\00AD\034F\0600-\0605\061C\06DD\070F\0890-\0891\08E2\115F-\1160\17B4-\17B5\180B-\180F\200B-\200F\2028-\202E\2060-\206F\2800\3164\FE00-\FE0F\FEFF\FFA0\FFF0-\FFFB\+0110BD\+0110CD\+013430-\+01343F\+01BCA0-\+01BCA3\+01D159\+01D173-\+01D17A\+0E0000-\+0E0FFF]'
+     OR liquidity_preset_trim(NEW.reason)='' THEN
     RAISE EXCEPTION 'a preset requires a valid name and reason' USING ERRCODE='check_violation';
   END IF;
   sensitivity := prev.b IS DISTINCT FROM NEW.b;
@@ -183,6 +191,11 @@ DECLARE
   next_row liquidity_preset_versions;
   prev liquidity_preset_versions;
 BEGIN
+  -- A lock cannot refresh a fixed snapshot. Two writers of opposite supply
+  -- caps must see each other's decisions, even when neither alone changes the standard.
+  IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted') THEN
+    RAISE EXCEPTION 'standard preset synchronization requires a fresh snapshot' USING ERRCODE='40001';
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtext('buddha:liquidity_presets'),hashtext('00000000-0000-4000-8000-000000000427'));
   next_row := liquidity_standard_values();
   SELECT * INTO prev FROM liquidity_preset_versions WHERE id=next_row.id ORDER BY version DESC LIMIT 1;
@@ -288,7 +301,7 @@ BEGIN
           IS DISTINCT FROM (latest.supply_increase_cap,latest.supply_decrease_cap,latest.trial_cap) THEN
       RAISE EXCEPTION 'marked versions copy the selected preset caps' USING ERRCODE='check_violation';
     END IF;
-    IF NEW.reason !~ '[^[:space:]]' THEN
+    IF liquidity_preset_trim(NEW.reason)='' THEN
       RAISE EXCEPTION 'liquidity version requires a reason' USING ERRCODE='check_violation';
     END IF;
   END IF;
@@ -299,7 +312,7 @@ $$;
 CREATE TRIGGER market_liquidity_versions_check_preset AFTER INSERT ON market_liquidity_versions
   FOR EACH ROW EXECUTE FUNCTION market_liquidity_preset_check();
 --> statement-breakpoint
-REVOKE EXECUTE ON FUNCTION liquidity_standard_values(),sync_liquidity_standard(),liquidity_preset_guard(),
+REVOKE EXECUTE ON FUNCTION liquidity_standard_values(),sync_liquidity_standard(),liquidity_preset_trim(text),liquidity_preset_guard(),
   record_liquidity_standard(),market_liquidity_preset_pin(),market_liquidity_preset_check() FROM PUBLIC;
 --> statement-breakpoint
-GRANT EXECUTE ON FUNCTION liquidity_standard_values(),sync_liquidity_standard() TO buddha_app;
+GRANT EXECUTE ON FUNCTION liquidity_standard_values(),sync_liquidity_standard(),liquidity_preset_trim(text) TO buddha_app;

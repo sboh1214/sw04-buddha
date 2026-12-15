@@ -638,6 +638,10 @@ export async function selectDueMarketReconciliationIds(
       OR EXISTS(SELECT 1 FROM ledger_accounts a LEFT JOIN balances b ON b.account_id=a.id
         WHERE a.market_id=m.id AND (b.updated_at>r.checked_at OR b.account_id IS NULL
           OR b.available_coin::numeric+b.locked_coin<>b.ledger_coin
+          -- Restoring an earlier copy can roll back both totals and updated_at.
+          -- A passing audit already verified each carried balance against its ledger.
+          OR (r.facts->'accounts' @> jsonb_build_array(jsonb_build_object(
+            'accountId',a.id::text,'ledgerCoin',b.ledger_coin::text))) IS NOT TRUE
           OR (a.kind='market_collateral' AND b.locked_coin<>0)
           OR (a.kind='market_maker_funds' AND b.locked_coin<>(
             SELECT coalesce(sum(o.protected_limit_price::bigint*(o.qty-o.filled_qty)),0)

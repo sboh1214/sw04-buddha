@@ -62,6 +62,19 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     });
     let reads = 0;
     const writes: string[] = [];
+    // The selected standard owns the initial values. The delayed release
+    // response supplies their labels only when the values still agree.
+    await page.route(
+      (url) => url.pathname === presetsPath,
+      async (route) => {
+        if (route.request().method() !== 'GET') return route.continue();
+        const response = await route.fetch();
+        const body = (await response.json()) as { data: { items: LiquidityPreset[] } };
+        const standard = body.data.items.find((item) => item.standard)!;
+        standard.settings = { ...standard.settings, budgetCoin: '12000', b: 1e-100 };
+        await route.fulfill({ response, json: body });
+      },
+    );
     page.on('request', (request) => {
       if (
         request.method() !== 'GET' &&

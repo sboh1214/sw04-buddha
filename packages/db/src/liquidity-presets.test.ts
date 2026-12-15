@@ -173,6 +173,44 @@ describe.skipIf(!hasTestDb())('versioned market liquidity presets (#427)', () =>
     expect(await audit()).toMatchObject([{ targetId: v.id }]);
   });
 
+  it.each(['repeatable read', 'serializable'] as const)(
+    'refuses a %s snapshot missing the opposite supply cap',
+    async (isolationLevel) => {
+      await decide('quantity', 10);
+      await expect(
+        t.db.transaction(
+          async (tx) => {
+            await tx.select().from(liquidityPresetVersions);
+            await decide('supply_increase_cap', 12);
+            await setReleaseSetting(tx as unknown as TestDb['db'], {
+              adminId,
+              key: 'market_maker.default_supply_decrease_cap',
+              value: 45,
+              status: 'test',
+            });
+          },
+          { isolationLevel },
+        ),
+      ).rejects.toMatchObject({
+        cause: {
+          code: '40001',
+          message: 'standard preset synchronization requires a fresh snapshot',
+        },
+      });
+      expect((await listLiquidityPresets(t.db))[0]).toMatchObject({
+        version: 2,
+        settings: { supplyCaps: null },
+      });
+      await decide('supply_decrease_cap', 45);
+      expect(await save(null, undefined, true)).toMatchObject({
+        presetId: standard,
+        presetVersion: 3,
+        supplyIncreaseCap: 12,
+        supplyDecreaseCap: 45,
+      });
+    },
+  );
+
   it('captures all defaults, serializes different concurrent keys, and ignores unset terms when comparing', async () => {
     await Promise.all([decide('budget_coin', '10000'), decide('max_loss_coin', '5000')]);
     await decide('b', 50.25);
@@ -291,6 +329,56 @@ describe.skipIf(!hasTestDb())('versioned market liquidity presets (#427)', () =>
       code: 'stale',
     });
     expect((await audit()).map(({ payload }) => payload?.action)).toEqual(['create', 'revise']);
+  });
+
+  it('canonicalizes names and prevents invisible aliases in both the service and raw SQL', async () => {
+    const current = await create('기본'.normalize('NFD'));
+    expect(current.name).toBe('기본');
+    await expect(create('기본')).rejects.toMatchObject({ code: 'duplicate' });
+    const [base] = await t.db
+      .select()
+      .from(liquidityPresetVersions)
+      .where(eq(liquidityPresetVersions.id, current.id));
+    const insert = (name: string) =>
+      t.db.insert(liquidityPresetVersions).values({ ...base!, id: randomUUID(), name });
+    for (const name of [
+      '표준'.normalize('NFD'),
+      '표준\u200b',
+      '\u3164',
+      '표준\ufe0f',
+      '가\ufeff나',
+      '표준\u{e0100}',
+      '기본\u2800',
+    ]) {
+      await expect(create(name)).rejects.toMatchObject({ code: 'invalid' });
+      await expect(insert(name)).rejects.toMatchObject({ cause: { code: '23514' } });
+    }
+    await expect(insert('맞춤'.normalize('NFD'))).rejects.toMatchObject({
+      cause: { code: '23514' },
+    });
+    expect(await audit()).toHaveLength(1);
+  });
+
+  it('rejects a deviation reason made only of JavaScript whitespace in a direct draft insert', async () => {
+    const { id, version } = await create();
+    for (const blank of ['\ufeff', ' \u00a0\ufeff\u2009 ', '\u2028\u2029']) {
+      await expect(
+        t.db.insert(marketLiquidityVersions).values({
+          marketId,
+          version: 1,
+          ...core,
+          b: 100,
+          presetId: id,
+          presetVersion: version,
+          createdBy: adminId,
+          createdAt: new Date(),
+          reason: blank,
+        }),
+      ).rejects.toMatchObject({
+        cause: { code: '23514', message: 'liquidity version requires a reason' },
+      });
+    }
+    expect(await t.db.select().from(marketLiquidityVersions)).toEqual([]);
   });
 
   it('inherits custom pins and caps from legacy draft inserts but never silently upgrades them', async () => {
