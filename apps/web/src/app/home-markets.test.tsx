@@ -170,6 +170,26 @@ describe('HomeMarketSections (#456)', () => {
     expect(headings(html, 'h3')).toEqual([ordinary.title]);
     expect(headings(html)).toEqual([copy.homeTradableTitle]);
   });
+  it('keeps slot membership while taking quotes from the later trade or read', () => {
+    const old = { ...lead, bestAsks: { yes: 41, no: 60 } };
+    const filled = { ...lead, tradeCount: 1, bestAsks: { yes: null, no: 60 } };
+    const fresh = { ...sections, featured: [filled] };
+    const stale = { ...sections, featured: [old] };
+    for (const gridReadLater of [true, false]) {
+      expect(arrangeHomeMarkets([filled], stale, undefined, now, gridReadLater).featured).toEqual([
+        filled,
+      ]);
+      expect(arrangeHomeMarkets([old], fresh, undefined, now, gridReadLater).featured).toEqual([
+        filled,
+      ]);
+    }
+    const cancelled = { ...old, bestAsks: undefined };
+    expect(arrangeHomeMarkets([cancelled], stale, undefined, now, true).featured).toEqual([
+      cancelled,
+    ]);
+    expect(arrangeHomeMarkets([cancelled], stale, undefined, now, false).featured).toEqual([old]);
+  });
+
   it('returns an expired lead to the ordinary list and drops it at close without a socket event', () => {
     const read = (offset: number) =>
       arrangeHomeMarkets([lead, ordinary], sections, undefined, now + offset);

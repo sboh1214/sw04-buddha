@@ -134,19 +134,20 @@ export function homeMarketsQueryOptions(filters: MarketFilters) {
 export function scheduleHomeMarketsRefresh(client: QueryClient, filters: MarketFilters) {
   const key = homeMarketsKey(filters);
   const grid = marketsKey(filters);
-  const featured = () => {
+  const compactIds = () => {
     const data = client.getQueryData<MarketPages>(key);
-    return data ? homeMarketSections(data).featured : [];
+    if (!data) return [];
+    const { featured, closing } = homeMarketSections(data);
+    return [...featured, ...closing].map((row) => row.id);
   };
   let gridOwed = false;
   return scheduleActiveRefresh(client, async (read) => {
-    const prior = featured();
+    const prior = compactIds();
     if (!(await read(key))) return;
-    // A vacated slot can expose a card hidden as a duplicate. Its old
-    // recommendation may still stand (a small list), or be withdrawn.
-    // Only then refresh the active grid. Keep its cursor chain off the timer.
-    const current = featured();
-    if (prior.some((row) => !current.some((lead) => lead.id === row.id))) gridOwed = true;
+    // A vacated slot or a collapse into one list can expose a card that
+    // wasn't even in the last grid read. Include category closing cards.
+    const current = compactIds();
+    if (prior.some((id) => !current.includes(id))) gridOwed = true;
     if (!gridOwed) return;
     if (client.getQueryState(grid)?.fetchStatus === 'fetching') await read(grid);
     gridOwed = !(await read(grid));
