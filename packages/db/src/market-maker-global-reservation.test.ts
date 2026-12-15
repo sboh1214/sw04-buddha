@@ -114,7 +114,7 @@ describe.skipIf(!hasTestDb())('global market maker reservation (#414)', () => {
       races = Promise.all(ids.map(run));
       await waitForLockWaiter(t.db.$client, 'both increases at the reservation lock', 2);
     });
-    expect((await races).map((r) => r.outcome)).toEqual(['ready', 'ready']);
+    expect((await races).map((r) => r.outcome).sort()).toEqual(['ready', 'waiting']);
     const rows = await t.db
       .select()
       .from(marketMakerReservations)
@@ -123,9 +123,67 @@ describe.skipIf(!hasTestDb())('global market maker reservation (#414)', () => {
     const smaller = rows[0]!.marketId;
     await neutral(rows[1]!.marketId, 20);
     const kept = await neutral(smaller, 5);
-    await dirty(smaller);
-    expect(await run(smaller)).toMatchObject({ bookChanged: false });
+    expect(await run(smaller)).toMatchObject({ bookChanged: false, reason: 'reservation_limit' });
     expect(await neutral(smaller, 5)).toEqual(kept);
+  });
+
+  it('keeps an empty constrained generation due until another market frees room', async () => {
+    await limit(960);
+    const first = await opened();
+    const second = await opened();
+    await run(first);
+    expect(await run(second)).toMatchObject({ outcome: 'waiting', reason: 'reservation_limit' });
+    await neutral(second, 0);
+    await setReleaseSetting(t.db, {
+      key: 'market_maker.halt_at_bp',
+      adminId,
+      value: 0,
+      status: 'test',
+    });
+    await dirty(first);
+    await run(first);
+    await neutral(first, 0);
+    await setReleaseSetting(t.db, {
+      key: 'market_maker.halt_at_bp',
+      adminId,
+      value: 10000,
+      status: 'test',
+    });
+    expect(await run(second)).toMatchObject({ outcome: 'ready' });
+    await neutral(second, 20);
+  });
+
+  it('uses IOC protection for bot exposure and still records asset rejections', async () => {
+    const { market } = await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings });
+    const marketId = market.id;
+    const { ownerId } = await actual(marketId);
+    await limit(1);
+    expect(
+      await placeTestOrder(t.db, { marketId, ownerId, side: 'sell', qty: 1, limitPriceCoin: 60 }),
+    ).toMatchObject({
+      order: { status: 'rejected', rejectReason: 'insufficient_contracts' },
+    });
+    const person = (await createUser(t.db, { balanceCoin: 2000n })).user.id;
+    await placeTestOrder(t.db, {
+      marketId,
+      ownerId: person,
+      outcome: 'NO',
+      qty: 2,
+      limitPriceCoin: 60,
+    });
+    const price = 40 + market.priceProtectionTicks!;
+    expect(price).toBeLessThan(99);
+    const order = { marketId, ownerId, qty: 1, timeInForce: 'ioc', limitPriceCoin: 99 } as const;
+    await limit(price - 1);
+    expect(await placeTestOrder(t.db, order)).toEqual({
+      kind: 'bot_risk_rejected',
+      reason: 'loss_limit',
+    });
+    await limit(price);
+    expect(await placeTestOrder(t.db, order)).toMatchObject({
+      order: { status: 'filled', protectedLimitPrice: price },
+    });
+    expect((await actual(marketId)).loss).toBe(40n);
   });
 
   it('leaves unmarked quotes intact, counts them against a marked version without supply caps and releases the check on unset', async () => {

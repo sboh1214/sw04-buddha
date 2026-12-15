@@ -5,10 +5,10 @@ import {
   marketMakerPlanReservation,
   reservedPnl,
   runsM15Rules,
-  trimMarketMakerReservation,
+  planMarketMakerQuotes,
   worstLoss,
   type OrderTerms,
-  type PlannedQuotes,
+  type MarketMakerPlanInput,
   type ReleaseSettingsRegistry,
 } from '@buddha/shared';
 import { sql } from 'drizzle-orm';
@@ -90,36 +90,36 @@ export async function admitMarketMakerPlan(
   registry: ReleaseSettingsRegistry,
   snapshot: Assets,
   before: bigint,
-  plan: PlannedQuotes,
-  marked: boolean,
+  input: MarketMakerPlanInput,
 ) {
+  const { plan } = planMarketMakerQuotes(input);
   const requested = marketMakerPlanReservation(plan, snapshot.book, CONTRACT_TERMS);
-  const ceiling = await allowance(tx, registry, snapshot, before, requested, marked);
+  const ceiling = await allowance(tx, registry, snapshot, before, requested, input.m15Rules);
   const target =
     requested <= ceiling
       ? plan
-      : trimMarketMakerReservation(plan, snapshot.book, ceiling, CONTRACT_TERMS);
+      : planMarketMakerQuotes({ ...input, maxReservedLossCoin: ceiling }).plan;
   const reservation: CycleReservation = {
     [authorization]: tx,
     marketId: snapshot.marketId,
     ceiling,
   };
-  return { target, reservation };
+  return { target, reservation, constrained: requested > ceiling };
 }
 
 /** Standalone bot intake follows the same budget. A fill at the limit or
  * better cannot be worse than reserving the entire order at its limit.
  * For a budget IOC the full budget bounds the extra loss. Human orders
  * consume only risk already reserved by resting bot orders. */
-export async function admitsBotOrder(
+export async function prepareBotReservation(
   tx: Tx,
   snapshot: Assets,
   order: OrderTerms,
   cycle?: CycleReservation,
   registry: ReleaseSettingsRegistry = RELEASE_SETTINGS,
-): Promise<boolean> {
+) {
   const before = currentReservation(snapshot);
-  const requested =
+  const exposure = (priceCoin: number) =>
     order.qty === null
       ? before + order.budgetCoin!
       : worstLoss(
@@ -130,19 +130,28 @@ export async function admitsBotOrder(
               {
                 outcome: order.outcome,
                 side: order.side,
-                priceCoin: order.limitPriceCoin,
+                priceCoin,
                 qty: order.qty,
               },
             ],
             CONTRACT_TERMS,
           ),
         );
+  // On a timed book the final IOC reference is known only AFTER waiting.
+  // The submitted limit is an upper bound for acquiring the lock. Judge
+  // admission at the protected price actually used for the asset lock.
+  const requested = exposure(order.limitPriceCoin);
+  let ceiling = before;
   if (cycle !== undefined) {
     if (cycle[authorization] !== tx || cycle.marketId !== snapshot.marketId)
       throw new Error('Different transaction or market for MM reservation');
-    return requested <= cycle.ceiling;
+    ceiling = cycle.ceiling;
+  } else if (requested > before) {
+    const marked = runsM15Rules(await readMarketMakerConfig(tx, snapshot.marketId));
+    ceiling = await allowance(tx, registry, snapshot, before, requested, marked);
   }
-  if (requested <= before) return true;
-  const marked = runsM15Rules(await readMarketMakerConfig(tx, snapshot.marketId));
-  return requested <= (await allowance(tx, registry, snapshot, before, requested, marked));
+  return {
+    accepts: (protectedPrice: number) =>
+      (protectedPrice === order.limitPriceCoin ? requested : exposure(protectedPrice)) <= ceiling,
+  };
 }

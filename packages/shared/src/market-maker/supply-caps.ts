@@ -8,9 +8,10 @@ import {
   assertBotBook,
   assertRiskLimits,
   orderPnlDelta,
+  maxReservableOrderQty,
   pendingCancelPath,
-  maxBotFillQtyFromReservedPnl,
   quoteDirectionOf,
+  quoteLossLimit,
   reconcileBotQuotes,
   reservedPnl,
   resultPnl,
@@ -174,6 +175,7 @@ export function planCappedBotQuotes(
   limits: RiskLimits,
   terms: ContractTerms,
   usePlannedRisk = false,
+  maxReservedLossCoin?: bigint,
 ): PlannedQuotes & { readonly plannedWorstLoss?: bigint } {
   const { heldLoss, planAt, project } = cappedPlanner(
     ladder,
@@ -184,9 +186,12 @@ export function planCappedBotQuotes(
     limits,
     terms,
   );
-  if (!usePlannedRisk) return planAt(riskStage(heldLoss, limits));
+  if (!usePlannedRisk) return planAt(riskStage(heldLoss, limits), maxReservedLossCoin);
+  // Stage from the unrestricted local plan (#412). Reallocate Coin under the
+  // global allowance only after the stage has been fixed.
   const { full, stage, plannedWorstLoss } = project();
-  const plan = stage === 'normal' ? full : planAt(stage);
+  const fits = maxReservedLossCoin === undefined || plannedWorstLoss <= maxReservedLossCoin;
+  const plan = stage === 'normal' && fits ? full : planAt(stage, maxReservedLossCoin);
   return { ...plan, plannedWorstLoss };
 }
 
@@ -234,8 +239,12 @@ function cappedPlanner(
     reservedPnl: reservedPnl(book, pending, terms),
     overLimit: worstLoss(reservedPnl(book, liveOrders, terms)) > limits.maxLoss,
   };
-  const planAt = (stage: RiskStage) =>
-    walkCappedLadder(ladder, book, pending, quantity, caps, limits, terms, { ...risk, stage });
+  const planAt = (stage: RiskStage, allowance?: bigint) =>
+    walkCappedLadder(ladder, book, pending, quantity, caps, limits, terms, {
+      ...risk,
+      stage,
+      maxLoss: quoteLossLimit(risk.reservedPnl, limits.maxLoss, allowance),
+    });
   const project = () => {
     const full = planAt('normal');
     // Use the final target. The walk's running reservation may include a trimmed tail.
@@ -265,7 +274,10 @@ function walkCappedLadder(
   caps: SupplyCaps,
   limits: RiskLimits,
   terms: ContractTerms,
-  risk: Pick<BotRisk, 'pnl' | 'worstLoss' | 'reservedPnl' | 'stage'> & { overLimit: boolean },
+  risk: Pick<BotRisk, 'pnl' | 'worstLoss' | 'reservedPnl' | 'stage'> & {
+    overLimit: boolean;
+    maxLoss: bigint;
+  },
 ): PlannedQuotes {
   const { overLimit } = risk;
   const normal = Math.min(caps.increaseQty, quantity);
@@ -342,7 +354,7 @@ function walkCappedLadder(
         priceCoin,
         qty: request,
       };
-      const qty = maxBotFillQtyFromReservedPnl(reserved, order, request, limits, terms);
+      const qty = maxReservableOrderQty(reserved, order, risk.maxLoss, terms);
       if (qty === 0) break;
       planned[side].push({ priceCoin, qty });
       size[side] += qty;

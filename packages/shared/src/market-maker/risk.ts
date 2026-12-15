@@ -326,19 +326,39 @@ export function maxBotFillQtyFromReservedPnl(
   limits: LossLimits,
   terms: ContractTerms,
 ): number {
-  assertContractTerms(terms);
   assertLossLimits(limits);
-  assertBotOrder(order, terms);
   assertWhole('requestedQty', requestedQty, 0);
+  return Math.min(requestedQty, maxReservableOrderQty(base, order, limits.maxLoss, terms));
+}
+
+/** #414 limits only the placement pass, including any Coin released for
+ * the second side. The local L and stage remain independent of this limit. */
+export function quoteLossLimit(base: ByResult<bigint>, local: bigint, allowance?: bigint): bigint {
+  if (allowance === undefined) return local;
+  assertCoin('maxReservedLossCoin', allowance, worstLoss(base));
+  return allowance < local ? allowance : local;
+}
+
+/** Largest whole quantity which fits all three results. A global allowance
+ * can be zero even though a market's own L must be positive. */
+export function maxReservableOrderQty(
+  base: ByResult<bigint>,
+  order: BotOrder,
+  maxLoss: bigint,
+  terms: ContractTerms,
+): number {
+  assertContractTerms(terms);
+  assertCoin('maxLoss', maxLoss, 0n);
+  assertBotOrder(order, terms);
   for (const result of RESULT_SCENARIOS) {
     if (typeof base[result] !== 'bigint') throw new RangeError('Reserved PnL must be bigint');
   }
   const perContract = orderPnlDelta({ ...order, qty: 1 }, terms);
-  let fill = Math.min(requestedQty, order.qty);
+  let fill = order.qty;
   for (const result of RESULT_SCENARIOS) {
     const step = perContract[result];
     if (step >= 0n) continue;
-    const room = base[result] + limits.maxLoss;
+    const room = base[result] + maxLoss;
     const fits = room <= 0n ? 0n : room / -step;
     if (fits < BigInt(fill)) fill = Number(fits);
   }
@@ -454,10 +474,12 @@ export function planBotQuotes(
   quantity: number,
   limits: RiskLimits,
   terms: ContractTerms,
+  maxReservedLossCoin?: bigint,
 ): PlannedQuotes {
   assertWhole('quantity', quantity, 1);
   const pendingCancelOrders = liveOrders.filter((o) => o.cancelPending === true);
   const risk = botRisk(book, pendingCancelOrders, limits, terms);
+  const maxLoss = quoteLossLimit(risk.reservedPnl, limits.maxLoss, maxReservedLossCoin);
   // 결정 2: the reserved loss is the book's, with every live order (결정 1의 9).
   const overLimit = worstLoss(reservedPnl(book, liveOrders, terms)) > limits.maxLoss;
   // 결정 1의 11: 기본 물량 × the ratio at `reduce`, none at `halt`; 결정 2: none past L.
@@ -510,7 +532,7 @@ export function planBotQuotes(
       const raises = worstLoss(after) > worstLoss(pnl);
       // The pending contracts still behind may raise the risk when they fill: count them so.
       if (raises && raised + (waiting.length - next) >= raiseBudget) break;
-      if (!withinLossLimit(reserved, delta, limits.maxLoss)) break;
+      if (!withinLossLimit(reserved, delta, maxLoss)) break;
       if (BigInt(priceCoin) > freeCoin) break;
       planned[direction].push(priceCoin);
       if (raises) raised += 1;

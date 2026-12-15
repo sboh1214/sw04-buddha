@@ -5,7 +5,6 @@ import {
   ORDER_FILLED_NOTIFICATION,
   RELEASE_SETTINGS,
   isOrderIntakeOpen,
-  planMarketMakerQuotes,
   reconcileBotQuotes,
   runsM15Rules,
   supplyCapsOf,
@@ -257,23 +256,21 @@ export async function runMarketMakerCycle(
     if (snapshot.kind !== 'ready') throw new Error('MM assets changed under its market lock');
     // The one plan of the cycle (#410, ADR-0232): an M15 rule applies only to a market whose
     // liquidity version carries the M15 운영 규칙 표시 — the version's supply caps (#411, ADR-0235).
-    const { plan } = planMarketMakerQuotes({
-      settings: config,
-      book: snapshot.book,
-      liveOrders: snapshot.liveOrders,
-      limits: { ...snapshot.limits, ...stages.settings },
-      terms: CONTRACT_TERMS,
-      m15Rules,
-      supplyCaps,
-      usePlannedRisk,
-    });
-    const { target, reservation } = await admitMarketMakerPlan(
+    const { target, reservation, constrained } = await admitMarketMakerPlan(
       tx,
       registry,
       snapshot,
       initialReservation,
-      plan,
-      m15Rules,
+      {
+        settings: config,
+        book: snapshot.book,
+        liveOrders: snapshot.liveOrders,
+        limits: { ...snapshot.limits, ...stages.settings },
+        terms: CONTRACT_TERMS,
+        m15Rules,
+        supplyCaps,
+        usePlannedRisk,
+      },
     );
     // Another market's increase may have kept us waiting past the close.
     if (market.closeAt <= (await clockTimestamp(tx)))
@@ -326,6 +323,9 @@ export async function runMarketMakerCycle(
       if (result.fills.length > 0) return await finish('ready', null);
     }
     if (refused.size > 0) return await finish('waiting', 'admission_refused');
+    // Another market can release room without a fill on this one. Keep
+    // this generation outstanding for the next regular worker scan.
+    if (constrained) return await finish('waiting', 'reservation_limit');
     return await finish(
       'ready',
       target.yesBids.length + target.noBids.length === 0 ? 'no_quotes' : null,
