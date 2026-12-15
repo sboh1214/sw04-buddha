@@ -72,6 +72,7 @@ describe('contracts.ts exports (#118, static)', () => {
         'lockForOrder',
         'lockOrderHolders',
         'releaseForOrder',
+        'releaseMakerOrderLocks',
       ].sort(),
     );
   });

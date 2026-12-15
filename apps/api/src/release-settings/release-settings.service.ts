@@ -6,10 +6,7 @@ import {
   MarketMakerControlError,
   getReleaseSetting,
   lockAdminRoles,
-  lockMarket,
-  normalRecalcMs,
-  readMarketMakerRuntime,
-  requestMarketMakerRefresh,
+  invalidateMakerPlans,
   schema,
   storedReleaseSettingValue,
   type Db,
@@ -19,18 +16,12 @@ import {
   decodeKeyset,
   encodeKeyset,
   isReleaseSettingUnchanged,
+  MARKET_MAKER_PLAN_SETTINGS,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
-  MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
-  MARKET_MAKER_PROTECTION_SETTINGS,
-  MARKET_MAKER_STAGE_SETTINGS,
-  MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
-  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  MARKET_MAKER_TIMING_SETTINGS,
   BOT_ORDER_RENEW_SECONDS_SETTING,
-  BOT_ORDER_TTL_SECONDS_SETTING,
-  ORDER_ACCEPTING_SETTING,
   RECALC_BATCH_MS_SETTING,
-  runsM15Rules,
   parseReleaseSettingChange,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
   RELEASE_SETTING_STAGE_SLOTS,
@@ -58,7 +49,7 @@ import {
   type ReleaseSettingValue,
   type WithoutExpectedAccount,
 } from '@buddha/shared';
-import { and, desc, eq, inArray, isNotNull, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import {
   ApprovalService,
@@ -74,27 +65,9 @@ import { RELEASE_SETTINGS_REGISTRY } from './release-settings.registry.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
 import { MarketJobs } from '../jobs/market-jobs.service.js';
 
-// Only inputs to live plans. Standard values copied on a new version,
-// concentration reports, and the renewal clock have no effect on a plan.
-const makerInputs = new Set<string>(
-  [
-    ...MARKET_MAKER_STAGE_SETTINGS,
-    ...Object.values(MARKET_MAKER_PROTECTION_SETTINGS),
-    ...Object.values(MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS),
-    MARKET_MAKER_USE_PLANNED_RISK_SETTING,
-    MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
-    MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
-    BOT_ORDER_TTL_SECONDS_SETTING,
-    ORDER_ACCEPTING_SETTING,
-    RECALC_BATCH_MS_SETTING,
-  ].map((d) => d.key),
-);
+const makerInputs = new Set<string>(MARKET_MAKER_PLAN_SETTINGS.map((d) => d.key));
 
-const makerTimingKeys = new Set<string>([
-  BOT_ORDER_TTL_SECONDS_SETTING.key,
-  BOT_ORDER_RENEW_SECONDS_SETTING.key,
-  RECALC_BATCH_MS_SETTING.key,
-]);
+const makerTimingKeys = new Set<string>(MARKET_MAKER_TIMING_SETTINGS.map((d) => d.key));
 type TimingLock = Awaited<ReturnType<typeof lockMakerTimingMarkets>>;
 type TimingChange = { rows: Awaited<ReturnType<typeof reconcileMakerTimingMarkets>>; at: Date };
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -266,7 +239,11 @@ export class ReleaseSettingsService {
     after: ReleaseSettingState & { value: ReleaseSettingValue | null },
     reason: string,
   ) {
-    const locked = makerTimingKeys.has(definition.key) ? await lockMakerTimingMarkets(tx) : null;
+    // Only final approval can apply a change targeting approved.
+    const locked =
+      after.status !== 'approved' && makerTimingKeys.has(definition.key)
+        ? await lockMakerTimingMarkets(tx)
+        : null;
     await this.currentAdmin(tx, adminId);
     const states = await this.lockAndRead(tx, definition);
     const current = states.get(definition.key);
@@ -440,57 +417,26 @@ export class ReleaseSettingsService {
   private async refreshMakers(key: string, timing: TimingChange | null): Promise<void> {
     if (timing) {
       const changed = timing.rows.filter((row) => row.bookChanged).map((row) => row.marketId);
-      if (changed.length) await this.publisher.publishBook(changed, timing.at);
-      for (const row of timing.rows)
-        await this.jobs.refreshMarketMaker(row.marketId, row.generation);
+      await Promise.all([
+        changed.length ? this.publisher.publishBook(changed, timing.at) : undefined,
+        timing.rows.length ? this.jobs.refreshMarketMakers(timing.rows) : undefined,
+      ]);
       return;
     }
     if (!makerInputs.has(key) || !this.registry.has(RECALC_BATCH_MS_SETTING.key)) return;
-    const runtime = schema.marketMakerRuntime,
-      versions = schema.marketLiquidityVersions;
-    const { markets } = schema;
     const retry = () =>
       Logger.warn('Maker refresh deferred to the settings scan', ReleaseSettingsService.name);
     try {
       const batching = await getReleaseSetting(this.db, this.registry, RECALC_BATCH_MS_SETTING);
-      const enabled = batching.status === 'approved';
+      const renewal = this.registry.has(BOT_ORDER_RENEW_SECONDS_SETTING.key)
+        ? await getReleaseSetting(this.db, this.registry, BOT_ORDER_RENEW_SECONDS_SETTING)
+        : null;
+      const enabled =
+        batching.status === 'approved' ||
+        (key !== RECALC_BATCH_MS_SETTING.key && renewal?.status === 'approved');
       if (!enabled && key !== RECALC_BATCH_MS_SETTING.key) return;
-      const rows = await this.db
-        .select({ id: markets.id, m15Rules: versions.m15Rules })
-        .from(markets)
-        .innerJoin(runtime, eq(runtime.marketId, markets.id))
-        .innerJoin(
-          versions,
-          and(
-            eq(versions.marketId, markets.id),
-            eq(versions.version, markets.currentLiquidityVersion),
-          ),
-        )
-        .where(
-          and(
-            eq(markets.status, 'open'),
-            eq(runtime.desiredEnabled, true),
-            enabled ? undefined : isNotNull(runtime.normalDueAt),
-          ),
-        )
-        .orderBy(markets.id);
-      for (const row of rows) {
-        if (!runsM15Rules(row)) continue;
-        try {
-          const request = await this.db.transaction(async (tx) => {
-            await lockMarket(tx, row.id);
-            const current = await readMarketMakerRuntime(tx, row.id);
-            if (!current?.desiredEnabled) return null;
-            if ((await normalRecalcMs(tx, row.id, this.registry)) === null && !current.normalDueAt)
-              return null;
-            // Re-check changed risk controls immediately, including a withdrawn timer.
-            return requestMarketMakerRefresh(tx, row.id);
-          });
-          if (request) await this.jobs.refreshMarketMaker(row.id, request.generation);
-        } catch {
-          retry();
-        }
-      }
+      const work = await invalidateMakerPlans(this.db, !enabled);
+      await this.jobs.refreshMarketMakers(work);
     } catch {
       retry();
     }

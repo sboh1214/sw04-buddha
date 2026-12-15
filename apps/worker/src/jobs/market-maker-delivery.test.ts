@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { readMarketMakerRuntime, runMarketMakerCycle, schema, type Db } from '@buddha/db';
+import {
+  readMarketMakerRuntime,
+  requestMarketMakerRefresh,
+  runMarketMakerCycle,
+  schema,
+  type Db,
+} from '@buddha/db';
 import {
   checkOrderInvariants,
   connectTestDb,
@@ -9,16 +15,22 @@ import {
   ledgerSupply,
   openOrderIntake,
   placeTestOrder,
+  setReleaseSetting,
   type TestDb,
 } from '@buddha/db/test';
-import { type MarketMakerJobData } from '@buddha/shared';
+import {
+  ORDER_ACCEPTING_SETTING,
+  RECALC_BATCH_MS_SETTING,
+  type MarketMakerJobData,
+} from '@buddha/shared';
 import { MemoryObjectStorage } from '@buddha/storage';
 import { Queue, QueueEvents, Worker } from 'bullmq';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createProcessor } from './index.js';
+import { scanMarketMakers } from './market-maker.js';
 import { createEnqueueMarketMaker } from '../market-maker-jobs.js';
 import { DEFAULT_JOB_OPTIONS } from '../queues.js';
 
@@ -43,6 +55,95 @@ describe.skipIf(!hasInfra)('real BullMQ → dispatcher → economic rollback →
   });
   beforeEach(async () => {
     await t.reset();
+  });
+
+  it('consumes a waiting batch once, but lets each later minute scan retry until it succeeds (#425)', async () => {
+    const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+    await openOrderIntake(t.db, { adminId });
+    const {
+      market: { id },
+    } = await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings: settings });
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: RECALC_BATCH_MS_SETTING.key,
+      status: 'approved',
+      value: 10,
+    });
+    const request = () =>
+      t.db.transaction((tx) => requestMarketMakerRefresh(tx, id, { normal: true }));
+    const first = (await request())!;
+    const last = (await request())!;
+    expect(last.normalDueAt).toEqual(first.normalDueAt);
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: ORDER_ACCEPTING_SETTING.key,
+      status: 'test',
+      value: false,
+    });
+    const connection = new Redis(process.env.TEST_REDIS_URL!, { maxRetriesPerRequest: null });
+    const queue = new Queue<MarketMakerJobData>('maker', {
+      connection,
+      prefix: `test-batch-${randomUUID()}`,
+      defaultJobOptions: DEFAULT_JOB_OPTIONS,
+    });
+    const enqueue = createEnqueueMarketMaker(queue, logger);
+    const publish = vi.fn().mockResolvedValue(undefined);
+    const processJob = createProcessor({
+      db: t.db,
+      auditDb: t.db,
+      publish,
+      enqueueMarketMaker: enqueue,
+      enqueueFinalize: vi.fn(),
+      enqueueMarketMakerRecall: vi.fn(),
+      storage: new MemoryObjectStorage(),
+      logger,
+    });
+    try {
+      // Keep the immediate job queued until after its timer has run.
+      await enqueue(id, first.generation);
+      await enqueue(id, last.generation, { dueAt: first.normalDueAt!, delayMs: 1 });
+      const [ordinary] = await queue.getJobs(['waiting']);
+      const [timer] = await queue.getJobs(['delayed']);
+      await t.db.execute(
+        sql`SELECT pg_sleep_until(${first.normalDueAt!.toISOString()}::timestamptz)`,
+      );
+      const wait = { outcome: 'waiting', reason: 'intake_closed' };
+      const skipped = { outcome: 'skipped', reason: 'batch_superseded' };
+      expect(await processJob(timer!)).toMatchObject(wait);
+      expect(await processJob(ordinary!)).toMatchObject(skipped);
+      expect(await processJob(timer!)).toMatchObject(skipped);
+      expect(await t.db.select().from(schema.marketMakerRuns)).toHaveLength(1);
+      const retry = async () => {
+        for (let i = 0; i < 2; i++)
+          expect(await scanMarketMakers(t.db, enqueue)).toMatchObject({ queued: 1, failed: 0 });
+        const attempts = (await queue.getJobs(['waiting'])).filter(
+          (job) => job.id !== ordinary!.id,
+        );
+        expect(attempts).toHaveLength(1);
+        expect(attempts[0]!.data.generation).toBe(last.generation.toString());
+        return attempts[0]!;
+      };
+      const scan = await retry();
+      expect(await processJob(scan)).toMatchObject(wait);
+      expect(await processJob(scan)).toMatchObject(skipped);
+      expect(await processJob(ordinary!)).toMatchObject(skipped);
+      await scan.remove();
+      expect(await t.db.select().from(schema.marketMakerRuns)).toHaveLength(2);
+      expect(publish).not.toHaveBeenCalled();
+      await openOrderIntake(t.db, { adminId });
+      expect(await processJob(await retry())).toMatchObject({ outcome: 'ready' });
+      expect(await readMarketMakerRuntime(t.db, id)).toMatchObject({
+        generation: last.generation,
+        completedGeneration: last.generation,
+        normalDueAt: null,
+      });
+      expect(await t.db.select().from(schema.marketMakerRuns)).toHaveLength(3);
+      expect(await scanMarketMakers(t.db, enqueue)).toMatchObject({ queued: 0 });
+    } finally {
+      await queue.obliterate({ force: true });
+      await queue.close();
+      await connection.quit();
+    }
   });
 
   it('uses three actual attempts, stops only that bot, and leaves human trading available', async () => {

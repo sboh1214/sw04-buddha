@@ -367,6 +367,7 @@ function sourceFiles(): string[] {
  */
 const ORDER_ENDING_CORES = [
   'placeOrder',
+  'prepareMakerOrderStop',
   'cancelLockedOrders',
   'expireLockedOrders',
   'pauseMarket',

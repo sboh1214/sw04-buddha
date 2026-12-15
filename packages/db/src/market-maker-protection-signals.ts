@@ -281,13 +281,12 @@ type Observation = {
 async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
   const { marketId, at, before, after, liquidityVersion, controlGeneration } = input;
   const sustained = loss && (await observe(tx, marketId, at, before, after, loss));
-  if (
-    !input.trialExpired &&
-    !input.biasedAtEntry &&
-    !sustained &&
-    (!flow || !(await biasedMarkets(tx, [marketId], at, flow)).length)
-  )
-    return null;
+  // Expiry is the fallback even when the last reducing fill itself
+  // crosses the rolling flow threshold (ADR-0270 decision 3).
+  const biased =
+    input.biasedAtEntry ||
+    (!sustained && flow && (await biasedMarkets(tx, [marketId], at, flow)).length > 0);
+  if (!sustained && !biased && !input.trialExpired) return null;
   // A valid fill can precede close by less than the time needed to
   // remove the remaining orders. Roll back just the attempted transition
   // on 0117's last clock check. All other failures abort the intake.
@@ -298,11 +297,7 @@ async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
         marketId,
         controlGeneration,
         liquidityVersion,
-        reason: sustained
-          ? 'cumulative_risk'
-          : input.trialExpired
-            ? 'trial_timeout'
-            : 'directional_flow',
+        reason: sustained ? 'cumulative_risk' : biased ? 'directional_flow' : 'trial_timeout',
       },
       input.discard,
     ),
@@ -453,22 +448,14 @@ export function checkMarketMakerProtection(db: Db, marketId: string) {
   });
 }
 
-/** #421. Under the market lock, stabilize even a first decision on missing
- * protection keys before assigning the instant used for both signals and the audit. */
-export async function trialExpansionSignal(tx: Tx, marketId: string, book: BotBook) {
-  const keys = Object.values(settings)
-    .map(({ key }) => key)
-    .sort();
-  for (const key of keys)
-    await tx.execute(
-      sql`SELECT pg_advisory_xact_lock_shared(hashtext(${`release_setting:${key}`}::text))`,
-    );
-  await tx
-    .select({ key: releaseSettings.key })
-    .from(releaseSettings)
-    .where(inArray(releaseSettings.key, keys))
-    .orderBy(releaseSettings.key)
-    .for('share');
+/** #421. The expansion action's INSERT pinned the protection policy,
+ * including absent keys, and assigned this same instant to the audit. */
+export async function trialExpansionSignal(
+  tx: Tx,
+  marketId: string,
+  book: BotBook,
+  performedAt: Date,
+) {
   const { flow, loss } = await policyOf(tx, RELEASE_SETTINGS);
   const [row] = loss
     ? await tx
@@ -476,10 +463,9 @@ export async function trialExpansionSignal(tx: Tx, marketId: string, book: BotBo
         .from(windows)
         .where(and(eq(windows.marketId, marketId), samePolicy(loss)))
     : [];
-  const performedAt = await clockTimestamp(tx);
   const deadline = row && loss ? lossDeadline(book, row.since, loss) : null;
-  const pending =
+  return (
     (deadline != null && performedAt.getTime() >= deadline) ||
-    (!!flow && (await biasedMarkets(tx, [marketId], performedAt, flow)).length > 0);
-  return { performedAt, pending };
+    (!!flow && (await biasedMarkets(tx, [marketId], performedAt, flow)).length > 0)
+  );
 }

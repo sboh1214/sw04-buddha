@@ -12,6 +12,7 @@ import {
   openOrderIntake,
   placeTestOrder,
   setReleaseSetting,
+  withLedgerGuardsOff,
 } from '@buddha/db/test';
 import {
   MARKET_MAKER_HALT_AT_BP_SETTING,
@@ -238,6 +239,29 @@ describe.skipIf(!hasTestInfra)('global market maker stop (#422)', () => {
       error: { code: 'RELEASE_SETTING_NOT_ALLOWED', details: { reason: 'stale' } },
     });
     expect(await halt()).toMatchObject({ status: 'undecided', value: null });
+  });
+
+  it('reports an asset refusal and rolls back the setting when aggregate bid locks disagree', async () => {
+    await openOrderIntake(t.db, { adminId: admin.id });
+    const { market } = await createOpenedMarket(t.db, { m15Rules: true });
+    const id = await postOrder(market.id, (await marketMakerAccountId(t.db))!);
+    await withLedgerGuardsOff(async (client) => {
+      await client.query(
+        "UPDATE balances SET locked_coin=locked_coin-1,available_coin=available_coin+1 WHERE account_id=(SELECT id FROM ledger_accounts WHERE market_id=$1 AND kind='market_maker_funds')",
+        [market.id],
+      );
+    });
+    const before = await halt();
+    const res = await stop();
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json()).toMatchObject({
+      error: { code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED', details: { reason: 'assets' } },
+    });
+    expect(await halt()).toEqual(before);
+    expect(await order(id)).toMatchObject({ status: 'open' });
+    expect(await actions()).toEqual([]);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(book).not.toHaveBeenCalled();
   });
 
   it('commits cancellation before publishing, retaining member and held orders', async () => {

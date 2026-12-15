@@ -1,7 +1,6 @@
 import {
   MARKET_MAKER_CONTROL_KIND,
   MARKET_MAKER_OPERATION_KIND,
-  MARKET_MAKER_STAGE_SETTINGS,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   approvalReasonSchema,
   MAX_COIN_AMOUNT,
@@ -24,7 +23,7 @@ import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
-import { readMarketMakerStageSettings } from './market-maker-settings.js';
+import { lockMarketMakerStageSettings } from './market-maker-settings.js';
 import { readAdminTreasurySnapshot } from './treasury-snapshot.js';
 import { cancelOrder, prepareMakerOrderStop } from './order-cancel.js';
 import { checkMarketMakerBudget } from './market-maker-budget.js';
@@ -219,18 +218,7 @@ export async function lockMarketMakerControl(
 ) {
   const current = await context(tx, marketId, payload);
   if (payload.change.action === 'resume') {
-    // A stopped bot can have no orders for the global stop to lock. Hold the
-    // three stage rows in key order through execution, as trial approval does.
-    // A missing row cannot become a valid unlocked input during the read.
-    const keys = MARKET_MAKER_STAGE_SETTINGS.map(({ key }) => key);
-    const locked = await tx
-      .select({ key: releaseSettings.key })
-      .from(releaseSettings)
-      .where(inArray(releaseSettings.key, keys))
-      .orderBy(releaseSettings.key)
-      .for('share');
-    if (locked.length !== keys.length || (await readMarketMakerStageSettings(tx)).kind !== 'ready')
-      refuse('settings');
+    if ((await lockMarketMakerStageSettings(tx)).kind !== 'ready') refuse('settings');
   }
   const collateral = await findLedgerAccount(tx, { kind: 'market_collateral', marketId });
   const refs = [

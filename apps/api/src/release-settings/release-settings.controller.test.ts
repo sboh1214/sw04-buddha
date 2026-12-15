@@ -9,6 +9,7 @@
  */
 import {
   findLedgerAccount,
+  lockMarket,
   readLiveBook,
   readMarketMakerRuntime,
   runMarketMakerCycle,
@@ -1034,6 +1035,66 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         expect(await checkOrderInvariants(t.db)).toEqual([]);
       },
     );
+  });
+
+  it('does not queue behind a busy market when applying a risk setting (#425)', async () => {
+    const busy = (await createOpenedMarket(t.db, { m15Rules: true })).market.id;
+    const available = (await createOpenedMarket(t.db, { m15Rules: true })).market.id;
+    const enqueue = vi.spyOn(t.app.get(MarketJobs), 'refreshMarketMakers').mockResolvedValue();
+    try {
+      const enabled = await changeThrough(RECALC_BATCH_MS_SETTING.key, {
+        status: 'approved',
+        value: 250,
+        reason: '묶음 활성화',
+      });
+      expect(enabled.statusCode, enabled.body).toBe(200);
+      const original = (await readMarketMakerRuntime(t.db, busy))!.generation;
+      enqueue.mockClear();
+      await t.db.transaction(async (tx) => {
+        await lockMarket(tx, busy);
+        const changed = await changeThrough(MARKET_MAKER_USE_PLANNED_RISK_SETTING.key, {
+          status: 'test',
+          value: true,
+          reason: '위험 단계 설정 변경',
+        });
+        expect(changed.statusCode, changed.body).toBe(200);
+        expect(enqueue).toHaveBeenCalledExactlyOnceWith([
+          { marketId: available, generation: original + 1n },
+        ]);
+      });
+      expect((await readMarketMakerRuntime(t.db, busy))!.generation).toBe(original);
+    } finally {
+      enqueue.mockRestore();
+    }
+  });
+
+  it('invalidates the live generation on a risk change when only renewal is approved (#425)', async () => {
+    const { market } = await createOpenedMarket(t.db, { m15Rules: true });
+    const enqueue = vi.spyOn(t.app.get(MarketJobs), 'refreshMarketMaker').mockResolvedValue();
+    try {
+      for (const [key, value] of [
+        [BOT_ORDER_TTL_SECONDS_SETTING.key, 10],
+        [BOT_ORDER_RENEW_SECONDS_SETTING.key, 5],
+      ] as const) {
+        const res = await changeThrough(key, { status: 'approved', value, reason: '갱신만 사용' });
+        expect(res.statusCode, res.body).toBe(200);
+      }
+      const previous = (await readMarketMakerRuntime(t.db, market.id))!.generation;
+      enqueue.mockClear();
+      const res = await changeThrough(MARKET_MAKER_USE_PLANNED_RISK_SETTING.key, {
+        status: 'test',
+        value: true,
+        reason: '주문 이후 위험 단계 변경',
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(enqueue).toHaveBeenCalledWith(market.id, previous + 1n);
+      expect(await readMarketMakerRuntime(t.db, market.id)).toMatchObject({
+        generation: previous + 1n,
+        normalDueAt: null,
+      });
+    } finally {
+      enqueue.mockRestore();
+    }
   });
 
   describe('cumulative loss budget decisions (#415)', () => {

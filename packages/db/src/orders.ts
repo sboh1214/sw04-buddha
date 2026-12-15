@@ -685,6 +685,7 @@ export async function placeOrder(
     !owner.human &&
     snapshot?.kind === 'ready' &&
     snapshot.trialRemainingQty !== undefined &&
+    !snapshot.trialPassed &&
     snapshot.trialDeadline === undefined
       ? await pinTrialCriteria(tx, options.registry)
       : null;
@@ -953,6 +954,7 @@ export async function placeOrder(
     snapshot?.kind === 'ready' &&
     !snapshot.decreaseOnly &&
     snapshot.trialRemainingQty !== undefined &&
+    !snapshot.trialPassed &&
     (makerFilled || (!owner.human && isLiveOrderStatus(order.status)))
   ) {
     await observeTrialOrder(tx, marketId, order, made, !owner.human, trialCriteria);
@@ -983,9 +985,17 @@ export async function placeOrder(
           tx,
           marketId,
           // Protection entries and safety cancellations never wait for a batch.
-          makerFilled && !cancelledBotOrderIds.length && runsM15Rules(config)
+          makerFilled &&
+            !cancelledBotOrderIds.length &&
+            config &&
+            runsM15Rules(config) &&
+            risk?.kind === 'planned' &&
+            snapshot?.kind === 'ready' &&
+            !snapshot.decreaseOnly
             ? {
                 normal: true,
+                filledAt: at,
+                fillRisk: { config, book: risk.projectedBook },
                 registry: options.registry ?? RELEASE_SETTINGS,
                 fromCycle: !!options.reservation,
               }

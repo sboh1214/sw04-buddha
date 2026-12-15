@@ -2,11 +2,13 @@ import {
   clockTimestamp,
   lockMarket,
   MarketMakerCycleError,
+  pendingMakerPlanChanged,
   readMarketMakerRuntime,
   recordMarketMakerRun,
   requestMarketMakerRefresh,
   runMarketMakerCycle,
   schema,
+  waitingMakerBatchRun,
   type Db,
   type MarketMakerCycleResult,
   type MarketMakerCycleContext,
@@ -38,7 +40,7 @@ export async function refreshMarketMaker(
   publish: Publish,
   enqueue: EnqueueMarketMaker,
   logger: Logger,
-  retry: { attempt: number; maxAttempts: number; batchDueAt?: number } = {
+  retry: { attempt: number; maxAttempts: number; batchDueAt?: number; retryRunId?: string } = {
     attempt: 1,
     maxAttempts: 3,
   },
@@ -57,6 +59,7 @@ export async function refreshMarketMaker(
       const cycle = await runMarketMakerCycle(tx, {
         marketId,
         ...(retry.batchDueAt === undefined ? {} : { batchDueAt: retry.batchDueAt }),
+        ...(retry.retryRunId === undefined ? {} : { retryRunId: retry.retryRunId }),
       });
       if (cycle.outcome !== 'skipped') {
         commitContext = {
@@ -245,7 +248,7 @@ export async function scanMarketMakers(
   const scanned = await runScan(
     due.map((row) => row.id),
     async (marketId) => {
-      const generation = await db.transaction(async (tx) => {
+      const work = await db.transaction(async (tx) => {
         await lockMarket(tx, marketId);
         const current = await readMarketMakerRuntime(tx, marketId);
         const [market] = await tx
@@ -254,7 +257,20 @@ export async function scanMarketMakers(
           .leftJoin(marketEvents, eq(marketEvents.id, markets.statusEventId))
           .where(eq(markets.id, marketId));
         if (!current || !market || !['open', 'paused'].includes(market.status)) return null;
-        if (current.generation > current.completedGeneration) return current.generation;
+        if (current.generation > current.completedGeneration) {
+          if (await pendingMakerPlanChanged(tx, current)) {
+            // A settings write committed but its API wake-up was lost. Keep
+            // this urgent generation durable even if the queue is unavailable.
+            return {
+              generation: (await requestMarketMakerRefresh(tx, marketId))!.generation,
+              retryRunId: undefined,
+            };
+          }
+          return {
+            generation: current.generation,
+            retryRunId: await waitingMakerBatchRun(tx, current),
+          };
+        }
         if (!current.desiredEnabled) return null;
         // After the lock: a run that completed meanwhile has just attempted.
         const [settings] = await tx
@@ -266,10 +282,16 @@ export async function scanMarketMakers(
           statusChangedAt: market.statusChangedAt,
         });
         if (!wake) return null;
-        return (await requestMarketMakerRefresh(tx, marketId))!.generation;
+        return {
+          generation: (await requestMarketMakerRefresh(tx, marketId))!.generation,
+          retryRunId: undefined,
+        };
       });
-      if (generation !== null) await enqueue(marketId, generation);
-      return generation !== null;
+      if (!work) return false;
+      if (work.retryRunId)
+        await enqueue(marketId, work.generation, { retryRunId: work.retryRunId });
+      else await enqueue(marketId, work.generation);
+      return true;
     },
   );
   return {

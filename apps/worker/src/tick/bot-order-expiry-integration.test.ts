@@ -1,4 +1,10 @@
-import { clockTimestamp, readLiveBook, readMarketMakerRuntime, schema } from '@buddha/db';
+import {
+  clockTimestamp,
+  lockMarket,
+  readLiveBook,
+  readMarketMakerRuntime,
+  schema,
+} from '@buddha/db';
 import {
   connectTestDb,
   createOpenedMarket,
@@ -33,6 +39,19 @@ describe.skipIf(!hasTestDb())('registered bot order expiry on the worker tick (#
     await t?.close();
   });
 
+  const open = () =>
+    createOpenedMarket(t.db, {
+      m15Rules: true,
+      liquiditySettings: {
+        budgetCoin: 10_000n,
+        maxLossCoin: 5_000n,
+        b: 100_000,
+        levels: 3,
+        quantity: 10,
+        safetyTicks: 1,
+      },
+    });
+
   async function quotedMarket(ttl: number, renew?: number) {
     await t.reset();
     const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
@@ -51,17 +70,7 @@ describe.skipIf(!hasTestDb())('registered bot order expiry on the worker tick (#
         status: 'approved',
       });
     }
-    const { market } = await createOpenedMarket(t.db, {
-      m15Rules: true,
-      liquiditySettings: {
-        budgetCoin: 10_000n,
-        maxLossCoin: 5_000n,
-        b: 100_000,
-        levels: 3,
-        quantity: 10,
-        safetyTicks: 1,
-      },
-    });
+    const { market } = await open();
     const id = market.id;
     const logger = pino({ level: 'silent' });
     const publish = vi.fn<Publish>().mockResolvedValue(undefined);
@@ -80,6 +89,36 @@ describe.skipIf(!hasTestDb())('registered bot order expiry on the worker tick (#
     });
     return { id, first, publish, enqueueMarketMaker, tick, refresh };
   }
+
+  it('renews a healthy second market while the first remains locked, then retries the first next tick (#425)', async () => {
+    const { id, tick, publish, enqueueMarketMaker } = await quotedMarket(20, 1);
+    const other = (await open()).market.id;
+    const logger = pino({ level: 'silent' });
+    await refreshMarketMaker(t.db, other, publish, enqueueMarketMaker, logger);
+    publish.mockClear();
+    // The candidate query sorts by market UUID. Hold its first advisory
+    // lock for the entire tick, so progress cannot depend on its release.
+    const busy = id < other ? id : other;
+    const healthy = id < other ? other : id;
+    const rows = () => t.db.select().from(schema.orders);
+    const before = await rows();
+    expect(before).toHaveLength(4);
+    const wait =
+      Math.max(...before.map((o) => o.createdAt.getTime())) +
+      1_000 -
+      (await clockTimestamp(t.db)).getTime();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait + 10));
+    await t.db.transaction(async (tx) => {
+      await lockMarket(tx, busy);
+      const report = await tick.runOnce();
+      expect(report.checks.at(-1)).toMatchObject({ name: 'bot-order-renewal', outcome: 'ok' });
+      for (const row of await rows()) expect(!!row.renewedAt).toBe(row.marketId === healthy);
+    });
+    expect((await tick.runOnce()).checks.at(-1)?.outcome).toBe('ok');
+    for (const row of await rows()) expect(row.renewedAt).not.toBeNull();
+    expect(publish).not.toHaveBeenCalled();
+    expect(enqueueMarketMaker).not.toHaveBeenCalled();
+  });
 
   it('renews the opening quotes in place without signaling, running or requesting another generation (#425)', async () => {
     const { id, tick, publish, enqueueMarketMaker } = await quotedMarket(20, 1);

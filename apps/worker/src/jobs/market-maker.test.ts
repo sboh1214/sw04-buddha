@@ -29,6 +29,7 @@ import {
   type TestDb,
 } from '@buddha/db/test';
 import {
+  MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_IDLE_REFRESH_MINUTES,
   PRICE_ALERT_SETTINGS,
   RECALC_BATCH_MS_SETTING,
@@ -135,6 +136,71 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     expect(scheduled).toHaveBeenCalledTimes(1);
     expect(await t.db.select().from(schema.marketMakerRuns)).toHaveLength(1);
   });
+
+  it('wakes an outstanding batch if a risk change committed after the plan lost its API refresh (#425)', async () => {
+    const {
+      market: { id },
+    } = await createOpenedMarket(t.db, {
+      liquiditySettings: settings,
+      m15Rules: true,
+    });
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: RECALC_BATCH_MS_SETTING.key,
+      status: 'approved',
+      value: 120_000,
+    });
+    const publish = vi.fn<Publish>().mockResolvedValue(undefined);
+    const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+    const run = () => refreshMarketMaker(t.db, id, publish, enqueue, logger);
+    const scan = () => scanMarketMakers(t.db, enqueue);
+    // The setting's updated_at precedes the run's finished_at, although
+    // the plan still saw the previous value. No TTL, hence no expiry wake.
+    const racing = new Proxy(t.db, {
+      get(target, prop, receiver) {
+        if (prop !== 'transaction') return Reflect.get(target, prop, receiver) as unknown;
+        return (callback: Parameters<Db['transaction']>[0]) =>
+          target.transaction(async (tx) => {
+            const result = await callback(tx);
+            expect(await run()).toMatchObject({ outcome: 'ready', placedOrders: 2 });
+            const pending = await target.transaction((write) =>
+              requestMarketMakerRefresh(write, id, { normal: true }),
+            );
+            expect(pending?.normalDueAt).toBeInstanceOf(Date);
+            // A scan which sees the same plan leaves the first deadline in place.
+            expect(await scan()).toMatchObject({ queued: 1, failed: 0 });
+            expect(await readMarketMakerRuntime(t.db, id)).toEqual(pending);
+            return result;
+          });
+      },
+    });
+    await setReleaseSetting(racing, {
+      adminId,
+      key: MARKET_MAKER_HALT_AT_BP_SETTING.key,
+      status: 'undecided',
+      value: null,
+    });
+    const prior = (await readMarketMakerRuntime(t.db, id))!;
+    expect(await run()).toMatchObject({ reason: 'batch_pending' });
+    enqueue.mockClear();
+    expect(await scan()).toMatchObject({ queued: 1, failed: 0 });
+    expect(await scan()).toMatchObject({ queued: 1, failed: 0 });
+    expect(enqueue.mock.calls).toEqual([
+      [id, prior.generation + 1n],
+      [id, prior.generation + 1n],
+    ]);
+    expect(await readMarketMakerRuntime(t.db, id)).toMatchObject({ normalDueAt: null });
+    expect(await run()).toMatchObject({
+      outcome: 'waiting',
+      reason: 'risk_settings_missing',
+      cancelledOrders: 2,
+    });
+    expect((await t.db.select().from(schema.orders)).map((order) => order.status)).toEqual([
+      'cancelled',
+      'cancelled',
+    ]);
+  });
+
   it('publishes one committed book, no trade/tick for quotes, and a duplicate publishes nothing', async () => {
     const market = await opened();
     const publish = vi.fn<Publish>().mockImplementation(async () => {

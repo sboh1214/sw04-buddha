@@ -7,12 +7,19 @@ import { ENQUEUE_TIMEOUT_MS } from './market-jobs.js';
 export type EnqueueMarketMaker = (
   marketId: string,
   generation: bigint,
-  batch?: { dueAt: Date; delayMs: number },
+  batch?:
+    | { dueAt: Date; delayMs: number; retryRunId?: never }
+    | { retryRunId: string; dueAt?: never; delayMs?: never },
 ) => Promise<void>;
 
 // A delayed registration must never occupy the ordinary market key: a
 // protection, cancellation or control can arrive while this timer waits.
 const batchPrefix = (marketId: string) => `${marketId}.normal.`;
+const retryPrefix = (marketId: string) => `${marketId}.retry.`;
+export function marketMakerRetryRunId(marketId: string, key?: string) {
+  const prefix = retryPrefix(marketId);
+  return key?.startsWith(prefix) ? key.slice(prefix.length) : undefined;
+}
 export function marketMakerBatchDueAt(marketId: string, key?: string) {
   const prefix = batchPrefix(marketId);
   if (!key?.startsWith(prefix)) return undefined;
@@ -41,9 +48,13 @@ export function createEnqueueMarketMaker(
           // An immediate fill can dirty the market and enqueue from inside this active job.
           // Keep one latest follow-up instead of discarding it until the minute scan; its
           // queued generation is only a hint and the locked cycle reads current durable work.
-          ...(batch ? { delay: batch.delayMs } : {}),
+          ...(batch?.dueAt ? { delay: batch.delayMs } : {}),
           deduplication: {
-            id: batch ? batchPrefix(marketId) + batch.dueAt.getTime() : marketId,
+            id: batch?.dueAt
+              ? batchPrefix(marketId) + batch.dueAt.getTime()
+              : batch?.retryRunId
+                ? retryPrefix(marketId) + batch.retryRunId
+                : marketId,
             keepLastIfActive: true,
           },
           removeOnComplete: true,
