@@ -233,6 +233,27 @@ describe('preset management writes', () => {
     }
   });
 
+  it.each(['새  프리셋', '새\u00a0프리셋', '새\u200b프리셋'])(
+    'explains disallowed spacing and invisible characters in %j until the name is corrected',
+    (name) => {
+      const create = { ...input, action: 'create' as const };
+      const invalid = presetChangeDraft({ ...create, name });
+      expect(invalid.body).toBeNull();
+      expect(invalid.nameError).toContain('일반 공백 한 칸');
+      const corrected = presetChangeDraft(create);
+      expect(corrected.nameError).toBeNull();
+      expect(corrected.body).toMatchObject({ name: '새 프리셋' });
+    },
+  );
+
+  it('distinguishes reserved or canonically equivalent duplicate names from formatting errors', () => {
+    for (const name of [standard.name, base.name.normalize('NFD')]) {
+      const draft = presetChangeDraft({ ...input, action: 'create', name });
+      expect(draft.nameError).toBe(copy.liquidityPresetNameDuplicate);
+      expect(draft.body).toBeNull();
+    }
+  });
+
   it('rejects standard edits, duplicate names and stale targets and sends no settings for archive', () => {
     expect(presetChangeDraft({ ...input, action: 'archive' }).body).toEqual({
       action: 'archive',

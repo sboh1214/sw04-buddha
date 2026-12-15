@@ -1,10 +1,11 @@
 import { ChakraProvider } from '@chakra-ui/react';
 import { MARKET_LIQUIDITY_DEFAULT_SETTINGS, type LiquidityPreset } from '@buddha/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { ComponentProps } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
+import * as presets from '@/hooks/use-liquidity-presets';
 import { liquidityPresetsKey } from '@/hooks/use-liquidity-presets';
 import { ApiError, type ReleaseSetting } from '@/lib/api';
 import { getQueryClient } from '@/lib/query-client';
@@ -18,6 +19,8 @@ vi.mock('./market-review-dialogs', async (importOriginal) => ({
   ...(await importOriginal<typeof ReviewDialogs>()),
   ReviewDialogShell: (props: ComponentProps<typeof ReviewDialogs.ReviewDialogShell>) => (
     <section data-testid={props.testId}>
+      <span data-testid="description">{props.body}</span>
+      <span data-testid="refusal">{props.refusal}</span>
       {props.children}
       <button data-testid="confirm" disabled={props.confirmDisabled}>
         {props.confirmLabel}
@@ -29,6 +32,22 @@ const empty = {
   id: 'market-a',
   status: 'draft' as const,
   liquidity: { current: null, openedVersion: null, history: [] },
+};
+const saved = {
+  marketId: empty.id,
+  version: 1,
+  budgetCoin: '700',
+  maxLossCoin: '100',
+  b: 1e-100,
+  levels: 2,
+  quantity: 1,
+  safetyTicks: 0,
+  m15Rules: false,
+  supplyCaps: null,
+  trialCap: null,
+  reason: '등록',
+  createdAt: '2026-11-11T00:00:00.000Z',
+  createdBy: { id: 'admin-a', nickname: '운영자' },
 };
 const standard: LiquidityPreset = {
   id: 'standard',
@@ -134,25 +153,9 @@ describe('first liquidity form suggestions', () => {
     const client = clientFor();
     try {
       client.setQueryData(liquidityDefaultsKey('admin-a'), defaults);
-      const current = {
-        marketId: empty.id,
-        version: 1,
-        budgetCoin: '700',
-        maxLossCoin: '100',
-        b: 1e-100,
-        levels: 2,
-        quantity: 1,
-        safetyTicks: 0,
-        m15Rules: false,
-        supplyCaps: null,
-        trialCap: null,
-        reason: '등록',
-        createdAt: '2026-11-11T00:00:00.000Z',
-        createdBy: { id: 'admin-a', nickname: '운영자' },
-      };
       const html = draw(client, {
         ...empty,
-        liquidity: { current, openedVersion: null, history: [current] },
+        liquidity: { current: saved, openedVersion: null, history: [saved] },
       });
       expect(byTestId(html, 'market-liquidity-input-budgetCoin')?.attributes.value).toBe('700');
       expect(byTestId(html, 'market-liquidity-input-b')?.attributes.value).toBe('1e-100');
@@ -230,6 +233,44 @@ describe('first liquidity form suggestions', () => {
       expect(byTestId(html, 'market-liquidity-preset')).toBeUndefined();
       expect(byTestId(html, 'market-liquidity-input-budgetCoin')).toBeUndefined();
     } finally {
+      client.clear();
+    }
+  });
+
+  it('cannot release an approval made while a denied preset read is retried', () => {
+    const client = clientFor();
+    let status: 'review' | 'scheduled' = 'review';
+    const useSelection = presets.usePresetSelection;
+    // Force the access gate and retry in consecutive renders of the same dialog.
+    // The editor first mounts after approval, still on the original liquidity version.
+    const retry = vi
+      .spyOn(presets, 'usePresetSelection')
+      .mockImplementation(function useRetry(pin) {
+        const selection = useSelection(pin);
+        const [denied, setDenied] = useState(true);
+        if (denied) {
+          status = 'scheduled';
+          setDenied(false);
+        }
+        return { ...selection, denied };
+      });
+    try {
+      const html = draw(client, {
+        id: empty.id,
+        get status() {
+          return status;
+        },
+        liquidity: { current: saved, openedVersion: null, history: [saved] },
+      });
+      expect(byTestId(html, 'market-liquidity-dialog')).toBeDefined();
+      expect(byTestId(html, 'refusal')?.text).toBe(copy.marketLiquidityStale);
+      expect(byTestId(html, 'description')?.text).not.toContain(copy.marketLiquidityScheduledNote);
+      expect(byTestId(html, 'market-liquidity-input-budgetCoin')?.attributes).toHaveProperty(
+        'disabled',
+      );
+      expect(byTestId(html, 'confirm')?.attributes).toHaveProperty('disabled');
+    } finally {
+      retry.mockRestore();
       client.clear();
     }
   });

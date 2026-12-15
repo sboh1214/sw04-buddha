@@ -1194,6 +1194,9 @@ export const copy = {
   liquidityPresetSame: '현재 버전과 값이 같습니다.',
   liquidityPresetName: '프리셋 이름',
   liquidityPresetNameHint: '표준과 이미 사용한 이름을 제외하고 64자 이내로 입력하세요.',
+  liquidityPresetNameFormat:
+    '이름에는 보이지 않는 문자를 사용할 수 없습니다. 단어 사이는 일반 공백 한 칸만 사용하세요.',
+  liquidityPresetNameDuplicate: '이미 사용한 이름입니다. 다른 이름을 입력하세요.',
   liquidityPresetCapsHint:
     '상한은 M15 운영 규칙을 선택한 시장에만 적용됩니다. 위험 증가와 감소는 모두 입력하거나 둘 다 비워 두세요. 시험 공급 상한은 따로 정할 수 있습니다.',
   liquidityPresetCapsError:

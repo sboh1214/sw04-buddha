@@ -125,10 +125,15 @@ export function presetChangeDraft({
   const stale =
     action !== 'create' &&
     (!head || head.version !== base.version || head.archived || head.standard);
-  const nameInvalid =
-    action === 'create' &&
-    (!liquidityPresetNameSchema.safeParse(name).success ||
-      heads.some((row) => row.name === name.trim()));
+  const normalizedName = name.normalize('NFC').trim();
+  const nameError =
+    action !== 'create'
+      ? null
+      : heads.some((row) => row.name === normalizedName)
+        ? copy.liquidityPresetNameDuplicate
+        : !liquidityPresetNameSchema.safeParse(name).success
+          ? copy.liquidityPresetNameFormat
+          : null;
   const parsed = changeLiquidityPresetBodySchema.safeParse({
     action,
     reason,
@@ -148,8 +153,8 @@ export function presetChangeDraft({
     draft,
     stale,
     refusal,
-    nameInvalid,
+    nameError,
     capsInvalid: !parsedCaps,
-    body: !nameInvalid && !refusal && parsed.success ? parsed.data : null,
+    body: !nameError && !refusal && parsed.success ? parsed.data : null,
   };
 }

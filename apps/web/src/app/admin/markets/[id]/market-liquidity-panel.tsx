@@ -388,7 +388,12 @@ export function LiquidityDialog({
   onClose: () => void;
 }) {
   const operatorId = useOperatorId();
-  const [base] = useState(() => market.liquidity.current);
+  // Approval can change status without changing the liquidity version (#404).
+  // Both opening values must survive the editor unmounting during an access retry.
+  const [{ base, openedStatus }] = useState(() => ({
+    base: market.liquidity.current,
+    openedStatus: market.status,
+  }));
   const selection = usePresetSelection(base?.preset);
   // Keep the observer alive during revalidation. Closing it would abort the only
   // request that can clear a cached denial. The actual form unmounts immediately.
@@ -409,7 +414,7 @@ export function LiquidityDialog({
       </ReviewDialogShell>
     );
   }
-  return <LiquidityEditor {...{ market, onClose, operatorId, base, selection }} />;
+  return <LiquidityEditor {...{ market, onClose, operatorId, base, openedStatus, selection }} />;
 }
 
 function LiquidityEditor({
@@ -417,18 +422,17 @@ function LiquidityEditor({
   onClose,
   operatorId,
   base,
+  openedStatus,
   selection,
 }: {
   market: LiquidityMarket & { id: string };
   onClose: () => void;
   operatorId: ReturnType<typeof useOperatorId>;
   base: LiquidityMarket['liquidity']['current'];
+  openedStatus: LiquidityMarket['status'];
   selection: ReturnType<typeof usePresetSelection>;
 }) {
   const { selected } = selection;
-  // #404 (ADR-0226 I-10): the status the dialog read — its note, whether the save releases the
-  // approval (`releaseApproval`), and any later status is stale.
-  const [openedStatus] = useState(() => market.status);
   const releases = liquidityReleasesApproval(openedStatus);
   // The selected preset supplies the values. This read provides matching status labels.
   const defaults = useQuery({
