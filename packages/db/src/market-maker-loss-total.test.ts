@@ -1,8 +1,14 @@
-import { and, eq } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { applyTradeFill, lockForOrder, lockOrderHolders } from './contracts.js';
+import { findLedgerAccount } from './ledger.js';
 import { recallMarketMakerFunds } from './market-maker-recall.js';
-import { marketMakerLossTotal, otherReservedLoss } from './market-maker-reservation-total.js';
+import {
+  marketMakerLossAssessment,
+  marketMakerLossTotal,
+  otherReservedLoss,
+} from './market-maker-reservation-total.js';
 import { settleMarketPositions } from './market-settlement.js';
 import { transitionMarket } from './market-transitions.js';
 import {
@@ -13,7 +19,13 @@ import {
 } from './schema/index.js';
 import { createMarket, createUser } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { fundMarketMakerFunds, mintTestPairs } from './test/ledger.js';
+import {
+  damageActualCoinForTest,
+  fundMarketMakerFunds,
+  mintTestPairs,
+  recordLegacyCorrectionForTest,
+  withLedgerGuardsOff,
+} from './test/ledger.js';
 import { createFillRecord, createOrder } from './test/orders.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
@@ -90,6 +102,73 @@ describe.skipIf(!hasTestDb())('cumulative maker losses (#415)', () => {
         and(eq(marketSettlementSteps.marketId, marketId), eq(marketSettlementSteps.step, 'coin')),
       );
     expect(await total()).toBeNull();
+  });
+
+  it.each(['settled', 'cancelled'] as const)(
+    'rejects a %s maker balance that differs from either its ledger or its immutable last entry',
+    async (status) => {
+      let marketId: string;
+      if (status === 'settled') {
+        ({ marketId } = await holding('NO'));
+        await pay(marketId);
+        await finalize(marketId);
+      } else {
+        marketId = (await createMarket(t.db, { status })).id;
+        await fundMarketMakerFunds(t.db, marketId, 1_000n);
+      }
+      const account = await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId });
+      const accountId = account!.id;
+      const realized = status === 'settled' ? 120n : 0n;
+      expect(await total()).toEqual({ realized, reserved: 0n });
+      await damageActualCoinForTest(accountId, 1n);
+      expect(await total()).toBeNull();
+      // Both mutable values agree, but the immutable ledger still disagrees.
+      await withLedgerGuardsOff((client) =>
+        client.query('UPDATE balances SET ledger_coin=available_coin WHERE account_id=$1', [
+          accountId,
+        ]),
+      );
+      expect(await total()).toBeNull();
+    },
+  );
+
+  it('reads recalled losses alongside live exposure without revisiting settlement claims', async () => {
+    const { marketId } = await holding('VOID');
+    // A prior capital return reduces the final recall, not the trading loss.
+    await recordLegacyCorrectionForTest({
+      from: { kind: 'market_maker_funds', marketId },
+      to: { kind: 'treasury' },
+      amountCoin: 100n,
+      refType: 'audit_failure',
+      refId: randomUUID(),
+      idempotencyKey: randomUUID(),
+    });
+    await pay(marketId);
+    await finalize(marketId);
+    expect(await recall(marketId)).toMatchObject({ recall: { amountCoin: 880n } });
+    await holding('closed');
+    // A full settlement recheck would block on the claims table held by this
+    // other connection. Reading the permanent recall should not touch it.
+    await t.asOwner('BEGIN');
+    try {
+      await t.asOwner('LOCK TABLE position_settlements IN ACCESS EXCLUSIVE MODE');
+      const assessment = await t.db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL lock_timeout = '500ms'`);
+        return marketMakerLossAssessment(tx);
+      });
+      expect(assessment).toEqual({ complete: true, realized: 20n, reserved: 120n });
+    } finally {
+      await t.asOwner('ROLLBACK');
+    }
+    // A completed recall certifies zero remaining capital. A later injection
+    // invalidates that evidence even if both balance columns match the ledger.
+    await fundMarketMakerFunds(t.db, marketId, 10n);
+    expect(await total()).toBeNull();
+    expect(await t.db.transaction((tx) => marketMakerLossAssessment(tx))).toEqual({
+      complete: false,
+      realized: 0n,
+      reserved: 120n,
+    });
   });
 
   it('moves VOID from reserved to realized at Coin payment, retaining other unpaid holdings and ignoring gains', async () => {

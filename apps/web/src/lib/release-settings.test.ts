@@ -635,6 +635,20 @@ describe('releaseSettingChangePreview (#331)', () => {
 });
 
 describe('the change requests (#331)', () => {
+  it('explains a failed loss budget release on both a direct change and an approval (#415)', () => {
+    const error = apiError(409, 'RELEASE_SETTING_NOT_ALLOWED', {
+      reason: 'loss_budget_unavailable',
+    });
+    expect(releaseSettingChangeRefusal(error)).toEqual({
+      toast: copy.errReleaseSettingLossBudgetUnavailable,
+      tone: 'error',
+      keepDialog: false,
+    });
+    expect(releaseSettingRequestFailure(error)).toEqual({
+      message: copy.errReleaseSettingLossBudgetUnavailable,
+    });
+  });
+
   it('maps the new refusals of a change to a toast that closes the dialog', () => {
     expect(
       releaseSettingChangeRefusal(
