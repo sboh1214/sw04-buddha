@@ -6,6 +6,7 @@ import {
   observeMakerLoss,
   resultPnl,
   runsM15Rules,
+  supplyCapsOf,
   worstLoss,
   type BotBook,
   type MakerFlowGroup,
@@ -24,6 +25,7 @@ import {
   marketMakerLossWindows as windows,
   marketMakerProtectionEvents as events,
   marketMakerRuntime as runtime,
+  markets,
 } from './schema/index.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
@@ -149,20 +151,65 @@ async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
   const { marketId, at, before, after, liquidityVersion, controlGeneration } = input;
   const sustained = loss && (await observe(tx, marketId, at, before, after, loss));
   if (!sustained && (!flow || !(await biasedMarkets(tx, [marketId], at, flow)).length)) return null;
-  const result = await enterMarketMakerProtection(tx, {
-    marketId,
-    controlGeneration,
-    liquidityVersion,
-    reason: sustained ? 'cumulative_risk' : 'directional_flow',
-  });
-  if (result.outcome !== 'entered') return null;
+  // A valid fill can precede close by less than the time needed to
+  // remove the remaining orders. Roll back just the attempted transition
+  // on 0117's last clock check. All other failures abort the intake.
+  const result = await tx
+    .transaction((savepoint) =>
+      enterMarketMakerProtection(savepoint, {
+        marketId,
+        controlGeneration,
+        liquidityVersion,
+        reason: sustained ? 'cumulative_risk' : 'directional_flow',
+      }),
+    )
+    .catch(async (error: unknown) => {
+      const cause = error instanceof Error ? error.cause : null;
+      if (
+        cause instanceof Error &&
+        'code' in cause &&
+        cause.code === '23514' &&
+        cause.message.startsWith('protection requires an open M15 market')
+      ) {
+        const [market] = await tx
+          .select({ closed: sql<boolean>`${markets.closeAt} <= clock_timestamp()` })
+          .from(markets)
+          .where(eq(markets.id, marketId));
+        if (market?.closed) return null;
+      }
+      throw error;
+    });
+  if (result?.outcome !== 'entered') return null;
   await tx.delete(windows).where(eq(windows.marketId, marketId));
   return result;
 }
 
-export async function observeMakerFill(tx: Tx, input: Observation, registry = RELEASE_SETTINGS) {
-  if (!runsM15Rules(await readMarketMakerConfig(tx, input.marketId))) return null;
-  return evaluate(tx, input, await policyOf(tx, registry));
+/** Pin the settings before assigning a fill time. An already running
+ * interval is another deadline that can pass while locking holders. */
+export async function prepareMakerProtection(
+  tx: Tx,
+  marketId: string,
+  before: BotBook,
+  config: Awaited<ReturnType<typeof readMarketMakerConfig>>,
+  registry = RELEASE_SETTINGS,
+) {
+  if (!config || !runsM15Rules(config)) return null;
+  const policy = await policyOf(tx, registry);
+  if (!policy.flow && !policy.loss) return null;
+  let deadline: number | null = null;
+  if (policy.loss && holdingLoss(before) >= policy.loss.threshold) {
+    const [row] = await tx
+      .select({ since: windows.aboveSince })
+      .from(windows)
+      .where(and(eq(windows.marketId, marketId), samePolicy(policy.loss)));
+    if (row) deadline = row.since.getTime() + 1000 * policy.loss.holdSeconds;
+  }
+  return {
+    deadline,
+    supplyCaps: supplyCapsOf(config),
+    observe: (input: Omit<Observation, 'before' | 'marketId'>) =>
+      evaluate(tx, { ...input, before, marketId }, policy),
+  };
 }
 
 /** A one-second tick may observe a maturing timer or a contrary fill

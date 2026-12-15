@@ -54,9 +54,9 @@ import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { readBotOrderTtlSeconds } from './market-maker-settings.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
-import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { readMarketMakerRiskWithConfig } from './market-maker-risk.js';
 import { lossBudgetRoom } from './market-maker-loss-budget.js';
-import { observeMakerFill } from './market-maker-protection-signals.js';
+import { prepareMakerProtection } from './market-maker-protection-signals.js';
 import { prepareBotReservation, type CycleReservation } from './market-maker-reservation.js';
 import { cancelOrder } from './order-cancel.js';
 import { lastFillOf, newHumanParticipants, recordFillStats } from './market-stats.js';
@@ -628,10 +628,10 @@ export async function placeOrder(
   const liveBook = await readLiveBook(tx, marketId);
   // Every writer of these market-specific funds, positions and orders holds this market lock.
   // Human-only legacy markets need no MM configuration or funds to keep trading.
-  const snapshot =
+  const { snapshot, config } =
     !owner.human || liveBook.some((order) => !order.owner.human)
-      ? await readMarketMakerRiskSnapshot(tx, marketId, liveBook)
-      : null;
+      ? await readMarketMakerRiskWithConfig(tx, marketId, liveBook)
+      : { snapshot: null, config: null };
   if (snapshot?.kind === 'inconsistent') {
     // Do not normalize damaged assets into zero funds, or release their locks. The existing
     // reconciliation audit records/holds the mismatch; this intake makes no asset change.
@@ -663,11 +663,18 @@ export async function placeOrder(
   // quantity, tighten protection or stop the match. Prelock that prefix and the single bot, not
   // every trader inside the submitted limit. Untimed books keep their exact lock set below.
   const incomingOwner = { id: owner.id, human: owner.human };
+  const protectionCheck =
+    runtime?.desiredEnabled && snapshot?.kind === 'ready' && !snapshot.decreaseOnly
+      ? await prepareMakerProtection(tx, marketId, snapshot.book, config, options.registry)
+      : null;
   // Take the growth lock only after holder locks, before the final clock
   // read. A timed book may lose orders while a standalone placement waits.
   let admission: Awaited<ReturnType<typeof prepareBotReservation>> | undefined;
   let lockedAt: Date | undefined;
-  if (participants.some((order) => order.expiresAt !== undefined)) {
+  if (
+    protectionCheck?.deadline != null ||
+    participants.some((order) => order.expiresAt !== undefined)
+  ) {
     const humanPlan = planIntakeMatch(
       participants.filter((order) => order.owner.human),
       input,
@@ -692,9 +699,21 @@ export async function placeOrder(
     lockedAt = await clockTimestamp(tx);
   }
   const book = lockedAt === undefined ? participants : executableBookAt(participants, lockedAt);
+  const matured =
+    protectionCheck?.deadline != null &&
+    lockedAt !== undefined &&
+    lockedAt.getTime() >= protectionCheck.deadline;
   const risk =
     snapshot?.kind === 'ready' && !stopped
-      ? planRiskIntakeMatch(book, input, market.widthTicks, incomingOwner, snapshot)
+      ? planRiskIntakeMatch(
+          book,
+          input,
+          market.widthTicks,
+          incomingOwner,
+          matured
+            ? { ...snapshot, decreaseOnly: true, supplyCaps: protectionCheck.supplyCaps }
+            : snapshot,
+        )
       : null;
   if (risk?.kind === 'bot_risk_rejected') return { kind: 'bot_risk_rejected', reason: risk.reason };
   const plan =
@@ -889,23 +908,18 @@ export async function placeOrder(
   // #419. A batch shares one execution timestamp and a final projection.
   // Releasing any new unsafe remainder must precede the next intake.
   const entry =
-    makerFilled &&
+    (makerFilled || matured) &&
     runtime &&
+    protectionCheck &&
     snapshot?.kind === 'ready' &&
     !snapshot.decreaseOnly &&
     risk?.kind === 'planned'
-      ? await observeMakerFill(
-          tx,
-          {
-            marketId,
-            at,
-            before: snapshot.book,
-            after: risk.projectedBook,
-            liquidityVersion: snapshot.configVersion,
-            controlGeneration: runtime.controlGeneration,
-          },
-          options.registry,
-        )
+      ? await protectionCheck.observe({
+          at,
+          after: risk.projectedBook,
+          liquidityVersion: snapshot.configVersion,
+          controlGeneration: runtime.controlGeneration,
+        })
       : null;
   if (entry) cancelledBotOrderIds.push(...entry.cancelledOrderIds);
   const refresh =
@@ -913,9 +927,10 @@ export async function placeOrder(
     (makerFilled || cancelledBotOrderIds.length > 0
       ? await requestMarketMakerRefresh(tx, marketId)
       : null);
-  const finalOrder = entry?.cancelledOrderIds.includes(order.id)
-    ? (await tx.select().from(orders).where(eq(orders.id, order.id)))[0]!
-    : order;
+  const finalOrder =
+    entry?.cancelledOrderIds.includes(order.id) || entry?.expiredOrderIds.includes(order.id)
+      ? (await tx.select().from(orders).where(eq(orders.id, order.id)))[0]!
+      : order;
 
   const stats =
     made.length === 0

@@ -15,7 +15,13 @@ import {
 } from './schema/index.js';
 import { createOpenedMarket, createUser, setReleaseSetting } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { checkOrderInvariants, openOrderIntake, placeTestOrder } from './test/orders.js';
+import {
+  checkOrderInvariants,
+  openOrderIntake,
+  passMarketClose,
+  placeTestOrder,
+} from './test/orders.js';
+import { waitForLockWaiter } from './test/wait.js';
 import { clockTimestamp } from './tx-helpers.js';
 
 describe.skipIf(!hasTestDb())('real-time holdings loss window (#419)', () => {
@@ -106,6 +112,44 @@ describe.skipIf(!hasTestDb())('real-time holdings loss window (#419)', () => {
     const next = await fill('YES', 1);
     expect((await pending())?.aboveSince).toEqual(next);
     expect(next.getTime()).toBeGreaterThan(first.getTime());
+    expect(await t.db.select().from(events)).toEqual([]);
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
+  });
+  it('constrains a new quote and an existing bid even when the tick has not run yet', async () => {
+    await fill('YES', 70);
+    await set(settings.holdSeconds.key, 60);
+    await fill('NO', 1);
+    await fill('YES', 1);
+    const bid = await placeTestOrder(t.db, { marketId, ownerId: bot, qty: 2 });
+    expect(bid).toMatchObject({ order: { status: 'open' } });
+    await t.db.update(windows).set({ aboveSince: sql`clock_timestamp() - interval '60 seconds'` });
+    expect(await placeTestOrder(t.db, { marketId, ownerId: bot, qty: 1 })).toMatchObject({
+      kind: 'bot_risk_rejected',
+    });
+    const human = await placeTestOrder(t.db, { marketId, ownerId: member, outcome: 'NO', qty: 2 });
+    expect(human).toMatchObject({ order: { status: 'open' }, fills: [] });
+    expect(await t.db.select().from(events)).toMatchObject([{ reason: 'cumulative_risk' }]);
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
+  });
+
+  it('preserves a timely fill when the final protection insert waits past close', async () => {
+    await set(settings.minQty.key, 1);
+    await set(settings.biasBp.key, 8000);
+    await set(settings.windowSeconds.key, 60);
+    await placeTestOrder(t.db, { marketId, ownerId: bot, qty: 2 });
+    const closeAt = new Date((await clockTimestamp(t.db)).getTime() + 1800);
+    await passMarketClose(t.db, marketId, closeAt);
+    await t.asOwner('BEGIN');
+    let filling!: ReturnType<typeof placeTestOrder>;
+    try {
+      await t.asOwner('LOCK TABLE market_maker_protection_events IN SHARE MODE');
+      filling = placeTestOrder(t.db, { marketId, ownerId: member, outcome: 'NO', qty: 1 });
+      await waitForLockWaiter(t.db.$client, 'protection insert after fill');
+      await t.db.execute(sql`SELECT pg_sleep_until(${closeAt.toISOString()}::timestamptz)`);
+    } finally {
+      await t.asOwner('ROLLBACK');
+    }
+    expect(await filling).toMatchObject({ order: { status: 'filled' }, fills: [{ qty: 1 }] });
     expect(await t.db.select().from(events)).toEqual([]);
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
