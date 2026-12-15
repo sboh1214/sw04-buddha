@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   activeMarketRecommendationSql,
   clockTimestamp,
-  lockMarket,
+  lockMarkets,
   schema,
   type Db,
 } from '@buddha/db';
@@ -26,11 +26,13 @@ const PLACEMENT_LOCK = sql`SELECT pg_advisory_xact_lock(hashtext('buddha:market-
  * Read the requested market plus the three possible slot holders in one snapshot.
  * Stale rows can still physically hold a unique slot. Only a live join includes
  * the assignment, using the same open interval and deadlines as public cards.
+ * On GET, statement_timestamp() supplies both the predicate and asOf. On a
+ * write both views use the decision instant sampled after acquiring the locks.
  */
 async function readState(
   db: Executor,
   marketId: string,
-  at: Date,
+  at?: Date,
 ): Promise<AdminMarketRecommendations> {
   const placed = db
     .select({ id: placements.marketId })
@@ -38,6 +40,7 @@ async function readState(
     .where(isNotNull(placements.slot));
   const rows = await db
     .select({
+      asOf: sql<Date>`statement_timestamp()`.mapWith(markets.closeAt),
       marketId: markets.id,
       title: markets.title,
       placement: {
@@ -60,7 +63,7 @@ async function readState(
   const current = market.placement;
   return {
     marketId,
-    asOf: at.toISOString(),
+    asOf: (at ?? market.asOf).toISOString(),
     selected: current && {
       id: current.id,
       slot: current.slot,
@@ -87,7 +90,7 @@ export class MarketRecommendationsService {
   constructor(@Inject(DB) private readonly db: Db) {}
 
   async get(marketId: string): Promise<AdminMarketRecommendations> {
-    return readState(this.db, marketId, await clockTimestamp(this.db));
+    return readState(this.db, marketId);
   }
 
   async update(
@@ -97,16 +100,31 @@ export class MarketRecommendationsService {
   ): Promise<AdminMarketRecommendations> {
     return this.db.transaction(async (tx) => {
       await tx.execute(PLACEMENT_LOCK);
-      await lockMarket(tx, marketId);
-      const [market] = await tx
+      // The placement lock fixes who physically holds the slot, even if the
+      // old deadline has passed. A pending supplement may still extend it.
+      // Take all advisory keys in canonical order before locking market rows.
+      const next = change.recommendation;
+      const ids = [marketId];
+      if (next?.slot != null) {
+        const [holder] = await tx
+          .select({ marketId: placements.marketId })
+          .from(placements)
+          .where(eq(placements.slot, next.slot));
+        if (holder && holder.marketId !== marketId) ids.push(holder.marketId);
+      }
+      await lockMarkets(tx, ids);
+      const locked = await tx
         .select({
+          id: markets.id,
           status: markets.status,
           closeAt: markets.closeAt,
           statusEventId: sql<string | null>`${markets.statusEventId}::text`,
         })
         .from(markets)
-        .where(eq(markets.id, marketId))
+        .where(inArray(markets.id, ids))
+        .orderBy(asc(markets.id))
         .for('update');
+      const market = locked.find((row) => row.id === marketId);
       if (!market) throw new AppError('NOT_FOUND', { message: 'Market not found' });
       const now = await clockTimestamp(tx);
       const before = await readState(tx, marketId, now);
@@ -117,7 +135,6 @@ export class MarketRecommendationsService {
           'stale',
         );
       }
-      const next = change.recommendation;
       if (next === null && before.selected === null) return before;
       if (next !== null) {
         if (market.status !== 'open' || market.closeAt <= now) {
@@ -131,8 +148,7 @@ export class MarketRecommendationsService {
         }
       }
 
-      // Under the placement lock, any other row holding this slot was
-      // already inactive at the read. Reclaim it without touching its market.
+      // Any other row holding this slot is inactive at the locked read.
       await tx
         .delete(placements)
         .where(

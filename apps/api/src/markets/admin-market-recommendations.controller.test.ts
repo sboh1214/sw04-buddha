@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { schema } from '@buddha/db';
+import { lockMarket, schema } from '@buddha/db';
 import {
   completeOnboarding,
   createMarket,
@@ -14,10 +14,13 @@ import {
   type UpdateMarketRecommendationBody,
 } from '@buddha/shared';
 import { asc, eq, sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { hasTestInfra } from '../test/setup-env.js';
+import { waitForLockWaiter } from '../test/wait.js';
+import { MarketRecommendationsService } from './market-recommendations.service.js';
 
 const BASE = '/api/v1/admin/market-recommendations';
 const { adminActions, marketRecommendations, profiles } = schema;
@@ -172,6 +175,59 @@ describe.skipIf(!hasTestInfra)('admin market recommendations (#455)', () => {
     });
     expect(state(await get(winner.marketId))).toEqual(changed);
     expect(await audit()).toHaveLength(2);
+  });
+
+  it('reads the clock, assignment and slot in one statement during a renewal', async () => {
+    const { id } = await market();
+    const previous = state(await put(id, { slot: 2 }));
+    const statements: string[] = [];
+    const recording = drizzle({
+      client: t.db.$client,
+      schema,
+      casing: 'snake_case',
+      logger: { logQuery: (text) => statements.push(text) },
+    });
+    const reader = new MarketRecommendationsService(recording);
+    const [renewal, snapshot] = await Promise.all([
+      put(id, { slot: 2, durationHours: 48 }, previous.selected!.id),
+      reader.get(id),
+    ]);
+    const renewed = state(renewal);
+    // Either version may be visible. There is never a vacant slot between versions.
+    const { asOf, ...view } = snapshot;
+    expect([previous, renewed]).toContainEqual(view);
+    expect(Date.parse(asOf)).toBeGreaterThanOrEqual(Date.parse(view.selected!.startsAt));
+    expect(Date.parse(asOf)).toBeLessThan(Date.parse(view.selected!.expiresAt));
+    expect(statements).toEqual([expect.stringContaining('statement_timestamp()')]);
+    expect(state(await get(id))).toEqual(renewed);
+  });
+
+  it('waits for the physical slot holder’s pending close extension before reclaiming', async () => {
+    const holder = await market();
+    const claimant = await market();
+    const original = state(await put(holder.id, { slot: 1 }));
+    // Reproduce the point where the old deadline has passed but a supplement
+    // extending it is still uncommitted. The status revision does not change.
+    await passMarketClose(t.db, holder.id);
+    const { claim } = await t.db.transaction(async (tx) => {
+      await lockMarket(tx, holder.id);
+      await tx.execute(sql`SELECT set_config('buddha.rule_supplement', ${holder.id}, true)`);
+      await tx
+        .update(schema.markets)
+        .set({ closeAt: holder.closeAt })
+        .where(eq(schema.markets.id, holder.id));
+      const claim = put(claimant.id, { slot: 1 });
+      await waitForLockWaiter(t.db.$client, 'the claim waits for the slot holder’s supplement');
+      return { claim };
+    });
+    const conflict = await claim;
+    expect(conflict.statusCode).toBe(400);
+    expect(conflict.json()).toMatchObject({
+      error: { details: [{ path: ['recommendation', 'slot'], message: 'occupied' }] },
+    });
+    expect(state(await get(holder.id))).toEqual(original);
+    expect(state(await get(claimant.id)).selected).toBeNull();
+    expect(await audit()).toHaveLength(1);
   });
 
   it('treats expiry as final and reclaims a stale slot without a worker', async () => {
