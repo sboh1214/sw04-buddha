@@ -1,5 +1,10 @@
 import type { APIResponse, Page, Response } from '@playwright/test';
-import type { AdminMarketMaker, MarketMakerControlWrite, OrderBook } from '@buddha/shared';
+import {
+  marketBookEventSchema,
+  type AdminMarketMaker,
+  type MarketMakerControlWrite,
+  type OrderBook,
+} from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
   test,
@@ -8,6 +13,8 @@ import {
   adminAccount,
   secondAdminAccount,
   createDraftMarket,
+  documentSurvived,
+  markDocument,
   openThroughReview,
   signIn,
 } from './helpers';
@@ -23,6 +30,70 @@ function postResponse(page: Page, path: string) {
 async function clearToasts(page: Page) {
   await page.mouse.move(0, 0);
   await expect(page.locator('[data-scope="toast"][data-part="root"]')).toHaveCount(0);
+}
+
+type Depth = 'quoted' | 'empty';
+
+// Only the bot trades on this fixture. YES is the default contract on both widths.
+async function expectDepth(visitor: Page, expected: Depth) {
+  for (const side of ['asks', 'bids']) {
+    const id = `market-order-book-yes-${side}`;
+    const levels = visitor.locator(`[data-testid^="${id}-level-"]`);
+    const empty = visitor.getByTestId(`${id}-empty`);
+    if (expected === 'quoted') {
+      await expect(levels.first()).toBeVisible();
+      await expect(empty).toHaveCount(0);
+    } else {
+      await expect(empty).toBeVisible();
+      await expect(levels).toHaveCount(0);
+    }
+  }
+}
+
+/** Require the actual room subscription before stop. The gateway has no subscribe
+ * ack, so require both transitions on that socket as well as on the same page. */
+async function watchBotBook(visitor: Page, market: { id: string; slug: string }) {
+  const subscription = visitor
+    .waitForEvent('websocket', (socket) => socket.url().includes('EIO='))
+    .then(async (socket) => {
+      await socket.waitForEvent(
+        'framesent',
+        ({ payload }) =>
+          String(payload).startsWith('42/ws,["subscribe",') && String(payload).includes(market.id),
+      );
+      return socket;
+    });
+  const [socket] = await Promise.all([subscription, visitor.goto(`/markets/${market.slug}`)]);
+  await expectDepth(visitor, 'quoted');
+  await markDocument(visitor);
+
+  // Count only this visitor's GETs after initial load. Independent API polls
+  // below verify the worker committed each change and never feed this page.
+  let reads = 0;
+  visitor.on('request', (request) => {
+    if (
+      request.method() === 'GET' &&
+      new URL(request.url()).pathname === `/api/v1/markets/${market.id}/book`
+    )
+      reads++;
+  });
+  let depth: Depth | undefined;
+  socket.on('framereceived', ({ payload }) => {
+    const frame = String(payload);
+    if (!frame.startsWith('42/ws,["market:book",')) return;
+    const [, event] = JSON.parse(frame.slice('42/ws,'.length)) as [string, unknown];
+    const parsed = marketBookEventSchema.safeParse(event);
+    if (!parsed.success || parsed.data.marketId !== market.id) return;
+    const yes = parsed.data.snapshot?.contracts.find((c) => c.outcome === 'YES');
+    if (yes?.asks.length && yes.bids.length) depth = 'quoted';
+    else if (yes && !yes.asks.length && !yes.bids.length) depth = 'empty';
+  });
+  return async (expected: Depth) => {
+    await expect.poll(() => depth).toBe(expected);
+    await expectDepth(visitor, expected);
+    expect(await documentSurvived(visitor)).toBe(true);
+    expect(reads).toBe(0);
+  };
 }
 
 test('봇 정지·재개는 고정 요청과 다른 관리자의 승인으로 실행되고 503 뒤에도 완료가 유지된다 @market-maker-quotes', async ({
@@ -72,7 +143,13 @@ test('봇 정지·재개는 고정 요청과 다른 관리자의 승인으로 �
   ).toBe(409);
   await expect(page.getByTestId(`maker-control-approve-${pending.request.id}`)).toHaveCount(0);
   const context = await browser.newContext({ baseURL, viewport: page.viewportSize() ?? undefined });
+  const visitorContext = await browser.newContext({
+    baseURL,
+    viewport: page.viewportSize() ?? undefined,
+  });
   try {
+    const visitor = await visitorContext.newPage();
+    const expectBotUpdate = await watchBotBook(visitor, market);
     const other = await context.newPage();
     await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
     await other.goto(`/admin/markets/${market.id}`);
@@ -111,26 +188,14 @@ test('봇 정지·재개는 고정 요청과 다른 관리자의 승인으로 �
         return book.contracts.every((c) => c.bids.length === 0 && c.asks.length === 0);
       })
       .toBe(true);
-    // A visitor's detail of the market with its bot stopped (#122, ADR-0138): still 거래 중, no
-    // reason line in the 호가창 — the contracts are drawn, not 마감 or 일시 중단 — and the order
-    // entry open: the column from md up, the 매수 bar below it. The levels are not asserted: the
-    // screen names no source, and when the bot's quotes are gone is the worker's.
-    const visitorContext = await browser.newContext({
-      baseURL,
-      viewport: page.viewportSize() ?? undefined,
-    });
-    try {
-      const visitor = await visitorContext.newPage();
-      await visitor.goto(`/markets/${market.slug}`);
-      await expect(visitor.getByTestId('market-status-badge')).toHaveText(copy.marketStatusOpen);
-      const book = visitor.getByTestId('market-order-book');
-      await expect(book.getByRole('heading', { level: 3 })).toHaveText([copy.yes, copy.no]);
-      await expect(book.getByTestId('market-order-book-reason')).toHaveCount(0);
-      const narrow = (page.viewportSize()?.width ?? 0) < 768;
-      await expect(visitor.getByTestId(narrow ? 'order-entry-bar' : 'order-area')).toBeVisible();
-    } finally {
-      await visitorContext.close();
-    }
+    // Empty quotes still leave trading open (#122, ADR-0138).
+    await expectBotUpdate('empty');
+    await expect(visitor.getByTestId('market-status-badge')).toHaveText(copy.marketStatusOpen);
+    const book = visitor.getByTestId('market-order-book');
+    await expect(book.getByRole('heading', { level: 3 })).toHaveText([copy.yes, copy.no]);
+    await expect(book.getByTestId('market-order-book-reason')).toHaveCount(0);
+    const narrow = (page.viewportSize()?.width ?? 0) < 768;
+    await expect(visitor.getByTestId(narrow ? 'order-entry-bar' : 'order-area')).toBeVisible();
     await page.reload();
     await clearToasts(page);
     await page.getByTestId('maker-control-open-resume').click();
@@ -158,6 +223,7 @@ test('봇 정지·재개는 고정 요청과 다른 관리자의 승인으로 �
         { timeout: 60_000 },
       )
       .toBe(true);
+    await expectBotUpdate('quoted');
     const pub = await request.get(`/api/v1/markets/${market.id}`);
     const html = await (await request.get(`/markets/${market.slug}`)).text();
     for (const value of [
@@ -170,6 +236,7 @@ test('봇 정지·재개는 고정 요청과 다른 관리자의 승인으로 �
       expect(html).not.toContain(value);
     }
   } finally {
+    await visitorContext.close();
     await context.close();
   }
 });
