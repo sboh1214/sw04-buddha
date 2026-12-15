@@ -221,7 +221,8 @@ async function admit(
       input.kind === 'weekly'
         ? WEEKLY_PROMPT_VERSION
         : drafting
-          ? DRAFT_PROMPT_VERSION + (drafting.urgentRequest ? URGENT_DRAFT_VERSION_SUFFIX : '')
+          ? DRAFT_PROMPT_VERSION +
+            (drafting.urgentRequest || plan?.urgent ? URGENT_DRAFT_VERSION_SUFFIX : '')
           : semantic
             ? SEMANTIC_PROMPT_VERSION
             : task === undefined

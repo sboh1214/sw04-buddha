@@ -478,6 +478,23 @@ describe('ReviewScreenBody', () => {
     expect(byTestId(html, 'market-rules')).toBeUndefined();
   });
 
+  it('previews the applicable dispute period from the market snapshot (#460)', () => {
+    const period = (market: AdminMarket) =>
+      byTestId(draw(market), 'market-review-preview-rules-dispute-window')?.text;
+    expect(period({ ...inReview, disputeWindowMinutes: 75 })).toContain('현재 설정은 1시간 15분');
+    const corrected: AdminMarket = {
+      ...inReview,
+      status: 'provisional',
+      resolvedResult: 'YES',
+      judgementVersion: 2,
+      disputeWindowMinutes: 30,
+    };
+    expect(period(corrected)).toBe('잠정 결과 공개 시점부터 30분');
+    expect(period({ ...corrected, disputeWindowMinutes: null })).toBe(
+      copy.rulesDisputeWindowUnknown,
+    );
+  });
+
   it('previews each member-facing explanation and omits missing or blank legacy rows', () => {
     const yesExplanation = '첫눈이 옵니다.';
     const noExplanation = '첫눈이 오지 않습니다.';

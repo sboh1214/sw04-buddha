@@ -570,7 +570,19 @@ test.describe('규칙 항목', () => {
     await expect(page.getByTestId(`${id}-dispute-procedure`)).toHaveText(
       copy.rulesDisputeProcedureText,
     );
-    await expect(page.getByTestId(`${id}-dispute-window`)).toContainText('1분');
+    const { disputeWindowMinutes: minutes } = await dataOf<{ disputeWindowMinutes: number }>(
+      await page.request.get(`/api/v1/markets/${slug}`),
+    );
+    expect(minutes).toBeGreaterThan(0);
+    const duration = [
+      minutes >= 60 && `${Math.floor(minutes / 60)}시간`,
+      minutes % 60 !== 0 && `${minutes % 60}분`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    await expect(page.getByTestId(`${id}-dispute-window`)).toHaveText(
+      copy.rulesDisputeWindowCurrent.replace('{duration}', duration),
+    );
     const voidPayout = page.getByTestId(`${id}-void-payout`);
     await expect(voidPayout).toHaveText(VOID_PAYOUT);
     await expect(voidPayout).not.toContainText(/환불|원금/);

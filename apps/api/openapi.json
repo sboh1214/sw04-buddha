@@ -50073,6 +50073,12 @@
               }
             ]
           },
+          "disputeWindowMinutes": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080
+          },
           "judgingRecord": {
             "$ref": "#/components/schemas/MarketJudgingRecord"
           },

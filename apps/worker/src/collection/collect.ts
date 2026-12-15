@@ -24,7 +24,11 @@ type Item = typeof collectedItems.$inferSelect;
 type Run = typeof collectionRuns.$inferSelect;
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Source = Pick<Run, 'origin' | 'sourceId' | 'id'>;
-type Outcome = Pick<Run, 'id' | 'status' | 'failure' | 'createdAt'> & { itemIds: string[] };
+type Outcome = Pick<Run, 'id' | 'status' | 'failure' | 'createdAt'> & {
+  itemIds: string[];
+  // A discarded response is inconclusive even though monitoring ignores it.
+  superseded?: true;
+};
 
 // A later classifier may consume the body in memory. Never return it to a job or put it in a
 // log. An old URL that now has different contents must not acquire a mismatched evidence body.
@@ -79,6 +83,7 @@ type Evidence = ReturnType<typeof evidence>;
 
 type SourceRequest = {
   source: CollectionSource;
+  updatedAt: Date;
   key: string | undefined;
   allowed: ((source: CollectionSource) => boolean) | undefined;
 };
@@ -168,6 +173,26 @@ async function lockCategory(tx: Tx, id: number) {
   }
 }
 
+// Pin the source through recording either outcome. A request can finish
+// after the replacement feed has already collected several times. Even a
+// disabled row attributed to that feed would break its failure streak.
+async function sameRevision(tx: Tx, request: SourceRequest) {
+  const [row] = await tx
+    .select({
+      updatedAt: allowedSources.updatedAt,
+      feedUrl: allowedSources.feedUrl,
+      enabled: allowedSources.enabled,
+    })
+    .from(allowedSources)
+    .where(eq(allowedSources.id, request.source.id))
+    .for('share');
+  return (
+    row?.enabled &&
+    row.updatedAt.getTime() === request.updatedAt.getTime() &&
+    row.feedUrl === request.source.feedUrl
+  );
+}
+
 async function collect(
   db: Db,
   input: SourceRequest | { link: string; active?: () => boolean },
@@ -177,13 +202,27 @@ async function collect(
     'source' in input
       ? { id: randomUUID(), origin: 'source', sourceId: input.source.id }
       : { id: randomUUID(), origin: 'admin', sourceId: null };
+  const superseded = async (tx: Tx): Promise<Outcome> => ({
+    ...(await record(tx, { ...target, sourceId: null }, 'disabled')),
+    superseded: true,
+  });
+  async function failed(reason: Run['failure']) {
+    if (!('source' in input)) return record(db, target, 'failed', reason);
+    try {
+      return await db.transaction(async (tx) =>
+        (await sameRevision(tx, input)) ? record(tx, target, 'failed', reason) : superseded(tx),
+      );
+    } catch {
+      throw new Error('collection_record_failed');
+    }
+  }
   let batch: Map<string, Evidence>;
   let redirected: boolean;
   try {
     ({ batch, redirected } = await read(input));
   } catch (error) {
     const reason = error instanceof CollectionError ? error.code : 'invalid_content';
-    return record(db, target, 'failed', reason);
+    return failed(reason);
   }
 
   // No connection is held over the network. Recheck after I/O, before retaining data.
@@ -195,11 +234,7 @@ async function collect(
       }
       if ('source' in input) {
         const original = input.source;
-        await tx
-          .select({ id: allowedSources.id })
-          .from(allowedSources)
-          .where(eq(allowedSources.id, original.id))
-          .for('share');
+        if (!(await sameRevision(tx, input))) return { result: await superseded(tx), items: [] };
         if (original.category) await lockCategory(tx, original.category.id);
         const current = (await readCollectionSources(tx)).find((s) => s.id === original.id);
         if (
@@ -250,7 +285,7 @@ async function collect(
     .catch(async () => {
       // Record a failed attempt after rollback. Reuse the id so an ambiguous commit cannot
       // produce a second (contradictory) run. Keep article fields out of all exceptions.
-      return { result: await record(db, target, 'failed', 'persistence_error'), items: [] };
+      return { result: await failed('persistence_error'), items: [] };
     });
   if (use) {
     for (const item of saved.items) {
@@ -288,16 +323,26 @@ export async function collectSource(
     keyFor: (source: CollectionSource) => string | undefined;
   },
 ): Promise<Outcome> {
-  let source: CollectionSource | undefined;
+  let selected: Pick<SourceRequest, 'source' | 'updatedAt'> | undefined;
   try {
     // Categories and sources are separate statements. Use one snapshot and return the
     // connection before fetching, so no request can combine two incompatible revisions.
-    const sources = await db.transaction((tx) => readCollectionSources(tx), {
-      isolationLevel: 'repeatable read',
-      accessMode: 'read only',
-    });
-    source = sources.find((s) => s.id === id);
-    if (!source) {
+    selected = await db.transaction(
+      async (tx) => {
+        const source = (await readCollectionSources(tx)).find((s) => s.id === id);
+        if (!source) return;
+        const [row] = await tx
+          .select({ updatedAt: allowedSources.updatedAt })
+          .from(allowedSources)
+          .where(eq(allowedSources.id, id));
+        return { source, updatedAt: row!.updatedAt };
+      },
+      {
+        isolationLevel: 'repeatable read',
+        accessMode: 'read only',
+      },
+    );
+    if (!selected) {
       const [existing] = await db
         .select({ id: allowedSources.id })
         .from(allowedSources)
@@ -311,6 +356,7 @@ export async function collectSource(
   } catch {
     throw new Error('collection_lookup_failed');
   }
+  const { source } = selected;
   if (scan && !scan.allowed(source)) {
     return record(db, { id: randomUUID(), origin: 'source', sourceId: id }, 'disabled');
   }
@@ -324,7 +370,7 @@ export async function collectSource(
       'missing_key',
     );
   }
-  return collect(db, { source, key, allowed: scan?.allowed }, use);
+  return collect(db, { ...selected, key, allowed: scan?.allowed }, use);
 }
 
 /** Only the later authenticated emergency flow (#443) supplies a link outside the closed list. */
