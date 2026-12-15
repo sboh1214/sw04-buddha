@@ -3,9 +3,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import { adminMarketKey, applyMarket } from '@/hooks/use-admin-markets';
+import { liquidityPresetsKey } from '@/hooks/use-liquidity-presets';
 import { ApiError, isForAnotherAccount, type AdminMarket } from '@/lib/api';
 import { liquidityFailure } from '@/lib/market-liquidity';
-import { liquidityWriteOptions, type LiquidityWrite } from './market-liquidity-panel';
+import { isAccessRefusal } from '@/lib/query-client';
+import {
+  liquidityDefaultsKey,
+  liquidityWriteOptions,
+  type LiquidityWrite,
+} from './market-liquidity-panel';
 
 // Callbacks treat the HTTP response as an opaque AdminMarket; DTO shape is covered separately.
 const fresh = { id: 'market-a', title: '저장된 시장' } as AdminMarket;
@@ -193,6 +199,19 @@ describe('liquidity mutation callbacks remain with the submitting operator', () 
       h.fail(error);
       expect(await settled).toBe(error);
       expect(h.sessionChanged).toHaveBeenCalledExactlyOnceWith(error);
+      if (isAccessRefusal(error)) {
+        expect(h.dialog()).toBeNull();
+        expect(h.setRefusal).not.toHaveBeenCalled();
+        expect(h.toast).toHaveBeenCalledExactlyOnceWith({
+          type: 'error',
+          title: isForAnotherAccount(error)
+            ? copy.sessionChanged
+            : error.status === 401
+              ? copy.errUnauthenticated
+              : copy.adminOnly,
+        });
+        return;
+      }
       const failure = liquidityFailure(error);
       if (failure.kind === 'toast') {
         expect(h.toast).toHaveBeenCalledExactlyOnceWith({ type: 'error', title: failure.message });
@@ -208,6 +227,48 @@ describe('liquidity mutation callbacks remain with the submitting operator', () 
       h.client.clear();
     }
   });
+  it.each([401, 403])(
+    'discards the draft and all cached sources on a %i save refusal',
+    async (status) => {
+      const h = setup();
+      const key = liquidityPresetsKey(input.by);
+      const other = liquidityPresetsKey('admin-b');
+      const defaults = liquidityDefaultsKey(input.by);
+      const privateData = [{ name: '승인된 관리자만 조회' }];
+      h.client.setQueryData(key, privateData);
+      h.client.setQueryData(defaults, privateData);
+      h.client.setQueryData(other, privateData);
+      let finish!: () => void;
+      const stale = h.client
+        .fetchQuery({
+          queryKey: key,
+          queryFn: () =>
+            new Promise<typeof privateData>((resolve) => {
+              finish = () => resolve(privateData);
+            }),
+        })
+        .catch(() => undefined);
+      try {
+        const { settled } = await h.start();
+        const error = new ApiError(status, {
+          code: status === 401 ? 'UNAUTHENTICATED' : 'FORBIDDEN',
+          message: 'denied',
+        });
+        h.fail(error);
+        expect(await settled).toBe(error);
+        expect(h.dialog()).toBeNull();
+        finish();
+        await stale;
+        for (const cleared of [key, defaults, adminMarketKey(fresh.id)]) {
+          expect(h.client.getQueryData(cleared)).toBeUndefined();
+        }
+        expect(h.client.getQueryData(other)).toEqual(privateData);
+        expect(h.client.getQueryState(['me'])?.isInvalidated).toBe(true);
+      } finally {
+        h.client.clear();
+      }
+    },
+  );
   it('applies the current response, announces success and closes its dialog', async () => {
     const h = setup();
     try {

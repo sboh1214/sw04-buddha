@@ -17,6 +17,11 @@ const causes = {
 } as const;
 type Cause = (typeof causes)[keyof typeof causes] | 'asset_mismatch';
 
+// An append-only evidence marker is "largest record id:total count".
+// Sequence gaps and out-of-order commits do not affect the count.
+const incidentCount = (marker: string | null | undefined) =>
+  marker == null ? 0n : BigInt(marker.slice(marker.lastIndexOf(':') + 1));
+
 export async function readAutoPausePolicy(tx: Tx) {
   return (
     (await getReleaseSetting(tx, RELEASE_SETTINGS, RECONCILIATION_AUTO_PAUSE_SETTING)).value ===
@@ -34,12 +39,16 @@ export async function marketWatch(
   at: Date,
   existing: readonly ReconciliationFinding[],
   enabled: boolean,
+  earlyPayout: boolean,
 ) {
   const current = await readMakerWatch(tx, marketId, at);
   const prior = await readPriorMakerWatch(tx, marketId);
-  const settlement = existing.some((f) => f.code === 'settlement_books')
-    ? await readSettlementWatch(tx, marketId)
-    : [];
+  // The same unmatched payout can first appear before SETTLING. Observe
+  // its immutable identity throughout, even when a legacy gap is suppressed.
+  const settlement =
+    earlyPayout || existing.some((f) => f.code === 'settlement_books')
+      ? await readSettlementWatch(tx, marketId)
+      : [];
   const { active, baseline, known } = await watchAssets(
     tx,
     marketId,
@@ -47,16 +56,30 @@ export async function marketWatch(
     prior,
   );
   const assets = [...new Set(active.map(watchSignature))].sort();
-  const watch = { ...current, assets, baseline };
+  // Keep every measured discrepancy, including the payout entry identity,
+  // even if the legacy hold carries only the first settlement error.
+  const watch = { ...current, assets, baseline, ...(settlement.length ? { settlement } : {}) };
   const fresh: Cause[] = [];
   const extra: ReconciliationFinding[] = [];
-  if (assets.some((key) => !known.has(key))) fresh.push('asset_mismatch');
+  const freshAssets = active.filter((f) => !known.has(watchSignature(f)));
+  if (freshAssets.length) fresh.push('asset_mismatch');
+  // The credit's identity is independent of any aggregate collateral gap.
+  if (earlyPayout)
+    extra.push(
+      ...freshAssets.filter(
+        (f) => f.code === 'pair_ledger' && f.detail?.startsWith('settlement:payout:'),
+      ),
+    );
   for (const key of Object.keys(causes) as (keyof typeof causes)[]) {
     const evidence = current[key];
     if (evidence === null || evidence === prior?.[key]) continue;
     const code = causes[key];
     fresh.push(code);
-    extra.push({ code, expected: '0', actual: '1' });
+    extra.push({
+      code,
+      expected: '0',
+      actual: String(incidentCount(evidence) - incidentCount(prior?.[key])),
+    });
   }
   return {
     watch,

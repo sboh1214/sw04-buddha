@@ -7,7 +7,7 @@ import {
   MakerControlOffline,
 } from '@/hooks/use-market-maker-controls';
 import { adminMarketKey } from '@/hooks/use-admin-markets';
-import { adminMarketMakerKey } from '@/hooks/use-admin-market-maker';
+import { adminMarketMakerKey, consoleAccessKey } from '@/hooks/use-admin-market-maker';
 import {
   makerMetricsKey,
   makerMetricsListKey,
@@ -157,6 +157,7 @@ describe('market-maker control mutation completion belongs to its submitting ope
         h.fail(refusal);
         expect(await settled).toBe(refusal);
         expect(deny).toHaveBeenCalledOnce();
+        expect(h.client.getQueryData(consoleAccessKey(h.by))).toMatchObject({ denied: true });
         expect(h.setRefusal).not.toHaveBeenCalled();
         expect(h.invalidate).not.toHaveBeenCalled();
       } finally {
@@ -173,6 +174,7 @@ describe('market-maker control mutation completion belongs to its submitting ope
       h.fail(new ApiError(403, { code: 'FORBIDDEN', message: 'access denied' }));
       await settled;
       expect(deny).not.toHaveBeenCalled();
+      expect(h.client.getQueryData(consoleAccessKey('admin-b'))).toBeUndefined();
     } finally {
       h.client.clear();
     }

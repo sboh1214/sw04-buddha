@@ -26,12 +26,13 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import { generatedDraftLocked } from '@/lib/generated-draft';
 import { adminMarketKey, useApplyMarket } from '@/hooks/use-admin-markets';
 import { ADMIN_RELEASE_SETTINGS_KEY } from '@/hooks/use-admin-release-settings';
+import { refreshOwnMe } from '@/hooks/use-me';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { liquidityPresetsKey, usePresetSelection } from '@/hooks/use-liquidity-presets';
 import { presetForm, presetRef } from '@/lib/liquidity-presets';
@@ -58,6 +59,7 @@ import {
   supplyCapsText,
   trialCapText,
 } from '@/lib/market-liquidity';
+import { isAccessRefusal } from '@/lib/query-client';
 import { isSeedScheduled } from '@/lib/market-review';
 import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
 
@@ -341,7 +343,27 @@ export function liquidityWriteOptions({
     },
     onError: (error, { by }) => {
       if (client.getQueryData<{ id: string }>(['me'])?.id !== by) return;
-      sessionChanged(error);
+      const mismatch = sessionChanged(error);
+      if (isAccessRefusal(error)) {
+        // Drop the draft and abort any pre-denial reads. Reopening must start with a new
+        // preset response, even if the account id and cached role have not changed.
+        close();
+        client.removeQueries({ queryKey: liquidityPresetsKey(by), exact: true });
+        client.removeQueries({ queryKey: liquidityDefaultsKey(by), exact: true });
+        if (!mismatch) {
+          void refreshOwnMe(client, by);
+          void client.resetQueries({ queryKey: adminMarketKey(marketId), exact: true });
+        }
+        toaster.create({
+          type: 'error',
+          title: mismatch
+            ? copy.sessionChanged
+            : isApiError(error, 'UNAUTHENTICATED')
+              ? copy.errUnauthenticated
+              : copy.adminOnly,
+        });
+        return;
+      }
       const failure = liquidityFailure(error);
       if (failure.kind === 'toast') {
         toaster.create({ type: 'error', title: failure.message });
@@ -366,13 +388,33 @@ export function LiquidityDialog({
   onClose: () => void;
 }) {
   const operatorId = useOperatorId();
-  const [base] = useState(() => market.liquidity.current);
+  // Approval can change status without changing the liquidity version (#404).
+  // Both opening values must survive the editor unmounting during an access retry.
+  const [{ base, openedStatus }] = useState(() => ({
+    base: market.liquidity.current,
+    openedStatus: market.status,
+  }));
   const selection = usePresetSelection(base?.preset);
-  useEffect(() => {
-    if (selection.denied) onClose();
-  }, [selection.denied, onClose]);
-  if (selection.denied) return null;
-  return <LiquidityEditor {...{ market, onClose, operatorId, base, selection }} />;
+  // Keep the observer alive during revalidation. Closing it would abort the only
+  // request that can clear a cached denial. The actual form unmounts immediately.
+  if (selection.denied) {
+    return (
+      <ReviewDialogShell
+        testId="market-liquidity-access"
+        title={copy.marketLiquidityTitle}
+        body={copy.adminOnly}
+        confirmLabel={copy.retry}
+        pending={false}
+        confirmDisabled={selection.refreshing}
+        refusal={null}
+        onClose={onClose}
+        onConfirm={() => void selection.retry()}
+      >
+        <Text role="alert">{copy.liquidityPresetFailed}</Text>
+      </ReviewDialogShell>
+    );
+  }
+  return <LiquidityEditor {...{ market, onClose, operatorId, base, openedStatus, selection }} />;
 }
 
 function LiquidityEditor({
@@ -380,18 +422,17 @@ function LiquidityEditor({
   onClose,
   operatorId,
   base,
+  openedStatus,
   selection,
 }: {
   market: LiquidityMarket & { id: string };
   onClose: () => void;
   operatorId: ReturnType<typeof useOperatorId>;
   base: LiquidityMarket['liquidity']['current'];
+  openedStatus: LiquidityMarket['status'];
   selection: ReturnType<typeof usePresetSelection>;
 }) {
   const { selected } = selection;
-  // #404 (ADR-0226 I-10): the status the dialog read — its note, whether the save releases the
-  // approval (`releaseApproval`), and any later status is stale.
-  const [openedStatus] = useState(() => market.status);
   const releases = liquidityReleasesApproval(openedStatus);
   // The selected preset supplies the values. This read provides matching status labels.
   const defaults = useQuery({

@@ -34,6 +34,7 @@ test('관리자 실행 관측은 미배정과 실제 개장을 구분하고 공�
   const path = `/api/v1/admin/markets/${market.id}/market-maker`;
   const before = await dataOf<AdminMarketMaker>(await admin.get(path));
   expect(before.runtime).toBeNull();
+  expect(before.controlWindowOpen).toBe(false);
   expect(before.lastOpenAttempt).toBeNull();
   expect(before.readiness.blockers).toEqual(
     expect.arrayContaining(['liquidity_missing', 'not_allocated']),
@@ -57,6 +58,7 @@ test('관리자 실행 관측은 미배정과 실제 개장을 구분하고 공�
     .not.toBeNull();
   const opened = await dataOf<AdminMarketMaker>(await admin.get(path));
   expect(opened.runtime).not.toBeNull();
+  expect(opened.controlWindowOpen).toBe(true);
   expect(opened).not.toHaveProperty('operation');
   expect(opened.openedVersion).toBe(opened.config?.version);
   expect(opened.lastOpenAttempt?.succeededAt ?? null).not.toBeNull();
@@ -98,6 +100,7 @@ test('관리자 실행 관측은 미배정과 실제 개장을 구분하고 공�
   expect(publicMarket).toMatchObject({ tradeCount: 0, volumeCoin: '0', lastPrice: null });
   for (const key of [
     'config',
+    'controlWindowOpen',
     'liquidity',
     'runtime',
     'stageSettings',
@@ -108,6 +111,7 @@ test('관리자 실행 관측은 미배정과 실제 개장을 구분하고 공�
   expect(JSON.stringify(publicMarket)).not.toContain(privateReason);
   const html = await (await request.get(`/markets/${market.slug}`)).text();
   expect(html).not.toContain(privateReason);
+  expect(html).not.toContain('controlWindowOpen');
   expect(html).not.toContain('market-maker-panel');
 });
 
@@ -129,6 +133,7 @@ async function openMarkedMarket(admin: APIRequestContext) {
   );
   await openThroughReview(admin, market.id);
   const opened = await dataOf<AdminMarketMaker>(await admin.get(root));
+  expect(opened.controlWindowOpen).toBe(true);
   return { market, root, expectedAccountId, opened };
 }
 
@@ -196,6 +201,7 @@ test('앞선 정지 응답이 늦어도 새 재개 사유를 유지하고 권한
   const root = `/api/v1/admin/markets/${market.id}/market-maker`;
   const opened = await dataOf<AdminMarketMaker>(await admin.get(root));
   expect(opened.operation).toBeUndefined();
+  expect(opened.controlWindowOpen).toBe(true);
   await signIn(page, adminAccount.email, adminAccount.password);
   let release = () => {};
   const gate = new Promise<void>((resolve) => {
@@ -240,10 +246,37 @@ test('앞선 정지 응답이 늦어도 새 재개 사유를 유지하고 권한
     await confirm.click();
     await expect(page.getByText(copy.adminOnly, { exact: true })).toBeVisible();
     await expect(reason).toHaveCount(0);
+    // Next links remount the screen without replacing the browser cache.
+    // A denied POST must outlive the dialog and its zero-lifetime detail.
+    const nav = page.getByTestId('admin-nav');
+    await nav.getByRole('link', { name: copy.adminMarkets, exact: true }).click();
+    await expect(page).toHaveURL('/admin/markets');
+    await nav.getByRole('link', { name: copy.adminMarketMakers, exact: true }).click();
+    await expect(page).toHaveURL('/admin/market-makers');
+    await expect(page.getByText(copy.adminOnly, { exact: true })).toBeVisible();
+    await expect(row).toHaveCount(0);
+    await expect(page.getByTestId('maker-console-limits')).toHaveCount(0);
     await page.getByRole('button', { name: copy.retry, exact: true }).click();
     await resume.click();
     await expect(reason).toHaveValue('');
     await expect(confirm).toBeDisabled();
+    await page.getByTestId('maker-control-request-dialog-cancel').click();
+
+    // The row still says OPEN at the instant a legacy bot's control
+    // deadline passes. Only the private detail sees the new DB time.
+    await page.route(
+      (url) => url.pathname === root,
+      async (route) => {
+        const response = await route.fetch();
+        const body = (await response.json()) as { data: AdminMarketMaker };
+        body.data.controlWindowOpen = false;
+        await route.fulfill({ response, json: body });
+      },
+    );
+    await resume.click();
+    await expect(page.getByTestId('maker-console-check')).toContainText(copy.makerSwitchChanged);
+    await expect(page.getByTestId('maker-console-check-confirm')).toBeDisabled();
+    await expect(reason).toHaveCount(0);
   } finally {
     release();
   }
@@ -274,6 +307,7 @@ test('보호 중인 시장에서 시험을 승인하고 통과한 뒤 확대한�
       const response = await route.fetch();
       const body = (await response.json()) as { data: AdminMarketMakerMetricsListItem[] };
       const item = body.data.find((r) => r.marketId === market.id)!;
+      expect(item.controlWindowOpen).toBe(true);
       item.operation = maker.operation;
       item.operationControlGeneration = maker.runtime!.controlGeneration;
       item.runtime!.controlGeneration = maker.runtime!.controlGeneration;
