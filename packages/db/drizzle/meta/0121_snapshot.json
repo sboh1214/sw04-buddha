@@ -1660,6 +1660,28 @@
           "method": "btree",
           "with": {}
         },
+        "fills_maker_market_id_id_idx": {
+          "name": "fills_maker_market_id_id_idx",
+          "columns": [
+            {
+              "expression": "market_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"fills\".\"incoming_account_type\" = 'market_maker' OR \"fills\".\"resting_account_type\" = 'market_maker'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "fills_created_at_id_idx": {
           "name": "fills_created_at_id_idx",
           "columns": [
