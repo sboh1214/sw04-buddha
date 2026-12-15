@@ -91,6 +91,20 @@ describe('current private MM observations', () => {
       expect(byTestId(html, 'maker-metrics-risk')).toBeUndefined();
     },
   );
+  it('shows an asset verification failure without attributing it to Coin in all three views', () => {
+    const risk = { kind: 'inconsistent', reason: 'asset_validation' } as const;
+    const missing = [{ marketId: makerMetrics.marketId, ...risk }];
+    for (const view of [
+      <MakerMetricsRow key="list" data={{ ...makerMetricsRow, risk }} />,
+      <MarketMakerMetricsFacts key="detail" data={{ ...makerMetrics, risk }} />,
+      <MakerOverview key="overview" data={{ ...makerOverview, missing }} />,
+    ]) {
+      const html = renderWithQueries(view);
+      expect(html).toContain(copy.makerMetricsAssetValidation);
+      expect(html).not.toContain(copy.makerMetricsCoinGap);
+      expect(html).not.toContain('asset_validation');
+    }
+  });
   it('keeps unknown concentration N undecided even if an inconsistent cached DTO carries a list', () => {
     const html = renderWithQueries(
       <MakerConcentration

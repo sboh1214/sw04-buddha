@@ -44862,6 +44862,10 @@
               }
             ]
           },
+          "operationControlGeneration": {
+            "type": "string",
+            "pattern": "^(0|[1-9]\\d*)$"
+          },
           "title": {
             "type": "string"
           },
@@ -45323,6 +45327,10 @@
                 "$ref": "#/components/schemas/AdminMarketMakerOperation"
               }
             ]
+          },
+          "operationControlGeneration": {
+            "type": "string",
+            "pattern": "^(0|[1-9]\\d*)$"
           },
           "title": {
             "type": "string"
