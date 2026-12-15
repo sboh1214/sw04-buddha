@@ -251,21 +251,31 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
     // the gate lets PostgreSQL choose the winner without a timing assumption.
     async function compete(markets: string[], gate: 'market' | 'reservation') {
       const run = (id: string) => refreshMarketMaker(db, id, publish, enqueue, logger);
-      let attempts!: Promise<Awaited<ReturnType<typeof run>>[]>;
-      await db.transaction(async (tx) => {
-        if (gate === 'market') await lockMarket(tx, markets[0]!);
-        else
-          await tx.execute(
-            sql`SELECT pg_advisory_xact_lock(hashtext('buddha:market-maker-reservations'))`,
+      type Attempt = Awaited<ReturnType<typeof run>>;
+      let attempts = Promise.resolve<PromiseSettledResult<Attempt>[]>([]);
+      const gateFailure = await db
+        .transaction(async (tx) => {
+          if (gate === 'market') await lockMarket(tx, markets[0]!);
+          else
+            await tx.execute(
+              sql`SELECT pg_advisory_xact_lock(hashtext('buddha:market-maker-reservations'))`,
+            );
+          attempts = Promise.allSettled(markets.map(run));
+          await waitForLockWaiter(
+            db.$client,
+            'concurrent maker workers at the ' + gate + ' lock',
+            markets.length,
           );
-        attempts = Promise.all(markets.map(run));
-        await waitForLockWaiter(
-          db.$client,
-          'concurrent maker workers at the ' + gate + ' lock',
-          markets.length,
-        );
+        })
+        .catch((error: unknown) => ({ error }));
+      // Drain only after commit or rollback released the gate. If a worker
+      // failed before taking its lock, surface that error over the poll timeout.
+      const results = (await attempts).map((attempt) => {
+        if (attempt.status === 'rejected') throw attempt.reason;
+        return attempt.value;
       });
-      return attempts;
+      if (gateFailure) throw gateFailure.error;
+      return results;
     }
     // Only submitted member IOC demand against the maker enters the ratio. The
     // replay, human-only control and maker's resting inventory are not demand.
@@ -360,8 +370,27 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
   it('only one strategy can post when two workers compete for one market @acM15-5', async () => {
     const s = await scenario(1);
     const id = s.ids[0]!;
-    // The pool is the only supported server strategy. Neither a second
-    // maker identity nor duplicate deliveries can start a competing book.
+    // Allocation registers the pool on the market. A second registration
+    // must return that same allocation without resetting the pending worker.
+    const registration = async () => ({
+      allocations: await s.db.select().from(schema.marketMakerAllocations),
+      runtime: await readMarketMakerRuntime(s.db, id),
+    });
+    const initial = await registration();
+    expect(initial).toMatchObject({
+      allocations: [{ marketId: id, amountCoin: settings.budgetCoin, liquidityVersion: 1 }],
+      runtime: { marketId: id, generation: 1n, completedGeneration: 0n, desiredEnabled: true },
+    });
+    await expect(
+      s.db.transaction((tx) =>
+        allocateMarketMakerInitial(tx, { marketId: id, liquidityVersion: 1 }),
+      ),
+    ).resolves.toMatchObject({ outcome: 'duplicate', allocation: initial.allocations[0] });
+    expect(await registration()).toEqual(initial);
+    expect((await s.snapshot(id)).liveOrders).toEqual([]);
+
+    // The single owner constraint and delivery deduplication protect
+    // different boundaries from registration.
     await expect(
       s.db.insert(schema.user).values({
         id: randomUUID(),

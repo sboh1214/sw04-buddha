@@ -15,6 +15,9 @@ const SECONDS = 12;
 const SETTINGS = '/api/v1/admin/release-settings';
 const REQUESTS = `${SETTINGS}/change-requests`;
 const timeout = 5_000;
+// Allow the API's 5s pool checkout and a 30s setting lock wait plus transport.
+// Multiple statements can still take longer. Elapsed time never proves rollback.
+const activationTimeout = 40_000;
 
 // A request ID is not available when the PATCH response is lost. The unique
 // reason also distinguishes retries run by the same pair of seed admins.
@@ -33,6 +36,7 @@ export async function restartTtl(admin: APIRequestContext, reviewer: APIRequestC
   let revision: string | undefined;
   let closing = false;
   let activation: Promise<void> | undefined;
+  let requestDeadline = 0;
 
   const owns = (req: ReleaseSettingChangeRequest) =>
     req.key === TTL &&
@@ -43,9 +47,10 @@ export async function restartTtl(admin: APIRequestContext, reviewer: APIRequestC
     (!requestId || req.id === requestId);
 
   async function requestApproval() {
+    requestDeadline = Date.now() + activationTimeout;
     const write = await dataOf<ReleaseSettingChangeResult>(
       await admin.patch(`${SETTINGS}/${TTL}`, {
-        timeout: 15_000,
+        timeout: activationTimeout,
         data: {
           status: 'approved',
           value: SECONDS,
@@ -61,7 +66,7 @@ export async function restartTtl(admin: APIRequestContext, reviewer: APIRequestC
     if (closing) return;
     const approved = await dataOf<ReleaseSettingChangeRequestWrite>(
       await reviewer.post(`${REQUESTS}/${requestId}/approve`, {
-        timeout: 15_000,
+        timeout: activationTimeout,
         data: { expectedAccountId: approver, reason: '격리된 시험 설정과 적용 범위 확인' },
       }),
     );
@@ -77,31 +82,31 @@ export async function restartTtl(admin: APIRequestContext, reviewer: APIRequestC
     // A Playwright timeout can start fixture teardown while a write is still in flight.
     await activation.catch(() => undefined);
     await ensureApi();
-    const deadline = Date.now() + 8_000;
     let item = await read();
-    // A timed-out PATCH may still commit. Look for its reason without ever
-    // issuing another approval request or retracting another test's request.
+    // A lost connection can precede the server commit. Look for our unique
+    // reason within the same request budget, without repeating the PATCH.
     while (
       !requestId &&
       item.updatedAt === original.updatedAt &&
       !item.pendingRequest &&
-      Date.now() < deadline
+      Date.now() < requestDeadline
     ) {
       await delay(400);
       item = await read();
     }
     if (item.pendingRequest && owns(item.pendingRequest)) requestId = item.pendingRequest.id;
-    if (requestId && !revision) {
+    if (!requestId) throw new Error('Cannot establish the outcome of the restart TTL request');
+    if (!revision) {
       await ensureApi();
       // The settings and pending requests are two reads. Approval can commit
       // between them, leaving a stale undecided row with no pending request.
       // Use the known ID to serialize with the approval (409 if it won).
-      await admin
-        .post(`${REQUESTS}/${requestId}/retract`, {
-          timeout,
-          data: { expectedAccountId: requester },
-        })
-        .catch(() => undefined);
+      const response = await admin.post(`${REQUESTS}/${requestId}/retract`, {
+        timeout,
+        data: { expectedAccountId: requester },
+      });
+      if (!response.ok() && response.status() !== 409)
+        throw new Error('Cannot confirm restart TTL retraction');
       item = await read();
       if (item.pendingRequest?.id === requestId) throw new Error('Restart TTL is still pending');
     }
@@ -116,7 +121,6 @@ export async function restartTtl(admin: APIRequestContext, reviewer: APIRequestC
       }),
     );
     if (
-      !requestId ||
       change?.key !== TTL ||
       change?.approvalId !== requestId ||
       change.reason !== reason ||
