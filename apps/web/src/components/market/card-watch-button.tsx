@@ -2,6 +2,7 @@
 
 import { IconButton, Skeleton } from '@chakra-ui/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { memo } from 'react';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import { fetchMe, ME_QUERY_KEY } from '@/hooks/use-me';
@@ -15,7 +16,13 @@ import { StarIcon } from './watch-button';
 
 /** #454. Stay above LinkOverlay's stretched link, including while waiting for a
  * private read. A click on the star never activates a market or order link. */
-export function CardWatchButton({ marketId, title }: { marketId: string; title: string }) {
+export const CardWatchButton = memo(function CardWatchButton({
+  marketId,
+  title,
+}: {
+  marketId: string;
+  title: string;
+}) {
   const client = useQueryClient();
   const { data: session, isPending, refetch } = useSession();
   // Subscribe to the header's account only. Even a newly mounted page of cards
@@ -109,4 +116,4 @@ export function CardWatchButton({ marketId, title }: { marketId: string; title: 
       <StarIcon filled={view.pressed} size={20} />
     </IconButton>
   );
-}
+});
