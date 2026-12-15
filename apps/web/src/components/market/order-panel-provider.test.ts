@@ -222,20 +222,23 @@ describe('OrderPanelProvider', () => {
   });
 
   it('reads a holding’s sell intent once, past the restore’s gates, and drops the draft (#67)', () => {
-    expect(source).toContain('const [sellIntent] = useState(() => parseSellIntent(searchParams));');
-    const start = source.indexOf('if (sellIntent === null || sellIntentDone.current');
+    expect(source).toContain('const sellIntent = parseSellIntent(searchParams);');
+    const start = source.indexOf('if (sellIntent === null || viewer');
     const effect = source.slice(start, source.indexOf('\n  }, [', start));
     // A member with the account and the width known and the market read: the restore's gates.
     expect(effect).toContain('(!accountKnown || mdUp === null || market === undefined)');
     // Written out of the address in place, never with the router (no RSC read again).
     expect(effect).toContain('window.history.replaceState(');
+    expect(effect).toContain('!currentAddress()');
     expect(source).not.toMatch(/router\.replace\(/);
     // Opened only on a 거래 중 market, for a member: a paused one has no order area (D1).
     expect(effect).toContain("if (viewer !== 'member' || market?.status !== 'open') return;");
     // A request in flight is the reducer's (`openSell` keeps its terms), not dropped here.
     expect(effect).not.toContain('stepBusy');
     // That entry brings no draft back (D4 is the return after a sign-in), and drops it.
-    const restore = source.slice(source.indexOf('if (skipRestore.current) {'));
+    const restore = source.slice(
+      source.indexOf('if (sellIntent !== null || cardIntent !== null) {'),
+    );
     expect(restore.slice(0, restore.indexOf('}'))).toContain('clearSessionOrderDraft(marketId);');
   });
 
@@ -255,13 +258,45 @@ describe('OrderPanelProvider', () => {
     );
     expect(pick).toContain("dispatch({ type: 'bookPrice', outcome, priceCoin, sheet: !wide });");
     expect(pick).toContain('sheetOrigin.current = wide ? null : origin;');
+    expect(pick).toContain('if (wide) focusColumnLimit();');
+    const focus = source.slice(
+      source.indexOf('function focusColumnLimit()'),
+      source.indexOf('export function OrderPanelProvider('),
+    );
+    expect(focus).toContain('[data-testid="order-limit"]');
+    expect(focus).toContain('limit?.focus(');
     expect(source).toContain(
       `origin?.isConnected && !origin.matches(':disabled, [aria-disabled="true"]')`,
     );
     expect(source).toContain("origin.scrollIntoView({ block: 'center', inline: 'nearest' })");
-    expect(pick).toContain('[data-testid="order-limit"]');
-    expect(pick).toContain('limit?.focus(');
     expect(pick).not.toMatch(/openConfirm|submit|placeOrder/);
+  });
+
+  it('applies card links to the current address only and never opens confirmation (#453)', () => {
+    const start = source.indexOf('// ---- 매수 from a card');
+    const effect = source.slice(start, source.indexOf('const closeSheet =', start));
+    expect(source).toContain('window.location.pathname === pathname');
+    expect(source).toContain(
+      'new URLSearchParams(window.location.search).toString() === searchParams.toString()',
+    );
+    expect(effect).toContain('if (!currentAddress()) return;');
+    expect(effect).toContain('state.input === expectedInput');
+    expect(effect).toContain('marketPending,');
+    expect(effect).toContain("bookPending: bookQuery.fetchStatus !== 'idle'");
+    expect(effect).toContain('bookQuery.isFetchedAfterMount');
+    expect(effect).toContain('!bookQuery.isStale');
+    expect(effect).toContain('withoutCardOrderIntent(');
+    // A failed initial profile read drops the intent while sign-in restore
+    // still waits. A later successful retry must find no superseded draft.
+    const clear = effect.indexOf('clearSessionOrderDraft(marketId);');
+    expect(clear).toBeGreaterThan(effect.indexOf("if (entry === 'wait' || mdUp === null) return;"));
+    expect(clear).toBeLessThan(effect.indexOf('window.history.replaceState('));
+    expect(clear).toBeLessThan(effect.indexOf("if (entry === 'drop') return;"));
+    expect(effect).toContain(
+      "dispatch({ type: 'cardBuy', ...entry, sheet: !mdUp, expectedInput });",
+    );
+    expect(effect).toContain('if (mdUp) focusColumnLimit();');
+    expect(effect).not.toMatch(/openConfirm|submit|placeOrder|fetchQuery/);
   });
 
   it('spaces book-driven quote reads from their start and keeps a held-back move (결정 2-13)', () => {

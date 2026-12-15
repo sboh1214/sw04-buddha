@@ -2,12 +2,13 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   TICKS_MAX_POINTS,
+  type MarketBookEvent,
   type MarketTickEvent,
   type MarketTradeEvent,
   type UserBalanceEvent,
   type UserPositionEvent,
 } from '@buddha/shared';
-import { QueryObserver, hydrate } from '@tanstack/react-query';
+import { InfiniteQueryObserver, QueryObserver, hydrate } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { ME_QUERY_KEY, storeBalanceEvent } from '@/hooks/use-me';
 import { positionsKey } from '@/hooks/use-portfolio';
@@ -16,10 +17,20 @@ import { MEMBER_CORRECTIONS_KEY } from '@/hooks/use-reconciliation-corrections';
 import { memberCorrection } from '@/test/reconciliation-corrections';
 import { positionFixture } from '@/test/positions';
 import { SRC } from '@/test/screen-text';
-import { type Market, type MarketSummary, type Me, type Position, type PriceSeries } from './api';
+import {
+  api,
+  type Market,
+  type MarketSummary,
+  type Me,
+  type Position,
+  type PriceSeries,
+} from './api';
 import {
   DEFAULT_MARKET_FILTERS,
   MARKETS_KEY,
+  WATCHLIST_PAGES_KEY,
+  watchlistPagesKey,
+  watchStateKey,
   POSITIONS_KEY,
   dehydratePublic,
   holdingMarketsKey,
@@ -40,6 +51,7 @@ import {
   sameChunk,
 } from './market-live';
 import { chartLayout } from './chart';
+import { applyCardBookSnapshot, cardBookRecovery, noteCardRoomGap } from './market-depth-live';
 import { getQueryClient, restartQueries } from './query-client';
 
 /** The account a positions list is keyed by (#67, ADR-0142). */
@@ -370,6 +382,428 @@ describe('the market list caches', () => {
     expect(queryClient.getQueryData<MarketPages>(recommended)).toBe(held);
     queryClient.clear();
   });
+});
+
+describe('live card asks (#453)', () => {
+  const roots = [MARKETS_KEY, WATCHLIST_PAGES_KEY] as const;
+  const home = marketsKey(DEFAULT_MARKET_FILTERS);
+  const watch = watchlistPagesKey({});
+  const latest = { ...card, bestAsks: { yes: 61, no: 47 } };
+  const quotes = (yes: number | null, no: number | null): MarketBookEvent => ({
+    type: 'market:book',
+    marketId: ID,
+    ts: '2026-09-07T00:01:00.000Z',
+    snapshot: {
+      marketId: ID,
+      marketRejectReason: null,
+      contracts: (['YES', 'NO'] as const).map((outcome) => {
+        const price = outcome === 'YES' ? yes : no;
+        return {
+          outcome,
+          asks: price === null ? [] : [{ priceCoin: price, qty: 2 }],
+          bids: [],
+          bestAskCoin: price,
+          bestBidCoin: null,
+        };
+      }),
+    },
+  });
+
+  it('patches both mounted and offscreen public and watchlist rows without requests or renewing list freshness', () => {
+    const client = getQueryClient();
+    const pages = pagesOf([latest], [otherCard]);
+    const offscreen = marketsKey({ sort: 'newest' });
+    const state = watchStateKey(ID, TEST_ACCOUNT);
+    client.setQueryData(state, { watched: true });
+    for (const key of [home, watch, offscreen]) client.setQueryData(key, pages);
+    const fetch = vi.fn(() => Promise.resolve(pages));
+    const observers = [home, watch].map(
+      (queryKey) => new QueryObserver(client, { queryKey, queryFn: fetch }),
+    );
+    const unsub = observers.map((observer) => observer.subscribe(() => undefined));
+    try {
+      const updatedAt = client.getQueryState(home)?.dataUpdatedAt;
+      const offscreenAt = client.getQueryState(offscreen)?.dataUpdatedAt;
+      const send = (event: MarketBookEvent) => applyCardBookSnapshot(client, event, roots);
+      send(quotes(66, null));
+      for (const observer of observers) {
+        const data = observer.getCurrentResult().data;
+        expect(data?.pages[0]?.items[0]).toEqual({ ...latest, bestAsks: { yes: 66, no: null } });
+        expect(data?.pages[1]).toBe(pages.pages[1]);
+      }
+      expect(client.getQueryState(home)?.dataUpdatedAt).toBe(updatedAt);
+      expect(client.getQueryData(offscreen)).toEqual(client.getQueryData(home));
+      expect(client.getQueryState(offscreen)?.dataUpdatedAt).toBe(offscreenAt);
+      const held = client.getQueryData(home);
+      send(quotes(66, null));
+      send({ ...quotes(62, 39), snapshot: undefined });
+      send({ ...quotes(60, 44), marketId: OTHER_ID });
+      expect(client.getQueryData(home)).toBe(held);
+      send(quotes(null, null));
+      const first = () => client.getQueryData<MarketPages>(home)?.pages[0]?.items[0];
+      expect(first()?.bestAsks).toEqual({ yes: null, no: null });
+      const closed = quotes(null, null);
+      closed.snapshot!.marketRejectReason = 'closed';
+      send(closed);
+      expect(first()?.bestAsks).toBeUndefined();
+      expect(client.getQueryData(offscreen)).toEqual(client.getQueryData(home));
+      expect(client.getQueryData(state)).toEqual({ watched: true });
+      expect(client.getQueryCache().getAll()).toHaveLength(4);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      unsub.forEach((stop) => stop());
+      client.clear();
+    }
+  });
+
+  const cardAnswer = (...rows: MarketSummary[]) =>
+    ({ data: { data: rows, meta: { nextCursor: null } }, response: new Response() }) as never;
+
+  it('recovers cancelled and resumed market asks in one bounded public read across screens', async () => {
+    const client = getQueryClient();
+    const refresh = cardBookRecovery(client, roots);
+    const changed = { ...latest, bestAsks: { yes: null, no: 43 } };
+    const resumed = { ...otherCard, statusEventId: '4' };
+    const empty = { ...resumed, bestAsks: { yes: null, no: null } };
+    const skip = { ...latest, id: THIRD_ID };
+    const holdings = holdingMarketsKey([THIRD_ID]);
+    client.setQueryData(home, pagesOf([latest], [resumed]));
+    client.setQueryData(watch, pagesOf([latest]));
+    client.setQueryData(holdings, pagesOf([skip]));
+    const get = vi.spyOn(api, 'GET').mockResolvedValue(cardAnswer(changed, empty));
+    const read = vi.fn(() => Promise.resolve(pagesOf([])));
+    const unsub = [home, watch, holdings].map((queryKey) =>
+      new QueryObserver(client, { queryKey, queryFn: read }).subscribe(() => undefined),
+    );
+    try {
+      for (const market of [ID, ID, OTHER_ID, THIRD_ID]) refresh.request(market);
+      await vi.waitFor(() =>
+        expect(client.getQueryData(home)).toEqual(pagesOf([changed], [empty])),
+      );
+      expect(client.getQueryData(watch)).toEqual(pagesOf([changed]));
+      expect(client.getQueryData(holdings)).toEqual(pagesOf([skip]));
+      expect(get).toHaveBeenCalledExactlyOnceWith('/api/v1/markets', {
+        params: { query: { ids: [ID, OTHER_ID] } },
+      });
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      get.mockRestore();
+      unsub.forEach((stop) => stop());
+      refresh.clear();
+      client.clear();
+    }
+  });
+
+  it('reconciles missed signals on remount even after a tick renewed the inactive list', async () => {
+    const client = getQueryClient();
+    const refresh = cardBookRecovery(client, roots);
+    const get = vi.spyOn(api, 'GET').mockResolvedValue(cardAnswer(latest));
+    const changed = { ...latest, bestAsks: { yes: null, no: 41 } };
+    client.setQueryData(watch, pagesOf([latest]));
+    const read = vi.fn(() => Promise.resolve(pagesOf([changed])));
+    const observer = new QueryObserver(client, { queryKey: watch, queryFn: read });
+    try {
+      refresh.request(ID);
+      await vi.waitFor(() => expect(client.getQueryState(watch)?.isInvalidated).toBe(true));
+      expect(get).not.toHaveBeenCalled();
+      client.setQueryData<MarketPages>(watch, (held) =>
+        applyToPages(held, (row) => applyTick(row, tick())),
+      );
+      expect(client.getQueryState(watch)?.isInvalidated).toBe(false);
+      const stop = observer.subscribe(() => undefined);
+      await vi.waitFor(() =>
+        expect(observer.getCurrentResult().data?.pages[0]?.items[0]?.bestAsks).toEqual(
+          changed.bestAsks,
+        ),
+      );
+      stop();
+      const stopAgain = observer.subscribe(() => undefined);
+      expect(read).toHaveBeenCalledTimes(1);
+      stopAgain();
+    } finally {
+      get.mockRestore();
+      refresh.clear();
+      client.clear();
+    }
+  });
+
+  it('remembers the room that went quiet while a neighbour keeps a cached page fresh', async () => {
+    const client = getQueryClient();
+    const changed = { ...latest, bestAsks: { yes: null, no: null } };
+    client.setQueryData(watch, pagesOf([latest, otherCard]));
+    client.setQueryData(home, pagesOf([otherCard]));
+    const holdings = holdingMarketsKey([ID]);
+    client.setQueryData(holdings, pagesOf([latest]));
+    const read = vi.fn(() => Promise.resolve(pagesOf([changed, otherCard])));
+    const observer = new QueryObserver(client, { queryKey: watch, queryFn: read });
+    const leave = observer.subscribe(() => undefined);
+    expect(read).not.toHaveBeenCalled(); // first paint
+    leave();
+    noteCardRoomGap(client, roots, [ID]);
+    expect(client.getQueryState(home)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(holdings)?.isInvalidated).toBe(false);
+    client.setQueryData<MarketPages>(watch, (held) =>
+      applyToPages(held, (row) => applyTick(row, tick({ marketId: OTHER_ID }))),
+    );
+    expect(client.getQueryState(watch)?.isInvalidated).toBe(false);
+    const stop = observer.subscribe(() => undefined);
+    try {
+      await vi.waitFor(() =>
+        expect(observer.getCurrentResult().data?.pages[0]?.items[0]).toEqual(changed),
+      );
+      expect(observer.getCurrentResult().data?.pages[0]?.items[1]?.tradeCount).toBe(11);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      stop();
+      client.clear();
+    }
+  });
+
+  it.each([true, false])(
+    'requires a full read started after the last missed signal (rejoin before old response=%s)',
+    async (early) => {
+      const client = getQueryClient();
+      const refresh = cardBookRecovery(client, roots);
+      const pages = pagesOf([latest]);
+      const changed = { ...latest, bestAsks: { yes: null, no: 50 } };
+      const old = Promise.withResolvers<MarketPages>();
+      const read = vi
+        .fn(() => Promise.resolve(pagesOf([changed])))
+        .mockReturnValueOnce(old.promise);
+      client.setQueryData(watch, pages);
+      const observer = new QueryObserver(client, { queryKey: watch, queryFn: read });
+      const leave = observer.subscribe(() => undefined);
+      const pending = observer.refetch();
+      leave();
+      refresh.request(ID);
+      await vi.waitFor(() => expect(client.getQueryState(watch)?.isInvalidated).toBe(true));
+      let stop = early ? observer.subscribe(() => undefined) : undefined;
+      try {
+        old.resolve(pages);
+        await pending;
+        if (!stop) {
+          expect(read).toHaveBeenCalledTimes(1);
+          stop = observer.subscribe(() => undefined);
+        }
+        await vi.waitFor(() =>
+          expect(observer.getCurrentResult().data?.pages[0]?.items[0]).toEqual(changed),
+        );
+        expect(read).toHaveBeenCalledTimes(2);
+        stop();
+        stop = observer.subscribe(() => undefined);
+        expect(read).toHaveBeenCalledTimes(2);
+      } finally {
+        stop?.();
+        refresh.clear();
+        client.clear();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    'applies an extended close on the same open revision without changing unrelated prices (snapshot=%s)',
+    async (delivered) => {
+      const client = getQueryClient();
+      const refresh = cardBookRecovery(client, roots);
+      const extended = { ...latest, closeAt: '2026-10-03T00:00:00.000Z' };
+      const stale = { ...otherCard, closeAt: extended.closeAt };
+      const resumed = { ...otherCard, statusEventId: '5' };
+      const pages = pagesOf([latest, resumed]);
+      client.setQueryData(home, pages);
+      const get = vi.spyOn(api, 'GET').mockResolvedValue(cardAnswer(extended, stale));
+      const stop = new QueryObserver(client, {
+        queryKey: home,
+        queryFn: () => Promise.resolve(pages),
+      }).subscribe(() => undefined);
+      try {
+        refresh.request(ID);
+        refresh.opened(ID);
+        refresh.opened(OTHER_ID);
+        if (delivered) {
+          refresh.cancel(ID);
+          applyCardBookSnapshot(client, quotes(72, null), roots);
+        }
+        const next = delivered ? { ...extended, bestAsks: { yes: 72, no: null } } : extended;
+        await vi.waitFor(() => expect(client.getQueryData(home)).toEqual(pagesOf([next, resumed])));
+        expect(get).toHaveBeenCalledTimes(1);
+        // Outstanding list snapshots must not undo a same-revision extension.
+        client.setQueryData(home, pages);
+        expect(client.getQueryData<MarketPages>(home)?.pages[0]?.items[0]?.closeAt).toBe(
+          extended.closeAt,
+        );
+      } finally {
+        get.mockRestore();
+        stop();
+        refresh.clear();
+        client.clear();
+      }
+    },
+  );
+
+  it('takes a shorter actual deadline after a status-only promotion from scheduled', async () => {
+    const client = getQueryClient();
+    const refresh = cardBookRecovery(client, roots);
+    const promoted = { ...latest, openAt: null, closeAt: '2026-10-03T00:00:00.000Z' };
+    const pages = pagesOf([promoted]);
+    client.setQueryData(home, pages);
+    const get = vi.spyOn(api, 'GET').mockResolvedValue(cardAnswer(latest));
+    const stop = new QueryObserver(client, {
+      queryKey: home,
+      queryFn: () => Promise.resolve(pages),
+    }).subscribe(() => undefined);
+    try {
+      refresh.opened(ID);
+      await vi.waitFor(() => expect(client.getQueryData(home)).toEqual(pagesOf([latest])));
+      // A normal list refetch is authoritative too, even without a room.
+      client.removeQueries({ queryKey: home });
+      client.setQueryData(home, pages);
+      client.setQueryData(home, pagesOf([latest]));
+      expect(client.getQueryData(home)).toEqual(pagesOf([latest]));
+    } finally {
+      get.mockRestore();
+      stop();
+      refresh.clear();
+      client.clear();
+    }
+  });
+
+  it('keeps restored asks on carried pages while respecting an actual omission on the appended page', async () => {
+    const client = getQueryClient();
+    const initial = pagesOf([card]);
+    initial.pages[0]!.nextCursor = 'cursor-0';
+    client.setQueryData(home, initial);
+    const more = Promise.withResolvers<MarketPages['pages'][number]>();
+    const observer = new InfiniteQueryObserver(client, {
+      queryKey: home,
+      queryFn: () => more.promise,
+      initialPageParam: undefined as string | undefined,
+      getNextPageParam: (last) => last.nextCursor ?? undefined,
+    });
+    const stop = observer.subscribe(() => undefined);
+    try {
+      const fetching = observer.fetchNextPage();
+      applyCardBookSnapshot(client, quotes(65, 42), roots);
+      applyCardBookSnapshot(
+        client,
+        {
+          ...quotes(60, 44),
+          marketId: OTHER_ID,
+          snapshot: { ...quotes(60, 44).snapshot!, marketId: OTHER_ID },
+        },
+        roots,
+      );
+      more.resolve({ items: [otherCard], nextCursor: null });
+      await fetching;
+      expect(client.getQueryData(home)).toEqual(
+        pagesOf([{ ...card, bestAsks: { yes: 65, no: 42 } }], [otherCard]),
+      );
+    } finally {
+      stop();
+      client.clear();
+    }
+  });
+
+  it('lets a complete snapshot supersede a queued and an in-flight recovery', async () => {
+    const client = getQueryClient();
+    const refresh = cardBookRecovery(client, roots);
+    const response = Promise.withResolvers<never>();
+    const get = vi.spyOn(api, 'GET').mockReturnValue(response.promise);
+    const pages = pagesOf([latest, otherCard]);
+    client.setQueryData(home, pages);
+    const stop = new QueryObserver(client, {
+      queryKey: home,
+      queryFn: () => Promise.resolve(pages),
+    }).subscribe(() => undefined);
+    try {
+      refresh.request(ID);
+      refresh.request(OTHER_ID);
+      refresh.cancel(OTHER_ID);
+      await vi.waitFor(() =>
+        expect(get).toHaveBeenCalledExactlyOnceWith('/api/v1/markets', {
+          params: { query: { ids: [ID] } },
+        }),
+      );
+      refresh.cancel(ID);
+      applyCardBookSnapshot(client, quotes(70, null), roots);
+      response.resolve(cardAnswer(latest));
+      await response.promise;
+      expect(client.getQueryData<MarketPages>(home)?.pages[0]?.items[0]?.bestAsks).toEqual({
+        yes: 70,
+        no: null,
+      });
+    } finally {
+      get.mockRestore();
+      stop();
+      refresh.clear();
+      client.clear();
+    }
+  });
+
+  it.each([false, true])(
+    'rechecks ambiguous asks after a delayed list without restoring an expired price (seeded=%s)',
+    async (seeded) => {
+      const client = getQueryClient();
+      const refresh = cardBookRecovery(client, roots);
+      const response = Promise.withResolvers<never>();
+      const get = vi.spyOn(api, 'GET').mockReturnValue(response.promise);
+      const request = Promise.withResolvers<MarketPages>();
+      if (seeded) client.setQueryData(home, pagesOf([latest]));
+      const read = vi.fn(() => request.promise);
+      const observer = new QueryObserver(client, { queryKey: home, queryFn: read });
+      const unsubscribe = observer.subscribe(() => undefined);
+      try {
+        const fetching = observer.refetch({ cancelRefetch: false });
+        applyCardBookSnapshot(client, quotes(65, 42), roots, refresh.onOverlap());
+        applyCardBookSnapshot(client, quotes(null, 43), roots, refresh.onOverlap());
+        const newer = { ...latest, title: '금리가 내릴까?', bestAsks: { yes: null, no: null } };
+        request.resolve(pagesOf([otherCard], [newer]));
+        await fetching;
+        expect(observer.getCurrentResult().data).toEqual(pagesOf([otherCard], [newer]));
+        await vi.waitFor(() =>
+          expect(get).toHaveBeenCalledExactlyOnceWith('/api/v1/markets', {
+            params: { query: { ids: [ID] } },
+          }),
+        );
+        const fresh = { ...newer, bestAsks: { yes: 60, no: null } };
+        response.resolve(cardAnswer(fresh));
+        await vi.waitFor(() =>
+          expect(observer.getCurrentResult().data).toEqual(pagesOf([otherCard], [fresh])),
+        );
+        expect(read).toHaveBeenCalledTimes(1);
+        // A later list read can quote new prices independently.
+        await observer.refetch();
+        expect(observer.getCurrentResult().data).toEqual(pagesOf([otherCard], [newer]));
+      } finally {
+        get.mockRestore();
+        refresh.clear();
+        unsubscribe();
+        client.clear();
+      }
+    },
+  );
+  it.each([card, { ...latest, statusEventId: '4' }])(
+    'does not replay asks over a withheld or newly reopened book (status=$statusEventId)',
+    async (row) => {
+      const client = getQueryClient();
+      const request = Promise.withResolvers<MarketPages>();
+      client.setQueryData(home, pagesOf([latest]));
+      const observer = new QueryObserver(client, {
+        queryKey: home,
+        queryFn: () => request.promise,
+      });
+      const unsubscribe = observer.subscribe(() => undefined);
+      try {
+        const fetching = observer.refetch();
+        applyCardBookSnapshot(client, quotes(65, 42), roots);
+        request.resolve(pagesOf([row]));
+        await fetching;
+        expect(observer.getCurrentResult().data).toEqual(pagesOf([row]));
+      } finally {
+        unsubscribe();
+        client.clear();
+      }
+    },
+  );
 });
 
 describe('the me cache', () => {
@@ -1105,13 +1539,23 @@ describe('the realtime provider’s re-reads for the 호가창 (#122)', () => {
   it('applies snapshots, keeps private effects and refetches on status or a legacy signal', () => {
     const book = handler('market:book', 'user:balance');
     expect(book).toContain('applyBookSnapshot(queryClient, parsed.data);');
+    expect(book).toMatch(
+      /applyCardBookSnapshot\(\s*queryClient,\s*parsed.data,\s*CARD_PAGES_KEYS,\s*cardBooks.onOverlap\(\)/,
+    );
+    expect(book).toContain('cardBooks.cancel(parsed.data.marketId);');
     expect(book).not.toContain('bookPending.delete(');
     expect(book).toContain('refreshBook(parsed.data.marketId);');
     expect(book).toContain('bookRestartsOwnOrders(queryClient, parsed.data.marketId');
     expect(book).toContain('bookRestartsSellable(queryClient, parsed.data.marketId');
     expect(handler('market:status', 'market:trade')).toContain('refreshBook(event.marketId);');
+    expect(handler('market:status', 'market:trade')).toContain('cardBooks.opened(event.marketId);');
+    expect(source).toContain('noteCardRoomGap(queryClient, CARD_PAGES_KEYS, ids)');
+    expect(source).toContain('gone.filter((id) => !this.rooms.has(id))');
     // …through `restartQueries` on the book's own key, which `useOrderBook` reads.
     expect(source).toContain('void restartQueries(queryClient, marketBookKey(marketId));');
+    expect(source).toMatch(
+      /if \(book\.take\(marketId, now\)\) \{[^}]+cardBooks\.request\(marketId\);/,
+    );
   });
 
   it('delivers trades to both history and chart without a per-trade read', () => {

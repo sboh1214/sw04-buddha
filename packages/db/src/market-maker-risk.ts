@@ -1,12 +1,13 @@
 import type { BookOrder, BotBook, LiveBotOrder } from '@buddha/shared';
-import { and, eq, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { marketMakerAccountId } from './account-types.js';
 import { findLedgerAccount } from './ledger.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { readLiveBook } from './orders.js';
 import type * as schema from './schema/index.js';
-import { balances, ledgerEntries, positions } from './schema/index.js';
+import { balances, ledgerAccounts, ledgerEntries, positions } from './schema/index.js';
 
 /** Both a pooled reader and a read-only transaction; no write/lock capability is required. */
 type Reader = Pick<NodePgDatabase<typeof schema>, 'select'>;
@@ -59,6 +60,41 @@ export async function readMarketMakerRiskSnapshot(
   const ownerId = await marketMakerAccountId(reader);
   const funds = await findLedgerAccount(reader, { kind: 'market_maker_funds', marketId });
   const book = liveBook ?? (await readLiveBook(reader, marketId));
+  return marketMakerRiskOf({
+    marketId,
+    config,
+    ownerId,
+    funds,
+    book,
+    holdings: (owner) =>
+      reader
+        .select()
+        .from(positions)
+        .where(and(eq(positions.marketId, marketId), eq(positions.userId, owner))),
+    balance: async (id) =>
+      (await reader.select().from(balances).where(eq(balances.accountId, id)))[0],
+    capital: async () => (await makerCapital(reader, [marketId]))[0],
+  });
+}
+
+type Holding = Pick<typeof positions.$inferSelect, 'settled' | 'outcome' | 'lockedQty' | 'qty'>;
+type Balance = Pick<typeof balances.$inferSelect, 'availableCoin' | 'lockedCoin' | 'ledgerCoin'>;
+type Capital = { invested: string; recovered: string };
+type Loaded<T> = T | PromiseLike<T>;
+
+/** Validate identical facts from a single market or a preloaded card batch.
+ * Single-market reads remain lazy: a failed lock check never reads capital. */
+export async function marketMakerRiskOf(input: {
+  marketId: string;
+  config: { version: number; maxLossCoin: bigint } | null;
+  ownerId: string | null;
+  funds: { id: number; ownerId: string | null } | null;
+  book: readonly BookOrder[];
+  holdings: (ownerId: string) => Loaded<readonly Holding[]>;
+  balance: (fundsId: number) => Loaded<Balance | undefined>;
+  capital: () => Loaded<Capital | undefined>;
+}): Promise<MarketMakerRiskSnapshot> {
+  const { marketId, config, ownerId, funds, book } = input;
   const botOrders = book.filter((order) => !order.owner.human);
   const unavailable = (reason: MarketMakerRiskUnavailable): MarketMakerRiskSnapshot => ({
     kind: 'unavailable',
@@ -79,10 +115,7 @@ export async function readMarketMakerRiskSnapshot(
     (funds !== null && funds.ownerId !== ownerId)
   )
     return inconsistent('owner_mismatch');
-  const rows = await reader
-    .select()
-    .from(positions)
-    .where(and(eq(positions.marketId, marketId), eq(positions.userId, ownerId)));
+  const rows = await input.holdings(ownerId);
   // Retired quantities do not pay again, but their impossible locks must not disappear from a
   // safety check merely because the valuation only considers unsettled holdings.
   if (rows.some((row) => row.settled && row.lockedQty !== 0)) return inconsistent('contract_lock');
@@ -91,7 +124,7 @@ export async function readMarketMakerRiskSnapshot(
     if (botOrders.length > 0 || holdings.length > 0) return inconsistent('missing_funds');
     return unavailable(config === null ? 'missing_config' : 'missing_funds');
   }
-  const [balance] = await reader.select().from(balances).where(eq(balances.accountId, funds.id));
+  const balance = await input.balance(funds.id);
   if (balance === undefined) return inconsistent('missing_balance');
   const coin = balance.availableCoin + balance.lockedCoin;
   if (coin !== balance.ledgerCoin) return inconsistent('coin_gap');
@@ -109,40 +142,11 @@ export async function readMarketMakerRiskSnapshot(
   // Check the concrete assets first: an absent old config must not mask damaged Coin or locks.
   if (config === null) return unavailable('missing_config');
 
-  const treasury = await findLedgerAccount(reader, { kind: 'treasury' });
-  let invested = 0n;
-  let recovered = 0n;
-  if (treasury !== null) {
-    const allocation = sql<boolean>`${ledgerEntries.fromAccountId} = ${treasury.id}
-      AND ${ledgerEntries.toAccountId} = ${funds.id}
-      AND ${ledgerEntries.type} IN ('BOT_ALLOCATION', 'RECONCILIATION_CORRECTION')`;
-    const recall = sql<boolean>`${ledgerEntries.fromAccountId} = ${funds.id}
-      AND ${ledgerEntries.toAccountId} = ${treasury.id}
-      AND ${ledgerEntries.type} IN ('BOT_RECALL', 'RECONCILIATION_CORRECTION')`;
-    const [capital] = await reader
-      .select({
-        invested: sql<string>`coalesce(sum(CASE
-        WHEN ${allocation}
-        THEN ${ledgerEntries.amountCoin} ELSE 0 END), 0)::text`,
-        recovered: sql<string>`coalesce(sum(CASE
-        WHEN ${recall}
-        THEN ${ledgerEntries.amountCoin} ELSE 0 END), 0)::text`,
-      })
-      .from(ledgerEntries)
-      .where(
-        and(
-          eq(ledgerEntries.marketId, marketId),
-          // Keep the literal partial-index predicate visible even in a generic prepared plan.
-          // Neither trade volume nor a bot's trade history should enlarge this capital scan.
-          sql`${ledgerEntries.type} IN ('BOT_ALLOCATION', 'BOT_RECALL', 'RECONCILIATION_CORRECTION')`,
-          or(allocation, recall),
-        ),
-      );
-    // SUM(bigint) is numeric in PostgreSQL. Lifetime gross flows can exceed one Coin input or
-    // the JS safe-integer range, even when every current bucket stays small.
-    invested = BigInt(capital?.invested ?? '0');
-    recovered = BigInt(capital?.recovered ?? '0');
-  }
+  const capital = await input.capital();
+  // SUM(bigint) is numeric in PostgreSQL. Gross flows can exceed the
+  // safe integer range even when all current buckets are small.
+  const invested = BigInt(capital?.invested ?? '0');
+  const recovered = BigInt(capital?.recovered ?? '0');
   return {
     kind: 'ready',
     marketId,
@@ -159,4 +163,47 @@ export async function readMarketMakerRiskSnapshot(
       qty: order.remainingQty,
     })),
   };
+}
+
+/** Lifetime treasury flows. Keep the literal partial-index predicate even
+ * in a generic prepared plan so trades never enlarge this capital scan. */
+export function makerCapital(reader: Reader, marketIds: readonly string[]) {
+  const vault = alias(ledgerAccounts, 'maker_treasury');
+  const funds = ledgerAccounts.id;
+  const treasury = vault.id;
+  const allocation = sql<boolean>`${ledgerEntries.fromAccountId} = ${treasury}
+    AND ${ledgerEntries.toAccountId} = ${funds}
+    AND ${ledgerEntries.type} IN ('BOT_ALLOCATION', 'RECONCILIATION_CORRECTION')`;
+  const recall = sql<boolean>`${ledgerEntries.fromAccountId} = ${funds}
+    AND ${ledgerEntries.toAccountId} = ${treasury}
+    AND ${ledgerEntries.type} IN ('BOT_RECALL', 'RECONCILIATION_CORRECTION')`;
+  return reader
+    .select({
+      marketId: ledgerEntries.marketId,
+      invested:
+        sql<string>`sum(CASE WHEN ${allocation} THEN ${ledgerEntries.amountCoin} ELSE 0 END)::text`.as(
+          'invested',
+        ),
+      recovered:
+        sql<string>`sum(CASE WHEN ${recall} THEN ${ledgerEntries.amountCoin} ELSE 0 END)::text`.as(
+          'recovered',
+        ),
+    })
+    .from(ledgerEntries)
+    .innerJoin(
+      ledgerAccounts,
+      and(
+        eq(ledgerAccounts.marketId, ledgerEntries.marketId),
+        eq(ledgerAccounts.kind, 'market_maker_funds'),
+      ),
+    )
+    .innerJoin(vault, eq(vault.kind, 'treasury'))
+    .where(
+      and(
+        inArray(ledgerEntries.marketId, marketIds),
+        sql`${ledgerEntries.type} IN ('BOT_ALLOCATION', 'BOT_RECALL', 'RECONCILIATION_CORRECTION')`,
+        or(allocation, recall),
+      ),
+    )
+    .groupBy(ledgerEntries.marketId);
 }

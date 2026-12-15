@@ -1,18 +1,28 @@
 import {
   FILLS_RECENT_LIMIT,
+  MARKET_IDS_MAX,
+  REALTIME_ROOMS_MAX,
   type MarketBookEvent,
   type MarketTradeEvent,
   isPreCloseMarketStatus,
 } from '@buddha/shared';
-import { type QueryClient, type Query, hashKey, replaceEqualDeep } from '@tanstack/react-query';
-import { type Fill, type Market, type OrderBook } from './api';
+import {
+  type QueryClient,
+  type Query,
+  type QueryKey,
+  hashKey,
+  replaceEqualDeep,
+} from '@tanstack/react-query';
+import { api, unwrap, type Fill, type Market, type MarketSummary, type OrderBook } from './api';
 import {
   MARKET_BOOK_KEY,
   MARKET_KEY,
+  holdingMarketIdsOf,
   marketBookKey,
   marketFillsKey,
   marketKey,
 } from './market-keys';
+import { applyToPages, type MarketPages } from './market-live';
 
 /** Rejoining a room can miss changes, even inside staleTime. A second panel watching
  * the same live query shares its current read. TanStack adds the observer before this check. */
@@ -114,6 +124,10 @@ export function observeBooks(client: QueryClient) {
   client.getQueryCache().subscribe((event) => {
     if (event.type !== 'updated') return;
     const { query, action } = event;
+    if (action.type === 'fetch') {
+      const missed = missedBooks.get(query);
+      if (missed) missed.refreshing = !query.state.fetchMeta?.fetchMore;
+    }
     const [root, id] = query.queryKey as readonly unknown[];
     if (root === MARKET_BOOK_KEY[0] && action.type === 'fetch' && typeof id === 'string') {
       stateFor(query).reading = {
@@ -285,6 +299,280 @@ export function applyBookSnapshot(client: QueryClient, event: MarketBookEvent) {
   } finally {
     delete state.publishing;
   }
+}
+
+type CardBook = Pick<MarketSummary, 'bestAsks'> & {
+  statusEventId?: MarketSummary['statusEventId'];
+  onOverlap?: (id: string) => void;
+};
+const pendingCardBooks = new WeakMap<Promise<unknown>, Map<string, CardBook>>();
+
+/** Only the two executable asks belong on a card. The last fill, participants,
+ * pagination, sort order and private queries have independent ownership. */
+function patchCard(row: MarketSummary, book?: CardBook): MarketSummary | undefined {
+  if (!book || row.status !== 'open') return;
+  if (book.statusEventId !== undefined && row.statusEventId !== book.statusEventId) return;
+  const asks = book.bestAsks;
+  if (row.bestAsks?.yes === asks?.yes && row.bestAsks?.no === asks?.no) return;
+  return { ...row, bestAsks: asks };
+}
+
+export function applyCardBookSnapshot(
+  client: QueryClient,
+  event: MarketBookEvent,
+  roots: readonly QueryKey[],
+  onOverlap?: (id: string) => void,
+) {
+  const { marketId, snapshot } = event;
+  if (!snapshot || snapshot.marketId !== marketId) return;
+  const yes = snapshot.contracts.find((c) => c.outcome === 'YES');
+  const no = snapshot.contracts.find((c) => c.outcome === 'NO');
+  if (!yes || !no) return;
+  const bestAsks =
+    snapshot.marketRejectReason === null ? { yes: yes.bestAskCoin, no: no.bestAskCoin } : undefined;
+  writeCardBook(client, roots, marketId, { bestAsks, onOverlap });
+}
+
+function writeCardBook(
+  client: QueryClient,
+  roots: readonly QueryKey[],
+  marketId: string,
+  book: CardBook,
+) {
+  // Patch inactive pages too. A tick for a neighbour can keep a cached page
+  // fresh through a round trip to the detail, even after this ask was taken.
+  const cache = client.getQueryCache();
+  for (const queryKey of roots) {
+    for (const query of cache.findAll({ queryKey })) {
+      const update: CardBook = { ...book };
+      const data = applyToPages(query.state.data as MarketPages | undefined, (row) => {
+        if (row.id !== marketId) return;
+        if (update.statusEventId === undefined) update.statusEventId = row.statusEventId;
+        return patchCard(row, update);
+      });
+      // A book cannot clear a failed page's warning or renew the whole list's staleTime.
+      if (data) query.setState({ data });
+
+      // An overlapping list GET must still deliver its membership, page cursors
+      // and other rows. Compare just the last asks per market when that read lands.
+      const read = query.promise;
+      if (!read || query.state.fetchStatus !== 'fetching') continue;
+      const pending = pendingCardBooks.get(read);
+      const batch = pending ?? new Map<string, CardBook>();
+      batch.delete(marketId);
+      batch.set(marketId, update);
+      if (batch.size > REALTIME_ROOMS_MAX) batch.delete(batch.keys().next().value!);
+      if (pending) continue;
+      pendingCardBooks.set(read, batch);
+      // Pagination carries these pages through from before the fetch. An
+      // absent pair on a retained page is not a new refusal by the server.
+      const retained = query.state.fetchMeta?.fetchMore
+        ? new Set((query.state.data as MarketPages | undefined)?.pageParams)
+        : undefined;
+      void read.then(
+        () => {
+          pendingCardBooks.delete(read);
+          // TanStack releases the settled promise. A different one belongs
+          // to a subsequent fetch, and a removed query must stay removed.
+          if ((query.promise && query.promise !== read) || cache.get(query.queryHash) !== query)
+            return;
+          // Retained pages predate the delivery. For freshly read pages we
+          // cannot order the snapshots. In particular, the list may already
+          // exclude an expired ask. Settle disagreements with a public read.
+          const next = applyToPages(query.state.data as MarketPages | undefined, (row, param) => {
+            const book = batch.get(row.id);
+            const patch = patchCard(row, book);
+            if (!patch || retained?.has(param)) return patch;
+            if (row.bestAsks) {
+              if (book?.onOverlap) book.onOverlap(row.id);
+              else missCardBook(query);
+            }
+          });
+          if (next) query.setState({ data: next });
+        },
+        () => pendingCardBooks.delete(read),
+      );
+    }
+  }
+}
+
+// A tick writes fresh numbers and clears Query's invalidation bit, but is
+// not a server read of the book. Remember missed signals until a page read.
+const missedBooks = new WeakMap<object, { refreshing: boolean }>();
+function missCardBook(query: Query) {
+  missedBooks.set(query, { refreshing: false });
+  query.invalidate();
+}
+/** No book event is delivered while the final subscriber is away.
+ * Remember only lists that held an affected open card, never MY holdings. */
+export function noteCardRoomGap(
+  client: QueryClient,
+  roots: readonly QueryKey[],
+  marketIds: readonly string[],
+) {
+  if (!marketIds.length) return;
+  const gone = new Set(marketIds);
+  for (const queryKey of roots) {
+    for (const query of client.getQueryCache().findAll({ queryKey })) {
+      if (holdingMarketIdsOf(query.queryKey).length) continue;
+      const pages = query.state.data as MarketPages | undefined;
+      if (
+        pages?.pages.some((page) =>
+          page.items.some((row) => row.status === 'open' && gone.has(row.id)),
+        )
+      )
+        missCardBook(query);
+    }
+  }
+}
+export function cardRefetchOnMount(query: object) {
+  return missedBooks.has(query) ? ('always' as const) : true;
+}
+export function noteCardPageRead(client: QueryClient, query: Query<unknown, unknown>) {
+  const missed = missedBooks.get(query);
+  if (!missed) return;
+  if (missed.refreshing) {
+    missedBooks.delete(query);
+    return;
+  }
+  // A remount can join the older request before it finishes. Catch up
+  // once after it lands. Never issue a private request for a departed tab.
+  queueMicrotask(() => {
+    if (
+      missedBooks.get(query) === missed &&
+      !missed.refreshing &&
+      query.isActive() &&
+      client.getQueryCache().get(query.queryHash) === query &&
+      query.state.fetchStatus === 'idle'
+    )
+      void client.refetchQueries(
+        { queryKey: query.queryKey, exact: true, type: 'active' },
+        { cancelRefetch: false },
+      );
+  });
+}
+
+/** A complete socket snapshot can supersede the ask read, but it does
+ * not contain the deadline changed by a same-revision supplement. */
+function applyCardTimes(client: QueryClient, roots: readonly QueryKey[], opened: MarketSummary) {
+  if (opened.status !== 'open') return;
+  for (const queryKey of roots) {
+    for (const query of client.getQueryCache().findAll({ queryKey })) {
+      const data = applyToPages(query.state.data as MarketPages | undefined, (row) => {
+        if (
+          row.id !== opened.id ||
+          row.status !== 'open' ||
+          row.statusEventId !== opened.statusEventId
+        )
+          return;
+        if (row.openAt === null && opened.openAt !== null)
+          return { ...row, openAt: opened.openAt, closeAt: opened.closeAt };
+        if (Date.parse(opened.closeAt) > Date.parse(row.closeAt))
+          return { ...row, closeAt: opened.closeAt };
+      });
+      if (data) query.setState({ data });
+    }
+  }
+}
+
+/** Called within the existing per-market book throttle only when no snapshot
+ * arrived. Coalesce all visible markets into public price reads. No private
+ * list, cursor chain or MY holdings request is needed for this recovery. */
+export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]) {
+  const pending = new Set<string>();
+  const openStatuses = new Set<string>();
+  const reading = new Map<string, symbol>();
+  let generation = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  async function read(ids: string[]) {
+    const token = Symbol();
+    const started = generation;
+    for (const id of ids) if (pending.has(id)) reading.set(id, token);
+    const rows = new Map<string, MarketSummary>();
+    try {
+      const { data } = unwrap(await api.GET('/api/v1/markets', { params: { query: { ids } } }));
+      for (const row of data) rows.set(row.id, row);
+    } catch {
+      // An unavailable or now private book cannot back the previous buy price.
+      // A later signal, snapshot or list read can restore the links.
+    }
+    if (started !== generation) return;
+    for (const id of ids) {
+      const row = rows.get(id);
+      if (row) applyCardTimes(client, roots, row);
+      if (reading.get(id) !== token) continue;
+      reading.delete(id);
+      writeCardBook(client, roots, id, {
+        statusEventId: row?.statusEventId,
+        bestAsks: row?.bestAsks,
+        onOverlap: onOverlap(),
+      });
+    }
+  }
+
+  function flush() {
+    timer = undefined;
+    const wanted = new Set<string>();
+    for (const queryKey of roots) {
+      for (const query of client.getQueryCache().findAll({ queryKey })) {
+        if (holdingMarketIdsOf(query.queryKey).length) continue;
+        const pages = query.state.data as MarketPages | undefined;
+        if (!pages) continue;
+        const active = query.isActive();
+        for (const page of pages.pages) {
+          for (const row of page.items) {
+            if (row.status !== 'open' || (!pending.has(row.id) && !openStatuses.has(row.id)))
+              continue;
+            if (active) wanted.add(row.id);
+            else {
+              missCardBook(query);
+            }
+          }
+        }
+      }
+    }
+    const ids = [...wanted];
+    for (let i = 0; i < ids.length; i += MARKET_IDS_MAX) {
+      void read(ids.slice(i, i + MARKET_IDS_MAX));
+    }
+    pending.clear();
+    openStatuses.clear();
+  }
+
+  function request(id: string) {
+    pending.add(id);
+    timer ??= setTimeout(flush, 0);
+  }
+
+  function onOverlap() {
+    const started = generation;
+    return (id: string) => {
+      if (started === generation) request(id);
+    };
+  }
+
+  return {
+    request,
+    onOverlap,
+    opened(id: string) {
+      openStatuses.add(id);
+      timer ??= setTimeout(flush, 0);
+    },
+    // A complete socket snapshot supersedes only the ask read.
+    cancel(id: string) {
+      pending.delete(id);
+      reading.delete(id);
+    },
+    clear() {
+      generation++;
+      clearTimeout(timer);
+      timer = undefined;
+      pending.clear();
+      openStatuses.clear();
+      reading.clear();
+    },
+  };
 }
 
 // GET /markets/:id/fills orders by createdAt DESC, numeric id DESC. IDs are

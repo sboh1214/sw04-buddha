@@ -37,6 +37,7 @@ import {
   type Fill,
   type Market,
   type MarketSummary,
+  type OrderBook,
   PUBLIC_MARKET_STATUSES,
   RULE_ITEMS,
   marketSummarySchema,
@@ -195,6 +196,35 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     }
   });
 
+  it('lists only executable ask prices on open cards, independent of the last trade (#453)', async () => {
+    await openOrderIntake(t.db, { adminId: creatorId });
+    const live = await market({ lastPrice: 52 });
+    const quiet = await market({ lastPrice: 43 });
+    const ownerId = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
+    const resting = await placeTestOrder(t.db, {
+      ownerId,
+      marketId: live.id,
+      outcome: 'NO',
+      side: 'buy',
+      limitPriceCoin: 37,
+      qty: 2,
+    });
+    expect(resting.kind).toBe('placed');
+
+    const book = (await get(`/api/v1/markets/${live.id}/book`)).json<{ data: OrderBook }>().data;
+    expect(book.contracts).toMatchObject([
+      { outcome: 'YES', bestAskCoin: 63 },
+      { outcome: 'NO', bestAskCoin: null },
+    ]);
+    for (const url of ['/api/v1/markets', `/api/v1/markets?ids=${quiet.id}&ids=${live.id}`]) {
+      const { data } = (await get(url)).json<ListPage>();
+      const traded = data.find((row) => row.id === live.id);
+      expect(traded?.lastPrice).toBe(52);
+      expect(traded?.bestAsks).toEqual({ yes: 63, no: null });
+      expect(data.find((row) => row.id === quiet.id)?.bestAsks).toEqual({ yes: null, no: null });
+    }
+  });
+
   describe('ids (#300, ADR-0147)', () => {
     const idsUrl = (ids: readonly string[], extra = '') =>
       `/api/v1/markets?${ids.map((id) => `ids=${id}`).join('&')}${extra}`;
@@ -238,7 +268,10 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
       // The same row the list gives: `MarketSummary`, every key and value.
       const all = (await get('/api/v1/markets?status=all&limit=100')).json<ListPage>().data;
       for (const row of page.data) {
-        expect(Object.keys(row).sort()).toEqual(Object.keys(marketSummarySchema.shape).sort());
+        const keys = Object.keys(marketSummarySchema.shape).filter(
+          (key) => row.status === 'open' || key !== 'bestAsks',
+        );
+        expect(Object.keys(row).sort()).toEqual(keys.sort());
         expect(row).toEqual(all.find((listed) => listed.id === row.id));
       }
       // A lone id is a list of one.
@@ -323,6 +356,7 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
 
     const page = (await get('/api/v1/markets')).json<ListPage>();
     expect(page.data.map((row) => row.id)).toContain(expired.id);
+    expect(page.data.find((row) => row.id === expired.id)).not.toHaveProperty('bestAsks');
     const closing = (await get('/api/v1/markets?sort=closing')).json<ListPage>();
     expect(closing.data.map((row) => row.id)).toEqual([expired.id, later.id]);
   });

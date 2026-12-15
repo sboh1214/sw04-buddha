@@ -47,6 +47,7 @@ import { useMarketSocket } from '@/hooks/use-market-socket';
 import { useCategories, useMarket, useMarketBaselineRefresh } from '@/hooks/use-markets';
 import { useRecordMarketVisit } from '@/hooks/use-record-market-visit';
 import { type Market } from '@/lib/api';
+import { cardMarketPending } from '@/lib/card-order-intent';
 import { CATEGORY_TRAIL_SEPARATOR, categoryBreadcrumb } from '@/lib/category-label';
 import { disputePath } from '@/lib/disputes';
 import { MARKET_RESULT_LABEL, MARKET_STATUS_PALETTE } from '@/lib/market-admin';
@@ -165,6 +166,8 @@ function useJudgingRecordAnchor(ready: boolean) {
 export interface MarketDetailProps {
   /** The row's canonical lower-cased uuid — the key the page seeded and the socket writes. */
   marketId: string;
+  /** Timestamp of the server's detail query for this navigation. */
+  marketSeedUpdatedAt: number;
   /**
    * The instant the countdown measures its first render against: the API's own window end,
    * passed down from the page. Never read from the clock here — a `Date.now()` in a render body
@@ -198,6 +201,7 @@ export interface MarketDetailProps {
 
 export function MarketDetail({
   marketId,
+  marketSeedUpdatedAt,
   now,
   question,
   coreRules,
@@ -378,7 +382,14 @@ export function MarketDetail({
   };
 
   return (
-    <OrderPanelProvider marketId={marketId} market={data} now={now} viewer={viewer}>
+    <OrderPanelProvider
+      key={marketId}
+      marketId={marketId}
+      market={data}
+      marketPending={cardMarketPending(market, marketSeedUpdatedAt)}
+      now={now}
+      viewer={viewer}
+    >
       <Box data-testid="market-detail">
         <Grid templateColumns={DETAIL_COLUMNS} gap={{ base: '6', md: '8' }}>
           {/* One flex column, in DOM order (`DETAIL_SLOTS`): each width draws its own copies

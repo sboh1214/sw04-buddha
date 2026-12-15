@@ -514,6 +514,56 @@ describe('orderPanelReducer: the steps (ADR-0140 결정 2-2)', () => {
 
   const sent = orderPanelReducer(confirm, { type: 'submit', request: pending() });
 
+  it('starts a fresh card buy in editing with no size, even after an earlier sell (#453)', () => {
+    const before = {
+      ...editing,
+      input: input({ side: 'sell', qty: '8', budget: '120', limit: '89' }),
+    };
+    for (const sheet of [false, true]) {
+      for (const price of [null, 39]) {
+        const selected = orderPanelReducer(before, {
+          type: 'cardBuy',
+          outcome: 'NO',
+          price,
+          expectedInput: before.input,
+          sheet,
+        });
+        expect(selected.input).toEqual({
+          ...initialOrderInput('NO'),
+          kind: 'gtc',
+          limit: price === null ? '' : String(price),
+        });
+        expect(selected.step).toEqual({ name: 'editing' });
+        expect(selected.sheet).toEqual({ open: sheet, contract: sheet ? 'NO' : null });
+        expect(selected.restored).toBe(false);
+        expect(orderTermsOf(selected.input).ok).toBe(false);
+      }
+    }
+  });
+
+  it('drops late or invalid card prices and preserves frozen or pending orders (#453)', () => {
+    const action = {
+      type: 'cardBuy',
+      outcome: 'NO',
+      price: 39,
+      sheet: true,
+      expectedInput: editing.input,
+    } as const;
+    const typed = orderPanelReducer(editing, { type: 'edit', patch: { qty: '19' } });
+    expect(orderPanelReducer(typed, action)).toBe(typed);
+    const recovering = orderPanelReducer(editing, {
+      type: 'recoverStart',
+      request: pending(),
+      attempt: ID_A,
+    });
+    for (const before of [confirm, sent, recovering]) {
+      expect(orderPanelReducer(before, { ...action, expectedInput: before.input })).toBe(before);
+    }
+    for (const price of [0, -1, 100, 9.5, NaN]) {
+      expect(orderPanelReducer(editing, { ...action, price })).toBe(editing);
+    }
+  });
+
   it('picks a limit only, retaining the contract, side and typed size without confirmation (#452)', () => {
     for (const sheet of [false, true]) {
       for (const side of ['buy', 'sell'] as const) {

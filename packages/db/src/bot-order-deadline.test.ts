@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { marketMakerAccountId } from './account-types.js';
 import { expireBotOrders } from './order-cancel.js';
 import { readMarketTradingFacts, readPublicBook, readPublicBookSnapshot } from './order-book.js';
+import { readPublicBestAsks } from './public-best-asks.js';
 import { executableBookAt, placeOrder, readLiveBook } from './orders.js';
 import { balances, fills, orders } from './schema/index.js';
 import { createOpenedMarket, createUser, setReleaseSetting } from './test/factories.js';
@@ -286,6 +287,10 @@ describe.skipIf(!hasTestDb())('bot order deadline at intake and on the public bo
     // The bot still holds its Coin, yet offers no depth. A fresh bid at 40 is executable
     // alongside the human one even though the accounting snapshot must include both bot locks.
     expect(await readPublicBook(t.db, marketId)).toMatchObject([{ id: next.id }]);
+    expect((await readPublicBestAsks(t.db, [marketId])).get(marketId)).toEqual({
+      yes: 65,
+      no: null,
+    });
     await ttl(60);
     const fresh = await placed({ marketId, ownerId: bot, ...bid, limitPriceCoin: 40 });
     await t.db.transaction(
@@ -293,6 +298,10 @@ describe.skipIf(!hasTestDb())('bot order deadline at intake and on the public bo
         const facts = (await readMarketTradingFacts(tx, marketId))!;
         const { book, risk } = await readPublicBookSnapshot(tx, marketId, facts.now);
         expect(book.map((o) => o.id)).toEqual([next.id, fresh.id]);
+        expect((await readPublicBestAsks(tx, [marketId])).get(marketId)).toEqual({
+          yes: 60,
+          no: null,
+        });
         expect(bookDepth(book, risk)[0]!.asks).toEqual([
           { priceCoin: 60, qty: 2 },
           { priceCoin: 65, qty: 1 },

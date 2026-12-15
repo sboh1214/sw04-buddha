@@ -2,6 +2,7 @@ import { lockReconciliationUserKey, reconciliationUserHeld } from './reconciliat
 import {
   idempotencyKeySchema,
   BOT_ORDER_TTL_SECONDS_SETTING,
+  CONTRACT_TERMS,
   intakeMarketGate,
   marketTradingRejectReason,
   intakeRemainderRelease,
@@ -264,11 +265,18 @@ export async function readLiveBook(
   executor: Pick<Db, 'select'>,
   marketId: string,
 ): Promise<LiveBookOrder[]> {
-  const rows = await executor
+  const rows = await liveBookRows(executor, [marketId]).orderBy(asc(orders.arrivalSeq));
+  return rows.map(liveBookOrderOf);
+}
+
+/** The same raw order set feeds a single market and a page of public cards (#453). */
+function liveBookRows(executor: Pick<Db, 'select'>, marketIds: readonly string[]) {
+  return executor
     .select({
+      marketId: orders.marketId,
       id: orders.id,
       ownerId: orders.userId,
-      human: isHumanAccountTypeSql(user.accountType),
+      human: isHumanAccountTypeSql(user.accountType).as('human'),
       accountType: user.accountType,
       outcome: orders.outcome,
       side: orders.side,
@@ -280,9 +288,65 @@ export async function readLiveBook(
     })
     .from(orders)
     .innerJoin(user, eq(user.id, orders.userId))
-    .where(and(eq(orders.marketId, marketId), inArray(orders.status, ['open', 'partially_filled'])))
-    .orderBy(asc(orders.arrivalSeq));
-  return rows.map((row) => ({
+    .where(
+      and(
+        inArray(orders.marketId, marketIds),
+        inArray(orders.status, ['open', 'partially_filled']),
+      ),
+    );
+}
+
+/**
+ * The two human asks of a page (#453). Keep only the lowest price of each
+ * buy line from matching.ts: a sale of that contract, or an opposite buy at
+ * its pair price. Human orders cannot have deadlines (migration 0100) and
+ * order status guarantees positive remaining quantity. Only the bot line
+ * needs its individual orders, including expired reservations for risk.
+ */
+export function cardOrderRows(
+  executor: Pick<Db, 'select' | '$with'>,
+  marketIds: readonly string[],
+) {
+  const live = executor.$with('card_orders').as(liveBookRows(executor, marketIds));
+  const best = (outcome: Outcome) => sql<number | null>`min(case
+    when ${live.side} = 'sell' and ${live.outcome} = ${outcome} then ${live.priceCoin}
+    when ${live.side} = 'buy' and ${live.outcome} <> ${outcome}
+      then ${CONTRACT_TERMS.payoutCoin}::integer - ${live.priceCoin}
+    end)`;
+  const human = executor
+    .select({
+      marketId: live.marketId,
+      yes: best('YES').as('human_yes'),
+      no: best('NO').as('human_no'),
+    })
+    .from(live)
+    .where(sql`${live.human}`)
+    .groupBy(live.marketId)
+    .as('human_asks');
+  return {
+    live,
+    human,
+    order: {
+      marketId: live.marketId,
+      id: live.id,
+      ownerId: live.ownerId,
+      human: live.human,
+      accountType: live.accountType,
+      outcome: live.outcome,
+      side: live.side,
+      priceCoin: live.priceCoin,
+      qty: live.qty,
+      filledQty: live.filledQty,
+      arrival: live.arrival,
+      expiresAt: live.expiresAt,
+    },
+  };
+}
+
+export function liveBookOrderOf(
+  row: Awaited<ReturnType<typeof liveBookRows>>[number],
+): LiveBookOrder {
+  return {
     id: row.id,
     owner: { id: row.ownerId, human: row.human },
     accountType: row.accountType,
@@ -293,7 +357,7 @@ export async function readLiveBook(
     remainingQty: row.qty! - row.filledQty,
     arrival: row.arrival,
     ...(row.expiresAt === null ? {} : { expiresAt: row.expiresAt }),
-  }));
+  };
 }
 
 /**

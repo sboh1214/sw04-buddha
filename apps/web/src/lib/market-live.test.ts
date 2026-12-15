@@ -299,6 +299,19 @@ describe('applyTick', () => {
 });
 
 describe('applyStatus', () => {
+  it('never revives a pre-pause ask on reopen or an older list answer (#453)', () => {
+    const quoted: MarketSummary = { ...card, bestAsks: { yes: 64, no: 42 } };
+    const paused = applyStatus(quoted, statusEvent({ status: 'paused' }))!;
+    expect(paused.bestAsks).toBeUndefined();
+    const resumed = applyStatus(paused, statusEvent({ status: 'open', statusEventId: '4' }))!;
+    expect(resumed.bestAsks).toBeUndefined();
+    expect(joinMarket(resumed, quoted).bestAsks).toBeUndefined();
+    expect(joinMarket({ ...resumed, bestAsks: { yes: 55, no: null } }, quoted).bestAsks).toEqual({
+      yes: 55,
+      no: null,
+    });
+  });
+
   it('clears status-specific public delay flags while retaining recorded history (#24)', () => {
     const held: Market = {
       ...detail,

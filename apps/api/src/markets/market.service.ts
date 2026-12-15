@@ -6,6 +6,7 @@ import {
   marketPriceAt,
   marketTradingEndedAt,
   readPublicJudgementDelay,
+  readPublicBestAsks,
   schema,
   type Db,
 } from '@buddha/db';
@@ -187,6 +188,20 @@ export function toMarketSummary(
     statusEventId: row.statusEventId === null ? null : String(row.statusEventId),
     createdAt: row.createdAt.toISOString(),
   };
+}
+
+/** One book read for the retained public cards. Admin summaries and
+ * full details do not use this projection. Keep ordering and watch flags. */
+export async function withCardAsks<T extends MarketSummary>(
+  reader: Db | Tx,
+  items: T[],
+): Promise<T[]> {
+  const open = items.filter((item) => item.status === 'open').map((item) => item.id);
+  const prices = await readPublicBestAsks(reader, open);
+  return items.map((item) => {
+    const bestAsks = prices.get(item.id);
+    return bestAsks ? { ...item, bestAsks } : item;
+  });
 }
 
 /**
@@ -412,14 +427,17 @@ export class MarketService {
     const kept = hasMore ? rows.slice(0, limit) : rows;
     const last = kept.at(-1);
     return {
-      items: kept.map((row) => toMarketSummary(row.market, row.category)),
+      items: await withCardAsks(
+        this.db,
+        kept.map((row) => toMarketSummary(row.market, row.category)),
+      ),
       nextCursor: hasMore && last ? order.cursorOf(last) : null,
     };
   }
 
   /**
    * `GET /markets?ids=` (#300, ADR-0147): the public markets among `ids`, in the order named, a
-   * repeated id once — one statement on the primary key with the categories join, no order key
+   * repeated id once — primary-key selection and one batch of asks, no order key
    * and no 24-hour volume. A draft, an in-review and an unknown id are all simply absent (never a
    * NOT_FOUND that would say one exists). Each row is `toMarketSummary` at one instant, so the
    * display flags (판정 지연, 이의 검토 중) of every row are read at the same `nowMs`.
@@ -434,10 +452,13 @@ export class MarketService {
       .where(and(inArray(markets.id, wanted), isPublicMarket()));
     const nowMs = Date.now();
     const byId = new Map(rows.map((row) => [row.market.id, row]));
-    return wanted.flatMap((id) => {
-      const row = byId.get(id);
-      return row === undefined ? [] : [toMarketSummary(row.market, row.category, nowMs)];
-    });
+    return withCardAsks(
+      this.db,
+      wanted.flatMap((id) => {
+        const row = byId.get(id);
+        return row === undefined ? [] : [toMarketSummary(row.market, row.category, nowMs)];
+      }),
+    );
   }
 
   /**

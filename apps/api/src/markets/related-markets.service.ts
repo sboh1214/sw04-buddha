@@ -21,6 +21,7 @@ import {
   MarketService,
   marketWithCategory,
   toMarketSummary,
+  withCardAsks,
 } from './market.service.js';
 
 /** The handle `db.transaction` hands its callback; @buddha/db exports no alias for it. */
@@ -171,7 +172,10 @@ export class RelatedMarketsService {
     const kept = hasMore ? rows.slice(0, limit) : rows;
     const last = kept.at(-1);
     return {
-      items: kept.map((row) => toMarketSummary(row.market, row.category)),
+      items: await withCardAsks(
+        db,
+        kept.map((row) => toMarketSummary(row.market, row.category)),
+      ),
       nextCursor: hasMore && last ? order.cursorOf(last) : null,
     };
   }

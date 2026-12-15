@@ -440,6 +440,13 @@ export type OrderAction =
   | { type: 'edit'; patch: Partial<OrderInput> }
   | { type: 'openSheet'; outcome: Outcome }
   | { type: 'bookPrice'; outcome: Outcome; priceCoin: number; sheet: boolean }
+  | {
+      type: 'cardBuy';
+      outcome: Outcome;
+      price: number | null;
+      sheet: boolean;
+      expectedInput: OrderInput;
+    }
   /**
    * The sell entry of a holding (#67, ADR-0142; ADR-0135 F6): the contract and 매도 chosen, below
    * md in the sheet (`sheet`), from md up in the column.
@@ -501,6 +508,23 @@ export function orderPanelReducer(state: OrderPanelState, action: OrderAction): 
         step: step.name === 'editing' ? step : { name: 'editing' },
         restored: false,
       };
+    case 'cardBuy': {
+      // Input can change or recovery can begin while account and book reads
+      // are in flight. Never combine an earlier order's size with a card.
+      if (step.name !== 'editing' || state.input !== action.expectedInput) return state;
+      const { price, outcome } = action;
+      if (price !== null && (!Number.isInteger(price) || price < PRICE_MIN || price > PRICE_MAX))
+        return state;
+      return {
+        ...INITIAL_ORDER_PANEL,
+        input: {
+          ...initialOrderInput(outcome),
+          kind: 'gtc',
+          limit: price === null ? '' : String(price),
+        },
+        sheet: action.sheet ? openOrderSheet(outcome) : INITIAL_ORDER_SHEET,
+      };
+    }
     case 'bookPrice': {
       // A price is an edit only. Never replace a frozen request, undo a
       // result or reuse a price after switching to the other contract.
@@ -840,6 +864,9 @@ export function sellIntentQuery(outcome: Outcome): string {
  * server's HTML is the same with it or without (ADR-0142).
  */
 export function parseSellIntent(params: Pick<URLSearchParams, 'getAll'>): Outcome | null {
+  // A mixed card/holding link is ambiguous. Neither direction may win.
+  if (params.getAll('side').length || params.getAll('kind').length || params.getAll('price').length)
+    return null;
   const orders = params.getAll(SELL_INTENT_PARAMS.order);
   const contracts = params.getAll(SELL_INTENT_PARAMS.contract);
   if (orders.length !== 1 || contracts.length !== 1) return null;

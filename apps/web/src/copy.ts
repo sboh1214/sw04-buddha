@@ -3925,6 +3925,7 @@ export const copy = {
   // 글이 아니라 남은 시간이다(#174). 상태 배지의 marketStatusClosed와는 다른 자리다.
   marketClosed: '마감됨',
   marketTraders: '참여자',
+  marketCardBuyHint: '시장 상세에서 지정가 매수 화면을 엽니다. 주문은 직접 확인한 뒤 제출합니다.',
   // 카드 바닥줄 오른쪽의 '최근 체결 <절대 시각>'(#61, ADR-0136): 시장가격을 정한 마지막 체결의
   // 시각. 낱말은 오너가 정했다(ADR-0135 결정 1의 1). 상세 헤더(#64)도 이 키를 쓴다.
   marketLastFillAt: '최근 체결',

@@ -283,6 +283,7 @@ export {
   type MarketStatsColumn,
   type RecordFillStatsInput,
 } from './market-stats.js';
+export { readPublicBestAsks } from './public-best-asks.js';
 export {
   readHoldings,
   readMarketTradingFacts,
@@ -415,7 +416,12 @@ export * from './market-conflicts.js';
 export * from './role-boundary.js';
 export * from './transaction-retry.js';
 export * from './market-liquidity.js';
-export * from './market-maker-risk.js';
+export {
+  readMarketMakerRiskSnapshot,
+  type MarketMakerRiskInconsistency,
+  type MarketMakerRiskSnapshot,
+  type MarketMakerRiskUnavailable,
+} from './market-maker-risk.js';
 export * from './treasury.js';
 export * from './treasury-snapshot.js';
 export * from './market-maker-allocation.js';

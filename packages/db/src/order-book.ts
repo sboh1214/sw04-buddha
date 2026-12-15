@@ -8,7 +8,7 @@ import {
 import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
-import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { readMarketMakerRiskSnapshot, type MarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { executableBookAt, readLiveBook, type LiveBookOrder } from './orders.js';
 import { markets, positions } from './schema/index.js';
@@ -115,9 +115,21 @@ export async function readPublicBookSnapshot(
   // An exhausted bot stops participating before its separate cancellation can finish. Keep
   // the same ordering as intake: damaged assets still fail closed, then omit stopped liquidity.
   const runtime = await readMarketMakerRuntime(executor, marketId);
+  return publicBookFromRows(executor, raw, snapshot, runtime?.desiredEnabled, asOf);
+}
+
+/** Both the detail and a page of cards validate all locks before expiry,
+ * retain expired reservations in the risk snapshot and omit stopped bots. */
+export async function publicBookFromRows(
+  executor: Reader,
+  raw: LiveBookOrder[],
+  snapshot: MarketMakerRiskSnapshot | null,
+  desiredEnabled: boolean | undefined,
+  asOf?: Date,
+): Promise<{ book: BookOrder[]; risk: BotMatchSnapshot | null }> {
   const book = await publicOrders(executor, raw, asOf);
-  return snapshot.kind === 'ready' &&
-    runtime?.desiredEnabled !== false &&
+  return snapshot?.kind === 'ready' &&
+    desiredEnabled !== false &&
     book.some((order) => !order.owner.human)
     ? {
         book,

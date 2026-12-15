@@ -100,7 +100,13 @@ import {
 } from '@/lib/themes';
 import { refreshRelatedMarketsOnStatus } from '@/lib/related-markets';
 import { applyLiveFill } from '@/lib/ticks';
-import { applyBookSnapshot, applyRecentFill } from '@/lib/market-depth-live';
+import {
+  applyBookSnapshot,
+  applyCardBookSnapshot,
+  applyRecentFill,
+  cardBookRecovery,
+  noteCardRoomGap,
+} from '@/lib/market-depth-live';
 
 /**
  * The tab's ONE Socket.IO connection (PLAN 8, 11.5): the room registry every screen drives
@@ -261,6 +267,8 @@ class RoomRegistry implements Realtime {
   private readonly rooms = new Map<string, number>();
   private socket: Socket | null = null;
 
+  constructor(private readonly onGap: (ids: readonly string[]) => void) {}
+
   attach(socket: Socket): void {
     this.socket = socket;
   }
@@ -304,6 +312,9 @@ class RoomRegistry implements Realtime {
       gone.push(marketId);
     }
     this.emit('unsubscribe', gone);
+    // A change of pages or a Strict Mode effect replay can immediately
+    // rejoin the same rooms. Only record markets actually left behind.
+    if (gone.length) queueMicrotask(() => this.onGap(gone.filter((id) => !this.rooms.has(id))));
   }
 
   /**
@@ -358,7 +369,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   if (answered !== undefined && answered !== identity) setIdentity(answered);
   // Built during render because a descendant's join effect runs BEFORE this component's effect
   // (effects fire child-first), so the registry has to exist by then. Never read here.
-  const registry = useRef<RoomRegistry>(new RoomRegistry());
+  const registry = useRef<RoomRegistry>(
+    new RoomRegistry((ids) => noteCardRoomGap(queryClient, CARD_PAGES_KEYS, ids)),
+  );
   /**
    * Whether this TAB has ever been connected — deliberately not "this socket", which is what a
    * `let` inside the effect measured. A socket is rebuilt whenever the account changes, and
@@ -403,6 +416,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     const marketRestart = new Throttle(MARKET_RESTART_MS);
     const book = new Throttle(BOOK_INVALIDATE_MS);
     const bookPending = new Map<string, () => void>();
+    const cardBooks = cardBookRecovery(queryClient, CARD_PAGES_KEYS);
     // The account's live orders on `market:book` (`refreshOwnOrders`): one window for every market,
     // keeping each market signalled inside it for the next round.
     const ownOrders = new MarketWindow(OWN_ORDERS_INVALIDATE_MS);
@@ -487,6 +501,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       forgetHoldingReads();
       for (const cancel of bookPending.values()) cancel();
       bookPending.clear();
+      cardBooks.clear();
       for (const queryKey of snapshotKeys) {
         void restartQueries(queryClient, queryKey);
       }
@@ -506,6 +521,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       const now = Date.now();
       if (book.take(marketId, now)) {
         void restartQueries(queryClient, marketBookKey(marketId));
+        cardBooks.request(marketId);
         return;
       }
       if (bookPending.has(marketId)) return;
@@ -918,6 +934,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         // #179, ADR-0114) or fills it back, and a `market:status` is published without a
         // `market:book` when no order was cancelled — so a status also means "read the book".
         refreshBook(event.marketId);
+        // An approved supplement can extend the close without advancing
+        // the status revision. Book snapshots do not carry that timestamp.
+        if (event.status === 'open') cardBooks.opened(event.marketId);
         // The first kind of the RULE again: a theme page's results list (#81, ADR-0088) cannot
         // build the row of a market whose result has just been confirmed — the event carries no
         // title, slug or decided time — while its card beside it already says so. Restarted only
@@ -966,7 +985,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         const parsed = marketBookEventSchema.safeParse(raw);
         if (!parsed.success) return;
         if (parsed.data.snapshot) {
+          cardBooks.cancel(parsed.data.marketId);
           applyBookSnapshot(queryClient, parsed.data);
+          applyCardBookSnapshot(queryClient, parsed.data, CARD_PAGES_KEYS, cardBooks.onOverlap());
         } else {
           refreshBook(parsed.data.marketId);
         }
@@ -1153,6 +1174,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       setResnapshotOwed(queryClient, null);
       for (const cancel of bookPending.values()) cancel();
       bookPending.clear();
+      cardBooks.clear();
       ownOrdersPending?.();
       ownOrdersPending = null;
       ownOrders.clear();

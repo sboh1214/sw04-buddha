@@ -8,6 +8,7 @@ import { lockMarket } from './tx-helpers.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { recordMarketMakerRun, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readHoldings, readMarketTradingFacts, readPublicBookSnapshot } from './order-book.js';
+import { readPublicBestAsks } from './public-best-asks.js';
 import { balances, ledgerEntries, orders } from './schema/index.js';
 import {
   createConfiguredOpenMarket,
@@ -131,6 +132,7 @@ describe.skipIf(!hasTestDb())('public MM risk snapshot (#128)', () => {
       await snapshot(async (reader) => {
         await reader.execute(sql`SET LOCAL statement_timeout = '1000ms'`);
         const data = await readPublicBookSnapshot(reader, marketId);
+        expect((await readPublicBestAsks(reader, [marketId])).get(marketId)?.yes).toBe(60);
         expect(bookDepth(data.book, data.risk)[0]!.asks).toEqual([{ priceCoin: 60, qty: 2 }]);
       });
     });
@@ -154,6 +156,10 @@ describe.skipIf(!hasTestDb())('public MM risk snapshot (#128)', () => {
     expect(data.risk).toBeNull();
     expect(data.book).toHaveLength(1);
     expect(data.book[0]!.owner).toEqual({ id: human, human: true });
+    expect((await readPublicBestAsks(t.db, [marketId])).get(marketId)).toEqual({
+      yes: 70,
+      no: null,
+    });
     expect(bookDepth(data.book, data.risk)[0]!.asks).toEqual([{ priceCoin: 70, qty: 2 }]);
     expect(await written()).toEqual(before);
   });
@@ -163,6 +169,7 @@ describe.skipIf(!hasTestDb())('public MM risk snapshot (#128)', () => {
     const account = (await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId }))!;
     await damageActualCoinForTest(account.id, -1n);
     const before = await written();
+    expect((await readPublicBestAsks(t.db, [marketId])).has(marketId)).toBe(false);
     await expect(snapshot((tx) => readPublicBookSnapshot(tx, marketId))).rejects.toThrow(
       'Market maker risk snapshot is inconsistent',
     );
@@ -206,6 +213,10 @@ describe.skipIf(!hasTestDb())('public MM risk snapshot (#128)', () => {
       expect(data.risk).toBeNull();
       expect(data.book).toHaveLength(1);
       expect(data.book[0]!.owner).toEqual({ id: maker, human: true });
+      expect((await readPublicBestAsks(tx, [market.id])).get(market.id)).toEqual({
+        yes: 70,
+        no: null,
+      });
       expect(bookDepth(data.book, data.risk)[0]!.asks).toEqual([{ priceCoin: 70, qty: 2 }]);
       return quoteOrder(
         data.book,

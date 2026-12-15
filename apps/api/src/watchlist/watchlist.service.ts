@@ -27,6 +27,7 @@ import {
   isPublicMarket,
   marketWithCategory,
   toMarketSummary,
+  withCardAsks,
 } from '../markets/market.service.js';
 import { RELEASE_SETTINGS_REGISTRY } from '../release-settings/release-settings.registry.js';
 import { type Page } from '../wallet/wallet.service.js';
@@ -150,10 +151,13 @@ export class WatchlistService {
     const kept = hasMore ? rows.slice(0, query.limit) : rows;
     const last = kept.at(-1);
     return {
-      items: kept.map((row) => ({
-        ...toMarketSummary(row.market, row.category),
-        priceAlert: row.priceAlert,
-      })),
+      items: await withCardAsks(
+        this.db,
+        kept.map((row) => ({
+          ...toMarketSummary(row.market, row.category),
+          priceAlert: row.priceAlert,
+        })),
+      ),
       nextCursor: hasMore && last ? order.cursorOf(last) : null,
       priceAlertRule: await readPriceAlertRule(this.db, this.registry),
     };

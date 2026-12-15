@@ -564,11 +564,10 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
       createdAt: new Date(now - HOUR_MS),
     });
     for (const peer of [earlier, paused, busy, later]) await put(primary.id, peer.id);
-    expect((await suggestions(hub.id)).map((row) => row.id)).toEqual([
-      later.id,
-      earlier.id,
-      busy.id,
-    ]);
+    const cards = await suggestions(hub.id);
+    expect(cards.map((row) => row.id)).toEqual([later.id, earlier.id, busy.id]);
+    expect(cards[0]?.bestAsks).toEqual({ yes: null, no: null });
+    expect(cards[2]).not.toHaveProperty('bestAsks');
     expect(await shown(hub.id)).toEqual([manual.id]);
   });
 
