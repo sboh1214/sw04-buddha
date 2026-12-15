@@ -4621,7 +4621,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The account's judgement disputes (판정 이의), newest first, each with its market (and its current judgement version: a dispute of an older one was answered by a correction), the links and reason it submitted, its status, the decision’s reason and time — or when a correction closed it — and whether it may still be retracted */
+        /** The account's judgement disputes (판정 이의), newest first, each with its market (and its current judgement version: a dispute of an older one was answered by a correction), the links and reason it submitted, its status, the decision’s reason and time — or when a correction closed it — and whether it may still be retracted. Every page identifies the session account in meta.accountId, including empty pages. */
         get: operations["getMyDisputes"];
         put?: never;
         post?: never;
@@ -9838,6 +9838,10 @@ export type components = {
             status: components["schemas"]["MarketDisputeStatus"];
             /** Format: date-time */
             submittedAt: string;
+        };
+        MyDisputesPageMeta: {
+            accountId: string;
+            nextCursor: string | null;
         };
         MyFill: {
             amountCoin: components["schemas"]["CoinAmount"];
@@ -34844,7 +34848,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["MyDispute"][];
-                        meta: components["schemas"]["PageMeta"];
+                        meta: components["schemas"]["MyDisputesPageMeta"];
                     };
                 };
             };

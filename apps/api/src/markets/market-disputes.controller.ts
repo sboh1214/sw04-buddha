@@ -1,14 +1,26 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import {
   cursorQuerySchema,
   myDisputeSchema,
+  myDisputesPageMetaSchema,
   myMarketDisputeSchema,
   retractDisputeBodySchema,
   submitDisputeBodySchema,
   uuidParamSchema,
   type CursorQuery,
   type MyDispute,
+  type MyDisputesPageMeta,
   type MyMarketDispute,
   type RetractDisputeBody,
   type SubmitDisputeBody,
@@ -18,7 +30,11 @@ import { CurrentUser } from '../auth/current-user.decorator.js';
 import { assertExpectedAccount } from '../auth/expected-account.js';
 import { SessionGuard } from '../auth/session.guard.js';
 import { ApiPage } from '../common/interceptors/response-envelope.interceptor.js';
-import { ApiData, ApiErrors, ApiPageOf } from '../common/openapi/api-response.decorators.js';
+import {
+  ApiData,
+  ApiErrors,
+  ApiPageWithMetaOf,
+} from '../common/openapi/api-response.decorators.js';
 import { CURSOR_QUERY_PARAMS } from '../common/openapi/cursor-query.js';
 import { OnboardedGuard } from '../onboarding/onboarded.guard.js';
 import { SESSION_SECURITY_SCHEME } from '../openapi/document.js';
@@ -95,24 +111,26 @@ export class MeDisputesController {
   constructor(private readonly disputes: MarketDisputeService) {}
 
   @Get()
+  @Header('Cache-Control', 'private, no-store')
   @ApiOperation({
     operationId: 'getMyDisputes',
     summary:
       "The account's judgement disputes (판정 이의), newest first, each with its market (and " +
       'its current judgement version: a dispute of an older one was answered by a correction), ' +
       'the links and reason it submitted, its status, the decision’s reason and time — or when ' +
-      'a correction closed it — and whether it may still be retracted',
+      'a correction closed it — and whether it may still be retracted. Every page identifies ' +
+      'the session account in meta.accountId, including empty pages.',
   })
   @ApiQuery(CURSOR_QUERY_PARAMS[0])
   @ApiQuery(CURSOR_QUERY_PARAMS[1])
-  @ApiPageOf(myDisputeSchema)
+  @ApiPageWithMetaOf(myDisputeSchema, myDisputesPageMetaSchema)
   @ApiErrors('UNAUTHENTICATED', 'VALIDATION_ERROR')
   async getMyDisputes(
     @CurrentUser() user: SessionUser,
     @Query({ schema: cursorQuerySchema }) query: CursorQuery,
-  ): Promise<ApiPage<MyDispute>> {
+  ): Promise<ApiPage<MyDispute, MyDisputesPageMeta>> {
     const { items, nextCursor } = await this.disputes.listMine(user.id, query);
-    return new ApiPage(items, { nextCursor });
+    return new ApiPage(items, { nextCursor, accountId: user.id });
   }
 
   @Get('markets/:marketId')
