@@ -139,7 +139,7 @@ API 는 이 목록 밖의 코드를 내지 않는다.
 | `RELEASE_SETTING_NOT_ALLOWED` | 409 | 출시 설정을 바꾸지 않았다(#331, ADR-0175) — 아무것도 쓰지 않았고, 승인이 거절되면 요청은 대기로 남는다(반려하거나 요청자가 철회한다). `details.reason` 이 까닭을 말한다 — `request_pending`(그 항목에 결정을 기다리는 2인 변경 요청이 이미 있다. 항목마다 하나), `stale`(요청 뒤 항목의 상태·값이 바뀌어 요청이 본 값과 다르다), `requester_ineligible`(요청한 관리자가 더는 관리자가 아니거나 탈퇴했다). |
 | `INTERNAL` | 500 | 그 밖의 서버 오류. 본문에 내부 사정을 담지 않는다. |
 
-## 오퍼레이션 (378개)
+## 오퍼레이션 (379개)
 
 태그별로 묶었고, 태그 안의 순서는 OpenAPI 문서의 경로 순서 그대로다.
 
@@ -419,6 +419,7 @@ API 는 이 목록 밖의 코드를 내지 않는다.
 | GET | `/api/v1/admin/operations/failures` | 정산 실패 (145-4, 145-8): settling markets whose payout failed or waits on a ledger hold (the public 지급 지연), markets an automatic transition left untouched for 30 minutes (처리 멈춤) and settled or cancelled markets whose bot recall failed, oldest first | 🔒 | `VALIDATION_ERROR`, `UNAUTHENTICATED`, `FORBIDDEN`, `ONBOARDING_REQUIRED`, `RATE_LIMITED` |
 | POST | `/api/v1/admin/markets/{id}/settlement-retries` | Run one payout attempt of a settling market now (정산 다시 시도), by one admin with a reason: the same checks as the worker’s automatic retry every minute, nothing of the payout or the checks changeable. 200 answers the attempt’s outcome — `settled`, or `failed` with the step’s error and attempts — and both are recorded with the reason | 🔒 | `VALIDATION_ERROR`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `ONBOARDING_REQUIRED`, `TRANSACTION_BUSY`, `RATE_LIMITED` |
 | GET | `/api/v1/admin/markets/{id}/work-history` | 시장별 작업 이력 (145-5): the market’s admin actions, approval requests and decisions, the records bound to it and its system events (actor null, 시스템), oldest first, each with its actor, time and reason or the basis that stands for one; `kind` keeps one of 수정·중단·판정·지급·그 밖. Bot controls and themes are not in it; an unknown market is empty | 🔒 | `VALIDATION_ERROR`, `UNAUTHENTICATED`, `FORBIDDEN`, `ONBOARDING_REQUIRED`, `RATE_LIMITED` |
+| GET | `/api/v1/admin/observation-metrics/beta` | 베타 운영 지표 (#466). 선택한 한국 날짜 또는 그 날짜가 속한 월요일 기준 주의 체결·호가·승인·대사 집계와 관측한 위험 최댓값. 기본은 한국 시각 오늘. | 🔒 | `VALIDATION_ERROR`, `UNAUTHENTICATED`, `FORBIDDEN`, `ONBOARDING_REQUIRED`, `RATE_LIMITED` |
 | GET | `/api/v1/admin/observation-metrics` | 관측 지표 (#96, #151): 첫 체결 전환, 정산 후 재참여 (7×24h cohorts), 유효 토론 and 신고 처리 시간 (cases, nearest-rank median and 90th percentile, pending targets), 관심 등록 후 재방문 (first watch, a detail visit on a KST date D+1…D+7) and 결과 조회 (a trader of a market whose provisional result was first published, a visit on D…D+7) per KST week over the latest 12 weeks, newest first, recounted from the records on every read. Bots, and accounts that were admins when they acted, are left out; counts only, no account or item named | 🔒 | `UNAUTHENTICATED`, `FORBIDDEN`, `ONBOARDING_REQUIRED`, `RATE_LIMITED` |
 | GET | `/api/v1/admin/signup-allowlist` | The signup allowlist: its entries (id and time added, never a number), how many open accounts verified a number off it, and the clear waiting for a decision | 🔒 | `UNAUTHENTICATED`, `FORBIDDEN`, `ONBOARDING_REQUIRED`, `RATE_LIMITED` |
 | POST | `/api/v1/admin/signup-allowlist` | Add numbers to the signup allowlist with one reason (recorded); a bad number refuses them all, one already on it is skipped | 🔒 | `VALIDATION_ERROR`, `UNAUTHENTICATED`, `FORBIDDEN`, `ONBOARDING_REQUIRED`, `RATE_LIMITED` |

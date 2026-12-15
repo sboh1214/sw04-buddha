@@ -137,3 +137,4 @@ export * from './issue-draft-candidate.js';
 export * from './draft-generation.js';
 export * from './series-plans.js';
 export * from './generation-text.js';
+export * from './beta-metrics.js';

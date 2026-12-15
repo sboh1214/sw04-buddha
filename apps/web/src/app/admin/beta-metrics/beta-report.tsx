@@ -1,0 +1,246 @@
+import { type AdminBetaMetrics, formatCoin } from '@buddha/shared';
+import { Badge, Heading, HStack, SimpleGrid, Stack, Text } from '@chakra-ui/react';
+import { copy } from '@/copy';
+import { observationAsOf } from '@/lib/admin-observation-metrics';
+import { isoToKstLocal } from '@/lib/datetime';
+
+const number = (n: string | bigint) => BigInt(n).toLocaleString('ko-KR');
+const contracts = (value: string) => copy.adminBetaContracts.replace('{n}', number(value));
+const loss = (value: string | null) =>
+  value === null ? copy.adminObservationNoData : formatCoin(BigInt(value));
+
+// A current period can end during its first minute. Retain the exact
+// cutoff rather than presenting it as an empty interval.
+function boundary(iso: string) {
+  const seconds = new Date(iso)
+    .toISOString()
+    .slice(16, 23)
+    .replace(/\.000$/, '');
+  return isoToKstLocal(iso).replace('T', ' ') + (seconds === ':00' ? '' : seconds);
+}
+
+// Same tenths-of-a-percent rounding as 관측 지표, with exact aggregate counts.
+function percent(part: string, total: string) {
+  const denominator = BigInt(total);
+  if (!denominator) return copy.adminObservationNoTarget;
+  const tenths = (1_000n * BigInt(part) + denominator / 2n) / denominator;
+  return `${tenths / 10n}.${tenths % 10n}%`;
+}
+
+function duration(value: string | bigint) {
+  const ms = BigInt(value);
+  const hours = ms / 3_600_000n;
+  const minutes = (ms / 60_000n) % 60n;
+  const fraction = String(ms % 1_000n)
+    .padStart(3, '0')
+    .replace(/0+$/, '');
+  const seconds = String((ms / 1_000n) % 60n) + (fraction ? `.${fraction}` : '');
+  return [
+    hours && copy.adminObservationElapsedHours.replace('{n}', number(hours)),
+    minutes && copy.adminObservationElapsedMinutes.replace('{n}', number(minutes)),
+    (seconds !== '0' || !ms) && copy.adminBetaSeconds.replace('{n}', seconds),
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+function Metric({
+  id,
+  label,
+  value,
+  detail,
+  hint,
+  attention,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  detail?: string;
+  hint?: string;
+  attention?: boolean;
+}) {
+  return (
+    <Stack
+      gap="1"
+      minW="0"
+      borderWidth="1px"
+      borderRadius="md"
+      p="3"
+      bg={attention ? 'red.subtle' : 'bg.panel'}
+      data-testid={`beta-${id}`}
+    >
+      <HStack flexWrap="wrap" justify="space-between">
+        <Heading as="h5" size="sm">
+          {label}
+        </Heading>
+        {attention && (
+          <Badge colorPalette="red" variant="solid">
+            {copy.adminBetaReview}
+          </Badge>
+        )}
+      </HStack>
+      <Text fontWeight="semibold" fontSize="xl">
+        {value}
+      </Text>
+      {detail && <Text fontSize="sm">{detail}</Text>}
+      {hint && (
+        <Text fontSize="sm" color="fg.muted">
+          {hint}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+function Ratio({
+  id,
+  label,
+  hint,
+  part,
+  total,
+  time,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  part: string;
+  total: string;
+  time?: boolean;
+}) {
+  const format = time ? duration : contracts;
+  return (
+    <Metric
+      id={id}
+      label={label}
+      hint={hint}
+      value={percent(part, total)}
+      detail={`${format(part)} / ${format(total)}`}
+    />
+  );
+}
+
+export function BetaReport({ data }: { data: AdminBetaMetrics }) {
+  const { activity, risk } = data;
+  const approvals = BigInt(activity.approvalCount);
+  const average = approvals
+    ? duration((BigInt(activity.approvalMs) + approvals / 2n) / approvals)
+    : copy.adminObservationNoTarget;
+
+  return (
+    <Stack
+      gap="5"
+      minW="0"
+      wordBreak="keep-all"
+      overflowWrap="anywhere"
+      fontVariantNumeric="tabular-nums"
+    >
+      <Stack gap="1" role="status">
+        <Text fontWeight="medium" data-testid="beta-range">
+          {copy.adminBetaRange
+            .replace('{from}', boundary(data.from))
+            .replace('{to}', boundary(data.to))}
+        </Text>
+        <Text color="fg.muted" fontSize="sm" data-testid="beta-as-of">
+          {observationAsOf(data.asOf)}
+        </Text>
+      </Stack>
+
+      <Stack as="section" gap="2">
+        <Heading as="h4" size="md">
+          {copy.adminBetaLiquidity}
+        </Heading>
+        <SimpleGrid columns={{ base: 1, md: 2 }} gap="3">
+          <Ratio
+            id="bot-fill"
+            label={copy.adminBetaBotFill}
+            hint={copy.adminBetaBotFillHint}
+            part={activity.botFilledQty}
+            total={activity.botPostedQty}
+          />
+          <Ratio
+            id="member-sell"
+            label={copy.adminBetaMemberSell}
+            hint={copy.adminBetaMemberSellHint}
+            part={activity.memberSoldQty}
+            total={activity.memberSellQty}
+          />
+          <Ratio
+            id="two-sided"
+            label={copy.adminBetaTwoSided}
+            hint={copy.adminBetaTwoSidedHint}
+            part={activity.twoSidedMs}
+            total={activity.openMs}
+            time
+          />
+          <Ratio
+            id="bot-two-sided"
+            label={copy.adminBetaBotTwoSided}
+            hint={copy.adminBetaBotTwoSidedHint}
+            part={activity.botTwoSidedMs}
+            total={activity.openMs}
+            time
+          />
+        </SimpleGrid>
+      </Stack>
+
+      <Stack as="section" gap="2">
+        <Heading as="h4" size="md">
+          {copy.adminBetaLoss}
+        </Heading>
+        <Text fontSize="sm" color="fg.muted">
+          {copy.adminBetaLossHint}
+        </Text>
+        <SimpleGrid columns={{ base: 1, md: 2 }} gap="3">
+          <Metric id="risk-held" label={copy.adminBetaHeld} value={loss(risk.maxHeldLossCoin)} />
+          <Metric
+            id="risk-reserved"
+            label={copy.adminBetaReserved}
+            value={loss(risk.maxReservedLossCoin)}
+          />
+        </SimpleGrid>
+        <Text fontSize="sm" data-testid="beta-risk-samples">
+          {copy.adminBetaSamples
+            .replace('{n}', number(risk.observations))
+            .replace('{missed}', number(risk.missed))}
+        </Text>
+        {risk.missed !== '0' && (
+          <Text color="orange.fg" fontSize="sm">
+            {copy.adminBetaMissed}
+          </Text>
+        )}
+      </Stack>
+
+      <Stack as="section" gap="2">
+        <Heading as="h4" size="md">
+          {copy.adminBetaMismatch}
+        </Heading>
+        <SimpleGrid columns={{ base: 1, md: 3 }} gap="3">
+          {(
+            [
+              ['assets', copy.adminBetaAssets, activity.assetMismatches],
+              ['collateral', copy.adminBetaCollateral, activity.collateralMismatches],
+              ['settlement', copy.adminBetaSettlement, activity.settlementMismatches],
+            ] as const
+          ).map(([field, label, count]) => (
+            <Metric
+              key={field}
+              id={`mismatch-${field}`}
+              label={label}
+              value={copy.adminBetaCount.replace('{n}', number(count))}
+              attention={count !== '0'}
+            />
+          ))}
+        </SimpleGrid>
+      </Stack>
+
+      <Metric
+        id="approval"
+        label={copy.adminBetaApproval}
+        value={average}
+        detail={copy.adminBetaApprovalHint
+          .replace('{n}', number(approvals))
+          .replace('{duration}', duration(activity.approvalMs))}
+      />
+    </Stack>
+  );
+}

@@ -1,4 +1,4 @@
-import { CONTRACT_TERMS, reservedPnl, worstLoss, type BookOrder } from '@buddha/shared';
+import { CONTRACT_TERMS, reservedPnl, resultPnl, worstLoss, type BookOrder } from '@buddha/shared';
 import { and, eq, isNotNull, isNull, ne, not, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { isHumanAccountSql, marketMakerAccountId } from './account-types.js';
@@ -67,7 +67,20 @@ export function marketMakerLossAssessment(tx: Tx, replacing?: Replacement) {
   return readLosses(tx, { kind: 'budget', replacing });
 }
 
-async function readLosses(tx: Tx, scope: Scope) {
+// The reservation cache omits the held-only amount. During the minute
+// audit, reconstruct both totals together even on a cache hit. Never
+// publish a partial sum as an observed peak.
+export async function observedMakerLosses(tx: Tx) {
+  const sample = { held: 0n };
+  const result = await readLosses(
+    tx,
+    { kind: 'reservations', ownerId: await marketMakerAccountId(tx) },
+    sample,
+  );
+  return result.complete ? { held: sample.held, reserved: result.reserved } : null;
+}
+
+async function readLosses(tx: Tx, scope: Scope, sample?: { held: bigint }) {
   const funds = alias(ledgerAccounts, 'other_funds');
   const cached = marketMakerReservations;
   // A closed market still carries risk until the Coin step commits. #414
@@ -185,7 +198,7 @@ async function readLosses(tx: Tx, scope: Scope) {
       marketSettlementSteps,
       and(eq(marketSettlementSteps.marketId, markets.id), eq(marketSettlementSteps.step, 'coin')),
     )
-    .leftJoin(cached, and(not(realized), eq(cached.marketId, funds.marketId)))
+    .leftJoin(cached, sample ? sql`false` : and(not(realized), eq(cached.marketId, funds.marketId)))
     .leftJoin(
       balances,
       and(scope.kind === 'reservations' ? missing : undefined, eq(balances.accountId, funds.id)),
@@ -243,6 +256,7 @@ async function readLosses(tx: Tx, scope: Scope) {
       continue;
     }
     const book = assets.book({ invested: row.invested ?? '0', recovered: row.recovered ?? '0' });
+    if (sample) sample.held += worstLoss(resultPnl(book, CONTRACT_TERMS));
     total.reserved += worstLoss(reservedPnl(book, assets.liveOrders, CONTRACT_TERMS));
   }
   if (!replacementChecked) total.complete = false;

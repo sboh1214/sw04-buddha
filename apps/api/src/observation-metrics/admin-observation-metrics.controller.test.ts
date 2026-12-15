@@ -37,6 +37,7 @@ import {
   OBSERVATION_METRICS,
   OBSERVATION_WEEKS_SHOWN,
   adminObservationMetricsSchema,
+  adminBetaMetricsSchema,
   kstDateOf,
   kstWeekStartOf,
   observationWeekFlags,
@@ -65,11 +66,14 @@ type Res = { statusCode: number; body: string; json: <T>() => T };
 const weekOf = (instant: Date) => kstDateOf(kstWeekStartOf(instant));
 
 describe('the routes #96 adds (static)', () => {
-  it('are the one read, nothing that writes', () => {
+  it('are the two reads, nothing that writes', () => {
     const added = discoverRoutes()
       .map((route) => route.key)
       .filter((key) => /observation/.test(key));
-    expect(added).toEqual(['GET /admin/observation-metrics']);
+    expect(added.sort()).toEqual([
+      'GET /admin/observation-metrics',
+      'GET /admin/observation-metrics/beta',
+    ]);
   });
 
   it('leaves `readObservationMetrics` to the admin service alone (95-10: no member surface)', () => {
@@ -240,6 +244,44 @@ describe.skipIf(!hasTestInfra)('관측 지표 (integration)', () => {
     fills: (await t.db.select({ n: count() }).from(schema.fills))[0]!.n,
     profiles: (await t.db.select({ n: count() }).from(schema.profiles))[0]!.n,
     visits: (await readVisits(t.db)).length,
+  });
+
+  it('restricts beta aggregates to admins and bounds day and Monday-week windows by the database clock (#466)', async () => {
+    const beta = (suffix = '', cookie: string | null = admin.cookie) =>
+      t.app.inject({
+        method: 'GET',
+        url: '/api/v1/admin/observation-metrics/beta' + suffix,
+        headers: cookie === null ? {} : { cookie },
+      });
+    expect((await beta('', null)).statusCode).toBe(401);
+    expect((await beta('', (await onboarded()).cookie)).statusCode).toBe(403);
+    for (const bad of [
+      '?period=month',
+      '?date=2023-02-29',
+      '?date=2099-01-01',
+      '?period=day&period=week',
+    ]) {
+      const res = await beta(bad);
+      expect(res.statusCode, res.body).toBe(400);
+    }
+    const read = async (suffix = '') =>
+      adminBetaMetricsSchema.parse(dataOf<unknown>(await beta(suffix)));
+    const today = await read();
+    expect(today.period).toBe('day');
+    expect(today.date).toBe(kstDateOf(new Date(today.asOf)));
+    expect(today.to).toBe(today.asOf);
+    expect(await read('?date=2024-03-03&period=week')).toMatchObject({
+      period: 'week',
+      date: '2024-03-03',
+      from: '2024-02-25T15:00:00.000Z',
+      to: '2024-03-03T15:00:00.000Z',
+      activity: { openMs: '0', approvalCount: '0', memberSellQty: '0' },
+      risk: { observations: '0', missed: '0', maxHeldLossCoin: null, maxReservedLossCoin: null },
+    });
+    expect(await read('?date=2024-02-29')).toMatchObject({
+      from: '2024-02-28T15:00:00.000Z',
+      to: '2024-02-29T15:00:00.000Z',
+    });
   });
 
   it('is every admin’s and nobody else’s: 401 without a session, 403 for a member (95-10, #171)', async () => {

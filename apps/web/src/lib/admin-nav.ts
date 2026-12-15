@@ -124,6 +124,7 @@ export const ADMIN_NAV: readonly AdminNavArea[] = [
       // #396 (ADR-0217): the design preview, after D32's screens but before 관측 지표, which
       // ADR-0169 (96-7) keeps at the end of the menu.
       link('/admin/design', copy.adminDesign),
+      link('/admin/beta-metrics', copy.adminBetaMetrics),
       link('/admin/observation-metrics', copy.adminObservationMetrics),
     ],
   },

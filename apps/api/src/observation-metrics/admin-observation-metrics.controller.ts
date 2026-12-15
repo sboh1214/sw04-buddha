@@ -1,6 +1,13 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { adminObservationMetricsSchema, type AdminObservationMetrics } from '@buddha/shared';
+import {
+  adminBetaMetricsSchema,
+  adminBetaMetricsQuerySchema,
+  type AdminBetaMetrics,
+  type AdminBetaMetricsQuery,
+  adminObservationMetricsSchema,
+  type AdminObservationMetrics,
+} from '@buddha/shared';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { SessionGuard } from '../auth/session.guard.js';
 import { ApiData, ApiErrors } from '../common/openapi/api-response.decorators.js';
@@ -24,6 +31,20 @@ import { ObservationMetricsService } from './observation-metrics.service.js';
 @UseGuards(SessionGuard, AdminGuard, OnboardedGuard)
 export class AdminObservationMetricsController {
   constructor(private readonly metrics: ObservationMetricsService) {}
+
+  @Get('beta')
+  @ApiOperation({
+    operationId: 'getAdminBetaMetrics',
+    summary:
+      '베타 운영 지표 (#466). 선택한 한국 날짜 또는 그 날짜가 속한 월요일 기준 주의 체결·호가·승인·대사 집계와 관측한 위험 최댓값. 기본은 한국 시각 오늘.',
+  })
+  @ApiData(adminBetaMetricsSchema)
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
+  getAdminBetaMetrics(
+    @Query({ schema: adminBetaMetricsQuerySchema }) query: AdminBetaMetricsQuery,
+  ): Promise<AdminBetaMetrics> {
+    return this.metrics.beta(query);
+  }
 
   @Get()
   @ApiOperation({
