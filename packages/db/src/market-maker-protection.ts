@@ -17,7 +17,13 @@ export type MarketMakerProtectionInput = Pick<
   'marketId' | 'reason' | 'liquidityVersion' | 'controlGeneration'
 >;
 export type MarketMakerProtectionResult =
-  | { outcome: 'entered'; generation: bigint; bookChanged: boolean; cancelledOrderIds: string[] }
+  | {
+      outcome: 'entered';
+      generation: bigint;
+      bookChanged: boolean;
+      cancelledOrderIds: string[];
+      expiredOrderIds: string[];
+    }
   | {
       outcome: 'unchanged';
       reason:
@@ -37,14 +43,14 @@ export async function enterMarketMakerProtection(
   tx: Tx,
   input: MarketMakerProtectionInput,
 ): Promise<MarketMakerProtectionResult> {
-  const { marketId } = input;
-  await lockMarket(tx, marketId);
+  await lockMarket(tx, input.marketId);
   const [market] = await tx
-    .select({ status: markets.status, closeAt: markets.closeAt })
+    .select({ id: markets.id, status: markets.status, closeAt: markets.closeAt })
     .from(markets)
-    .where(eq(markets.id, marketId))
+    .where(eq(markets.id, input.marketId))
     .for('update');
   if (market?.status !== 'open') return { outcome: 'unchanged', reason: 'not_trading' };
+  const marketId = market.id;
   const config = await readMarketMakerConfig(tx, marketId);
   if (!config || !runsM15Rules(config)) return { outcome: 'unchanged', reason: 'unmarked' };
   const runtime = await readMarketMakerRuntime(tx, marketId);
@@ -83,12 +89,14 @@ export async function enterMarketMakerProtection(
     }
   }
   const cancelledOrderIds: string[] = [];
+  const expiredOrderIds: string[] = [];
   for (const order of live) {
     if (keep.has(order.id)) continue;
     const result = await cancelOrder(tx, { ownerId, orderId: order.id, reason: 'by_owner' });
     if (result.kind !== 'cancelled')
       throw new Error('MM protection could not remove an unsafe order');
-    cancelledOrderIds.push(order.id);
+    if (result.order.status === 'expired') expiredOrderIds.push(order.id);
+    else cancelledOrderIds.push(order.id);
   }
   await tx.insert(events).values({
     marketId,
@@ -103,7 +111,8 @@ export async function enterMarketMakerProtection(
   return {
     outcome: 'entered',
     generation: refresh.generation,
-    bookChanged: cancelledOrderIds.length > 0,
+    bookChanged: cancelledOrderIds.length + expiredOrderIds.length > 0,
+    expiredOrderIds,
     cancelledOrderIds,
   };
 }

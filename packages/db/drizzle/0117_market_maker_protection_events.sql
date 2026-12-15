@@ -31,7 +31,14 @@ BEGIN
     FROM markets m
     JOIN market_maker_runtime r ON r.market_id = m.id
     JOIN market_liquidity_versions v ON v.market_id = m.id AND v.version = m.current_liquidity_version
-    WHERE m.id = NEW.market_id AND m.status = 'open' AND v.m15_rules
+    WHERE m.id = NEW.market_id AND m.status = 'open' AND v.m15_rules AND r.desired_enabled
+      AND m.close_at > clock_timestamp()
+      AND NOT EXISTS (SELECT 1 FROM reconciliation_holds h WHERE h.market_id = m.id AND h.recovered_at IS NULL)
+      AND NOT EXISTS (
+        SELECT 1 FROM market_pauses p
+        WHERE p.market_id = m.id AND p.reason = 'ledger_failure'
+          AND (p.ended_at IS NULL OR p.end_kind = 'closed_at_close')
+          AND NOT EXISTS (SELECT 1 FROM reconciliation_recoveries rc WHERE rc.legacy_pause_id = p.id))
       AND v.version = NEW.liquidity_version AND r.control_generation = NEW.control_generation
     FOR UPDATE OF m;
   IF NOT FOUND THEN
