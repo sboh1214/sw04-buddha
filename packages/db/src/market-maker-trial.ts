@@ -5,6 +5,8 @@ import { lockOrderHolders } from './contracts.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { assertMarketMakerControlAdmin, MarketMakerControlError } from './market-maker-control.js';
+import { trialSignalPending } from './market-maker-protection-signals.js';
+import { latestTrial } from './market-maker-trial-observation.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { readMarketMakerStageSettings } from './market-maker-settings.js';
@@ -15,6 +17,7 @@ import {
   marketMakerLossWindows,
   marketMakerProtectionEvents,
   marketMakerRuntime,
+  marketMakerTrialObservations,
   markets,
 } from './schema/index.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
@@ -23,18 +26,15 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /** #420. One current administrator approves one incident. No control
  * request is manufactured and no treasury or inventory value is reset. */
-export async function approveMarketMakerTrial(
-  tx: Tx,
-  input: {
-    marketId: string;
-    adminId: string;
-    baseVersion: number;
-    baseControlGeneration: string;
-    incidentKey: string;
-    reason: string;
-  },
-) {
-  const { marketId, adminId, incidentKey, baseVersion, baseControlGeneration } = input;
+type Decision = {
+  marketId: string;
+  adminId: string;
+  baseVersion: number;
+  baseControlGeneration: string;
+  reason: string;
+};
+async function verifyTrialDecision(tx: Tx, input: Decision) {
+  const { marketId, adminId, baseVersion, baseControlGeneration } = input;
   const reason = input.reason.trim();
   if (!reason || reason.length > 500) throw new MarketMakerControlError('approval');
   await lockMarket(tx, marketId);
@@ -72,6 +72,12 @@ export async function approveMarketMakerTrial(
     .from(marketMakerRuntime)
     .where(eq(marketMakerRuntime.marketId, marketId));
   if (!evidence?.valid) throw new MarketMakerControlError('assets');
+  return { runtime, config, market, evidence, risk, reason };
+}
+
+export async function approveMarketMakerTrial(tx: Tx, input: Decision & { incidentKey: string }) {
+  const { marketId, adminId, incidentKey, baseVersion, baseControlGeneration } = input;
+  const { runtime, config, market, evidence, risk, reason } = await verifyTrialDecision(tx, input);
   if (!evidence.key || evidence.key !== incidentKey) throw new MarketMakerControlError('stale');
   // No live quote may be silently reclassified as part of a new approval.
   for (const order of risk.liveOrders) {
@@ -129,4 +135,56 @@ export async function approveMarketMakerTrial(
     })
     .where(eq(marketMakerRuntime.marketId, marketId));
   return { generation, bookChanged: risk.liveOrders.length > 0, performedAt };
+}
+
+/** #421. The last successful trial remains capped until this separate
+ * decision. Neither positions nor outstanding orders nor loss timers reset. */
+export async function expandMarketMakerTrial(tx: Tx, input: Decision) {
+  const { marketId, adminId, baseVersion, baseControlGeneration } = input;
+  const { runtime, market, evidence, risk, reason } = await verifyTrialDecision(tx, input);
+  const trial = await latestTrial(tx, marketId);
+  if (
+    evidence.key ||
+    !runtime.desiredEnabled ||
+    runtime.state === 'error' ||
+    !trial?.window?.passedAt ||
+    risk.trialRemainingQty === undefined
+  )
+    throw new MarketMakerControlError('state');
+  if (await trialSignalPending(tx, marketId, risk.book)) throw new MarketMakerControlError('state');
+  const performedAt = await clockTimestamp(tx);
+  if (market.closeAt <= performedAt) throw new MarketMakerControlError('close_passed');
+  const generation = runtime.generation + 1n,
+    controlGeneration = runtime.controlGeneration + 1n;
+  const [action] = await tx
+    .insert(adminActions)
+    .values({
+      adminId,
+      type: 'market_maker_trial_expand',
+      targetType: 'market',
+      targetId: marketId,
+      payload: { baseVersion, baseControlGeneration, trialId: String(trial.id), reason },
+      createdAt: performedAt,
+    })
+    .returning({ id: adminActions.id });
+  await tx
+    .update(marketMakerTrialObservations)
+    .set({
+      expansionActionId: action!.id,
+      expansionGeneration: generation,
+      expansionControlGeneration: controlGeneration,
+    })
+    .where(eq(marketMakerTrialObservations.trialId, trial.id));
+  await tx
+    .update(marketMakerRuntime)
+    .set({
+      controlGeneration,
+      generation,
+      desiredEnabled: true,
+      state: 'waiting',
+      reason: null,
+      updatedAt: performedAt,
+    })
+    .where(eq(marketMakerRuntime.marketId, marketId));
+  return { generation, bookChanged: false, performedAt };
 }

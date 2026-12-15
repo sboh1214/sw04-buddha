@@ -56,6 +56,7 @@ import { readBotOrderTtlSeconds } from './market-maker-settings.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readMarketMakerRiskWithConfig } from './market-maker-risk.js';
 import { lossBudgetRoom } from './market-maker-loss-budget.js';
+import { observeTrialOrder } from './market-maker-trial-observation.js';
 import { pendingProtection } from './market-maker-protection.js';
 import { prepareMakerProtection } from './market-maker-protection-signals.js';
 import { prepareBotReservation, type CycleReservation } from './market-maker-reservation.js';
@@ -668,7 +669,14 @@ export async function placeOrder(
   const incomingOwner = { id: owner.id, human: owner.human };
   const protectionCheck =
     runtime?.desiredEnabled && snapshot?.kind === 'ready' && !snapshot.decreaseOnly
-      ? await prepareMakerProtection(tx, marketId, snapshot.book, config, options.registry)
+      ? await prepareMakerProtection(
+          tx,
+          marketId,
+          snapshot.book,
+          config,
+          options.registry,
+          snapshot.trialDeadline,
+        )
       : null;
   // Take the growth lock only after holder locks, before the final clock
   // read. A timed book may lose orders while a standalone placement waits.
@@ -926,6 +934,13 @@ export async function placeOrder(
         })
       : null;
   if (entry) cancelledBotOrderIds.push(...entry.cancelledOrderIds);
+  else if (
+    snapshot?.kind === 'ready' &&
+    snapshot.trialRemainingQty !== undefined &&
+    (makerFilled || (!owner.human && isLiveOrderStatus(order.status)))
+  ) {
+    await observeTrialOrder(tx, marketId, order, made, !owner.human, options.registry);
+  }
   const refresh =
     entry ??
     (makerFilled || cancelledBotOrderIds.length > 0

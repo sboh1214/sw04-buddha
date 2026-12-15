@@ -1,0 +1,231 @@
+CREATE TABLE "market_maker_trial_observations" (
+	"trial_id" bigint PRIMARY KEY NOT NULL,
+	"first_order_id" uuid NOT NULL,
+	"started_at" timestamp (3) with time zone NOT NULL,
+	"deadline" timestamp (3) with time zone NOT NULL,
+	"window_seconds" integer NOT NULL,
+	"min_qty" integer NOT NULL,
+	"bias_bp" integer NOT NULL,
+	"passed_at" timestamp (3) with time zone,
+	"total_qty" bigint NOT NULL,
+	"net_qty" bigint NOT NULL,
+	"expansion_action_id" uuid,
+	"expansion_generation" bigint,
+	"expansion_control_generation" bigint,
+	CONSTRAINT "market_maker_trial_window_check" CHECK ("market_maker_trial_observations"."window_seconds">0 AND "market_maker_trial_observations"."min_qty">0 AND "market_maker_trial_observations"."bias_bp" BETWEEN 0 AND 10000
+    AND "market_maker_trial_observations"."deadline"="market_maker_trial_observations"."started_at" + "market_maker_trial_observations"."window_seconds" * interval '1 second'
+    AND "market_maker_trial_observations"."total_qty">=abs("market_maker_trial_observations"."net_qty") AND ("market_maker_trial_observations"."total_qty"-"market_maker_trial_observations"."net_qty")%2=0
+    AND ("market_maker_trial_observations"."passed_at" IS NULL OR ("market_maker_trial_observations"."passed_at" >= "market_maker_trial_observations"."started_at" AND "market_maker_trial_observations"."passed_at"<"market_maker_trial_observations"."deadline"
+      AND "market_maker_trial_observations"."total_qty">="market_maker_trial_observations"."min_qty" AND abs("market_maker_trial_observations"."net_qty")::numeric*10000<="market_maker_trial_observations"."total_qty"::numeric*"market_maker_trial_observations"."bias_bp"))
+    AND (("market_maker_trial_observations"."expansion_action_id" IS NULL AND "market_maker_trial_observations"."expansion_generation" IS NULL AND "market_maker_trial_observations"."expansion_control_generation" IS NULL)
+      OR ("market_maker_trial_observations"."expansion_action_id" IS NOT NULL AND "market_maker_trial_observations"."passed_at" IS NOT NULL AND "market_maker_trial_observations"."expansion_generation" IS NOT NULL AND "market_maker_trial_observations"."expansion_control_generation" IS NOT NULL)))
+);
+--> statement-breakpoint
+ALTER TABLE "market_maker_protection_events" DROP CONSTRAINT "market_maker_protection_transition_check";--> statement-breakpoint
+ALTER TABLE "market_maker_trial_observations" ADD CONSTRAINT "market_maker_trial_observations_trial_id_market_maker_protection_events_id_fk" FOREIGN KEY ("trial_id") REFERENCES "public"."market_maker_protection_events"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "market_maker_trial_observations" ADD CONSTRAINT "market_maker_trial_observations_first_order_id_orders_id_fk" FOREIGN KEY ("first_order_id") REFERENCES "public"."orders"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "market_maker_trial_observations" ADD CONSTRAINT "market_maker_trial_observations_expansion_action_id_admin_actions_id_fk" FOREIGN KEY ("expansion_action_id") REFERENCES "public"."admin_actions"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "market_maker_trial_deadline_idx" ON "market_maker_trial_observations" USING btree ("deadline") WHERE "market_maker_trial_observations"."passed_at" IS NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "market_maker_trial_expansion_idx" ON "market_maker_trial_observations" USING btree ("expansion_action_id");--> statement-breakpoint
+ALTER TABLE "market_maker_protection_events" ADD CONSTRAINT "market_maker_protection_transition_check" CHECK ((
+        "market_maker_protection_events"."state"='protected' AND "market_maker_protection_events"."reason" IN ('directional_flow','cumulative_risk','trial_timeout')
+        AND "market_maker_protection_events"."trial_action_id" IS NULL AND "market_maker_protection_events"."trial_after_fill_id" IS NULL
+        AND "market_maker_protection_events"."trial_start_imbalance" IS NULL AND "market_maker_protection_events"."trial_fault_count" IS NULL
+        AND "market_maker_protection_events"."trial_generation" IS NULL
+      ) OR (
+        "market_maker_protection_events"."state"='trial' AND "market_maker_protection_events"."reason"='trial_approved' AND "market_maker_protection_events"."trial_action_id" IS NOT NULL
+        AND "market_maker_protection_events"."trial_after_fill_id" IS NOT NULL AND "market_maker_protection_events"."trial_after_fill_id">=0
+        AND "market_maker_protection_events"."trial_start_imbalance" IS NOT NULL
+        AND "market_maker_protection_events"."trial_fault_count" IS NOT NULL AND "market_maker_protection_events"."trial_fault_count">=0
+        AND "market_maker_protection_events"."trial_generation" IS NOT NULL AND "market_maker_protection_events"."trial_generation">=2
+      ));
+--> statement-breakpoint
+CREATE OR REPLACE FUNCTION market_maker_trial_fault_count(mid uuid) RETURNS bigint
+LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
+  SELECT r.control_generation-1
+    - (SELECT count(*) FROM market_maker_controls c WHERE c.market_id=mid)
+    - (SELECT count(*) FROM market_maker_protection_events t WHERE t.market_id=mid AND t.state='trial')
+    - (SELECT count(*) FROM market_maker_trial_observations ob JOIN market_maker_protection_events t
+       ON t.id=ob.trial_id WHERE t.market_id=mid AND ob.expansion_action_id IS NOT NULL)
+    + (SELECT count(*) FROM market_pauses p WHERE p.market_id=mid AND p.reason='ledger_failure')
+    + (SELECT count(*) FROM reconciliation_holds h LEFT JOIN reconciliation_results a ON a.id=h.failure_result_id
+       WHERE h.market_id=mid AND (h.legacy_pause_id IS NOT NULL OR a.facts->>'status' IN ('open','paused')))
+    FROM market_maker_runtime r WHERE r.market_id=mid
+$$;
+--> statement-breakpoint
+CREATE OR REPLACE FUNCTION market_maker_runtime_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+  IF TG_OP='DELETE' THEN RAISE EXCEPTION 'market maker runtime is retained' USING ERRCODE='check_violation'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtext(NEW.market_id::text));
+  IF TG_OP='INSERT' THEN
+    IF NOT NEW.desired_enabled OR NEW.control_generation<>1 OR NEW.generation<>1 OR NEW.completed_generation<>0 OR NEW.state<>'waiting'
+      OR NEW.reason IS NOT NULL OR NEW.consecutive_failures<>0 OR NEW.last_attempt_at IS NOT NULL
+      OR NEW.last_success_at IS NOT NULL OR NEW.last_failure_at IS NOT NULL OR NEW.last_error IS NOT NULL
+      OR NOT EXISTS(SELECT 1 FROM market_maker_allocations a WHERE a.market_id=NEW.market_id
+        AND a.applied_txid=pg_current_xact_id()::text AND a.liquidity_version=NEW.last_config_version
+        AND a.created_at=NEW.created_at AND a.created_at=NEW.updated_at) THEN
+      RAISE EXCEPTION 'runtime starts only with its fresh initial allocation' USING ERRCODE='check_violation';
+    END IF;
+  ELSE
+    IF NEW.market_id<>OLD.market_id OR NEW.created_at<>OLD.created_at
+      OR NEW.generation<OLD.generation OR NEW.generation>OLD.generation+1
+      OR NEW.completed_generation<OLD.completed_generation THEN
+      RAISE EXCEPTION 'runtime identity is fixed; generations only advance' USING ERRCODE='check_violation';
+    END IF;
+    -- #421. Expansion fences pending work the same way as a trial approval.
+    IF NEW.desired_enabled AND OLD.desired_enabled AND NEW.state='waiting' AND NEW.reason IS NULL
+      AND NEW.completed_generation=OLD.completed_generation
+      AND NEW.control_generation=OLD.control_generation+1 AND NEW.generation=OLD.generation+1
+      AND (NEW.last_attempt_at,NEW.last_success_at,NEW.last_failure_at,NEW.last_error,NEW.consecutive_failures,NEW.last_config_version)
+          IS NOT DISTINCT FROM (OLD.last_attempt_at,OLD.last_success_at,OLD.last_failure_at,OLD.last_error,OLD.consecutive_failures,OLD.last_config_version)
+      AND EXISTS(SELECT 1 FROM market_maker_trial_observations ob
+        JOIN market_maker_protection_events t ON t.id=ob.trial_id JOIN admin_actions a ON a.id=ob.expansion_action_id
+        WHERE t.market_id=NEW.market_id AND ob.expansion_control_generation=NEW.control_generation
+        AND ob.expansion_generation=NEW.generation AND a.created_at=NEW.updated_at
+        AND market_maker_control_current_write(ob.xmin) AND market_maker_control_current_write(a.xmin)) THEN
+      RETURN NEW;
+    END IF;
+    -- #420. Only the trial recorded in this transaction can reactivate
+    -- a stopped runtime or fence work of the previous control generation.
+    IF NEW.desired_enabled AND NEW.state='waiting' AND NEW.reason IS NULL
+      AND NEW.completed_generation=OLD.completed_generation
+      AND NEW.control_generation=OLD.control_generation+1 AND NEW.generation=OLD.generation+1
+      AND (NEW.last_attempt_at,NEW.last_success_at,NEW.last_failure_at,NEW.last_error,NEW.consecutive_failures,NEW.last_config_version)
+          IS NOT DISTINCT FROM (OLD.last_attempt_at,OLD.last_success_at,OLD.last_failure_at,OLD.last_error,OLD.consecutive_failures,OLD.last_config_version)
+      AND EXISTS(SELECT 1 FROM market_maker_protection_events t WHERE t.market_id=NEW.market_id
+        AND t.state='trial' AND t.control_generation=NEW.control_generation AND t.trial_generation=NEW.generation
+        AND t.created_at=NEW.updated_at AND market_maker_control_current_write(t.xmin)) THEN
+      RETURN NEW;
+    END IF;
+    IF EXISTS(SELECT 1 FROM market_maker_controls c WHERE c.market_id=NEW.market_id
+      AND c.applied_txid=pg_current_xact_id()::text AND c.before_control_generation=OLD.control_generation
+      AND c.after_control_generation=NEW.control_generation AND c.before_generation=OLD.generation
+      AND c.after_generation=NEW.generation AND c.before_desired_enabled=OLD.desired_enabled
+      AND c.after_desired_enabled=NEW.desired_enabled AND c.performed_at=NEW.updated_at
+      AND NEW.completed_generation=OLD.completed_generation
+      AND NEW.state=CASE WHEN NEW.desired_enabled THEN 'waiting' ELSE 'stopped' END
+      AND NEW.reason IS NOT DISTINCT FROM CASE WHEN c.action='stop' THEN 'operator_stopped' WHEN NEW.desired_enabled THEN NULL ELSE OLD.reason END
+      AND (NEW.last_attempt_at,NEW.last_success_at,NEW.last_failure_at,NEW.last_error,NEW.consecutive_failures,NEW.last_config_version)
+        IS NOT DISTINCT FROM (OLD.last_attempt_at,OLD.last_success_at,OLD.last_failure_at,OLD.last_error,OLD.consecutive_failures,OLD.last_config_version)) THEN RETURN NEW; END IF;
+    IF NEW.desired_enabled IS DISTINCT FROM OLD.desired_enabled
+      OR NEW.control_generation IS DISTINCT FROM OLD.control_generation THEN
+      -- Only a fresh exhausted failure may disable this bot. No raw resume path: #130 binds
+      -- that operation to another administrator's current, versioned approval.
+      IF NOT OLD.desired_enabled OR NEW.desired_enabled
+        OR NEW.control_generation<>OLD.control_generation+1 OR NEW.generation<>OLD.generation+1
+        OR NEW.completed_generation<>OLD.completed_generation
+        OR NEW.state<>'stopped' OR NEW.reason IS DISTINCT FROM 'retry_exhausted'
+        OR NOT EXISTS(SELECT 1 FROM market_maker_runs r WHERE r.market_id=NEW.market_id
+          AND r.control_generation=OLD.control_generation
+          AND r.generation>OLD.completed_generation AND r.generation<=OLD.generation
+          AND r.outcome='error' AND r.reason='retry_exhausted'
+          AND r.applied_txid=pg_current_xact_id()::text
+          AND r.finished_at=NEW.updated_at AND r.error=NEW.last_error) THEN
+        RAISE EXCEPTION 'runtime control needs a fresh exhausted failure or an approved control' USING ERRCODE='check_violation';
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+REVOKE DELETE ON market_maker_trial_observations FROM buddha_app;
+--> statement-breakpoint
+-- Freeze the first posted order and its policy. A pass must agree with
+-- actual fills of this episode, including a fill of the very first order.
+CREATE FUNCTION market_maker_trial_observation_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE t market_maker_protection_events%ROWTYPE; r market_maker_runtime%ROWTYPE;
+        first_seq bigint; total bigint; net bigint; latest timestamptz;
+BEGIN
+  SELECT * INTO STRICT t FROM market_maker_protection_events WHERE id=NEW.trial_id;
+  PERFORM pg_advisory_xact_lock(hashtext(t.market_id::text));
+  SELECT * INTO STRICT r FROM market_maker_runtime WHERE market_id=t.market_id;
+  IF t.state<>'trial' OR NOT r.desired_enabled OR
+     EXISTS(SELECT 1 FROM market_maker_protection_events e WHERE e.market_id=t.market_id AND e.id>t.id)
+     OR market_maker_trial_incident(t.market_id) IS NOT NULL THEN
+    RAISE EXCEPTION 'observation requires an active trial' USING ERRCODE='check_violation';
+  END IF;
+  IF TG_OP='INSERT' THEN
+    IF NEW.expansion_action_id IS NOT NULL OR NOT EXISTS (
+      SELECT 1 FROM orders o JOIN ledger_accounts a ON a.market_id=o.market_id AND a.owner_id=o.user_id
+      WHERE o.id=NEW.first_order_id AND o.market_id=t.market_id AND a.kind='market_maker_funds'
+      AND o.created_at=NEW.started_at AND o.created_at>=t.created_at AND market_maker_control_current_write(o.xmin)
+      AND (o.status IN ('open','partially_filled') OR o.filled_qty>0)
+    ) OR (SELECT count(*) FROM release_settings WHERE status<>'undecided'
+        AND ((key='market_maker.trial_window_seconds' AND value=to_jsonb(NEW.window_seconds))
+          OR (key='market_maker.trial_min_qty' AND value=to_jsonb(NEW.min_qty))
+          OR (key='market_maker.trial_bias_bp' AND value=to_jsonb(NEW.bias_bp))))<>3 THEN
+      RAISE EXCEPTION 'trial requires a fresh maker order and decided observation criteria' USING ERRCODE='check_violation';
+    END IF;
+  ELSE
+    IF (NEW.trial_id,NEW.first_order_id,NEW.started_at,NEW.deadline,NEW.window_seconds,NEW.min_qty,NEW.bias_bp)
+      IS DISTINCT FROM (OLD.trial_id,OLD.first_order_id,OLD.started_at,OLD.deadline,OLD.window_seconds,OLD.min_qty,OLD.bias_bp)
+      OR OLD.expansion_action_id IS NOT NULL OR NEW.total_qty<OLD.total_qty THEN
+      RAISE EXCEPTION 'trial window is fixed' USING ERRCODE='check_violation';
+    END IF;
+    IF OLD.passed_at IS NOT NULL THEN
+      IF (NEW.passed_at,NEW.total_qty,NEW.net_qty) IS DISTINCT FROM (OLD.passed_at,OLD.total_qty,OLD.net_qty)
+        OR NEW.expansion_control_generation IS DISTINCT FROM r.control_generation+1
+        OR NEW.expansion_generation IS DISTINCT FROM r.generation+1
+        OR NOT market_maker_control_assets_valid(t.market_id) OR market_maker_control_held(t.market_id)
+        OR r.state='error' OR NOT EXISTS (
+          SELECT 1 FROM admin_actions a JOIN profiles p ON p.user_id=a.admin_id JOIN markets m ON m.id=t.market_id
+          WHERE a.id=NEW.expansion_action_id AND market_maker_control_current_write(a.xmin)
+          AND a.type='market_maker_trial_expand' AND a.target_type='market' AND a.target_id=t.market_id::text
+          AND m.status='open' AND m.close_at>clock_timestamp() AND p.role='admin' AND p.closed_at IS NULL
+          AND a.payload->>'trialId'=t.id::text AND a.payload->>'baseVersion'=m.current_liquidity_version::text
+          AND a.payload->>'baseControlGeneration'=r.control_generation::text
+          AND a.created_at>=OLD.passed_at AND a.created_at>=r.updated_at
+          AND a.created_at<=clock_timestamp()::timestamptz(3)
+          AND jsonb_typeof(a.payload->'reason')='string' AND length(btrim(a.payload->>'reason')) BETWEEN 1 AND 500
+          AND a.payload->>'reason' ~ '[^[:space:]]'
+        ) THEN
+        RAISE EXCEPTION 'expansion requires an observed pass and fresh approval' USING ERRCODE='check_violation';
+      END IF;
+      RETURN NEW;
+    ELSIF NEW.expansion_action_id IS NOT NULL THEN
+      RAISE EXCEPTION 'approval must follow a pass' USING ERRCODE='check_violation';
+    END IF;
+  END IF;
+  SELECT arrival_seq INTO STRICT first_seq FROM orders WHERE id=NEW.first_order_id;
+  SELECT coalesce(sum(f.qty),0),coalesce(sum(CASE WHEN
+      ((f.outcome='YES')=(f.side='buy'))=(f.incoming_account_type='market_maker')
+       THEN f.qty ELSE -f.qty END),0),max(f.created_at)
+    INTO total,net,latest FROM fills f JOIN orders o ON o.id=f.incoming_order_id
+    WHERE f.market_id=t.market_id AND f.id>t.trial_after_fill_id AND o.arrival_seq>=first_seq
+      AND f.created_at>=NEW.started_at AND f.created_at<NEW.deadline
+      AND (f.incoming_account_type='market_maker' OR f.resting_account_type='market_maker');
+  IF (NEW.total_qty,NEW.net_qty) IS DISTINCT FROM (total,net)
+    OR NEW.passed_at IS DISTINCT FROM (CASE WHEN total>=NEW.min_qty AND abs(net)::numeric*10000<=total::numeric*NEW.bias_bp
+      THEN latest ELSE NULL END) THEN
+    RAISE EXCEPTION 'trial observation must agree with its actual fills' USING ERRCODE='check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+CREATE TRIGGER market_maker_trial_observation_guard BEFORE INSERT OR UPDATE ON market_maker_trial_observations
+ FOR EACH ROW EXECUTE FUNCTION market_maker_trial_observation_guard();
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION market_maker_trial_observation_guard() FROM PUBLIC,buddha_app;
+--> statement-breakpoint
+CREATE FUNCTION market_maker_trial_expansion_applied() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM market_maker_runtime r JOIN market_maker_protection_events t ON t.market_id=r.market_id
+  JOIN admin_actions a ON a.id=NEW.expansion_action_id WHERE t.id=NEW.trial_id AND r.desired_enabled AND r.state='waiting'
+   AND r.control_generation=NEW.expansion_control_generation AND r.generation=NEW.expansion_generation
+   AND r.updated_at=a.created_at AND market_maker_control_current_write(r.xmin)) THEN
+   RAISE EXCEPTION 'trial expansion must advance runtime' USING ERRCODE='check_violation';
+ END IF;
+ RETURN NULL;
+END;
+$$;
+--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER market_maker_trial_expansion_applied AFTER UPDATE ON market_maker_trial_observations
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.expansion_action_id IS NOT NULL)
+ EXECUTE FUNCTION market_maker_trial_expansion_applied();
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION market_maker_trial_expansion_applied() FROM PUBLIC,buddha_app;

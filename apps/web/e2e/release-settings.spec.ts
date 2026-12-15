@@ -113,7 +113,7 @@ const GLOBAL_LIMIT_ITEMS = [
   ['market_maker.max_reserved_loss_coin', '전체 예약 위험 한도', 'Coin', 30_000],
   ['market_maker.loss_budget_coin', '베타 누적 운영 손실 예산', 'Coin', Number.MAX_SAFE_INTEGER],
 ] as const;
-const PROTECTION_ITEMS = [
+const PROTECTION_AND_TRIAL_ITEMS = [
   ['market_maker.protection_window_seconds', '단기 쏠림 관측 시간', '초', 2_147_483_647, 'higher'],
   ['market_maker.protection_min_qty', '단기 쏠림 최소 체결 수량', '계약', 2_147_483_647, 'lower'],
   ['market_maker.protection_bias_bp', '단기 쏠림 방향 편향 기준', 'bp', 10_000, 'lower'],
@@ -125,6 +125,9 @@ const PROTECTION_ITEMS = [
     'lower',
   ],
   ['market_maker.protection_hold_seconds', '누적 위험 지속 시간', '초', 2_147_483_647, 'lower'],
+  ['market_maker.trial_window_seconds', '시험 공급 관측 시간', '초', 2_147_483_647, 'lower'],
+  ['market_maker.trial_min_qty', '시험 공급 최소 체결 수량', '계약', 2_147_483_647, 'higher'],
+  ['market_maker.trial_bias_bp', '시험 공급 방향 편향 상한', 'bp', 10_000, 'lower', 0],
 ] as const;
 const CONCENTRATION_ITEM = [
   'market_maker.concentration_top_n',
@@ -190,7 +193,7 @@ const SHIPPED_KEYS = [
   ...SUPPLY_CAP_ITEMS.map(([key]) => key),
   PLANNED_RISK_KEY,
   ...GLOBAL_LIMIT_ITEMS.map(([key]) => key),
-  ...PROTECTION_ITEMS.map(([key]) => key),
+  ...PROTECTION_AND_TRIAL_ITEMS.map(([key]) => key),
   ...MARKET_MAKER_ITEMS.map(([key]) => key),
   CONCENTRATION_ITEM[0],
   BOT_ORDER_TTL_KEY,
@@ -234,7 +237,7 @@ test.describe('출시 설정 (#170)', () => {
     // The API: every registered item, including liquidity defaults and basis-point risk stages.
     const items = await dataOf<ReleaseSetting[]>(await admin.get(LIST));
     expect(items.map((item) => item.key)).toEqual(SHIPPED_KEYS);
-    expect(SHIPPED_KEYS).toHaveLength(58);
+    expect(SHIPPED_KEYS).toHaveLength(61);
     const plannedRisk = items.find((item) => item.key === PLANNED_RISK_KEY);
     expect(plannedRisk).toMatchObject({
       label: '예약 위험 단계의 기준',
@@ -253,14 +256,14 @@ test.describe('출시 설정 (#170)', () => {
         approval: { group: 'bot_operation', reduce: 'lower' },
       });
     }
-    for (const [key, label, unit, maximum, reduce] of PROTECTION_ITEMS) {
+    for (const [key, label, unit, maximum, reduce, minimum = 1] of PROTECTION_AND_TRIAL_ITEMS) {
       expect(
         items.find((item) => item.key === key),
         key,
       ).toMatchObject({
         label,
         unit,
-        valueSchema: { type: 'integer', minimum: 1, maximum },
+        valueSchema: { type: 'integer', minimum, maximum },
         approval: { group: 'bot_operation', reduce },
       });
     }

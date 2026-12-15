@@ -99,6 +99,13 @@ export const approveMarketMakerTrialBodySchema = requestMarketMakerControlBodySc
   .strict()
   .meta({ id: 'ApproveMarketMakerTrialBody' });
 export type ApproveMarketMakerTrialBody = z.infer<typeof approveMarketMakerTrialBodySchema>;
+/** #421. The observed control generation identifies the trial. The server
+ * rechecks its observation, never taking a pass or supply limit from the caller. */
+export const expandMarketMakerTrialBodySchema = requestMarketMakerControlBodySchema
+  .omit({ change: true })
+  .strict()
+  .meta({ id: 'ExpandMarketMakerTrialBody' });
+export type ExpandMarketMakerTrialBody = z.infer<typeof expandMarketMakerTrialBodySchema>;
 export const decideMarketMakerControlBodySchema = expectedAccountBodySchema
   .extend({ reason: approvalReasonSchema })
   .strict()

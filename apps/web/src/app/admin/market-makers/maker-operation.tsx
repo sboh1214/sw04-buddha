@@ -4,9 +4,50 @@ import { Badge, HStack, Stack, Text } from '@chakra-ui/react';
 import { createContext } from 'react';
 import { copy } from '@/copy';
 import type { AdminMarketMaker, AdminMarketMakerMetricsListItem } from '@/lib/api';
+import { formatChartTime, SEOUL_TIME_ZONE } from '@/lib/datetime';
 import { MARKET_MAKER_STATE_LABEL, marketMakerReason } from '@/lib/market-maker';
+import { metricsCount, metricsPercent } from '@/lib/market-maker-metrics';
 
 type Operation = NonNullable<AdminMarketMaker['operation']>;
+type Observation = NonNullable<Operation['trial']>['observation'];
+
+/** #421. Only the server observes a pass. A browser clock cannot lift the cap. */
+export function TrialObservation({ reading }: { reading: Observation }) {
+  if (!reading) return <Text fontSize="sm">{copy.makerTrialDisabled}</Text>;
+  const { status, startedAt, deadline } = reading;
+  return (
+    <Stack gap="1" fontSize="sm" overflowWrap="anywhere">
+      <Text fontWeight="medium">
+        {
+          {
+            waiting: copy.makerTrialWaiting,
+            observing: copy.makerTrialObserving,
+            passed: copy.makerTrialPassed,
+          }[status]
+        }
+      </Text>
+      {status === 'passed' && <Text>{copy.makerTrialPassedHint}</Text>}
+      <Text>
+        {copy.makerTrialObserved} {metricsCount(reading.totalQty)}
+        {copy.unitContracts} · {copy.makerTrialNet} {metricsCount(reading.netQty)}
+        {copy.unitContracts}
+      </Text>
+      <Text>
+        {copy.makerTrialCriteria
+          .replace('{seconds}', metricsCount(String(reading.windowSeconds)))
+          .replace('{qty}', metricsCount(String(reading.minQty)))
+          .replace('{bias}', metricsPercent(String(reading.biasBp)))}
+      </Text>
+      {startedAt && deadline && (
+        <Text>
+          {copy.makerTrialStarted} {formatChartTime(Date.parse(startedAt), SEOUL_TIME_ZONE)} ·{' '}
+          {copy.makerTrialDeadline} {formatChartTime(Date.parse(deadline), SEOUL_TIME_ZONE)}
+        </Text>
+      )}
+      <Text color="fg.muted">{copy.makerTrialObservationHelp}</Text>
+    </Stack>
+  );
+}
 /** Share the operation selected by server observation time with control dialogs. */
 export const CurrentMakerOperation = createContext<Operation | undefined>(undefined);
 const states = {
@@ -80,6 +121,11 @@ export function MakerOperation({
             {copy.unitContracts}
           </Text>
         </HStack>
+      )}
+      {trial && (
+        <Stack data-testid="market-maker-trial-observation">
+          <TrialObservation reading={trial.observation} />
+        </Stack>
       )}
       {runtime && (
         <Stack gap="1" data-testid="market-maker-execution">

@@ -2,9 +2,61 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { CONTRACT_TERMS as terms } from '../contract.js';
 import { planMarketMakerQuotes, type MarketMakerPlanInput } from './m15-rules.js';
+import { makerFlowTotals, type MakerFlowGroup } from './protection-signals.js';
 import { reconcileBotQuotes, type BotBook, type BotOrder, type PlanBotOrder } from './risk.js';
 import { sideSupply } from './supply-caps.js';
-import { trialFilledQty, trialLiveQty } from './trial.js';
+import { trialFilledQty, trialLiveQty, trialObservationPasses } from './trial.js';
+
+describe('trial observation (#421)', () => {
+  const pair = (incoming: bigint, resting: bigint): MakerFlowGroup[] => [
+    { outcome: 'YES', side: 'buy', makerIncoming: true, qty: incoming },
+    { outcome: 'YES', side: 'buy', makerIncoming: false, qty: resting },
+  ];
+  it.each([
+    [0n, 0n, false],
+    [4n, 5n, false],
+    [5n, 5n, true],
+    [7n, 3n, true],
+    [3n, 7n, true],
+    [8n, 3n, false],
+    [3n, 8n, false],
+  ] as const)(
+    'requires 10 contracts and allows 40%% bias inclusive for %s vs %s',
+    (y, n, expected) => {
+      expect(makerFlowTotals(pair(y, n))).toEqual({
+        total: y + n,
+        net: y - n,
+        magnitude: y > n ? y - n : n - y,
+      });
+      expect(trialObservationPasses(pair(y, n), 10, 4_000)).toBe(expected);
+    },
+  );
+
+  it('includes converted sell directions and allows a zero bias ceiling only on exact balance', () => {
+    const groups: MakerFlowGroup[] = [
+      ...pair(4n, 2n),
+      { outcome: 'YES', side: 'sell', makerIncoming: true, qty: 3n },
+      { outcome: 'NO', side: 'sell', makerIncoming: true, qty: 1n },
+    ];
+    expect(trialObservationPasses(groups, 10, 0)).toBe(true);
+    expect(trialObservationPasses([...groups, ...pair(0n, 1n)], 10, 0)).toBe(false);
+    expect(trialObservationPasses(pair(0n, 10n), 10, 10_000)).toBe(true);
+  });
+
+  it('detects one contract over the threshold even above the safe integer range', () => {
+    const u = 1n << 60n;
+    expect(trialObservationPasses(pair(7n * u, 3n * u), 10, 4_000)).toBe(true);
+    expect(trialObservationPasses(pair(7n * u + 1n, 3n * u), 10, 4_000)).toBe(false);
+  });
+
+  it('rejects invalid observation settings and negative quantities', () => {
+    for (const min of [0, 1.5, Number.MAX_SAFE_INTEGER + 1])
+      expect(() => trialObservationPasses([], min, 0)).toThrow(RangeError);
+    for (const bias of [-1, 0.5, 10_001])
+      expect(() => trialObservationPasses([], 10, bias)).toThrow(RangeError);
+    expect(() => trialObservationPasses(pair(20n, -1n), 10, 4_000)).toThrow(RangeError);
+  });
+});
 
 const book = (d: number): BotBook => ({
   yesQty: Math.max(0, -d),

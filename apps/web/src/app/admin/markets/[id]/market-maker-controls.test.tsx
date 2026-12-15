@@ -18,6 +18,7 @@ import {
   ControlDecisionDialog,
   MarketMakerControlInbox,
   MarketMakerControlsPanel,
+  expansionBaseChanged,
   trialBaseChanged,
 } from './market-maker-controls';
 vi.mock('./market-review-dialogs', async (importOriginal) => {
@@ -99,6 +100,71 @@ describe('control dialog read and stale boundaries', () => {
       expect(byTestId(stopped, 'maker-control-open-resume')?.attributes).not.toHaveProperty(
         'disabled',
       );
+    });
+    it('offers expansion only for a current pass and freezes the reviewed policy and trial (#421)', () => {
+      const observation = {
+        status: 'passed',
+        startedAt: '2026-12-14T01:00:00.000Z',
+        deadline: '2026-12-14T01:01:00.000Z',
+        totalQty: '10',
+        netQty: '0',
+        minQty: 10,
+        biasBp: 0,
+        windowSeconds: 60,
+      } as const;
+      const trial = { limitQty: 5, filledQty: 5, liveQty: 0, remainingQty: 0, observation };
+      const passed = { state: 'trial', fault: null, trialRequired: false, trial } as const;
+      const reviewed = {
+        ...maker,
+        runtime: { ...maker.runtime, desiredEnabled: true },
+        operation: passed,
+      };
+      const open = 'maker-trial-expand-open';
+      expect(byTestId(controls(reviewed), open)?.text).toBe(copy.makerTrialExpand);
+      expect(expansionBaseChanged(reviewed, reviewed)).toBe(false);
+      expect(
+        expansionBaseChanged(reviewed, {
+          ...reviewed,
+          operation: {
+            ...passed,
+            trial: { ...trial, observation: { ...observation, totalQty: '11', netQty: '1' } },
+          },
+        }),
+      ).toBe(false);
+      for (const stale of [
+        { ...passed, trial: { ...trial, observation: undefined } },
+        { ...passed, trial: { ...trial, observation: { ...observation, status: 'waiting' } } },
+        { ...passed, trial: { ...trial, observation: { ...observation, status: 'observing' } } },
+        { ...passed, state: 'manual_stop' },
+        operation,
+      ] as const) {
+        expect(byTestId(controls(reviewed, stale), open)).toBeUndefined();
+        expect(byTestId(controls({ ...reviewed, operation: stale }, passed), open)).toBeUndefined();
+        expect(expansionBaseChanged(reviewed, { ...reviewed, operation: stale })).toBe(true);
+      }
+      for (const data of [
+        { ...reviewed, config: { ...reviewed.config, m15Rules: false } },
+        { ...reviewed, config: { ...reviewed.config, trialCap: null } },
+        { ...reviewed, runtime: { ...reviewed.runtime, desiredEnabled: false } },
+        { ...reviewed, readiness: { blockers: ['ledger_hold' as const] } },
+        { ...reviewed, stageSettings: { ...reviewed.stageSettings, status: 'undecided' as const } },
+      ])
+        expect(byTestId(controls(data), open)).toBeUndefined();
+      for (const changed of [
+        undefined,
+        { ...reviewed, marketId: 'other' },
+        { ...reviewed, config: { ...reviewed.config, version: 2 } },
+        { ...reviewed, config: { ...reviewed.config, trialCap: 6 } },
+        { ...reviewed, runtime: { ...reviewed.runtime, controlGeneration: '2' } },
+        {
+          ...reviewed,
+          operation: {
+            ...passed,
+            trial: { ...trial, observation: { ...observation, minQty: 12 } },
+          },
+        },
+      ])
+        expect(expansionBaseChanged(reviewed, changed)).toBe(true);
     });
     it('pins the reviewed incident even without a new control generation', () => {
       expect(trialBaseChanged(maker, maker)).toBe(false);

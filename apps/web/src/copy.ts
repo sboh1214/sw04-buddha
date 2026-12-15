@@ -17,7 +17,7 @@ export const copy = {
   makerControlsCurve: '곡선 b',
   makerControlsTitle: '마켓메이커 운영 요청',
   makerControlsHelp:
-    '정지·재개·설정 변경·예산 증액은 다른 관리자가 승인합니다. 시험 공급은 관리자 한 명이 사유를 적고 승인합니다. 시장 거래는 그대로 유지됩니다.',
+    '정지·재개·설정 변경·예산 증액은 다른 관리자가 승인합니다. 시험 공급과 관측 통과 후 정상 확대는 관리자 한 명이 각각 사유를 적고 승인합니다. 시장 거래는 그대로 유지됩니다.',
   makerTrialApprove: '시험 공급 승인',
   makerTrialReason: '시험 공급 승인 사유',
   makerTrialEffect:
@@ -29,6 +29,26 @@ export const copy = {
   makerTrialChanged:
     '보호 사유 또는 설정이 바뀌었습니다. 현재 상태를 확인한 뒤 다시 승인해 주세요.',
   makerTrialSaved: '시험 공급을 승인했습니다.',
+  makerTrialWaiting: '첫 시험 호가 대기 중',
+  makerTrialObserving: '시험 공급 관측 중',
+  makerTrialPassed: '시험 공급 관측 통과',
+  makerTrialDisabled: '시험 공급의 관측 기준이 정해지지 않았습니다.',
+  makerTrialCriteria:
+    '첫 호가부터 {seconds}초 이내에 {qty}계약 이상 체결되고 방향 편향이 {bias} 이하여야 합니다.',
+  makerTrialObserved: '전체 체결',
+  makerTrialNet: 'YES 순매수',
+  makerTrialObservationHelp:
+    '위험을 줄인 체결도 포함합니다. 방향 편향은 YES 순매수 수량의 절댓값을 전체 체결 수량으로 나눈 비율입니다.',
+  makerTrialStarted: '관측 시작',
+  makerTrialDeadline: '관측 기한',
+  makerTrialPassedHint: '관리자가 정상 확대를 승인할 때까지 시험 공급 상한이 유지됩니다.',
+  makerTrialExpand: '정상 확대 승인',
+  makerTrialExpandReason: '정상 확대 승인 사유',
+  makerTrialExpandEffect:
+    '시험 공급 상한을 해제하고 현재 설정에 따라 호가를 갱신합니다. 기존 손실과 재고, 위험 한도는 그대로 유지됩니다.',
+  makerTrialExpandChanged:
+    '시험 공급 상태 또는 설정이 바뀌었습니다. 이 창을 닫고 최신 관측 결과를 확인해 주세요.',
+  makerTrialExpandSaved: '정상 확대를 승인했습니다.',
   makerControlsStop: '봇 정지',
   makerControlsResume: '봇 재개',
   makerControlsSettings: '설정 변경',

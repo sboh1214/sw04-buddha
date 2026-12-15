@@ -5,6 +5,7 @@ import {
   approveMarketMakerTrialBodySchema,
   cursorQuerySchema,
   decideMarketMakerControlBodySchema,
+  expandMarketMakerTrialBodySchema,
   expectedAccountBodySchema,
   marketMakerControlExecutionSchema,
   marketMakerControlRequestSchema,
@@ -15,6 +16,7 @@ import {
   type ApproveMarketMakerTrialBody,
   type CursorQuery,
   type DecideMarketMakerControlBody,
+  type ExpandMarketMakerTrialBody,
   type ExpectedAccountBody,
   type MarketMakerControlRequestsQuery,
   type RequestMarketMakerControlBody,
@@ -104,6 +106,29 @@ export class MarketMakerControlController {
   ) {
     assertExpectedAccount(admin.id, body.expectedAccountId);
     return this.controls.trial(admin.id, marketId, body);
+  }
+  @Post('trial/expand')
+  @HttpCode(200)
+  @ApiOperation({
+    operationId: 'adminExpandMarketMakerTrial',
+    summary: 'Confirm expansion after the observed market maker trial passes',
+  })
+  @ApiData(adminMarketMakerSchema)
+  @ApiErrors(
+    'UNAUTHENTICATED',
+    'FORBIDDEN',
+    'ONBOARDING_REQUIRED',
+    'VALIDATION_ERROR',
+    'MARKET_MAKER_CONTROL_NOT_ALLOWED',
+    'TRANSACTION_BUSY',
+  )
+  expandTrial(
+    @CurrentUser() admin: SessionUser,
+    @Param('marketId', { schema: uuidParamSchema }) marketId: string,
+    @Body({ schema: expandMarketMakerTrialBodySchema }) body: ExpandMarketMakerTrialBody,
+  ) {
+    assertExpectedAccount(admin.id, body.expectedAccountId);
+    return this.controls.expandTrial(admin.id, marketId, body);
   }
   @Post('control-requests')
   @HttpCode(200)

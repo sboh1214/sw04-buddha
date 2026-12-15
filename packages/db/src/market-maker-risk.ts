@@ -50,6 +50,7 @@ export type MarketMakerRiskSnapshot =
       liveOrders: LiveBotOrder[];
       decreaseOnly?: boolean;
       trialRemainingQty?: number;
+      trialDeadline?: number;
       supplyCaps?: SupplyCaps | null;
     }
   | { kind: 'unavailable'; marketId: string; reason: MarketMakerRiskUnavailable }
@@ -143,7 +144,14 @@ export async function marketMakerRiskOf(input: {
     ...(input.decreaseOnly ? { decreaseOnly: true, supplyCaps: input.supplyCaps ?? null } : {}),
     limits: { maxLoss: input.config.maxLossCoin },
     book,
-    ...(input.trial ? { trialRemainingQty: trialRoom(book, input.trial) } : {}),
+    ...(input.trial
+      ? {
+          trialRemainingQty: trialRoom(book, input.trial),
+          ...(input.trial.deadline != null
+            ? { trialDeadline: input.trial.deadline, supplyCaps: input.supplyCaps ?? null }
+            : {}),
+        }
+      : {}),
   };
 }
 

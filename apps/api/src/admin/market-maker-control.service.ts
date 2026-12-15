@@ -3,6 +3,7 @@ import {
   applyMarketMakerControl,
   approveMarketMakerTrial,
   assertMarketMakerControlAdmin,
+  expandMarketMakerTrial,
   lockMarket,
   lockMarketMakerControl,
   MarketMakerControlError,
@@ -21,6 +22,7 @@ import {
   type AdminMarketMaker,
   type ApproveMarketMakerTrialBody,
   type CursorQuery,
+  type ExpandMarketMakerTrialBody,
   type MarketMakerControlExecution,
   type MarketMakerControlRequest,
   type MarketMakerControlRequestsQuery,
@@ -131,21 +133,44 @@ export class MarketMakerControlService {
           : null,
     };
   }
-  async trial(
+  trial(
     adminId: string,
     marketId: string,
     body: ApproveMarketMakerTrialBody,
   ): Promise<AdminMarketMaker> {
+    return this.trialTransition(marketId, (tx) =>
+      approveMarketMakerTrial(tx, {
+        adminId,
+        marketId,
+        baseVersion: body.baseVersion,
+        baseControlGeneration: body.baseControlGeneration,
+        incidentKey: body.incidentKey,
+        reason: body.reason,
+      }),
+    );
+  }
+  expandTrial(
+    adminId: string,
+    marketId: string,
+    body: ExpandMarketMakerTrialBody,
+  ): Promise<AdminMarketMaker> {
+    return this.trialTransition(marketId, (tx) =>
+      expandMarketMakerTrial(tx, {
+        adminId,
+        marketId,
+        baseVersion: body.baseVersion,
+        baseControlGeneration: body.baseControlGeneration,
+        reason: body.reason,
+      }),
+    );
+  }
+  private async trialTransition(
+    marketId: string,
+    transition: (tx: Tx) => ReturnType<typeof approveMarketMakerTrial>,
+  ): Promise<AdminMarketMaker> {
     const { result, snapshot } = await this.mapped(() =>
       withTransactionRetry(this.db, async (tx) => {
-        const result = await approveMarketMakerTrial(tx, {
-          adminId,
-          marketId,
-          baseVersion: body.baseVersion,
-          baseControlGeneration: body.baseControlGeneration,
-          incidentKey: body.incidentKey,
-          reason: body.reason,
-        });
+        const result = await transition(tx);
         return { result, snapshot: await this.maker.readIn(tx, marketId) };
       }),
     );

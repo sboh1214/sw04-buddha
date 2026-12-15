@@ -194,6 +194,7 @@ type Policy = Awaited<ReturnType<typeof policyOf>>;
 type Observation = {
   marketId: string;
   discard?: ReadonlySet<string>;
+  trialExpired?: boolean;
   at: Date;
   before: BotBook;
   after: BotBook;
@@ -204,7 +205,12 @@ type Observation = {
 async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
   const { marketId, at, before, after, liquidityVersion, controlGeneration } = input;
   const sustained = loss && (await observe(tx, marketId, at, before, after, loss));
-  if (!sustained && (!flow || !(await biasedMarkets(tx, [marketId], at, flow)).length)) return null;
+  if (
+    !input.trialExpired &&
+    !sustained &&
+    (!flow || !(await biasedMarkets(tx, [marketId], at, flow)).length)
+  )
+    return null;
   // A valid fill can precede close by less than the time needed to
   // remove the remaining orders. Roll back just the attempted transition
   // on 0117's last clock check. All other failures abort the intake.
@@ -216,7 +222,11 @@ async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
           marketId,
           controlGeneration,
           liquidityVersion,
-          reason: sustained ? 'cumulative_risk' : 'directional_flow',
+          reason: sustained
+            ? 'cumulative_risk'
+            : input.trialExpired
+              ? 'trial_timeout'
+              : 'directional_flow',
         },
         input.discard,
       ),
@@ -250,10 +260,11 @@ export async function prepareMakerProtection(
   before: BotBook,
   config: Awaited<ReturnType<typeof readMarketMakerConfig>>,
   registry = RELEASE_SETTINGS,
+  trialDeadline?: number,
 ) {
   if (!config || !runsM15Rules(config)) return null;
   const policy = await policyOf(tx, registry);
-  if (!policy.flow && !policy.loss) return null;
+  if (!policy.flow && !policy.loss && trialDeadline === undefined) return null;
   let deadline: number | null = null;
   if (policy.loss && holdingLoss(before) >= policy.loss.threshold) {
     const [row] = await tx
@@ -263,10 +274,20 @@ export async function prepareMakerProtection(
     if (row) deadline = lossDeadline(before, row.since, policy.loss);
   }
   return {
-    deadline,
+    deadline:
+      trialDeadline === undefined ? deadline : Math.min(deadline ?? Infinity, trialDeadline),
     supplyCaps: supplyCapsOf(config),
     observe: (input: Omit<Observation, 'before' | 'marketId'>) =>
-      evaluate(tx, { ...input, before, marketId }, policy),
+      evaluate(
+        tx,
+        {
+          ...input,
+          before,
+          marketId,
+          trialExpired: trialDeadline !== undefined && input.at.getTime() >= trialDeadline,
+        },
+        policy,
+      ),
   };
 }
 
@@ -337,4 +358,21 @@ export function checkMarketMakerProtection(db: Db, marketId: string) {
         }
       : null;
   });
+}
+
+/** Expansion cannot jump ahead of a delayed signal tick. */
+export async function trialSignalPending(tx: Tx, marketId: string, book: BotBook) {
+  const { flow, loss } = await policyOf(tx, RELEASE_SETTINGS);
+  const [row] = loss
+    ? await tx
+        .select({ since: windows.aboveSince })
+        .from(windows)
+        .where(and(eq(windows.marketId, marketId), samePolicy(loss)))
+    : [];
+  const at = await clockTimestamp(tx);
+  const deadline = row && loss ? lossDeadline(book, row.since, loss) : null;
+  return (
+    (deadline != null && at.getTime() >= deadline) ||
+    (!!flow && (await biasedMarkets(tx, [marketId], at, flow)).length > 0)
+  );
 }

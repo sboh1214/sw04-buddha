@@ -1,0 +1,414 @@
+import { randomUUID } from 'node:crypto';
+import {
+  MARKET_MAKER_CONTROL_KIND,
+  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
+  MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS as settings,
+} from '@buddha/shared';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  applyMarketMakerControl,
+  prepareMarketMakerControlRequest,
+} from './market-maker-control.js';
+import { readMarketMakerMetrics } from './market-maker-metrics.js';
+import { enterMarketMakerProtection } from './market-maker-protection.js';
+import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { readMarketMakerRuntime } from './market-maker-runtime.js';
+import { approveMarketMakerTrial, expandMarketMakerTrial } from './market-maker-trial.js';
+import { placeOrder } from './orders.js';
+import {
+  adminActions,
+  approvalRequests,
+  marketMakerControls,
+  marketMakerProtectionEvents as events,
+  marketMakerRuntime as runtime,
+  marketMakerTrialObservations as windows,
+} from './schema/index.js';
+import {
+  createApprovalRequest,
+  createOpenedMarket,
+  createUser,
+  setReleaseSetting,
+} from './test/factories.js';
+import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import { checkOrderInvariants, openOrderIntake, placeTestOrder } from './test/orders.js';
+import { clockTimestamp, lockAdminRoles, lockMarket } from './tx-helpers.js';
+
+const limits = { windowSeconds: 60, minQty: 2, biasBp: 0 };
+const checkViolation = { cause: { code: '23514' } };
+const reason = '시험 공급 관측 기준과 체결 내역 확인';
+
+describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)', () => {
+  let t: TestDb;
+  let marketId: string;
+  let trialId: bigint;
+  let adminId: string;
+  let member: string;
+  let bot: string;
+  beforeAll(async () => {
+    t = await connectTestDb();
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+  const current = async () => (await readMarketMakerRuntime(t.db, marketId))!;
+  const observation = async () =>
+    (await t.db.select().from(windows).where(eq(windows.trialId, trialId)))[0]!;
+  const actions = () =>
+    t.db.select().from(adminActions).where(eq(adminActions.type, 'market_maker_trial_expand'));
+  const decision = async () => ({
+    marketId,
+    adminId,
+    reason,
+    baseVersion: 1,
+    baseControlGeneration: String((await current()).controlGeneration),
+  });
+  const expand = (body: Awaited<ReturnType<typeof decision>>) =>
+    t.db.transaction((tx) => expandMarketMakerTrial(tx, body));
+  const protect = async () => {
+    const { controlGeneration } = await current();
+    expect(
+      await t.db.transaction((tx) =>
+        enterMarketMakerProtection(tx, {
+          marketId,
+          liquidityVersion: 1,
+          controlGeneration,
+          reason: 'directional_flow',
+        }),
+      ),
+    ).toMatchObject({ outcome: 'entered' });
+  };
+  beforeEach(async () => {
+    await t.reset();
+    adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+    member = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
+    await openOrderIntake(t.db, { adminId });
+    const set = (key: string, value: number) =>
+      setReleaseSetting(t.db, { adminId, key, value, status: 'test' });
+    await set(MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING.key, 5);
+    for (const field of ['minQty', 'windowSeconds', 'biasBp'] as const)
+      await set(settings[field].key, limits[field]);
+    marketId = (await createOpenedMarket(t.db, { m15Rules: true })).market.id;
+    const risk = await readMarketMakerRiskSnapshot(t.db, marketId);
+    if (risk.kind !== 'ready') throw new Error(risk.reason);
+    bot = risk.ownerId;
+    await protect();
+    const before = await decision();
+    const incidentKey = (await t.db.transaction((tx) => readMarketMakerMetrics(tx, marketId)))
+      ?.operation?.incidentKey;
+    if (!incidentKey) throw new Error('expected a trial incident');
+    await t.db.transaction((tx) => approveMarketMakerTrial(tx, { ...before, incidentKey }));
+    trialId = (await t.db.select().from(events).where(eq(events.state, 'trial')))[0]!.id;
+  });
+  async function fill(outcome: 'YES' | 'NO') {
+    const bid = { marketId, qty: 1, limitPriceCoin: 50 };
+    expect(await placeTestOrder(t.db, { ...bid, outcome, ownerId: bot })).toMatchObject({
+      order: { status: 'open' },
+    });
+    expect(
+      await placeTestOrder(t.db, {
+        ...bid,
+        outcome: outcome === 'YES' ? 'NO' : 'YES',
+        ownerId: member,
+      }),
+    ).toMatchObject({ fills: [{ qty: 1 }] });
+  }
+  async function pass() {
+    await fill('YES');
+    await fill('NO');
+    const row = await observation();
+    expect(row.passedAt).toBeInstanceOf(Date);
+    expect(row).toMatchObject({
+      totalQty: 2n,
+      netQty: 0n,
+      expansionActionId: null,
+    });
+    return row;
+  }
+
+  // Use the application role for all three writes. Force the deferred
+  // runtime check before rolling back even a mistakenly accepted attempt.
+  const simulated = new Error('expansion accepted');
+  function directExpansion(
+    patch: {
+      adminId?: string;
+      actionId?: string;
+      type?: string;
+      targetId?: string;
+      payload?: Record<string, unknown>;
+      at?: Date;
+      writePass?: boolean;
+      omitRuntime?: boolean;
+      skipGeneration?: boolean;
+      skipControl?: boolean;
+    } = {},
+  ) {
+    return t.db.transaction(async (tx) => {
+      const r = (await readMarketMakerRuntime(tx, marketId))!;
+      const at = patch.at ?? (await clockTimestamp(tx));
+      const actionId =
+        patch.actionId ??
+        (
+          await tx
+            .insert(adminActions)
+            .values({
+              adminId: patch.adminId ?? adminId,
+              type: patch.type ?? 'market_maker_trial_expand',
+              targetType: 'market',
+              targetId: patch.targetId ?? marketId,
+              createdAt: at,
+              payload: {
+                trialId: String(trialId),
+                baseVersion: 1,
+                baseControlGeneration: String(r.controlGeneration),
+                reason,
+                ...patch.payload,
+              },
+            })
+            .returning({ id: adminActions.id })
+        )[0]!.id;
+      const generation = r.generation + (patch.skipGeneration ? 0n : 1n);
+      const controlGeneration = r.controlGeneration + (patch.skipControl ? 0n : 1n);
+      await tx
+        .update(windows)
+        .set({
+          expansionActionId: actionId,
+          expansionGeneration: generation,
+          expansionControlGeneration: controlGeneration,
+          ...(patch.writePass ? { passedAt: at, totalQty: 4n, netQty: 0n } : {}),
+        })
+        .where(eq(windows.trialId, trialId));
+      if (!patch.omitRuntime) {
+        await tx
+          .update(runtime)
+          .set({ generation, controlGeneration, state: 'waiting', reason: null, updatedAt: at })
+          .where(eq(runtime.marketId, marketId));
+      }
+      await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+      throw simulated;
+    });
+  }
+
+  it('rejects a fresh human order as the first trial quote', async () => {
+    await expect(
+      t.db.transaction(async (tx) => {
+        const bid = await placeOrder(tx, {
+          marketId,
+          ownerId: member,
+          requestId: randomUUID(),
+          outcome: 'YES',
+          side: 'buy',
+          timeInForce: 'gtc',
+          limitPriceCoin: 50,
+          qty: 1,
+          budgetCoin: null,
+        });
+        if (bid.kind !== 'placed' || bid.order.status !== 'open')
+          throw new Error('expected a resting member bid');
+        await tx.insert(windows).values({
+          trialId,
+          firstOrderId: bid.order.id,
+          startedAt: bid.order.createdAt,
+          deadline: new Date(bid.order.createdAt.getTime() + 60_000),
+          ...limits,
+          totalQty: 0n,
+          netQty: 0n,
+        });
+      }),
+    ).rejects.toMatchObject(checkViolation);
+    expect(await observation()).toBeUndefined();
+  });
+
+  it('freezes the first order, time and criteria and refuses invented fills or a combined pass and expansion', async () => {
+    await fill('YES');
+    const row = await observation();
+    expect(row).toMatchObject({ ...limits, totalQty: 1n, netQty: 1n, passedAt: null });
+    const alter = (values: Partial<typeof windows.$inferInsert>) =>
+      t.db.update(windows).set(values).where(eq(windows.trialId, trialId));
+    for (const values of [
+      { firstOrderId: randomUUID() },
+      { windowSeconds: 61, deadline: new Date(row.deadline.getTime() + 1000) },
+      { minQty: 1 },
+      { biasBp: 10000 },
+      { totalQty: 0n, netQty: 0n },
+      { netQty: -1n },
+      { totalQty: 2n, netQty: 0n, passedAt: row.startedAt },
+    ])
+      await expect(alter(values)).rejects.toMatchObject(checkViolation);
+    await expect(t.db.delete(windows).where(eq(windows.trialId, trialId))).rejects.toMatchObject({
+      cause: { code: '42501' },
+    });
+    await expect(expand(await decision())).rejects.toMatchObject({ code: 'state' });
+    await expect(directExpansion()).rejects.toMatchObject(checkViolation);
+    await expect(directExpansion({ writePass: true })).rejects.toMatchObject(checkViolation);
+    expect(await observation()).toEqual(row);
+    expect(await actions()).toEqual([]);
+  });
+
+  it('requires a fresh matching admin decision and both runtime generations in the same transaction', async () => {
+    const row = await pass();
+    const before = await current();
+    // The unchanged control shows the writes reach the final deferred check.
+    await expect(directExpansion()).rejects.toBe(simulated);
+    for (const patch of [
+      { adminId: member },
+      { type: 'market_maker_trial_approve' },
+      { targetId: randomUUID() },
+      { payload: { trialId: String(trialId + 1n) } },
+      { payload: { baseControlGeneration: '1' } },
+      { payload: { baseVersion: 2 } },
+      { payload: { reason: '  ' } },
+      { payload: { reason: 500 } },
+      { payload: { reason: 'x'.repeat(501) } },
+      { writePass: true },
+      { skipGeneration: true },
+      { skipControl: true },
+    ])
+      await expect(directExpansion(patch)).rejects.toMatchObject(checkViolation);
+    await expect(directExpansion({ omitRuntime: true })).rejects.toMatchObject({
+      cause: { code: '23514', message: 'trial expansion must advance runtime' },
+    });
+    await expect(
+      t.db
+        .update(runtime)
+        .set({
+          generation: before.generation + 1n,
+          controlGeneration: before.controlGeneration + 1n,
+          state: 'waiting',
+          reason: null,
+          updatedAt: await clockTimestamp(t.db),
+        })
+        .where(eq(runtime.marketId, marketId)),
+    ).rejects.toMatchObject(checkViolation);
+    expect(await current()).toEqual(before);
+    expect(await actions()).toEqual([]);
+    expect(await observation()).toEqual(row);
+
+    // Even the correct actor and evidence cannot authorize a later transaction.
+    const [old] = await t.db
+      .insert(adminActions)
+      .values({
+        adminId,
+        type: 'market_maker_trial_expand',
+        targetType: 'market',
+        targetId: marketId,
+        payload: {
+          trialId: String(trialId),
+          baseVersion: 1,
+          baseControlGeneration: String(before.controlGeneration),
+          reason,
+        },
+        createdAt: await clockTimestamp(t.db),
+      })
+      .returning();
+    await expect(directExpansion({ actionId: old!.id, at: old!.createdAt })).rejects.toMatchObject(
+      checkViolation,
+    );
+    expect(await observation()).toEqual(row);
+  });
+
+  it('requires a nonblank reason and a decision time between the pass and the database clock', async () => {
+    const row = await pass();
+    for (const patch of [
+      { payload: { reason: '\t\n' } },
+      { at: new Date(row.passedAt!.getTime() - 1) },
+      { at: new Date((await clockTimestamp(t.db)).getTime() + 60_000) },
+    ])
+      await expect
+        .soft(directExpansion(patch), JSON.stringify(patch))
+        .rejects.toMatchObject(checkViolation);
+    expect(await actions()).toEqual([]);
+    expect(await observation()).toEqual(row);
+  });
+
+  it('cannot apply a previously passed observation once a newer protection episode exists', async () => {
+    const row = await pass();
+    const body = await decision();
+    await protect();
+    await expect(expand(body)).rejects.toMatchObject({ code: 'state' });
+    await expect(directExpansion()).rejects.toMatchObject(checkViolation);
+    expect(await observation()).toEqual(row);
+    expect(await actions()).toEqual([]);
+  });
+
+  it('expands once, rejects stale two-admin controls and leaves the observation and decision immutable', async () => {
+    const row = await pass();
+    const body = await decision();
+    const before = await current();
+    const reviewer = (await createUser(t.db, { role: 'admin' })).user.id;
+    const payload = await t.db.transaction((tx) =>
+      prepareMarketMakerControlRequest(tx, marketId, adminId, {
+        expectedAccountId: adminId,
+        baseVersion: body.baseVersion,
+        baseControlGeneration: body.baseControlGeneration,
+        change: { action: 'stop' },
+        reason,
+      }),
+    );
+    const pending = await createApprovalRequest(t.db, {
+      kind: MARKET_MAKER_CONTROL_KIND,
+      targetType: 'market',
+      targetId: marketId,
+      requestedBy: adminId,
+      reason,
+      payload,
+    });
+    await expect(expand({ ...body, adminId: member })).rejects.toMatchObject({ code: 'approval' });
+    await expect(expand({ ...body, reason: ' \t ' })).rejects.toMatchObject({ code: 'approval' });
+    const result = await Promise.allSettled([expand(body), expand(body)]);
+    expect(result.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(result.find((r) => r.status === 'rejected')).toMatchObject({
+      reason: { code: 'stale' },
+    });
+    const [action] = await actions();
+    const expanded = await observation();
+    expect(expanded).toEqual({
+      ...row,
+      expansionActionId: action!.id,
+      expansionGeneration: before.generation + 1n,
+      expansionControlGeneration: before.controlGeneration + 1n,
+    });
+    expect(await current()).toMatchObject({
+      desiredEnabled: true,
+      state: 'waiting',
+      generation: expanded.expansionGeneration,
+      controlGeneration: expanded.expansionControlGeneration,
+      updatedAt: action!.createdAt,
+    });
+    await expect(
+      t.db.transaction(async (tx) => {
+        await lockMarket(tx, marketId);
+        await lockAdminRoles(tx, 'shared');
+        await tx
+          .update(approvalRequests)
+          .set({
+            status: 'approved',
+            decidedBy: reviewer,
+            decisionReason: '별도 검토',
+            decidedAt: await clockTimestamp(tx),
+          })
+          .where(eq(approvalRequests.id, pending.id));
+        return applyMarketMakerControl(tx, { approvalId: pending.id });
+      }),
+    ).rejects.toMatchObject({ code: 'stale' });
+    expect(
+      await t.db.select().from(approvalRequests).where(eq(approvalRequests.id, pending.id)),
+    ).toEqual([pending]);
+    expect(await t.db.select().from(marketMakerControls)).toEqual([]);
+    await expect(expand(await decision())).rejects.toMatchObject({ code: 'state' });
+    await expect(directExpansion()).rejects.toMatchObject(checkViolation);
+    await expect(
+      t.db
+        .update(windows)
+        .set({
+          expansionActionId: null,
+          expansionGeneration: null,
+          expansionControlGeneration: null,
+        })
+        .where(eq(windows.trialId, trialId)),
+    ).rejects.toMatchObject(checkViolation);
+    expect(await observation()).toEqual(expanded);
+    expect(await actions()).toEqual([action]);
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
+  });
+});

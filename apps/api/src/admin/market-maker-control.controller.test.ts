@@ -1,5 +1,6 @@
 import {
   MarketMakerControlError,
+  marketMakerAccountId,
   schema,
   runMarketMakerCycle,
   recordMarketMakerRun,
@@ -22,6 +23,7 @@ import {
 } from '@buddha/db/test';
 import {
   adminMarketMakerSchema,
+  MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
   marketMakerControlWriteSchema,
   type MarketMakerControlChange,
 } from '@buddha/shared';
@@ -139,6 +141,27 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         headers: { origin, cookie: who.cookie },
         payload: { expectedAccountId: who.id, ...body },
       });
+    const expand = (body: Record<string, unknown>, who = asker) =>
+      t.app.inject({
+        method: 'POST',
+        url: `${url()}/trial/expand`,
+        headers: { origin, cookie: who.cookie },
+        payload: { expectedAccountId: who.id, ...body },
+      });
+    const expansions = () =>
+      t.db
+        .select()
+        .from(schema.adminActions)
+        .where(eq(schema.adminActions.type, 'market_maker_trial_expand'));
+    const readMaker = async () => {
+      const response = await t.app.inject({
+        method: 'GET',
+        url: url(),
+        headers: { cookie: asker.cookie },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return adminMarketMakerSchema.parse(response.json<{ data: unknown }>().data);
+    };
     const actions = () =>
       t.db
         .select()
@@ -172,13 +195,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         await createMarketPause(t.db, { marketId, reason: 'ledger_failure' });
         await resumeMarket(t.db, marketId);
       }
-      const res = await t.app.inject({
-        method: 'GET',
-        url: url(),
-        headers: { cookie: asker.cookie },
-      });
-      expect(res.statusCode, res.body).toBe(200);
-      const maker = adminMarketMakerSchema.parse(res.json<{ data: unknown }>().data);
+      const maker = await readMaker();
       expect(maker.operation?.trialRequired).toBe(true);
       expect(maker.operation?.incidentKey).toMatch(/^[0-9a-f]{64}$/);
       return {
@@ -248,6 +265,143 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
           /"(operation|trialRequired|incidentKey|trial|trialCap)"|PRIVATE_TRIAL_APPROVAL/,
         );
       }
+    });
+
+    it('requires an explicit operator after a pass and rechecks the pinned trial before lifting its cap (#421)', async () => {
+      const limits = { windowSeconds: 60, minQty: 2, biasBp: 0 };
+      for (const field of ['windowSeconds', 'minQty', 'biasBp'] as const) {
+        await setReleaseSetting(t.db, {
+          adminId: asker.id,
+          status: 'test',
+          key: MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS[field].key,
+          value: limits[field],
+        });
+      }
+      const approved = await trial(await trialRequest());
+      expect(approved.statusCode, approved.body).toBe(200);
+      const maker = adminMarketMakerSchema.parse(approved.json<{ data: unknown }>().data);
+      expect(maker.operation?.trial?.observation).toEqual({
+        ...limits,
+        status: 'waiting',
+        startedAt: null,
+        deadline: null,
+        totalQty: '0',
+        netQty: '0',
+      });
+      const body = {
+        baseVersion: maker.config!.version,
+        baseControlGeneration: maker.runtime!.controlGeneration,
+        reason: '  PRIVATE_TRIAL_EXPANSION  ',
+      };
+      refreshSpy.mockClear();
+      bookSpy.mockClear();
+      expect((await expand(body)).statusCode).toBe(409);
+      const bot = (await marketMakerAccountId(t.db))!;
+      const ownerId = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
+      const fill = async (outcome: 'YES' | 'NO') => {
+        const bid = { marketId, qty: 1, limitPriceCoin: 50 };
+        const posted = await placeTestOrder(t.db, { ...bid, ownerId: bot, outcome });
+        if (posted.kind !== 'placed' || posted.order.status !== 'open')
+          throw new Error('expected one resting trial order');
+        const result = await placeTestOrder(t.db, {
+          ...bid,
+          ownerId,
+          outcome: outcome === 'YES' ? 'NO' : 'YES',
+        });
+        expect(result).toMatchObject({ kind: 'placed', fills: [{ qty: 1 }] });
+        return posted.order.createdAt;
+      };
+      const started = await fill('NO');
+      const window = {
+        ...limits,
+        startedAt: started.toISOString(),
+        deadline: new Date(started.getTime() + limits.windowSeconds * 1000).toISOString(),
+      };
+      expect((await readMaker()).operation?.trial?.observation).toEqual({
+        ...window,
+        status: 'observing',
+        totalQty: '1',
+        netQty: '-1',
+      });
+      expect((await expand(body)).statusCode).toBe(409);
+      await fill('YES');
+      const passed = await readMaker();
+      expect(passed.operation).toMatchObject({
+        state: 'trial',
+        trial: {
+          limitQty: 5,
+          filledQty: 1,
+          remainingQty: 4,
+          observation: { ...window, status: 'passed', totalQty: '2', netQty: '0' },
+        },
+      });
+      expect(passed.runtime?.controlGeneration).toBe(body.baseControlGeneration);
+      for (const endpoint of [`${url()}/metrics`, '/api/v1/admin/market-makers']) {
+        const read = await t.app.inject({
+          method: 'GET',
+          url: endpoint,
+          headers: { cookie: asker.cookie },
+        });
+        expect(read.statusCode, read.body).toBe(200);
+        type Row = { marketId: string; operation?: unknown };
+        const rows = read.json<{ data: Row | Row[] }>().data;
+        const row = Array.isArray(rows) ? rows.find((item) => item.marketId === marketId) : rows;
+        expect(row?.operation).toEqual(passed.operation);
+      }
+      const publicMarket = await t.app.inject({
+        method: 'GET',
+        url: `/api/v1/markets/${marketId}`,
+      });
+      expect(publicMarket.statusCode, publicMarket.body).toBe(200);
+      expect(publicMarket.body).not.toMatch(/"(observation|trial|netQty|biasBp)"|PRIVATE_TRIAL/);
+      const member = await signUpTestUser(t);
+      expect((await expand(body, member)).statusCode).toBe(403);
+      expect((await expand({ ...body, expectedAccountId: decider.id })).statusCode).toBe(403);
+      for (const patch of [{ reason: ' ' }, { status: 'passed' }, { limitQty: 100 }])
+        expect((await expand({ ...body, ...patch })).statusCode).toBe(400);
+      for (const patch of [
+        { baseControlGeneration: String(BigInt(body.baseControlGeneration) + 1n) },
+        { baseVersion: body.baseVersion + 1 },
+      ])
+        expect((await expand({ ...body, ...patch })).statusCode).toBe(409);
+      vi.spyOn(t.app.get(AdminMarketMakerService), 'readIn').mockRejectedValueOnce(
+        new MarketMakerControlError('state'),
+      );
+      expect((await expand(body)).statusCode).toBe(409);
+      expect(await expansions()).toEqual([]);
+      expect((await readMaker()).operation).toEqual(passed.operation);
+      expect(refreshSpy).not.toHaveBeenCalled();
+      expect(bookSpy).not.toHaveBeenCalled();
+      const before = await ledgerSupply(t.db);
+      refreshSpy.mockImplementation(async () => {
+        expect(await expansions()).toHaveLength(1);
+      });
+      const responses = await Promise.all([expand(body), expand(body)]);
+      expect(
+        responses.map((r) => r.statusCode).sort(),
+        responses.map((r) => r.body).join(' '),
+      ).toEqual([200, 409]);
+      const expanded = adminMarketMakerSchema.parse(
+        responses.find((r) => r.statusCode === 200)!.json<{ data: unknown }>().data,
+      );
+      expect(expanded.operation).toEqual({ state: null, trialRequired: false, fault: null });
+      expect(BigInt(expanded.runtime!.controlGeneration)).toBe(
+        BigInt(body.baseControlGeneration) + 1n,
+      );
+      expect(await expansions()).toMatchObject([
+        {
+          adminId: asker.id,
+          targetType: 'market',
+          targetId: marketId,
+          payload: { reason: 'PRIVATE_TRIAL_EXPANSION' },
+        },
+      ]);
+      expect(await ledgerSupply(t.db)).toEqual(before);
+      expect(refreshSpy).toHaveBeenCalledExactlyOnceWith(
+        marketId,
+        BigInt(expanded.runtime!.generation),
+      );
+      expect(bookSpy).not.toHaveBeenCalled();
     });
 
     it('publishes a changed book after clearing retry-stop remainders and committing the trial', async () => {

@@ -780,8 +780,18 @@ describe('the public API document (static)', () => {
     expect(found).toEqual([]);
   });
 
-  it('keeps market maker operation and trial fields out of non-admin paths and schemas (#418, #420)', () => {
-    const trialUsage = ['filledQty', 'limitQty', 'liveQty', 'remainingQty'];
+  it('keeps market maker operation, trial and observation out of non-admin paths and schemas (#418, #420, #421)', () => {
+    const trialUsage = ['filledQty', 'limitQty', 'liveQty', 'observation', 'remainingQty'];
+    const observation = [
+      'biasBp',
+      'deadline',
+      'minQty',
+      'netQty',
+      'startedAt',
+      'status',
+      'totalQty',
+      'windowSeconds',
+    ];
     for (const name of [
       'AdminMarketMaker',
       'AdminMarketMakerMetrics',
@@ -796,6 +806,7 @@ describe('the public API document (static)', () => {
         'trialRequired',
       ]);
       expect(objectShapes(schemas[name]), name).toContainEqual(trialUsage);
+      expect(objectShapes(schemas[name]), name).toContainEqual(observation);
     }
     // Public pause reasons, order refusals and theme statuses already have their own
     // ledger_failure, ledger_hold and ended. They must never import the bot status object.
@@ -816,6 +827,7 @@ describe('the public API document (static)', () => {
       .filter(({ key }) => !admin.has(key))
       .flatMap(({ key, url, operation }) => {
         expect(objectShapes(operation), key).not.toContainEqual(trialUsage);
+        expect(objectShapes(operation), key).not.toContainEqual(observation);
         const names = [
           ...url.split('/'),
           ...(operation.parameters ?? []).map((p) => p.name),

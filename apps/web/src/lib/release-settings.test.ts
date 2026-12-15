@@ -466,7 +466,7 @@ describe('releaseSettingApprovalSummary (#331)', () => {
       'claude.daily_draft_limit',
     ])
       expect(summary(key)).toBe(copy.adminReleaseSettingRuleClaude);
-    // 봇 운영 (#411–#415, #419–#420, #424, M15-Q7): one admin with a reason, either way.
+    // 봇 운영 (#411–#415, #419–#421, #424, M15-Q7): one admin with a reason, either way.
     for (const key of [
       'market_maker.default_supply_increase_cap',
       'market_maker.default_supply_decrease_cap',
@@ -481,6 +481,9 @@ describe('releaseSettingApprovalSummary (#331)', () => {
       'market_maker.protection_bias_bp',
       'market_maker.protection_loss_coin',
       'market_maker.protection_hold_seconds',
+      'market_maker.trial_window_seconds',
+      'market_maker.trial_min_qty',
+      'market_maker.trial_bias_bp',
       'realtime.bot_order_ttl_seconds',
     ])
       expect(summary(key)).toBe(copy.adminReleaseSettingRuleBotOperation);
@@ -563,13 +566,17 @@ describe('releaseSettingChangePreview (#331)', () => {
     ['market_maker.protection_bias_bp', 10_000],
     ['market_maker.protection_loss_coin', Number.MAX_SAFE_INTEGER],
     ['market_maker.protection_hold_seconds', 2_147_483_647],
+    ['market_maker.trial_window_seconds', 2_147_483_647],
+    ['market_maker.trial_min_qty', 2_147_483_647],
+    ['market_maker.trial_bias_bp', 10_000],
   ] as const)(
-    'previews %s as a bot-operation value with two admins for approval (#413–#415, #419–#420)',
+    'previews %s as a bot-operation value with two admins for approval (#413–#415, #419–#421)',
     (key, maximum) => {
+      const minimum = key === 'market_maker.trial_bias_bp' ? 0 : 1;
       const cap = shipped(key, {
         status: 'test',
-        value: 1,
-        valueSchema: { type: 'integer', minimum: 1, maximum },
+        value: minimum,
+        valueSchema: { type: 'integer', minimum, maximum },
       });
       for (const draft of [
         { status: 'test', value: String(maximum) },
@@ -581,7 +588,7 @@ describe('releaseSettingChangePreview (#331)', () => {
         });
       }
       expect(
-        releaseSettingChangePreview({ status: 'approved', value: '1' }, cap, [cap]),
+        releaseSettingChangePreview({ status: 'approved', value: String(minimum) }, cap, [cap]),
       ).toMatchObject({ path: 'two_admin', basis: 'approved_target' });
     },
   );

@@ -55,6 +55,20 @@ export const adminMarketMakerOperationSchema = z
         filledQty: z.number().int().nonnegative(),
         liveQty: z.number().int().nonnegative(),
         remainingQty: z.number().int().nonnegative(),
+        /** #421. A pass permits a separate admin decision. Supply stays capped until then. */
+        observation: z
+          .object({
+            status: z.enum(['waiting', 'observing', 'passed']),
+            startedAt: z.iso.datetime().nullable(),
+            deadline: z.iso.datetime().nullable(),
+            totalQty: generation,
+            /** Positive for net YES purchases by the maker, negative for sales. */
+            netQty: z.string().regex(/^(0|-?[1-9]\d*)$/),
+            minQty: z.number().int().positive(),
+            biasBp: z.number().int().min(0).max(10_000),
+            windowSeconds: z.number().int().positive(),
+          })
+          .optional(),
       })
       .optional(),
   })

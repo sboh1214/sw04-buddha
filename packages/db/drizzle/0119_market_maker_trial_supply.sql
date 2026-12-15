@@ -131,7 +131,9 @@ BEGIN
   SELECT coalesce(sum(CASE WHEN p.outcome='NO' THEN p.qty ELSE -p.qty END),0) INTO started
     FROM positions p JOIN ledger_accounts f ON f.market_id=p.market_id AND f.owner_id=p.user_id
     WHERE p.market_id=NEW.market_id AND f.kind='market_maker_funds' AND NOT p.settled;
-  IF k IS NULL OR v.trial_cap IS NULL OR NEW.state<>'trial'
+  IF k IS NULL OR v.trial_cap IS NULL OR NEW.state<>'trial' OR r.state='error'
+     OR NEW.created_at<r.updated_at OR NEW.created_at<prior.created_at
+     OR NEW.created_at>clock_timestamp()::timestamptz(3)
      OR NEW.control_generation IS DISTINCT FROM r.control_generation+1
      OR NEW.trial_generation IS DISTINCT FROM r.generation+1
      OR NEW.trial_start_imbalance IS DISTINCT FROM started
@@ -149,7 +151,8 @@ BEGIN
          AND a.payload->>'incidentKey'=k AND a.payload->>'baseVersion'=v.version::text
          AND a.payload->>'baseControlGeneration'=r.control_generation::text
          AND a.payload->>'limitQty'=v.trial_cap::text
-         AND jsonb_typeof(a.payload->'reason')='string' AND length(btrim(a.payload->>'reason')) BETWEEN 1 AND 500)
+         AND jsonb_typeof(a.payload->'reason')='string' AND length(btrim(a.payload->>'reason')) BETWEEN 1 AND 500
+         AND a.payload->>'reason' ~ '[^[:space:]]')
   THEN
     RAISE EXCEPTION 'trial needs current incident, healthy assets and a new admin decision'
       USING ERRCODE='check_violation';

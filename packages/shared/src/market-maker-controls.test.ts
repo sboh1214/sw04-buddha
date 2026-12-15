@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { adminMarketMakerOperationSchema } from './admin-market-maker.js';
 import {
   MARKET_MAKER_CONTROL_REFUSALS,
   approveMarketMakerTrialBodySchema,
+  expandMarketMakerTrialBodySchema,
   requestMarketMakerControlBodySchema,
 } from './market-maker-controls.js';
 const body = {
@@ -12,6 +14,79 @@ const body = {
   change: { action: 'stop' },
 };
 describe('private fixed maker controls wire', () => {
+  it('accepts only the admin, pinned trial version and expansion reason (#421)', () => {
+    const expansion = {
+      expectedAccountId: body.expectedAccountId,
+      baseVersion: body.baseVersion,
+      baseControlGeneration: body.baseControlGeneration,
+      reason: '확대 근거',
+    };
+    expect(expandMarketMakerTrialBodySchema.parse({ ...expansion, reason: ' 확대 근거 ' })).toEqual(
+      expansion,
+    );
+    for (const patch of [
+      { expectedAccountId: undefined },
+      { reason: ' ' },
+      { reason: 'x'.repeat(501) },
+      { baseVersion: 0 },
+      { baseControlGeneration: undefined },
+      { baseControlGeneration: '9223372036854775807' },
+      { incidentKey: 'a'.repeat(64) },
+      { change: { action: 'resume' } },
+      { status: 'passed' },
+      { limitQty: 20 },
+    ]) {
+      expect(expandMarketMakerTrialBodySchema.safeParse({ ...expansion, ...patch }).success).toBe(
+        false,
+      );
+    }
+  });
+  it('preserves signed YES quantities and UTC trial times without rounding (#421)', () => {
+    const reading = {
+      status: 'observing',
+      totalQty: '9007199254740993',
+      netQty: '-9007199254740993',
+      minQty: 10,
+      biasBp: 4000,
+      windowSeconds: 60,
+      startedAt: '2026-12-15T01:00:00.000Z',
+      deadline: '2026-12-15T01:01:00.000Z',
+    };
+    const parse = (observation: unknown) =>
+      adminMarketMakerOperationSchema.safeParse({
+        state: 'trial',
+        fault: null,
+        trialRequired: false,
+        trial: { limitQty: 5, filledQty: 3, liveQty: 1, remainingQty: 1, observation },
+      });
+    expect(parse(reading).data?.trial?.observation).toEqual(reading);
+    expect(
+      parse({
+        ...reading,
+        status: 'waiting',
+        startedAt: null,
+        deadline: null,
+        totalQty: '0',
+        netQty: '0',
+      }).success,
+    ).toBe(true);
+    expect(
+      parse({ ...reading, status: 'passed', biasBp: 0, totalQty: '10', netQty: '0' }).success,
+    ).toBe(true);
+    expect(parse(undefined).success).toBe(true);
+    for (const patch of [
+      { netQty: '-0' },
+      { netQty: '01' },
+      { totalQty: '-1' },
+      { netQty: 1 },
+      { status: 'expanded' },
+      { minQty: 0 },
+      { biasBp: 10001 },
+      { windowSeconds: 0 },
+      { deadline: 'soon' },
+    ])
+      expect(parse({ ...reading, ...patch }).success).toBe(false);
+  });
   it('pins one trial to the reviewed incident and rejects caller-selected quantities (#420)', () => {
     const trial = {
       expectedAccountId: body.expectedAccountId,

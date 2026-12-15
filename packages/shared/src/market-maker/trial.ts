@@ -1,4 +1,5 @@
 import { CONTRACT_TERMS, type ContractTerms } from '../contract.js';
+import { makerFlowTotals, type MakerFlowGroup } from './protection-signals.js';
 import {
   assertBotBook,
   assertBotOrder,
@@ -9,6 +10,20 @@ import {
   type QuoteDirection,
 } from './risk.js';
 import { assertWhole } from './validate.js';
+
+/** #421. The observation passes at the minimum volume and at or below
+ * the maximum directional bias. A zero ceiling requires exactly even flow. */
+export function trialObservationPasses(
+  groups: readonly MakerFlowGroup[],
+  minQty: number,
+  biasBp: number,
+): boolean {
+  assertWhole('minQty', minQty, 1);
+  assertWhole('biasBp', biasBp, 0);
+  if (biasBp > 10_000) throw new RangeError('biasBp must be at most 10000');
+  const { total, magnitude } = makerFlowTotals(groups);
+  return total >= BigInt(minQty) && magnitude * 10_000n <= total * BigInt(biasBp);
+}
 
 /**
  * #420. In a fill, each unit either raises |NO − YES| by one or lowers
