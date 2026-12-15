@@ -620,3 +620,32 @@ it('groups just the triggering discrepancies once, even for a synthetic recall s
     ),
   ).toEqual(['asset', 'collateral', 'settlement']);
 });
+
+it.each([
+  'retired_position',
+  'closed_position_holder',
+  'empty_position_cost',
+  'contract_lock',
+] as const)(
+  'treats a holder ID in %s as neither a ledger account nor a settlement diagnostic',
+  (code) => {
+    for (const detail of ['17:YES', 'settlement:NO']) {
+      expect(freshAssetCategories([{ code, detail, expected: '0', actual: '1' }], 17)).toEqual([
+        'asset',
+      ]);
+    }
+  },
+);
+
+it('distinguishes the collateral balance from another account and settlement-watch totals', () => {
+  const delta = { expected: '0', actual: '-1' };
+  expect(
+    freshAssetCategories([{ ...delta, code: 'negative_coin', detail: '17:available' }], 17),
+  ).toEqual(['collateral']);
+  expect(
+    freshAssetCategories([{ ...delta, code: 'negative_coin', detail: '170:available' }], 17),
+  ).toEqual(['asset']);
+  expect(
+    freshAssetCategories([{ ...delta, code: 'pair_supply', detail: 'settlement:supply' }]),
+  ).toEqual(['settlement']);
+});

@@ -443,8 +443,9 @@ describe('compact public home sections (#456)', () => {
     expect(client.getQueryData(key)).toEqual(homeMarketPages(sections));
   });
 
-  it('shares live prices, bids and status, even across an overlapping section read', async () => {
+  it('keeps trades and status and rechecks conflicting asks after an overlapping read', async () => {
     const held = () => homeMarketSections(client.getQueryData<MarketPages>(key)!);
+    const recheck = vi.fn();
     client.setQueryData(key, homeMarketPages(sections));
     const first = Promise.withResolvers<MarketPages>();
     const read = vi.fn(() => first.promise);
@@ -473,14 +474,18 @@ describe('compact public home sections (#456)', () => {
         snapshot: { marketId: ID, marketRejectReason: null, contracts },
       },
       [MARKETS_KEY],
+      recheck,
     );
     expect(held().featured[0]).toMatchObject({ lastPrice: 63, bestAsks: { yes: 65, no: 36 } });
+    expect(recheck).not.toHaveBeenCalled();
     client.setQueriesData<MarketPages>({ queryKey: MARKETS_KEY }, (pages) =>
       applyToPages(pages, (row) => applyStatus(row, statusEvent({ marketId: OTHER_ID }))),
     );
     first.resolve(homeMarketPages(sections));
     await refreshing;
-    expect(held().featured[0]).toMatchObject({ lastPrice: 63, bestAsks: { yes: 65, no: 36 } });
+    // The overlapping section read might already exclude an expired ask (#453).
+    expect(held().featured[0]).toMatchObject({ lastPrice: 63, bestAsks: { yes: 51, no: 52 } });
+    expect(recheck).toHaveBeenCalledExactlyOnceWith(ID);
     expect(held().closing[0]?.status).toBe('closed');
     expect(held().settled).toEqual(sections.settled);
     expect(read).toHaveBeenCalledOnce();
