@@ -1,9 +1,10 @@
 import { kstDateOf } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readBetaRisk, recordBetaRisk } from './beta-risk-daily.js';
 import { findLedgerAccount } from './ledger.js';
 import { recallMarketMakerFunds } from './market-maker-recall.js';
+import * as risk from './market-maker-reservation-total.js';
 import { settleMarketPositions } from './market-settlement.js';
 import { transitionMarket } from './market-transitions.js';
 import { betaRiskDaily, marketMakerReservations, marketSettlementSteps } from './schema/index.js';
@@ -54,6 +55,25 @@ describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
     expect(await read()).toEqual({
       observations: '1',
       missed: '0',
+      maxHeldLossCoin: '0',
+      maxReservedLossCoin: '0',
+    });
+  });
+
+  it('counts a failed scan after the snapshot rolls back and still reports the failure', async () => {
+    await recordBetaRisk(t.db);
+    const scan = vi.spyOn(risk, 'observedMakerLosses').mockImplementationOnce(async (tx) => {
+      await tx.execute(sql`SELECT 1 / 0`);
+      return null;
+    });
+    try {
+      await expect(recordBetaRisk(t.db)).rejects.toThrow();
+    } finally {
+      scan.mockRestore();
+    }
+    expect(await read()).toEqual({
+      observations: '1',
+      missed: '1',
       maxHeldLossCoin: '0',
       maxReservedLossCoin: '0',
     });

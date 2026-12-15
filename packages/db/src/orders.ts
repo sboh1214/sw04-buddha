@@ -970,7 +970,6 @@ export async function placeOrder(
     risk?.kind === 'planned'
       ? await protectionCheck.observe({
           at,
-          ...(!owner.human && isLiveOrderStatus(order.status) ? { incomingOrderId: order.id } : {}),
           after: risk.projectedBook,
           biasedAtEntry,
           ...(pending ? { discard: pending.discard } : {}),
