@@ -6099,7 +6099,7 @@ export const copy = {
     "취소를 요청해도 처리가 끝나기 전에 체결될 수 있고, 처리가 끝나야 '취소 완료'로 표시합니다.",
   serviceGuideMarketPriceTitle: '시장가격의 뜻',
   serviceGuideYesBasis:
-    'NO 체결도 YES 기준 가격으로 바꿔 셉니다. 개장만으로는 시장가격이 생기지 않습니다.',
+    '카드와 상세 화면, 차트는 이 비율을 한 계약의 가격으로 환산해 Coin으로 보여 줍니다. 비율을 퍼센트로 쓴 숫자와 한 계약의 Coin 가격은 같습니다. NO 체결도 YES 기준 가격으로 바꿔 셉니다. 개장만으로는 시장가격이 생기지 않습니다.',
   serviceGuideNotBelief: '시장가격은 한 사람이 믿는 확률도 아닙니다.',
   serviceGuideThreePrices: '한 화면의 세 가격은 서로 다른 숫자입니다.',
   // 라벨은 회원 화면의 것이다: '최근 체결가'는 보유 행(positionCurrentPrice), '평균가'는 MY 주문·체결(orderAvgPrice).

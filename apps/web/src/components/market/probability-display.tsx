@@ -61,7 +61,7 @@ const PRICE_META_SEPARATOR_ROOM = JSON.stringify(PRICE_META_SEPARATOR);
 
 const VALUE_FONT_SIZE = {
   sm: '2xl',
-  lg: { base: '4xl', md: '5xl' },
+  lg: { base: '3xl', sm: '4xl', md: '5xl' },
 } as const;
 
 /** The NO complement's size under the YES figure: a reading, not a second headline. */

@@ -445,7 +445,7 @@ test.describe('시장 상세', () => {
      * Real fills exist since the order intake (orders.spec.ts makes them for #121's figures), but
      * this test is about the header's layout, so the reading is pinned rather than traded: the
      * browser's own reads of this market's row are answered with the API's real answer and a
-     * price put in — 63 Coin after two trades, 61 Coin 24 hours before (the badge's baseline, ADR-0135
+     * price put in — 63 Coin after two trades, 43 Coin 24 hours before (the badge's baseline, ADR-0135
      * 결정 1의 5). The server's HTML stays the real, unpriced one. The price arrives the way an
      * admin's edit reaches an open detail: the edit — a tag added, which an open market takes
      * directly (#80: its rule version items change by a supplement alone) — publishes
@@ -469,7 +469,7 @@ test.describe('시장 상세', () => {
               ...body.data,
               lastPrice: 63,
               lastFillAt,
-              lastPrice24hAgo: 61,
+              lastPrice24hAgo: 43,
               tradeCount: 2,
             },
           },
@@ -497,10 +497,10 @@ test.describe('시장 상세', () => {
     // digit stacks are `aria-hidden`; its words are the visually hidden label beside them.
     await expect(yes.getByText(`${copy.yes} 63 Coin`, { exact: true })).toHaveCount(1);
     await expect(no).toHaveText(`${copy.no} 37 Coin`);
-    // '24시간 ▲+2 Coin' (63 − 61): the period, then the arrow on the number; its name for a screen
+    // '24시간 ▲+20 Coin' (63 − 43): the period, then the arrow on the number; its name for a screen
     // reader is 시장가격 변화.
     await expect(badge).toBeVisible();
-    await expect(badge).toContainText(`${copy.marketDelta24h} ▲+2 Coin`);
+    await expect(badge).toContainText(`${copy.marketDelta24h} ▲+20 Coin`);
     await expect(badge).toContainText(copy.probabilityChange);
     // The third line: what the figure is and when it was set, in Korean time as this browser's
     // is, on one line with no 판정 기준 시간대 under it (owner answer 64-Q1).
