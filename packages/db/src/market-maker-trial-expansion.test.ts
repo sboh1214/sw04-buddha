@@ -38,6 +38,7 @@ import {
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import {
   checkOrderInvariants,
+  createFillRecord,
   openOrderIntake,
   passMarketClose,
   placeTestOrder,
@@ -136,6 +137,29 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
       expansionActionId: null,
     });
     return row;
+  }
+
+  // Several complete intakes can share a transaction (the maker cycle).
+  async function fillIn(tx: Tx, outcome: 'YES' | 'NO') {
+    const bid = {
+      marketId,
+      qty: 1,
+      limitPriceCoin: 50,
+      timeInForce: 'gtc' as const,
+      side: 'buy' as const,
+      budgetCoin: null,
+    };
+    expect(
+      await placeOrder(tx, { ...bid, requestId: randomUUID(), outcome, ownerId: bot }),
+    ).toMatchObject({ order: { status: 'open' } });
+    expect(
+      await placeOrder(tx, {
+        ...bid,
+        requestId: randomUUID(),
+        outcome: outcome === 'YES' ? 'NO' : 'YES',
+        ownerId: member,
+      }),
+    ).toMatchObject({ fills: [{ qty: 1 }] });
   }
 
   // Use the application role for all three writes. Force the deferred
@@ -443,6 +467,113 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     await expect(directExpansion({ writePass: true })).rejects.toMatchObject(checkViolation);
     expect(await observation()).toEqual(row);
     expect(await actions()).toEqual([]);
+  });
+
+  it.each(['direct', 'released savepoint'])(
+    'requires the pass to commit before expansion in a later statement (%s)',
+    async (path) => {
+      await fill('YES');
+      const body = await decision();
+      const before = await observation();
+      const initial = await current();
+      await expect(
+        t.db.transaction(async (tx) => {
+          if (path === 'direct') await fillIn(tx, 'NO');
+          else await tx.transaction((sp) => fillIn(sp, 'NO'));
+          const [passed] = await tx.select().from(windows).where(eq(windows.trialId, trialId));
+          expect(passed!.passedAt).toBeInstanceOf(Date);
+          await expandMarketMakerTrial(tx, body);
+        }),
+      ).rejects.toMatchObject({
+        cause: { code: '23514', message: 'expansion requires an observed pass and fresh approval' },
+      });
+      expect(await actions()).toEqual([]);
+      expect(await observation()).toEqual(before);
+      expect(await current()).toEqual(initial);
+      expect(await checkOrderInvariants(t.db)).toEqual([]);
+    },
+  );
+
+  it.each(['incoming', 'resting'])(
+    'refuses an omitted in-window %s maker fill at commit and allows a subsequent legitimate pass',
+    async (role) => {
+      await fill('YES');
+      const before = await observation();
+      await expect(
+        t.db.transaction(async (tx) => {
+          await createFillRecord(tx as unknown as TestDb['db'], {
+            marketId,
+            incomingOwnerId: role === 'incoming' ? bot : member,
+            restingOwnerId: role === 'incoming' ? member : bot,
+            outcome: role === 'incoming' ? 'NO' : 'YES',
+          });
+          await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        }),
+      ).rejects.toMatchObject({
+        cause: { code: '23514', message: 'trial fill requires an updated observation' },
+      });
+      expect(await observation()).toEqual(before);
+      await fill('NO');
+      expect((await observation()).passedAt).toBeInstanceOf(Date);
+      expect(await checkOrderInvariants(t.db)).toEqual([]);
+    },
+  );
+
+  it('catches an omitted trailing fill despite an earlier observation write in the transaction', async () => {
+    await fill('YES');
+    const before = await observation();
+    await expect(
+      t.db.transaction(async (tx) => {
+        await fillIn(tx, 'YES');
+        await createFillRecord(tx as unknown as TestDb['db'], {
+          marketId,
+          incomingOwnerId: member,
+          restingOwnerId: bot,
+          outcome: 'YES',
+          qty: 2,
+        });
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+      }),
+    ).rejects.toMatchObject({
+      cause: { code: '23514', message: 'trial fill requires an updated observation' },
+    });
+    expect(await observation()).toEqual(before);
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
+  });
+
+  it('keeps the pass frozen through later buys in the same transaction and after expansion', async () => {
+    await fill('YES');
+    await t.db.transaction(async (tx) => {
+      await fillIn(tx, 'NO');
+      await fillIn(tx, 'YES');
+    });
+    const passed = await observation();
+    expect(passed).toMatchObject({ totalQty: 2n, netQty: 0n });
+    expect(passed.passedAt).toBeInstanceOf(Date);
+    await fill('NO');
+    expect(await observation()).toEqual(passed);
+    await expand(await decision());
+    const expanded = await observation();
+    expect(expanded.expansionActionId).not.toBeNull();
+    await fill('YES');
+    expect(await observation()).toEqual(expanded);
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
+  });
+
+  it('includes the signal-triggering buy but excludes subsequent protective fills', async () => {
+    await fill('YES');
+    await set(signal.windowSeconds.key, 60);
+    await set(signal.minQty.key, 2);
+    await set(signal.biasBp.key, 10_000);
+    await t.db.transaction(async (tx) => {
+      await fillIn(tx, 'YES');
+      await fillIn(tx, 'NO');
+    });
+    expect(await observation()).toMatchObject({ totalQty: 2n, netQty: 2n, passedAt: null });
+    expect(
+      await t.db.select().from(events).where(eq(events.reason, 'directional_flow')),
+    ).toHaveLength(2);
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
 
   it('requires a fresh matching admin decision and both runtime generations in the same transaction', async () => {
