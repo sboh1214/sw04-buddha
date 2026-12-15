@@ -436,6 +436,8 @@ const ERROR_NOTES = {
     '이미 공지 3개가 고정되어 있어 더 고정할 수 없다(#138). `details.limit` 이 동시에 고정할 수 있는 수다. 자동으로 풀리는 공지는 없으니 하나를 풀고(`POST /api/v1/admin/notices/{noticeId}/unpin`) 다시 고정한다.',
   NOTICE_EDIT_CONFLICT:
     '공지 수정 화면을 연 뒤 그 공지가 먼저 고쳐졌다 — 누가 고쳤든(다른 운영자든 같은 운영자의 다른 탭이든) 같다(#138, 오너 결정 2026-10-21). 아무것도 바꾸지 않았다. 요청의 `expectedEditedAt` 이 공지의 지금 `editedAt` 과 다르다 — `details.editedAt` 이 지금의 판이다(한 번도 고치지 않았으면 null). 최신 공지를 다시 읽고(`GET /api/v1/admin/notices/{noticeId}`) 그 `editedAt` 으로 다시 보낸다.',
+  CALENDAR_EDIT_CONFLICT:
+    '운영 캘린더에서 수정이나 취소를 시작한 뒤 그 일정이 바뀌었다(#435). 요청의 `expectedUpdatedAt`과 현재 `updatedAt`이 달라 저장하지 않았다. 목록을 다시 읽고 바뀐 일정과 담당자를 확인한 뒤 수정하거나 취소한다.',
   REPORT_NOT_ALLOWED:
     '신고를 받지 않았다(#50). `details.reason` 이 까닭을 말한다 — `own`(자기 글·댓글·프로필이다), `duplicate`(같은 사람 — 본인확인한 번호가 같은 사람 — 이 그 대상에 낸 신고가 아직 처리되지 않았다. 처리된 뒤에는 다시 신고할 수 있다), `deleted`(작성자가 지워 자리표시로 남은 글이나 댓글이다), `hidden`(운영 정책에 따라 숨긴 글이나 댓글이다). 화면에서 빠진 글이나 댓글(아래가 없는 지운 것)과 없는 프로필은 `NOT_FOUND` 다.',
   REPORT_LIMITED:

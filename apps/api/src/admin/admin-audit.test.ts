@@ -217,6 +217,9 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
     'interest_keyword_enable',
     'interest_keyword_disable',
   ],
+  'POST /admin/calendar': 'calendar_event_create',
+  'PUT /admin/calendar/:id': 'calendar_event_update',
+  'DELETE /admin/calendar/:id': 'calendar_event_cancel',
   'POST /admin/payments/:id/refund': 'payment_refund',
   // #331 (ADR-0175): one admin's change is written at once; a two-admin one is a request, then
   // another admin's approval — which writes the change, by the approver, in the same transaction

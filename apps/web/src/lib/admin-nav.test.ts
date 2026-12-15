@@ -100,6 +100,8 @@ const ADDED_SINCE_395 = [
   // 관심 키워드 and 출처 (#434, ADR-0233): in 주제·시리즈, where ADR-0216 held their places.
   '/admin/interest-keywords',
   '/admin/sources',
+  // 운영 캘린더 (#435) takes the schedule slot in 주제·시리즈.
+  '/admin/calendar',
 ];
 
 describe('ADMIN_NAV', () => {
@@ -115,14 +117,14 @@ describe('ADMIN_NAV', () => {
     expect(ADMIN_NAV.map((area) => area.key)).toEqual([...ADMIN_NAV_AREA_KEYS]);
   });
 
-  it('puts 테마, 카테고리, 관심 키워드 and 출처 in 주제·시리즈, then the two features to come as places', () => {
+  it('puts 운영 캘린더 after 출처 under 주제·시리즈, with only 시리즈 pending', () => {
     expect(areaOf('topics').items).toEqual([
       { kind: 'link', href: '/admin/themes', label: copy.adminThemes },
       { kind: 'link', href: '/admin/categories', label: copy.adminCategories },
       // #434 (ADR-0233): the two places became their screens, in §9's words.
       { kind: 'link', href: '/admin/interest-keywords', label: '관심 키워드' },
       { kind: 'link', href: '/admin/sources', label: '출처' },
-      { kind: 'pending', key: 'schedules', label: '반복 일정' },
+      { kind: 'link', href: '/admin/calendar', label: '운영 캘린더' },
       { kind: 'pending', key: 'series', label: '시리즈' },
     ]);
     // Only 주제·시리즈 holds places: every other entry is a screen there is.

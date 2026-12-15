@@ -1,6 +1,7 @@
 'use client';
 
 import { type QueryClient, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { ADMIN_CALENDAR_KEY } from '@/hooks/use-admin-calendar';
 import { ADMIN_INTEREST_KEYWORDS_KEY, ADMIN_SOURCES_KEY } from '@/hooks/use-admin-collection';
 import { ADMIN_MARKETS_KEY, ADMIN_MARKET_KEY } from '@/hooks/use-admin-markets';
 import { mergeAdminCategories } from '@/lib/admin-categories';
@@ -85,6 +86,8 @@ function invalidateCategories(queryClient: QueryClient) {
     queryClient.invalidateQueries({ queryKey: ADMIN_MARKET_KEY }),
     queryClient.invalidateQueries({ queryKey: ADMIN_SOURCES_KEY }),
     queryClient.invalidateQueries({ queryKey: ADMIN_INTEREST_KEYWORDS_KEY }),
+    // Events show the current category name (#435).
+    queryClient.invalidateQueries({ queryKey: ADMIN_CALENDAR_KEY }),
   ]);
 }
 

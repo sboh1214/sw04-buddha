@@ -7,6 +7,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { ADMIN_CALENDAR_KEY } from '@/hooks/use-admin-calendar';
 import { type GrantCandidatePage, revokedOwnRole } from '@/lib/admin-accounts';
 import {
   api,
@@ -127,6 +128,8 @@ function useRefreshAdminAccounts() {
       queryClient.invalidateQueries({ queryKey: ADMIN_ACCOUNTS_KEY }),
       queryClient.invalidateQueries({ queryKey: ADMIN_USERS_KEY }),
       queryClient.invalidateQueries({ queryKey: MARKET_CONFLICTS_KEY }),
+      // A revoked assignee can no longer serve on night duty (#435).
+      queryClient.invalidateQueries({ queryKey: ADMIN_CALENDAR_KEY }),
     ]);
   return {
     refresh,

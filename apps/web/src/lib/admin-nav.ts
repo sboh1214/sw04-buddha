@@ -25,11 +25,8 @@ export const ADMIN_NAV_AREA_KEYS = [
 ] as const;
 export type AdminNavAreaKey = (typeof ADMIN_NAV_AREA_KEYS)[number];
 
-/**
- * The new features 주제·시리즈 holds a place for until their screens land (N07 §9's words). 관심
- * 키워드 and 출처 became links with #434 (ADR-0233).
- */
-export type AdminNavPendingKey = 'schedules' | 'series';
+/** 주제·시리즈 now has its calendar (#435); only the series screen is pending. */
+export type AdminNavPendingKey = 'series';
 
 /** A screen's link, or a place for a screen not built yet: its name and '준비 중', no link. */
 export type AdminNavItem =
@@ -72,7 +69,7 @@ export const ADMIN_NAV: readonly AdminNavArea[] = [
       // 관심 키워드 and 허용 출처 (#434, ADR-0233), where their places were.
       link('/admin/interest-keywords', copy.adminNavKeywords),
       link('/admin/sources', copy.adminNavSources),
-      pending('schedules', copy.adminNavSchedules),
+      link('/admin/calendar', copy.adminNavSchedules),
       pending('series', copy.adminNavSeries),
     ],
   },

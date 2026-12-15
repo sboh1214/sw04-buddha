@@ -59,6 +59,7 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<ErrorCode, number>> = {
   // admin or the same one from another tab, owner decisions 2026-10-21 7 and (2차) 1): a conflict
   // with its version, which a save from the latest one passes.
   NOTICE_EDIT_CONFLICT: HttpStatus.CONFLICT,
+  CALENDAR_EDIT_CONFLICT: HttpStatus.CONFLICT,
   // The target's state or the reporter refuses the report (one's own, a pending one of the same
   // person, a placeholder, #50): a conflict with that state.
   REPORT_NOT_ALLOWED: HttpStatus.CONFLICT,

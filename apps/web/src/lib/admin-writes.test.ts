@@ -182,6 +182,15 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     "await api.PUT('/api/v1/admin/categories/{id}/auto-generation', {\n          params: { path: { id: String(id) } },\n          body: { allowed, expectedAccountId: by },",
     'body: { scopeDescription, expectedAccountId: by },',
   ],
+  // #435: edits and cancellations must name the revision the operator opened.
+  '../app/admin/calendar/admin-calendar.tsx': [
+    'const result = calendarSubmission(values, operatorId, assignees);',
+    'event={editing}',
+    'assignees={event.admins}',
+    'body: { ...body, expectedUpdatedAt: event.updatedAt }',
+    'cancel.mutate({ event: cancelling, by: operatorId })',
+    'query: { expectedAccountId: by, expectedUpdatedAt: event.updatedAt }',
+  ],
   // 허용 출처 and 관심 키워드 (#434, ADR-0233): add, edit, turn on and off; a keyword's category.
   '../app/admin/sources/admin-sources.tsx': [
     'body: { enabled, expectedAccountId: by },',
@@ -256,6 +265,8 @@ describe('the admin the admin writes name (ADR-0092)', () => {
     // Since owner decision 2026-10-26 17:21 answer 1 the buttons that open a dialog held for the
     // admin and the fields of a form drawn for it wait too (the describe below).
     const waits: Readonly<Record<string, number>> = {
+      // #435: the editor, its submit, edit, cancel and the cancel confirmation.
+      '../app/admin/calendar/admin-calendar.tsx': 5,
       '../app/admin/treasury/treasury-dialogs.tsx': 2,
       '../app/admin/treasury/admin-treasury.tsx': 1,
       // 저장, the button opening the dialog, the fields and the 'M15 운영 규칙' checkbox (#410)
@@ -479,6 +490,11 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       'const [editing, setEditing] = useHeldForOperator<string>();',
       'const [hiding, setHiding] = useHeldForOperator<AdminThemeNotice>();',
     ],
+    '../app/admin/calendar/admin-calendar.tsx': [
+      'const [editing, setEditing] = useHeldForOperator<AdminCalendarEvent>();',
+      'const [cancelling, setCancelling] = useHeldForOperator<AdminCalendarEvent>();',
+      'const [accessFailure, setAccessFailure] = useHeldForOperator<string>();',
+    ],
     // 고치기 (with the fields typed) and 켜기's confirmation (#434)
     '../app/admin/sources/admin-sources.tsx': [
       'const [editing, setEditing] = useHeldForOperator<number>();',
@@ -561,6 +577,13 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       keys: [
         "<EditThemeCard key={operatorId ?? ''} theme={data} />",
         '<NoticeForm\n            key={operatorId ?? \'\'}\n            testId="theme-notice-new"',
+      ],
+      fieldsets: 1,
+    },
+    '../app/admin/calendar/admin-calendar.tsx': {
+      keys: [
+        "<CalendarForm\n            key={operatorId ?? ''}\n",
+        "<CalendarForm\n                key={operatorId ?? ''}\n",
       ],
       fieldsets: 1,
     },
