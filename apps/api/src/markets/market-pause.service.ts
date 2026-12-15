@@ -26,6 +26,7 @@ import {
 import {
   MARKET_PAUSE_DECISION_APPROVAL_KIND,
   MARKET_PAUSE_REFUSALS,
+  RECONCILIATION_WATCH_PAUSE_NOTE,
   notificationEvent,
   pauseDecisionRefusal,
   type AdminMarket,
@@ -861,7 +862,13 @@ function expiryCause(market: Pick<MarketRow, 'id' | 'status'>): 'closed' | 'canc
 function endNotice(market: Pick<MarketRow, 'id' | 'status'>, pause: MarketPauseRow): MarketNotice {
   switch (market.status) {
     case 'open':
-      return { kind: 'resumed', reason: pause.reason };
+      return {
+        kind: 'resumed',
+        reason: pause.reason,
+        ...(pause.pausedBy === null && pause.note === RECONCILIATION_WATCH_PAUSE_NOTE
+          ? { tradeCheck: true }
+          : {}),
+      };
     case 'closed':
       return { kind: 'closed', early: true };
     case 'cancelled':

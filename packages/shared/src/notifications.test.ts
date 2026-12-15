@@ -890,8 +890,12 @@ describe('시장 상태 알림 (#54, ADR-0159; 52-1·52-5·52-8~52-10, 54-1~54-8
     const keys = (definition: { params: z.ZodType }) =>
       Object.keys((definition.params as z.ZodObject).shape).sort();
     expect(keys(MARKET_CLOSED_NOTIFICATION)).toEqual(['early', 'marketTitle']);
-    expect(keys(MARKET_PAUSED_NOTIFICATION)).toEqual(['marketTitle', 'reason']);
-    expect(keys(MARKET_RESUMED_NOTIFICATION)).toEqual(['marketTitle', 'reason']);
+    for (const notice of [MARKET_PAUSED_NOTIFICATION, MARKET_RESUMED_NOTIFICATION]) {
+      expect(keys(notice)).toEqual(['marketTitle', 'reason', 'tradeCheck']);
+      const check = { marketTitle: '첫눈이 올까', reason: 'ledger_failure', tradeCheck: true };
+      expect(notice.params.parse({ ...check, sourceId: 1, holderId: 'private' })).toEqual(check);
+      expect(notice.params.safeParse({ ...check, tradeCheck: 'private' }).success).toBe(false);
+    }
     expect(keys(MARKET_CANCELLED_NOTIFICATION)).toEqual(['marketTitle']);
     expect(keys(MARKET_RULES_SUPPLEMENTED_NOTIFICATION)).toEqual([
       'marketTitle',

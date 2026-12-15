@@ -1,5 +1,6 @@
 import { payoutDelayedSql, readJudgementCompensationFacts, schema } from '@buddha/db';
 import {
+  RECONCILIATION_WATCH_PAUSE_NOTE,
   marketDisputeStatusSchema,
   publicJudgementCompensationOf,
   withCurrentJudgementDelay,
@@ -53,6 +54,7 @@ export async function readMarketJudgingRecord(
     .select({
       pauseId: marketPauses.id,
       reason: marketPauses.reason,
+      systemPause: sql<boolean>`${marketPauses.pausedBy} IS NULL`,
       // Legacy notes were entered under an admin-only promise. Only the matching immutable
       // pause event can prove that this note was written for publication; never select the
       // private text into the application when that provenance is absent or malformed.
@@ -161,6 +163,9 @@ export async function readMarketJudgingRecord(
       correctionReason: row.correctionReason,
     })),
     pauses: pauses.map((row) => ({
+      ...(row.systemPause && row.note === RECONCILIATION_WATCH_PAUSE_NOTE
+        ? { tradeCheck: true as const }
+        : {}),
       reason: row.reason,
       note: row.note,
       notices: notices?.get(row.pauseId) ?? [],

@@ -5,6 +5,7 @@ import {
   MARKET_PAUSE_REASONS,
   MARKET_PAUSE_REVIEW_RESULTS,
   RECONCILIATION_SYSTEM_PAUSE_NOTE,
+  RECONCILIATION_WATCH_PAUSE_NOTE,
   type MarketPauseEndKind,
   type MarketPauseReason,
   type MarketPauseReviewResult,
@@ -99,7 +100,7 @@ export const marketPauses = pgTable(
     check('market_pauses_reason_check', sql`${t.reason} IN (${REASONS_SQL})`),
     check(
       'market_pauses_system_actor_check',
-      sql`${t.pausedBy} IS NOT NULL OR (${t.reason}='ledger_failure' AND ${t.note}=${sql.raw("'" + RECONCILIATION_SYSTEM_PAUSE_NOTE.replaceAll("'", "''") + "'")})`,
+      sql`${t.pausedBy} IS NOT NULL OR (${t.reason}='ledger_failure' AND ${t.note} IN (${sql.raw([RECONCILIATION_SYSTEM_PAUSE_NOTE, RECONCILIATION_WATCH_PAUSE_NOTE].map((note) => "'" + note.replaceAll("'", "''") + "'").join(', '))}))`,
     ),
     check(
       'market_pauses_note_check',

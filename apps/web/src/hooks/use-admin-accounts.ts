@@ -38,7 +38,7 @@ export function useAdminGrantPreview(userId: string | undefined) {
       ).data,
   });
 }
-const LIST_KEY = [...ADMIN_ACCOUNTS_KEY, 'list'] as const;
+export const ADMIN_LIST_KEY = [...ADMIN_ACCOUNTS_KEY, 'list'] as const;
 const CHANGES_KEY = [...ADMIN_ACCOUNTS_KEY, 'changes'] as const;
 const CANDIDATES_KEY = [...ADMIN_ACCOUNTS_KEY, 'candidates'] as const;
 /** The 사용자 screen's search (admin-users.tsx), whose 관리자 badges a role change makes stale. */
@@ -50,9 +50,10 @@ interface Page<T> {
 }
 
 /** Every account that holds the admin role now, oldest first (`GET /admin/admins`). */
-export function useAdmins() {
+export function useAdmins(enabled = true) {
   return useQuery({
-    queryKey: LIST_KEY,
+    queryKey: ADMIN_LIST_KEY,
+    enabled,
     queryFn: async (): Promise<readonly AdminAccount[]> =>
       unwrap(await api.GET('/api/v1/admin/admins')).data,
   });

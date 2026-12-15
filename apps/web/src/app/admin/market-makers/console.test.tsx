@@ -1,12 +1,20 @@
 import { RELEASE_SETTING_STATUS_LABELS } from '@buddha/shared';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { describe, it, expect, vi } from 'vitest';
 import { copy } from '@/copy';
-import { consoleMakerKey } from '@/hooks/use-admin-market-maker';
+import {
+  adminMakerOptions,
+  consoleAccessKey,
+  consoleMakerKey,
+  denyConsoleAccess,
+  restoreConsoleAccess,
+} from '@/hooks/use-admin-market-maker';
 import * as operators from '@/hooks/use-operator';
 import { makerMetricsListKey, makerOverviewKey } from '@/hooks/use-market-maker-metrics';
 import {
   type AdminMarketMaker,
   type AdminMarketMakerMetricsListItem as Row,
+  api,
   ApiError,
 } from '@/lib/api';
 import { marketMaker } from '@/test/market-maker';
@@ -14,7 +22,13 @@ import { makerMetricsRow, makerOverview } from '@/test/market-maker-metrics';
 import { byTestId, renderWithQueries } from '@/test/render';
 import { AdminMarketMakersScreen, MakerMetricsRow } from './admin-market-makers';
 import { MakerLimits, ReservedLossMeter } from './console-metrics';
-import { consoleActions, consoleDialogState, consoleSnapshot } from './console-actions';
+import {
+  consoleActions,
+  consoleDetailState,
+  consoleDialogState,
+  consoleRetry,
+  consoleSnapshot,
+} from './console-actions';
 
 if (makerMetricsRow.risk.kind !== 'ready') throw new Error('Expected ready risk');
 const risk = { ...makerMetricsRow.risk, stage: 'normal' as const, stageStatus: 'ready' as const };
@@ -201,6 +215,134 @@ describe('bot console (#428)', () => {
     expect(html).not.toContain(copy.adminMarketRefreshFailed);
   });
 
+  it.each([false, true])(
+    'blocks a retrying list refresh unless it is pagination (%s)',
+    (append) => {
+      const html = renderWithQueries(<AdminMarketMakersScreen />, seed([row]), (client) => {
+        const queryKey = makerMetricsListKey(operator);
+        client.setQueryDefaults(queryKey, { refetchOnMount: false });
+        client
+          .getQueryCache()
+          .find({ queryKey })!
+          .setState({
+            status: 'success',
+            fetchStatus: 'fetching',
+            fetchFailureCount: 1,
+            fetchFailureReason: new ApiError(503, undefined),
+            fetchMeta: append ? { fetchMore: { direction: 'forward' } } : null,
+          });
+      });
+      expect(html.includes(copy.adminMarketRefreshFailed)).toBe(!append);
+      expect(byTestId(html, 'maker-metrics-refresh')?.attributes).toHaveProperty('disabled');
+      expect(Object.hasOwn(byTestId(html, 'maker-console-stop')!.attributes, 'disabled')).toBe(
+        !append,
+      );
+    },
+  );
+
+  it('never replaces an automatic list retry from an otherwise idle detail dialog', async () => {
+    const client = new QueryClient();
+    const queryKey = makerMetricsListKey(operator);
+    const next = Promise.withResolvers<Row[]>();
+    const read = vi
+      .fn<() => Promise<Row[]>>()
+      .mockRejectedValueOnce(new ApiError(503, undefined))
+      .mockReturnValueOnce(next.promise);
+    client.setQueryData(queryKey, [row]);
+    const observer = new QueryObserver(client, {
+      queryKey,
+      queryFn: read,
+      retry: 1,
+      retryDelay: 0,
+      staleTime: Infinity,
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    const detail = { fetchStatus: 'idle' as const, refetch: vi.fn(() => Promise.resolve(maker)) };
+    try {
+      const initial = consoleRetry(observer.getCurrentResult(), detail);
+      const pending = observer.refetch();
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      const blocked = consoleRetry(observer.getCurrentResult(), detail);
+      expect(blocked.busy).toBe(true);
+      blocked.retry();
+      expect(detail.refetch).not.toHaveBeenCalled();
+      // Even an already-dispatched click must join the pending read.
+      initial.retry();
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(observer.getCurrentResult().failureCount).toBe(1);
+      next.resolve([row]);
+      const success = await pending;
+      expect(success.failureCount).toBe(0);
+      expect(consoleRetry(success, detail).busy).toBe(false);
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+
+  it('blocks confirmation while a detail refresh retries over a good response', async () => {
+    const client = new QueryClient();
+    const retry = Promise.withResolvers<AdminMarketMaker>();
+    const read = vi
+      .fn<() => Promise<AdminMarketMaker>>()
+      .mockResolvedValueOnce(maker)
+      .mockRejectedValueOnce(new ApiError(503, undefined))
+      .mockReturnValueOnce(retry.promise);
+    const observer = new QueryObserver(client, {
+      queryKey: consoleMakerKey(row.marketId, operator),
+      queryFn: read,
+      retry: 1,
+      retryDelay: 0,
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    try {
+      await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+      const polling = observer.refetch();
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+      const held = observer.getCurrentResult();
+      expect(held.isError).toBe(false);
+      expect(held.isFetchedAfterMount).toBe(true);
+      expect(consoleDetailState(held)).toEqual({ ready: false, failed: true });
+      retry.resolve(maker);
+      expect(consoleDetailState(await polling)).toEqual({ ready: true, failed: false });
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+
+  it('persists a refused detail after eviction and does not clear a later denial on an old retry', async () => {
+    const client = new QueryClient();
+    const key = consoleAccessKey(operator);
+    const denied = new ApiError(403, { code: 'FORBIDDEN', message: 'Revoked' });
+    const get = vi.spyOn(api, 'GET').mockRejectedValueOnce(denied);
+    try {
+      await expect(client.fetchQuery(adminMakerOptions(row.marketId, operator))).rejects.toBe(
+        denied,
+      );
+      client.removeQueries({ queryKey: consoleMakerKey(row.marketId, operator) });
+      const first = client.getQueryData<{ denied: boolean; revision: number }>(key);
+      expect(first).toMatchObject({ denied: true });
+      const remount = renderWithQueries(<AdminMarketMakersScreen />, [
+        ...seed([row]),
+        [key, first],
+      ]);
+      expect(remount).toContain(copy.adminOnly);
+      expect(remount).not.toContain(row.title);
+      expect(byTestId(remount, 'maker-console-limits')).toBeUndefined();
+      expect(client.getQueryData(consoleAccessKey('bob'))).toBeUndefined();
+      denyConsoleAccess(client, operator);
+      expect(restoreConsoleAccess(client, operator, first)).toBe(false);
+      const next = client.getQueryData<NonNullable<typeof first>>(key);
+      expect(next).toMatchObject({ denied: true });
+      expect(restoreConsoleAccess(client, operator, next)).toBe(true);
+      expect(client.getQueryData(key)).toMatchObject({ denied: false });
+    } finally {
+      get.mockRestore();
+      client.clear();
+    }
+  });
+
   it('withdraws controls on a failed refresh and hides both cached reads after access denial', () => {
     const draw = (error: Error) =>
       renderWithQueries(<AdminMarketMakersScreen />, seed([row]), (client) => {
@@ -216,6 +358,7 @@ describe('bot console (#428)', () => {
     // A successful page append could mask a failed refresh without ever
     // re-reading the held rows. Require a successful refresh first.
     expect(byTestId(retryable, 'maker-metrics-more')?.attributes).toHaveProperty('disabled');
+    expect(byTestId(retryable, 'maker-metrics-refresh')?.attributes).not.toHaveProperty('disabled');
     const refused = draw(new ApiError(403, { code: 'FORBIDDEN', message: 'No access' }));
     expect(refused).toContain(copy.adminOnly);
     expect(refused).not.toContain(row.title);
@@ -288,6 +431,21 @@ describe('bot console (#428)', () => {
     expect(consoleSnapshot({ row: legacy, action: 'stop' }, legacy, marketMaker)).toBeDefined();
   });
 
+  it('discards matching pre-commit detail and list responses after an acknowledged control change', () => {
+    const target = { row, action: 'trial' as const };
+    expect(consoleDialogState(target, row, maker, maker, '1')).toEqual({
+      snapshot: maker,
+      base: maker,
+    });
+    for (const ack of ['2', '9007199254740994']) {
+      expect(consoleDialogState(target, row, maker, maker, ack)).toEqual({
+        snapshot: undefined,
+        base: undefined,
+      });
+      expect(consoleDialogState(target, undefined, undefined, maker, ack).base).toBeUndefined();
+    }
+  });
+
   it('pins the legacy generation even after a stop/resume restores the same state', () => {
     const legacy = { ...row, operation: undefined, operationControlGeneration: undefined };
     const target = { row: legacy, action: 'stop' as const };
@@ -310,6 +468,30 @@ describe('bot console (#428)', () => {
     expect(consoleSnapshot({ row: paused, action: 'stop' }, paused, maker)).toBeUndefined();
     expect(consoleSnapshot({ row: paused, action: 'stop' }, paused, blocked)).toBe(blocked);
   });
+  it.each(['open', 'paused'] as const)(
+    'does not control a legacy %s market past its deadline',
+    (status) => {
+      const legacy = {
+        ...row,
+        status,
+        operation: undefined,
+        operationControlGeneration: undefined,
+      };
+      const detail: AdminMarketMaker =
+        status === 'paused'
+          ? { ...marketMaker, readiness: { blockers: ['market_not_open'] } }
+          : marketMaker;
+      const target = { row: legacy, action: 'stop' as const };
+      expect(consoleSnapshot(target, legacy, detail)).toBe(detail);
+      for (const controlWindowOpen of [false, undefined]) {
+        const expired = { ...legacy, controlWindowOpen };
+        expect(consoleActions(expired)).toEqual([]);
+        expect(consoleActions({ ...expired, runtime: stopped.runtime })).toEqual([]);
+        expect(consoleSnapshot(target, expired, detail)).toBeUndefined();
+        expect(consoleSnapshot(target, legacy, { ...detail, controlWindowOpen })).toBeUndefined();
+      }
+    },
+  );
 
   it.each(['trial', 'stop'] as const)(
     'drops the %s reason on a changed reading even if the other query failed',

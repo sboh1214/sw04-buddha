@@ -3,10 +3,12 @@
 import {
   infiniteQueryOptions,
   queryOptions,
+  type QueryClient,
   useInfiniteQuery,
   useQuery,
 } from '@tanstack/react-query';
 import { api, unwrap } from '@/lib/api';
+import { consoleRead } from './use-admin-market-maker';
 import { useOperatorId } from './use-operator';
 
 export const MARKET_MAKER_METRICS_KEY = ['admin', 'market-maker-metrics'] as const;
@@ -35,29 +37,37 @@ export const makerOverviewOptions = (operatorId: string | undefined) =>
   queryOptions({
     queryKey: makerOverviewKey(operatorId),
     enabled: operatorId !== undefined,
-    queryFn: async ({ signal }) =>
-      unwrap(await api.GET('/api/v1/admin/market-makers/overview', { signal })).data,
+    queryFn: ({ signal, client }) =>
+      consoleRead(
+        client,
+        operatorId,
+        signal,
+        async () => unwrap(await api.GET('/api/v1/admin/market-makers/overview', { signal })).data,
+      ),
     refetchInterval: 10_000,
   });
 export const makerMetricsListOptions = (operatorId: string | undefined) =>
   infiniteQueryOptions({
     queryKey: makerMetricsListKey(operatorId),
     enabled: operatorId !== undefined,
-    queryFn: async ({
+    queryFn: ({
+      client,
       pageParam,
       signal,
     }: {
+      client: QueryClient;
       pageParam: string | undefined;
       signal: AbortSignal;
-    }) => {
-      const { data, meta } = unwrap(
-        await api.GET('/api/v1/admin/market-makers', {
-          params: { query: pageParam ? { cursor: pageParam } : {} },
-          signal,
-        }),
-      );
-      return { items: data, nextCursor: meta.nextCursor };
-    },
+    }) =>
+      consoleRead(client, operatorId, signal, async () => {
+        const { data, meta } = unwrap(
+          await api.GET('/api/v1/admin/market-makers', {
+            params: { query: pageParam ? { cursor: pageParam } : {} },
+            signal,
+          }),
+        );
+        return { items: data, nextCursor: meta.nextCursor };
+      }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: { nextCursor: string | null }) => last.nextCursor ?? undefined,
     refetchInterval: 10_000,

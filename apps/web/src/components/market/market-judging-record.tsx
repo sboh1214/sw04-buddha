@@ -614,7 +614,9 @@ function PauseEntry({ value, zone, id }: { value: Pause; zone: string | null; id
   return (
     <DataList.Root orientation={{ base: 'vertical', md: 'horizontal' }} size="sm" data-testid={id}>
       <TextRow label={copy.judgingPauseReason} id={`${id}-reason`}>
-        {PAUSE_REASON_LABEL[value.reason]}
+        {value.reason === 'ledger_failure' && value.tradeCheck
+          ? copy.pauseReasonTradeCheck
+          : PAUSE_REASON_LABEL[value.reason]}
       </TextRow>
       {value.note !== null && !original && (
         <TextRow label={copy.judgingPauseNote} id={`${id}-note`}>

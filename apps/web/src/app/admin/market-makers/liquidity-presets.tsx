@@ -101,7 +101,7 @@ function PresetDialog({
   const [text, setText] = useState(() => presetTexts(base.settings));
   const [capText, setCapText] = useState(() => presetCapsText(base.settings));
   const [reason, setReason] = useState('');
-  const { draft, stale, nameInvalid, capsInvalid, body, refusal } = presetChangeDraft({
+  const { draft, stale, nameError, capsInvalid, body, refusal } = presetChangeDraft({
     action,
     base,
     operator,
@@ -159,7 +159,7 @@ function PresetDialog({
         </Button>
       )}
       {action === 'create' ? (
-        <Field.Root required invalid={nameInvalid && name !== ''}>
+        <Field.Root required invalid={!!nameError && name !== ''}>
           <Field.Label>{copy.liquidityPresetName}</Field.Label>
           <Input
             data-testid="liquidity-preset-name"
@@ -169,6 +169,7 @@ function PresetDialog({
             onChange={(e) => setName(e.target.value)}
           />
           <Field.HelperText>{copy.liquidityPresetNameHint}</Field.HelperText>
+          <Field.ErrorText>{nameError}</Field.ErrorText>
         </Field.Root>
       ) : (
         <VersionFacts preset={base} preview />

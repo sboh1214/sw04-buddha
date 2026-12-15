@@ -237,6 +237,10 @@ describe('public pause notice (#462)', () => {
     const cases: [Pause, string][] = [
       [{ ...pause, notices: undefined }, first.note],
       [
+        { ...pause, notices: [], reason: 'ledger_failure', tradeCheck: true, note: null },
+        copy.pauseReasonTradeCheck,
+      ],
+      [
         { ...pause, notices: [], reason: 'ledger_failure', note: null },
         copy.pauseReasonLedgerFailure,
       ],
