@@ -49,6 +49,7 @@ import {
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_REQUEST_REASON,
   MARKET_VALIDATION_CHECKS,
+  OPEN_RECHECK_VERSION,
   SEMANTIC_WARNINGS,
   REVIEW_CHECKLIST_INCOMPLETE,
   REVIEW_VERSION_NOT_LATEST,
@@ -1068,7 +1069,10 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
           .select()
           .from(schema.marketMakerOpenAttempts)
           .where(eq(schema.marketMakerOpenAttempts.marketId, id));
-        expect(held).toMatchObject({ reason: 'issue_review_required', recheckVersion: 2 });
+        expect(held).toMatchObject({
+          reason: 'issue_review_required',
+          recheckVersion: OPEN_RECHECK_VERSION,
+        });
       }
       expect((await marketRow(id)).status).toBe(before.status);
       expect((await readIssueQueue(t.db, issueId))[0]?.stageReview.sameQuestionMarketIds).toEqual(

@@ -1,10 +1,11 @@
 import { and, eq, or, sql } from 'drizzle-orm';
-import { knownResultDates } from '@buddha/shared';
+import { knownResultDates, type ReleaseSettingsRegistry } from '@buddha/shared';
 import { marketMakerAccountId } from './account-types.js';
 import type { Db } from './client.js';
 import { findLedgerAccount, ledgerKeys, lockLedgerAccounts, recordLedgerEntry } from './ledger.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
+import { checkMarketMakerBudget, type BudgetHold } from './market-maker-budget.js';
 import {
   approvalRequests,
   balances,
@@ -19,6 +20,7 @@ import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 export type InitialMarketMakerAllocationReason =
+  | BudgetHold
   | 'not_scheduled'
   | 'not_due'
   | 'close_passed'
@@ -53,7 +55,7 @@ export type InitialMarketMakerAllocationResult =
  */
 export async function allocateMarketMakerInitial(
   tx: Tx,
-  input: { marketId: string; liquidityVersion: number },
+  input: { marketId: string; liquidityVersion: number; registry?: ReleaseSettingsRegistry },
 ): Promise<InitialMarketMakerAllocationResult> {
   await lockMarket(tx, input.marketId);
   const [market] = await tx
@@ -159,6 +161,7 @@ export async function allocateMarketMakerInitial(
     { kind: 'treasury' },
     ...(funds ? [{ kind: 'market_maker_funds' as const, marketId: market.id }] : []),
   ]);
+  const hold = await checkMarketMakerBudget(tx, 'initial', config.budgetCoin, input.registry);
   const at = await clockTimestamp(tx);
   if (!market.scheduledOpenAt || market.scheduledOpenAt.getTime() > at.getTime())
     return unavailable('not_due');
@@ -189,6 +192,7 @@ export async function allocateMarketMakerInitial(
     balance.ledgerCoin !== BigInt(rows[0]!.sum)
   )
     return unavailable('treasury_inconsistent');
+  if (hold) return unavailable(hold);
   if (balance.availableCoin < config.budgetCoin) return unavailable('treasury_insufficient');
   if (funds) {
     const [held] = await tx.select().from(balances).where(eq(balances.accountId, funds.id));

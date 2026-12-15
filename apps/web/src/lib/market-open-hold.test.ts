@@ -85,6 +85,8 @@ describe('공개 보류 labels (#406, ADR-0228)', () => {
       'lead_close_short',
       'known_result_hold',
       'issue_review_required',
+      'market_count_limit',
+      'allocation_limit',
     ] as const) {
       expect(marketMakerReason(reason)).toBe(OPEN_HOLD_REASON_LABEL[reason]);
     }
@@ -140,6 +142,8 @@ describe('공개 보류 note (#406 review)', () => {
       'risk_settings_invalid',
       'missing_market_maker',
       'market_maker_funds_inconsistent',
+      'market_count_limit',
+      'allocation_limit',
       'treasury_missing',
       'treasury_insufficient',
       'treasury_inconsistent',

@@ -18,6 +18,7 @@ import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { readMarketMakerStageSettings } from './market-maker-settings.js';
 import { readAdminTreasurySnapshot } from './treasury-snapshot.js';
 import { cancelOrder } from './order-cancel.js';
+import { checkMarketMakerBudget } from './market-maker-budget.js';
 import {
   approvalRequests,
   balances,
@@ -178,6 +179,7 @@ export async function lockMarketMakerControl(
     const treasury = await readAdminTreasurySnapshot(tx);
     if (treasury.status !== 'ready' || treasury.availableCoin === null) return refuse('treasury');
     const delta = BigInt(payload.change.additionalCoin);
+    if (await checkMarketMakerBudget(tx, 'increase', delta)) refuse('allocation_limit');
     if (BigInt(treasury.availableCoin) < delta) refuse('insufficient_treasury');
     if (risk.book.coin + delta > MAX_COIN_AMOUNT) refuse('capacity');
   }

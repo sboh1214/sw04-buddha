@@ -418,6 +418,9 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       await expect(capsHint).toHaveCount(0);
       await m15Rules.click();
       await expect(m15Rules).toHaveAttribute('data-state', 'checked');
+      await expect(prepare.getByTestId('seed-opening-treasury-need')).toContainText(
+        '예비분 10,000',
+      );
       // #411 (ADR-0235): a marked version records the supply caps' standard values when prepared.
       await expect(capsHint).toHaveText(copy.marketLiquiditySupplyCapsHint);
       await prepare

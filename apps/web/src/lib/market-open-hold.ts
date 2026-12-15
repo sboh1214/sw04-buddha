@@ -29,6 +29,8 @@ export const OPEN_HOLD_REASON_LABEL: Record<OpenHoldReason, string> = {
   market_maker_approval_missing: copy.openHoldMarketMakerApprovalMissing,
   missing_market_maker: copy.openHoldMissingMarketMaker,
   market_maker_funds_inconsistent: copy.openHoldMarketMakerFundsInconsistent,
+  market_count_limit: copy.openHoldMarketCountLimit,
+  allocation_limit: copy.openHoldAllocationLimit,
   treasury_missing: copy.openHoldTreasuryMissing,
   treasury_insufficient: copy.openHoldTreasuryInsufficient,
   treasury_inconsistent: copy.openHoldTreasuryInconsistent,

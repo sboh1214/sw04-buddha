@@ -118,6 +118,7 @@ export const MARKET_MAKER_CONTROL_REFUSALS = [
   'assets',
   'treasury',
   'insufficient_treasury',
+  'allocation_limit',
   'capacity',
   'approval',
 ] as const;

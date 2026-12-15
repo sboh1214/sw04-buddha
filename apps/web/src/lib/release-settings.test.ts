@@ -466,11 +466,13 @@ describe('releaseSettingApprovalSummary (#331)', () => {
       'claude.daily_draft_limit',
     ])
       expect(summary(key)).toBe(copy.adminReleaseSettingRuleClaude);
-    // 봇 운영 (#411, #412, #424, M15-Q7): one admin with a reason, either way.
+    // 봇 운영 (#411–#413, #424, M15-Q7): one admin with a reason, either way.
     for (const key of [
       'market_maker.default_supply_increase_cap',
       'market_maker.default_supply_decrease_cap',
       'market_maker.use_planned_risk',
+      'market_maker.max_funded_markets',
+      'market_maker.max_allocated_coin',
       'realtime.bot_order_ttl_seconds',
     ])
       expect(summary(key)).toBe(copy.adminReleaseSettingRuleBotOperation);
@@ -541,6 +543,32 @@ describe('releaseSettingChangePreview (#331)', () => {
       releaseSettingChangePreview({ status: 'approved', value: '20' }, cap, [cap]),
     ).toMatchObject({ path: 'two_admin', basis: 'approved_target' });
   });
+
+  it.each([
+    ['market_maker.max_funded_markets', 3],
+    ['market_maker.max_allocated_coin', 120_000],
+  ] as const)(
+    'previews %s as a bot-operation value with two admins for approval (#413)',
+    (key, maximum) => {
+      const cap = shipped(key, {
+        status: 'test',
+        value: 1,
+        valueSchema: { type: 'integer', minimum: 1, maximum },
+      });
+      for (const draft of [
+        { status: 'test', value: String(maximum) },
+        { status: 'undecided', value: '' },
+      ] as const) {
+        expect(releaseSettingChangePreview(draft, cap, [cap])).toMatchObject({
+          path: 'one_admin',
+          basis: 'bot_operation',
+        });
+      }
+      expect(
+        releaseSettingChangePreview({ status: 'approved', value: '1' }, cap, [cap]),
+      ).toMatchObject({ path: 'two_admin', basis: 'approved_target' });
+    },
+  );
 
   it('previews the planned-risk switch and keeps false distinct from undecided (#412)', () => {
     const flag = shipped('market_maker.use_planned_risk', {

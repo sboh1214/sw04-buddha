@@ -121,6 +121,7 @@ test.describe('공개 보류 (#406)', () => {
       expect(approved.status).toBe('scheduled');
       expect(approved.openReadiness.hold).toMatchObject({
         reasons: ['treasury_insufficient'],
+        recheckVersion: OPEN_RECHECK_VERSION,
         requiredCoin: UNFUNDABLE_BUDGET,
       });
       expect(approved.openReadiness.hold?.checkedAt).not.toBeNull();
@@ -131,6 +132,9 @@ test.describe('공개 보류 (#406)', () => {
       await page.goto(`/admin/markets/${market.id}`);
       await expect(page.getByTestId('market-detail-status')).toHaveText(copy.marketStatusScheduled);
       await expect(page.getByTestId('market-open-hold-text')).toHaveText(heldText);
+      await expect(page.getByTestId('market-open-hold-rows')).toContainText(
+        `${copy.adminOpenHoldRecheckVersionName}${String(OPEN_RECHECK_VERSION)}`,
+      );
       await expect(page.getByTestId('market-open-hold')).toContainText(copy.adminOpenHoldNote);
       await expect(page.getByTestId('market-review-scheduled')).toHaveCount(0);
 

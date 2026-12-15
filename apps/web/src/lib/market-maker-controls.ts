@@ -132,16 +132,17 @@ export function controlFailure(error: unknown) {
     return { close: false, message: copy.errUnauthenticated };
   if (isApiError(error, 'MARKET_MAKER_CONTROL_NOT_ALLOWED')) {
     const reason = (error.details as { reason?: unknown } | undefined)?.reason;
+    const messages: Record<string, string> = {
+      stale: copy.makerControlsChanged,
+      insufficient_treasury: copy.makerControlsTreasuryWait,
+      allocation_limit: copy.makerControlsAllocationLimit,
+      held: copy.makerControlsHeld,
+      requester: copy.makerControlsRequesterGone,
+    };
     const message =
-      reason === 'stale'
-        ? copy.makerControlsChanged
-        : reason === 'insufficient_treasury'
-          ? copy.makerControlsTreasuryWait
-          : reason === 'held'
-            ? copy.makerControlsHeld
-            : reason === 'requester'
-              ? copy.makerControlsRequesterGone
-              : copy.makerControlsInvalid;
+      typeof reason === 'string' && Object.hasOwn(messages, reason)
+        ? messages[reason]!
+        : copy.makerControlsInvalid;
     return { close: false, message };
   }
   if (isApiError(error, 'APPROVAL_NOT_ALLOWED')) {

@@ -210,6 +210,8 @@ describe('private market maker execution observations', () => {
     ['treasury_missing', copy.marketMakerTreasuryMissing],
     ['market_maker_approval_missing', copy.marketMakerApprovalMissing],
     ['market_maker_funds_inconsistent', copy.marketMakerFundsInconsistent],
+    ['market_count_limit', copy.openHoldMarketCountLimit],
+    ['allocation_limit', copy.openHoldAllocationLimit],
   ])('explains the historical %s code without replacing current conditions', (reason, label) => {
     const html = renderWithQueries(
       <MarketMakerFacts

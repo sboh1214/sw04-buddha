@@ -56,11 +56,12 @@ import { refreshMarketMaker } from './market-maker.js';
  * ADR-0215 결정 7 and I-6) is set 승인됨, else 'unmarked equals the golden' would not test the
  * 표시's gate — and keeps all three equal to the golden; its rule's own behaviour on a marked
  * market with the key set is tested beside them. A global limit (#413–#415) applies to every bot
- * allocation, marked or not (ADR-0215 I-13 4), and is not listed here.
+ * allocation, marked or not (ADR-0215 I-13 4). The limits below admit this single C5
+ * allocation. They must leave its subsequent quotes unchanged.
  */
 
 /**
- * Per-market and per-quote M15 keys the third variant sets, each with a representative value and
+ * M15 keys the third variant sets, each with a representative value and
  * the status at which its rule takes effect (승인됨 unless the rule applies at any status). Each PR
  * that registers one adds it here.
  */
@@ -80,6 +81,9 @@ const PLANNED_RISK = { key: 'market_maker.use_planned_risk', value: true, status
 const M15_KEY_VALUES: readonly KeyValue[] = [
   ...SUPPLY_CAP_VALUES,
   PLANNED_RISK,
+  // #413: either marker pays from the same budget. This trace funds exactly one market.
+  { key: 'market_maker.max_funded_markets', value: 1, status: 'test' },
+  { key: 'market_maker.max_allocated_coin', value: 120_000, status: 'test' },
   // #424 (ADR-0215 I-6): an unmarked market ignores even an approved order lifetime.
   BOT_TTL,
 ];
