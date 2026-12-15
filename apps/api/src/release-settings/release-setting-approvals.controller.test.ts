@@ -223,6 +223,35 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
     expect(await rowOf(ACCEPTING)).toBeUndefined();
   });
 
+  it('pins a supplied intake revision through approval even after the value returns (#429)', async () => {
+    const close = () =>
+      setReleaseSetting(t.db, { adminId: c.id, key: ACCEPTING, status: 'test', value: false });
+    await close();
+    const expectedUpdatedAt = (await itemOf(ACCEPTING)).updatedAt;
+    const pending = await request(ACCEPTING, {
+      expectedUpdatedAt,
+      status: 'approved',
+      value: true,
+      reason: '주문 접수 재개',
+    });
+    expect(pending.stale).toBe(false);
+    expect((await requestRows())[0]!.payload).toMatchObject({ expectedUpdatedAt });
+    await setReleaseSetting(t.db, {
+      adminId: c.id,
+      key: ACCEPTING,
+      status: 'undecided',
+      value: null,
+    });
+    await close();
+    expect((await itemOf(ACCEPTING)).pendingRequest).toMatchObject({ id: pending.id, stale: true });
+    expectNotAllowed(
+      await decide(pending.id, 'approve', b),
+      'RELEASE_SETTING_NOT_ALLOWED',
+      'stale',
+    );
+    expect(await itemOf(ACCEPTING)).toMatchObject({ status: 'test', value: false });
+  });
+
   it('requires a fresh intake confirmation after a concurrent close, even if the same state returns (#429)', async () => {
     await setReleaseSetting(t.db, {
       adminId: a.id,

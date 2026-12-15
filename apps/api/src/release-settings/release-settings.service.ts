@@ -336,7 +336,8 @@ export class ReleaseSettingsService {
           after,
           reason: body.reason,
           basis,
-          ...(makerTimingKeys.has(key)
+          ...(makerTimingKeys.has(key) ||
+          (key === ORDER_ACCEPTING_SETTING.key && body.expectedUpdatedAt !== undefined)
             ? { expectedUpdatedAt: current?.updatedAt.toISOString() ?? null }
             : {}),
         };
@@ -748,7 +749,8 @@ export class ReleaseSettingsService {
     // A timing change cancels outstanding quotes. Even a return to the
     // same value needs fresh review. Missing pre-#426 revisions fail closed.
     if (
-      makerTimingKeys.has(payload.key) &&
+      (makerTimingKeys.has(payload.key) ||
+        (payload.key === ORDER_ACCEPTING_SETTING.key && payload.expectedUpdatedAt !== undefined)) &&
       payload.expectedUpdatedAt !== (current?.updatedAt.toISOString() ?? null)
     )
       return true;
