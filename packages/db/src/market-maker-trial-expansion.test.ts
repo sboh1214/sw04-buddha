@@ -623,6 +623,37 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
 
+  it('rejects a maker fill beyond the issued sequence without blocking the next intake', async () => {
+    await fill('YES');
+    const before = await observation();
+    await expect(
+      t.db.transaction(async (tx) => {
+        const [first] = await splitIntake(tx);
+        await tx.insert(fills).values({ ...first!, id: Number.MAX_SAFE_INTEGER });
+        throw simulated;
+      }),
+    ).rejects.toMatchObject({
+      cause: { code: '23514', message: 'maker fill must use an issued sequence value' },
+    });
+    expect(await observation()).toEqual(before);
+    await fill('NO');
+    expect((await observation()).totalQty).toBe(2n);
+  });
+
+  it('rejects an arrival sequence override ahead of future orders', async () => {
+    await expect(
+      t.db.execute(sql`INSERT INTO orders
+        (market_id, user_id, outcome, side, time_in_force, qty, limit_price, protected_limit_price,
+          status, idempotency_key, arrival_seq)
+        OVERRIDING SYSTEM VALUE VALUES
+        (${marketId}, ${bot}, 'YES', 'buy', 'gtc', 1, 40, 40, 'open', ${randomUUID()}, 9223372036854775807)`),
+    ).rejects.toMatchObject({
+      cause: { code: '23514', message: 'order arrival must use an issued sequence value' },
+    });
+    await fill('YES');
+    expect((await observation()).totalQty).toBe(1n);
+  });
+
   it('rejects an unused maker fill id behind the observation cursor after an unchanged rewrite', async () => {
     const gap = await t.db.execute<{ id: number }>(
       sql`SELECT nextval(pg_get_serial_sequence('fills','id'))::int id`,

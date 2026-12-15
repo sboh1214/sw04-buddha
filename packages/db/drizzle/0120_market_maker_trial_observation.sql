@@ -149,6 +149,11 @@ BEGIN
     IF NEW.trial_insert_txid IS DISTINCT FROM OLD.trial_insert_txid THEN
       RAISE EXCEPTION 'trial insertion evidence is immutable' USING ERRCODE='check_violation';
     END IF;
+  -- An identity override must not put a first quote or a later intake
+  -- ahead of the sequence that ordinary order placement will use.
+  ELSIF NEW.arrival_seq<1 OR NEW.arrival_seq>coalesce(pg_sequence_last_value(
+    'public.orders_arrival_seq_seq'::regclass),0) THEN
+    RAISE EXCEPTION 'order arrival must use an issued sequence value' USING ERRCODE='check_violation';
   ELSIF NEW.trial_insert_txid IS NOT NULL THEN
     RAISE EXCEPTION 'trial insertion evidence is assigned at intake' USING ERRCODE='check_violation';
   ELSIF (NEW.status IN ('open','partially_filled') OR NEW.filled_qty>0) AND EXISTS(
@@ -433,6 +438,11 @@ RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
 DECLARE t market_maker_protection_events; w market_maker_trial_observations;
         intake orders; prior bigint; prior_seq bigint; first_seq bigint;
 BEGIN
+  -- The next trial also inherits the maximum maker fill id from fills
+  -- outside any observation window. Check before testing trial state.
+  IF fid<1 OR fid>coalesce(pg_sequence_last_value('public.fills_id_seq'::regclass),0) THEN
+    RAISE EXCEPTION 'maker fill must use an issued sequence value' USING ERRCODE='check_violation';
+  END IF;
   IF NOT pg_try_advisory_xact_lock(hashtext(mid::text)) THEN
     RAISE EXCEPTION 'market busy during trial fill' USING ERRCODE='lock_not_available';
   END IF;
