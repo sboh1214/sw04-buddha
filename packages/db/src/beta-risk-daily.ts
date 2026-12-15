@@ -24,7 +24,15 @@ export async function recordBetaRisk(db: Db) {
     .catch(async (error: unknown) => {
       // A timeout aborts the snapshot. Count it only after rollback, against
       // the scan's database day even if the clock has since crossed midnight.
-      if (attemptedDay !== undefined) await mergeObservation(db, attemptedDay, null);
+      if (attemptedDay !== undefined) {
+        try {
+          await mergeObservation(db, attemptedDay, null);
+        } catch (writeError) {
+          throw new AggregateError([error, writeError], 'Risk scan and missed count both failed', {
+            cause: writeError,
+          });
+        }
+      }
       throw error;
     });
   return mergeObservation(db, day, losses);
