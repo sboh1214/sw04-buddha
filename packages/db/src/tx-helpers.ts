@@ -54,13 +54,23 @@ export async function lockMarket(tx: StatementExecutor, marketId: string): Promi
 export async function lockMarkets(
   tx: StatementExecutor,
   marketIds: readonly string[],
-  options: { wait?: 'wait' | 'nowait' } = {},
+  options: { wait?: 'wait' | 'nowait'; batch?: boolean } = {},
 ): Promise<void> {
   if (marketIds.length === 0) return;
   const listed = sql.join(
     marketIds.map((id) => sql`(${id})`),
     sql`, `,
   );
+  if (options.batch && options.wait !== 'nowait') {
+    // #422. The outer volatile call consumes sorted distinct lock keys. Keep
+    // it outside the subquery, so neither deduplication nor sorting takes locks.
+    await tx.execute(sql`
+      SELECT pg_advisory_xact_lock(k.key) FROM (
+        SELECT DISTINCT ${marketLockKey(sql.raw('m.id'))} AS key FROM (VALUES ${listed}) AS m(id)
+        ORDER BY key OFFSET 0
+      ) AS k`);
+    return;
+  }
   const result = await tx.execute(sql`
     SELECT k.key::text AS key
     FROM (

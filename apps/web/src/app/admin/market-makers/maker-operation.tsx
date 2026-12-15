@@ -22,11 +22,13 @@ export function TrialObservation({ reading }: { reading: Observation }) {
           {
             waiting: copy.makerTrialWaiting,
             observing: copy.makerTrialObserving,
+            expired: copy.makerTrialExpired,
             passed: copy.makerTrialPassed,
           }[status]
         }
       </Text>
       {status === 'passed' && <Text>{copy.makerTrialPassedHint}</Text>}
+      {status === 'expired' && <Text>{copy.makerTrialExpiredHint}</Text>}
       <Text>
         {copy.makerTrialObserved} {metricsCount(reading.totalQty)}
         {copy.unitContracts} · {copy.makerTrialNet} {metricsCount(reading.netQty)}
@@ -48,8 +50,11 @@ export function TrialObservation({ reading }: { reading: Observation }) {
     </Stack>
   );
 }
-/** Share the operation selected by server observation time with control dialogs. */
-export const CurrentMakerOperation = createContext<Operation | undefined>(undefined);
+
+/** A newer control may keep the same incident key. Carry the selected
+ * observation's generation so a dialog can reject a stale control snapshot. */
+export type ObservedMakerOperation = Operation & { controlGeneration?: string };
+export const CurrentMakerOperation = createContext<ObservedMakerOperation | undefined>(undefined);
 const states = {
   protected: { label: copy.marketMakerProtected, color: 'orange' },
   trial: { label: copy.marketMakerTrial, color: 'blue' },
@@ -116,10 +121,12 @@ export function MakerOperation({
             {copy.makerTrialLive} {trial.liveQty}
             {copy.unitContracts}
           </Text>
-          <Text>
-            {copy.makerTrialRemaining} {trial.remainingQty}
-            {copy.unitContracts}
-          </Text>
+          {trial.observation?.status !== 'expired' && (
+            <Text>
+              {copy.makerTrialRemaining} {trial.remainingQty}
+              {copy.unitContracts}
+            </Text>
+          )}
         </HStack>
       )}
       {trial && (

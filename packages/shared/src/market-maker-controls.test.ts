@@ -86,6 +86,8 @@ describe('private fixed maker controls wire', () => {
         trial: { limitQty: 5, filledQty: 3, liveQty: 1, remainingQty: 1, observation },
       });
     expect(parse(reading).data?.trial?.observation).toEqual(reading);
+    const expired = { ...reading, status: 'expired' };
+    expect(parse(expired).data?.trial?.observation).toEqual(expired);
     expect(
       parse({
         ...reading,

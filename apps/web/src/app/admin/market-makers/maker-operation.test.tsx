@@ -26,6 +26,7 @@ describe('admin-only bot operation (#418)', () => {
   it.each([
     ['waiting', copy.makerTrialWaiting],
     ['observing', copy.makerTrialObserving],
+    ['expired', copy.makerTrialExpired],
     ['passed', copy.makerTrialPassed],
   ] as const)(
     'renders %s observations on all reads without lifting the trial cap (#421)',
@@ -64,12 +65,16 @@ describe('admin-only bot operation (#418)', () => {
         expect(text).toContain('10계약 이상');
         expect(text).toContain('40.00%');
         expect(text.includes(copy.makerTrialPassedHint)).toBe(status === 'passed');
+        expect(text.includes(copy.makerTrialExpiredHint)).toBe(status === 'expired');
         expect(text.includes('10:02:03')).toBe(!waiting);
         expect(text.includes('10:03:03')).toBe(!waiting);
         expect(text).toContain(waiting ? '전체 체결 0계약' : 'YES 순매수 -4계약');
-        expect(byTestId(html, 'market-maker-trial-usage')?.text).toContain(
-          waiting ? '추가 가능 5계약' : '추가 가능 1계약',
-        );
+        const usage = byTestId(html, 'market-maker-trial-usage')!.text;
+        if (status === 'expired') {
+          expect(usage).not.toContain(copy.makerTrialRemaining);
+          expect(usage).toContain('누적 체결 3계약');
+          expect(usage).toContain('미체결 잔량 1계약');
+        } else expect(usage).toContain(waiting ? '추가 가능 5계약' : '추가 가능 1계약');
         expect(html).not.toContain('<button');
       }
     },

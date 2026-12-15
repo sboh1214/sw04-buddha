@@ -20,6 +20,8 @@ export const copy = {
     '관리자 한 명이 사유를 적고 봇을 정지하거나 재개할 수 있습니다. 시험 공급과 관측 통과 후 정상 확대도 각각 관리자 한 명이 사유를 적고 승인합니다. 설정 변경과 예산 증액은 다른 관리자의 승인이 필요합니다. 시장 거래는 그대로 유지됩니다.',
   makerSwitchImmediate: '확인하면 다른 관리자의 승인 없이 이 시장의 봇에 즉시 적용됩니다.',
   makerSwitchReason: '실행 사유',
+  makerControlOffline:
+    '인터넷 연결이 끊겨 요청을 보내지 않았습니다. 다시 연결한 뒤 내용을 확인하고 실행해 주세요.',
   makerActionReasonHint: '관리자와 사유가 기록됩니다. 500자 이내로 적어 주세요.',
   makerSwitchChanged: '설정 또는 운영 상태가 바뀌었습니다. 이 창을 닫고 최신 상태를 확인해 주세요.',
   makerStopped: '이 시장의 봇을 정지했습니다.',
@@ -27,9 +29,9 @@ export const copy = {
   makerStopAll: '전체 봇 끄기',
   makerStopAllConfirm: '전체 봇을 끄시겠습니까?',
   makerStopAllEffect:
-    '모든 시장에서 새 봇 호가 게시를 즉시 중단하고 봇의 미체결 주문을 취소합니다. 원장 보류 중인 시장에는 주문이 남을 수 있습니다. 회원 주문과 시장 거래는 그대로 유지됩니다.',
+    '모든 시장에서 새 봇 호가 게시를 즉시 중단하고 봇의 미체결 주문을 취소합니다. 원장 보류 중인 시장에는 주문이 남을 수 있습니다. 이미 개장한 시장의 거래와 회원 주문은 그대로 유지됩니다.',
   makerStopAllPolicy:
-    '관리자 한 명이 실행하면 출시 설정의 ‘마켓메이커 중단 시작 비율’이 미정으로 바뀝니다. 시장별 정지·재개 상태는 유지됩니다. 다시 게시하려면 출시 설정에서 비율을 정하고 다른 관리자의 승인을 받아야 합니다.',
+    '관리자 한 명이 실행하면 출시 설정의 ‘마켓메이커 중단 시작 비율’이 미정으로 바뀝니다. 시장별 정지·재개 상태는 유지됩니다. 비율을 다시 정하고 다른 관리자의 승인을 받을 때까지 예정된 시장은 개장할 수 없고 봇도 호가를 게시할 수 없습니다.',
   makerStopAllReason: '전체 봇 정지 사유',
   makerStopAllDone: '모든 시장에서 새 봇 호가 게시를 중단했습니다.',
   makerStopAllCounts:
@@ -51,6 +53,8 @@ export const copy = {
   makerTrialSaved: '시험 공급을 승인했습니다.',
   makerTrialWaiting: '첫 시험 호가 대기 중',
   makerTrialObserving: '시험 공급 관측 중',
+  makerTrialExpired: '시험 공급 관측 기한 만료',
+  makerTrialExpiredHint: '위험을 늘리는 주문을 추가하거나 정상 확대를 승인할 수 없습니다.',
   makerTrialPassed: '시험 공급 관측 통과',
   makerTrialDisabled: '시험 공급의 관측 기준이 정해지지 않았습니다.',
   makerTrialCriteria:

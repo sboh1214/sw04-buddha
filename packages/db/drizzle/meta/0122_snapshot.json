@@ -8805,6 +8805,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "trial_insert_txid": {
+          "name": "trial_insert_txid",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "renewed_at": {
           "name": "renewed_at",
           "type": "timestamp (3) with time zone",
@@ -12843,6 +12849,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "reconciliation_holds_market_id_idx": {
+          "name": "reconciliation_holds_market_id_idx",
+          "columns": [
+            {
+              "expression": "market_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"reconciliation_holds\".\"market_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -15006,7 +15028,7 @@
       "checkConstraints": {
         "market_maker_protection_transition_check": {
           "name": "market_maker_protection_transition_check",
-          "value": "(\n        \"market_maker_protection_events\".\"state\"='protected' AND \"market_maker_protection_events\".\"reason\" IN ('directional_flow','cumulative_risk','trial_timeout')\n        AND \"market_maker_protection_events\".\"trial_action_id\" IS NULL AND \"market_maker_protection_events\".\"trial_after_fill_id\" IS NULL\n        AND \"market_maker_protection_events\".\"trial_start_imbalance\" IS NULL AND \"market_maker_protection_events\".\"trial_fault_count\" IS NULL\n        AND \"market_maker_protection_events\".\"trial_generation\" IS NULL\n      ) OR (\n        \"market_maker_protection_events\".\"state\"='trial' AND \"market_maker_protection_events\".\"reason\"='trial_approved' AND \"market_maker_protection_events\".\"trial_action_id\" IS NOT NULL\n        AND \"market_maker_protection_events\".\"trial_after_fill_id\" IS NOT NULL AND \"market_maker_protection_events\".\"trial_after_fill_id\">=0\n        AND \"market_maker_protection_events\".\"trial_start_imbalance\" IS NOT NULL\n        AND \"market_maker_protection_events\".\"trial_fault_count\" IS NOT NULL AND \"market_maker_protection_events\".\"trial_fault_count\">=0\n        AND \"market_maker_protection_events\".\"trial_generation\" IS NOT NULL AND \"market_maker_protection_events\".\"trial_generation\">=2\n      )"
+          "value": "(\n        \"market_maker_protection_events\".\"state\"='protected' AND \"market_maker_protection_events\".\"reason\" IN ('directional_flow','cumulative_risk','trial_timeout','trial_exhausted')\n        AND \"market_maker_protection_events\".\"trial_action_id\" IS NULL AND \"market_maker_protection_events\".\"trial_after_fill_id\" IS NULL\n        AND \"market_maker_protection_events\".\"trial_start_imbalance\" IS NULL AND \"market_maker_protection_events\".\"trial_fault_count\" IS NULL\n        AND \"market_maker_protection_events\".\"trial_generation\" IS NULL\n      ) OR (\n        \"market_maker_protection_events\".\"state\"='trial' AND \"market_maker_protection_events\".\"reason\"='trial_approved' AND \"market_maker_protection_events\".\"trial_action_id\" IS NOT NULL\n        AND \"market_maker_protection_events\".\"trial_after_fill_id\" IS NOT NULL AND \"market_maker_protection_events\".\"trial_after_fill_id\">=0\n        AND \"market_maker_protection_events\".\"trial_start_imbalance\" IS NOT NULL\n        AND \"market_maker_protection_events\".\"trial_fault_count\" IS NOT NULL AND \"market_maker_protection_events\".\"trial_fault_count\">=0\n        AND \"market_maker_protection_events\".\"trial_generation\" IS NOT NULL AND \"market_maker_protection_events\".\"trial_generation\">=2\n      )"
         },
         "market_maker_protection_events_generation_check": {
           "name": "market_maker_protection_events_generation_check",

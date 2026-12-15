@@ -22,7 +22,9 @@ import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import {
   CONTROL_KEY,
+  MakerControlOffline,
   applyControlWrite,
+  immediateMakerWrite,
   useMarketMakerControl,
   useMarketMakerControlHistory,
   useMarketMakerControlRequests,
@@ -40,6 +42,7 @@ import {
 } from '@/lib/api';
 import { nicknameShown } from '@/lib/account-closure';
 import { formatKst } from '@/lib/datetime';
+import { operationTimeDelta } from '@/lib/market-maker';
 import { readFailed } from '@/lib/query-client';
 import {
   CONTROL_LABEL,
@@ -53,7 +56,11 @@ import {
   type ControlForm,
 } from '@/lib/market-maker-controls';
 import { ReviewDialogShell, ReasonField } from './market-review-dialogs';
-import { CurrentMakerOperation, TrialObservation } from '../../market-makers/maker-operation';
+import {
+  CurrentMakerOperation,
+  TrialObservation,
+  type ObservedMakerOperation,
+} from '../../market-makers/maker-operation';
 
 type Decision = 'approve' | 'reject' | 'retract';
 type TrialAction = 'trial' | 'expand';
@@ -175,8 +182,9 @@ export function controlWriteOptions<T extends ControlResult>(
   directAction?: TrialAction | SwitchAction,
 ): MutationOptions<T, unknown, string> {
   return {
-    mutationFn: send,
-    retry: false,
+    ...(directAction === 'stop' || directAction === 'resume'
+      ? immediateMakerWrite(send)
+      : { mutationFn: send, retry: false }),
     onMutate: () => setRefusal(null),
     onSuccess: async (fresh, by) => {
       // A late response belonging to the old screen never enters the next operator's cache.
@@ -198,6 +206,7 @@ export function controlWriteOptions<T extends ControlResult>(
     },
     onError: (error, by) => {
       if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
+      if (error instanceof MakerControlOffline) return setRefusal(copy.makerControlOffline);
       sessionChanged(error);
       const failure = controlFailure(error);
       if (failure.close) {
@@ -247,6 +256,45 @@ function useWrite<T extends ControlResult>(
     ),
   );
   return { mutation, refusal };
+}
+
+/** The maker read checks the market and incident together. A recovered
+ * market may still be paused in the parent detail until its close-time poll.
+ * Trust a newer eligible reading, never an older reading over a fresh pause.
+ * Retry exhaustion itself disables quoting until trial approval. */
+export function trialApprovalSnapshot(
+  market: Pick<AdminMarket, 'status' | 'updatedAt'>,
+  maker: AdminMarketMaker | undefined,
+  observed: ObservedMakerOperation | undefined,
+  action: TrialAction = 'trial',
+) {
+  const operation = observed ?? maker?.operation;
+  const open =
+    market.status === 'open' ||
+    (market.status === 'paused' && operationTimeDelta(maker?.operationAsOf, market.updatedAt) > 0);
+  if (
+    !open ||
+    !maker?.runtime ||
+    !maker.config?.trialCap ||
+    maker.stageSettings.status !== 'ready' ||
+    maker.readiness.blockers.includes('ledger_hold') ||
+    maker.readiness.blockers.includes('market_not_open') ||
+    (observed?.controlGeneration && observed.controlGeneration !== maker.runtime.controlGeneration)
+  )
+    return undefined;
+  if (action === 'expand') {
+    const selected = { ...maker, operation };
+    return maker.runtime.desiredEnabled &&
+      maker.config.m15Rules &&
+      !expansionBaseChanged(maker, selected)
+      ? selected
+      : undefined;
+  }
+  return operation?.trialRequired &&
+    operation.incidentKey &&
+    maker.operation?.incidentKey === operation.incidentKey
+    ? maker
+    : undefined;
 }
 
 /** A later poll may withdraw an incident without changing the control generation. */
@@ -641,30 +689,12 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
   const [target, hold] = useHeldForOperator<Target>();
   const allocated = !!maker.data?.runtime && !!maker.data.config;
   const held = maker.data?.readiness.blockers.includes('ledger_hold');
-  const operation = useContext(CurrentMakerOperation) ?? maker.data?.operation;
-  const trialReady =
-    operator &&
-    allocated &&
-    !maker.isError &&
-    !held &&
-    market.status === 'open' &&
-    maker.data?.stageSettings.status === 'ready';
-  const trial =
-    trialReady &&
-    operation?.trialRequired &&
-    operation.incidentKey &&
-    maker.data?.operation?.incidentKey === operation.incidentKey &&
-    maker.data.config?.trialCap
-      ? maker.data
-      : undefined;
-  const expansion =
-    trialReady &&
-    maker.data?.runtime?.desiredEnabled &&
-    maker.data.config?.m15Rules &&
-    maker.data.config.trialCap &&
-    !expansionBaseChanged(maker.data, { ...maker.data, operation })
-      ? { ...maker.data, operation }
-      : undefined;
+  const observed = useContext(CurrentMakerOperation);
+  const operation = observed ?? maker.data?.operation;
+  // Withdrawing the current snapshot also disables confirmation of an open dialog.
+  const current = operator && !maker.isError ? maker.data : undefined;
+  const trial = trialApprovalSnapshot(market, current, observed);
+  const expansion = trialApprovalSnapshot(market, current, observed, 'expand');
   return (
     <Card.Root data-testid="maker-controls">
       <Card.Header>

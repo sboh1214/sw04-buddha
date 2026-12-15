@@ -24,6 +24,7 @@ import {
   lockLedgerAccounts,
   recordLedgerEntry,
   releaseCoin,
+  releaseMakerBidLocks,
   type BalanceRow,
   type LedgerAccountRef,
   type LedgerEntryInput,
@@ -875,4 +876,39 @@ export async function burnMarketMakerPairs(tx: Tx, input: PairBurnInput): Promis
     NO: await updatePosition(tx, no!, { ...after.NO, lockedQty: no!.lockedQty }, now),
   };
   return { outcome: 'burned', entry: done.entry, funds: done.to!, positions: burned };
+}
+
+/** #422. One complete release per market and outcome after an exclusive stop.
+ * As in releaseForOrder, neither holdings nor cost basis changes. */
+export async function releaseMakerOrderLocks(
+  tx: Tx,
+  ownerId: string,
+  locks: ReadonlyArray<{ marketId: string; lock: OrderLock }>,
+  at: Date,
+): Promise<void> {
+  const coins = new Map<string, bigint>();
+  const sales = new Map<string, { id: string; side: Outcome; qty: number }>();
+  for (const { marketId, lock } of locks) {
+    assertLock(lock, false);
+    if (lock.kind === 'coin') {
+      coins.set(marketId, (coins.get(marketId) ?? 0n) + lock.amountCoin);
+    } else {
+      const key = `${marketId}:${lock.outcome}`;
+      const item = sales.get(key) ?? { id: marketId, side: lock.outcome, qty: 0 };
+      item.qty += lock.qty;
+      sales.set(key, item);
+    }
+  }
+  if (sales.size) {
+    const result = await tx.execute(sql`
+      UPDATE positions p
+      SET locked_qty = p.locked_qty - x.qty, version = p.version + 1,
+          updated_at = ${at.toISOString()}::timestamptz
+      FROM jsonb_to_recordset(${JSON.stringify([...sales.values()])}::jsonb) x(id uuid, side text, qty integer)
+      WHERE p.market_id=x.id AND p.user_id=${ownerId} AND p.outcome::text=x.side
+        AND NOT p.settled AND p.locked_qty=x.qty`);
+    if (result.rowCount !== sales.size)
+      throw new ContractError('refused', 'Maker contract locks disagree with the live asks');
+  }
+  await releaseMakerBidLocks(tx, ownerId, coins, at);
 }

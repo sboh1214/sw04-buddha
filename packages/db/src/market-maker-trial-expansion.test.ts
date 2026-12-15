@@ -149,6 +149,7 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
       at?: Date;
       writePass?: boolean;
       omitRuntime?: boolean;
+      clearTimer?: boolean;
       skipGeneration?: boolean;
       skipControl?: boolean;
     } = {},
@@ -188,6 +189,7 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
           ...(patch.writePass ? { passedAt: at, totalQty: 4n, netQty: 0n } : {}),
         })
         .where(eq(windows.trialId, trialId));
+      if (patch.clearTimer) await tx.delete(lossWindows).where(eq(lossWindows.marketId, marketId));
       if (!patch.omitRuntime) {
         await tx
           .update(runtime)
@@ -198,6 +200,71 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
       throw simulated;
     });
   }
+
+  it('does not mistake a resting maker order updated by a partial fill for the first eligible intake', async () => {
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: settings.minQty.key,
+      status: 'undecided',
+      value: null,
+    });
+    const quote = await placeTestOrder(t.db, {
+      marketId,
+      ownerId: bot,
+      qty: 2,
+      limitPriceCoin: 50,
+    });
+    if (quote.kind !== 'placed') throw new Error(quote.kind);
+    const old = quote.order;
+    expect(old).toMatchObject({ status: 'open', trialInsertTxid: null });
+    await set(settings.minQty.key, limits.minQty);
+    await expect(
+      t.db.transaction(async (tx) => {
+        const intake = await placeOrder(tx, {
+          marketId,
+          ownerId: member,
+          requestId: randomUUID(),
+          outcome: 'NO',
+          side: 'buy',
+          timeInForce: 'gtc',
+          limitPriceCoin: 50,
+          qty: 1,
+          budgetCoin: null,
+        });
+        expect(intake).toMatchObject({
+          kind: 'placed',
+          fills: [{ qty: 1, restingOrderId: old.id }],
+        });
+        await tx.insert(windows).values({
+          trialId,
+          firstOrderId: old.id,
+          startedAt: old.createdAt,
+          deadline: new Date(old.createdAt.getTime() + 60_000),
+          ...limits,
+          totalQty: 1n,
+          netQty: 1n,
+        });
+      }),
+    ).rejects.toMatchObject({
+      cause: {
+        code: '23514',
+        message: 'trial requires a fresh maker order and decided observation criteria',
+      },
+    });
+    await expect(
+      t.db.execute(
+        sql`UPDATE orders SET status='partially_filled', filled_qty=1, filled_amount_coin=50,
+          trial_insert_txid=pg_current_xact_id()::text WHERE id=${old.id}`,
+      ),
+    ).rejects.toMatchObject({
+      cause: { code: '23514', message: 'trial insertion evidence is immutable' },
+    });
+    expect(await observation()).toBeUndefined();
+    const next = await placeTestOrder(t.db, { marketId, ownerId: bot, qty: 1, limitPriceCoin: 48 });
+    if (next.kind !== 'placed') throw new Error(next.kind);
+    expect(next.order.trialInsertTxid).toMatch(/^\d+$/);
+    expect(await observation()).toMatchObject({ firstOrderId: next.order.id, totalQty: 0n });
+  });
 
   it('rejects a fresh human order as the first trial quote', async () => {
     await expect(
@@ -394,6 +461,30 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     }
     expect(await actions()).toEqual([]);
     expect(await checkMarketMakerProtection(t.db, marketId)).not.toBeNull();
+  });
+
+  it('refuses direct expansion at the rolling flow threshold even before a protection tick', async () => {
+    await pass();
+    await fill('YES');
+    await fill('YES');
+    await set(signal.windowSeconds.key, 60);
+    await set(signal.minQty.key, 4);
+    await set(signal.biasBp.key, 5001);
+    await expect(directExpansion()).rejects.toBe(simulated);
+    await set(signal.biasBp.key, 5000);
+    await expect(directExpansion()).rejects.toMatchObject(checkViolation);
+    expect(await actions()).toEqual([]);
+    expect(await checkMarketMakerProtection(t.db, marketId)).not.toBeNull();
+  });
+
+  it('checks a matured loss window before direct expansion clears it and ignores a superseded policy', async () => {
+    await crossLoss();
+    const at = await clockTimestamp(t.db);
+    await t.db.update(lossWindows).set({ aboveSince: new Date(at.getTime() - 60_000) });
+    await expect(directExpansion({ at, clearTimer: true })).rejects.toMatchObject(checkViolation);
+    expect(await t.db.select().from(lossWindows)).toHaveLength(1);
+    await set(signal.holdSeconds.key, 30);
+    await expect(directExpansion({ clearTimer: true })).rejects.toBe(simulated);
   });
 
   it('waits for a first policy decision before evaluating the rolling flow', async () => {

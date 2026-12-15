@@ -6,6 +6,7 @@ import { stopAllMarketMakersBodySchema, type StopAllMarketMakersResult } from '@
 import { copy } from '@/copy';
 import { toaster } from '@/components/ui/toaster';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
+import { MakerControlOffline } from '@/hooks/use-market-maker-controls';
 import { useStopAllMarketMakers } from '@/hooks/use-stop-all-market-makers';
 import { isApiError } from '@/lib/api';
 import { controlFailure } from '@/lib/market-maker-controls';
@@ -27,12 +28,14 @@ function StopAllDialog({
   const error = mutation.error;
   const refusal = !error
     ? null
-    : isApiError(error, 'TRANSACTION_BUSY') ||
-        isApiError(error, 'FORBIDDEN') ||
-        isApiError(error, 'UNAUTHENTICATED') ||
-        isApiError(error, 'MARKET_MAKER_CONTROL_NOT_ALLOWED')
-      ? controlFailure(error).message
-      : copy.makerStopAllFailed;
+    : error instanceof MakerControlOffline
+      ? copy.makerControlOffline
+      : isApiError(error, 'TRANSACTION_BUSY') ||
+          isApiError(error, 'FORBIDDEN') ||
+          isApiError(error, 'UNAUTHENTICATED') ||
+          isApiError(error, 'MARKET_MAKER_CONTROL_NOT_ALLOWED')
+        ? controlFailure(error).message
+        : copy.makerStopAllFailed;
   return (
     <ReviewDialogShell
       testId="maker-stop-all-dialog"

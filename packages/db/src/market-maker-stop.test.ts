@@ -5,6 +5,7 @@ import {
 } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { sqlStateOf } from './error-message.js';
 import {
   applyMarketMakerControl,
   prepareMarketMakerControlRequest,
@@ -14,7 +15,7 @@ import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readLiveBook } from './orders.js';
-import { adminActions, marketMakerControls } from './schema/index.js';
+import { adminActions, approvalRequests, marketMakerControls } from './schema/index.js';
 import {
   createApprovalRequest,
   createOpenedMarket,
@@ -118,6 +119,41 @@ describe.skipIf(!hasTestDb())('one-admin maker operations (#422)', () => {
     expect(after.trialRemainingQty).toBeUndefined();
     expect(await t.db.select().from(marketMakerControls)).toHaveLength(2);
     expect(await checkOrderInvariants(t.db)).toEqual([]);
+  });
+  it('refuses to commit a pending immediate operation for execution in a later transaction', async () => {
+    const marketId = await opened();
+    const pending = t.db.transaction(async (tx) => {
+      const runtime = (await readMarketMakerRuntime(tx, marketId))!;
+      const payload = await prepareMarketMakerControlRequest(tx, marketId, adminId, {
+        change: { action: 'stop' },
+        baseVersion: runtime.lastConfigVersion,
+        baseControlGeneration: String(runtime.controlGeneration),
+        expectedAccountId: adminId,
+        reason,
+      });
+      const [inserted] = await tx
+        .insert(approvalRequests)
+        .values({
+          kind: MARKET_MAKER_OPERATION_KIND,
+          targetType: 'market',
+          targetId: marketId,
+          payload,
+          requestedBy: adminId,
+          requestReason: reason,
+          requestedAt: await clockTimestamp(tx),
+        })
+        .returning();
+      expect(inserted?.status).toBe('pending');
+    });
+    await expect(pending).rejects.toSatisfy((error: unknown) => sqlStateOf(error) === '23514');
+    expect(
+      await t.db
+        .select()
+        .from(approvalRequests)
+        .where(eq(approvalRequests.kind, MARKET_MAKER_OPERATION_KIND)),
+    ).toEqual([]);
+    expect(await t.db.select().from(marketMakerControls)).toEqual([]);
+    expect((await readMarketMakerRuntime(t.db, marketId))?.controlGeneration).toBe(1n);
   });
   it('does not accept an approval without execution or allow a one-admin change to financial terms', async () => {
     const id = await opened();

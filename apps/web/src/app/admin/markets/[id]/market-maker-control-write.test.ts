@@ -1,7 +1,11 @@
-import { MutationObserver, QueryClient } from '@tanstack/react-query';
+import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { toaster } from '@/components/ui/toaster';
-import { CONTROL_KEY, controlDetailKey } from '@/hooks/use-market-maker-controls';
+import {
+  CONTROL_KEY,
+  controlDetailKey,
+  MakerControlOffline,
+} from '@/hooks/use-market-maker-controls';
 import { adminMarketMakerKey } from '@/hooks/use-admin-market-maker';
 import { makerMetricsKey } from '@/hooks/use-market-maker-metrics';
 import {
@@ -125,6 +129,29 @@ function expectNoForeignEffects(
 }
 
 describe('market-maker control mutation completion belongs to its submitting operator', () => {
+  it.each(['stop', 'resume'] as const)(
+    'does not queue an offline %s for reconnect (#422)',
+    async (action) => {
+      const h = setup(action);
+      const connected = onlineManager.isOnline();
+      try {
+        h.client.mount();
+        onlineManager.setOnline(false);
+        await expect(h.observer.mutate(h.by)).rejects.toBeInstanceOf(MakerControlOffline);
+        expect(h.observer.getCurrentResult().isPaused).toBe(false);
+        expect(h.setRefusal).toHaveBeenLastCalledWith(copy.makerControlOffline);
+        expect(h.close).not.toHaveBeenCalled();
+        onlineManager.setOnline(true);
+        await h.client.resumePausedMutations();
+        expect(h.send).not.toHaveBeenCalled();
+        expect(h.invalidate).not.toHaveBeenCalled();
+      } finally {
+        h.client.unmount();
+        h.client.clear();
+        onlineManager.setOnline(connected);
+      }
+    },
+  );
   it.each(['stop', 'resume'] as const)(
     'applies an executed %s immediately, with no pending request (#422)',
     async (action) => {

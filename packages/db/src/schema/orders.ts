@@ -104,6 +104,9 @@ export const orders = pgTable(
      * (#424). No default or backfill. A pending expiry still holds its lock until the row ends.
      */
     expiresAt: timestampTz(),
+    /** #421. Immutable INSERT evidence for the first eligible trial quote only.
+     * A resting order's mutable tuple version cannot establish its intake transaction. */
+    trialInsertTxid: text(),
     /** Latest in-place renewal of a live bot order (#425). A fill never advances it. */
     renewedAt: timestampTz(),
     /** When it left the live states; null while it rests. */

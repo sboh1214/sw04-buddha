@@ -58,7 +58,7 @@ export const adminMarketMakerOperationSchema = z
         /** #421. A pass permits a separate admin decision. Supply stays capped until then. */
         observation: z
           .object({
-            status: z.enum(['waiting', 'observing', 'passed']),
+            status: z.enum(['waiting', 'observing', 'passed', 'expired']),
             startedAt: z.iso.datetime().nullable(),
             deadline: z.iso.datetime().nullable(),
             totalQty: generation,

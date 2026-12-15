@@ -42,9 +42,12 @@ export function trialConstraints(
   policy: TrialPolicyRow | null | undefined,
 ) {
   if (!runsM15Rules(row) || !policy) return {};
-  if (policy.required) return { decreaseOnly: true, supplyCaps: supplyCapsOf(row) };
-  if (policy.total === null || policy.start === null || row.trialCap === null) return {};
+  // A new incident restricts new orders. It does not erase the trial history
+  // needed to detect inventory drift before approving another trial.
+  const protection = policy.required ? { decreaseOnly: true, supplyCaps: supplyCapsOf(row) } : {};
+  if (policy.total === null || policy.start === null || row.trialCap === null) return protection;
   return {
+    ...protection,
     trial: {
       total: BigInt(policy.total),
       start: policy.start,

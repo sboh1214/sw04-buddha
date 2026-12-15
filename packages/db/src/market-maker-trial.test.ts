@@ -28,6 +28,7 @@ import {
 import {
   createMarketPause,
   createOpenedMarket,
+  createPosition,
   createUser,
   resumeMarket,
   setReleaseSetting,
@@ -400,6 +401,20 @@ describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () =
         .where(eq(adminActions.type, 'market_maker_trial_approve')),
     ).toEqual([]);
   });
+  it('does not let a retry stop erase an unexplained inventory change from a trial', async () => {
+    const marketId = await open();
+    await exhaustRetries(marketId);
+    await approve(await input(marketId));
+    const trial = await readMarketMakerRiskSnapshot(t.db, marketId);
+    if (trial.kind !== 'ready') throw new Error(trial.reason);
+    await createPosition(t.db, { marketId, userId: trial.ownerId, outcome: 'YES', qty: 1 });
+    const damaged = { kind: 'inconsistent', marketId, reason: 'asset_validation' };
+    expect(await readMarketMakerRiskSnapshot(t.db, marketId)).toEqual(damaged);
+    await exhaustRetries(marketId);
+    expect(await readMarketMakerRiskSnapshot(t.db, marketId)).toEqual(damaged);
+    await expect(approve(await input(marketId))).rejects.toMatchObject({ code: 'assets' });
+  });
+
   it('requires a new decision after each actual retry stop or resolved ledger failure', async () => {
     const marketId = await open();
     await exhaustRetries(marketId);

@@ -6914,7 +6914,7 @@ export type components = {
                     /** Format: date-time */
                     startedAt: string | null;
                     /** @enum {string} */
-                    status: "waiting" | "observing" | "passed";
+                    status: "waiting" | "observing" | "passed" | "expired";
                     totalQty: string;
                     windowSeconds: number;
                 };
