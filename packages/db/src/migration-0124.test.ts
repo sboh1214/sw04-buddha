@@ -110,13 +110,15 @@ describe.skipIf(!hasTestDb())('0124 existing demo markets (#423)', () => {
         DROP TRIGGER maker_watch_strategy ON orders;
         DROP FUNCTION maker_watch_strategy();
         DROP TRIGGER orders_stamp_maker_strategy ON orders;
+        DROP FUNCTION maker_watch_position_change() CASCADE;
         DROP FUNCTION maker_watch_fill(), maker_watch_payout(), orders_stamp_maker_strategy(), maker_watch_settlement(uuid);
-        DROP TABLE maker_watch_evidence, maker_watch_baseline;
+        DROP TABLE maker_watch_evidence, maker_watch_baseline, maker_watch_position_revisions;
         DROP INDEX ledger_entries_market_payout_idx;
         ALTER TABLE orders DROP COLUMN maker_strategy`);
       for (const statement of migration) await t.asOwner(statement);
       expect((await t.asOwner(state)).rows).toEqual(before);
       expect((await t.asOwner('SELECT * FROM maker_watch_evidence')).rows).toEqual([]);
+      expect((await t.asOwner('SELECT * FROM maker_watch_position_revisions')).rows).toEqual([]);
       expect((await t.asOwner('SELECT * FROM maker_watch_baseline')).rows).toEqual([]);
       expect(
         (await t.asOwner('SELECT id FROM orders WHERE maker_strategy IS NOT NULL')).rows,

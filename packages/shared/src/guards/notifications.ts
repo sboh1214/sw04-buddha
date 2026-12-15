@@ -82,11 +82,12 @@ export const NOTIFICATION_TYPE_REGISTRY = {
       '관심·보유 시장의 거래 마감(예정 마감, 일시 중단 중에 맞은 예정 마감, 조기 마감) — 그 순간에 한 건. N05 §4, ADR-0159, 52-1·52-8',
   },
   market_paused: {
-    // The three pause labels fill `{reason}` (the 공개 판정 기록's, 52-9).
+    // The public labels, including the trading-record check, fill `{reason}`.
     text: [
       '{market} 거래 일시 중단 · 사유: {reason}',
       '사건 선공개(조기 결과)',
       '담보·원장 장애',
+      '거래 기록 확인',
       '실질 기준 변경',
     ],
     reason:
@@ -97,6 +98,7 @@ export const NOTIFICATION_TYPE_REGISTRY = {
       '{market} 거래 재개 · 중단 사유: {reason}',
       '사건 선공개(조기 결과)',
       '담보·원장 장애',
+      '거래 기록 확인',
       '실질 기준 변경',
     ],
     reason: '일시 중단된 관심·보유 시장의 거래 재개 — 중단 알림과 같은 대상. ADR-0159, 52-9',

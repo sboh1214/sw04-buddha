@@ -6624,6 +6624,7 @@ export type components = {
         };
         AdminMarketMaker: {
             config: components["schemas"]["MarketLiquidityVersion"] | null;
+            controlWindowOpen?: boolean;
             lastOpenAttempt: {
                 availableCoin: components["schemas"]["CoinAmount"] | null;
                 /** Format: date-time */
@@ -6863,6 +6864,7 @@ export type components = {
                 remainingQty: string;
             };
             configVersion: number | null;
+            controlWindowOpen?: boolean;
             /** Format: uuid */
             marketId: string;
             openedVersion: number | null;
@@ -10537,6 +10539,8 @@ export type components = {
             /** Format: date-time */
             resultPublishedAt: string | null;
             reviewResult: components["schemas"]["MarketPauseReviewResult"] | null;
+            /** @enum {boolean} */
+            tradeCheck?: true;
         };
         PublicProfile: {
             bio: string | null;

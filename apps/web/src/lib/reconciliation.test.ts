@@ -5,6 +5,7 @@ import { ApiError, type ReconciliationHoldDetail } from './api';
 import {
   RECONCILIATION_FINDING_LABEL,
   reconciliationFailure,
+  reconciliationFindingLabel,
   reconciliationHoldTarget,
   reconciliationRecoveryState,
   reconciliationTargetDraft,
@@ -163,6 +164,14 @@ describe('reconciliation input and errors', () => {
         }),
       ).close,
     ).toBe(true);
+  });
+  it('distinguishes an unmatched payout from the principal mismatch on the same market', () => {
+    expect(
+      reconciliationFindingLabel({ code: 'pair_ledger', detail: 'settlement:payout:27' }),
+    ).toBe(copy.reconciliationFindingUnmatchedPayout);
+    expect(reconciliationFindingLabel({ code: 'pair_ledger' })).toBe(
+      copy.reconciliationFindingPairLedger,
+    );
   });
   it('labels every finding in Korean', () => {
     expect(Object.keys(RECONCILIATION_FINDING_LABEL).sort()).toEqual(

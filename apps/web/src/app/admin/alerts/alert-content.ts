@@ -8,10 +8,10 @@ import {
 } from '@buddha/shared';
 import type { Route } from 'next';
 import { copy } from '@/copy';
-import { issueDetailPath } from './admin-issues';
-import { adminMarketPath } from './admin-operations';
-import { type AdminAlert, type AdminAlertDelivery } from './api';
-import { marketReviewScreenPath } from './market-review';
+import { issueDetailPath } from '@/lib/admin-issues';
+import { adminMarketPath } from '@/lib/admin-operations';
+import { type AdminAlert, type AdminAlertDelivery } from '@/lib/api';
+import { marketReviewScreenPath } from '@/lib/market-review';
 
 /** #423. The transition in this audit is historical. An already paused
  * or closed market can also report false. Never infer its current state. */
@@ -226,7 +226,7 @@ export function draftReviewAlertLink(alert: Pick<AdminAlert, 'type' | 'params'>)
 /**
  * 관리자 알림 (#397, ADR-0218) as the admin screen reads it: what `GET /admin/alerts` answers, in
  * words. Kept out of the component so vitest can run it under its node environment
- * (admin-alerts.test.ts).
+ * (alert-content.test.ts).
  */
 
 const URGENCY_LABELS: Readonly<Record<AdminAlertUrgency, string>> = {

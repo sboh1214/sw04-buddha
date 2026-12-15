@@ -4,6 +4,8 @@ import { uuidSchema } from './api/uuid.js';
 export const RECONCILIATION_RECOVERY_APPROVAL_KIND = 'reconciliation_recovery';
 export const RECONCILIATION_SYSTEM_PAUSE_NOTE =
   '담보·원장 대사에서 불일치가 확인되어 거래를 일시 중단했습니다.';
+export const RECONCILIATION_WATCH_PAUSE_NOTE =
+  '거래 기록에 확인이 필요한 사항이 있어 거래를 일시 중단했습니다.';
 export const RECONCILIATION_SCOPES = ['market', 'account', 'supply'] as const;
 export const RECONCILIATION_SOURCES = ['scheduled', 'manual', 'recovery'] as const;
 export type ReconciliationScope = (typeof RECONCILIATION_SCOPES)[number];

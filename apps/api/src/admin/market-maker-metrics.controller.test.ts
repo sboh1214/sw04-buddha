@@ -132,6 +132,30 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
     }
   }
 
+  it.each(['open', 'paused'] as const)(
+    'ends both legacy control windows at close while the market still reads %s',
+    async (status) => {
+      const { market } = await createOpenedMarket(t.db, { m15Rules: false });
+      const { id } = market;
+      if (status === 'paused') await createMarketPause(t.db, { marketId: id, by: admin.id });
+      const check = async (controlWindowOpen: boolean) => {
+        const page = await get(base);
+        const detail = await get(`/api/v1/admin/markets/${id}/market-maker`);
+        const row = adminMarketMakerMetricsListItemSchema.parse(
+          page.json<{ data: unknown[] }>().data[0],
+        );
+        const maker = adminMarketMakerSchema.parse(detail.json<{ data: unknown }>().data);
+        expect(row).toMatchObject({ marketId: id, status, controlWindowOpen });
+        expect(maker).toMatchObject({ marketId: id, controlWindowOpen });
+        expect(row.operation).toBeUndefined();
+        expect(maker.operation).toBeUndefined();
+      };
+      await check(true);
+      await passMarketClose(t.db, id);
+      await check(false);
+    },
+  );
+
   it('omits operation for an unmarked runtime and for a marked market with no runtime (#418)', async () => {
     const unmarked = await createOpenedMarket(t.db, { m15Rules: false });
     await expectOperation(unmarked.market.id);

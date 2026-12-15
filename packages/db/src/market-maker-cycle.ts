@@ -114,7 +114,13 @@ export async function makerBatchRetry(tx: Tx, runtime: MarketMakerRuntimeRow) {
     .where(
       and(
         eq(marketMakerRuns.marketId, runtime.marketId),
-        eq(marketMakerRuns.generation, runtime.generation),
+        // Another ordinary fill advances generation, but the first fill
+        // still owns the timer. Only an urgent request clears that deadline.
+        runtime.state === 'error' && runtime.normalDueAt
+          ? sql`${marketMakerRuns.generation} BETWEEN ${runtime.completedGeneration} + 1::bigint
+               AND ${runtime.generation}
+              AND ${marketMakerRuns.detail}->>'batchDueAt' = ${String(runtime.normalDueAt.getTime())}`
+          : eq(marketMakerRuns.generation, runtime.generation),
         eq(marketMakerRuns.controlGeneration, runtime.controlGeneration),
         eq(marketMakerRuns.finishedAt, runtime.lastAttemptAt),
         eq(marketMakerRuns.outcome, runtime.state),

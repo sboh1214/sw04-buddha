@@ -33,6 +33,7 @@ export type PublicMarketJudgement = z.infer<typeof publicMarketJudgementSchema>;
 
 export const publicMarketPauseSchema = z
   .object({
+    tradeCheck: z.literal(true).optional(),
     reason: marketPauseReasonSchema,
     /** Legacy notes were collected as private and have no public acknowledgement. */
     note: z.string().nullable(),

@@ -25,7 +25,13 @@ import {
   useMarketMakerMetricsList,
   useMarketMakerOverview,
 } from '@/hooks/use-market-maker-metrics';
-import { consoleMakerKey, useAdminMarketMaker } from '@/hooks/use-admin-market-maker';
+import {
+  consoleMakerKey,
+  freshConsoleRead,
+  restoreConsoleAccess,
+  useAdminMarketMaker,
+  useConsoleAccess,
+} from '@/hooks/use-admin-market-maker';
 import { ME_QUERY_KEY, useMe } from '@/hooks/use-me';
 import { useHeldForOperator } from '@/hooks/use-operator';
 import { isAccessRefusal, readFailed, readRefusal, refreshFailed } from '@/lib/query-client';
@@ -157,6 +163,7 @@ export function AdminMarketMakersScreen() {
   const me = useMe();
   const operator = me.data?.id;
   const client = useQueryClient();
+  const access = useConsoleAccess(operator);
   // Keep an access refusal, never the selected bot or its draft reason. A
   // successful retry of the console requires the operator to choose afresh.
   const [selection, hold] = useHeldForOperator<ConsoleTarget | 'denied'>();
@@ -185,14 +192,25 @@ export function AdminMarketMakersScreen() {
       readRefusal(client, makerMetricsListKey(operator)),
       target && operator && readRefusal(client, consoleMakerKey(target.row.marketId, operator)),
     ].some(isAccessRefusal);
-  if (denied || selection === 'denied') {
+  if (denied || selection === 'denied' || access?.denied) {
     if (target) hold('denied');
     const retry = async () => {
-      const results = await Promise.all([me.refetch(), overview.refetch(), list.refetch()]);
+      const results = await Promise.all([
+        freshConsoleRead(client, ME_QUERY_KEY, me.refetch),
+        freshConsoleRead(client, makerOverviewKey(operator), overview.refetch),
+        freshConsoleRead(client, makerMetricsListKey(operator), list.refetch),
+      ]).catch(() => null);
+      if (!results) return;
+      const [account, totals, markets] = results;
       if (
-        selection === 'denied' &&
-        results.every((result) => result.isSuccess) &&
-        client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id === operator
+        operator &&
+        account?.isSuccess &&
+        account.data?.id === operator &&
+        account.data.profile?.role === 'admin' &&
+        totals?.isSuccess &&
+        markets?.isSuccess &&
+        client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id === operator &&
+        restoreConsoleAccess(client, operator, access)
       )
         hold(null);
     };
@@ -202,7 +220,7 @@ export function AdminMarketMakersScreen() {
         <Button
           type="button"
           variant="outline"
-          disabled={me.isFetching || overview.isFetching || list.isFetching}
+          disabled={[me, overview, list].some((read) => read.fetchStatus !== 'idle')}
           onClick={() => void retry()}
         >
           {copy.retry}
@@ -210,7 +228,14 @@ export function AdminMarketMakersScreen() {
       </Stack>
     );
   }
-  const failed = readFailed(list);
+  // A retryable failure leaves isError false while the last page data is
+  // still held. An append failure says nothing about the rows already read.
+  const retryingRefresh =
+    list.failureCount > 0 &&
+    list.fetchStatus !== 'idle' &&
+    client.getQueryState(makerMetricsListKey(operator))?.fetchMeta?.fetchMore?.direction !==
+      'forward';
+  const failed = readFailed(list) || retryingRefresh;
   const items = list.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <Stack gap="6" data-testid="admin-market-makers">
@@ -258,7 +283,9 @@ export function AdminMarketMakersScreen() {
           size="sm"
           variant="outline"
           loading={list.isRefetching}
-          onClick={() => void list.refetch()}
+          disabled={list.fetchStatus !== 'idle'}
+          data-testid="maker-metrics-refresh"
+          onClick={() => void list.refetch({ cancelRefetch: false })}
         >
           {copy.retry}
         </Button>
@@ -274,7 +301,7 @@ export function AdminMarketMakersScreen() {
         </Alert.Root>
       ) : (
         <>
-          {refreshFailed(list) && (
+          {(refreshFailed(list) || retryingRefresh) && (
             <Alert.Root status="warning" role="status">
               <Alert.Indicator />
               <Alert.Content>
@@ -291,6 +318,7 @@ export function AdminMarketMakersScreen() {
           {operator && target && (
             <ConsoleActionDialog
               key={operator}
+              operator={operator}
               query={detail}
               target={target}
               current={
@@ -302,7 +330,7 @@ export function AdminMarketMakersScreen() {
                 if (active.current === target) hold(null);
               }}
               deny={() => hold('denied')}
-              refresh={() => void list.refetch()}
+              list={list}
             />
           )}
           {list.hasNextPage && (
@@ -317,9 +345,12 @@ export function AdminMarketMakersScreen() {
                 size="sm"
                 variant="ghost"
                 data-testid="maker-metrics-more"
-                disabled={failed || list.isFetching}
+                disabled={failed || list.fetchStatus !== 'idle'}
                 loading={list.isFetchingNextPage}
-                onClick={() => void list.fetchNextPage()}
+                onClick={() => {
+                  if (client.getQueryState(makerMetricsListKey(operator))?.fetchStatus === 'idle')
+                    void list.fetchNextPage();
+                }}
               >
                 {copy.loadMore}
               </Button>

@@ -1,17 +1,21 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
-import { marketMakerAccountId } from './account-types.js';
+import { and, eq, inArray, sql, not } from 'drizzle-orm';
+import { marketMakerAccountId, isHumanAccountTypeSql } from './account-types.js';
 import type { Db } from './client.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
 import { assertMarketMakerControlAdmin, MarketMakerControlError } from './market-maker-control.js';
-import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
-import { requestMarketMakerRefresh } from './market-maker-runtime.js';
+import { marketMakerRiskOf, makerCapital } from './market-maker-risk.js';
+import { currentTrialPolicySql, trialConstraints } from './market-maker-trial-risk.js';
+import { liveBookOrderOf, liveBookRows } from './orders.js';
 import { prepareMakerOrderStop } from './order-cancel.js';
-import { runMarketReconciliation } from './reconciliation-audit.js';
+import { reconcileTradingBatch } from './reconciliation-audit.js';
 import {
   marketLiquidityVersions as versions,
   marketMakerRuntime as runtime,
   markets,
   orders,
+  balances,
+  ledgerAccounts,
+  positions,
 } from './schema/index.js';
 import { clockTimestamp, lockMarkets } from './tx-helpers.js';
 
@@ -83,7 +87,6 @@ export async function reconcileMakerTimingMarkets(
     .where(and(markedTrading, inArray(markets.id, [...locked.marketIds])))
     .orderBy(markets.id);
   const targets: string[] = [];
-  let expectedOrders = 0;
   const now = await clockTimestamp(tx);
   for (const row of rows) {
     const { marketId } = row;
@@ -96,16 +99,11 @@ export async function reconcileMakerTimingMarkets(
       continue;
     if (row.held) throw new MarketMakerControlError('held');
     if (row.enabled === null) throw new MarketMakerControlError('assets');
-    const risk = await readMarketMakerRiskSnapshot(tx, marketId);
-    if (risk.kind !== 'ready') throw new MarketMakerControlError('assets');
-    const { rows: evidence } = await tx.execute<{ valid: boolean }>(
-      sql`SELECT public.market_maker_control_assets_valid(${marketId}::uuid) AS valid`,
-    );
-    if (!evidence[0]?.valid) throw new MarketMakerControlError('assets');
     targets.push(marketId);
-    expectedOrders += risk.liveOrders.length;
   }
   if (!targets.length) return [];
+  if (!owner) throw new MarketMakerControlError('assets');
+  const expectedOrders = await preflight(tx, targets, owner);
 
   // Release every remaining bid and ask in one batch before any market
   // audit. An incomplete release or newly held book aborts the whole change.
@@ -114,21 +112,81 @@ export async function reconcileMakerTimingMarkets(
   if (released.heldMarkets) throw new MarketMakerControlError('held');
   if (released.cancelledOrders !== expectedOrders) throw new MarketMakerControlError('assets');
   const changed = new Set(released.changedMarketIds);
-  const updates: MakerTimingRefresh[] = [];
-  for (const marketId of targets) {
-    const checked = await runMarketReconciliation(tx, marketId, {
-      source: 'manual',
-      actorId: adminId,
+  if (!(await reconcileTradingBatch(tx, targets, adminId)))
+    throw new MarketMakerControlError('reconciliation');
+  // Same urgent refresh as requestMarketMakerRefresh. Market locks already
+  // cover all targets, and the returned rows must cover exactly that set.
+  const refreshed = await tx
+    .update(runtime)
+    .set({
+      generation: sql`${runtime.generation} + 1`,
+      updatedAt: await clockTimestamp(tx),
+      normalDueAt: null,
+    })
+    .where(inArray(runtime.marketId, targets))
+    .returning({ marketId: runtime.marketId, generation: runtime.generation });
+  if (refreshed.length !== targets.length) throw new MarketMakerControlError('assets');
+  const generations = new Map(refreshed.map((row) => [row.marketId, row.generation]));
+  return targets.map((marketId) => ({
+    marketId,
+    generation: generations.get(marketId)!,
+    bookChanged: changed.has(marketId),
+  }));
+}
+
+/** Read the same facts as the individual risk snapshot under the batch
+ * locks. Include expired orders and every non-human account, so a wrong
+ * owner or an unreleased lock still vetoes the entire change. */
+async function preflight(tx: Tx, targets: string[], owner: string) {
+  const funds = ledgerAccounts;
+  const capital = makerCapital(tx, targets).as('capital');
+  const rows = await tx
+    .select({
+      id: markets.id,
+      valid: sql<boolean>`public.market_maker_control_assets_valid(${markets.id})`,
+      config: versions,
+      policy: currentTrialPolicySql(markets.id),
+      account: { id: funds.id, ownerId: funds.ownerId },
+      balance: balances,
+      capital: { invested: capital.invested, recovered: capital.recovered },
+    })
+    .from(markets)
+    .innerJoin(versions, currentVersion)
+    .leftJoin(funds, and(eq(funds.marketId, markets.id), eq(funds.kind, 'market_maker_funds')))
+    .leftJoin(balances, eq(balances.accountId, funds.id))
+    .leftJoin(capital, eq(capital.marketId, markets.id))
+    .where(inArray(markets.id, targets));
+  if (rows.length !== targets.length || rows.some((row) => !row.valid))
+    throw new MarketMakerControlError('assets');
+  const holdings = Map.groupBy(
+    await tx
+      .select()
+      .from(positions)
+      .where(and(inArray(positions.marketId, targets), eq(positions.userId, owner))),
+    (p) => p.marketId,
+  );
+  const live = liveBookRows(tx, targets).as('live');
+  const books = Map.groupBy(
+    await tx
+      .select()
+      .from(live)
+      .where(not(isHumanAccountTypeSql(live.accountType)))
+      .orderBy(live.arrival),
+    (r) => r.marketId,
+  );
+  for (const row of rows) {
+    const risk = await marketMakerRiskOf({
+      marketId: row.id,
+      config: row.config,
+      ...trialConstraints(row.config, row.policy),
+      ownerId: owner,
+      funds: row.account,
+      book: (books.get(row.id) ?? []).map(liveBookOrderOf),
+      holdings: () => holdings.get(row.id) ?? [],
+      balance: () => row.balance ?? undefined,
+      capital: () => row.capital ?? undefined,
     });
-    if (!checked.result.passed || checked.hold || checked.systemPause !== null)
-      throw new MarketMakerControlError('reconciliation');
-    const refresh = await requestMarketMakerRefresh(tx, marketId);
-    if (!refresh) throw new MarketMakerControlError('assets');
-    updates.push({
-      marketId,
-      generation: refresh.generation,
-      bookChanged: changed.has(marketId),
-    });
+    if (risk.kind !== 'ready') throw new MarketMakerControlError('assets');
   }
-  return updates;
+  return Array.from(books.values()).reduce((sum, orders) => sum + orders.length, 0);
 }
