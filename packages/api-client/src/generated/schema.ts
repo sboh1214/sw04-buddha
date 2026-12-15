@@ -9565,6 +9565,8 @@ export type components = {
             unspentCoin: components["schemas"]["CoinAmount"] | null;
         };
         OrderBook: {
+            /** Format: date-time */
+            asOf?: string;
             contracts: components["schemas"]["OrderBookContract"][];
             /** Format: uuid */
             marketId: string;

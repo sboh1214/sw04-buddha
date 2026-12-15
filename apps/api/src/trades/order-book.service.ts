@@ -63,7 +63,7 @@ export class OrderBookService {
     return this.snapshot(async (tx) => {
       const market = await this.facts(tx, marketId);
       const { book, risk } = await this.liveBook(tx, marketId, market);
-      return orderBookOf(marketId, market, book, risk);
+      return { ...orderBookOf(marketId, market, book, risk), asOf: market.now.toISOString() };
     });
   }
 
