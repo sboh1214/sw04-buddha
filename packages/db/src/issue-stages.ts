@@ -127,16 +127,24 @@ type Question = { title: string; yesCondition?: string; eventDeadline?: Date | n
 const timingWord =
   /^(?:한국$|기준$|한국시간|한국표준시|kst|utc|gmt|오전|오후|시간|시각|기한|마감|기간|일자|날짜|까지|이번|지난|다음|올해|내년|금년|오늘|내일|금주|주간|연말|월말|분기|상반기|하반기|현재)/u;
 const templateWord =
-  /^(?:yes|해당|예정|공식|발표|공지|공표|연기|취소|사임|사퇴|조건|충족|사건|발생|결과|확정|경우|종가|시가|이상|이하|초과|미만|넘으면|오르면|하락|상승|집계|보도자료)/u;
+  /^(?:yes|해당|예정|공식|발표|공지|공표|연기|취소|사임|사퇴|조건|충족|사건|발생|결과|확정|경우|종가|시가|넘으면|오르면|하락|상승|집계|보도자료)/u;
+const comparison = /^(?:이상|이하|초과|미만)(?:이|인|일|이면|일까|으로|한다|하면|할까)?$/u;
 
 function subjectWords(value: string) {
   const folded = value.normalize('NFKC').toLowerCase();
   const words = folded.match(/[\p{L}\p{N}]+/gu) ?? [];
-  return words
-    .flatMap((word) => [word, word.replace(/(?:에서|으로|[이가은는을를의에])$/u, '')])
-    .filter(
-      (word) => /^\p{L}{2}/u.test(word) && !timingWord.test(word) && !templateWord.test(word),
-    );
+  return words.flatMap((word) => {
+    const stem = word.replace(/(?:에서|으로|부터|까지|[이가은는을를의에])$/u, '');
+    if (
+      !/^\p{L}{2}/u.test(stem) ||
+      timingWord.test(stem) ||
+      templateWord.test(stem) ||
+      comparison.test(stem) ||
+      comparison.test(word)
+    )
+      return [];
+    return [word, stem];
+  });
 }
 
 export function identifiesOutcome(title: string, condition: string) {
@@ -147,7 +155,7 @@ export function identifiesOutcome(title: string, condition: string) {
 // Never infer a duplicate merely from a shared topic, market impact or a
 // trigram score. A narrow deterministic match covers newly opened markets
 // that were absent from the model's shortlist at classification time.
-function questionMatches(
+async function questionMatches(
   tx: Tx,
   question: Question,
   suggested?: string | null,
@@ -168,7 +176,7 @@ function questionMatches(
   const sameTitle = issueId
     ? sql<boolean>`(${directMatch} or nullif(${marketKey}, '') in (${evidence}))`
     : directMatch;
-  return tx
+  const rows = await tx
     .select({ id: markets.id, title: markets.title, sameTitle })
     .from(markets)
     .where(
@@ -180,19 +188,25 @@ function questionMatches(
         or(
           suggested ? eq(markets.id, suggested) : undefined,
           sameTitle,
-          eventDeadline && yesCondition && identifiesOutcome(title, yesCondition)
+          eventDeadline && yesCondition
             ? and(
                 eq(markets.eventDeadline, eventDeadline),
-                eq(markets.yesCondition, yesCondition.trim()),
+                sql`btrim(${markets.yesCondition})=${yesCondition.trim()}`,
               )
             : undefined,
         ),
       ),
     );
+  // The identical rule can name the subject used by either paraphrase.
+  // Use the same pair of titles whichever one reached trading first.
+  if (!yesCondition || identifiesOutcome(title, yesCondition)) return rows;
+  return rows.filter(
+    (row) => row.sameTitle || row.id === suggested || identifiesOutcome(row.title, yesCondition),
+  );
 }
 
 export async function duplicatesOpenDraft(tx: Tx, question: Question) {
-  return (await questionMatches(tx, question, null, undefined, true).limit(1)).length > 0;
+  return (await questionMatches(tx, question, null, undefined, true)).length > 0;
 }
 
 export async function matchingQuestions(tx: Tx, question: Question, suggested?: string | null) {

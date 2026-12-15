@@ -107,6 +107,11 @@ export async function lockDraftSource(tx: Tx, source: DraftSource) {
     );
   if (!row) return 'observation' as const;
   const [issue] = await readIssueQueue(tx, source.issueId);
+  if (issue?.stageReview.sameQuestionMarketIds.length) {
+    // The read-only queue can discover a match before the next write.
+    // Preserve it even when admission or settlement must stop here.
+    await rememberMatchingQuestions(tx, source.issueId, row.item);
+  }
   if (!issue?.eligible || !stageAllowsDraft(issue.stageReview)) return 'issue' as const;
   const actor = await automationAccountId(tx);
   return actor ? { ...row, actor, stage: issue.stageReview.stage } : ('scan' as const);

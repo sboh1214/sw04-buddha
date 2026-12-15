@@ -496,6 +496,20 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
       });
     });
     expect(matched).toBe(true);
+    const paraphrase = await createMarket(t.db, {
+      title: '기준금리가 다음 달 3% 이상일까?',
+      yesCondition,
+      eventDeadline,
+    });
+    expect(
+      await t.db.transaction((tx) =>
+        matchingQuestions(tx, {
+          title: '한국은행이 금리를 3% 이상으로 정할까?',
+          yesCondition,
+          eventDeadline,
+        }),
+      ),
+    ).toEqual([{ id: paraphrase.id, title: paraphrase.title }]);
     expect(await t.db.select().from(issueQuestionCandidates)).toMatchObject([
       { issueId, marketId: same.id, basis: 'condition' },
     ]);
