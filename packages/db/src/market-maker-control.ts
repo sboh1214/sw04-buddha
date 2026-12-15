@@ -7,6 +7,7 @@ import {
   runsM15Rules,
   marketLiquiditySettingsInputSchema,
   marketMakerControlPayloadSchema,
+  marketMakerControlChangeSchema,
   marketMakerDemandSnapshotSchema,
   type MarketMakerControlPayload,
   type RequestMarketMakerControlBody,
@@ -34,6 +35,7 @@ import {
   markets,
   profiles,
 } from './schema/index.js';
+import { runMarketReconciliation } from './reconciliation-audit.js';
 import { clockTimestamp, lockAdminRoles, lockMarket } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -233,7 +235,10 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
     };
   const payload = marketMakerControlPayloadSchema.parse(identity.payload);
   const immediate = identity.kind === MARKET_MAKER_OPERATION_KIND;
-  if (immediate && payload.change.action !== 'stop' && payload.change.action !== 'resume')
+  if (
+    !marketMakerControlChangeSchema.safeParse(payload.change).success ||
+    (immediate && payload.change.action !== 'stop' && payload.change.action !== 'resume')
+  )
     return refuse('approval');
   const current = await lockMarketMakerControl(tx, marketId, payload);
   const [approval] = await tx
@@ -265,9 +270,9 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
   )
     refuse('stale');
   const action = payload.change.action;
-  const at = await clockTimestamp(tx);
+  const changesVersion = action === 'settings' || action === 'increase';
   const cancelledOrderIds: string[] = [];
-  if (action === 'stop') {
+  if (action === 'stop' || changesVersion) {
     for (const order of current.risk.liveOrders) {
       const result = await cancelOrder(tx, {
         ownerId: current.risk.ownerId,
@@ -278,6 +283,17 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
       cancelledOrderIds.push(order.id);
     }
   }
+  if (changesVersion) {
+    // Keep the old version in effect through cancellation and reconciliation.
+    // Any failure rolls back both the control and the release of its locks.
+    const checked = await runMarketReconciliation(tx, marketId, {
+      source: 'manual',
+      actorId: approval.decidedBy,
+    });
+    if (!checked.result.passed || checked.hold || checked.systemPause !== null) refuse('assets');
+  }
+  const at = await clockTimestamp(tx);
+  if (at >= current.market.closeAt) refuse('close_passed');
   let ledgerEntryId: number | null = null;
   if (payload.change.action === 'increase') {
     const transfer = await recordLedgerEntry(tx, {
@@ -294,7 +310,6 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
     if (transfer.outcome !== 'recorded') return refuse('approval');
     ledgerEntryId = transfer.entry.id;
   }
-  const changesVersion = action === 'settings' || action === 'increase';
   const nextVersion = current.config.version + (changesVersion ? 1 : 0);
   const desiredEnabled =
     action === 'stop' ? false : action === 'resume' ? true : current.runtime.desiredEnabled;

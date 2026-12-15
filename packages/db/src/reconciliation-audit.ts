@@ -419,6 +419,7 @@ export async function runMarketReconciliation(
     ledgerCursor: Number(cursorRows[0]!.cursor),
     findings,
     facts: {
+      liveMakerOrders: botOrders[0]!.count,
       yesQty: String(yes),
       noQty: String(no),
       accounts: books.map(bookFacts),

@@ -57,22 +57,38 @@ export const marketMakerDemandSnapshotSchema = z
   })
   .strict();
 export type MarketMakerDemandSnapshot = z.infer<typeof marketMakerDemandSnapshotSchema>;
-export const marketMakerControlChangeSchema = z.discriminatedUnion('action', [
+const volumeSettings = z
+  .object({
+    maxLossCoin: positiveCoin,
+    levels: marketLiquiditySettingsSchema.shape.levels,
+    quantity: marketLiquiditySettingsSchema.shape.quantity,
+    safetyTicks: marketLiquiditySettingsSchema.shape.safetyTicks,
+  })
+  .strict();
+const cap = z.number().int().min(1).max(ORDER_QTY_MAX);
+const legacySettings = z
+  .object({ action: z.literal('settings'), settings: volumeSettings })
+  .strict();
+/** #426. Optional limits retain the current value if absent. The supply pair is atomic.
+ * Only a distinct treasury request can add Coin. Protection settings are global. */
+export const marketMakerSettingsChangeSchema = legacySettings
+  .extend({
+    settings: volumeSettings
+      .extend({
+        b: marketLiquiditySettingsSchema.shape.b.optional(),
+        supplyIncreaseCap: cap.optional(),
+        supplyDecreaseCap: cap.optional(),
+        trialCap: cap.optional(),
+      })
+      .strict()
+      .refine((v) => (v.supplyIncreaseCap === undefined) === (v.supplyDecreaseCap === undefined), {
+        message: 'both supply caps are required together',
+      }),
+  })
+  .strict();
+const otherChanges = [
   z.object({ action: z.literal('stop') }).strict(),
   z.object({ action: z.literal('resume') }).strict(),
-  z
-    .object({
-      action: z.literal('settings'),
-      settings: z
-        .object({
-          maxLossCoin: positiveCoin,
-          levels: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
-          quantity: z.number().int().min(1).max(ORDER_QTY_MAX),
-          safetyTicks: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-        })
-        .strict(),
-    })
-    .strict(),
   z
     .object({
       action: z.literal('increase'),
@@ -80,7 +96,12 @@ export const marketMakerControlChangeSchema = z.discriminatedUnion('action', [
       demand: marketMakerDemandSchema,
     })
     .strict(),
+] as const;
+export const marketMakerControlChangeSchema = z.discriminatedUnion('action', [
+  ...otherChanges,
+  legacySettings,
 ]);
+
 export type MarketMakerControlChange = z.infer<typeof marketMakerControlChangeSchema>;
 export const requestMarketMakerControlBodySchema = expectedAccountBodySchema
   .extend({
@@ -122,6 +143,7 @@ export type DecideMarketMakerControlBody = z.infer<typeof decideMarketMakerContr
 export const marketMakerControlPayloadSchema = requestMarketMakerControlBodySchema
   .omit({ expectedAccountId: true, reason: true })
   .extend({
+    change: z.discriminatedUnion('action', [...otherChanges, marketMakerSettingsChangeSchema]),
     beforeConfig: marketLiquiditySettingsSchema,
     beforeDesiredEnabled: z.boolean(),
     demandSnapshot: marketMakerDemandSnapshotSchema.nullable(),
