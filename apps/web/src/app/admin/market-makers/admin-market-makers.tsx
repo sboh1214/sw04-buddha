@@ -29,6 +29,7 @@ import { TreasuryBalance } from '../treasury/admin-treasury';
 import { MarketMakerControlInbox } from '../markets/[id]/market-maker-controls';
 import { MakerRiskFacts, MetricsFields } from './metrics-facts';
 import { MakerOperation } from './maker-operation';
+import { StopAllMarketMakers } from './stop-all-market-makers';
 
 export function MakerOverview({ data }: { data: AdminMarketMakerMetricsOverview }) {
   return (
@@ -136,6 +137,7 @@ export function AdminMarketMakersScreen() {
         {copy.adminMarketMakers}
       </Heading>
       <Text color="fg.muted">{copy.makerMetricsIntro}</Text>
+      <StopAllMarketMakers />
       <Card.Root>
         <Card.Body gap="4">
           <Button

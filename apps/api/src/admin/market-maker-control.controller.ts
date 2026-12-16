@@ -12,6 +12,7 @@ import {
   marketMakerControlRequestsQuerySchema,
   marketMakerControlWriteSchema,
   requestMarketMakerControlBodySchema,
+  switchMarketMakerBodySchema,
   uuidParamSchema,
   type ApproveMarketMakerTrialBody,
   type CursorQuery,
@@ -20,6 +21,7 @@ import {
   type ExpectedAccountBody,
   type MarketMakerControlRequestsQuery,
   type RequestMarketMakerControlBody,
+  type SwitchMarketMakerBody,
 } from '@buddha/shared';
 import { AdminGuard } from '../auth/admin.guard.js';
 import type { SessionUser } from '../auth/auth.js';
@@ -129,6 +131,32 @@ export class MarketMakerControlController {
   ) {
     assertExpectedAccount(admin.id, body.expectedAccountId);
     return this.controls.expandTrial(admin.id, marketId, body);
+  }
+  @Post('switch')
+  @HttpCode(200)
+  @ApiOperation({
+    operationId: 'adminSwitchMarketMaker',
+    summary: 'Stop or resume market maker quoting with one administrator’s confirmation',
+    description:
+      'Records and applies a single stop or resume against the reviewed liquidity version and control generation. A required trial still needs a separate approval. The market trading status stays unchanged.',
+  })
+  @ApiData(marketMakerControlWriteSchema)
+  @ApiErrors(
+    'UNAUTHENTICATED',
+    'FORBIDDEN',
+    'ONBOARDING_REQUIRED',
+    'VALIDATION_ERROR',
+    'APPROVAL_NOT_ALLOWED',
+    'MARKET_MAKER_CONTROL_NOT_ALLOWED',
+    'TRANSACTION_BUSY',
+  )
+  switchMaker(
+    @CurrentUser() admin: SessionUser,
+    @Param('marketId', { schema: uuidParamSchema }) marketId: string,
+    @Body({ schema: switchMarketMakerBodySchema }) body: SwitchMarketMakerBody,
+  ) {
+    assertExpectedAccount(admin.id, body.expectedAccountId);
+    return this.controls.switchMaker(admin.id, marketId, body);
   }
   @Post('control-requests')
   @HttpCode(200)

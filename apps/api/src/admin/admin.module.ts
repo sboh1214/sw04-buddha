@@ -12,6 +12,8 @@ import {
 } from './fill-classification.controller.js';
 import { FillClassificationService } from './fill-classification.service.js';
 import { ReleaseSettingsModule } from '../release-settings/release-settings.module.js';
+import { MarketMakerStopAllController } from './market-maker-stop-all.controller.js';
+import { MarketMakerStopAllService } from './market-maker-stop-all.service.js';
 import { AdminMarketMakerController } from './market-maker.controller.js';
 import { AdminMarketMakerService } from './market-maker.service.js';
 import { AdminMarketMakerMetricsController } from './market-maker-metrics.controller.js';
@@ -62,6 +64,7 @@ import { ReconciliationCorrectionService } from './reconciliation-corrections.se
     ReconciliationCorrectionsController,
     TreasuryController,
     AdminMarketMakerController,
+    MarketMakerStopAllController,
     AdminMarketMakerMetricsController,
   ],
   providers: [
@@ -74,6 +77,7 @@ import { ReconciliationCorrectionService } from './reconciliation-corrections.se
     ReconciliationCorrectionService,
     TreasuryService,
     AdminMarketMakerService,
+    MarketMakerStopAllService,
     AdminMarketMakerMetricsService,
   ],
 })

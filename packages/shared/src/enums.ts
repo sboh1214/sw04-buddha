@@ -633,6 +633,7 @@ export const settlementStepStatusSchema = z
 export const ADMIN_ACTION_TYPES = [
   'market_maker_control_request',
   'market_maker_control_approve',
+  'market_maker_stop_all',
   'market_maker_trial_approve',
   'market_maker_trial_expand',
   'market_maker_control_reject',

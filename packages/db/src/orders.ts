@@ -9,6 +9,7 @@ import {
   isContractPrice,
   isLiveOrderStatus,
   isOrderIntakeOpen,
+  MARKET_MAKER_HALT_AT_BP_SETTING,
   fillProcessInput,
   orderIntakeLock,
   ORDER_ACCEPTING_SETTING,
@@ -628,6 +629,19 @@ export async function placeOrder(
     await lockReconciliationUserKey(tx, ownerId);
     if (await reconciliationUserHeld(tx, ownerId))
       return rejected('ledger_hold', market.now, gateProtection);
+  } else if (!options.reservation) {
+    // #422. Cycles already hold the supply lock and have checked the risk stages.
+    // Standalone placements have the market lock first, so never wait here for
+    // a global stop that may itself be waiting for this market.
+    const gate = await tx.execute(
+      sql`SELECT pg_try_advisory_xact_lock_shared(hashtext('buddha:bot_supply'), 1) AS admitted`,
+    );
+    if (
+      !gate.rows[0]?.admitted ||
+      (await getReleaseSetting(tx, RELEASE_SETTINGS, MARKET_MAKER_HALT_AT_BP_SETTING)).status ===
+        'undecided'
+    )
+      return { kind: 'bot_risk_rejected', reason: 'unavailable' };
   }
   const liveBook = await readLiveBook(tx, marketId);
   // Every writer of these market-specific funds, positions and orders holds this market lock.

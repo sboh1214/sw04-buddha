@@ -114,8 +114,13 @@ describe('market review constants (#78, ADR-0093 decision 2 #172 items 4·5)', (
     }
   });
 
-  it('is one admin’s: its requester decides it too, and no other kind is (ADR-0219)', () => {
-    expect(ONE_ADMIN_APPROVAL_KINDS).toEqual([MARKET_REVIEW_APPROVAL_KIND]);
+  it('permits a requester to decide a review or immediate bot switch (ADR-0219, #422)', () => {
+    expect(ONE_ADMIN_APPROVAL_KINDS).toEqual([
+      MARKET_REVIEW_APPROVAL_KIND,
+      'market_maker_operation',
+    ]);
+    expect(requesterMayDecide('market_maker_operation')).toBe(true);
+    expect(requesterMayDecide('market_maker_control')).toBe(false);
     expect(requesterMayDecide(MARKET_REVIEW_APPROVAL_KIND)).toBe(true);
     // A kind not listed — the rule supplement's, a judgement's, a new one — is two-person.
     for (const kind of ['market_supplement', 'market_judgement', 'treasury_issue', 'test_kind'])

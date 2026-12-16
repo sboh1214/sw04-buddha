@@ -127,6 +127,8 @@ export function controlStanding(request: MarketMakerControlRequest, operator: st
 export function controlFailure(error: unknown) {
   if (isForAnotherAccount(error)) return { close: true, message: copy.sessionChanged };
   if (isApiUnreachable(error)) return { close: false, message: copy.errNetwork };
+  if (isApiError(error, 'TRANSACTION_BUSY'))
+    return { close: false, message: copy.errTransactionBusy };
   if (isApiError(error, 'FORBIDDEN')) return { close: false, message: copy.adminOnly };
   if (isApiError(error, 'UNAUTHENTICATED'))
     return { close: false, message: copy.errUnauthenticated };

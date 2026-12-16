@@ -1,9 +1,17 @@
-import { MutationObserver, QueryClient } from '@tanstack/react-query';
+import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { toaster } from '@/components/ui/toaster';
-import { CONTROL_KEY, controlDetailKey } from '@/hooks/use-market-maker-controls';
+import {
+  CONTROL_KEY,
+  controlDetailKey,
+  MakerControlOffline,
+} from '@/hooks/use-market-maker-controls';
 import { adminMarketMakerKey } from '@/hooks/use-admin-market-maker';
-import { makerMetricsKey } from '@/hooks/use-market-maker-metrics';
+import {
+  makerMetricsKey,
+  makerMetricsListKey,
+  makerOverviewKey,
+} from '@/hooks/use-market-maker-metrics';
 import {
   ApiError,
   isForAnotherAccount,
@@ -12,7 +20,7 @@ import {
 } from '@/lib/api';
 import { copy } from '@/copy';
 import { marketMaker } from '@/test/market-maker';
-import { makerControlRequest } from '@/test/market-maker-control';
+import { makerControlApproved, makerControlRequest } from '@/test/market-maker-control';
 import { controlWriteOptions } from './market-maker-controls';
 
 vi.mock('@/components/ui/toaster', () => ({ toaster: { create: vi.fn() } }));
@@ -40,7 +48,7 @@ const fresh: MarketMakerControlWrite = {
 const balanceKey = adminMarketMakerKey(marketMaker.marketId);
 const requestKey = controlDetailKey('admin-a', marketMaker.marketId, makerControlRequest.id);
 
-function setup() {
+function setup(action?: 'stop' | 'resume') {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const by = 'admin-a';
   client.setQueryData(['me'], { id: by });
@@ -66,7 +74,15 @@ function setup() {
   vi.mocked(toaster.create).mockClear();
   const observer = new MutationObserver(
     client,
-    controlWriteOptions(client, send, close, sessionChanged, setRefusal),
+    controlWriteOptions(
+      client,
+      send,
+      close,
+      sessionChanged,
+      setRefusal,
+      action ? marketMaker.marketId : undefined,
+      action,
+    ),
   );
   const switchTo = (operator: string | undefined) => {
     if (operator) client.setQueryData(['me'], { id: operator });
@@ -117,6 +133,114 @@ function expectNoForeignEffects(
 }
 
 describe('market-maker control mutation completion belongs to its submitting operator', () => {
+  it.each(['stop', 'resume'] as const)(
+    'does not queue an offline %s for reconnect (#422)',
+    async (action) => {
+      const h = setup(action);
+      const connected = onlineManager.isOnline();
+      try {
+        h.client.mount();
+        onlineManager.setOnline(false);
+        await expect(h.observer.mutate(h.by)).rejects.toBeInstanceOf(MakerControlOffline);
+        expect(h.observer.getCurrentResult().isPaused).toBe(false);
+        expect(h.setRefusal).toHaveBeenLastCalledWith(copy.makerControlOffline);
+        expect(h.close).not.toHaveBeenCalled();
+        onlineManager.setOnline(true);
+        await h.client.resumePausedMutations();
+        expect(h.send).not.toHaveBeenCalled();
+        expect(h.invalidate).not.toHaveBeenCalled();
+      } finally {
+        h.client.unmount();
+        h.client.clear();
+        onlineManager.setOnline(connected);
+      }
+    },
+  );
+  it.each(['stop', 'resume'] as const)(
+    'applies an executed %s immediately, with no pending request (#422)',
+    async (action) => {
+      const h = setup(action);
+      const pending = [...CONTROL_KEY, h.by, marketMaker.marketId, 'list', false];
+      const all = [...CONTROL_KEY, h.by, marketMaker.marketId, 'list', true];
+      try {
+        for (const key of [pending, all])
+          h.client.setQueryData(key, {
+            pages: [{ items: [], nextCursor: null }],
+            pageParams: [undefined],
+          });
+        const { settled } = await h.start();
+        const enabled = action === 'resume';
+        const snapshot = {
+          ...marketMaker,
+          runtime: { ...marketMaker.runtime!, controlGeneration: '2', desiredEnabled: enabled },
+        };
+        const request = {
+          ...makerControlApproved,
+          decidedBy: makerControlApproved.requestedBy,
+          payload: { ...makerControlApproved.payload, change: { action } },
+          execution: {
+            ...makerControlApproved.execution!,
+            action,
+            beforeDesiredEnabled: !enabled,
+            afterDesiredEnabled: enabled,
+          },
+        };
+        h.done({ marketMaker: snapshot, request });
+        await settled;
+        expect(h.client.getQueryData(balanceKey)).toEqual(snapshot);
+        expect(h.client.getQueryData(pending)).toMatchObject({ pages: [{ items: [] }] });
+        expect(h.client.getQueryData(all)).toMatchObject({ pages: [{ items: [request] }] });
+        expect(h.close).toHaveBeenCalledOnce();
+        expect(toaster.create).toHaveBeenCalledWith({
+          type: 'success',
+          title: enabled ? copy.makerResumed : copy.makerStopped,
+        });
+      } finally {
+        h.client.clear();
+      }
+    },
+  );
+  it.each(['stop', 'resume'] as const)(
+    'withdraws old detail and aggregate reads on a lost %s response',
+    async (action) => {
+      const h = setup(action);
+      try {
+        const { settled } = await h.start();
+        h.fail(new Error('lost response'));
+        await settled;
+        for (const queryKey of [
+          balanceKey,
+          makerMetricsKey('admin-a', marketMaker.marketId),
+          makerOverviewKey('admin-a'),
+          makerMetricsListKey('admin-a'),
+        ]) {
+          expect(h.cancel).toHaveBeenCalledWith({ queryKey });
+          expect(h.invalidate).toHaveBeenCalledWith({ queryKey });
+        }
+      } finally {
+        h.client.clear();
+      }
+    },
+  );
+  it('refreshes a stale switch without suggesting a new approval request (#422)', async () => {
+    const h = setup('stop');
+    try {
+      const { settled } = await h.start();
+      h.fail(
+        new ApiError(409, {
+          code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED',
+          message: 'Changed',
+          details: { reason: 'stale' },
+        }),
+      );
+      await settled;
+      expect(h.setRefusal).toHaveBeenCalledWith(copy.makerSwitchChanged);
+      expect(h.invalidate).toHaveBeenCalledWith({ queryKey: balanceKey });
+      expect(h.close).not.toHaveBeenCalled();
+    } finally {
+      h.client.clear();
+    }
+  });
   it.each(['trial', 'expand'] as const)(
     'refreshes a refused %s and ignores the prior operator’s late approval (#420, #421)',
     async (action) => {

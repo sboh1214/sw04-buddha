@@ -366,6 +366,7 @@ function sourceFiles(): string[] {
  */
 const ORDER_ENDING_CORES = [
   'placeOrder',
+  'prepareMakerOrderStop',
   'cancelLockedOrders',
   'expireLockedOrders',
   'pauseMarket',
@@ -390,6 +391,10 @@ type CallerClass =
  */
 const CALLERS: Record<string, CallerClass> = {
   'apps/api/src/trades/order.service.ts': { class: 'notifies', event: 'F1 a member’s intake' },
+  'packages/db/src/market-maker-control.ts': {
+    class: 'excluded',
+    reason: 'global stop ends only bot orders (#422)',
+  },
   'packages/db/src/market-maker-cycle.ts': { class: 'notifies', event: 'F2 the bot’s cycle' },
   'apps/api/src/markets/market-pause.service.ts': {
     class: 'notifies',

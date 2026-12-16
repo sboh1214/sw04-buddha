@@ -1,5 +1,6 @@
 'use client';
 import {
+  onlineManager,
   useInfiniteQuery,
   useQuery,
   type InfiniteData,
@@ -19,6 +20,22 @@ import { adminMarketKey } from './use-admin-markets';
 import { makerMetricsKey, makerMetricsListKey, makerOverviewKey } from './use-market-maker-metrics';
 import { treasuryBalanceKey } from './use-treasury';
 export const CONTROL_KEY = ['admin', 'market-maker-controls'] as const;
+export class MakerControlOffline extends Error {}
+
+/** A stop or restart is only authorized at confirmation time. TanStack's
+ * default network mode would postpone even a first attempt until reconnect. */
+export function immediateMakerWrite<T, R>(send: (input: T) => Promise<R>) {
+  return {
+    networkMode: 'always' as const,
+    retry: false,
+    mutationFn: async (input: T) => {
+      if (!onlineManager.isOnline() || globalThis.navigator?.onLine === false)
+        throw new MakerControlOffline();
+      return send(input);
+    },
+  };
+}
+
 export const controlDetailKey = (operator: string | undefined, marketId: string, id: string) =>
   [...CONTROL_KEY, operator, marketId, 'detail', id] as const;
 type Pages = InfiniteData<

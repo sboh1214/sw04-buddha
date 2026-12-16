@@ -134,13 +134,12 @@ async function openMarkedMarket(admin: APIRequestContext) {
 test('M15 봇의 수동 중지와 장애, 시험 공급 필요 여부는 관리자만 확인한다 (#418) @market-maker-quotes', async ({
   page,
   admin,
-  secondAdmin,
   request,
 }) => {
   const { market, root, expectedAccountId, opened } = await openMarkedMarket(admin);
   expect(opened.operation).toEqual({ state: null, trialRequired: false, fault: null });
-  const pending = await dataOf<MarketMakerControlWrite>(
-    await admin.post(`${root}/control-requests`, {
+  const approved = await dataOf<MarketMakerControlWrite>(
+    await admin.post(`${root}/switch`, {
       data: {
         expectedAccountId,
         baseVersion: opened.config!.version,
@@ -148,11 +147,6 @@ test('M15 봇의 수동 중지와 장애, 시험 공급 필요 여부는 관리�
         change: { action: 'stop' },
         reason: '관리자가 요청한 수동 중지',
       },
-    }),
-  );
-  const approved = await dataOf<MarketMakerControlWrite>(
-    await secondAdmin.post(`${root}/control-requests/${pending.request.id}/approve`, {
-      data: { expectedAccountId: await accountIdOf(secondAdmin), reason: '중지 조건 독립 검토' },
     }),
   );
   expect(approved.marketMaker.operation).toEqual({

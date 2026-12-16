@@ -18,18 +18,21 @@ import {
   decodeKeyset,
   encodeKeyset,
   MARKET_MAKER_CONTROL_KIND,
+  MARKET_MAKER_OPERATION_KIND,
   marketMakerControlPayloadSchema,
   type AdminMarketMaker,
   type ApproveMarketMakerTrialBody,
   type CursorQuery,
   type ExpandMarketMakerTrialBody,
   type MarketMakerControlExecution,
+  type MarketMakerControlPayload,
   type MarketMakerControlRequest,
   type MarketMakerControlRequestsQuery,
   type MarketMakerControlWrite,
   type RequestMarketMakerControlBody,
+  type SwitchMarketMakerBody,
 } from '@buddha/shared';
-import { and, desc, eq, isNull, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import {
   ApprovalService,
@@ -49,8 +52,7 @@ type Reader = Pick<Db, 'select'>;
 const { approvalRequests: requests, marketMakerControls: controls, profiles } = schema;
 const requester = alias(profiles, 'maker_control_requester');
 const decider = alias(profiles, 'maker_control_decider');
-const kind = () =>
-  and(eq(requests.kind, MARKET_MAKER_CONTROL_KIND), eq(requests.targetType, 'market'));
+const controlKinds = [MARKET_MAKER_CONTROL_KIND, MARKET_MAKER_OPERATION_KIND] as const;
 function executionDto(row: MarketMakerControlRow): MarketMakerControlExecution {
   return {
     approvalId: row.approvalId,
@@ -195,51 +197,90 @@ export class MarketMakerControlService {
         const payload = await prepareMarketMakerControlRequest(tx, marketId, adminId, body);
         if (!(await this.approvals.hasDecider([adminId], tx)))
           throw approvalNotAllowed('no_decider');
-        const request = await this.approvals.request(
-          {
-            kind: MARKET_MAKER_CONTROL_KIND,
-            targetType: 'market',
-            targetId: marketId,
-            requestedBy: adminId,
-            reason: body.reason,
-            payload,
-          },
+        const request = await this.recordRequest(
           tx,
+          adminId,
+          marketId,
+          MARKET_MAKER_CONTROL_KIND,
+          body.reason,
+          payload,
         );
-        await this.audit(tx, adminId, 'market_maker_control_request', request, request.requestedAt);
         return this.snapshot(tx, marketId, request.id);
       }),
     );
   }
-  async approve(
+  private async recordRequest(
+    tx: Tx,
+    adminId: string,
+    marketId: string,
+    kind: (typeof controlKinds)[number],
+    reason: string,
+    payload: MarketMakerControlPayload,
+  ) {
+    const request = await this.approvals.request(
+      { kind, targetType: 'market', targetId: marketId, requestedBy: adminId, reason, payload },
+      tx,
+    );
+    await this.audit(tx, adminId, 'market_maker_control_request', request, request.requestedAt);
+    return request;
+  }
+  /** #422. This request never exists pending outside its transaction.
+   * Keep the same market, role, assets, approval lock order as ordinary approval. */
+  switchMaker(adminId: string, marketId: string, body: SwitchMarketMakerBody) {
+    return this.execute(adminId, marketId, body.reason, async (tx) => {
+      const payload = await prepareMarketMakerControlRequest(tx, marketId, adminId, body);
+      await lockMarketMakerControl(tx, marketId, payload);
+      const request = await this.recordRequest(
+        tx,
+        adminId,
+        marketId,
+        MARKET_MAKER_OPERATION_KIND,
+        body.reason,
+        payload,
+      );
+      return request.id;
+    });
+  }
+  approve(
     adminId: string,
     marketId: string,
     id: string,
     reason: string,
   ): Promise<MarketMakerControlWrite> {
+    return this.execute(adminId, marketId, reason, async (tx) => {
+      const request = await this.ownRequest(tx, marketId, id);
+      const [actor] = await tx
+        .select({ id: profiles.userId })
+        .from(profiles)
+        .where(
+          and(
+            eq(profiles.userId, request.requestedBy),
+            eq(profiles.role, 'admin'),
+            isNull(profiles.closedAt),
+          ),
+        );
+      if (!actor) throw new MarketMakerControlError('requester');
+      if (request.requestedBy === adminId) throw approvalNotAllowed('requester');
+      // The domain locks every asset before ApprovalService takes the request row.
+      await lockMarketMakerControl(
+        tx,
+        marketId,
+        marketMakerControlPayloadSchema.parse(request.payload),
+      );
+      return id;
+    });
+  }
+  private async execute(
+    adminId: string,
+    marketId: string,
+    reason: string,
+    prepare: (tx: Tx) => Promise<string>,
+  ): Promise<MarketMakerControlWrite> {
     const committed = await this.mapped(() =>
       withTransactionRetry(this.db, async (tx) => {
         await lockMarket(tx, marketId);
         await this.current(tx, adminId);
-        const request = await this.ownRequest(tx, marketId, id);
-        const [actor] = await tx
-          .select({ id: profiles.userId })
-          .from(profiles)
-          .where(
-            and(
-              eq(profiles.userId, request.requestedBy),
-              eq(profiles.role, 'admin'),
-              isNull(profiles.closedAt),
-            ),
-          );
-        if (!actor) throw new MarketMakerControlError('requester');
-        if (request.requestedBy === adminId) throw approvalNotAllowed('requester');
-        // The domain locks every asset before ApprovalService takes the request row.
-        await lockMarketMakerControl(
-          tx,
-          marketId,
-          marketMakerControlPayloadSchema.parse(request.payload),
-        );
+        const id = await prepare(tx);
         const approval = await this.approvals.approve(adminId, id, reason, tx);
         const result = await applyMarketMakerControl(tx, { approvalId: id });
         await this.audit(
@@ -304,10 +345,18 @@ export class MarketMakerControlService {
     }
   }
   private async ownRequest(reader: Reader, marketId: string, id: string) {
+    // Legacy decision URLs apply only to the original independent review kind.
     const [request] = await reader
       .select()
       .from(requests)
-      .where(and(kind(), eq(requests.id, id), eq(requests.targetId, marketId)));
+      .where(
+        and(
+          eq(requests.kind, MARKET_MAKER_CONTROL_KIND),
+          eq(requests.targetType, 'market'),
+          eq(requests.id, id),
+          eq(requests.targetId, marketId),
+        ),
+      );
     if (!request) throw new AppError('NOT_FOUND');
     return request;
   }
@@ -323,7 +372,7 @@ export class MarketMakerControlService {
       .leftJoin(controls, eq(controls.approvalId, requests.id))
       .leftJoin(requester, eq(requester.userId, requests.requestedBy))
       .leftJoin(decider, eq(decider.userId, requests.decidedBy))
-      .where(and(kind(), where))
+      .where(and(inArray(requests.kind, controlKinds), eq(requests.targetType, 'market'), where))
       .orderBy(desc(requests.requestedAt), desc(requests.id))
       .limit(limit);
     return rows.map(({ request: r, execution, requesterNickname, deciderNickname }) => ({

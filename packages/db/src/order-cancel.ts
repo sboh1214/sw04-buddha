@@ -5,10 +5,15 @@ import {
   orderRemainingLock,
   type OrderCancelReason,
 } from '@buddha/shared';
-import { and, asc, eq, inArray, isNotNull, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, or, lte } from 'drizzle-orm';
 import { isHumanAccountTypeSql, marketMakerAccountId } from './account-types.js';
 import type { Db } from './client.js';
-import { lockOrderHolders, releaseForOrder, type PositionRow } from './contracts.js';
+import {
+  lockOrderHolders,
+  releaseForOrder,
+  releaseMakerOrderLocks,
+  type PositionRow,
+} from './contracts.js';
 import { ledgerHeldMarketIds, ledgerHeldMarketSql } from './ledger-held-markets.js';
 import { requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
@@ -27,7 +32,7 @@ import { clockTimestamp, lockMarket, lockMarkets } from './tx-helpers.js';
  * A cancel ends a live order (대기·부분 체결) as 취소 완료 with its reason, the whole remaining
  * quantity at once — no amend and no partial cancel (#177 9항) — and gives its remaining lock back
  * (`orderRemainingLock`: a buy's limit × (qty − filled) Coin, a sell's qty − filled contracts)
- * through contracts.ts `releaseForOrder` alone: no ledger entry, no fill, tick, price or volume,
+ * through contracts.ts (`releaseForOrder`, or #422's complete maker books): no ledger entry, fill, tick, price or volume,
  * the filled quantity and amount kept, the other orders' `arrival_seq` untouched. It finishes in
  * the caller's transaction, so `ended_at` is both the request and the completion instant
  * (ADR-0112 10-5): '취소 요청 중' is a screen state (#123), never a server one (#177 7항). The
@@ -355,8 +360,8 @@ export async function lockMarketOrders(
  * `lockMarkets` (ascending lock key), its live orders again under them, which are held, then the
  * person's Coin account in each market not held (`lockOrderHolders` per market, every one before
  * the first release: the ADR-0110 10-28 exception in its strict form). A held market takes no
- * balance-row lock: its orders are skipped. A person's only: the 운영 마켓메이커 is never the
- * subject of an account's processing.
+ * balance-row lock: its orders are skipped. #422 also uses this batch for the market maker,
+ * with the exclusive supply lock in place of a person's profile lock.
  *
  * Precondition: the caller holds the person's profile row FOR UPDATE. An intake takes it FOR KEY
  * SHARE before its market lock (ADR-0112 10-16), so the set of markets with a live order can only
@@ -369,6 +374,15 @@ export async function lockAccountOrders(
   ownerId: string,
   options: { wait?: 'wait' | 'nowait' } = {},
 ): Promise<LockedOrders> {
+  return lockOwnerOrders(tx, ownerId, options, false);
+}
+
+async function lockOwnerOrders(
+  tx: Tx,
+  ownerId: string,
+  options: { wait?: 'wait' | 'nowait' },
+  makerStop: boolean,
+): Promise<LockedOrders> {
   const marketIds = (
     await tx
       .selectDistinct({ marketId: orders.marketId })
@@ -377,7 +391,7 @@ export async function lockAccountOrders(
   )
     .map((row) => row.marketId)
     .sort();
-  await lockMarkets(tx, marketIds, options);
+  await lockMarkets(tx, marketIds, { ...options, batch: makerStop });
   const rows = await tx
     .select()
     .from(orders)
@@ -393,12 +407,19 @@ export async function lockAccountOrders(
   }
   const held = await ledgerHeldMarketIds(tx, marketIds);
   const markets: LockedMarketOrders[] = [];
+  const byMarket = new Map<string, OrderRow[]>();
+  for (const row of rows) {
+    const group = byMarket.get(row.marketId);
+    if (group) group.push(row);
+    else byMarket.set(row.marketId, [row]);
+  }
   for (const marketId of marketIds) {
-    const live = rows.filter((row) => row.marketId === marketId);
-    if (live.length === 0) continue;
+    const live = byMarket.get(marketId);
+    if (!live) continue;
     markets.push({ marketId, held: held.has(marketId), orders: live });
   }
-  if (options.wait === 'nowait') {
+  if (makerStop || options.wait === 'nowait') {
+    const locking = options.wait === 'nowait' ? ({ noWait: true } as const) : {};
     const active = markets.filter((entry) => !entry.held);
     const ids = active.map((entry) => entry.marketId);
     if (ids.length > 0) {
@@ -407,15 +428,24 @@ export async function lockAccountOrders(
         .from(ledgerAccounts)
         .where(
           or(
-            and(eq(ledgerAccounts.kind, 'user'), eq(ledgerAccounts.ownerId, ownerId)),
+            makerStop
+              ? undefined
+              : and(eq(ledgerAccounts.kind, 'user'), eq(ledgerAccounts.ownerId, ownerId)),
             and(
               inArray(ledgerAccounts.marketId, ids),
               inArray(ledgerAccounts.kind, ['market_collateral', 'market_maker_funds']),
             ),
           ),
         );
-      if (!accounts.some((account) => account.kind === 'user'))
+      if (!makerStop && !accounts.some((account) => account.kind === 'user'))
         throw new Error(`account ${ownerId} has no ledger account`);
+      if (
+        makerStop &&
+        accounts.filter(
+          (account) => account.kind === 'market_maker_funds' && account.ownerId === ownerId,
+        ).length !== ids.length
+      )
+        throw new Error('A maker order has no funds account');
       const lockedBalances = await tx
         .select()
         .from(balances)
@@ -426,7 +456,7 @@ export async function lockAccountOrders(
           ),
         )
         .orderBy(asc(balances.accountId))
-        .for('update', { noWait: true });
+        .for('update', locking);
       if (lockedBalances.length !== accounts.length)
         throw new Error('An order account has no balance row');
       await tx
@@ -434,25 +464,61 @@ export async function lockAccountOrders(
         .from(positions)
         .where(and(eq(positions.userId, ownerId), inArray(positions.marketId, ids)))
         .orderBy(asc(positions.marketId), asc(positions.outcome))
-        .for('update', { noWait: true });
+        .for('update', locking);
       await tx
-        .select()
+        .select({ id: orders.id })
         .from(orders)
-        .where(
-          inArray(
-            orders.id,
-            active.flatMap((entry) => entry.orders.map((order) => order.id)),
-          ),
-        )
+        .where(and(eq(orders.userId, ownerId), inArray(orders.marketId, ids), LIVE))
         .orderBy(asc(orders.arrivalSeq))
-        .for('update', { noWait: true });
+        .for('update', locking);
     }
   }
   // Every balance row before the first release (the releases come in `cancelLockedOrders`).
   for (const entry of markets) {
-    if (!entry.held) await lockOrderHolders(tx, entry.marketId, [ownerId]);
+    if (!entry.held && !makerStop) await lockOrderHolders(tx, entry.marketId, [ownerId]);
   }
   return { [LOCKED]: true, scope: { kind: 'account', ownerId }, markets };
+}
+
+/** #422. Called under the exclusive supply lock. No new maker order can
+ * arrive while we take all market keys, then holder locks. The closure runs
+ * in this transaction after the setting has been changed and verified. */
+export async function prepareMakerOrderStop(tx: Tx) {
+  const owner = await marketMakerAccountId(tx);
+  const locked = owner ? (await lockOwnerOrders(tx, owner, {}, true)).markets : [];
+  const active = locked.filter((entry) => !entry.held);
+  const ids = active.map((entry) => entry.marketId);
+  const heldMarkets = locked.length - active.length;
+  return async (at: Date) => {
+    if (!owner || !ids.length) return { changedMarketIds: ids, heldMarkets, cancelledOrders: 0 };
+    const rows = active.flatMap((entry) => entry.orders);
+    const scope = and(eq(orders.userId, owner), inArray(orders.marketId, ids), LIVE);
+    const expired = rows.some((row) => row.expiresAt && row.expiresAt <= at)
+      ? await tx
+          .update(orders)
+          .set({ status: 'expired', endedAt: at, updatedAt: at })
+          .where(and(scope, lte(orders.expiresAt, at)))
+          .returning({ id: orders.id })
+      : [];
+    const cancelled = await tx
+      .update(orders)
+      .set({ status: 'cancelled', cancelReason: 'by_owner', endedAt: at, updatedAt: at })
+      .where(scope)
+      .returning({ id: orders.id });
+    const ended = new Set([...expired, ...cancelled].map((row) => row.id));
+    if (ended.size !== rows.length || rows.some((row) => !ended.has(row.id)))
+      throw new Error('Maker orders changed under the market locks');
+    await releaseMakerOrderLocks(
+      tx,
+      owner,
+      rows.map((row) => ({
+        marketId: row.marketId,
+        lock: orderRemainingLock(orderLockFactsOf(row)),
+      })),
+      at,
+    );
+    return { changedMarketIds: ids, heldMarkets, cancelledOrders: rows.length };
+  };
 }
 
 /**

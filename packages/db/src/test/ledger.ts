@@ -9,7 +9,7 @@
  * treasury (`fundMarketMakerFunds`).
  */
 import { randomUUID } from 'node:crypto';
-import { pairPrices, type Outcome } from '@buddha/shared';
+import { MARKET_MAKER_HALT_AT_BP_SETTING, pairPrices, type Outcome } from '@buddha/shared';
 import { asc, eq, isNull, or, sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -169,7 +169,15 @@ export async function fundMarketMakerFunds(
   amountCoin: bigint,
 ): Promise<string> {
   const owner = await createMarketMakerAccount(db);
-  await fundTestTreasury(db, amountCoin);
+  const adminId = await fundTestTreasury(db, amountCoin);
+  // Pre-0069 tests place standalone maker orders without a worker. Give them
+  // the supply prerequisite only, preserving any explicit stop or test value.
+  const key = MARKET_MAKER_HALT_AT_BP_SETTING.key;
+  const [stage] = await db
+    .select({ key: schema.releaseSettings.key })
+    .from(schema.releaseSettings)
+    .where(eq(schema.releaseSettings.key, key));
+  if (!stage) await setReleaseSetting(db, { key, value: 9000, status: 'test', adminId });
   const requestId = randomUUID();
   await recordLegacyMarketMakerCapitalForTest({
     type: 'BOT_ALLOCATION',
@@ -436,8 +444,9 @@ export async function damageActualCoinForTest(accountId: number, deltaCoin: bigi
   });
 }
 
-/** A real two-admin approved treasury issuance, with its permanent #129 binding. */
-export async function fundTestTreasury(db: Db, amountCoin: bigint): Promise<void> {
+/** A real two-admin approved treasury issuance, with its permanent #129 binding.
+ * Return the requester for fixture setup without adding another ledger account. */
+export async function fundTestTreasury(db: Db, amountCoin: bigint): Promise<string> {
   const requestedBy = (await createUser(db, { role: 'admin' })).user.id;
   const by = (await createUser(db, { role: 'admin' })).user.id;
   await db.transaction(async (tx) => {
@@ -451,6 +460,7 @@ export async function fundTestTreasury(db: Db, amountCoin: bigint): Promise<void
     });
     await mintTreasury(tx, { approvalId: request.id });
   });
+  return requestedBy;
 }
 
 /** A pre-0065 unbound correction entry, or an owner-created corruption incident. Only TEST

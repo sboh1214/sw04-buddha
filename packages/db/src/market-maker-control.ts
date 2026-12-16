@@ -1,5 +1,8 @@
 import {
   MARKET_MAKER_CONTROL_KIND,
+  MARKET_MAKER_OPERATION_KIND,
+  MARKET_MAKER_HALT_AT_BP_SETTING,
+  approvalReasonSchema,
   MAX_COIN_AMOUNT,
   runsM15Rules,
   marketLiquiditySettingsInputSchema,
@@ -16,11 +19,13 @@ import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
-import { readMarketMakerStageSettings } from './market-maker-settings.js';
+import { lockMarketMakerStageSettings } from './market-maker-settings.js';
 import { readAdminTreasurySnapshot } from './treasury-snapshot.js';
-import { cancelOrder } from './order-cancel.js';
+import { cancelOrder, prepareMakerOrderStop } from './order-cancel.js';
 import { checkMarketMakerBudget } from './market-maker-budget.js';
 import {
+  adminActions,
+  releaseSettings,
   approvalRequests,
   balances,
   marketLiquidityVersions,
@@ -157,6 +162,9 @@ export async function lockMarketMakerControl(
   payload: MarketMakerControlPayload,
 ) {
   const current = await context(tx, marketId, payload);
+  if (payload.change.action === 'resume') {
+    if ((await lockMarketMakerStageSettings(tx)).kind !== 'ready') refuse('settings');
+  }
   const collateral = await findLedgerAccount(tx, { kind: 'market_collateral', marketId });
   const refs = [
     { kind: 'market_maker_funds' as const, marketId },
@@ -180,11 +188,6 @@ export async function lockMarketMakerControl(
     sql`SELECT market_maker_control_assets_valid(${marketId}::uuid) AS valid`,
   );
   if (!rows[0]?.valid) refuse('assets');
-  if (
-    payload.change.action === 'resume' &&
-    (await readMarketMakerStageSettings(tx)).kind !== 'ready'
-  )
-    refuse('settings');
   if (payload.change.action === 'increase') {
     const treasury = await readAdminTreasurySnapshot(tx);
     if (treasury.status !== 'ready' || treasury.availableCoin === null) return refuse('treasury');
@@ -206,7 +209,8 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
     .where(eq(approvalRequests.id, input.approvalId));
   if (
     !identity ||
-    identity.kind !== MARKET_MAKER_CONTROL_KIND ||
+    (identity.kind !== MARKET_MAKER_CONTROL_KIND &&
+      identity.kind !== MARKET_MAKER_OPERATION_KIND) ||
     identity.targetType !== 'market' ||
     !identity.targetId
   )
@@ -228,6 +232,9 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
       refreshRequested: false,
     };
   const payload = marketMakerControlPayloadSchema.parse(identity.payload);
+  const immediate = identity.kind === MARKET_MAKER_OPERATION_KIND;
+  if (immediate && payload.change.action !== 'stop' && payload.change.action !== 'resume')
+    return refuse('approval');
   const current = await lockMarketMakerControl(tx, marketId, payload);
   const [approval] = await tx
     .select()
@@ -238,7 +245,7 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
     !approval ||
     approval.status !== 'approved' ||
     !approval.decidedBy ||
-    approval.decidedBy === approval.requestedBy
+    (approval.decidedBy === approval.requestedBy) !== immediate
   )
     return refuse('approval');
   const admins = await tx
@@ -251,7 +258,7 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
         isNull(profiles.closedAt),
       ),
     );
-  if (admins.length !== 2) refuse('requester');
+  if (admins.length !== (immediate ? 1 : 2)) refuse('requester');
   if (
     JSON.stringify(payload.beforeConfig) !== JSON.stringify(configWire(current.config)) ||
     payload.beforeDesiredEnabled !== current.runtime.desiredEnabled
@@ -354,4 +361,58 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
     bookChanged: cancelledOrderIds.length > 0 || action === 'settings' || action === 'resume',
     refreshRequested: action !== 'stop',
   };
+}
+
+/** #422. Cycles take the shared side before any market lock. Waiting for
+ * active cycles here covers markets without a quote when the button was
+ * pressed. A later cycle reads the undecided stage before posting. */
+export async function stopAllMarketMakerOrders(
+  tx: Tx,
+  adminId: string,
+  reason: string,
+  stop: () => Promise<void>,
+) {
+  const checked = approvalReasonSchema.parse(reason);
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:bot_supply'), 1)`);
+  const endOrders = await prepareMakerOrderStop(tx);
+  await assertMarketMakerControlAdmin(tx, adminId);
+  await stop();
+  const [stage] = await tx
+    .select({ status: releaseSettings.status })
+    .from(releaseSettings)
+    .where(eq(releaseSettings.key, MARKET_MAKER_HALT_AT_BP_SETTING.key))
+    .for('share');
+  if (stage && stage.status !== 'undecided') return refuse('settings');
+  const performedAt = await clockTimestamp(tx);
+  const { changedMarketIds, heldMarkets, cancelledOrders } = await endOrders(performedAt);
+  const refreshes: { marketId: string; generation: bigint }[] = [];
+  if (changedMarketIds.length) {
+    refreshes.push(
+      ...(await tx
+        .update(marketMakerRuntime)
+        .set({
+          generation: sql`${marketMakerRuntime.generation}+1`,
+          updatedAt: performedAt,
+        })
+        .where(inArray(marketMakerRuntime.marketId, changedMarketIds))
+        .returning({
+          marketId: marketMakerRuntime.marketId,
+          generation: marketMakerRuntime.generation,
+        })),
+    );
+  }
+  const counts = {
+    stoppedMarkets: changedMarketIds.length,
+    cancelledOrders,
+    heldMarkets,
+  };
+  await tx.insert(adminActions).values({
+    adminId,
+    type: 'market_maker_stop_all',
+    targetType: 'release_setting',
+    targetId: MARKET_MAKER_HALT_AT_BP_SETTING.key,
+    payload: { reason: checked, ...counts },
+    createdAt: performedAt,
+  });
+  return { ...counts, changedMarketIds, performedAt, refreshes };
 }

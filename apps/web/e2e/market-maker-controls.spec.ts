@@ -11,7 +11,6 @@ import {
   expect,
   accountIdOf,
   adminAccount,
-  secondAdminAccount,
   createDraftMarket,
   documentSurvived,
   markDocument,
@@ -96,10 +95,9 @@ async function watchBotBook(visitor: Page, market: { id: string; slug: string })
   };
 }
 
-test('봇 정지·재개는 고정 요청과 다른 관리자의 승인으로 실행되고 503 뒤에도 완료가 유지된다 @market-maker-quotes', async ({
+test('봇 정지·재개는 관리자 한 명이 사유를 적고 즉시 실행하며 503 뒤에도 완료가 유지된다 @market-maker-quotes', async ({
   page,
   admin,
-  secondAdmin,
   request,
   browser,
   baseURL,
@@ -108,7 +106,6 @@ test('봇 정지·재개는 고정 요청과 다른 관리자의 승인으로 �
   await openThroughReview(admin, market.id);
   const root = `/api/v1/admin/markets/${market.id}/market-maker`;
   const first = await accountIdOf(admin);
-  const second = await accountIdOf(secondAdmin);
   await expect
     .poll(
       async () =>
@@ -118,31 +115,10 @@ test('봇 정지·재개는 고정 요청과 다른 관리자의 승인으로 �
     .not.toBeNull();
   await signIn(page, adminAccount.email, adminAccount.password);
   await page.goto(`/admin/markets/${market.id}`);
-  await page.getByTestId('maker-control-open-stop').click();
-  const dialog = page.getByTestId('maker-control-request-dialog');
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByTestId('maker-control-request-dialog-confirm')).toBeDisabled();
   const privateReason = `PRIVATE_CONTROL_${market.tag}`;
-  await dialog.getByTestId('maker-control-reason').fill(privateReason);
-  const sent = postResponse(page, `${root}/control-requests`);
-  await dialog.getByTestId('maker-control-request-dialog-confirm').click();
-  const response = await sent;
-  expect(response.request().postDataJSON()).toMatchObject({
-    expectedAccountId: first,
-    baseVersion: 1,
-    baseControlGeneration: '1',
-    change: { action: 'stop' },
-  });
-  const pending = await data<MarketMakerControlWrite>(response);
-  expect(
-    (
-      await admin.post(`${root}/control-requests/${pending.request.id}/approve`, {
-        data: { expectedAccountId: first, reason: 'self denied' },
-      })
-    ).status(),
-  ).toBe(409);
-  await expect(page.getByTestId(`maker-control-approve-${pending.request.id}`)).toHaveCount(0);
-  const context = await browser.newContext({ baseURL, viewport: page.viewportSize() ?? undefined });
+  const dialog = page.getByTestId('maker-control-request-dialog');
+  const confirm = dialog.getByTestId('maker-control-request-dialog-confirm');
+  const reason = dialog.getByTestId('maker-control-reason');
   const visitorContext = await browser.newContext({
     baseURL,
     viewport: page.viewportSize() ?? undefined,
@@ -150,38 +126,52 @@ test('봇 정지·재개는 고정 요청과 다른 관리자의 승인으로 �
   try {
     const visitor = await visitorContext.newPage();
     const expectBotUpdate = await watchBotBook(visitor, market);
-    const other = await context.newPage();
-    await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
-    await other.goto(`/admin/markets/${market.id}`);
-    await other.getByTestId(`maker-control-approve-${pending.request.id}`).click();
-    const approval = other.getByTestId('maker-control-approve-dialog');
-    await expect(approval).toContainText(privateReason);
-    await approval.getByTestId('maker-control-decision-reason').fill('독립 검토 후 정지');
-    const block = (url: URL) =>
-      url.pathname.startsWith(root) &&
-      url.pathname !== `${root}/control-requests/${pending.request.id}/approve`;
-    await other.route(block, (route) =>
-      route.request().method() === 'GET'
+    await page.getByTestId('maker-control-open-stop').click();
+    await expect(dialog).toContainText(copy.makerSwitchImmediate);
+    await expect(confirm).toHaveText(copy.makerControlsStop);
+    await expect(confirm).toBeDisabled();
+    await reason.fill('   ');
+    await expect(confirm).toBeDisabled();
+    await reason.fill(`  ${privateReason}  `);
+    const block = (url: URL) => url.pathname.startsWith(root);
+    let switched = false;
+    await page.route(block, (route) => {
+      const req = route.request();
+      if (req.method() === 'POST' && new URL(req.url()).pathname === `${root}/switch`)
+        switched = true;
+      return switched && req.method() === 'GET'
         ? route.fulfill({
             status: 503,
-            contentType: 'application/json',
-            body: JSON.stringify({ error: { code: 'INTERNAL', message: 'unavailable' } }),
+            json: { error: { code: 'INTERNAL', message: 'unavailable' } },
           })
-        : route.continue(),
-    );
-    const approved = postResponse(other, `${root}/control-requests/${pending.request.id}/approve`);
-    await approval.getByTestId('maker-control-approve-dialog-confirm').click();
-    const result = await approved;
-    expect(result.request().postDataJSON()).toMatchObject({ expectedAccountId: second });
-    const saved = await data<MarketMakerControlWrite>(result);
+        : route.continue();
+    });
+    const stop = postResponse(page, `${root}/switch`);
+    await confirm.click();
+    const response = await stop;
+    expect(response.request().postDataJSON()).toEqual({
+      expectedAccountId: first,
+      baseVersion: 1,
+      baseControlGeneration: '1',
+      change: { action: 'stop' },
+      reason: privateReason,
+    });
+    const saved = await data<MarketMakerControlWrite>(response);
+    expect(saved.request).toMatchObject({
+      status: 'approved',
+      reason: privateReason,
+      requestedBy: { id: first },
+      decidedBy: { id: first },
+      execution: { action: 'stop' },
+    });
     expect(saved.marketMaker.runtime).toMatchObject({
       desiredEnabled: false,
       controlGeneration: '2',
     });
-    await expect(approval).toHaveCount(0);
-    await expect(other.getByTestId('maker-controls')).toContainText(copy.makerControlsReadFailed);
-    await expect(other.getByTestId('market-maker-panel')).toContainText(copy.marketMakerDisabled);
-    await other.unroute(block);
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId('maker-controls')).toContainText(copy.makerControlsReadFailed);
+    await expect(page.getByTestId('market-maker-panel')).toContainText(copy.marketMakerDisabled);
+    await page.unroute(block);
     await expect
       .poll(async () => {
         const book = await data<OrderBook>(await request.get(`/api/v1/markets/${market.id}/book`));
@@ -200,19 +190,31 @@ test('봇 정지·재개는 고정 요청과 다른 관리자의 승인으로 �
     await page.reload();
     await clearToasts(page);
     await page.getByTestId('maker-control-open-resume').click();
-    await dialog.getByTestId('maker-control-reason').fill('독립 승인으로만 재개');
-    const resumedRequest = postResponse(page, `${root}/control-requests`);
-    await dialog.getByTestId('maker-control-request-dialog-confirm').click();
-    const resume = await data<MarketMakerControlWrite>(await resumedRequest);
-    await other.reload();
-    await other.getByTestId(`maker-control-approve-${resume.request.id}`).click();
-    await approval.getByTestId('maker-control-decision-reason').fill('재개 조건 확인');
-    const resumed = postResponse(other, `${root}/control-requests/${resume.request.id}/approve`);
-    await approval.getByTestId('maker-control-approve-dialog-confirm').click();
-    expect((await data<MarketMakerControlWrite>(await resumed)).marketMaker.runtime).toMatchObject({
+    await expect(confirm).toHaveText(copy.makerControlsResume);
+    await expect(confirm).toBeDisabled();
+    await reason.fill('재개 조건 확인');
+    const resumed = postResponse(page, `${root}/switch`);
+    await confirm.click();
+    const restart = await resumed;
+    expect(restart.request().postDataJSON()).toEqual({
+      expectedAccountId: first,
+      baseVersion: 1,
+      baseControlGeneration: '2',
+      change: { action: 'resume' },
+      reason: '재개 조건 확인',
+    });
+    const resume = await data<MarketMakerControlWrite>(restart);
+    expect(resume.request).toMatchObject({
+      status: 'approved',
+      requestedBy: { id: first },
+      decidedBy: { id: first },
+      execution: { action: 'resume' },
+    });
+    expect(resume.marketMaker.runtime).toMatchObject({
       desiredEnabled: true,
       controlGeneration: '3',
     });
+    await expect(dialog).toHaveCount(0);
     await expect
       .poll(
         async () => {
@@ -229,7 +231,8 @@ test('봇 정지·재개는 고정 요청과 다른 관리자의 승인으로 �
     const html = await (await request.get(`/markets/${market.slug}`)).text();
     for (const value of [
       privateReason,
-      pending.request.id,
+      saved.request.id,
+      resume.request.id,
       'controlGeneration',
       'demandSnapshot',
     ]) {
@@ -238,7 +241,6 @@ test('봇 정지·재개는 고정 요청과 다른 관리자의 승인으로 �
     }
   } finally {
     await visitorContext.close();
-    await context.close();
   }
 });
 
@@ -261,6 +263,15 @@ test('설정·고정 증액은 원본 근거를 남기고 낡은 요청은 반�
   let next = postResponse(page, `${root}/control-requests`);
   await dialog.getByTestId('maker-control-request-dialog-confirm').click();
   const setting = await data<MarketMakerControlWrite>(await next);
+  expect(setting.request.status).toBe('pending');
+  expect(
+    (
+      await admin.post(`${root}/control-requests/${setting.request.id}/approve`, {
+        data: { expectedAccountId: first, reason: 'self denied' },
+      })
+    ).status(),
+  ).toBe(409);
+  await expect(page.getByTestId(`maker-control-approve-${setting.request.id}`)).toHaveCount(0);
   const stale = await data<MarketMakerControlWrite>(
     await admin.post(`${root}/control-requests`, {
       data: {
@@ -306,6 +317,7 @@ test('설정·고정 증액은 원본 근거를 남기고 낡은 요청은 반�
   next = postResponse(page, `${root}/control-requests`);
   await dialog.getByTestId('maker-control-request-dialog-confirm').click();
   const increase = await data<MarketMakerControlWrite>(await next);
+  expect(increase.request.status).toBe('pending');
   expect(increase.request.payload.demandSnapshot?.fillCount).toBe('0');
   const approved = await data<MarketMakerControlWrite>(
     await secondAdmin.post(`${root}/control-requests/${increase.request.id}/approve`, {
@@ -320,4 +332,65 @@ test('설정·고정 증액은 원본 근거를 남기고 낡은 요청은 반�
   });
   expect(approved.marketMaker.openedVersion).toBe(1);
   expect(approved.request.execution).toMatchObject({ additionalCoin: '100' });
+});
+
+// The profile shares risk settings with other tests. Only this page sees the emergency stop.
+test('전체 봇 끄기는 사유와 확인이 필요하며 원장 보류로 남은 주문을 알린다 (#422) @market-maker-quotes', async ({
+  page,
+  admin,
+}) => {
+  const expectedAccountId = await accountIdOf(admin);
+  await signIn(page, adminAccount.email, adminAccount.password);
+  const path = '/api/v1/admin/market-makers/stop-all';
+  const calls: unknown[] = [];
+  await page.route(
+    (url) => url.pathname === path,
+    (route) => {
+      expect(route.request().method()).toBe('POST');
+      calls.push(route.request().postDataJSON());
+      return route.fulfill({
+        json: {
+          data: {
+            stoppedMarkets: 3,
+            cancelledOrders: 24,
+            heldMarkets: 1,
+          },
+        },
+      });
+    },
+  );
+  await page.goto('/admin/market-makers');
+  const open = page.getByTestId('maker-stop-all-open');
+  const dialog = page.getByTestId('maker-stop-all-dialog');
+  const reason = dialog.getByTestId('maker-stop-all-reason');
+  const confirm = dialog.getByTestId('maker-stop-all-dialog-confirm');
+  await open.click();
+  await expect(dialog).toContainText(copy.makerStopAllEffect);
+  await expect(dialog).toContainText(copy.makerStopAllPolicy);
+  await expect(dialog).toContainText('이미 개장한 시장의 거래와 회원 주문은 그대로 유지됩니다');
+  await expect(dialog).toContainText(
+    '다른 관리자의 승인을 받을 때까지 예정된 시장은 개장할 수 없고',
+  );
+  await expect(confirm).toBeDisabled();
+  await reason.fill('임시 사유');
+  await dialog.getByTestId('maker-stop-all-dialog-cancel').click();
+  await expect(dialog).toHaveCount(0);
+  await open.click();
+  await expect(reason).toHaveValue('');
+  await reason.fill('   ');
+  await expect(confirm).toBeDisabled();
+  await reason.fill('  전체 봇 점검  ');
+  expect(calls).toEqual([]);
+  await confirm.click();
+  const receipt = page.getByTestId('maker-stop-all-result');
+  await expect(receipt).toContainText(copy.makerStopAllHeld);
+  await expect(receipt).toContainText(
+    '주문을 정리한 시장 3개 · 취소·만료된 봇 주문 24건 · 원장 보류로 주문이 남은 시장 1개',
+  );
+  await expect(receipt.getByRole('link', { name: copy.adminAuditFailures })).toHaveAttribute(
+    'href',
+    '/admin/audit-failures',
+  );
+  await expect(dialog).toHaveCount(0);
+  expect(calls).toEqual([{ expectedAccountId, reason: '전체 봇 점검' }]);
 });
