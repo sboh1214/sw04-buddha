@@ -25893,7 +25893,7 @@ export interface operations {
     getAdminBetaMetrics: {
         parameters: {
             query?: {
-                date?: string & (string);
+                date?: string;
                 period?: "day" | "week";
             };
             header?: never;
@@ -25925,7 +25925,8 @@ export interface operations {
                             };
                             /** Format: date-time */
                             asOf: string;
-                            date: string & (string);
+                            /** Format: date */
+                            date: string;
                             /** Format: date-time */
                             from: string;
                             /** @enum {string} */

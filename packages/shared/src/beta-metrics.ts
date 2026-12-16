@@ -1,10 +1,13 @@
 import * as z from 'zod';
 
 const period = z.enum(['day', 'week']);
+// A second regex on z.iso.date() exports two string schemas in allOf.
+// Keep calendar validation and publish the year range on one date schema.
+const supportedDate = /^(?:19|20)\d{2}-\d{2}-\d{2}$/;
 const day = z.iso
   .date()
-  .min(10)
-  .regex(/^(?:19|20)\d\d-/);
+  .refine((value) => supportedDate.test(value))
+  .meta({ pattern: supportedDate.source });
 const count = z.string().regex(/^(0|[1-9]\d*)$/);
 
 export const adminBetaMetricsQuerySchema = z.strictObject({
