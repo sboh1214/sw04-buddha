@@ -1,7 +1,12 @@
 'use client';
 
 import { Alert, Button, Card, Field, Heading, Input, Stack, Text } from '@chakra-ui/react';
-import { type MarketLiquiditySettings, SEED_OPENING_CHUNK_MAX, formatCoin } from '@buddha/shared';
+import {
+  type LiquidityPresetRef,
+  type MarketLiquiditySettings,
+  SEED_OPENING_CHUNK_MAX,
+  formatCoin,
+} from '@buddha/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { OperatorFieldset } from '@/components/ui/operator-fieldset';
@@ -14,6 +19,9 @@ import {
 } from '@/hooks/use-admin-seed-opening';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
+import { usePresetSelection } from '@/hooks/use-liquidity-presets';
+import { presetRef, presetForm, presetDifferences } from '@/lib/liquidity-presets';
+import { PresetDefaultsRecovery, PresetRecord, PresetSelector } from '../liquidity-preset';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { useTreasury } from '@/hooks/use-treasury';
 import { type SeedOpeningPrepareResult, api, unwrap } from '@/lib/api';
@@ -58,6 +66,7 @@ interface PrepareInput {
   batchId: string;
   scheduledOpenAt: string;
   settings: MarketLiquiditySettings;
+  preset: LiquidityPresetRef;
   /** Every version 1's 'M15 운영 규칙' 표시 (#410, ADR-0232), sent as chosen. */
   m15Rules: boolean;
   reason: string;
@@ -109,20 +118,36 @@ export function SeedOpeningPrepare(props: PrepareProps) {
  * in flight, its 이어서 보내기 gone with it. Ended, the admin lists and the public lists are read
  * again once.
  */
-function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareProps) {
+function PrepareCard(props: PrepareProps) {
+  const selection = usePresetSelection();
+  // Destroy the draft and stop the batch on a role revocation even when
+  // the administrator's account id (the outer key) did not change.
+  if (selection.denied) return <Text role="alert">{copy.adminOnly}</Text>;
+  return <PrepareForm {...props} selection={selection} />;
+}
+
+function PrepareForm({
+  categoryId,
+  eligible,
+  settled,
+  onActiveChange,
+  selection,
+}: PrepareProps & {
+  selection: ReturnType<typeof usePresetSelection>;
+}) {
   const operatorId = useOperatorId();
   const sessionChanged = useSessionChanged();
   const queryClient = useQueryClient();
   const defaults = useReleaseSettings();
+  const { selected } = selection;
   const treasury = useTreasury();
   const [confirming, setConfirming] = useHeldForOperator<true>();
   const [local, setLocal] = useState(() => defaultOpenAtLocal(Date.now()));
   const [form, setForm] = useState<LiquidityInitialForm | null>(null);
-  // The first answer of the settings pins the form; a later read never replaces what was typed. A
-  // failed read leaves every field blank to type in.
-  if (form === null && (defaults.isSuccess || defaults.isError)) {
-    setForm(liquidityInitialForm(null, defaults.data ?? []));
-  }
+  // Only the selected revision can supply a value. Later reads never replace edits.
+  const labels = defaults.isSuccess ? defaults.data : undefined;
+  if (form === null && selected && (!selected.standard || defaults.isSuccess))
+    setForm(presetForm(selected, labels));
   // #410 (ADR-0232; ADR-0215 I-13 2): unchecked unless the admin checks it.
   const [m15Rules, setM15Rules] = useState(false);
   const [reasonText, setReasonText] = useState('');
@@ -174,6 +199,7 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
             body: {
               batchId,
               marketIds,
+              preset: from.input.preset,
               scheduledOpenAt,
               settings,
               m15Rules,
@@ -193,6 +219,7 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
       stopped,
     });
     // Markets left 개장 예정 or a draft for 검수 중 whether or not the card is still drawn.
+    // The admin root already refreshes the selected presets, including stale versions.
     const refreshed = invalidateAfterSeedOpening(queryClient);
     if (gone.current) return;
     if (end.kind === 'failed' && sessionChanged(end.error)) {
@@ -302,7 +329,27 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
               <Text fontSize="sm" color="fg.muted">
                 {copy.adminSeedOpeningLiquidityHint}
               </Text>
-              {form !== null && <LiquidityDefaultNotice sources={form.sources} />}
+              <PresetSelector
+                selection={selection}
+                settings={draft.liquidity.settings}
+                m15Rules={m15Rules}
+                disabled={running || confirming !== null}
+                standardDisabled={!defaults.isSuccess}
+                testId="seed-opening-preset"
+                apply={(row) => setForm(presetForm(row, labels))}
+              />
+              {defaults.isError && (
+                <PresetDefaultsRecovery
+                  defaults={defaults}
+                  selection={selection}
+                  hasForm={form !== null}
+                  setForm={setForm}
+                  disabled={running || confirming !== null}
+                />
+              )}
+              {form !== null && selected?.standard && (
+                <LiquidityDefaultNotice sources={form.sources} />
+              )}
             </Stack>
             <LiquidityFields
               text={text}
@@ -373,7 +420,12 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
               alignSelf="start"
               size="sm"
               disabled={
-                operatorId === undefined || !draft.ready || !settled || eligible === 0 || running
+                operatorId === undefined ||
+                !selected ||
+                !draft.ready ||
+                !settled ||
+                eligible === 0 ||
+                running
               }
               onClick={() => {
                 setConfirmation('');
@@ -427,18 +479,26 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
           pending={false}
           confirmDisabled={
             operatorId === undefined ||
+            !selected ||
             !draft.ready ||
             confirmation.trim() !== SEED_OPENING_PREPARE_CONFIRMATION
           }
-          refusal={null}
+          refusal={selected ? null : copy.liquidityPresetStale}
           onClose={() => setConfirming(null)}
           onConfirm={() => {
             const { scheduledOpenAt } = draft;
             const settings = draft.liquidity.settings;
-            if (operatorId === undefined || scheduledOpenAt === null || settings === null) return;
+            if (
+              !selected ||
+              operatorId === undefined ||
+              scheduledOpenAt === null ||
+              settings === null
+            )
+              return;
             setConfirming(null);
             void start({
               batchId: crypto.randomUUID(),
+              preset: presetRef(selected),
               scheduledOpenAt,
               settings,
               m15Rules,
@@ -447,6 +507,17 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
             });
           }}
         >
+          {selected && (
+            <PresetRecord
+              testId="seed-opening-confirm-preset"
+              preset={{
+                ...presetRef(selected),
+                name: selected.name,
+                deviated: presetDifferences(selected, draft.liquidity.settings).length > 0,
+              }}
+              reason={draft.reason}
+            />
+          )}
           <Text fontSize="sm" data-testid="seed-opening-prepare-confirm-m15-rules">
             {copy.marketLiquidityM15Rules}: {m15RulesText(m15Rules)}
           </Text>

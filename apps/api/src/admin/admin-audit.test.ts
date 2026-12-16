@@ -7,6 +7,7 @@
  * transitions, `admin-markets-review.controller.test` for the market review (#78),
  * `admin-seed-opening.controller.test` for the seed markets' bulk prepare and approval (ADR-0213),
  * `admin-markets-supplement.controller.test` for the rule supplements (#80),
+ * `admin-markets-liquidity.controller.test` for custom preset versions (#427),
  * `admin-market-pauses.controller.test` for the pauses and their next paths (#114),
  * `admin-market-judgements.controller.test` for the judgements (#152),
  * `admin-market-judgement-delays.controller.test` for the judgement delay records (#142),
@@ -49,12 +50,13 @@ import { discoverRoutes, isAdminPath } from '../test/routes.js';
  *
  * A route may appear here only if the service behind it inserts that row IN THE SAME
  * TRANSACTION as the effect — an audit row that can commit without its effect, or the other way
- * round, is worse than none. Every entry below was checked against its `tx.insert(adminActions)`
- * call site. A route that writes one of several rows, by what the request turns out to be, names
+ * round, is worse than none. Check the `tx.insert(adminActions)` call or the database trigger
+ * that inserts the audit (custom preset revisions in 0125). A route with several outcomes names
  * them all: a release setting change is applied at once or asked for another admin's approval
  * (#331, ADR-0175).
  */
 const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionType[]>> = {
+  'POST /admin/liquidity-presets': 'liquidity_preset_change',
   'POST /admin/market-makers/stop-all': ['market_maker_stop_all', 'release_setting_change'],
   'POST /admin/markets/:marketId/market-maker/settings': [
     'market_maker_control_request',

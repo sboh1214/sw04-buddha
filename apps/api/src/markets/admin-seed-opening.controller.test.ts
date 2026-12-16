@@ -17,6 +17,7 @@
  */
 import {
   clockTimestamp,
+  STANDARD_LIQUIDITY_PRESET_ID,
   lockMarket,
   openScheduledMarket,
   schema,
@@ -722,6 +723,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       // Unmarked: the prepare sent no 'M15 운영 규칙' 표시 (#410, ADR-0232).
       liquidity: {
         version: 1,
+        preset: { id: STANDARD_LIQUIDITY_PRESET_ID, version: 1, name: '표준', deviated: false },
         ...SETTINGS,
         m15Rules: false,
         supplyCaps: null,
@@ -778,6 +780,54 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       message: 'This batch was prepared by another admin',
       details: [{ path: ['batchId'], message: 'other admin' }],
     });
+  });
+
+  it('displays the pinned preset and deviation on every seed review after archive (#427)', async () => {
+    const create = await post('/api/v1/admin/liquidity-presets', second, {
+      action: 'create',
+      name: '시드 등록 기준',
+      settings: {
+        ...SETTINGS,
+        quantity: 3,
+        supplyCaps: { increaseQty: 12, decreaseQty: 54 },
+        trialCap: 5,
+      },
+      reason: REASON,
+    });
+    expect(create.statusCode).toBe(200);
+    const { id, version } = data<{ id: string; version: number }>(create);
+    const markets = [await seedMarket(), await seedDraft()];
+    const batchId = randomUUID();
+    const prepared = await prepare(
+      second,
+      batchId,
+      markets.map((m) => m.id),
+      { preset: { id, version }, m15Rules: true },
+    );
+    expect(data<SeedOpeningPrepareAnswer>(prepared).results.map((row) => row.outcome)).toEqual([
+      'prepared',
+      'prepared',
+    ]);
+    expect(
+      (
+        await post('/api/v1/admin/liquidity-presets', second, {
+          action: 'archive',
+          id,
+          version,
+          reason: '검토 중 보관',
+        })
+      ).statusCode,
+    ).toBe(200);
+    const page = (await reviews(third, batchId)).json<Page<AdminSeedOpeningReview>>();
+    expect(page.data).toHaveLength(2);
+    for (const review of page.data)
+      expect(review.liquidity).toMatchObject({
+        preset: { id, version, name: '시드 등록 기준', deviated: true },
+        quantity: SETTINGS.quantity,
+        supplyCaps: { increaseQty: 12, decreaseQty: 54 },
+        trialCap: 5,
+        reason: REASON,
+      });
   });
 
   it("gives every market of a chunk the 'M15 운영 규칙' 표시 its admin chose, and its review shows it (#410, ADR-0232)", async () => {

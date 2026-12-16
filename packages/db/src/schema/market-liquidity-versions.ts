@@ -5,6 +5,7 @@ import {
   boolean,
   check,
   doublePrecision,
+  foreignKey,
   integer,
   pgTable,
   primaryKey,
@@ -13,6 +14,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { user } from './auth.js';
 import { timestampTz } from './columns.js';
+import { liquidityPresetVersions } from './liquidity-presets.js';
 import { markets } from './markets.js';
 
 /** Immutable versions. After opening, only an approved control advances the current pointer. */
@@ -23,6 +25,9 @@ export const marketLiquidityVersions = pgTable(
       .notNull()
       .references(() => markets.id, { onDelete: 'restrict' }),
     version: integer().notNull(),
+    /** #427. Absent on legacy versions and their live control descendants. */
+    presetId: uuid(),
+    presetVersion: integer(),
     budgetCoin: bigint({ mode: 'bigint' }).notNull(),
     maxLossCoin: bigint({ mode: 'bigint' }).notNull(),
     b: doublePrecision().notNull(),
@@ -41,7 +46,7 @@ export const marketLiquidityVersions = pgTable(
     /**
      * 공급 상한 (#411, ADR-0235; M15-D19·D20): risk-increasing and risk-decreasing contracts per
      * side (`planCappedBotQuotes` of @buddha/shared), both or neither, only on a marked version.
-     * `setMarketLiquidity` writes the two standard values (`MARKET_MAKER_SUPPLY_CAP_SETTINGS`) as
+     * `setMarketLiquidity` copies both caps from the selected preset (#427) as
      * they stand when an admin saves a marked version, and none while either is 미정 (M15-D6).
      * After opening, only an explicit settings approval can replace the pair (#426, 0123).
      * No backfill for versions before 0099.
@@ -59,6 +64,15 @@ export const marketLiquidityVersions = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.marketId, t.version] }),
+    foreignKey({
+      columns: [t.presetId, t.presetVersion],
+      foreignColumns: [liquidityPresetVersions.id, liquidityPresetVersions.version],
+      name: 'market_liquidity_versions_preset_fk',
+    }).onDelete('restrict'),
+    check(
+      'market_liquidity_versions_preset_check',
+      sql`(${t.presetId} IS NULL) = (${t.presetVersion} IS NULL)`,
+    ),
     check('market_liquidity_versions_version_check', sql`${t.version} >= 1`),
     check(
       'market_liquidity_versions_coin_check',

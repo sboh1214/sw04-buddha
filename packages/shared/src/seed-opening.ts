@@ -8,6 +8,8 @@ import { approvalReasonSchema } from './approvals.js';
 import { INT4_MAX } from './constants.js';
 import { expectedAccountIdSchema } from './expected-account.js';
 import {
+  liquidityPresetPinSchema,
+  liquidityPresetRefSchema,
   marketLiquiditySettingsInputSchema,
   marketSupplyCapsSchema,
   marketTrialCapSchema,
@@ -225,6 +227,7 @@ export const prepareSeedOpeningBodySchema = z
       .refine(uniqueIds, 'must be unique'),
     scheduledOpenAt: storableInstantSchema,
     settings: marketLiquiditySettingsInputSchema,
+    preset: liquidityPresetRefSchema.optional(),
     /**
      * The 'M15 운영 규칙' 표시 every version 1 of the chunk records (#410, ADR-0232; ADR-0215 I-13
      * 2): the admin's choice on screen, false when absent (today's rules).
@@ -383,6 +386,7 @@ export const adminSeedOpeningReviewSchema = z
     liquidity: z
       .object({
         version: z.number().int().positive(),
+        preset: liquidityPresetPinSchema.optional(),
         budgetCoin: coinAmountSchema,
         maxLossCoin: coinAmountSchema,
         b: z.number(),

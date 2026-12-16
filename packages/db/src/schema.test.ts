@@ -1762,6 +1762,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       );
       const defs = Object.fromEntries(rows.map((row) => [row.indexname, row.indexdef]));
       expect(Object.keys(defs)).toEqual([
+        'admin_actions_liquidity_preset_version_idx', // #427: one audit per custom revision
         'admin_actions_loss_budget_change_idx', // #415: at most one budget change per instant
         'admin_actions_market_target_idx',
         'admin_actions_pkey',
@@ -1771,6 +1772,10 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       ]);
       expect(defs['admin_actions_market_target_idx']).toContain(
         "(target_id, created_at) WHERE ((target_type)::text = 'market'::text)",
+      );
+      expect(defs['admin_actions_liquidity_preset_version_idx']).toContain('CREATE UNIQUE INDEX');
+      expect(defs['admin_actions_liquidity_preset_version_idx']).toContain(
+        'liquidity_preset_change',
       );
 
       // Records of many targets and types, so the planner has a choice to make.
@@ -8455,6 +8460,9 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           'market_liquidity_versions.budget_coin',
           'market_liquidity_versions.max_loss_coin',
           'market_liquidity_versions_coin_check',
+          'liquidity_preset_versions.budget_coin',
+          'liquidity_preset_versions.max_loss_coin',
+          'liquidity_preset_coin_check',
           'balances.available_coin',
           'balances.locked_coin',
           'balances_available_coin_check',
@@ -11932,7 +11940,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           AND table_name IN ('ledger_entries', 'market_events', 'admin_actions', 'payment_events',
             'balances', 'ledger_accounts', 'payments', 'phone_verifications', 'phone_verification_codes',
             'phone_verification_refused_sends',
-            'market_settlement_steps', 'release_settings',
+            'market_settlement_steps', 'release_settings', 'liquidity_preset_versions',
             'approval_requests', 'market_watches', 'market_watch_events', 'market_searches',
             'market_search_terms', 'market_links', 'consent_records', 'nickname_holds',
             'profile_interest_categories', 'post_likes', 'comment_likes',
@@ -11999,6 +12007,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(privs('market_news')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
       // Migration 0114 (#455): the current placement can change or be removed.
       // Its history stays in the append-only admin_actions table.
+      expect(privs('liquidity_preset_versions')).toEqual(['INSERT', 'SELECT']);
       expect(privs('market_recommendations')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
       // Migration 0092 (#402): a stored validation run is a fact of the review, as its event.
       expect(privs('market_validation_runs')).toEqual(['INSERT', 'SELECT']);

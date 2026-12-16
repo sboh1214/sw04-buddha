@@ -3,7 +3,7 @@ import { adminAccountActorSchema } from './admin-accounts.js';
 import { coinAmountInputSchema, coinAmountSchema } from './api/coin-amount.js';
 import { uuidSchema } from './api/uuid.js';
 import { approvalReasonSchema } from './approvals.js';
-import { MAX_COIN_AMOUNT, ORDER_QTY_MAX } from './constants.js';
+import { INT4_MAX, MAX_COIN_AMOUNT, ORDER_QTY_MAX } from './constants.js';
 import { expectedAccountIdSchema } from './expected-account.js';
 
 /** The same double domain as the LMSR curve: both its reciprocal and 100·b are finite. */
@@ -73,10 +73,143 @@ export const marketTrialCapSchema = z.number().int().min(1).max(ORDER_QTY_MAX).n
     '시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 상한을 정하지 않은 버전이면 null. 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426).',
 });
 
+/** A preset identifies a version, never an instruction to follow later edits.
+ * Coins stay decimal strings inside immutable JSON snapshots too. */
+const presetCoin = z
+  .string()
+  .max(MAX_COIN_AMOUNT.toString().length)
+  .regex(/^[1-9]\d*$/)
+  .refine((value) => {
+    const parsed = positiveCoinInput.safeParse(value);
+    return parsed.success;
+  });
+const presetFields = {
+  budgetCoin: presetCoin,
+  maxLossCoin: presetCoin,
+  ...ladderShape,
+  supplyCaps: marketSupplyCapsSchema,
+  trialCap: marketTrialCapSchema,
+};
+const customPresetSettingsSchema = z
+  .strictObject(presetFields)
+  .refine(
+    (v) =>
+      v.maxLossCoin.length < v.budgetCoin.length ||
+      (v.maxLossCoin.length === v.budgetCoin.length && v.maxLossCoin <= v.budgetCoin),
+    { path: ['maxLossCoin'], message: 'must not exceed budgetCoin' },
+  )
+  .meta({ id: 'CustomLiquidityPresetValues' });
+
+/** The built-in standard can be incomplete. Do not turn an undecided
+ * release value into an implicit recommendation. */
+export const liquidityPresetValuesSchema = z
+  .strictObject({
+    budgetCoin: presetCoin.nullable(),
+    maxLossCoin: presetCoin.nullable(),
+    b: ladderShape.b.nullable(),
+    levels: ladderShape.levels.nullable(),
+    quantity: ladderShape.quantity.nullable(),
+    safetyTicks: ladderShape.safetyTicks.nullable(),
+    supplyCaps: marketSupplyCapsSchema,
+    trialCap: marketTrialCapSchema,
+  })
+  .meta({ id: 'LiquidityPresetValues' });
+export type LiquidityPresetValues = z.infer<typeof liquidityPresetValuesSchema>;
+export const liquidityPresetRefSchema = z
+  .strictObject({
+    id: uuidSchema,
+    version: z.number().int().min(1).max(INT4_MAX),
+  })
+  .meta({ id: 'LiquidityPresetRef' });
+export type LiquidityPresetRef = z.infer<typeof liquidityPresetRefSchema>;
+export const liquidityPresetPinSchema = z
+  .strictObject({
+    ...liquidityPresetRefSchema.shape,
+    name: z.string(),
+    deviated: z.boolean(),
+  })
+  .meta({ id: 'LiquidityPresetPin' });
+export type LiquidityPresetPin = z.infer<typeof liquidityPresetPinSchema>;
+export const liquidityPresetSchema = z
+  .strictObject({
+    ...liquidityPresetRefSchema.shape,
+    name: z.string(),
+    standard: z.boolean(),
+    archived: z.boolean(),
+    settings: liquidityPresetValuesSchema,
+    reason: z.string(),
+    createdAt: z.iso.datetime().nullable(),
+    createdBy: z.string().nullable(),
+  })
+  .meta({ id: 'LiquidityPreset' });
+export type LiquidityPreset = z.infer<typeof liquidityPresetSchema>;
+export const liquidityPresetListSchema = z
+  .object({ items: z.array(liquidityPresetSchema) })
+  .meta({ id: 'LiquidityPresetList' });
+const presetWrite = { reason: approvalReasonSchema, expectedAccountId: expectedAccountIdSchema };
+export const liquidityPresetNameSchema = z
+  .string()
+  .normalize('NFC')
+  .trim()
+  .min(1)
+  .max(64)
+  .refine(
+    // Migration 0125 rejects the same control, format, separator and invisible characters.
+    (name) =>
+      name !== '표준' &&
+      !name.includes('  ') &&
+      !/[^\S ]/u.test(name) &&
+      !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/u.test(name),
+    'must be a single line without invisible characters or the reserved standard name',
+  );
+export const changeLiquidityPresetBodySchema = z
+  .discriminatedUnion('action', [
+    z.strictObject({
+      ...presetWrite,
+      action: z.literal('create'),
+      name: liquidityPresetNameSchema,
+      settings: customPresetSettingsSchema,
+    }),
+    z.strictObject({
+      ...presetWrite,
+      action: z.literal('revise'),
+      ...liquidityPresetRefSchema.shape,
+      settings: customPresetSettingsSchema,
+    }),
+    z.strictObject({
+      ...presetWrite,
+      action: z.literal('archive'),
+      ...liquidityPresetRefSchema.shape,
+    }),
+  ])
+  .meta({ id: 'ChangeLiquidityPresetBody' });
+export type ChangeLiquidityPresetBody = z.infer<typeof changeLiquidityPresetBodySchema>;
+
+/** M15-D33. A future allocation is a volume setting here. Only a live
+ * increase transfers Coin and needs a second approver. */
+export function liquidityPresetChangedGroup(
+  before: LiquidityPresetValues,
+  after: LiquidityPresetValues,
+) {
+  const sensitivity = before.b !== after.b;
+  const volume =
+    before.budgetCoin !== after.budgetCoin ||
+    before.maxLossCoin !== after.maxLossCoin ||
+    before.levels !== after.levels ||
+    before.quantity !== after.quantity ||
+    before.safetyTicks !== after.safetyTicks ||
+    before.trialCap !== after.trialCap ||
+    before.supplyCaps?.increaseQty !== after.supplyCaps?.increaseQty ||
+    before.supplyCaps?.decreaseQty !== after.supplyCaps?.decreaseQty;
+  if (sensitivity) return volume ? 'mixed' : 'sensitivity';
+  return volume ? 'volume' : 'unchanged';
+}
+
 export const marketLiquidityVersionSchema = marketLiquiditySettingsSchema
   .extend({
     marketId: uuidSchema,
     version: z.number().int().positive(),
+    preset: liquidityPresetPinSchema.optional(),
     m15Rules: z.boolean().meta({
       description:
         "'M15 운영 규칙' 표시 (#410, ADR-0232): the version runs M15's per-market and per-quote market maker and realtime rules (`runsM15Rules`). Chosen by an admin with a new version of a draft or a market in review; an OPEN market's control version carries it unchanged. False on every version before migration 0097.",
@@ -102,6 +235,7 @@ export type AdminMarketLiquidity = z.infer<typeof adminMarketLiquiditySchema>;
 export const setMarketLiquidityBodySchema = z
   .object({
     settings: marketLiquiditySettingsInputSchema,
+    preset: liquidityPresetRefSchema.optional(),
     baseVersion: z.number().int().min(1).max(2_147_483_647).nullable(),
     reason: approvalReasonSchema,
     /**

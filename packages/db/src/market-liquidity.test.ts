@@ -230,8 +230,10 @@ describe.skipIf(!hasTestDb())('market liquidity versions (#72)', () => {
         cause: { code: '23514', constraint: 'market_liquidity_versions_supply_caps_check' },
       });
     }
-    await direct(true, 20, 100);
-    expect(caps((await readMarketLiquidityHistory(t.db, market.id))[0]!)).toEqual([20, 100]);
+    // Even valid caps must match the currently selected standard (#427).
+    await expect(direct(true, 20, 100)).rejects.toMatchObject({ cause: { code: '23514' } });
+    await direct(true, 5, 7);
+    expect(caps((await readMarketLiquidityHistory(t.db, market.id))[0]!)).toEqual([5, 7]);
   });
 
   it('freezes trial supply independently on marked versions only (#420)', async () => {

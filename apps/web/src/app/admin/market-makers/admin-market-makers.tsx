@@ -30,6 +30,7 @@ import { MarketMakerControlInbox } from '../markets/[id]/market-maker-controls';
 import { MakerRiskFacts, MetricsFields } from './metrics-facts';
 import { MakerOperation } from './maker-operation';
 import { StopAllMarketMakers } from './stop-all-market-makers';
+import { LiquidityPresets } from './liquidity-presets';
 
 export function MakerOverview({ data }: { data: AdminMarketMakerMetricsOverview }) {
   return (
@@ -138,6 +139,7 @@ export function AdminMarketMakersScreen() {
       </Heading>
       <Text color="fg.muted">{copy.makerMetricsIntro}</Text>
       <StopAllMarketMakers />
+      <LiquidityPresets />
       <Card.Root>
         <Card.Body gap="4">
           <Button

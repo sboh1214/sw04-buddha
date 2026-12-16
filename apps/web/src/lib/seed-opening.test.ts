@@ -339,6 +339,19 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       }
     });
 
+    it('explains a preset revision or archive without re-targeting remaining chunks', () => {
+      const error = refused(400, 'VALIDATION_ERROR', [{ path: ['preset'], message: 'stale' }]);
+      expect(seedOpeningRunFailure(error)).toBe(copy.liquidityPresetStale);
+      expect(
+        seedOpeningRefusalText({
+          code: 'VALIDATION_ERROR',
+          field: 'preset',
+          reason: 'stale',
+          missingItems: [],
+        }),
+      ).toBe(copy.liquidityPresetStale);
+    });
+
     it('says a whole request’s refusal: another admin’s batch, else in the review’s words', () => {
       const batchRefusal = refused(400, 'VALIDATION_ERROR', [
         { path: ['batchId'], message: SEED_OPENING_OTHER_ADMIN_BATCH },

@@ -1,4 +1,5 @@
 import {
+  type LiquidityPresetRef,
   type M15RulesMarker,
   type MarketLiquiditySettings,
   type MarketStatus,
@@ -161,18 +162,23 @@ const sameSupplyCaps = (a: MarketSupplyCaps, b: MarketSupplyCaps): boolean =>
  * version: `unchanged` when the six settings and the 표시 are the current version's, so the 표시
  * alone is a new version — and, when `standardCaps` is known (#411, ADR-0235:
  * `standardSupplyCaps`), the 공급 상한 the save would record are the current version's too, as
- * the server's check reads them (a marked save records the standard values, an unmarked none).
+ * the server reads them. A new preset pin is a change even when the actual settings match.
  */
 export function liquidityDraft(
   text: LiquidityText,
   reasonText: string,
   current:
     | (MarketLiquiditySettings &
-        Partial<M15RulesMarker> & { supplyCaps?: MarketSupplyCaps; trialCap?: number | null })
+        Partial<M15RulesMarker> & {
+          supplyCaps?: MarketSupplyCaps;
+          trialCap?: number | null;
+          preset?: LiquidityPresetRef;
+        })
     | null,
   m15Rules = false,
   standardCaps?: MarketSupplyCaps,
   trialCap?: number | null,
+  preset?: LiquidityPresetRef,
 ): {
   settings: MarketLiquiditySettings | null;
   reason: string;
@@ -221,6 +227,7 @@ export function liquidityDraft(
     settings !== null &&
     current !== null &&
     (current.m15Rules ?? false) === m15Rules &&
+    (!preset || (preset.id === current.preset?.id && preset.version === current.preset.version)) &&
     LIQUIDITY_FIELDS.every((field) => settings[field] === current[field]) &&
     (recordedTrial === undefined || (current.trialCap ?? null) === recordedTrial) &&
     (recorded === undefined || sameSupplyCaps(current.supplyCaps ?? null, recorded));
@@ -270,6 +277,8 @@ export function liquidityFailure(error: unknown): LiquidityFailure {
     if (path?.[0] === 'baseVersion' || path?.[0] === 'releaseApproval') {
       return { kind: 'alert', message: copy.marketLiquidityStale, refresh: true };
     }
+    if (path?.[0] === 'preset')
+      return { kind: 'alert', message: copy.liquidityPresetStale, refresh: true };
     if (path?.[0] === 'settings') {
       const field = LIQUIDITY_FIELDS.find((name) => name === path[1]);
       if (field) return { kind: 'field', field, message: LIQUIDITY_ERROR[field], refresh: false };

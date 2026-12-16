@@ -9,8 +9,13 @@ import {
   setSupplyCapStandards,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
-import { MARKET_REVIEW_CHECKLIST, RELEASE_REASON_REQUIRED, type AdminMarket } from '@buddha/shared';
-import { eq } from 'drizzle-orm';
+import {
+  MARKET_REVIEW_CHECKLIST,
+  RELEASE_REASON_REQUIRED,
+  type AdminMarket,
+  type LiquidityPreset,
+} from '@buddha/shared';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
@@ -102,6 +107,148 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
       checklist: [...MARKET_REVIEW_CHECKLIST],
       reason: '규칙과 예산을 독립 검수했다',
     });
+
+  const presetsUrl = '/api/v1/admin/liquidity-presets';
+  const list = async () =>
+    (
+      await t.app.inject({ method: 'GET', url: presetsUrl, headers: { cookie: editor.cookie } })
+    ).json<{ data: { items: LiquidityPreset[] } }>().data.items;
+  const custom = { ...settings, supplyCaps: { increaseQty: 15, decreaseQty: 80 }, trialCap: 4 };
+  const create = {
+    action: 'create',
+    name: '낮은 공급량',
+    settings: custom,
+    reason: '개장 전 물량 검토',
+  };
+  const savedPreset = (response: Response) => response.json<{ data: LiquidityPreset }>().data;
+
+  it('keeps presets admin-only and refuses another operator, blank reasons, manual prices and mixed groups (#427)', async () => {
+    expect((await t.app.inject({ method: 'GET', url: presetsUrl })).statusCode).toBe(401);
+    const member = await signUpTestUser(t);
+    await completeOnboarding(t.db, { userId: member.id });
+    expect((await post(presetsUrl, member, create)).statusCode).toBe(403);
+    expect(
+      (await t.app.inject({ method: 'GET', url: presetsUrl, headers: { cookie: member.cookie } }))
+        .statusCode,
+    ).toBe(403);
+    expect(
+      (await post(presetsUrl, editor, { ...create, expectedAccountId: creator.id })).statusCode,
+    ).toBe(403);
+    for (const body of [
+      { ...create, reason: '   ' },
+      { ...create, settings: { ...custom, price: 30 } },
+      { ...create, name: '표준' },
+    ])
+      expect((await post(presetsUrl, editor, body)).statusCode).toBe(400);
+    expect(await list()).toMatchObject([{ name: '표준', standard: true }]);
+    const res = await post(presetsUrl, editor, create);
+    expect(res.statusCode, res.body).toBe(200);
+    const { id, version } = savedPreset(res);
+    expect((await post(presetsUrl, creator, create)).statusCode).toBe(400);
+    for (const changes of [
+      { b: 50, quantity: 8 },
+      { b: 50, budgetCoin: '20000' },
+      { b: 50, safetyTicks: 2 },
+      {},
+    ]) {
+      const refused = await post(presetsUrl, creator, {
+        action: 'revise',
+        id,
+        version,
+        settings: { ...custom, ...changes },
+        reason: '민감도 조정',
+      });
+      expect(refused.statusCode, refused.body).toBe(400);
+    }
+    expect(await list()).toMatchObject([
+      { standard: true },
+      { id, version: 1, createdBy: editor.id, reason: create.reason, settings: custom },
+    ]);
+  });
+
+  it('pins an exact version, requires a reason for deviations and preserves the original through edits and archive (#427)', async () => {
+    const market = await draft();
+    const initial = savedPreset(await post(presetsUrl, editor, create));
+    const { id, version } = initial;
+    const preset = { id, version };
+    const changed = { ...settings, quantity: 8 };
+    const bad = await save(market.id, { settings: changed, preset, reason: ' ' });
+    expect(bad.statusCode, bad.body).toBe(400);
+    expect(await versions(market.id)).toEqual([]);
+    const exact = await save(market.id, { preset, m15Rules: true });
+    expect(exact.statusCode, exact.body).toBe(200);
+    expect(detail(exact).liquidity.current).toMatchObject({
+      preset: { id, version: 1, name: create.name, deviated: false },
+      supplyCaps: custom.supplyCaps,
+      trialCap: 4,
+    });
+    const reason = '이 시장의 예상 체결 수량을 반영';
+    const different = await save(market.id, { settings: changed, baseVersion: 1, reason });
+    expect(detail(different).liquidity.current).toMatchObject({
+      preset: { id, version: 1, name: create.name, deviated: true },
+      reason,
+      quantity: 8,
+    });
+    const revise = {
+      action: 'revise',
+      ...preset,
+      settings: { ...custom, b: 50 },
+      reason: '민감도 변경',
+    };
+    const next = await post(presetsUrl, creator, revise);
+    expect(savedPreset(next)).toMatchObject({ id, version: 2, settings: { b: 50 } });
+    expect((await post(presetsUrl, creator, revise)).statusCode).toBe(400);
+    const other = await draft();
+    expect((await save(other.id, { preset })).statusCode).toBe(400);
+    const end = await post(presetsUrl, editor, {
+      action: 'archive',
+      id,
+      version: 2,
+      reason: '새 시장에 적용 중지',
+    });
+    expect(savedPreset(end)).toMatchObject({ id, archived: true });
+    const { adminActions } = schema;
+    const events = await t.db
+      .select({
+        adminId: adminActions.adminId,
+        targetType: adminActions.targetType,
+        targetId: adminActions.targetId,
+        payload: adminActions.payload,
+        createdAt: adminActions.createdAt,
+      })
+      .from(adminActions)
+      .where(eq(adminActions.type, 'liquidity_preset_change'))
+      .orderBy(sql`(${adminActions.payload}->>'version')::integer`);
+    expect(events).toEqual(
+      (
+        [
+          [initial, editor, 'create', create.reason],
+          [savedPreset(next), creator, 'revise', revise.reason],
+          [savedPreset(end), editor, 'archive', '새 시장에 적용 중지'],
+        ] as const
+      ).map(([row, user, action, reason], index) => ({
+        adminId: user.id,
+        targetType: 'liquidity_preset',
+        targetId: id,
+        payload: {
+          action,
+          name: create.name,
+          previousVersion: index || null,
+          version: index + 1,
+          reason,
+        },
+        createdAt: new Date(row.createdAt!),
+      })),
+    );
+    expect(
+      (await save(other.id, { preset: { id, version: savedPreset(end).version } })).statusCode,
+    ).toBe(400);
+    expect(await versions(other.id)).toEqual([]);
+    expect(detail(await get(market.id)).liquidity.history).toMatchObject([
+      { version: 2, b: 100, quantity: 8, preset: { id, version: 1, deviated: true } },
+      { version: 1, b: 100, quantity: 5, preset: { id, version: 1, deviated: false } },
+    ]);
+  });
 
   it('requires explicit liquidity before review and stores exact Coin strings without moving funds', async () => {
     const market = await draft();

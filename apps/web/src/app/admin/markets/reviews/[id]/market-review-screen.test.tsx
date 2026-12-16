@@ -648,6 +648,21 @@ describe('ReviewScreenBody', () => {
     expect(isOff(beside, 'market-review-approve')).toBe(true);
   });
 
+  it('shows the deviation reason and preset version on the question review screen', () => {
+    const preset = { id: ID, version: 4, name: '지역 시장', deviated: true };
+    const html = draw({
+      ...inReview,
+      liquidity: { ...inReview.liquidity, current: { ...LIQUIDITY_V2, preset } },
+    });
+    const cell = byTestId(html, 'market-operations-preset');
+    expect(cell?.text).toContain(preset.name);
+    expect(cell?.text).toContain(`${copy.marketLiquidityVersion} 4`);
+    expect(cell?.text).toContain(LIQUIDITY_V2.reason);
+    expect(byTestId(html, 'market-operations-preset-warning')?.text).toBe(
+      copy.liquidityPresetWarning,
+    );
+  });
+
   it('shows 운영 설정 with the 예정 개장 시각, the category and the tags', () => {
     const html = draw(inReview);
     const value = (testId: string) => byTestId(html, testId)?.text;

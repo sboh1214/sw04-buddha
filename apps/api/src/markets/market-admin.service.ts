@@ -27,6 +27,7 @@ import {
   inactiveDraft,
   lockAdminRoles,
   MarketLiquidityError,
+  LiquidityPresetError,
   MarketTransitionError,
   isSeedDraftMarket,
   isSeedScheduledMarket,
@@ -147,6 +148,7 @@ import {
   type UpdateMarketBody,
   type WithoutExpectedAccount,
   type ReleaseSettingsRegistry,
+  type LiquidityPresetRef,
 } from '@buddha/shared';
 import { and, count, desc, eq, ilike, inArray, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -214,6 +216,7 @@ import { readMarketJudgement } from './market-judgement.js';
 import { readAdminMarketJudgementIncident } from './market-judgement-incident.js';
 import { readMarketPause } from './market-pause.js';
 import { publicMarketSeries, publicRepresentativeTheme } from './market-theme.js';
+import { presetRefusal } from './liquidity-preset-error.js';
 import { readAdminRuleVersions, readMarketSupplement } from './market-supplement.js';
 import {
   likePattern,
@@ -342,6 +345,7 @@ export interface SeedMarketPrepareInput {
   /** An ISO instant (`storableInstantSchema`); one already past opens the market at its approval. */
   scheduledOpenAt: string;
   settings: MarketLiquiditySettingsInput;
+  preset?: LiquidityPresetRef;
   /** The version's 'M15 운영 규칙' 표시, the admin's choice for the chunk (#410, ADR-0232). */
   m15Rules: boolean;
   /** The liquidity version's reason, and the 되돌리기's of a seed 개장 예정 market (ADR-0227). */
@@ -2929,10 +2933,12 @@ export class MarketAdminService {
       baseVersion: body.baseVersion,
       reason: body.reason,
       settings: body.settings,
+      ...(body.preset && { preset: body.preset }),
       ...(body.m15Rules === undefined ? {} : { m15Rules: body.m15Rules }),
       // #411 (ADR-0235): a marked version records the supply caps' standard values as they stand.
       registry: this.registry,
     }).catch((error: unknown) => {
+      if (error instanceof LiquidityPresetError) presetRefusal(error);
       if (!(error instanceof MarketLiquidityError)) throw error;
       switch (error.code) {
         case 'unchanged':
@@ -3100,6 +3106,7 @@ export class MarketAdminService {
           marketId,
           {
             settings: input.settings,
+            ...(input.preset && { preset: input.preset }),
             m15Rules: input.m15Rules,
             baseVersion: null,
             reason: input.reason,

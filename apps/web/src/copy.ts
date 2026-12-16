@@ -1166,6 +1166,50 @@ export const copy = {
   adminMarketAssignedAdminNew: '새 담당 관리자',
   adminMarketAssignedAdminChanged: '담당 관리자를 바꿨습니다.',
   errMarketAssignedAdminUnchanged: '지금의 담당 관리자와 같습니다. 다른 관리자를 고르세요.',
+  liquidityPresets: '유동성 프리셋',
+  liquidityPreset: '프리셋',
+  liquidityPresetManage: '프리셋 관리 열기 (새 창)',
+  liquidityPresetRefresh: '프리셋 목록 새로고침',
+  liquidityPresetKeepValues: '입력값을 유지하고 표준 프리셋 선택',
+  liquidityPresetHint:
+    '프리셋을 고르면 여섯 값이 바뀝니다. 빈칸은 직접 입력해 주세요. M15 운영 규칙은 별도로 선택합니다.',
+  liquidityPresetApply: '선택한 값 다시 채우기',
+  liquidityPresetLoading: '프리셋을 불러오고 있습니다.',
+  liquidityPresetFailed: '프리셋을 확인하지 못했습니다. 다시 불러온 뒤 저장해 주세요.',
+  liquidityPresetStale:
+    '선택한 버전을 더 이상 사용할 수 없습니다. 최신 프리셋을 다시 선택해 주세요.',
+  liquidityPresetSelect: '프리셋 선택',
+  liquidityPresetChanged: '프리셋과 다른 값이 있습니다. 설정 사유에 변경 이유를 적어 주세요.',
+  liquidityPresetWarning: '프리셋과 다르게 설정했습니다. 사유를 확인해 주세요.',
+  liquidityPresetIntro:
+    '시장에 적용한 버전은 그대로 남습니다. 새 버전을 만들거나 프리셋을 보관해도 기존 설정은 바뀌지 않습니다.',
+  liquidityPresetStandard: '표준 프리셋은 출시 설정에서 변경합니다.',
+  liquidityPresetCreate: '프리셋 만들기',
+  liquidityPresetRevise: '새 버전 만들기',
+  liquidityPresetArchive: '보관하기',
+  liquidityPresetArchived: '보관됨',
+  liquidityPresetArchiveHint:
+    '보관하면 새 유동성 설정에 선택할 수 없습니다. 이전 버전과 사용 기록은 유지됩니다.',
+  liquidityPresetRevisionHint:
+    '한 번에 가격 민감도 b 또는 물량 설정 중 한 묶음만 변경하세요. 예산, 최대 손실, 호가 단계, 기본 물량, 안전 간격과 상한은 물량 설정입니다.',
+  liquidityPresetMixed: '가격 민감도와 물량을 각각 다른 버전으로 저장해 주세요.',
+  liquidityPresetSame: '현재 버전과 값이 같습니다.',
+  liquidityPresetName: '프리셋 이름',
+  liquidityPresetNameHint: '표준과 이미 사용한 이름을 제외하고 64자 이내로 입력하세요.',
+  liquidityPresetNameFormat:
+    '이름에는 보이지 않는 문자를 사용할 수 없습니다. 단어 사이는 일반 공백 한 칸만 사용하세요.',
+  liquidityPresetNameDuplicate: '이미 사용한 이름입니다. 다른 이름을 입력하세요.',
+  liquidityPresetCapsHint:
+    '상한은 M15 운영 규칙을 선택한 시장에만 적용됩니다. 위험 증가와 감소는 모두 입력하거나 둘 다 비워 두세요. 시험 공급 상한은 따로 정할 수 있습니다.',
+  liquidityPresetCapsError:
+    '상한은 1~1,000,000계약으로 입력하세요. 위험 증가와 감소는 함께 설정합니다.',
+  liquidityPresetReason: '작업 사유',
+  liquidityPresetReasonHint: '프리셋을 만들거나 변경·보관하는 이유를 입력하세요. 기록에 남습니다.',
+  liquidityPresetSaved: '프리셋을 저장했습니다.',
+  liquidityPresetWriteFailed:
+    '저장 결과를 확인하지 못했습니다. 최신 목록과 이름, 입력값을 확인해 주세요.',
+  liquidityPresetHistory: '버전과 변경 사유 보기',
+  liquidityPresetUnset: '미정',
   marketLiquidityTitle: '운영 유동성 설정',
   marketLiquidityIntro:
     '이 시장의 예산과 호가 설정입니다. 검수자는 개장에 사용할 설정 버전을 함께 확인합니다.',
@@ -1230,12 +1274,12 @@ export const copy = {
   // The bot's risk-increasing supply is min(cap, 기본 물량): named when the 기본 물량 is smaller.
   marketLiquiditySupplyCapsBaseBound: '(위험 증가는 기본 물량까지 — 적힌 상한 {cap}계약)',
   marketLiquiditySupplyCapsHint:
-    'M15 운영 규칙을 고른 버전에는 저장할 때의 공급 상한 표준값 두 개(위험 증가·위험 감소)가 적힙니다. 하나라도 미정이면 상한 없이 지금의 호가 계획입니다.',
+    'M15 운영 규칙을 선택하면 프리셋의 위험 증가·감소 상한이 적용됩니다. 상한이 없으면 호가 단계와 기본 물량을 따릅니다.',
   marketLiquidityTrialCap: '시험 공급 상한',
   marketLiquidityTrialCapValue: '승인 1회당 {qty}계약',
   marketLiquidityTrialCapNone: '미정 · 시험 공급 승인 불가',
   marketLiquidityTrialCapHint:
-    '시험 공급 상한은 별도 표준값으로 저장됩니다. 승인 1회당 위험을 늘리는 방향의 누적 체결량과 남은 주문량을 합쳐 제한합니다. 저장할 때 미정이면 이 버전으로는 보호·장애 뒤 시험 공급을 승인할 수 없습니다.',
+    '시험 공급 상한도 선택한 프리셋에서 가져옵니다. 승인 1회당 위험을 늘리는 방향의 누적 체결량과 남은 주문량을 합쳐 제한합니다. 저장할 때 미정이면 이 버전으로는 보호·장애 뒤 시험 공급을 승인할 수 없습니다.',
   errMarketLiquidityCoin: '0보다 큰 정수 Coin을 입력해 주세요.',
   errMarketLiquidityMaxLoss: '배정 예산 A 이하의 양의 정수 Coin을 입력해 주세요.',
   errMarketLiquidityB: '허용 범위의 양수를 입력해 주세요.',

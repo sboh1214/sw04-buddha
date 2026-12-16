@@ -13,6 +13,7 @@ import {
   Text,
 } from '@chakra-ui/react';
 import {
+  type LiquidityPresetRef,
   type MarketLiquiditySettings,
   type MarketSupplyCaps,
   RELEASE_SETTING_STATUS_LABELS,
@@ -31,10 +32,14 @@ import { copy } from '@/copy';
 import { generatedDraftLocked } from '@/lib/generated-draft';
 import { adminMarketKey, useApplyMarket } from '@/hooks/use-admin-markets';
 import { ADMIN_RELEASE_SETTINGS_KEY } from '@/hooks/use-admin-release-settings';
+import { refreshOwnMe } from '@/hooks/use-me';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
+import { liquidityPresetsKey, usePresetSelection } from '@/hooks/use-liquidity-presets';
+import { presetForm, presetRef } from '@/lib/liquidity-presets';
+import { PresetDefaultsRecovery, PresetRecord, PresetSelector } from '../liquidity-preset';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { nicknameShown } from '@/lib/account-closure';
-import { type AdminMarket, api, unwrap } from '@/lib/api';
+import { type AdminMarket, api, unwrap, isApiError, validationField } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import {
   LIQUIDITY_FIELDS,
@@ -51,11 +56,10 @@ import {
   liquidityReleasesApproval,
   liquidityVersionChanged,
   m15RulesText,
-  standardSupplyCaps,
-  standardTrialCap,
   supplyCapsText,
   trialCapText,
 } from '@/lib/market-liquidity';
+import { isAccessRefusal } from '@/lib/query-client';
 import { isSeedScheduled } from '@/lib/market-review';
 import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
 
@@ -196,6 +200,11 @@ export function LiquidityPanelBody({
             <Text fontWeight="medium" data-testid="market-liquidity-current-version">
               {copy.marketLiquidityCurrentVersion} {current.version}
             </Text>
+            <PresetRecord
+              preset={current.preset}
+              testId="liquidity-current-preset"
+              reason={current.reason}
+            />
             <LiquidityValues
               settings={current}
               prefix="liquidity-current"
@@ -247,6 +256,10 @@ export function LiquidityPanelBody({
                 <Text whiteSpace="pre-wrap" overflowWrap="anywhere">
                   {version.reason}
                 </Text>
+                <PresetRecord
+                  preset={version.preset}
+                  testId={`liquidity-history-${version.version}-preset`}
+                />
                 <LiquidityValues
                   settings={version}
                   prefix={`liquidity-history-${version.version}`}
@@ -264,6 +277,7 @@ export function LiquidityPanelBody({
 }
 
 export interface LiquidityWrite {
+  preset: LiquidityPresetRef;
   settings: MarketLiquiditySettings;
   /** The new version's 'M15 운영 규칙' 표시 (#410, ADR-0232), always sent as chosen. */
   m15Rules: boolean;
@@ -329,7 +343,27 @@ export function liquidityWriteOptions({
     },
     onError: (error, { by }) => {
       if (client.getQueryData<{ id: string }>(['me'])?.id !== by) return;
-      sessionChanged(error);
+      const mismatch = sessionChanged(error);
+      if (isAccessRefusal(error)) {
+        // Drop the draft and abort any pre-denial reads. Reopening must start with a new
+        // preset response, even if the account id and cached role have not changed.
+        close();
+        client.removeQueries({ queryKey: liquidityPresetsKey(by), exact: true });
+        client.removeQueries({ queryKey: liquidityDefaultsKey(by), exact: true });
+        if (!mismatch) {
+          void refreshOwnMe(client, by);
+          void client.resetQueries({ queryKey: adminMarketKey(marketId), exact: true });
+        }
+        toaster.create({
+          type: 'error',
+          title: mismatch
+            ? copy.sessionChanged
+            : isApiError(error, 'UNAUTHENTICATED')
+              ? copy.errUnauthenticated
+              : copy.adminOnly,
+        });
+        return;
+      }
       const failure = liquidityFailure(error);
       if (failure.kind === 'toast') {
         toaster.create({ type: 'error', title: failure.message });
@@ -338,6 +372,8 @@ export function liquidityWriteOptions({
       }
       if (failure.kind === 'field') setFieldError(failure);
       else setRefusal(failure.message);
+      if (isApiError(error, 'VALIDATION_ERROR') && validationField(error) === 'preset')
+        void client.invalidateQueries({ queryKey: liquidityPresetsKey(by) });
       if (failure.refresh) void client.invalidateQueries({ queryKey: adminMarketKey(marketId) });
     },
   };
@@ -352,16 +388,56 @@ export function LiquidityDialog({
   onClose: () => void;
 }) {
   const operatorId = useOperatorId();
-  const [base] = useState(() => market.liquidity.current);
-  // #404 (ADR-0226 I-10): the status the dialog read — its note, whether the save releases the
-  // approval (`releaseApproval`), and any later status is stale.
-  const [openedStatus] = useState(() => market.status);
+  // Approval can change status without changing the liquidity version (#404).
+  // Both opening values must survive the editor unmounting during an access retry.
+  const [{ base, openedStatus }] = useState(() => ({
+    base: market.liquidity.current,
+    openedStatus: market.status,
+  }));
+  const selection = usePresetSelection(base?.preset);
+  // Keep the observer alive during revalidation. Closing it would abort the only
+  // request that can clear a cached denial. The actual form unmounts immediately.
+  if (selection.denied) {
+    return (
+      <ReviewDialogShell
+        testId="market-liquidity-access"
+        title={copy.marketLiquidityTitle}
+        body={copy.adminOnly}
+        confirmLabel={copy.retry}
+        pending={false}
+        confirmDisabled={selection.refreshing}
+        refusal={null}
+        onClose={onClose}
+        onConfirm={() => void selection.retry()}
+      >
+        <Text role="alert">{copy.liquidityPresetFailed}</Text>
+      </ReviewDialogShell>
+    );
+  }
+  return <LiquidityEditor {...{ market, onClose, operatorId, base, openedStatus, selection }} />;
+}
+
+function LiquidityEditor({
+  market,
+  onClose,
+  operatorId,
+  base,
+  openedStatus,
+  selection,
+}: {
+  market: LiquidityMarket & { id: string };
+  onClose: () => void;
+  operatorId: ReturnType<typeof useOperatorId>;
+  base: LiquidityMarket['liquidity']['current'];
+  openedStatus: LiquidityMarket['status'];
+  selection: ReturnType<typeof usePresetSelection>;
+}) {
+  const { selected } = selection;
   const releases = liquidityReleasesApproval(openedStatus);
-  // The release settings: a first version's suggestions, and for a marked version the supply
-  // caps a save would record now (#411, ADR-0235) — a save recording others is not 'unchanged'.
+  // The selected preset supplies the values. This read provides matching status labels.
   const defaults = useQuery({
     queryKey: liquidityDefaultsKey(operatorId),
-    enabled: (base === null || base.m15Rules) && operatorId !== undefined,
+    enabled: base === null && operatorId !== undefined,
     queryFn: async ({ signal }) =>
       unwrap(await api.GET('/api/v1/admin/release-settings', { signal })).data,
   });
@@ -370,7 +446,8 @@ export function LiquidityDialog({
   );
   // Pin the first successful snapshot before drawing inputs. Later GETs never replace edits.
   // Keep this Shell mounted throughout loading, manual entry and save (focus restoration).
-  if (form === null && defaults.isSuccess) setForm(liquidityInitialForm(null, defaults.data));
+  const labels = defaults.isSuccess ? defaults.data : undefined;
+  if (form === null && selected && defaults.isSuccess) setForm(presetForm(selected, labels));
   const text = form?.text ?? liquidityTexts(null);
   // #410 (ADR-0232): the version's 'M15 운영 규칙' 표시 — the current version's, unmarked for the
   // first (an admin chooses it; ADR-0215 I-13).
@@ -399,19 +476,21 @@ export function LiquidityDialog({
     reason,
     base,
     m15Rules,
-    base?.m15Rules === true ? standardSupplyCaps(defaults.data) : undefined,
-    base?.m15Rules === true ? standardTrialCap(defaults.data) : undefined,
+    selected?.settings.supplyCaps,
+    selected?.settings.trialCap,
+    selected,
   );
   const mutation = useMutation(
     liquidityWriteOptions({
       client: queryClient,
       marketId: market.id,
-      send: async ({ settings, m15Rules, baseVersion, reason, by }) =>
+      send: async ({ settings, preset, m15Rules, baseVersion, reason, by }) =>
         unwrap(
           await api.POST('/api/v1/admin/markets/{id}/liquidity-settings', {
             params: { path: { id: market.id } },
             body: {
               settings,
+              preset,
               m15Rules,
               baseVersion,
               reason,
@@ -438,7 +517,9 @@ export function LiquidityDialog({
       }
       confirmLabel={copy.save}
       pending={mutation.isPending}
-      confirmDisabled={form === null || !draft.ready || changed || operatorId === undefined}
+      confirmDisabled={
+        !selected || form === null || !draft.ready || changed || operatorId === undefined
+      }
       refusal={
         changed
           ? copy.marketLiquidityStale
@@ -449,6 +530,7 @@ export function LiquidityDialog({
       onClose={onClose}
       onConfirm={() => {
         if (
+          !selected ||
           form === null ||
           !draft.ready ||
           draft.settings === null ||
@@ -459,6 +541,7 @@ export function LiquidityDialog({
         setSent({ ...text });
         mutation.mutate({
           settings: draft.settings,
+          preset: presetRef(selected),
           m15Rules,
           baseVersion,
           reason: draft.reason,
@@ -468,27 +551,29 @@ export function LiquidityDialog({
     >
       <Stack gap="4">
         <Text fontSize="sm">{copy.marketLiquidityReference}</Text>
-        {base === null && form !== null && <LiquidityDefaultNotice sources={form.sources} />}
-        {form === null && (
-          <Stack gap="2" data-testid="market-liquidity-defaults-loading">
-            <Text role={defaults.isError ? 'alert' : undefined}>
-              {defaults.isError
-                ? copy.marketLiquidityDefaultsFailed
-                : copy.marketLiquidityDefaultsLoading}
-            </Text>
-            {defaults.isError && (
-              <Button
-                variant="outline"
-                onClick={() => void defaults.refetch()}
-                disabled={defaults.isFetching}
-              >
-                {copy.retry}
-              </Button>
-            )}
-            <Button variant="outline" onClick={() => setForm(liquidityInitialForm(null, []))}>
-              {copy.marketLiquidityDefaultsManual}
-            </Button>
-          </Stack>
+        <PresetSelector
+          selection={selection}
+          settings={draft.settings}
+          m15Rules={m15Rules}
+          disabled={mutation.isPending || changed || operatorId === undefined}
+          testId="market-liquidity-preset"
+          standardDisabled={base === null && !defaults.isSuccess}
+          apply={(row) => {
+            setRefusal(null);
+            setForm(presetForm(row, labels));
+          }}
+        />
+        {base === null && form !== null && selected?.standard && (
+          <LiquidityDefaultNotice sources={form.sources} />
+        )}
+        {base === null && (defaults.isError || (form === null && !defaults.isSuccess)) && (
+          <PresetDefaultsRecovery
+            defaults={defaults}
+            selection={selection}
+            hasForm={form !== null}
+            setForm={setForm}
+            disabled={mutation.isPending || changed || operatorId === undefined}
+          />
         )}
         <LiquidityFields
           text={text}

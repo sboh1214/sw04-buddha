@@ -1,19 +1,24 @@
+import { readFileSync } from 'node:fs';
 import {
   MARKET_LIQUIDITY_DEFAULT_SETTINGS,
+  type LiquidityPreset,
   ORDER_ACCEPTING_SETTING,
   START_COIN_SETTING,
 } from '@buddha/shared';
-import { type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { QueryClient, QueryObserver, type QueryKey } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import {
+  invalidateAfterSeedOpening,
   seedOpeningCandidatesKey,
   seedOpeningReviewsKey,
   seedOpeningSummaryKey,
 } from '@/hooks/use-admin-seed-opening';
+import { liquidityPresetsKey } from '@/hooks/use-liquidity-presets';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
 import { treasuryBalanceKey } from '@/hooks/use-treasury';
 import {
+  ApiError,
   type AdminSeedOpening as Summary,
   type AdminSeedOpeningBatch,
   type AdminSeedOpeningCandidate,
@@ -145,6 +150,27 @@ const settings: ReleaseSetting[] = [
   setting(MARKET_LIQUIDITY_DEFAULT_SETTINGS.budgetCoin.key, 'test', '10000'),
 ];
 
+const standard: LiquidityPreset = {
+  id: 'standard',
+  version: 3,
+  name: '표준',
+  standard: true,
+  archived: false,
+  createdAt: null,
+  createdBy: null,
+  reason: '출시 설정 표준값',
+  settings: {
+    budgetCoin: '10000',
+    maxLossCoin: null,
+    b: null,
+    quantity: null,
+    levels: null,
+    safetyTicks: null,
+    supplyCaps: null,
+    trialCap: null,
+  },
+};
+
 const treasury: AdminTreasury = {
   accountId: '1',
   status: 'ready',
@@ -172,11 +198,14 @@ const drawn = (
   renderWithQueries(
     <AdminSeedOpening categoryId={undefined} />,
     [
-      ...(operator === null ? [] : [[ME_QUERY_KEY, { id: operator } as Me] as const]),
+      ...(operator === null
+        ? []
+        : [[ME_QUERY_KEY, { id: operator, profile: { role: 'admin' } } as Me] as const]),
       ...(data === null ? [] : [[seedOpeningSummaryKey(undefined), data] as const]),
       [seedOpeningCandidatesKey('close_soon', undefined), [soon]],
       [seedOpeningReviewsKey(BATCH), reviews],
       [['admin', 'release-settings', 'list'], settings],
+      ...(operator === null ? [] : [[liquidityPresetsKey(operator), [standard]] as const]),
       ...(options.treasury === null
         ? []
         : [[treasuryBalanceKey, options.treasury ?? treasury] as const]),
@@ -371,6 +400,89 @@ describe('AdminSeedOpening', () => {
     expect(byTestId(html, 'seed-opening-prepare-supply-caps-hint')).toBeUndefined();
   });
 
+  it('never fills the bulk form from unlabelled standard values after a failed read', () => {
+    const html = drawn(OTHER.id, summary(), undefined, {
+      prepare: failedRefresh(['admin', 'release-settings', 'list']),
+    });
+    expect(html).toContain(copy.marketLiquidityDefaultsFailed);
+    expect(byTestId(html, 'market-liquidity-defaults-retry')?.text).toBe(copy.retry);
+    expect(byTestId(html, 'seed-opening-preset-refresh')?.text).toBe(copy.liquidityPresetRefresh);
+    expect(html).toContain(copy.marketLiquidityDefaultsManual);
+    expect(byTestId(html, 'market-liquidity-input-budgetCoin')?.attributes.value).toBe('');
+    expect(isOff(html, 'seed-opening-prepare-submit')).toBe(true);
+  });
+
+  it('discards preparation on a same-account role change with a successful preset read', () => {
+    const html = drawn(OTHER.id, summary(), undefined, {
+      prepare: (client) =>
+        client.setQueryData(ME_QUERY_KEY, { id: OTHER.id, profile: { role: 'user' } }),
+    });
+    expect(html).toContain(copy.adminOnly);
+    expect(byTestId(html, 'seed-opening-preset')).toBeUndefined();
+    expect(byTestId(html, 'market-liquidity-input-budgetCoin')).toBeUndefined();
+  });
+
+  it('refreshes the active preset once through the common admin invalidation, even for stale rows', async () => {
+    const client = new QueryClient();
+    const key = liquidityPresetsKey(OTHER.id);
+    const read = vi.fn(() => Promise.resolve([standard]));
+    client.setQueryData(key, [standard]);
+    const observer = new QueryObserver(client, {
+      queryKey: key,
+      staleTime: Infinity,
+      queryFn: read,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      expect(read).not.toHaveBeenCalled();
+      await invalidateAfterSeedOpening(client);
+      expect(read).toHaveBeenCalledOnce();
+      const prepare = readFileSync(new URL('./seed-opening-prepare.tsx', import.meta.url), 'utf8');
+      expect(prepare.match(/invalidateAfterSeedOpening\(queryClient\)/g)).toHaveLength(1);
+      expect(prepare).not.toContain('liquidityPresetsKey');
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+
+  it('discards preparation on a denied list refresh under the same account', () => {
+    const html = drawn(OTHER.id, summary(), undefined, {
+      prepare: (client) =>
+        client
+          .getQueryCache()
+          .find({
+            queryKey: liquidityPresetsKey(OTHER.id),
+            exact: true,
+          })
+          ?.setState({
+            status: 'error',
+            error: new ApiError(403, { code: 'FORBIDDEN', message: 'no longer an admin' }),
+          }),
+    });
+    expect(html).toContain(copy.adminOnly);
+    expect(byTestId(html, 'seed-opening-preset')).toBeUndefined();
+    expect(byTestId(html, 'seed-opening-prepare-submit')).toBeUndefined();
+  });
+
+  it('uses the pinned standard for the first batch even when the release list has older suggestions', () => {
+    const html = drawn(OTHER.id, summary(), undefined, {
+      prepare: (client) =>
+        client.setQueryData(liquidityPresetsKey(OTHER.id), [
+          {
+            ...standard,
+            version: 4,
+            settings: { ...standard.settings, budgetCoin: null, quantity: 8 },
+          },
+        ]),
+    });
+    expect(byTestId(html, 'market-liquidity-input-budgetCoin')?.attributes.value).toBe('');
+    expect(byTestId(html, 'market-liquidity-default-budgetCoin')).toBeUndefined();
+    expect(byTestId(html, 'market-liquidity-input-quantity')?.attributes.value).toBe('8');
+    expect(byTestId(html, 'seed-opening-treasury-short')).toBeUndefined();
+    expect(isOff(html, 'seed-opening-prepare-submit')).toBe(true);
+  });
+
   it('waits for `GET /me` before anything can be pressed', () => {
     const html = drawn(null);
     expect(isOff(html, 'seed-opening-prepare-submit')).toBe(true);
@@ -412,6 +524,23 @@ describe('AdminSeedOpening', () => {
       copy.adminSeedOpeningOwnMarket,
     );
     expect(byTestId(html, `seed-opening-review-${MARKET_B}`)?.attributes['data-own']).toBe('true');
+  });
+
+  it('compares a pinned version to its preset, even if the release standards later changed', () => {
+    const preset = { id: MARKET_B, version: 7, name: '소규모 시장', deviated: false };
+    const html = drawn(OTHER.id, summary(), [
+      review(MARKET_A, PREPARER, { preset, budgetCoin: '18000' }),
+      review(MARKET_B, PREPARER, { preset: { ...preset, deviated: true } }),
+    ]);
+    expect(byTestId(html, `seed-opening-review-${MARKET_A}-preset`)?.text).toContain('소규모 시장');
+    expect(byTestId(html, `seed-opening-review-${MARKET_A}-off-default`)).toBeUndefined();
+    expect(byTestId(html, `seed-opening-review-${MARKET_A}-preset-warning`)).toBeUndefined();
+    expect(byTestId(html, `seed-opening-review-${MARKET_B}-preset-warning`)?.text).toBe(
+      copy.liquidityPresetWarning,
+    );
+    expect(byTestId(html, `seed-opening-review-${MARKET_B}-liquidity`)?.text).toContain(
+      LIQUIDITY_REASON,
+    );
   });
 
   it('shows the whole liquidity version each review pins, and a value off its 표준값', () => {

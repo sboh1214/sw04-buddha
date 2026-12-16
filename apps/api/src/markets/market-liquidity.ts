@@ -1,4 +1,10 @@
-import { readMarketLiquidityHistory, schema, type Db } from '@buddha/db';
+import {
+  readLiquidityPresetPins,
+  liquidityPresetPinKey,
+  readMarketLiquidityHistory,
+  schema,
+  type Db,
+} from '@buddha/db';
 import { serializeCoinAmount, supplyCapsOf, type AdminMarket } from '@buddha/shared';
 import { inArray } from 'drizzle-orm';
 import type { MarketRow } from './market.service.js';
@@ -12,6 +18,7 @@ export async function readAdminMarketLiquidity(
   market: Pick<MarketRow, 'id' | 'currentLiquidityVersion' | 'openedLiquidityVersion'>,
 ): Promise<AdminMarket['liquidity']> {
   const rows = await readMarketLiquidityHistory(reader, market.id);
+  const pins = await readLiquidityPresetPins(reader, rows);
   const ids = [...new Set(rows.map((row) => row.createdBy))];
   const profiles = ids.length
     ? await reader
@@ -23,6 +30,7 @@ export async function readAdminMarketLiquidity(
   const history = rows.map((row) => ({
     marketId: row.marketId,
     version: row.version,
+    ...(pins.has(liquidityPresetPinKey(row)) && { preset: pins.get(liquidityPresetPinKey(row))! }),
     budgetCoin: serializeCoinAmount(row.budgetCoin),
     maxLossCoin: serializeCoinAmount(row.maxLossCoin),
     b: row.b,
