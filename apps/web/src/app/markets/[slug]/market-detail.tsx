@@ -21,7 +21,7 @@ import type { Route } from 'next';
 import NextLink from 'next/link';
 import { type ReactNode, useState } from 'react';
 import { SummaryFacts } from '@/components/market/core-rules';
-import { JudgingSource } from '@/components/market/market-judging-record';
+import { JudgingSource, PauseNoticeTimes } from '@/components/market/market-judging-record';
 import { MarketTimeline } from '@/components/market/market-timeline';
 import { MarketSeriesOrTheme } from '@/components/market/market-series-or-theme';
 import { MarketShareButton } from '@/components/market/market-share-button';
@@ -36,6 +36,7 @@ import { MarketPriceAlert } from '@/components/market/price-alert-switch';
 import { ProbabilityChart } from '@/components/market/probability-chart';
 import { ProbabilityDisplay } from '@/components/market/probability-display';
 import { RecentFills } from '@/components/market/recent-fills';
+import { RuleRow } from '@/components/market/rules-section';
 import { SignInPrompt } from '@/components/market/sign-in-prompt';
 import { WatchButton } from '@/components/market/watch-button';
 import { MyMarketTrades } from '@/components/orders/my-market-trades';
@@ -51,7 +52,7 @@ import { type Market } from '@/lib/api';
 import { marketReadiness } from '@/lib/card-order-intent';
 import { CATEGORY_TRAIL_SEPARATOR, categoryBreadcrumb } from '@/lib/category-label';
 import { disputePath } from '@/lib/disputes';
-import { MARKET_RESULT_LABEL, MARKET_STATUS_PALETTE } from '@/lib/market-admin';
+import { MARKET_RESULT_LABEL, MARKET_STATUS_PALETTE, PAUSE_REASON_LABEL } from '@/lib/market-admin';
 import {
   judgingRecordFragment,
   ORDER_COLUMN_MAX_H,
@@ -672,9 +673,21 @@ export function StatusNotice({
   const delay = shownJudgementDelay(market);
   // 갱신 대기 without a reload: nothing is published as the next review time passes (#173 item 11).
   const reviewCame = useInstantReached(nextReviewWaitAt(delay), now, readAgain);
+  const current = !market.judgingRecordStale && !market.publicReadRejected;
+  // The public record alone contains confirmed notice text, newest first.
+  // Never treat an ended pause or the previous status's history as current.
+  const pause =
+    market.status === 'paused' && current
+      ? market.judgingRecord.pauses.find((item) => item.endKind === null && item.endedAt === null)
+      : undefined;
+  const latest = pause?.notices?.[0];
+  const nextNoticeAt = latest?.nextNoticeAt ?? null;
+  // An already overdue notice needs no additional read on hydration. While
+  // the page stays open, check once at its deadline, as for a delayed result.
+  const overdue = nextNoticeAt !== null && now !== undefined && now >= Date.parse(nextNoticeAt);
+  const noticeDue = useInstantReached(overdue ? null : nextNoticeAt, now, readAgain);
   const notice = statusNotice(market);
   if (notice === undefined) return null;
-  const current = !market.judgingRecordStale && !market.publicReadRejected;
   const deadline = market.status === 'provisional' && current ? market.disputeDeadline : null;
   const publication =
     deadline === null || sourcePending
@@ -771,6 +784,29 @@ export function StatusNotice({
           </Text>
         )}
         <Alert.Description>{notice.message}</Alert.Description>
+        {pause && (
+          <DataList.Root
+            orientation={{ base: 'vertical', md: 'horizontal' }}
+            size="sm"
+            data-testid="market-detail-pause-rows"
+          >
+            <RuleRow label={copy.judgingPauseReason} testId="market-detail-pause-reason">
+              {latest?.note ??
+                pause.note ??
+                (pause.reason === 'ledger_failure' && pause.tradeCheck
+                  ? copy.pauseReasonTradeCheck
+                  : PAUSE_REASON_LABEL[pause.reason])}
+            </RuleRow>
+            {latest && (
+              <PauseNoticeTimes
+                notice={latest}
+                zone={market.judgementTimeZone}
+                id="market-detail-pause"
+                overdue={overdue || noticeDue}
+              />
+            )}
+          </DataList.Root>
+        )}
         {notice.detail !== undefined && (
           <Alert.Description data-testid="market-status-notice-detail">
             {notice.detail}

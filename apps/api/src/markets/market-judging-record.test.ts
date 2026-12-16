@@ -266,6 +266,7 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
         note: null,
         resultPublishedAt: early.pause.resultPublishedAt!.toISOString(),
         pausedAt: early.pause.pausedAt.toISOString(),
+        notices: [],
         reviewResult: null,
         endKind: null,
         endedAt: null,
@@ -275,6 +276,7 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
         note: null,
         resultPublishedAt: null,
         pausedAt: resumed.pause.pausedAt.toISOString(),
+        notices: [],
         reviewResult: 'judgeable',
         endKind: 'resumed',
         endedAt: resumed.pause.endedAt!.toISOString(),
@@ -415,6 +417,7 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
         {
           reason: 'early_result',
           note: kind === 'confirmed' ? note : null,
+          notices: [],
           pausedAt: pausedAt.toISOString(),
           resultPublishedAt: publishedAt.toISOString(),
           reviewResult: null,

@@ -100,6 +100,7 @@ const ACTION_BINDING: Readonly<Record<MarketWorkActionType, ActionBinding>> = {
   market_supplement_retract: 'market',
   market_price_protection_change: 'market',
   market_pause: 'market',
+  market_pause_notice: 'market',
   market_pause_decision_request: 'market',
   market_pause_decision_approve: 'market',
   market_pause_decision_reject: 'market',

@@ -8,6 +8,7 @@ import {
 } from './market-judgement.js';
 import {
   marketPauseEndKindSchema,
+  marketPauseNoticeSchema,
   marketPauseReasonSchema,
   marketPauseReviewResultSchema,
 } from './market-pause.js';
@@ -33,6 +34,7 @@ export type PublicMarketJudgement = z.infer<typeof publicMarketJudgementSchema>;
 
 export const publicMarketPauseSchema = z
   .object({
+    notices: z.array(marketPauseNoticeSchema).optional(),
     tradeCheck: z.literal(true).optional(),
     reason: marketPauseReasonSchema,
     /** Legacy notes were collected as private and have no public acknowledgement. */

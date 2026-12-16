@@ -354,7 +354,8 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
   /** 거래 일시 중단 by `creator` for a basis change, with the public note. */
   const pause = (id: string) =>
     post(`${marketUrl(id)}/pause`, creator, {
-      publicNoteConfirmed: true,
+      publicNoticeConfirmed: true,
+      nextNoticeAt: new Date(Date.now() + 3_600_000).toISOString(),
       reason: 'basis_change',
       note: PAUSE_NOTE,
     });

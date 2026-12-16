@@ -269,7 +269,7 @@ describe('enums', () => {
     expect(new Set(enums.ADMIN_ACTION_TYPES).size).toBe(enums.ADMIN_ACTION_TYPES.length);
   });
 
-  it('records a pause and its next path as two market events and five admin actions (#114)', () => {
+  it('records a pause and its next path with two events and six admin action types (#114, #462)', () => {
     // Appended: a pause (open → paused) and a resume (paused → open), #152's, #176's, #142's,
     // #119's, #20's and ADR-0210's after them; an early close is `closed` with its own `source`,
     // the worker's close too (or `cancelled` with no fill a person is on, #20).
@@ -280,6 +280,7 @@ describe('enums', () => {
     const pause = enums.ADMIN_ACTION_TYPES.filter((type) => type.startsWith('market_pause'));
     expect(pause).toEqual([
       'market_pause',
+      'market_pause_notice',
       'market_pause_decision_request',
       'market_pause_decision_approve',
       'market_pause_decision_reject',

@@ -10,9 +10,12 @@ import {
   Stack,
   Text,
 } from '@chakra-ui/react';
+import { useQueryClient } from '@tanstack/react-query';
 import NextLink from 'next/link';
 import { type ReactNode, type RefObject, useEffect, useRef } from 'react';
 import { copy } from '@/copy';
+import { adminMarketKey } from '@/hooks/use-admin-markets';
+import { useInstantReached } from '@/hooks/use-instant-reached';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { ANCHOR_SCROLL_MARGIN_TOP, MARKET_PAUSE_ANCHOR } from '@/lib/admin-operations';
 import { type AdminMarket, type AdminMarketPause } from '@/lib/api';
@@ -29,6 +32,7 @@ import {
   pauseDecisionUnapprovable,
   pauseDecisionUnavailable,
   pauseEndLabel,
+  pauseNoticeTarget,
   pauseOffer,
   pauseRows,
   pauseUnavailable,
@@ -189,6 +193,14 @@ export function PausePanelBody({
           )}
           {current !== null && (
             <CurrentPause pause={current} headingRef={targets?.current}>
+              {market.status === 'paused' && (
+                <CurrentNotice
+                  market={market}
+                  readAt={readAt}
+                  operatorId={operatorId}
+                  onOpen={onOpen}
+                />
+              )}
               <DecisionStart
                 market={market}
                 readAt={readAt}
@@ -227,7 +239,7 @@ function PauseStart({
   onOpen: (action: PauseAction) => void;
 }) {
   const unavailable = pauseUnavailable(market, readAt);
-  if (unavailable === 'closed') {
+  if (unavailable === 'closed' || unavailable === 'unsupported') {
     return (
       <Text
         fontSize="sm"
@@ -235,7 +247,9 @@ function PauseStart({
         data-testid="market-pause-unavailable"
         data-reason={unavailable}
       >
-        {copy.adminMarketPauseUnavailableClosed}
+        {unavailable === 'closed'
+          ? copy.adminMarketPauseUnavailableClosed
+          : copy.adminMarketPauseNoticesUnsupported}
       </Text>
     );
   }
@@ -368,6 +382,79 @@ function CurrentPause({
         )}
       </Stack>
       {children}
+    </Stack>
+  );
+}
+
+type Notice = NonNullable<AdminMarketPause['notices']>[number];
+
+function NoticeLines({ notice, testId }: { notice: Notice; testId: string }) {
+  return (
+    <Stack gap="1" data-testid={testId} data-revision={notice.revision}>
+      <Line label={copy.adminMarketPauseNote} testId={`${testId}-note`}>
+        {notice.note}
+      </Line>
+      <Line label={copy.adminMarketPauseNoticeConfirmedAt} testId={`${testId}-confirmed-at`}>
+        {formatKst(notice.confirmedAt)}
+      </Line>
+      <Line label={copy.adminMarketPauseNoticeNext} testId={`${testId}-next`}>
+        {formatKst(notice.nextNoticeAt)}
+      </Line>
+    </Stack>
+  );
+}
+
+function CurrentNotice({
+  market,
+  readAt,
+  operatorId,
+  onOpen,
+}: {
+  market: AdminMarket;
+  readAt: number;
+  operatorId: string | undefined;
+  onOpen: (action: PauseAction) => void;
+}) {
+  const queryClient = useQueryClient();
+  const target = pauseNoticeTarget(market);
+  const latest = currentPause(market)?.notices?.[0];
+  const next = latest?.nextNoticeAt ?? null;
+  const dueAtRead = next !== null && Date.parse(next) <= readAt;
+  // Another admin may have published a later revision while this tab was open.
+  // A response that already covers the deadline needs no further read.
+  const reached = useInstantReached(target && !dueAtRead ? next : null, undefined, () => {
+    void queryClient.invalidateQueries({ queryKey: adminMarketKey(market.id), exact: true });
+  });
+  if (!target) return <Text fontSize="sm">{copy.adminMarketPauseNoticesUnsupported}</Text>;
+  const overdue = dueAtRead || reached;
+  return (
+    <Stack gap="2" align="flex-start" borderTopWidth="1px" pt="3">
+      {!latest ? (
+        <Badge colorPalette="orange" data-testid="market-pause-notice-missing">
+          {copy.adminMarketPauseNoticeRequired}
+        </Badge>
+      ) : (
+        <>
+          <HStack flexWrap="wrap">
+            <PanelHeading>{copy.adminMarketPauseNoticeLatest}</PanelHeading>
+            {overdue && (
+              <Badge colorPalette="orange" role="status" data-testid="market-pause-notice-overdue">
+                {copy.adminMarketPauseNoticeOverdue}
+              </Badge>
+            )}
+          </HStack>
+          <NoticeLines notice={latest} testId="market-pause-notice" />
+        </>
+      )}
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={operatorId === undefined}
+        onClick={() => onOpen('notice')}
+        data-testid="market-pause-notice-open"
+      >
+        {copy.adminMarketPauseNoticeAdd}
+      </Button>
     </Stack>
   );
 }
@@ -554,6 +641,20 @@ function PauseHistory({ market }: { market: AdminMarket }) {
                   </Text>
                 </HStack>
                 <Rows rows={pauseRows(pause, formatKst)} testId={`${at}-rows`} />
+                {pause.notices && pause.notices.length > 0 && (
+                  <details>
+                    <summary>{copy.adminMarketPauseNoticeHistory}</summary>
+                    <Stack mt="2" gap="3">
+                      {pause.notices.map((notice) => (
+                        <NoticeLines
+                          key={notice.revision}
+                          notice={notice}
+                          testId={`${at}-notice-${String(notice.revision)}`}
+                        />
+                      ))}
+                    </Stack>
+                  </details>
+                )}
                 {requests.map((entry, position) => {
                   const entryAt = `${at}-log-${String(position)}`;
                   return (

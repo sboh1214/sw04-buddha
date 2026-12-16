@@ -626,7 +626,8 @@ describe.skipIf(!hasTestInfra)('admin market cancels (integration)', () => {
     );
     expectRefused(
       await post(`${marketUrl(market.id)}/pause`, approver, {
-        publicNoteConfirmed: true,
+        publicNoticeConfirmed: true,
+        nextNoticeAt: new Date(Date.now() + 3_600_000).toISOString(),
         reason: 'basis_change',
         note: '기준이 바뀌었다.',
       }),

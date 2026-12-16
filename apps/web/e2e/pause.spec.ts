@@ -312,6 +312,9 @@ test.describe('거래 일시 중단', () => {
       await expect(publicNote).toContainText(copy.adminMarketPausePublicNoteConfirm);
       await expect(confirm).toBeDisabled();
       await publicNote.click();
+      await expect(confirm).toBeDisabled();
+      const nextNoticeAt = minuteIso(Date.now() + 60 * MINUTE_MS);
+      await dialog.getByTestId('market-pause-next-notice-at').fill(kstLocalOf(nextNoticeAt));
       await expect(confirm).toBeEnabled();
       await publicNote.click();
       await expect(confirm).toBeDisabled();
@@ -323,7 +326,8 @@ test.describe('거래 일시 중단', () => {
         reason: 'early_result',
         note,
         resultPublishedAt: publishedAt,
-        publicNoteConfirmed: true,
+        publicNoticeConfirmed: true,
+        nextNoticeAt,
         expectedAccountId: first.id,
       });
       await expect(firstPage.getByText(copy.adminMarketPaused)).toBeVisible();
@@ -400,6 +404,52 @@ test.describe('거래 일시 중단', () => {
       const publicBody = await (await request.get(`/api/v1/markets/${market.id}`)).text();
       for (const shown of [note, publishedAt]) expect(publicBody).toContain(shown);
       expect(publicBody).not.toContain(first.id);
+      const initial = publicPaused.judgingRecord.pauses[0]!.notices![0]!;
+      expect(initial).toEqual({
+        revision: 1,
+        note,
+        confirmedAt: atPause.pause.history[0]!.pausedAt,
+        nextNoticeAt,
+      });
+      await expect(page.getByTestId('market-detail-pause-reason')).toContainText(note);
+      await expect(page.getByTestId('market-detail-pause-next-viewer-zone')).toHaveText(
+        formatKst(nextNoticeAt),
+      );
+      // A single admin updates this episode. An already open visitor sees
+      // the new confirmation; the first announcement remains in the record.
+      await firstPage.getByTestId('market-pause-notice-open').click();
+      const updateDialog = firstPage.getByTestId('market-pause-notice-dialog');
+      const updateNote = `발표 기관의 설명을 추가로 확인하고 있습니다 ${market.tag}`;
+      const nextAt = minuteIso(Date.now() + 90 * MINUTE_MS);
+      await updateDialog.getByTestId('market-pause-note').fill(updateNote);
+      await updateDialog.getByTestId('market-pause-next-notice-at').fill(kstLocalOf(nextAt));
+      await updateDialog.getByTestId('market-pause-public-note-confirmed').click();
+      const updateWrite = nextWrite(firstPage, market.id, '/pause-notices');
+      await updateDialog.getByTestId('market-pause-notice-dialog-confirm').click();
+      expect((await updateWrite).postDataJSON()).toEqual({
+        pauseId,
+        expectedRevision: 1,
+        note: updateNote,
+        publicNoticeConfirmed: true,
+        nextNoticeAt: nextAt,
+        expectedAccountId: first.id,
+      });
+      await expect(firstPage.getByTestId('market-pause-notice-note')).toHaveText(updateNote);
+      await expect(page.getByTestId('market-detail-pause-reason')).toContainText(updateNote);
+      const updated = (await publicMarketOf(request, market.id)).judgingRecord.pauses[0]!.notices!;
+      expect(updated).toEqual([
+        { revision: 2, note: updateNote, nextNoticeAt: nextAt, confirmedAt: expect.any(String) },
+        initial,
+      ]);
+      expect(Date.parse(updated[0]!.confirmedAt)).toBeGreaterThan(Date.parse(initial.confirmedAt));
+      await expect(page.getByTestId('market-detail-pause-confirmed-at-viewer-zone')).toHaveText(
+        formatKst(updated[0]!.confirmedAt),
+      );
+      await expect(page.getByTestId('market-detail-pause-next-viewer-zone')).toHaveText(
+        formatKst(nextAt),
+      );
+      expect(await documentSurvived(page)).toBe(true);
+      await letToastsGo(firstPage);
 
       // --- #189 기준 6 (조기 결과, N03 §9 '시장 전체 거래 중단이 보이고 주문이 막힌다'): the member
       // sees the pause with no order area — no column, no 매수 bar — and the order that rested
@@ -662,6 +712,7 @@ test.describe('거래 일시 중단', () => {
         note,
         resultPublishedAt: publishedAt,
         pausedAt: pause.pausedAt,
+        notices: pause.notices,
         reviewResult: null,
         endKind: 'early_closed',
         endedAt: pause.endedAt,
@@ -800,6 +851,8 @@ test.describe('거래 일시 중단', () => {
       await dialog.getByTestId('market-pause-reason-basis_change').click();
       await expect(dialog.getByTestId('market-pause-published-at')).toHaveCount(0);
       await dialog.getByTestId('market-pause-note').fill(note);
+      const nextNoticeAt = minuteIso(Date.now() + 60 * MINUTE_MS);
+      await dialog.getByTestId('market-pause-next-notice-at').fill(kstLocalOf(nextNoticeAt));
       await dialog.getByTestId('market-pause-public-note-confirmed').click();
       const paused = nextWrite(firstPage, market.id, '/pause');
       await dialog.getByTestId('market-pause-dialog-confirm').click();
@@ -807,7 +860,8 @@ test.describe('거래 일시 중단', () => {
         reason: 'basis_change',
         note,
         resultPublishedAt: null,
-        publicNoteConfirmed: true,
+        publicNoticeConfirmed: true,
+        nextNoticeAt,
         expectedAccountId: first.id,
       });
       await expect(firstPage.getByText(copy.adminMarketPaused)).toBeVisible();
@@ -1303,6 +1357,8 @@ test.describe('거래 일시 중단', () => {
         'data-state',
         'unchecked',
       );
+      const nextNoticeAt = minuteIso(Date.now() + 60 * MINUTE_MS);
+      await dialog.getByTestId('market-pause-next-notice-at').fill(kstLocalOf(nextNoticeAt));
       await dialog.getByTestId('market-pause-public-note-confirmed').click();
       await expect(confirm).toBeEnabled();
       const paused = nextWrite(adminPage, market.id, '/pause');
@@ -1311,7 +1367,8 @@ test.describe('거래 일시 중단', () => {
         reason: 'basis_change',
         note: rejection,
         resultPublishedAt: null,
-        publicNoteConfirmed: true,
+        publicNoticeConfirmed: true,
+        nextNoticeAt,
         expectedAccountId: first.id,
       });
       await expect(adminPage.getByText(copy.adminMarketPaused)).toBeVisible();
@@ -1493,6 +1550,8 @@ test.describe('거래 일시 중단 · 375px', () => {
       // Paused for 실질 기준 변경, then its request dialog with 판정 불가 picked.
       await dialog.getByTestId('market-pause-reason-basis_change').click();
       await dialog.getByTestId('market-pause-note').fill(`좁은 화면의 일시 중단 ${market.tag}`);
+      const nextNoticeAt = minuteIso(Date.now() + 60 * MINUTE_MS);
+      await dialog.getByTestId('market-pause-next-notice-at').fill(kstLocalOf(nextNoticeAt));
       await dialog.getByTestId('market-pause-public-note-confirmed').click();
       await dialog.getByTestId('market-pause-dialog-confirm').click();
       await expect(page.getByTestId('market-pause')).toHaveAttribute('data-status', 'paused');

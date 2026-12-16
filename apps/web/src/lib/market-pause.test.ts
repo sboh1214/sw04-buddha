@@ -38,6 +38,9 @@ import {
   pauseDraft,
   pauseEndLabel,
   pauseFailure,
+  pauseNoticeChanged,
+  pauseNoticeDraft,
+  pauseNoticeTarget,
   pauseOffer,
   pauseRows,
   pauseUnavailable,
@@ -105,7 +108,7 @@ const pending: MarketPauseDecisionPending = {
 const open = {
   status: 'open',
   closeAt: '2026-11-29T15:00:00.000Z',
-  pause: { history: [], pending: null, log: [] },
+  pause: { noticesSupported: true, history: [], pending: null, log: [] },
   supplement: { pending: null, log: [] },
 } satisfies Pick<AdminMarket, 'status' | 'closeAt' | 'pause' | 'supplement'>;
 
@@ -114,7 +117,7 @@ type Market = Pick<AdminMarket, 'status' | 'closeAt' | 'pause' | 'supplement'>;
 const paused: Market = {
   ...open,
   status: 'paused',
-  pause: { history: [lasting, resumed], pending: null, log: [] },
+  pause: { noticesSupported: true, history: [lasting, resumed], pending: null, log: [] },
 };
 
 const waiting: Market = {
@@ -318,6 +321,12 @@ describe('pauseOffer (#172 item 15: the 의미 변경 반려 leads to the pause)
   const afterReject: Market = { ...open, supplement: { pending: null, log: [rejected] } };
 
   it('suggests 실질 기준 변경 with the 반려’s 설명 on an open market not paused since', () => {
+    expect(
+      pauseOffer(
+        { ...afterReject, pause: { ...afterReject.pause, noticesSupported: undefined } },
+        BEFORE_CLOSE,
+      ),
+    ).toBeNull();
     expect(pauseOffer(afterReject, BEFORE_CLOSE)).toEqual({
       reason: 'basis_change',
       note: '조건의 뜻이 바뀝니다.',
@@ -444,6 +453,105 @@ describe('the 일시 중단 기록’s rows', () => {
       { label: '요청 사유', value: pending.reason },
       { label: '철회 시각', value: formatKst('2026-11-05T05:00:00.000Z') },
     ]);
+  });
+});
+
+describe('the initial announcement and later updates (#462)', () => {
+  const now = Date.parse('2026-11-05T03:00:00.000Z');
+  const next = '2026-11-05T12:01';
+  const announcement = {
+    revision: 1,
+    note: '발표 일정을 확인 중입니다.',
+    confirmedAt: '2026-11-05T03:00:00.000Z',
+    nextNoticeAt: '2026-11-05T03:01:00.000Z',
+  };
+
+  it('requires a confirmed public note and a strictly future KST time even on a prefilled pause', () => {
+    const draft = (value: string) => pauseNoticeDraft(announcement.note, true, value, now);
+    expect(draft(next).publication).toEqual({
+      note: announcement.note,
+      nextNoticeAt: announcement.nextNoticeAt,
+    });
+    expect(draft('').publication).toBeNull();
+    expect(draft('not-a-time').error).toBe(copy.errMarketPauseNoticeTime);
+    expect(draft('2027-02-30T12:00').error).toBe(copy.errMarketPauseNoticeTime);
+    for (const time of ['2026-11-05T12:00', '2026-11-04T12:00']) {
+      expect(draft(time)).toMatchObject({
+        publication: null,
+        error: copy.errMarketPauseNoticeFuture,
+      });
+    }
+    expect(pauseNoticeDraft(announcement.note, true, next, now + 60_000).publication).toBeNull();
+    expect(pauseNoticeDraft(announcement.note, false, next, now).publication).toBeNull();
+    expect(pauseNoticeDraft(' ', true, next, now).publication).toBeNull();
+    for (const blank of ['\u3164', ' \u200b\u2800 ', '\u{1d159}']) {
+      expect(pauseNoticeDraft(blank, true, next, now)).toMatchObject({
+        publication: null,
+        noteError: copy.errMarketPauseNote,
+      });
+      expect(pauseDraft('basis_change', blank, '', now).ready).toBe(false);
+    }
+    expect(pauseNoticeDraft('x'.repeat(501), true, next, now).publication).toBeNull();
+    expect(pauseNoticeDraft('  첫 공지 ', true, next, now).publication?.note).toBe('첫 공지');
+  });
+
+  it('targets only this open pause and its last revision, regardless of pending decisions', () => {
+    const initial = pauseNoticeTarget(waiting);
+    expect(initial).toEqual({ pauseId: lasting.id, expectedRevision: 0 });
+    expect(pauseNoticeChanged(initial, paused)).toBe(false);
+    const updated = {
+      ...waiting,
+      pause: {
+        ...waiting.pause,
+        history: [{ ...lasting, notices: [{ ...announcement, revision: 2 }, announcement] }],
+      },
+    };
+    expect(pauseNoticeChanged(initial, updated)).toBe(true);
+    expect(pauseNoticeTarget(updated)).toEqual({ pauseId: lasting.id, expectedRevision: 2 });
+    expect(pauseNoticeChanged(initial, open)).toBe(true);
+    expect(
+      pauseNoticeChanged(initial, {
+        ...waiting,
+        pause: { ...waiting.pause, history: [{ ...lasting, id: resumed.id }] },
+      }),
+    ).toBe(true);
+    expect(
+      pauseNoticeChanged(initial, {
+        ...paused,
+        pause: { ...paused.pause, noticesSupported: undefined },
+      }),
+    ).toBe(true);
+    expect(pauseNoticeChanged(null, waiting)).toBe(true);
+  });
+
+  it('explains rejected times and stale append targets, refreshing only the latter', () => {
+    for (const write of ['pause', 'notice'] as const) {
+      expect(
+        pauseFailure(
+          refused('nextNoticeAt', MARKET_PAUSE_REFUSALS.nextNoticeAt.notAfterNow),
+          write,
+        ),
+      ).toEqual({
+        kind: 'field',
+        field: 'nextNoticeAt',
+        message: copy.errMarketPauseNoticeFuture,
+      });
+      expect(pauseFailure(refused('nextNoticeAt', 'invalid'), write)).toMatchObject({
+        field: 'nextNoticeAt',
+        message: copy.errMarketPauseNoticeTime,
+      });
+    }
+    for (const [path, refusal] of [
+      ['expectedRevision', MARKET_PAUSE_REFUSALS.expectedRevision.stale],
+      ['pause', MARKET_PAUSE_REFUSALS.pause.stale],
+      ['status', MARKET_PAUSE_REFUSALS.status.notPaused],
+    ] as const) {
+      expect(pauseFailure(refused(path, refusal), 'notice')).toEqual({
+        kind: 'alert',
+        refresh: true,
+        message: copy.errMarketPauseNoticeChanged,
+      });
+    }
   });
 });
 
@@ -721,9 +829,9 @@ describe('pauseFailure', () => {
       field: 'note',
       message: copy.errMarketPauseNote,
     });
-    expect(pauseFailure(refused('publicNoteConfirmed', 'Invalid input'), 'pause')).toEqual({
+    expect(pauseFailure(refused('publicNoticeConfirmed', 'Invalid input'), 'pause')).toEqual({
       kind: 'field',
-      field: 'publicNoteConfirmed',
+      field: 'publicNoticeConfirmed',
       message: copy.errMarketPausePublicNoteConfirm,
     });
     for (const [message, said] of [

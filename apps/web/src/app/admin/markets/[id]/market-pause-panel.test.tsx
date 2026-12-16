@@ -1,7 +1,12 @@
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { createRef } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
+import { adminMarketKey } from '@/hooks/use-admin-markets';
+import * as instant from '@/hooks/use-instant-reached';
+import { ME_QUERY_KEY } from '@/hooks/use-me';
 import {
+  ApiError,
   type AdminMarket,
   type AdminMarketPause,
   type MarketPauseDecisionPending,
@@ -9,9 +14,15 @@ import {
   type MarketSupplementLogEntry,
 } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
+import { getQueryClient } from '@/lib/query-client';
 import { PAUSE_REASON_HINT } from '@/lib/market-pause';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
-import { PauseDecisionFields, PauseFields } from './market-pause-dialogs';
+import {
+  PauseDecisionFields,
+  PauseFields,
+  applyPausePublication,
+  pausePublicationRefusal,
+} from './market-pause-dialogs';
 import { MarketPausePanel, PausePanelBody } from './market-pause-panel';
 
 const PAUSER = { id: 'pauser', nickname: '멈춘이' };
@@ -100,7 +111,7 @@ const open: AdminMarket = {
   },
   ruleVersions: [],
   supplement: { pending: null, log: [] },
-  pause: { history: [], pending: null, log: [] },
+  pause: { noticesSupported: true, history: [], pending: null, log: [] },
   cancel: { pending: null, log: [] },
   // Not judged (#152): no judgement, none waiting, the dispute window decided.
   judgementVersion: null,
@@ -151,7 +162,7 @@ const earlier: AdminMarketPause = {
 const paused: AdminMarket = {
   ...open,
   status: 'paused',
-  pause: { history: [lasting, earlier], pending: null, log: [] },
+  pause: { noticesSupported: true, history: [lasting, earlier], pending: null, log: [] },
 };
 
 const pending: MarketPauseDecisionPending = {
@@ -168,6 +179,7 @@ const pending: MarketPauseDecisionPending = {
 const waiting: AdminMarket = {
   ...paused,
   pause: {
+    noticesSupported: true,
     history: [lasting, earlier],
     pending,
     log: [
@@ -207,6 +219,138 @@ const isOff = (html: string, testId: string) => {
   expect(element, testId).toBeDefined();
   return Object.hasOwn(element?.attributes ?? {}, 'disabled');
 };
+
+describe('publication from a cached market detail', () => {
+  const key = adminMarketKey(paused.id);
+  const published = (revision: number): AdminMarket => ({
+    ...paused,
+    statusEventId: '9',
+    pause: {
+      ...paused.pause,
+      history: [
+        {
+          ...lasting,
+          notices: [
+            {
+              revision,
+              note: `안내 ${revision}`,
+              confirmedAt: '2026-11-06T03:00:00.000Z',
+              nextNoticeAt: '2026-11-07T03:00:00.000Z',
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  it.each([
+    { source: 'operator', read: ME_QUERY_KEY, status: 401, message: copy.errUnauthenticated },
+    { source: 'market', read: key, status: 403, message: copy.adminOnly },
+  ])(
+    'blocks publication after a failed $source read until that read succeeds',
+    async ({ read, status, message }) => {
+      const client = getQueryClient();
+      try {
+        client.setQueryData(ME_QUERY_KEY, { id: THIRD });
+        client.setQueryData(key, paused);
+        const data = client.getQueryData(read);
+        const failed = (error: Error) =>
+          client.fetchQuery({
+            queryKey: read,
+            queryFn: () => Promise.reject(error),
+            retry: false,
+            staleTime: 0,
+          });
+        expect(pausePublicationRefusal(client, paused.id)).toBeNull();
+        await expect(failed(new ApiError(status, undefined))).rejects.toMatchObject({ status });
+        expect(client.getQueryData(read)).toBe(data);
+        expect(pausePublicationRefusal(client, paused.id)).toBe(message);
+        await expect(failed(new Error('offline'))).rejects.toThrow('offline');
+        client.setQueryData(read, data);
+        expect(pausePublicationRefusal(client, paused.id)).toBe(message);
+        await client.fetchQuery({
+          queryKey: read,
+          queryFn: () => Promise.resolve(data),
+          staleTime: 0,
+        });
+        expect(pausePublicationRefusal(client, paused.id)).toBeNull();
+      } finally {
+        client.clear();
+      }
+    },
+  );
+
+  it('refreshes just this admin detail when an unseen deadline arrives and skips a deadline covered by the read', () => {
+    const timer = vi.spyOn(instant, 'useInstantReached');
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    const market = published(1);
+    const next = market.pause.history[0]!.notices![0]!.nextNoticeAt;
+    const due = Date.parse(next);
+    try {
+      draw(market, THIRD, due - 1);
+      expect(invalidate).not.toHaveBeenCalled();
+      const onReached = timer.mock.calls.find(([at]) => at === next)?.[2];
+      onReached?.();
+      expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: key, exact: true });
+      timer.mockClear();
+      const html = draw(market, THIRD, due);
+      expect(byTestId(html, 'market-pause-notice-overdue')?.text).toBe('갱신 대기');
+      expect(timer.mock.calls.some(([at]) => at === next)).toBe(false);
+    } finally {
+      timer.mockRestore();
+      invalidate.mockRestore();
+    }
+  });
+
+  const notice = published(2);
+  const pendingAfter = { ...notice, pause: { ...notice.pause, pending } };
+  const laterNotice = published(3);
+  const resumed = { ...open, statusEventId: '10' };
+  it.each([
+    {
+      change: 'unrelated trade count',
+      held: { ...open, tradeCount: 2 },
+      response: published(1),
+      expected: published(1),
+    },
+    {
+      change: 'unrelated decision',
+      held: { ...waiting, statusEventId: '9' },
+      response: notice,
+      expected: notice,
+    },
+    { change: 'previous notice', held: published(1), response: notice, expected: notice },
+    {
+      change: 'same notice with newer decision',
+      held: pendingAfter,
+      response: notice,
+      expected: pendingAfter,
+    },
+    { change: 'newer notice', held: laterNotice, response: notice, expected: laterNotice },
+    { change: 'resumption', held: resumed, response: notice, expected: resumed },
+  ])(
+    'keeps the latest published state after a concurrent $change and failed refetch',
+    async ({ held, response, expected }) => {
+      const client = getQueryClient();
+      client.setQueryData(key, held);
+      const observer = new QueryObserver(client, {
+        queryKey: key,
+        queryFn: () => Promise.reject(new Error('offline')),
+        retry: false,
+        refetchOnMount: false,
+      });
+      const stop = observer.subscribe(() => undefined);
+      try {
+        await applyPausePublication(client, response);
+        expect(observer.getCurrentResult().isRefetchError).toBe(true);
+        expect(client.getQueryData(key)).toEqual(expected);
+      } finally {
+        stop();
+        client.clear();
+      }
+    },
+  );
+});
 
 /**
  * 거래 일시 중단 as drawn (#114, ADR-0102; ADR-0093 decision 1 #173 items 1–4, the owner's answers
@@ -283,6 +427,72 @@ describe('PausePanelBody', () => {
     expect(isOff(html, 'market-pause-offer-pause')).toBe(false);
     expect(isOff(draw(market, undefined), 'market-pause-offer-pause')).toBe(true);
     expect(byTestId(html, 'market-pause-start')).toBeUndefined();
+  });
+
+  it('disables manual pauses on the old API, with no effect on resume or early close', () => {
+    const old = (market: AdminMarket) =>
+      draw({ ...market, pause: { ...market.pause, noticesSupported: undefined } }, THIRD);
+    expect(byTestId(old(open), 'market-pause-start')).toBeUndefined();
+    expect(byTestId(old(open), 'market-pause-unavailable')?.text).toBe(
+      copy.adminMarketPauseNoticesUnsupported,
+    );
+    expect(byTestId(old(paused), 'market-pause-notice-open')).toBeUndefined();
+    expect(isOff(old(paused), 'market-pause-request')).toBe(false);
+  });
+
+  it('marks a system pause without a notice, including while awaiting another decision', () => {
+    const system: AdminMarket = {
+      ...waiting,
+      pause: {
+        ...waiting.pause,
+        history: [{ ...lasting, pausedBy: null, reason: 'ledger_failure', notices: [] }],
+      },
+    };
+    const html = draw(system, THIRD);
+    expect(byTestId(html, 'market-pause-notice-missing')?.text).toBe('다음 안내 시각 필요');
+    expect(byTestId(html, 'market-pause-notice-next')).toBeUndefined();
+    expect(isOff(html, 'market-pause-notice-open')).toBe(false);
+    expect(isOff(html, 'market-pause-approve')).toBe(false);
+    expect(isOff(draw(system, REQUESTER.id, AFTER_CLOSE), 'market-pause-notice-open')).toBe(false);
+    expect(isOff(draw(system, undefined), 'market-pause-notice-open')).toBe(true);
+  });
+
+  it('shows the latest public sentence and times, keeping all notices in order after resumption', () => {
+    const first = {
+      revision: 1,
+      note: '첫 안내',
+      confirmedAt: '2026-11-05T03:00:00.000Z',
+      nextNoticeAt: '2026-11-05T04:00:00.000Z',
+    };
+    const last = {
+      revision: 2,
+      note: '새 소식을 확인하고 있습니다.',
+      confirmedAt: '2026-11-05T04:00:00.000Z',
+      nextNoticeAt: '2026-11-10T00:00:00.000Z',
+    };
+    const latest = { ...lasting, notices: [last, first] };
+    const market = { ...paused, pause: { ...paused.pause, history: [latest] } };
+    const html = draw(market, THIRD);
+    expect(byTestId(html, 'market-pause-notice-confirmed-at')?.text).toBe(
+      formatKst(last.confirmedAt),
+    );
+    expect(byTestId(html, 'market-pause-notice-next')?.text).toBe(formatKst(last.nextNoticeAt));
+    expect(byTestId(html, 'market-pause-notice-note')?.text).toBe(last.note);
+    expect(byTestId(html, 'market-pause-notice-overdue')?.text).toBe('갱신 대기');
+    expect(byTestId(html, 'market-pause-notice-missing')).toBeUndefined();
+    expect(
+      byTestId(draw(market, THIRD, BEFORE_CLOSE - 1), 'market-pause-notice-overdue'),
+    ).toBeUndefined();
+    const resumed = draw(
+      { ...open, pause: { ...open.pause, history: [{ ...earlier, notices: latest.notices }] } },
+      THIRD,
+    );
+    expect(byTestId(resumed, 'market-pause-notice-open')).toBeUndefined();
+    expect(byTestId(resumed, 'market-pause-history-0-notice-1-note')?.text).toBe(first.note);
+    expect(byTestId(resumed, 'market-pause-history-0-notice-2-note')?.text).toBe(last.note);
+    expect(resumed.indexOf('market-pause-history-0-notice-2')).toBeLessThan(
+      resumed.indexOf('market-pause-history-0-notice-1'),
+    );
   });
 
   it('shows the current pause whole and offers 재개·조기 마감 요청 on a paused market', () => {
@@ -512,9 +722,12 @@ describe('PauseFields', () => {
         note=""
         onNote={() => {}}
         noteError={null}
-        publicNoteConfirmed={false}
+        publicNoticeConfirmed={false}
         onPublicNoteConfirmed={() => {}}
         publicNoteError={null}
+        nextNoticeLocal=""
+        onNextNoticeLocal={() => {}}
+        nextNoticeError={null}
         publishedLocal=""
         onPublishedLocal={() => {}}
         publishedAtError={null}
@@ -531,6 +744,12 @@ describe('PauseFields', () => {
     }
     expect(byTestId(html, 'market-pause-note')).toBeDefined();
     expect(html).toContain(copy.adminMarketPauseNoteHint);
+    expect(html).toContain(copy.adminMarketPauseNoticeNextHint);
+    expect(byTestId(html, 'market-pause-next-notice-at')?.attributes).toMatchObject({
+      type: 'datetime-local',
+      required: '',
+      value: '',
+    });
     expect(byTestId(html, 'market-pause-public-note-confirmed')?.text).toContain(
       copy.adminMarketPausePublicNoteConfirm,
     );

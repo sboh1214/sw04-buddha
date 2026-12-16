@@ -19,6 +19,7 @@ import { AppError } from '../common/errors/app-error.js';
 import { keysetPredicate } from '../common/keyset.js';
 import { type Page } from '../wallet/wallet.service.js';
 import { type Executor } from './market-item-rules.js';
+import type { PauseNotices } from './market-pause-notices.js';
 
 /**
  * 거래 일시 중단·재개·조기 마감 (#114, ADR-0102; market-pause.ts in @buddha/shared and @buddha/db)
@@ -131,6 +132,7 @@ const decisionDecider = alias(profiles, 'pause_decision_decider');
 export async function readMarketPause(
   executor: Executor,
   marketId: string,
+  notices: PauseNotices,
 ): Promise<AdminMarketPauseState> {
   const pauses = await executor
     .select({
@@ -147,6 +149,7 @@ export async function readMarketPause(
     id: pause.id,
     reason: pause.reason,
     note: pause.note,
+    notices: notices.get(pause.id) ?? [],
     resultPublishedAt: pause.resultPublishedAt?.toISOString() ?? null,
     pausedAt: pause.pausedAt.toISOString(),
     pausedBy: pause.pausedBy === null ? null : actor(pause.pausedBy, pausedByNickname),
@@ -195,6 +198,7 @@ export async function readMarketPause(
   });
   const pending = log.find((entry) => entry.status === 'pending');
   return {
+    noticesSupported: true,
     history,
     pending:
       pending === undefined

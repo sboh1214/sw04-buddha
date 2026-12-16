@@ -23,6 +23,7 @@ import {
   adminMarketPauseDecisionItemSchema,
   adminMarketPauseSchema,
   adminMarketPauseStateSchema,
+  appendPauseNoticeBodySchema,
   approvePauseDecisionBodySchema,
   marketPauseDecisionLogEntrySchema,
   marketPauseDecisionPendingSchema,
@@ -114,6 +115,8 @@ describe('the pause and its next path (#114, ADR-0093 decision 1 #173 items 2·3
 
   it('names its refusals apart under each path, each a message a client maps', () => {
     expect(MARKET_PAUSE_REFUSALS).toEqual({
+      nextNoticeAt: { notAfterNow: 'not after now' },
+      expectedRevision: { stale: 'stale' },
       status: { notOpen: 'not open', notPaused: 'not paused' },
       closeAt: { closed: 'closed' },
       pause: { pending: 'pending', stale: 'stale' },
@@ -228,7 +231,8 @@ describe('the pause body', () => {
   const body = {
     reason: 'ledger_failure',
     note: ' 원장 대사가 맞지 않는다. ',
-    publicNoteConfirmed: true,
+    publicNoticeConfirmed: true,
+    nextNoticeAt: at,
     expectedAccountId: account,
   };
 
@@ -236,7 +240,8 @@ describe('the pause body', () => {
     expect(pauseMarketBodySchema.parse(body)).toEqual({
       reason: 'ledger_failure',
       note: '원장 대사가 맞지 않는다.',
-      publicNoteConfirmed: true,
+      publicNoticeConfirmed: true,
+      nextNoticeAt: at,
       expectedAccountId: account,
     });
     for (const reason of ['ledger_failure', 'basis_change']) {
@@ -249,16 +254,61 @@ describe('the pause body', () => {
     ).toEqual({
       reason: 'early_result',
       note: '원장 대사가 맞지 않는다.',
-      publicNoteConfirmed: true,
+      publicNoticeConfirmed: true,
+      nextNoticeAt: at,
       resultPublishedAt: at,
       expectedAccountId: account,
     });
   });
 
+  it('requires a time on both writes and a confirmed, revision-bound update', () => {
+    const update = { ...body, pauseId, expectedRevision: 0 };
+    expect(appendPauseNoticeBodySchema.parse(update)).toMatchObject({
+      pauseId,
+      expectedRevision: 0,
+      nextNoticeAt: at,
+    });
+    for (const nextNoticeAt of [undefined, null, '', 'not an instant', '2027-01-01']) {
+      expect(pauseMarketBodySchema.safeParse({ ...body, nextNoticeAt }).success).toBe(false);
+      expect(appendPauseNoticeBodySchema.safeParse({ ...update, nextNoticeAt }).success).toBe(
+        false,
+      );
+    }
+    for (const invalid of [
+      { expectedRevision: -1 },
+      { expectedRevision: 0.5 },
+      { publicNoticeConfirmed: false },
+      { note: '  ' },
+      { expectedAccountId: undefined },
+      { pauseId: 'invalid' },
+    ]) {
+      expect(appendPauseNoticeBodySchema.safeParse({ ...update, ...invalid }).success).toBe(false);
+    }
+  });
+
+  it('requires visible text on both the initial announcement and its updates', () => {
+    for (const note of ['\u3164', ' \u200b\u2800\ufe0f ', '\u{1d159}']) {
+      expect(paths(pauseMarketBodySchema.safeParse({ ...body, note }))).toEqual(['note']);
+      expect(
+        paths(
+          appendPauseNoticeBodySchema.safeParse({
+            ...body,
+            pauseId,
+            expectedRevision: 1,
+            note,
+          }),
+        ),
+      ).toEqual(['note']);
+    }
+    expect(pauseMarketBodySchema.parse({ ...body, note: ' 자료 확인 중\u200b ' }).note).toBe(
+      '자료 확인 중\u200b',
+    );
+  });
+
   it('requires a literal public-note acknowledgement from new clients', () => {
-    for (const publicNoteConfirmed of [undefined, null, false, 'true', 1]) {
-      expect(paths(pauseMarketBodySchema.safeParse({ ...body, publicNoteConfirmed }))).toEqual([
-        'publicNoteConfirmed',
+    for (const publicNoticeConfirmed of [undefined, null, false, 'true', 1]) {
+      expect(paths(pauseMarketBodySchema.safeParse({ ...body, publicNoticeConfirmed }))).toEqual([
+        'publicNoticeConfirmed',
       ]);
     }
   });

@@ -5,7 +5,9 @@ import { LiveBackgroundSection } from '@/components/market/live-background-secti
 import { LiveCoreRules, LiveRulesSection } from '@/components/market/live-rules-section';
 import { ProbabilityDisplay } from '@/components/market/probability-display';
 import { copy } from '@/copy';
+import * as instant from '@/hooks/use-instant-reached';
 import { ApiError, type Market, type MarketJudgementDelay, type MarketNewsItem } from '@/lib/api';
+import { formatInTimeZone, SEOUL_TIME_ZONE } from '@/lib/datetime';
 import { canShareMarket, delta24h, marketRefreshNotice } from '@/lib/market-detail';
 import { dehydratePublic, marketKey, relatedMarketsKey } from '@/lib/market-keys';
 import { applyStatus, applyTick } from '@/lib/market-live';
@@ -157,6 +159,115 @@ const record: MarketJudgementDelay = {
 
 const notice = (market: Market, now?: number) =>
   renderWithQueries(<StatusNotice market={market} now={now} />);
+
+describe('public pause notice (#462)', () => {
+  const first = {
+    revision: 1,
+    note: '발표 기준의 변경 여부를 확인하고 있습니다.',
+    confirmedAt: '2026-11-10T04:10:00.000Z',
+    nextNoticeAt: '2026-11-10T06:10:00.000Z',
+  };
+  const latest = {
+    revision: 2,
+    note: '발표 자료를 다시 확인했습니다.\n다음 발표를 기다리고 있습니다.',
+    confirmedAt: '2026-11-10T06:00:00.000Z',
+    nextNoticeAt: '2026-11-10T08:10:00.000Z',
+    adminId: 'private-account-marker',
+    internalNote: 'private-investigation-marker',
+  };
+  type Pause = Market['judgingRecord']['pauses'][number];
+  const pause: Pause = {
+    pausedAt: first.confirmedAt,
+    note: first.note,
+    reason: 'basis_change',
+    notices: [latest, first],
+    resultPublishedAt: null,
+    reviewResult: null,
+    endKind: null,
+    endedAt: null,
+  };
+  const waiting = (value: Pause = pause): Market => ({
+    ...delayed,
+    status: 'paused',
+    judgementDelayed: false,
+    judgingRecord: { ...delayed.judgingRecord, pauses: [value] },
+  });
+  const due = Date.parse(latest.nextNoticeAt);
+
+  it('shows only the newest public note and both times, even after an earlier notice was due', () => {
+    const html = notice(waiting(), due - 1);
+    expect(byTestId(html, 'market-detail-pause-reason')?.text).toBe(latest.note);
+    expect(html).not.toContain(first.note);
+    expect(html).not.toContain(latest.adminId);
+    expect(html).not.toContain(latest.internalNote);
+    for (const [id, timestamp, label] of [
+      ['confirmed-at', latest.confirmedAt, '확인 시각'],
+      ['next', latest.nextNoticeAt, '다음 안내 예정 시각'],
+    ] as const) {
+      expect(byTestId(html, 'market-detail-pause-rows')?.text).toContain(label);
+      expect(byTestId(html, `market-detail-pause-${id}-viewer-zone`)?.text).toBe(
+        formatInTimeZone(timestamp, SEOUL_TIME_ZONE),
+      );
+    }
+    expect(byTestId(html, 'market-detail-pause-next-passed')).toBeUndefined();
+  });
+
+  it('uses the server instant on first paint and an anchored timer until due', () => {
+    const timer = vi.spyOn(instant, 'useInstantReached');
+    try {
+      for (const now of [due, due + 1]) {
+        const html = notice(waiting(), now);
+        expect(byTestId(html, 'market-detail-pause-next-passed')?.text).toBe('갱신 대기');
+        expect(byTestId(html, 'market-detail-pause-reason')?.text).toBe(latest.note);
+        expect(timer).not.toHaveBeenCalledWith(latest.nextNoticeAt, now, expect.any(Function));
+      }
+      timer.mockImplementation((at) => at === latest.nextNoticeAt);
+      const reached = notice(waiting(), due - 1);
+      expect(timer).toHaveBeenCalledWith(latest.nextNoticeAt, due - 1, expect.any(Function));
+      expect(byTestId(reached, 'market-detail-pause-next-passed')?.text).toBe('갱신 대기');
+      const later = { ...latest, revision: 3, nextNoticeAt: '2026-11-10T10:00:00.000Z' };
+      const replaced = notice(waiting({ ...pause, notices: [later, latest, first] }), due);
+      expect(byTestId(replaced, 'market-detail-pause-next-passed')).toBeUndefined();
+    } finally {
+      timer.mockRestore();
+    }
+  });
+
+  it('keeps a public explanation for old and system pauses without inventing a schedule', () => {
+    const cases: [Pause, string][] = [
+      [{ ...pause, notices: undefined }, first.note],
+      [
+        { ...pause, notices: [], reason: 'ledger_failure', tradeCheck: true, note: null },
+        copy.pauseReasonTradeCheck,
+      ],
+      [
+        { ...pause, notices: [], reason: 'ledger_failure', note: null },
+        copy.pauseReasonLedgerFailure,
+      ],
+    ];
+    for (const [value, explanation] of cases) {
+      const html = notice(waiting(value), due);
+      expect(byTestId(html, 'market-detail-pause-reason')?.text).toBe(explanation);
+      expect(byTestId(html, 'market-detail-pause-confirmed-at')).toBeUndefined();
+      expect(byTestId(html, 'market-detail-pause-next')).toBeUndefined();
+      expect(html).not.toContain('갱신 대기');
+    }
+  });
+
+  it('hides historical and withdrawn details when no current public pause is confirmed', () => {
+    for (const value of [
+      { ...waiting(), judgingRecordStale: true },
+      { ...waiting(), publicReadRejected: true },
+      { ...waiting(), status: 'closed' as const },
+      waiting({ ...pause, endKind: 'resumed', endedAt: latest.nextNoticeAt }),
+    ]) {
+      const html = notice(value, due);
+      expect(byTestId(html, 'market-detail-pause-rows')).toBeUndefined();
+      expect(html).not.toContain(latest.note);
+      expect(html).not.toContain('갱신 대기');
+    }
+  });
+});
 
 describe('MarketRefreshAlert: stale public history (#24)', () => {
   it('keeps a withdrawn market unshareable until another public detail read succeeds', async () => {

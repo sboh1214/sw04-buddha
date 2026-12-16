@@ -13,6 +13,7 @@ import {
   type MarketPauseReviewResult,
   type MarketStatus,
   STORABLE_INSTANT_MIN,
+  hasVisibleText,
   pauseDecisionRefusal,
   pauseReasonClosesEarlyOnly,
   pauseReasonNeedsPublishedAt,
@@ -31,7 +32,7 @@ import {
   validationField,
   validationMessage,
 } from './api';
-import { kstLocalToIso } from './datetime';
+import { isoToKstLocal, kstLocalToIso } from './datetime';
 import { type EventRow, PAUSE_REASON_LABEL, PAUSE_REVIEW_RESULT_LABEL } from './market-admin';
 import { reviewReasonDraft } from './market-review';
 
@@ -118,14 +119,68 @@ function closeHasCome(closeAt: string, at: number): boolean {
  * `readAt`, the instant the row was read (a market stays OPEN past its close until the worker
  * closes it, and the API refuses a pause then by its clock). `null` when it is offered.
  */
-export type PauseUnavailable = 'status' | 'closed';
+export type PauseUnavailable = 'status' | 'closed' | 'unsupported';
 
 export function pauseUnavailable(
-  market: Pick<AdminMarket, 'status' | 'closeAt'>,
+  market: Pick<AdminMarket, 'status' | 'closeAt' | 'pause'>,
   readAt: number,
 ): PauseUnavailable | null {
   if (market.status !== 'open') return 'status';
-  return closeHasCome(market.closeAt, readAt) ? 'closed' : null;
+  if (closeHasCome(market.closeAt, readAt)) return 'closed';
+  // The old API silently strips an unfamiliar nextNoticeAt on manual pause.
+  return market.pause.noticesSupported === true ? null : 'unsupported';
+}
+
+// A notice describes the current pause, even past close while the worker has
+// yet to end it. A pending resume or early close is independent of its updates.
+export function pauseNoticeTarget(market: Pick<AdminMarket, 'status' | 'pause'>) {
+  const pause = currentPause(market);
+  if (!pause || market.status !== 'paused' || market.pause.noticesSupported !== true) return null;
+  return { pauseId: pause.id, expectedRevision: pause.notices?.[0]?.revision ?? 0 };
+}
+
+export function pauseNoticeChanged(
+  pinned: ReturnType<typeof pauseNoticeTarget>,
+  market: Pick<AdminMarket, 'status' | 'pause'>,
+): boolean {
+  const current = pauseNoticeTarget(market);
+  return (
+    !pinned ||
+    pinned.pauseId !== current?.pauseId ||
+    pinned.expectedRevision !== current.expectedRevision
+  );
+}
+
+function publicPauseNote(text: string) {
+  const { reason, error } = reviewReasonDraft(text);
+  return { reason, valid: error === null && hasVisibleText(reason) };
+}
+
+// The same explicit publication and next update are required for a manual
+// pause (including a prefilled offer) and every later notice. DB time is final.
+export function pauseNoticeDraft(
+  text: string,
+  confirmed: boolean,
+  nextLocal: string,
+  now: number = Date.now(),
+) {
+  const note = publicPauseNote(text);
+  const next = kstLocalToIso(nextLocal);
+  let error: string | null = null;
+  if (nextLocal !== '') {
+    if (
+      next === null ||
+      isoToKstLocal(next) !== nextLocal ||
+      Date.parse(next) < Date.parse(STORABLE_INSTANT_MIN)
+    )
+      error = copy.errMarketPauseNoticeTime;
+    else if (Date.parse(next) <= now) error = copy.errMarketPauseNoticeFuture;
+  }
+  const nextNoticeAt = error === null ? next : null;
+  const publication =
+    confirmed && note.valid && nextNoticeAt !== null ? { note: note.reason, nextNoticeAt } : null;
+  const noteError = text !== '' && !note.valid ? copy.errMarketPauseNote : null;
+  return { publication, nextNoticeAt, error, noteError };
 }
 
 /**
@@ -335,7 +390,7 @@ export function pauseDraft(
   publishedAtError: string | null;
 } {
   const reason = choiceOf(MARKET_PAUSE_REASONS, value);
-  const note = reviewReasonDraft(noteText);
+  const note = publicPauseNote(noteText);
   const needsInstant = reason !== null && pauseReasonNeedsPublishedAt(reason);
   const typed = needsInstant ? kstLocalToIso(publishedLocal) : null;
   let publishedAtError: string | null = null;
@@ -348,7 +403,7 @@ export function pauseDraft(
   }
   const resultPublishedAt = publishedAtError === null ? typed : null;
   return {
-    ready: reason !== null && note.error === null && (!needsInstant || resultPublishedAt !== null),
+    ready: reason !== null && note.valid && (!needsInstant || resultPublishedAt !== null),
     reason,
     note: note.reason,
     resultPublishedAt,
@@ -457,7 +512,7 @@ const PAUSE_REFUSAL_MESSAGES: Readonly<Record<ApprovalRefusal, string>> = {
  * decision of it (its approval, 반려 or 철회) — the last two's `reason` is the text. The request
  * and its approval each meet `pause` 'stale', and say it in their own words.
  */
-export type PauseWrite = 'pause' | 'request' | 'decision';
+export type PauseWrite = 'pause' | 'notice' | 'request' | 'decision';
 
 /**
  * The fields of the pause's dialogs a refusal can land under. Not the review result: both its
@@ -465,7 +520,13 @@ export type PauseWrite = 'pause' | 'request' | 'decision';
  * confirm off until the pair is one the pause's reason allows (`pauseDecisionDraft`).
  */
 export type PauseField =
-  'pauseReason' | 'note' | 'publicNoteConfirmed' | 'resultPublishedAt' | 'path' | 'reason';
+  | 'pauseReason'
+  | 'note'
+  | 'publicNoticeConfirmed'
+  | 'resultPublishedAt'
+  | 'nextNoticeAt'
+  | 'path'
+  | 'reason';
 
 /**
  * Where a refused pause write is said (#114):
@@ -527,6 +588,7 @@ export function pauseFailure(error: unknown, write: PauseWrite): PauseFailure {
         true,
       );
     case 'status':
+      if (write === 'notice') return alert(copy.errMarketPauseNoticeChanged, true);
       return alert(
         write === 'pause' ? copy.errMarketPauseStatus : copy.errMarketPauseDecisionStatus,
         true,
@@ -536,7 +598,11 @@ export function pauseFailure(error: unknown, write: PauseWrite): PauseFailure {
         write === 'pause' ? copy.errMarketPauseClosed : copy.errMarketPauseDecisionClosed,
         true,
       );
+    case 'expectedRevision':
+    case 'pauseId':
+      return alert(copy.errMarketPauseNoticeChanged, true);
     case 'pause':
+      if (write === 'notice') return alert(copy.errMarketPauseNoticeChanged, true);
       if (message !== refused.pause.stale) return alert(copy.errMarketPauseDecisionPending, true);
       // The pause the request names (the screen's) was resumed and the market paused again: ask
       // again on the pause now. The approval's is the request's own pause: 반려 or 철회 ends it.
@@ -552,8 +618,15 @@ export function pauseFailure(error: unknown, write: PauseWrite): PauseFailure {
         : field('reason', copy.errMarketReviewReason);
     case 'note':
       return field('note', copy.errMarketPauseNote);
-    case 'publicNoteConfirmed':
-      return field('publicNoteConfirmed', copy.errMarketPausePublicNoteConfirm);
+    case 'publicNoticeConfirmed':
+      return field('publicNoticeConfirmed', copy.errMarketPausePublicNoteConfirm);
+    case 'nextNoticeAt':
+      return field(
+        'nextNoticeAt',
+        message === refused.nextNoticeAt.notAfterNow
+          ? copy.errMarketPauseNoticeFuture
+          : copy.errMarketPauseNoticeTime,
+      );
     case 'resultPublishedAt':
       switch (message) {
         case refused.resultPublishedAt.required:
