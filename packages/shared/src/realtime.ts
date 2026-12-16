@@ -429,6 +429,9 @@ export const REALTIME_MESSAGES_PER_WINDOW = 120;
  */
 export const RESYNC_EVENT = 'realtime:resync';
 
+/** Direct gateway reply to the connecting socket only. No Redis fan-out. */
+export const ACCOUNT_MATCH_EVENT = 'realtime:account-match';
+
 /**
  * Gateway-only error channel: the answer to a `subscribe`/`unsubscribe` the gateway refused,
  * carrying the same `{ error: { code, message, details? } }` envelope a REST route would

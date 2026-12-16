@@ -27,6 +27,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import {
+  retryDisputeIdentity,
   useDisputeOpen,
   useMyMarketDispute,
   useRetractDispute,
@@ -35,13 +36,14 @@ import {
 import { useMarketSocket } from '@/hooks/use-market-socket';
 import { useMarket } from '@/hooks/use-markets';
 import { useMe } from '@/hooks/use-me';
-import { type Market, type MyDispute } from '@/lib/api';
+import { type Market } from '@/lib/api';
 import {
   DISPUTE_REFUSAL_TEXT,
   type DisputeFormValues,
   EMPTY_DISPUTE_FORM,
   MY_DISPUTES_PATH,
   disputeDraft,
+  disputeLoginPath,
   disputeRetractFailureMessage,
   disputeScreenView,
   disputeSubmitFailure,
@@ -51,6 +53,7 @@ import { MARKET_RESULT_LABEL, MARKET_STATUS_PALETTE } from '@/lib/market-admin';
 import { judgingRecordPath } from '@/lib/market-detail';
 import { marketKey } from '@/lib/market-keys';
 import { marketStatusLabel } from '@/lib/market-status';
+import { useSession } from '@/lib/use-session';
 
 /**
  * 판정 이의 제출 (#175, ADR-0104; ADR-0093 decision 1 #173 items 5·6·7·13): the market it is about —
@@ -209,6 +212,12 @@ function DisputeMarketCard({ market }: { market: Market }) {
 function DisputeStanding({ market, open }: { market: Market; open: boolean }) {
   const me = useMe();
   const [accountChanged, setAccountChanged] = useState<string | null>(null);
+  // An in-place sign-out never passes through the page's server redirect.
+  // Check the session even before the cache guard has removed the old profile.
+  if (me.isPending) {
+    return <Skeleton height="40" borderRadius="card" data-testid="dispute-standing-pending" />;
+  }
+  if (!me.isLoggedIn) return <DisputeSessionState slug={market.slug} />;
   if (me.data !== undefined) {
     return (
       <DisputeBody
@@ -221,10 +230,59 @@ function DisputeStanding({ market, open }: { market: Market; open: boolean }) {
       />
     );
   }
-  if (me.isLoggedIn && me.isError) {
-    return <EmptyState message={copy.errProfileLoad} data-testid="dispute-profile-failed" />;
+  return <DisputeProfileFailure marketId={market.id} />;
+}
+
+function DisputeSessionState({ slug }: { slug: string }) {
+  const { error, refetch } = useSession();
+  // A failed first lookup and an expired session can both have null data.
+  // Better Auth clears the session on a 401, but a network error proves nothing.
+  if (error && error.status !== 401) {
+    return (
+      <EmptyState
+        message={copy.errProfileLoad}
+        action={
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>
+            {copy.retry}
+          </Button>
+        }
+        data-testid="dispute-session-failed"
+      />
+    );
   }
-  return <Skeleton height="40" borderRadius="card" data-testid="dispute-standing-pending" />;
+  return (
+    <EmptyState
+      message={copy.errUnauthenticated}
+      action={
+        <Button asChild size="sm" variant="outline">
+          <NextLink href={disputeLoginPath(slug) as Route} data-testid="dispute-login-link">
+            {copy.login}
+          </NextLink>
+        </Button>
+      }
+      data-testid="dispute-signed-out"
+    />
+  );
+}
+
+function DisputeProfileFailure({ marketId }: { marketId: string }) {
+  const client = useQueryClient();
+  const { refetch } = useSession();
+  return (
+    <EmptyState
+      message={copy.errProfileLoad}
+      action={
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void retryDisputeIdentity(client, marketId, refetch)}
+        >
+          {copy.retry}
+        </Button>
+      }
+      data-testid="dispute-profile-failed"
+    />
+  );
 }
 
 function DisputeBody({
@@ -259,20 +317,21 @@ function DisputeBody({
     judgementVersion: market.judgementVersion,
     open,
     standing: standing.data,
-    // A refetch's failure counts only while what is held is another version's.
-    failed: standing.isLoadingError || (stale && standing.isRefetchError),
+    // A refusal hides a previously verified standing even at the same version.
+    failed: standing.refused || standing.isLoadingError || (stale && standing.isRefetchError),
   });
   const own = stale ? null : (standing.data?.dispute ?? null);
   // The submit lives here, not in the form: a sent dispute turns the standing to 'duplicate' and
   // the form goes before the mutation settles, which would take its `mutate` callbacks with it.
   const submit = useSubmitDispute();
   const retract = useRetractDispute();
-  const [retracting, setRetracting] = useState<MyDispute | null>(null);
+  const [retracting, setRetracting] = useState<string | null>(null);
+  const target = own?.retractable && retracting === own.id ? own : null;
   const confirmRetract = () => {
-    if (retracting === null) return;
+    if (target === null) return;
     retract.mutate(
       // The account the screen was drawn for rides along (`expectedAccountId`, A-PG-24).
-      { id: retracting.id, marketId: market.id, expectedAccountId: accountId },
+      { id: target.id, marketId: market.id, expectedAccountId: accountId },
       {
         onSuccess: () => {
           toaster.create({ type: 'success', title: copy.disputeRetracted });
@@ -305,7 +364,7 @@ function DisputeBody({
               <Alert.Description>{copy.disputeLoadFailed}</Alert.Description>
             </Alert.Content>
           </Alert.Root>
-          <Button size="sm" variant="outline" onClick={() => void standing.refetch()}>
+          <Button size="sm" variant="outline" onClick={() => void standing.retry()}>
             {copy.retry}
           </Button>
         </Stack>
@@ -339,11 +398,11 @@ function DisputeBody({
           showMarket={false}
           accountKnown
           deadlineOpen={open}
-          onRetract={() => setRetracting(own)}
+          onRetract={() => setRetracting(own.id)}
         />
       )}
       <DisputeRetractDialog
-        dispute={retracting}
+        dispute={target}
         pending={retract.isPending}
         confirmDisabled={false}
         onClose={() => setRetracting(null)}

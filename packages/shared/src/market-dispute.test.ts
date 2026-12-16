@@ -37,6 +37,7 @@ import {
   isHoldingDisputeStatus,
   marketDisputeStatusSchema,
   myDisputeSchema,
+  myDisputesPageMetaSchema,
   myMarketDisputeSchema,
   retractDisputeBodySchema,
   submitDisputeBodySchema,
@@ -408,12 +409,41 @@ describe('the read models', () => {
     expect(paths(myDisputeSchema.safeParse({ ...mine, closedAt: 'today' }))).toEqual(['closedAt']);
   });
 
+  it('requires the session account on dispute pages even if there are no rows', () => {
+    const page = shared.pageEnvelopeWithMeta(myDisputeSchema, myDisputesPageMetaSchema);
+    const meta = { accountId: account, nextCursor: null };
+    expect(page.parse({ data: [], meta })).toEqual({ data: [], meta });
+    for (const accountId of [undefined, '', null]) {
+      expect(paths(page.safeParse({ data: [], meta: { ...meta, accountId } }))).toEqual([
+        'meta.accountId',
+      ]);
+    }
+  });
+
   it('tells the screen the member’s standing, the version read and their dispute', () => {
-    const open = { eligibility: 'eligible', judgementVersion: 1, dispute: null };
+    const open = {
+      accountId: account,
+      eligibility: 'eligible',
+      judgementVersion: 1,
+      dispute: null,
+    };
     expect(myMarketDisputeSchema.parse(open)).toEqual(open);
-    const submitted = { eligibility: 'duplicate', judgementVersion: 1, dispute: mine };
+    for (const accountId of [undefined, '']) {
+      expect(paths(myMarketDisputeSchema.safeParse({ ...open, accountId }))).toEqual(['accountId']);
+    }
+    const submitted = {
+      accountId: account,
+      eligibility: 'duplicate',
+      judgementVersion: 1,
+      dispute: mine,
+    };
     expect(myMarketDisputeSchema.parse(submitted)).toEqual(submitted);
-    const unjudged = { eligibility: 'not_provisional', judgementVersion: null, dispute: null };
+    const unjudged = {
+      accountId: account,
+      eligibility: 'not_provisional',
+      judgementVersion: null,
+      dispute: null,
+    };
     expect(myMarketDisputeSchema.parse(unjudged)).toEqual(unjudged);
     expect(paths(myMarketDisputeSchema.safeParse({ ...open, eligibility: 'restricted' }))).toEqual([
       'eligibility',
@@ -546,6 +576,7 @@ describe('the names', () => {
       'DecideDisputeBody',
       'DisputeMarket',
       'MyDispute',
+      'MyDisputesPageMeta',
       'MyMarketDispute',
       'AdminMarketDispute',
       'AdminMarketDisputes',
@@ -560,6 +591,7 @@ describe('the names', () => {
           submit: submitDisputeBodySchema,
           decide: decideDisputeBodySchema,
           mine: myDisputeSchema,
+          list: shared.pageEnvelopeWithMeta(myDisputeSchema, myDisputesPageMetaSchema),
           standing: myMarketDisputeSchema,
           queue: adminDisputeQueueItemSchema,
           refused: disputeNotAllowedDetailsSchema,

@@ -1,3 +1,4 @@
+import { type OrderOwner, orderQuoteOf, quoteOrder } from '@buddha/shared';
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
 import { type Order, type OrderQuote, type PlaceOrderBody } from './api';
@@ -9,9 +10,11 @@ import {
   formatContractPrice,
   immediateFillNotice,
   neededCoinOf,
+  partialFillNotice,
   quoteRows,
   requestSummary,
   resultRows,
+  reviewPriceLimit,
   voidPayoutLine,
 } from './order-confirm';
 import { type OrderTerms } from './order-panel';
@@ -151,11 +154,15 @@ describe('confirmRows: every row of 확인 (ADR-0140 결정 2-8)', () => {
       ['unfilled', copy.orderUnfilledIoc],
     ]);
     expect(labelOf(rows, 'size')).toBe(copy.orderBudget);
-    expect(confirmNotes({ terms: budget })).toEqual([
+    expect(confirmNotes({ terms: budget, quote: quote() })).toEqual([
       copy.orderQuoteNotice,
+      copy.orderReviewAverage,
       copy.orderBudgetNotice,
     ]);
-    expect(confirmNotes({ terms: terms() })).toEqual([copy.orderQuoteNotice]);
+    expect(confirmNotes({ terms: terms(), quote: quote() })).toEqual([
+      copy.orderQuoteNotice,
+      copy.orderReviewAverage,
+    ]);
   });
 
   it('지정가 매수: now and resting apart, the whole’s payment, payout, net and VOID (D5, D6, D8)', () => {
@@ -195,7 +202,7 @@ describe('confirmRows: every row of 확인 (ADR-0140 결정 2-8)', () => {
     // The payment is the part that fills now, and says so (결정 2-23).
     expect(labelOf(rows, 'pay')).toBe(copy.orderPayImmediate);
     expect(immediateFillNotice(frozen)).toBe(
-      `${copy.orderImmediateNoticeHead} 1계약${copy.orderImmediateNoticeTail}`,
+      `${copy.orderImmediateNoticeHead} 1계약${copy.orderImmediateNoticeTail} ${copy.orderReviewSelfTradeRisk}`,
     );
   });
 
@@ -205,13 +212,13 @@ describe('confirmRows: every row of 확인 (ADR-0140 결정 2-8)', () => {
       quote: quote({ protectedLimitPriceCoin: 35, filledAmountCoin: '80', maxSpendCoin: null }),
     });
     expect(table(rows)).toEqual([
+      ['pay', '80 Coin'],
       ['contract', 'YES 매도'],
       ['kind', copy.orderKindIoc],
       ['size', '2계약'],
       ['limit', '35.00 Coin'],
       ['filled', '2계약'],
       ['avg', '40.00 Coin'],
-      ['pay', '80 Coin'],
       ['fee', '0 Coin'],
       ['unfilled', copy.orderUnfilledIoc],
     ]);
@@ -233,6 +240,7 @@ describe('confirmRows: every row of 확인 (ADR-0140 결정 2-8)', () => {
       }),
     };
     expect(table(confirmRows(frozen))).toEqual([
+      ['pay', '0 Coin'],
       ['contract', 'NO 매도'],
       ['kind', copy.orderKindGtc],
       ['size', '2계약'],
@@ -240,7 +248,6 @@ describe('confirmRows: every row of 확인 (ADR-0140 결정 2-8)', () => {
       ['immediate', '0계약'],
       ['resting', '2계약'],
       ['avg', copy.orderNone],
-      ['pay', '0 Coin'],
       ['min-receive', '120 Coin'],
       ['fee', '0 Coin'],
       ['unfilled', copy.orderUnfilledGtc],
@@ -248,6 +255,139 @@ describe('confirmRows: every row of 확인 (ADR-0140 결정 2-8)', () => {
     expect(labelOf(confirmRows(frozen), 'pay')).toBe(copy.orderReceiveImmediate);
     // Nothing fills at once: no D8 line.
     expect(immediateFillNotice(frozen)).toBeNull();
+  });
+
+  it.each(['ioc', 'gtc'] as const)(
+    'keeps the input order and leads the %s sell review with immediate proceeds',
+    (timeInForce) => {
+      const sale = {
+        terms: terms({ side: 'sell', timeInForce, qty: 5 }),
+        quote: quote({ protectedLimitPriceCoin: 60, remainingQty: 3, maxSpendCoin: null }),
+      };
+      expect(confirmRows(sale)[0]).toEqual({
+        id: 'pay',
+        label: timeInForce === 'gtc' ? copy.orderReceiveImmediate : copy.orderReceive,
+        value: '126 Coin',
+      });
+      expect(quoteRows(sale).at(-1)?.id).toBe('pay');
+      expect(reviewPriceLimit(sale)).toContain('60.00 Coin보다 싸게 팔지 않습니다.');
+      expect(partialFillNotice(sale)).toContain('5계약 중 지금은 2계약만');
+      expect(partialFillNotice(sale)).toContain(
+        timeInForce === 'gtc' ? '3계약은 한도가격에 대기' : '3계약은 바로 취소',
+      );
+    },
+  );
+
+  it('keeps unspent budget, a full fill and a waiting order distinct from a partial quantity fill', () => {
+    expect(partialFillNotice({ terms: terms(), quote: quote() })).toBeNull();
+    expect(
+      partialFillNotice({
+        terms: terms({ qty: undefined, budgetCoin: '150' }),
+        quote: quote({ unspentCoin: '24', remainingQty: null, stop: 'budget_spent' }),
+      }),
+    ).toBeNull();
+    const waiting = {
+      terms: terms({ timeInForce: 'gtc', limitPriceCoin: 50 }),
+      quote: quote({ filledQty: 0, filledAmountCoin: '0', remainingQty: 2, status: 'open' }),
+    };
+    expect(partialFillNotice(waiting)).toBeNull();
+    expect(confirmNotes(waiting)).toEqual([copy.orderQuoteNotice]);
+  });
+
+  it.each([2, 3])(
+    'warns on an anonymous GTC quote crossing the buyer’s own order (qty %i)',
+    (qty) => {
+      const me = { id: 'me', human: true };
+      const book = [{ id: 'seller', human: true }, me].map((owner, i) => ({
+        id: String(i + 1),
+        owner,
+        outcome: 'YES' as const,
+        side: 'sell' as const,
+        priceCoin: 60,
+        remainingQty: 1,
+        arrival: i + 1,
+      }));
+      const order = {
+        outcome: 'YES',
+        side: 'buy',
+        timeInForce: 'gtc',
+        limitPriceCoin: 62,
+        qty,
+      } as const;
+      const read = (owner: OrderOwner | null) => {
+        const answer = quoteOrder(
+          book,
+          {
+            now: new Date('2026-11-01'),
+            closeAt: new Date('2026-11-02'),
+            status: 'open',
+            widthTicks: 2,
+          },
+          { ...order, budgetCoin: null },
+          owner,
+        );
+        if (answer.kind !== 'quoted') throw new Error('Expected an open market');
+        return orderQuoteOf(answer.figures);
+      };
+      const publicQuote = read(null);
+      expect(publicQuote).toMatchObject({
+        filledQty: 2,
+        cancelReason: null,
+        remainingQty: qty - 2,
+      });
+      expect(read(me)).toMatchObject({
+        filledQty: 1,
+        cancelReason: 'self_trade',
+        remainingQty: qty - 1,
+      });
+      const frozen = { terms: order, quote: publicQuote };
+      const line = qty === 3 ? partialFillNotice(frozen) : immediateFillNotice(frozen);
+      expect(line).toContain('체결될 수 있습니다.');
+      expect(line).toContain('내 대기 주문과 먼저 만나면 이번 주문이 거절');
+      expect(line).toContain('일부 체결 후에 만나면 남은 수량이 취소');
+      expect(line).not.toContain('대기합니다.');
+    },
+  );
+
+  it.each(['price_limit', 'no_quote'] as const)(
+    'flags only a positive budget fill cancelled at %s',
+    (stop) => {
+      const budget = terms({ qty: undefined, budgetCoin: '500' });
+      const short = quote({
+        remainingQty: null,
+        unspentCoin: '374',
+        maxSpendCoin: '500',
+        status: 'cancelled',
+        cancelReason: 'ioc_remainder',
+        stop,
+      });
+      const notice = partialFillNotice({ terms: budget, quote: short });
+      expect(notice).toContain('부분 체결');
+      expect(notice).toContain('2계약만 체결될 수 있습니다.');
+      expect(notice).toContain(stop === 'price_limit' ? '가격 보호 한도' : '매도호가가 부족');
+      expect(notice).not.toContain('요청한');
+      expect(partialFillNotice({ terms: budget, quote: { ...short, filledQty: 0 } })).toBeNull();
+      expect(
+        partialFillNotice({ terms: budget, quote: { ...short, cancelReason: null } }),
+      ).toBeNull();
+    },
+  );
+
+  it('does not say the cancelled remainder of a self-trade rests on the book', () => {
+    const stopped = {
+      terms: terms({ timeInForce: 'gtc', qty: 3, limitPriceCoin: 65 }),
+      quote: quote({
+        remainingQty: 1,
+        stop: 'self_trade',
+        status: 'cancelled',
+        cancelReason: 'self_trade',
+      }),
+    };
+    const rows = confirmRows(stopped);
+    expect(rows.find((r) => r.id === 'resting')?.value).toBe('0계약');
+    expect(rows.at(-1)?.value).toBe(copy.orderReviewCancelSelfTrade);
+    expect(partialFillNotice(stopped)).toContain('자기 체결을 막기 위해 남은 1계약은 취소');
+    expect(partialFillNotice(stopped)).not.toContain('대기');
   });
 
   it('names a GTC’s payment as the part that fills now, and an immediate order’s as it was', () => {

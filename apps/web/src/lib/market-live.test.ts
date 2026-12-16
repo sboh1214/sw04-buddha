@@ -1228,8 +1228,14 @@ describe('wroteASettlement and ownSettlementKeys (#124, ADR-0143 결정 9)', () 
     );
     expect(handler).toContain('const settlementRestart = new TrailingGate(SETTLEMENT_RESTART_MS);');
     expect(handler.slice(handler.indexOf('socket.removeAllListeners();'))).toContain(
-      'settlementRestart.cancel();',
+      'cancelPrivateRounds();',
     );
+    expect(
+      handler.slice(
+        handler.indexOf('const cancelPrivateRounds = () => {'),
+        handler.indexOf('const resnapshot = () => {'),
+      ),
+    ).toContain('settlementRestart.cancel();');
     // …and a reconnect re-reads the root: a missed settling event is a record the list lacks.
     const privateKeys = handler.slice(
       handler.indexOf('const PRIVATE_SNAPSHOT_KEYS = ['),
@@ -1393,7 +1399,7 @@ describe('MY’s holdings chunks in the provider (#300, ADR-0147)', () => {
     const resnapshot = provider.slice(provider.indexOf('const resnapshot = () => {'));
     expect(resnapshot.indexOf('forgetHoldingReads();')).toBeGreaterThan(0);
     expect(resnapshot.indexOf('forgetHoldingReads();')).toBeLessThan(
-      resnapshot.indexOf('for (const queryKey of snapshotKeys)'),
+      resnapshot.indexOf('for (const queryKey of SNAPSHOT_KEYS)'),
     );
     // `MARKETS_KEY` is a snapshot key and a card key: the chunks are resnapshotted on reconnect
     // and moved by every card reducer with no line of their own.

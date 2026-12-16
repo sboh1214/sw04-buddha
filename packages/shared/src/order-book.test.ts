@@ -749,12 +749,14 @@ describe('the public DTOs (#113)', () => {
 
   it('sends the sellable figures in one shape', () => {
     const wire = {
+      accountId: B.id,
       marketId,
       contracts: OUTCOMES.map((outcome) =>
         sellableContractOf(sellableOf(book, OPEN, { outcome, qty: 3, lockedQty: 1 }, B)),
       ),
     };
     expect(sellableSchema.parse(wire)).toEqual(wire);
+    expect(sellableSchema.safeParse({ ...wire, accountId: undefined }).success).toBe(false);
     expect(wire.contracts[0]!.quote).toMatchObject({ filledQty: 2, filledAmountCoin: '60' });
     expect(
       sellableContractOf(sellableOf(book, OPEN, { outcome: 'NO', qty: 0, lockedQty: 0 }, B)),

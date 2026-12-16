@@ -22,7 +22,7 @@ import {
   PRICE_MIN,
   formatCoin,
 } from '@buddha/shared';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from 'react';
 import { SignInPrompt } from '@/components/market/sign-in-prompt';
 import { AccountBlockLine } from '@/components/position/account-block-line';
 import { copy } from '@/copy';
@@ -47,6 +47,7 @@ import {
 } from '@/lib/order-reasons';
 import { OrderSheetLiquidityHint } from './order-book';
 import { OrderConfirm } from './order-confirm';
+import { OrderConnectionWarning } from './order-connection-warning';
 import { useOrderPanel } from './order-panel-provider';
 import { OrderOutcome } from './order-result';
 
@@ -132,6 +133,9 @@ export function OrderPanel({ place }: { place: 'column' | 'sheet' }) {
         </Alert.Root>
       )}
       <AccountLine id={accountLineId(place)} />
+      {step.name !== 'confirm' && step.name !== 'result' && step.name !== 'failed' && (
+        <OrderConnectionWarning place={place} />
+      )}
       {restoredShown && (
         <Alert.Root
           ref={restoredRef}
@@ -198,6 +202,7 @@ function Choice<T extends string>({
     value: T;
     label: ReactNode;
     testId: string;
+    buttonRef?: Ref<HTMLButtonElement>;
     disabled?: boolean;
     describedBy?: string;
   }[];
@@ -211,6 +216,7 @@ function Choice<T extends string>({
       {options.map((option) => (
         <Button
           key={option.value}
+          ref={option.buttonRef}
           flex="1"
           size="sm"
           variant={value === option.value ? 'solid' : 'outline'}
@@ -327,11 +333,15 @@ function OrderForm({
   closedId: string;
 }) {
   const panel = useOrderPanel();
-  const { state, book, check, block, inputClosed, sellable, account } = panel;
+  const { state, book, check, block, inputClosed, account } = panel;
   const { input } = state;
+  // A previous answer can still block an oversell while a refresh is underway.
+  // Only the current snapshot may put private figures on the screen.
+  const sellable = panel.holdings?.find((contract) => contract.outcome === input.outcome);
   const blockId = useId();
   const quoteFailedId = useId();
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const sellRef = useRef<HTMLButtonElement>(null);
   const blockRef = useRef<HTMLDivElement>(null);
   const signInRef = useRef<HTMLDivElement>(null);
   const signInMessageRef = useRef<HTMLParagraphElement>(null);
@@ -397,6 +407,16 @@ function OrderForm({
   ].filter((id) => id !== null);
   return (
     <Stack gap="4">
+      {panel.viewer === 'member' && !signIn && (
+        <PanelHoldings
+          disabledBy={off ? closedId : account !== null ? accountLineId(place) : undefined}
+          onSell={(outcome) => {
+            // An edit keeps the quantity and the original mobile drawer trigger.
+            set({ outcome, side: 'sell' });
+            sellRef.current?.focus();
+          }}
+        />
+      )}
       <Choice
         label={copy.orderContract}
         value={input.outcome}
@@ -432,6 +452,7 @@ function OrderForm({
             value: 'sell',
             label: copy.sell,
             testId: 'order-side-sell',
+            buttonRef: sellRef,
             disabled: account !== null,
             describedBy: accountLineId(place),
           },
@@ -465,7 +486,8 @@ function OrderForm({
           ]}
         />
       )}
-      {input.side === 'sell' && sellable !== undefined && (
+      {/* A selected contract with no holding has no row above. Keep its zero line. */}
+      {input.side === 'sell' && sellable?.qty === 0 && (
         <Text fontSize="sm" color="fg.muted" data-testid="order-sellable">
           {sellableLine(sellable.unlockedQty, sellable.restingSellQty)}
         </Text>
@@ -573,6 +595,74 @@ function OrderForm({
           {copy.orderConfirmOpen}
         </Button>
       )}
+    </Stack>
+  );
+}
+
+/** One owner-scoped sellable response supplies both quantities, including pending sells. */
+function PanelHoldings({
+  disabledBy,
+  onSell,
+}: {
+  disabledBy: string | undefined;
+  onSell: (outcome: Outcome) => void;
+}) {
+  const { holdings, pendingHoldings, opening, state } = useOrderPanel();
+  const id = useId();
+  const rows = holdings?.filter((row) => row.qty > 0).map((row) => row.outcome) ?? pendingHoldings;
+  if (!rows?.length) return null;
+  return (
+    <Stack
+      gap="2"
+      data-testid="order-holdings"
+      fontVariantNumeric="tabular-nums"
+      aria-busy={!holdings}
+    >
+      {rows.map((outcome) => {
+        const current = holdings?.find((row) => row.outcome === outcome);
+        const contract = outcome === 'YES' ? copy.yes : copy.no;
+        const key = `order-holding-${outcome.toLowerCase()}`;
+        const quantityId = `${id}-${outcome}`;
+        const selling = state.input.side === 'sell' && state.input.outcome === outcome;
+        return (
+          <HStack key={outcome} data-testid={key} gap="2" justify="space-between">
+            <Box minW="0" fontSize="sm" id={quantityId}>
+              <Text fontWeight="semibold">
+                {contract} {copy.positionQty}{' '}
+                {current ? formatContracts(current.qty) : copy.orderNone}
+              </Text>
+              <Text
+                color="fg.muted"
+                data-testid={selling && current ? 'order-sellable' : undefined}
+              >
+                {!current
+                  ? copy.loading
+                  : selling || current.restingSellQty > 0
+                    ? sellableLine(current.unlockedQty, current.restingSellQty)
+                    : `${copy.orderSellable} ${formatContracts(current.unlockedQty)}`}
+              </Text>
+            </Box>
+            <Button
+              type="button"
+              size="sm"
+              minH="44px"
+              variant="outline"
+              flexShrink={0}
+              disabled={disabledBy !== undefined || opening || current?.unlockedQty === 0}
+              // Native disabled would drop keyboard focus during every background read.
+              aria-disabled={!current || undefined}
+              aria-label={`${contract} ${copy.orderEarlySell}`}
+              aria-describedby={disabledBy ?? quantityId}
+              onClick={() => {
+                if (current) onSell(outcome);
+              }}
+              data-testid={`${key}-sell`}
+            >
+              {copy.orderEarlySell}
+            </Button>
+          </HStack>
+        );
+      })}
     </Stack>
   );
 }

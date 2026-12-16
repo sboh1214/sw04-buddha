@@ -2,14 +2,17 @@
 
 import {
   type QueryClient,
+  type QueryKey,
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import { useInstantReached } from '@/hooks/use-instant-reached';
-import { refreshOwnMe } from '@/hooks/use-me';
+import { ME_QUERY_KEY, refreshOwnMe } from '@/hooks/use-me';
 import {
+  ApiError,
   type Market,
   type MyDispute,
   type MyMarketDispute,
@@ -19,7 +22,7 @@ import {
   unwrap,
 } from '@/lib/api';
 import {
-  DISPUTES_KEY,
+  MY_DISPUTES_KEY,
   disputeSubmitFailure,
   myDisputesKey,
   myMarketDisputeKey,
@@ -27,7 +30,7 @@ import {
   openDisputeDeadline,
 } from '@/lib/disputes';
 import { marketKey } from '@/lib/market-keys';
-import { restartQueries } from '@/lib/query-client';
+import { isAccessRefusal, readRefusal, restartQueries } from '@/lib/query-client';
 import { useSession } from '@/lib/use-session';
 
 /**
@@ -41,8 +44,20 @@ import { useSession } from '@/lib/use-session';
  * the node runner (use-disputes.test.ts), as use-proposals.ts does.
  */
 
-/** Just enough of better-auth's session to say whether anybody is signed in (use-portfolio.ts). */
-type SessionLike = { user: unknown } | null;
+type SessionLike = { user: { id: string } } | null;
+
+// An authenticated socket and the cookie actually used by a GET can have
+// different owners after a switch in another tab. Check before caching.
+function verifyDisputeOwner(expected: string | undefined, actual: string | undefined) {
+  if (!expected || !actual)
+    throw new ApiError(403, { code: 'FORBIDDEN', message: 'Unverified dispute' });
+  if (actual !== expected)
+    throw new ApiError(403, {
+      code: 'FORBIDDEN',
+      message: 'Account changed',
+      details: [{ path: ['expectedAccountId'], message: 'Account changed' }],
+    });
+}
 
 /**
  * `GET /me/disputes/markets/:marketId`: whether the account may dispute the market's current
@@ -57,23 +72,119 @@ export function myMarketDisputeQueryOptions(
 ) {
   return {
     queryKey: myMarketDisputeKey(marketId, accountId),
-    queryFn: async (): Promise<MyMarketDispute> =>
-      unwrap(
+    queryFn: async (): Promise<MyMarketDispute> => {
+      const { data } = unwrap(
         await api.GET('/api/v1/me/disputes/markets/{marketId}', {
           params: { path: { marketId } },
         }),
-      ).data,
-    enabled: session != null && accountId !== undefined,
+      );
+      verifyDisputeOwner(accountId, data.accountId);
+      return data;
+    },
+    enabled: accountId !== undefined && session?.user.id === accountId,
   };
+}
+
+/**
+ * Disabling a standing does not cancel a refetch over cached data. Its late answer
+ * could clear a market:status invalidation while the observer is disabled, leaving
+ * an old decision fresh when the profile recovers. Cancel it and drop the old data.
+ */
+export function resetBlockedDisputeStanding(client: QueryClient, marketId: string) {
+  return client.resetQueries({
+    queryKey: myMarketDisputesKey(marketId),
+    predicate: (query) => !query.isActive(),
+  });
+}
+
+/**
+ * The session can confirm the same user while the cached profile is wrong or refused.
+ * Drop only this market's disabled standings before retrying both identity reads.
+ * Once they agree the enabled observer will ask for a new, owner-checked standing.
+ */
+export async function retryDisputeIdentity(
+  client: QueryClient,
+  marketId: string,
+  refetchSession: () => Promise<void>,
+) {
+  await resetBlockedDisputeStanding(client, marketId);
+  await refreshDisputeAccount(client, refetchSession);
+}
+
+// An expired cookie may be the first failure while both identity caches
+// still match. Revalidate them, then retry only a still-active private read.
+export async function refreshDisputeAccount(
+  client: QueryClient,
+  refetchSession: () => Promise<void>,
+  queryKey?: QueryKey,
+) {
+  await Promise.allSettled([
+    refetchSession(),
+    client.refetchQueries({ queryKey: ME_QUERY_KEY, exact: true, type: 'active' }),
+  ]);
+  if (queryKey) await client.refetchQueries({ queryKey, exact: true, type: 'active' });
+}
+
+function useDisputeIdentity(accountId: string | undefined) {
+  const client = useQueryClient();
+  const { data: session, isPending: sessionPending, refetch: refetchSession } = useSession();
+  const mismatch = !!session && !!accountId && session.user.id !== accountId;
+  const blocked = Boolean(
+    mismatch ||
+    isAccessRefusal(client.getQueryState(ME_QUERY_KEY)?.error) ||
+    readRefusal(client, ME_QUERY_KEY),
+  );
+  return { client, session, sessionPending, refetchSession, mismatch, blocked };
+}
+
+// A persistent mismatch must not trigger a new session lookup on every render.
+function useDisputeSessionRefresh(
+  mismatchedAccount: string | undefined,
+  error: unknown,
+  refetchSession: () => Promise<void>,
+) {
+  const expired =
+    isAccessRefusal(error) && (error.status === 401 || error.code === 'UNAUTHENTICATED');
+  const refresh = mismatchedAccount ?? (expired || isForAnotherAccount(error) ? error : null);
+  const lastRefresh = useRef<unknown>(null);
+  useEffect(() => {
+    if (refresh && refresh !== lastRefresh.current) void refetchSession();
+    lastRefresh.current = refresh;
+  }, [refresh, refetchSession]);
 }
 
 /** The submission screen's standing for `accountId`. `isPending` covers the session lookup too. */
 export function useMyMarketDispute(marketId: string, accountId: string | undefined) {
-  const { data: session, isPending: sessionPending } = useSession();
-  const query = useQuery(myMarketDisputeQueryOptions(marketId, accountId, session));
+  const { client, session, sessionPending, refetchSession, mismatch, blocked } =
+    useDisputeIdentity(accountId);
+  const options = myMarketDisputeQueryOptions(
+    marketId,
+    accountId,
+    sessionPending || blocked ? null : session,
+  );
+  const query = useQuery(options);
+  useEffect(() => {
+    if (blocked) void resetBlockedDisputeStanding(client, marketId);
+  }, [client, marketId, blocked]);
+  useDisputeSessionRefresh(mismatch ? accountId : undefined, query.error, refetchSession);
+  // A failed refetch keeps old data, even after an access refusal. A later
+  // transport error or local mutation must not restore that private standing.
+  const refused = Boolean(
+    blocked ||
+    isAccessRefusal(query.error) ||
+    readRefusal(client, options.queryKey) ||
+    (query.data && query.data.accountId !== accountId),
+  );
   return {
     ...query,
-    isPending: sessionPending || (session != null && query.isPending),
+    data: options.enabled && !refused ? query.data : undefined,
+    refused,
+    retry: () => {
+      if (blocked) return retryDisputeIdentity(client, marketId, refetchSession);
+      if (refused) return refreshDisputeAccount(client, refetchSession, options.queryKey);
+      return query.refetch();
+    },
+    isPending: sessionPending || (session != null && !refused && query.isPending),
     isLoggedIn: session != null,
   };
 }
@@ -94,18 +205,32 @@ export function myDisputesInfiniteQueryOptions(
 ) {
   return {
     queryKey: myDisputesKey(accountId),
-    queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<DisputePage> => {
+    queryFn: async ({
+      pageParam,
+      signal,
+    }: {
+      pageParam: string | undefined;
+      signal?: AbortSignal;
+    }): Promise<DisputePage> => {
       const { data, meta } = unwrap(
         await api.GET('/api/v1/me/disputes', {
+          signal,
           params: { query: pageParam === undefined ? {} : { cursor: pageParam } },
         }),
       );
+      verifyDisputeOwner(accountId, meta?.accountId);
       return { items: data, nextCursor: meta.nextCursor };
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: DisputePage) => last.nextCursor ?? undefined,
-    enabled: session != null && accountId !== undefined,
+    enabled: accountId !== undefined && session?.user.id === accountId,
   };
+}
+
+// The blocked profile may name a different account from the previous
+// observer. Cancel its pending pages too before either identity can return.
+export function resetBlockedDisputeLists(client: QueryClient) {
+  return client.resetQueries({ queryKey: MY_DISPUTES_KEY, type: 'inactive' });
 }
 
 /**
@@ -113,11 +238,29 @@ export function myDisputesInfiniteQueryOptions(
  * does — and the account's: the list waits for `GET /me`.
  */
 export function useMyDisputes(accountId: string | undefined) {
-  const { data: session, isPending: sessionPending } = useSession();
-  const query = useInfiniteQuery(myDisputesInfiniteQueryOptions(accountId, session));
+  const { client, session, sessionPending, refetchSession, mismatch, blocked } =
+    useDisputeIdentity(accountId);
+  const options = myDisputesInfiniteQueryOptions(
+    accountId,
+    sessionPending || blocked ? null : session,
+  );
+  const query = useInfiniteQuery(options);
+  // Close any detail/retraction dialog too. Even a later transport error
+  // must not bring the old pages back after access has been refused.
+  const refused = Boolean(
+    blocked || isAccessRefusal(query.error) || readRefusal(client, options.queryKey),
+  );
+  useDisputeSessionRefresh(mismatch ? accountId : undefined, query.error, refetchSession);
+  useEffect(() => {
+    if (blocked) void resetBlockedDisputeLists(client);
+  }, [blocked, client]);
   return {
     ...query,
-    isPending: sessionPending || (session != null && query.isPending),
+    data: options.enabled && !refused ? query.data : undefined,
+    refused,
+    retry: () =>
+      refreshDisputeAccount(client, refetchSession, blocked ? undefined : options.queryKey),
+    isPending: sessionPending || (session != null && !refused && query.isPending),
     isLoggedIn: session != null,
   };
 }
@@ -145,27 +288,39 @@ export function refreshMyMarketDisputeOnStatus(
  * writes nothing into what another account's screen draws.
  */
 export function storeDispute(queryClient: QueryClient, dispute: MyDispute, account: string) {
-  queryClient.setQueryData<{ pages: DisputePage[]; pageParams: unknown[] }>(
-    myDisputesKey(account),
-    (held) =>
-      held === undefined
-        ? held
-        : {
-            ...held,
-            pages: held.pages.map((page) => ({
-              ...page,
-              items: page.items.map((item) => (item.id === dispute.id ? dispute : item)),
-            })),
-          },
+  const list = myDisputesKey(account);
+  const standing = myMarketDisputeKey(dispute.market.id, account);
+  // A refetch over cached data can outlive its screen. Stop it before writing
+  // the answer, since the invalidation below only refetches active observers.
+  void queryClient.cancelQueries({ queryKey: list, exact: true });
+  void queryClient.cancelQueries({ queryKey: standing, exact: true });
+  queryClient.setQueryData<{ pages: DisputePage[]; pageParams: unknown[] }>(list, (held) =>
+    held === undefined
+      ? held
+      : {
+          ...held,
+          pages: held.pages.map((page) => ({
+            ...page,
+            items: page.items.map((item) => (item.id === dispute.id ? dispute : item)),
+          })),
+        },
   );
-  queryClient.setQueryData<MyMarketDispute>(
-    myMarketDisputeKey(dispute.market.id, account),
-    (held) =>
-      held === undefined || held.judgementVersion !== dispute.judgementVersion
-        ? held
-        : // The one per version: once one is submitted the standing is `duplicate`, retracted or not.
-          { ...held, eligibility: 'duplicate', dispute },
+  queryClient.setQueryData<MyMarketDispute>(standing, (held) =>
+    held?.accountId !== account || held.judgementVersion !== dispute.judgementVersion
+      ? held
+      : // The one per version: once one is submitted the standing is `duplicate`, retracted or not.
+        { ...held, eligibility: 'duplicate', dispute },
   );
+}
+
+// Recovery can start a first GET while the write is pending. With no data
+// to patch, merely invalidating would accept that pre-write response.
+async function refreshDisputeReads(client: QueryClient, marketId: string, account: string) {
+  await Promise.all([
+    restartQueries(client, myMarketDisputeKey(marketId, account)),
+    restartQueries(client, myDisputesKey(account)),
+    restartQueries(client, marketKey(marketId)),
+  ]);
 }
 
 /** What a submission sends: the market and the body (the version, the links, the reason). */
@@ -198,10 +353,7 @@ export function submitDisputeOptions(
     mutationFn: post,
     onSuccess: async (dispute: MyDispute, variables: SubmitDisputeVariables) => {
       storeDispute(queryClient, dispute, variables.body.expectedAccountId);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: DISPUTES_KEY }),
-        queryClient.invalidateQueries({ queryKey: marketKey(variables.marketId) }),
-      ]);
+      await refreshDisputeReads(queryClient, variables.marketId, variables.body.expectedAccountId);
     },
     onError: async (error: Error, variables: SubmitDisputeVariables) => {
       const failure = disputeSubmitFailure(error);
@@ -211,10 +363,11 @@ export function submitDisputeOptions(
       }
       if (failure.kind === 'refusal' && failure.refresh) {
         await Promise.all([
-          queryClient.invalidateQueries({
-            queryKey: myMarketDisputeKey(variables.marketId, variables.body.expectedAccountId),
-          }),
-          queryClient.invalidateQueries({ queryKey: marketKey(variables.marketId) }),
+          restartQueries(
+            queryClient,
+            myMarketDisputeKey(variables.marketId, variables.body.expectedAccountId),
+          ),
+          restartQueries(queryClient, marketKey(variables.marketId)),
         ]);
       }
     },
@@ -260,20 +413,15 @@ export function retractDisputeOptions(
   onSessionChanged: () => void,
   post: (variables: RetractDisputeVariables) => Promise<MyDispute> = postRetract,
 ) {
-  const settle = (marketId: string) =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: DISPUTES_KEY }),
-      queryClient.invalidateQueries({ queryKey: marketKey(marketId) }),
-    ]);
   return {
     mutationFn: post,
     onSuccess: async (dispute: MyDispute, variables: RetractDisputeVariables) => {
       storeDispute(queryClient, dispute, variables.expectedAccountId);
-      await settle(variables.marketId);
+      await refreshDisputeReads(queryClient, variables.marketId, variables.expectedAccountId);
     },
     onError: async (error: Error, variables: RetractDisputeVariables) => {
       if (isForAnotherAccount(error)) onSessionChanged();
-      await settle(variables.marketId);
+      await refreshDisputeReads(queryClient, variables.marketId, variables.expectedAccountId);
     },
   };
 }

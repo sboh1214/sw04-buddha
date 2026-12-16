@@ -5,6 +5,7 @@ import {
   REALTIME_NAMESPACE,
   REALTIME_SUBSCRIBE_MAX,
   RESYNC_EVENT,
+  ACCOUNT_MATCH_EVENT,
   type RealtimeEventType,
   type SubscribeBody,
   errorEnvelopeSchema,
@@ -23,17 +24,20 @@ import {
   createContext,
   useContext,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
 } from 'react';
 import { type Socket, io } from 'socket.io-client';
 import { type SessionIdentity } from '@/components/auth/session-cache-guard';
-import { ConnectionContext, type LiveConnection } from './connection';
+import { createAccountHandshake } from './account-handshake';
+import { ConnectionContext, ConnectionRetryContext, type LiveConnection } from './connection';
 import { refreshMyMarketDisputeOnStatus } from '@/hooks/use-disputes';
 import { ME_QUERY_KEY, storeBalanceEvent } from '@/hooks/use-me';
 import { BALANCE_HISTORY_KEYS, balanceHistoryRound } from '@/hooks/use-wallet';
 import { listStatusOf } from '@/hooks/use-portfolio';
 import { type Market, type Position } from '@/lib/api';
+import { MY_MARKET_DISPUTE_KEY } from '@/lib/disputes';
 import { useSession } from '@/lib/use-session';
 import {
   MARKETS_KEY,
@@ -221,6 +225,9 @@ const PRIVATE_SNAPSHOT_KEYS = [
   // 알림함 (#53, ADR-0157): a missed `user:notification` is a count and a list nothing else reads
   // again — the count's `staleTime` is infinite (53-1 '폴링 없음').
   NOTIFICATIONS_KEY,
+  // A dismissal or withdrawal can leave the public judgement version unchanged.
+  // Recover the private standing on open dispute screens once the account matches.
+  MY_MARKET_DISPUTE_KEY,
 ] as const;
 
 /**
@@ -347,7 +354,8 @@ class RoomRegistry implements Realtime {
 
 export function RealtimeProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const { data: session, isPending } = useSession();
+  const { data: session, isPending, refetch } = useSession();
+  const refreshSession = useEffectEvent(() => void refetch());
   // SessionCacheGuard's definition of "whose cache is this", reused deliberately: undefined
   // while better-auth is still asking, null for signed out, the user id otherwise.
   const answered: SessionIdentity | undefined = isPending ? undefined : (session?.user.id ?? null);
@@ -369,7 +377,12 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
    */
   const [identity, setIdentity] = useState<SessionIdentity | undefined>(undefined);
   const [connection, setConnection] = useState<LiveConnection | null>(null);
-  if (answered !== undefined && answered !== identity) setIdentity(answered);
+  const [retry, setRetry] = useState<(() => void) | null>(null);
+  if (answered !== undefined && answered !== identity) {
+    setIdentity(answered);
+    setRetry(null);
+    setConnection(null);
+  }
   // Built during render because a descendant's join effect runs BEFORE this component's effect
   // (effects fire child-first), so the registry has to exist by then. Never read here.
   const registry = useRef<RoomRegistry>(
@@ -397,8 +410,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     // reason `identity` is a dependency — a sign-in or a sign-out must produce a NEW socket.
     if (identity === undefined) return;
     const rooms = registry.current;
-    // What a resnapshot re-reads for this socket's account — one list for `resnapshot()` and for
-    // the debt below (#67, ADR-0142 결정 2-21), so the two can never name different keys.
+    // All roots owed before reconnect (#67, ADR-0142 결정 2-21).
+    // Only the private subset waits for the gateway's account check.
     const snapshotKeys =
       identity === null ? SNAPSHOT_KEYS : [...SNAPSHOT_KEYS, ...PRIVATE_SNAPSHOT_KEYS];
     // A socket rebuilt for another account: its first connect resnapshots (the tab's is not its
@@ -406,6 +419,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     if (bootstrapped.current) setResnapshotOwed(queryClient, snapshotKeys);
     const socket = io(`${API_URL}${REALTIME_NAMESPACE}`, {
       withCredentials: true,
+      auth: identity === null ? {} : { expectedAccountId: identity },
       // websocket first, polling only as the fallback: the upgrade dance costs a round trip
       // this app never needs, while polling still works behind a proxy that refuses upgrades.
       transports: ['websocket', 'polling'],
@@ -434,7 +448,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     // the account, its one trailing timer, and the head reads' signal, aborted with the socket.
     const balanceHistory = new RoundWindow(BALANCE_HISTORY_INVALIDATE_MS);
     let balanceHistoryPending: (() => void) | null = null;
-    const balanceHistoryReads = new AbortController();
+    let balanceHistoryReads = new AbortController();
     /** Cancels the trailing balance-history round armed, if any, and tells the window so. */
     const cancelBalanceHistory = () => {
       balanceHistoryPending?.();
@@ -471,6 +485,22 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     const themeRefresh = new TrailingGate(MARKET_RESTART_MS);
     const homeRefresh = homeStatusRefresh(queryClient, MARKET_RESTART_MS);
     const suggestionRefresh = new TrailingGate(MARKET_RESTART_MS);
+
+    // Retire trailing work as well as listeners. A timer or a ledger read
+    // started under the last handshake must not issue another private fetch.
+    const cancelPrivateRounds = () => {
+      ownOrdersPending?.();
+      ownOrdersPending = null;
+      ownOrders.clear();
+      cancelBalanceHistory();
+      balanceHistoryReads.abort();
+      cancelOrderHistory();
+      cancelNotifications();
+      sellablePending?.();
+      sellablePending = null;
+      sellableRotation.clear();
+      settlementRestart.cancel();
+    };
 
     /**
      * PLAN 8's "클라이언트 재연결 시 스냅샷 재요청", once per gap rather than once per event.
@@ -513,16 +543,15 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       bookPending.clear();
       cardBooks.clear();
       homeRefresh.cancel();
-      for (const queryKey of snapshotKeys) {
+      for (const queryKey of SNAPSHOT_KEYS) {
         void restartQueries(queryClient, queryKey);
       }
-      // The balance histories were just read whole (`BALANCE_HISTORY_KEYS`): no round is owed.
+      handshake?.requestRecovery();
+      // The full private reads (now or after verification) supersede
+      // trailing refreshes from these windows.
       cancelBalanceHistory();
-      // So were 거래·정산 이력's lists (`ORDERS_KEY`).
       cancelOrderHistory();
-      // And the unread count and the inbox (`NOTIFICATIONS_KEY`).
       cancelNotifications();
-      // Every 매도 가능액 was just read again (`SELLABLE_KEY`): nothing waits in the window.
       sellableRotation.clear();
     };
 
@@ -558,7 +587,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       const behind = queryClient.isFetching({ queryKey }) > 0;
       const read = queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false });
       if (!behind) return;
-      void read.then(() => queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false }));
+      void read.then(() => {
+        if (handshake?.isVerified())
+          void queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false });
+      });
     };
 
     /**
@@ -707,6 +739,37 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     };
     document.addEventListener('visibilitychange', onVisibility);
 
+    // The public market room remains usable even when the cookie belongs
+    // to a different account. Only the gateway can attest to the user room.
+    const handshake =
+      identity === null
+        ? null
+        : createAccountHandshake(
+            socket,
+            identity,
+            (verified) => {
+              setRetry(null);
+              if (verified) {
+                if (balanceHistoryReads.signal.aborted) balanceHistoryReads = new AbortController();
+                setResnapshotOwed(queryClient, null);
+              }
+              setConnection(verified);
+            },
+            {
+              recover() {
+                for (const queryKey of PRIVATE_SNAPSHOT_KEYS) {
+                  void restartQueries(queryClient, queryKey);
+                }
+              },
+              mismatch(retry) {
+                cancelPrivateRounds();
+                setResnapshotOwed(queryClient, PRIVATE_SNAPSHOT_KEYS);
+                setRetry(() => retry);
+                refreshSession();
+              },
+            },
+          );
+    if (handshake) socket.on(ACCOUNT_MATCH_EVENT, handshake.onReply);
     socket.on('connect_error', () => {
       if (!bootstrapped.current) missedFirstConnect.current = true;
     });
@@ -722,10 +785,12 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           missedFirstConnect.current || performance.now() - startedAt >= BOOK_INVALIDATE_MS;
         void recoverInitialBooks(queryClient, delayed, Date.now() - BOOK_INVALIDATE_MS);
       }
-      setConnection({ identity, isConnected: () => socket.connected });
-      // The keys were just re-read: `online` reads them again from here on (ADR-0142 결정 2-21).
-      // After `resnapshot()`, never before it: an `online` landing in between would read twice.
-      setResnapshotOwed(queryClient, null);
+      if (identity === null) setConnection({ identity, isConnected: () => socket.connected });
+      // The public gap is paid. Leave any private reads to the matching
+      // handshake so an intervening browser online event cannot race it.
+      if (handshake && !handshake.isVerified())
+        setResnapshotOwed(queryClient, PRIVATE_SNAPSHOT_KEYS);
+      else setResnapshotOwed(queryClient, null);
       // The tab's FIRST connect must not invalidate. Every connect after it re-snapshots,
       // whether this socket reconnected or a new one replaced it — the ADR's "두 번째
       // connect부터" is per tab (ADR-0031).
@@ -756,6 +821,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
      * own `disconnect()`, which runs after `removeAllListeners()`.
      */
     socket.on('disconnect', () => {
+      handshake?.reset();
+      cancelPrivateRounds();
+      setRetry(null);
       setConnection(null);
       if (bootstrapped.current && socket.active) setResnapshotOwed(queryClient, snapshotKeys);
     });
@@ -976,6 +1044,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         suggestionRefresh.arm(() => {
           void refreshRelatedMarketsOnStatus(queryClient);
         });
+        // A status may also precede the first verification reply, when there is
+        // no reconnect snapshot yet. Owe one private refresh in that gap too.
+        if (!handshake?.acceptEvent()) return;
         // The first kind once more: the member's own 판정 이의 on this market (#175, ADR-0104) — a
         // 기각 or 수용 republishes this event unchanged, and no event carries the decision or its
         // reason. Only an open submission screen asks again (`refreshMyMarketDisputeOnStatus`).
@@ -1017,6 +1088,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         } else {
           refreshBook(parsed.data.marketId);
         }
+        if (!handshake?.isVerified()) return;
         // And the account's live orders there, where no screen reads that book (#123, ADR-0141):
         // a cancel by an account restriction, the admin role or another tab publishes this alone.
         // Keep the detail's existing private-read budget (ADR-0141).
@@ -1038,10 +1110,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       },
 
       'user:balance': (raw: unknown) => {
-        // Defence in depth for the window between a sign-out and the rebuilt handshake: the
-        // gateway joins `user:<id>` from the handshake session, so this can never be another
-        // account's event — only this account's, after the screen stopped being theirs.
-        if (identity === null) return;
+        // The user room follows the handshake cookie, which can differ from this tab's session.
+        if (identity === null || !handshake?.acceptEvent()) return;
         const parsed = userBalanceEventSchema.safeParse(raw);
         if (!parsed.success || !balanceOrder.accept(parsed.data)) return;
         // 원장 is the other half of this event, and it was the one balance writer that moved the
@@ -1086,7 +1156,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       },
 
       'user:position': (raw: unknown) => {
-        if (identity === null) return;
+        if (identity === null || !handshake?.acceptEvent()) return;
         const parsed = userPositionEventSchema.safeParse(raw);
         if (!parsed.success) return;
         const event = parsed.data;
@@ -1180,9 +1250,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       },
 
       'user:notification': (raw: unknown) => {
-        // As `user:balance`: the room is the handshake account's, so this is never another
-        // account's event — only this account's, after the screen stopped being theirs.
-        if (identity === null) return;
+        if (identity === null || !handshake?.acceptEvent()) return;
         if (!userNotificationEventSchema.safeParse(raw).success) return;
         // A signal with no state (#53, ADR-0157): the inbox changed, so the count beside MY and the
         // list where it is on screen are read again — through the window, never once per event.
@@ -1193,6 +1261,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     for (const [event, handler] of Object.entries(handlers)) socket.on(event, handler);
 
     return () => {
+      handshake?.reset();
       rooms.detach(socket);
       socket.removeAllListeners();
       socket.disconnect();
@@ -1201,17 +1270,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       for (const cancel of bookPending.values()) cancel();
       bookPending.clear();
       cardBooks.clear();
-      ownOrdersPending?.();
-      ownOrdersPending = null;
-      ownOrders.clear();
-      cancelBalanceHistory();
-      balanceHistoryReads.abort();
-      cancelOrderHistory();
-      cancelNotifications();
-      sellablePending?.();
-      sellablePending = null;
-      sellableRotation.clear();
-      settlementRestart.cancel();
+      cancelPrivateRounds();
       themeRefresh.cancel();
       homeRefresh.cancel();
       suggestionRefresh.cancel();
@@ -1222,7 +1281,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   return (
     <RealtimeContext value={registry}>
       <ConnectionContext value={connection?.identity === identity ? connection : null}>
-        {children}
+        <ConnectionRetryContext value={retry}>{children}</ConnectionRetryContext>
       </ConnectionContext>
     </RealtimeContext>
   );

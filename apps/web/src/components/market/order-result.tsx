@@ -178,6 +178,7 @@ function Unsent({ request }: { request: PendingOrderRequest }) {
       </DataList.Root>
       <Button
         colorPalette="brand"
+        disabled={!panel.connected}
         onClick={() => {
           void panel.resend();
         }}

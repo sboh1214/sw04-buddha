@@ -91,6 +91,7 @@ export class OrderBookService {
       const { book, risk } = await this.liveBook(tx, marketId, market);
       const holdings = await readHoldings(tx, userId, marketId);
       return {
+        accountId: owner.id,
         marketId,
         contracts: holdings.map((holding) =>
           sellableContractOf(

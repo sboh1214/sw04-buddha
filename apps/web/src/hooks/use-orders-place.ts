@@ -1,6 +1,11 @@
 'use client';
 
-import { useMutation, useQuery } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  type UseQueryResult,
+  useMutation,
+  useQuery,
+} from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import {
   type Order,
@@ -8,10 +13,13 @@ import {
   type PlaceOrderBody,
   type PlaceOrderResult,
   type Sellable,
+  ApiError,
   api,
   unwrap,
 } from '@/lib/api';
 import { sellableKey } from '@/lib/market-keys';
+import { isAccessRefusal, readRefusal } from '@/lib/query-client';
+import { ME_QUERY_KEY } from './use-me';
 import { type OrderTerms, QUOTE_DEBOUNCE_MS, debouncer, quoteBodyOf } from '@/lib/order-panel';
 
 /**
@@ -93,6 +101,8 @@ export interface PlaceOrderRequest {
  */
 export function usePlaceOrder() {
   return useMutation({
+    // A press racing offline must never queue a POST for a later reconnect.
+    networkMode: 'always',
     retry: false,
     mutationFn: async ({
       marketId,
@@ -130,10 +140,49 @@ export function sellableQueryOptions(marketId: string, accountId: string | undef
   const id = marketId.toLowerCase();
   return {
     queryKey: sellableKey(id, accountId),
-    queryFn: async (): Promise<Sellable> =>
-      unwrap(await api.GET('/api/v1/me/markets/{id}/sellable', { params: { path: { id } } })).data,
+    queryFn: async (): Promise<Sellable> => {
+      const { data } = unwrap(
+        await api.GET('/api/v1/me/markets/{id}/sellable', { params: { path: { id } } }),
+      );
+      // Reject before caching, including a paced read from MY. An old server
+      // without the owner cannot verify the figures or establish a session change.
+      if (!accountId || !data.accountId || data.marketId !== id)
+        throw new ApiError(403, { code: 'FORBIDDEN', message: 'Unverified holdings' });
+      if (data.accountId !== accountId)
+        throw new ApiError(403, {
+          code: 'FORBIDDEN',
+          message: 'Account changed',
+          details: [{ path: ['expectedAccountId'], message: 'Account changed' }],
+        });
+      return data;
+    },
     enabled: accountId !== undefined,
   };
+}
+
+/** A verified limit still constrains sells after a failed refresh. Display
+ * requires a successful read. A refusal ends both uses even if a subsequent
+ * network error or local cache write replaces the error. */
+export function panelHoldingSnapshot(
+  client: QueryClient,
+  marketId: string,
+  sessionId: string | undefined,
+  profileId: string | undefined,
+  query: Pick<UseQueryResult<Sellable>, 'data' | 'error' | 'isPlaceholderData'>,
+) {
+  const { data } = query;
+  if (
+    !profileId ||
+    sessionId !== profileId ||
+    data?.accountId !== profileId ||
+    data.marketId !== marketId ||
+    isAccessRefusal(query.error) ||
+    query.isPlaceholderData ||
+    readRefusal(client, ME_QUERY_KEY) ||
+    readRefusal(client, sellableKey(marketId, profileId))
+  )
+    return undefined;
+  return data.contracts;
 }
 
 export function useSellable(marketId: string, accountId: string | undefined) {

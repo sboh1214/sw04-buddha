@@ -3,10 +3,17 @@
 import { Box, Button, DataList, HStack, Heading, Stack, Text } from '@chakra-ui/react';
 import { useEffect, useRef, useState } from 'react';
 import { copy } from '@/copy';
-import { confirmNotes, confirmRows, immediateFillNotice } from '@/lib/order-confirm';
-import { coinShortfall } from '@/lib/order-panel';
+import {
+  confirmNotes,
+  confirmRows,
+  immediateFillNotice,
+  partialFillNotice,
+  reviewPriceLimit,
+} from '@/lib/order-confirm';
+import { type FrozenQuote, coinShortfall } from '@/lib/order-panel';
 import { insufficientCoinLine } from '@/lib/order-reasons';
 import { FirstOrderGuide } from './first-order-guide';
+import { OrderConnectionWarning } from './order-connection-warning';
 import { useOrderPanel } from './order-panel-provider';
 
 /**
@@ -15,7 +22,7 @@ import { useOrderPanel } from './order-panel-provider';
  * `CONTRACT_TERMS` alone (`confirmRows`). The quote does not move under it: a book that moves is
  * said once with 다시 견적 beside it (D7), and never blocks 주문 제출.
  *
- * The buttons stay at the bottom of the column or the sheet while the rows scroll, and D7's line
+ * On taller screens the buttons stay at the bottom while the rows scroll, and D7's line
  * and 다시 견적 ride with them, above the buttons, so the line and its button's focus are never
  * under the bar (WCAG 2.4.11). In the sheet the bar carries the body's bottom padding (the
  * safe area included), so nothing scrolls by below it.
@@ -49,14 +56,15 @@ export function OrderConfirm({
   }, [requestId]);
   if (step.name !== 'confirm') return null;
   const { frozen } = step;
-  const crossed = immediateFillNotice(frozen);
   // D11 for a buy: told, never blocked — the balance was read again as 확인 opened (결정 2-10).
   const shortfall =
     frozen.terms.side === 'buy' ? coinShortfall(frozen.quote, me?.balance.availableCoin) : null;
   const requoting = step.requote !== null;
   // D13 learned while 확인 is open turns 주문 제출 off as it does 주문 확인 (owner answer 66-Q3).
-  const submitOff = requoting || inputClosed !== null || me === undefined || account !== null;
+  const submitOff =
+    !panel.connected || requoting || inputClosed !== null || me === undefined || account !== null;
   const offReasons = [
+    !panel.connected ? `order-disconnected-${place}` : null,
     inputClosed !== null ? closedId : null,
     account !== null ? accountLineId : null,
   ].filter((id) => id !== null);
@@ -87,41 +95,17 @@ export function OrderConfirm({
         timeInForce={frozen.terms.timeInForce}
         side={frozen.terms.side}
       />
-      <DataList.Root orientation="horizontal" size="sm">
-        {confirmRows(frozen).map((row) => (
-          <DataList.Item key={row.id} data-testid={`order-review-${row.id}`}>
-            <DataList.ItemLabel>{row.label}</DataList.ItemLabel>
-            <DataList.ItemValue fontVariantNumeric="tabular-nums">{row.value}</DataList.ItemValue>
-          </DataList.Item>
-        ))}
-      </DataList.Root>
-      {crossed !== null && (
-        <Text
-          fontSize="sm"
-          fontWeight="medium"
-          color="fg.warning"
-          role="status"
-          data-testid="order-review-immediate-notice"
-        >
-          {crossed}
-        </Text>
-      )}
+      <OrderReviewRows frozen={frozen} />
       {shortfall !== null && (
         <Text fontSize="sm" color="fg.warning" role="status" data-testid="order-shortfall">
           {insufficientCoinLine(shortfall.availableCoin, shortfall.needCoin)}
         </Text>
       )}
-      <Stack gap="1">
-        {confirmNotes(frozen).map((note) => (
-          <Text key={note} fontSize="xs" color="fg.muted">
-            {note}
-          </Text>
-        ))}
-      </Stack>
-      {/* The bar: D7's line and 다시 견적 above the buttons, in view at the bottom of the column or
-          the sheet, on the panel's own surface (`bg.panel`, the card's and the sheet's). */}
+      {/* A short sheet loses 7rem to the toast area plus its header. Let the whole bar scroll
+          with the rows there so even the disconnected warning, retry and 다시 견적 together
+          cannot cover the quote. Keeping the controls together also keeps their focus visible. */}
       <Box
-        position="sticky"
+        css={{ position: 'static', '@media (min-height: 40rem)': { position: 'sticky' } }}
         bottom="0"
         bg="bg.panel"
         pt="2"
@@ -129,6 +113,7 @@ export function OrderConfirm({
         zIndex="1"
         data-testid="order-review-actions"
       >
+        <OrderConnectionWarning place={place} />
         <HStack gap="3" flexWrap="wrap" mb={notice !== null || offersRequote ? '2' : '0'}>
           <Box role="status">
             {notice !== null && (
@@ -181,5 +166,63 @@ export function OrderConfirm({
         </HStack>
       </Box>
     </Stack>
+  );
+}
+
+/** All figures and notices follow the frozen quote, including on a book change. */
+export function OrderReviewRows({ frozen }: { frozen: Pick<FrozenQuote, 'terms' | 'quote'> }) {
+  const { terms, quote } = frozen;
+  const crossed = immediateFillNotice(frozen);
+  const partial = partialFillNotice(frozen);
+  const gtc = terms.timeInForce === 'gtc';
+  return (
+    <>
+      <DataList.Root orientation="horizontal" size="sm" data-testid="order-review-rows">
+        {confirmRows(frozen).map((row) => (
+          <DataList.Item key={row.id} data-testid={`order-review-${row.id}`}>
+            <DataList.ItemLabel>{row.label}</DataList.ItemLabel>
+            <DataList.ItemValue
+              fontVariantNumeric="tabular-nums"
+              fontWeight={
+                row.id === 'pay' || row.id === 'payout-win' || row.id === 'net'
+                  ? 'semibold'
+                  : undefined
+              }
+              minW="0"
+              overflowWrap="anywhere"
+            >
+              {row.value}
+            </DataList.ItemValue>
+          </DataList.Item>
+        ))}
+      </DataList.Root>
+      {(partial !== null || crossed !== null) && (
+        <Text
+          fontSize="sm"
+          fontWeight="medium"
+          color="fg.warning"
+          role="status"
+          data-testid={crossed !== null ? 'order-review-immediate-notice' : undefined}
+        >
+          {partial !== null ? <span data-testid="order-review-partial">{partial}</span> : crossed}
+        </Text>
+      )}
+      <Stack gap="1" fontSize="sm" color="fg.muted">
+        {gtc && quote.filledQty === 0 && (
+          <Text data-testid="order-review-waiting">{copy.orderReviewWaiting}</Text>
+        )}
+        <Text data-testid="order-review-protection">{reviewPriceLimit(frozen)}</Text>
+        {terms.side === 'buy' && (
+          <Text data-testid="order-review-payout-note">
+            {gtc ? copy.orderReviewPayoutGtc : copy.orderReviewPayoutIoc}
+          </Text>
+        )}
+        {confirmNotes(frozen).map((note) => (
+          <Text key={note} fontSize="xs">
+            {note}
+          </Text>
+        ))}
+      </Stack>
+    </>
   );
 }
