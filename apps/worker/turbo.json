@@ -5,7 +5,11 @@
     "test": {
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/docs/research/71-economic-simulation/results/inputs.json"
+        "$TURBO_ROOT$/docs/research/71-economic-simulation/**",
+        "$TURBO_ROOT$/docs/research/131-service-scenarios/**",
+        "$TURBO_ROOT$/docs/research/332-regrant-simulation/**",
+        "$TURBO_ROOT$/docs/research/333-launch-value-rerun/**",
+        "$TURBO_ROOT$/docs/research/430-market-maker-policy/history-sha256.json"
       ]
     }
   }
