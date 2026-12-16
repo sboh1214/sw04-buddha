@@ -52,7 +52,9 @@ import {
   liquidityVersionChanged,
   m15RulesText,
   standardSupplyCaps,
+  standardTrialCap,
   supplyCapsText,
+  trialCapText,
 } from '@/lib/market-liquidity';
 import { isSeedScheduled } from '@/lib/market-review';
 import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
@@ -81,6 +83,7 @@ export function LiquidityValues({
   prefix,
   m15Rules,
   supplyCaps,
+  trialCap,
 }: {
   settings: MarketLiquiditySettings;
   prefix: string;
@@ -88,6 +91,7 @@ export function LiquidityValues({
   m15Rules?: boolean;
   /** The version's 공급 상한 (#411, ADR-0235), read-only; a row on a marked version. */
   supplyCaps?: MarketSupplyCaps;
+  trialCap?: number | null;
 }) {
   return (
     <DataList.Root orientation={{ base: 'vertical', md: 'horizontal' }} size="sm">
@@ -123,6 +127,15 @@ export function LiquidityValues({
           <DataList.ItemValue overflowWrap="anywhere">
             {supplyCapsText(supplyCaps, settings.quantity)}
           </DataList.ItemValue>
+        </DataList.Item>
+      )}
+      {m15Rules === true && trialCap !== undefined && (
+        <DataList.Item
+          flexDirection={{ base: 'column', md: 'row' }}
+          data-testid={`${prefix}-trialCap`}
+        >
+          <DataList.ItemLabel>{copy.marketLiquidityTrialCap}</DataList.ItemLabel>
+          <DataList.ItemValue overflowWrap="anywhere">{trialCapText(trialCap)}</DataList.ItemValue>
         </DataList.Item>
       )}
     </DataList.Root>
@@ -188,6 +201,7 @@ export function LiquidityPanelBody({
               prefix="liquidity-current"
               m15Rules={current.m15Rules}
               supplyCaps={current.supplyCaps}
+              trialCap={current.trialCap}
             />
           </Stack>
         )}
@@ -238,6 +252,7 @@ export function LiquidityPanelBody({
                   prefix={`liquidity-history-${version.version}`}
                   m15Rules={version.m15Rules}
                   supplyCaps={version.supplyCaps}
+                  trialCap={version.trialCap}
                 />
               </Stack>
             ))}
@@ -385,6 +400,7 @@ export function LiquidityDialog({
     base,
     m15Rules,
     base?.m15Rules === true ? standardSupplyCaps(defaults.data) : undefined,
+    base?.m15Rules === true ? standardTrialCap(defaults.data) : undefined,
   );
   const mutation = useMutation(
     liquidityWriteOptions({
@@ -497,6 +513,11 @@ export function LiquidityDialog({
         {m15Rules && (
           <Text fontSize="sm" color="fg.muted" data-testid="market-liquidity-supply-caps-hint">
             {copy.marketLiquiditySupplyCapsHint}
+          </Text>
+        )}
+        {m15Rules && (
+          <Text fontSize="sm" color="fg.muted" data-testid="market-liquidity-trial-cap-hint">
+            {copy.marketLiquidityTrialCapHint}
           </Text>
         )}
         <ReasonField

@@ -241,16 +241,26 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
     expect(await ledgerSupply(t.db)).toEqual(before);
   });
 
-  it('keeps the M15 운영 규칙 표시 and the supply caps of the version the market opened with through every control version (#410, #411)', async () => {
+  it('keeps the M15 운영 규칙 표시 and the supply caps of the version the market opened with through every control version (#410, #411, #420)', async () => {
     // An unmarked market — production's 547 are (M15-Q6) — stays unmarked, a marked one marked;
     // the caps' standard values set before a marked market's version, it keeps those caps.
-    for (const [m15Rules, caps] of [
-      [false, null],
-      [true, null],
-      [true, [20, 100]],
+    const standard = (value: number) =>
+      setReleaseSetting(t.db, {
+        adminId: asker,
+        key: 'market_maker.default_trial_cap',
+        status: 'test',
+        value,
+      });
+    for (const [m15Rules, caps, trialCap] of [
+      [true, null, null],
+      [false, null, null],
+      [true, null, 5],
+      [true, [20, 100], 4],
     ] as const) {
       if (caps !== null) await setSupplyCapStandards(...caps);
+      if (trialCap !== null) await standard(trialCap);
       const { market } = await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules });
+      await standard(7);
       await fundTestTreasury(t.db, 2000n);
       await approve(
         (
@@ -267,6 +277,7 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
           m15Rules: marketLiquidityVersions.m15Rules,
           supplyIncreaseCap: marketLiquidityVersions.supplyIncreaseCap,
           supplyDecreaseCap: marketLiquidityVersions.supplyDecreaseCap,
+          trialCap: marketLiquidityVersions.trialCap,
         })
         .from(marketLiquidityVersions)
         .where(eq(marketLiquidityVersions.marketId, market.id))
@@ -277,6 +288,7 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
           m15Rules,
           supplyIncreaseCap: caps?.[0] ?? null,
           supplyDecreaseCap: caps?.[1] ?? null,
+          trialCap,
         })),
       );
     }
@@ -292,6 +304,7 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
         (row: Row) => ({ ...row, supplyIncreaseCap: 5, supplyDecreaseCap: 5 }),
         /a control version keeps the market's supply caps/,
       ],
+      [true, (row: Row) => ({ ...row, trialCap: 5 }), /trial cap/],
     ] as const) {
       const { market } = await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules });
       const r = await request(market.id, {

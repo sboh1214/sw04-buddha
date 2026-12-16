@@ -1,35 +1,44 @@
-import { sql } from 'drizzle-orm';
+import { desc, sql } from 'drizzle-orm';
 import {
   bigint,
   bigserial,
   check,
   foreignKey,
+  index,
   integer,
   pgTable,
   uniqueIndex,
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
+import { adminActions } from './admin-actions.js';
 import { createdAt } from './columns.js';
 import { marketLiquidityVersions } from './market-liquidity-versions.js';
 import { marketMakerRuntime } from './market-maker-runtime.js';
 
-/** #417. Protection survives a worker refresh and any subsequent control.
- * Only entry exists at this stage. Trial supply will extend the transition
- * rules and permit a later entry after a recorded exit. */
+/** #417, #420. A trial supersedes only the approved protection/fault
+ * episode. Its immutable fill cursor survives every subsequent refresh. */
 export const marketMakerProtectionEvents = pgTable(
   'market_maker_protection_events',
   {
     id: bigserial({ mode: 'bigint' }).primaryKey(),
     marketId: uuid().notNull(),
-    state: varchar({ length: 24 }).$type<'protected'>().notNull(),
-    reason: varchar({ length: 24 }).$type<'directional_flow' | 'cumulative_risk'>().notNull(),
+    state: varchar({ length: 24 }).$type<'protected' | 'trial'>().notNull(),
+    reason: varchar({ length: 24 })
+      .$type<'directional_flow' | 'cumulative_risk' | 'trial_approved'>()
+      .notNull(),
     liquidityVersion: integer().notNull(),
     controlGeneration: bigint({ mode: 'bigint' }).notNull(),
+    trialActionId: uuid().references(() => adminActions.id, { onDelete: 'restrict' }),
+    trialAfterFillId: bigint({ mode: 'bigint' }),
+    trialStartImbalance: integer(),
+    trialFaultCount: bigint({ mode: 'bigint' }),
+    trialGeneration: bigint({ mode: 'bigint' }),
     createdAt: createdAt(),
   },
   (t) => [
-    uniqueIndex('market_maker_protection_events_market_unique').on(t.marketId),
+    index('market_maker_protection_market_idx').on(t.marketId, desc(t.id)),
+    uniqueIndex('market_maker_protection_trial_action_unique').on(t.trialActionId),
     foreignKey({
       name: 'market_maker_protection_events_runtime_fk',
       columns: [t.marketId],
@@ -40,10 +49,20 @@ export const marketMakerProtectionEvents = pgTable(
       columns: [t.marketId, t.liquidityVersion],
       foreignColumns: [marketLiquidityVersions.marketId, marketLiquidityVersions.version],
     }).onDelete('restrict'),
-    check('market_maker_protection_events_state_check', sql`${t.state} = 'protected'`),
     check(
-      'market_maker_protection_events_reason_check',
-      sql`${t.reason} IN ('directional_flow', 'cumulative_risk')`,
+      'market_maker_protection_transition_check',
+      sql`(
+        ${t.state}='protected' AND ${t.reason} IN ('directional_flow','cumulative_risk')
+        AND ${t.trialActionId} IS NULL AND ${t.trialAfterFillId} IS NULL
+        AND ${t.trialStartImbalance} IS NULL AND ${t.trialFaultCount} IS NULL
+        AND ${t.trialGeneration} IS NULL
+      ) OR (
+        ${t.state}='trial' AND ${t.reason}='trial_approved' AND ${t.trialActionId} IS NOT NULL
+        AND ${t.trialAfterFillId} IS NOT NULL AND ${t.trialAfterFillId}>=0
+        AND ${t.trialStartImbalance} IS NOT NULL
+        AND ${t.trialFaultCount} IS NOT NULL AND ${t.trialFaultCount}>=0
+        AND ${t.trialGeneration} IS NOT NULL AND ${t.trialGeneration}>=2
+      )`,
     ),
     check('market_maker_protection_events_generation_check', sql`${t.controlGeneration} >= 1`),
   ],

@@ -749,6 +749,7 @@ function liquidityOf<
     maxLossCoin: bigint;
     supplyIncreaseCap: number | null;
     supplyDecreaseCap: number | null;
+    trialCap: number | null;
   },
 >(liquidity: T | null) {
   if (liquidity === null) return null;
@@ -816,6 +817,7 @@ export async function listSeedOpeningReviews(
         m15Rules: marketLiquidityVersions.m15Rules,
         supplyIncreaseCap: marketLiquidityVersions.supplyIncreaseCap,
         supplyDecreaseCap: marketLiquidityVersions.supplyDecreaseCap,
+        trialCap: marketLiquidityVersions.trialCap,
         reason: marketLiquidityVersions.reason,
       },
       sameConditionCount: sql<number>`(${sameConditionCount})`.mapWith(Number),

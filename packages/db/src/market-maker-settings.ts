@@ -1,5 +1,6 @@
 import {
   BOT_ORDER_TTL_SECONDS_SETTING,
+  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   MARKET_MAKER_STAGE_SETTINGS,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
@@ -35,21 +36,27 @@ export async function readMarketMakerStageSettings(
 }
 
 /**
- * The supply caps a new marked liquidity version records (#411, ADR-0235; M15-D19·D20): the two
- * standard values as they stand — any status but 미정, as the six liquidity standard values fill a
- * form — in one statement, or null when either is 미정 (M15-D6: that version plans as today).
- * Read only by `setMarketLiquidity`, never by a bot cycle.
+ * Freeze the marked version's directional pair (#411) and independent trial cap (#420) in
+ * one snapshot, for any status except 미정. Only setMarketLiquidity reads the standards.
  */
 export async function readSupplyCapStandards(
   reader: Pick<Db | Tx, 'select'>,
   registry: ReleaseSettingsRegistry = RELEASE_SETTINGS,
-): Promise<SupplyCaps | null> {
-  const [increase, decrease] = await getReleaseSettings(reader, registry, [
+): Promise<{ supplyCaps: SupplyCaps | null; trialCap: number | null }> {
+  const [increase, decrease, trial] = await getReleaseSettings(reader, registry, [
     MARKET_MAKER_SUPPLY_CAP_SETTINGS.increase,
     MARKET_MAKER_SUPPLY_CAP_SETTINGS.decrease,
+    ...(registry.has(MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING.key)
+      ? [MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING]
+      : []),
   ]);
-  if (increase.status === 'undecided' || decrease.status === 'undecided') return null;
-  return { increaseQty: increase.value, decreaseQty: decrease.value };
+  return {
+    supplyCaps:
+      increase.status === 'undecided' || decrease.status === 'undecided'
+        ? null
+        : { increaseQty: increase.value, decreaseQty: decrease.value },
+    trialCap: trial?.value ?? null,
+  };
 }
 
 /** #424: only a marked market's bot GTC orders take an approved lifetime (ADR-0215 I-6).

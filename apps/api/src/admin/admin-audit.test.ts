@@ -55,6 +55,7 @@ import { discoverRoutes, isAdminPath } from '../test/routes.js';
  * (#331, ADR-0175).
  */
 const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionType[]>> = {
+  'POST /admin/markets/:marketId/market-maker/trial': 'market_maker_trial_approve',
   'POST /admin/markets/:marketId/market-maker/control-requests': 'market_maker_control_request',
   'POST /admin/markets/:marketId/market-maker/control-requests/:requestId/approve':
     'market_maker_control_approve',

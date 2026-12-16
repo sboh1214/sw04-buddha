@@ -4,6 +4,7 @@ import { type QuoteLadder, type QuoteLevel } from './ladder.js';
 import type { ContractTerms } from '../contract.js';
 import type { ProtectionAllowance } from './protection.js';
 import { assertContractTerms } from './terms.js';
+import type { TrialLimits } from './trial.js';
 import { assertWhole } from './validate.js';
 
 /**
@@ -477,6 +478,7 @@ export function planBotQuotes(
   terms: ContractTerms,
   maxReservedLossCoin?: bigint,
   protection?: ProtectionAllowance,
+  trial?: TrialLimits,
 ): PlannedQuotes {
   assertWhole('quantity', quantity, 1);
   const pendingCancelOrders = liveOrders.filter((o) => o.cancelPending === true);
@@ -511,9 +513,9 @@ export function planBotQuotes(
     firstRise('noBids') < firstRise('yesBids') ? ['noBids', 'yesBids'] : ['yesBids', 'noBids'];
 
   const planned: Record<QuoteDirection, number[]> = { yesBids: [], noBids: [] };
-  const limit = protection ? Math.min(quantity, protection.qty) : quantity;
   for (const direction of order) {
     if (protection && direction !== protection.direction) continue;
+    const limit = Math.min(quantity, protection?.qty ?? trial?.[direction] ?? quantity);
     const curve = unitsOf(ladder[direction]);
     const waiting = pendingCancelPath(direction, pendingCancelOrders, terms);
     let pnl = risk.pnl;

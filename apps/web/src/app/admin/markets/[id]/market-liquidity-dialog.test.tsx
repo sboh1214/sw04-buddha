@@ -89,6 +89,7 @@ describe('first liquidity form suggestions', () => {
         safetyTicks: 0,
         m15Rules: false,
         supplyCaps: null,
+        trialCap: null,
         reason: '등록',
         createdAt: '2026-11-11T00:00:00.000Z',
         createdBy: { id: 'admin-a', nickname: '운영자' },
@@ -123,6 +124,7 @@ describe('first liquidity form suggestions', () => {
           safetyTicks: 0,
           m15Rules,
           supplyCaps: null,
+          trialCap: null,
           reason: '등록',
           createdAt: '2026-11-11T00:00:00.000Z',
           createdBy: { id: 'admin-a', nickname: '운영자' },
@@ -135,6 +137,9 @@ describe('first liquidity form suggestions', () => {
           m15Rules ? 'checked' : 'unchecked',
         );
         expect(html).toContain(copy.marketLiquidityM15RulesHint);
+        expect(byTestId(html, 'market-liquidity-trial-cap-hint')?.text).toBe(
+          m15Rules ? copy.marketLiquidityTrialCapHint : undefined,
+        );
       }
     } finally {
       client.clear();

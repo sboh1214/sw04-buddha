@@ -27,6 +27,7 @@ import { type AdminMarket, isApiError } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { MARKET_STATUS_LABEL, MARKET_STATUS_PALETTE, marketIdParam } from '@/lib/market-admin';
 import { backgroundLinksShown } from '@/lib/market-detail';
+import { trialCapText } from '@/lib/market-liquidity';
 import { toReviewPreviewMarket } from '@/lib/market-preview';
 import { contentVersionName } from '@/lib/market-review';
 import { MarketOperationsSettings } from '../../[id]/market-operations-settings';
@@ -285,6 +286,11 @@ function EvidenceCard({ market }: { market: AdminMarket }) {
 function ReviewSettingRows({ market }: { market: AdminMarket }) {
   return (
     <>
+      {market.liquidity.current?.m15Rules && (
+        <Row label={copy.marketLiquidityTrialCap} testId="market-operations-trial-cap">
+          {trialCapText(market.liquidity.current.trialCap)}
+        </Row>
+      )}
       <Row label={copy.adminMarketScheduledOpenAt} testId="market-operations-scheduled-open-at">
         {market.scheduledOpenAt === null ? '—' : formatKst(market.scheduledOpenAt)}
       </Row>

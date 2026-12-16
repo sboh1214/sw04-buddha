@@ -279,6 +279,7 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
       'safetyTicks',
       'm15Rules',
       'supplyCaps',
+      'trialCap',
       reason1,
       reason2,
     ]) {
@@ -313,6 +314,9 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     await expect(dialog.getByTestId('market-liquidity-supply-caps-hint')).toHaveText(
       copy.marketLiquiditySupplyCapsHint,
     );
+    await expect(dialog.getByTestId('market-liquidity-trial-cap-hint')).toHaveText(
+      copy.marketLiquidityTrialCapHint,
+    );
     const firstSave = saveResponse(page, market.id);
     await page.getByTestId('market-liquidity-dialog-confirm').click();
     const first = await firstSave;
@@ -323,6 +327,9 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
       copy.marketLiquidityM15RulesOn,
     );
     // The suite leaves both standard values 미정 (release-settings.spec.ts): no caps, today's plan.
+    await expect(page.getByTestId('liquidity-current-trialCap')).toContainText(
+      copy.marketLiquidityTrialCapNone,
+    );
     await expect(page.getByTestId('liquidity-current-supplyCaps')).toContainText(
       copy.marketLiquiditySupplyCapsNone,
     );
@@ -358,6 +365,10 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     );
     // An unmarked version has no 공급 상한 row; the marked one keeps its own.
     await expect(page.getByTestId('liquidity-history-2-supplyCaps')).toHaveCount(0);
+    await expect(page.getByTestId('liquidity-history-2-trialCap')).toHaveCount(0);
+    await expect(page.getByTestId('liquidity-history-1-trialCap')).toContainText(
+      copy.marketLiquidityTrialCapNone,
+    );
     await expect(page.getByTestId('liquidity-history-1-supplyCaps')).toContainText(
       copy.marketLiquiditySupplyCapsNone,
     );
@@ -377,6 +388,9 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     await page.getByTestId('market-review-screen-link').click();
     await expect(page).toHaveURL(`/admin/markets/reviews/${market.id}`);
     await expect(page.getByTestId('market-operations-bot-version')).toContainText('v3');
+    await expect(page.getByTestId('market-operations-trial-cap')).toContainText(
+      copy.marketLiquidityTrialCapNone,
+    );
     await expect(page.getByTestId('market-operations-m15-rules')).toContainText(
       copy.marketLiquidityM15RulesOn,
     );

@@ -19,6 +19,7 @@ const version = {
   version: 1,
   m15Rules: false,
   supplyCaps: null,
+  trialCap: null,
   reason: '첫 예산 근거',
   createdAt: '2026-11-10T00:00:00.000Z',
   createdBy: { id: 'a1', nickname: '운영자' },
@@ -111,6 +112,10 @@ describe('유동성 설정 관리자 카드', () => {
       `${copy.marketLiquiditySupplyCaps}${copy.marketLiquiditySupplyCapsNone}`,
     );
     expect(byTestId(html, 'liquidity-history-1-supplyCaps')).toBeUndefined();
+    expect(byTestId(html, 'liquidity-current-trialCap')?.text).toContain(
+      copy.marketLiquidityTrialCapNone,
+    );
+    expect(byTestId(html, 'liquidity-history-1-trialCap')).toBeUndefined();
   });
 
   it('shows a marked version’s 공급 상한 as the bot uses it, read-only (#411)', () => {
@@ -120,9 +125,10 @@ describe('유동성 설정 관리자 카드', () => {
       quantity: 20,
       m15Rules: true,
       supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+      trialCap: 5,
     };
     // 기본 물량 10 below the recorded 20: the bot posts at most 10 risk-increasing (I-4 4).
-    const small = { ...capped, version: 3, quantity: 10 };
+    const small = { ...capped, version: 3, quantity: 10, trialCap: 3 };
     const html = draw({
       status: 'review',
       liquidity: { current: small, openedVersion: null, history: [small, capped, version] },
@@ -130,6 +136,8 @@ describe('유동성 설정 관리자 카드', () => {
     expect(byTestId(html, 'liquidity-current-supplyCaps')?.text).toBe(
       `${copy.marketLiquiditySupplyCaps}YES·NO 쪽마다 위험 증가 10계약 · 위험 감소 100계약, 호가 단계 제한 없음 (위험 증가는 기본 물량까지 — 적힌 상한 20계약)`,
     );
+    expect(byTestId(html, 'liquidity-current-trialCap')?.text).toContain('승인 1회당 3계약');
+    expect(byTestId(html, 'liquidity-history-2-trialCap')?.text).toContain('승인 1회당 5계약');
     expect(byTestId(html, 'liquidity-history-2-supplyCaps')?.text).toBe(
       `${copy.marketLiquiditySupplyCaps}YES·NO 쪽마다 위험 증가 20계약 · 위험 감소 100계약, 호가 단계 제한 없음`,
     );

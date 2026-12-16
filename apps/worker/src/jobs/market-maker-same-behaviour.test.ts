@@ -80,6 +80,7 @@ const BOT_TTL = { key: 'realtime.bot_order_ttl_seconds', value: 10, status: 'app
 const PLANNED_RISK = { key: 'market_maker.use_planned_risk', value: true, status: 'test' } as const;
 const M15_KEY_VALUES: readonly KeyValue[] = [
   ...SUPPLY_CAP_VALUES,
+  { key: 'market_maker.default_trial_cap', value: 5, status: 'test' },
   PLANNED_RISK,
   // #413: either marker pays from the same budget. This trace funds exactly one market.
   { key: 'market_maker.max_funded_markets', value: 1, status: 'test' },
@@ -279,10 +280,13 @@ describe.skipIf(!hasTestDb())('the bot order plan equals the pre-#410 plan (ADR-
       m15Rules: variant.m15Rules,
     });
     const [version] = await t.db
-      .select({ m15Rules: schema.marketLiquidityVersions.m15Rules })
+      .select({
+        m15Rules: schema.marketLiquidityVersions.m15Rules,
+        trialCap: schema.marketLiquidityVersions.trialCap,
+      })
       .from(schema.marketLiquidityVersions)
       .where(eq(schema.marketLiquidityVersions.marketId, market.id));
-    expect(version).toEqual({ m15Rules: variant.m15Rules });
+    expect(version).toEqual({ m15Rules: variant.m15Rules, trialCap: null });
     const steps: Trace = [];
     const record = async (step: string, cycle: string, member?: string) => {
       const snapshot = await readMarketMakerRiskSnapshot(t.db, market.id);

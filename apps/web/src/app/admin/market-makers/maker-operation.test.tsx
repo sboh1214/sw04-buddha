@@ -23,6 +23,25 @@ const maker = {
 const retry = { state: 'fault', fault: 'retry_exhausted', trialRequired: true } as const;
 
 describe('admin-only bot operation (#418)', () => {
+  it('shows the cumulative trial allowance and usage without resetting filled quantities (#420)', () => {
+    const operation: Operation = {
+      state: 'trial',
+      fault: null,
+      trialRequired: false,
+      trial: { limitQty: 5, filledQty: 2, liveQty: 1, remainingQty: 2 },
+    };
+    for (const panel of [
+      <MarketMakerFacts key="execution" data={{ ...maker, operation }} />,
+      <MarketMakerMetricsFacts key="metrics" data={{ ...makerMetrics, operation }} />,
+      <MakerMetricsRow key="list" data={{ ...makerMetricsRow, runtime: ready, operation }} />,
+    ]) {
+      const usage = byTestId(renderWithQueries(panel), 'market-maker-trial-usage')?.text;
+      expect(usage).toContain('시험 공급 상한 5계약');
+      expect(usage).toContain('누적 체결 2계약');
+      expect(usage).toContain('미체결 잔량 1계약');
+      expect(usage).toContain('추가 가능 2계약');
+    }
+  });
   it.each([
     ['protected', '보호', true],
     ['trial', '시험 공급', false],

@@ -15,6 +15,7 @@ import {
   CLAUDE_DAILY_DRAFT_LIMIT,
   CLAUDE_GENERATION_SETTINGS,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
+  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   MARKET_MAKER_PROTECTION_SETTINGS,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
@@ -42,6 +43,7 @@ const HALT_AT = 'market_maker.halt_at_bp';
 const RATIO = 'market_maker.reduce_ratio_bp';
 const SUPPLY_INCREASE = MARKET_MAKER_SUPPLY_CAP_SETTINGS.increase.key;
 const SUPPLY_DECREASE = MARKET_MAKER_SUPPLY_CAP_SETTINGS.decrease.key;
+const TRIAL_CAP = MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING.key;
 
 type ErrorBody = {
   error: {
@@ -319,7 +321,7 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
   });
 
   describe('봇 운영 values (M15-Q7, ADR-0235 결정 5)', () => {
-    it('records five independent protection values with a reason and a separate launch approval each (#419)', async () => {
+    it('records five protection thresholds and a trial cap with a reason and separate approval each (#419, #420)', async () => {
       const { windowSeconds, minQty, biasBp, lossCoin, holdSeconds } =
         MARKET_MAKER_PROTECTION_SETTINGS;
       for (const [{ key }, value] of [
@@ -328,10 +330,15 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
         [biasBp, 8_000],
         [lossCoin, 3_500],
         [holdSeconds, 3],
+        [MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING, 5],
       ] as const) {
         expect((await patch(key, { status: 'test', value })).statusCode).toBe(400);
         expect(await rowOf(key)).toBeUndefined();
-        const res = await patch(key, { status: 'test', value, reason: '보호 신호 시험' });
+        const res = await patch(key, {
+          status: 'test',
+          value,
+          reason: '보호 신호와 시험 공급 설정',
+        });
         expect(res.statusCode, res.body).toBe(200);
         expect(data<ReleaseSettingChangeResult>(res)).toMatchObject({
           outcome: 'applied',
@@ -409,7 +416,7 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
         { status: 'proposal', value: 10, reason: '낮추기' },
         { status: 'undecided', reason: '미정으로' },
       ] as const;
-      for (const key of [SUPPLY_INCREASE, SUPPLY_DECREASE]) {
+      for (const key of [SUPPLY_INCREASE, SUPPLY_DECREASE, TRIAL_CAP]) {
         for (const step of steps) {
           const res = await patch(key, step);
           expect(res.statusCode, res.body).toBe(200);
@@ -428,7 +435,7 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
       expect(await requestRows()).toEqual([]);
       const records = await actions('release_setting_change');
       expect(records.map((row) => [row.targetId, row.adminId, row.payload])).toEqual(
-        [SUPPLY_INCREASE, SUPPLY_DECREASE].flatMap((key) =>
+        [SUPPLY_INCREASE, SUPPLY_DECREASE, TRIAL_CAP].flatMap((key) =>
           steps.map((step): unknown[] => [
             key,
             a.id,

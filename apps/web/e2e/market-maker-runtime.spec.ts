@@ -1,4 +1,4 @@
-import type { APIResponse } from '@playwright/test';
+import type { APIRequestContext, APIResponse } from '@playwright/test';
 import type {
   AdminMarketMaker,
   AdminMarketMakerMetrics,
@@ -110,12 +110,7 @@ test('관리자 실행 관측은 미배정과 실제 개장을 구분하고 공�
   expect(html).not.toContain('market-maker-panel');
 });
 
-test('M15 봇의 수동 중지와 장애, 시험 공급 필요 여부는 관리자만 확인한다 (#418) @market-maker-quotes', async ({
-  page,
-  admin,
-  secondAdmin,
-  request,
-}) => {
+async function openMarkedMarket(admin: APIRequestContext) {
   const market = await createDraftMarket(admin, { liquidity: false });
   const path = `/api/v1/admin/markets/${market.id}`;
   const root = `${path}/market-maker`;
@@ -133,6 +128,16 @@ test('M15 봇의 수동 중지와 장애, 시험 공급 필요 여부는 관리�
   );
   await openThroughReview(admin, market.id);
   const opened = await dataOf<AdminMarketMaker>(await admin.get(root));
+  return { market, root, expectedAccountId, opened };
+}
+
+test('M15 봇의 수동 중지와 장애, 시험 공급 필요 여부는 관리자만 확인한다 (#418) @market-maker-quotes', async ({
+  page,
+  admin,
+  secondAdmin,
+  request,
+}) => {
+  const { market, root, expectedAccountId, opened } = await openMarkedMarket(admin);
   expect(opened.operation).toEqual({ state: null, trialRequired: false, fault: null });
   const pending = await dataOf<MarketMakerControlWrite>(
     await admin.post(`${root}/control-requests`, {
@@ -197,4 +202,154 @@ test('M15 봇의 수동 중지와 장애, 시험 공급 필요 여부는 관리�
   const html = await request.get(`/markets/${market.slug}`);
   expect(html.ok()).toBe(true);
   expect(await html.text()).not.toMatch(/market-maker-operation|manual_stop|trialRequired/);
+});
+
+// A real incident would require changing the shared trial standard and inducing a worker fault.
+// Only this authenticated page sees those two private reads and the trial response. The market,
+// sign-in, controls page and anonymous API/SSR below use the regular quotes fixture.
+test('장애가 바뀌면 시험 공급을 다시 승인하고 사용량은 관리자만 확인한다 (#420) @market-maker-quotes', async ({
+  page,
+  admin,
+  request,
+}) => {
+  const { market, root, expectedAccountId, opened } = await openMarkedMarket(admin);
+  const metrics = await dataOf<AdminMarketMakerMetrics>(await admin.get(`${root}/metrics`));
+  const { config, runtime } = opened;
+  if (!config || !runtime) throw new Error('Expected an allocated M15 market');
+  const first = 'a'.repeat(64);
+  const next = 'b'.repeat(64);
+  const time = Date.now();
+  const posts: unknown[] = [];
+  const maker: AdminMarketMaker = {
+    ...opened,
+    config: { ...config, trialCap: 5 },
+    runtime: { ...runtime, desiredEnabled: false, state: 'stopped', reason: 'retry_exhausted' },
+    operationAsOf: new Date(time).toISOString(),
+    operation: {
+      state: 'fault',
+      fault: 'retry_exhausted',
+      trialRequired: true,
+      incidentKey: first,
+    },
+  };
+  await signIn(page, adminAccount.email, adminAccount.password);
+  await page.route(
+    (url) => url.pathname === root,
+    (route) => route.fulfill({ json: { data: maker } }),
+  );
+  await page.route(
+    (url) => url.pathname === `${root}/metrics`,
+    (route) =>
+      route.fulfill({
+        json: { data: { ...metrics, asOf: maker.operationAsOf, operation: maker.operation } },
+      }),
+  );
+  await page.route(
+    (url) => url.pathname === `${root}/trial`,
+    (route) => {
+      expect(route.request().method()).toBe('POST');
+      posts.push(route.request().postDataJSON());
+      maker.operationAsOf = new Date(time + posts.length).toISOString();
+      if (posts.length === 1) {
+        // A newer incident, with the same control generation, supersedes the open dialog.
+        maker.operation = {
+          state: 'fault',
+          fault: 'retry_exhausted',
+          trialRequired: true,
+          incidentKey: next,
+        };
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED',
+              message: 'stale',
+              details: { reason: 'stale' },
+            },
+          },
+        });
+      }
+      maker.runtime = {
+        ...runtime,
+        desiredEnabled: true,
+        controlGeneration: String(BigInt(runtime.controlGeneration) + 1n),
+        generation: String(BigInt(runtime.generation) + 1n),
+        state: 'waiting',
+        reason: null,
+      };
+      maker.operation = {
+        state: 'trial',
+        fault: null,
+        trialRequired: false,
+        trial: { limitQty: 5, filledQty: 0, liveQty: 0, remainingQty: 5 },
+      };
+      const committed = structuredClone(maker);
+      // The next read after approval sees three fills, with the last two contracts still live.
+      maker.operationAsOf = new Date(time + 3).toISOString();
+      maker.operation.trial = { limitQty: 5, filledQty: 3, liveQty: 2, remainingQty: 0 };
+      return route.fulfill({ json: { data: committed } });
+    },
+  );
+
+  await page.goto(`/admin/markets/${market.id}`);
+  await expect(page.getByTestId('market-maker-trial-required')).toHaveText(
+    copy.marketMakerTrialRequired,
+  );
+  await expect(page.getByTestId('maker-control-open-resume')).toBeDisabled();
+  const open = page.getByTestId('maker-trial-open');
+  const dialog = page.getByTestId('maker-trial-dialog');
+  const reason = dialog.getByTestId('maker-trial-reason');
+  const confirm = dialog.getByTestId('maker-trial-dialog-confirm');
+  const approval = {
+    expectedAccountId,
+    baseVersion: config.version,
+    baseControlGeneration: runtime.controlGeneration,
+  };
+  const privateReason = `PRIVATE_TRIAL_${market.tag}`;
+  await open.click();
+  await expect(dialog).toContainText(copy.makerTrialEffect);
+  await expect(dialog).toContainText(`${copy.makerTrialLimit} 5${copy.unitContracts}`);
+  await reason.fill('   ');
+  await expect(confirm).toBeDisabled();
+  await reason.fill('장애 원인 확인');
+  await confirm.click();
+  await expect(dialog.getByTestId('maker-trial-dialog-refusal')).toHaveText(copy.makerTrialChanged);
+  await expect(reason).toBeDisabled();
+  await expect(confirm).toBeDisabled();
+  expect(posts).toEqual([{ ...approval, incidentKey: first, reason: '장애 원인 확인' }]);
+  await dialog.getByTestId('maker-trial-dialog-cancel').click();
+  await expect(dialog).toBeHidden();
+  await open.click();
+  await expect(reason).toHaveValue('');
+  await reason.fill(privateReason);
+  await confirm.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId('market-maker-state')).toHaveText(copy.marketMakerTrial);
+  await expect(page.getByTestId('market-maker-trial-required')).toHaveCount(0);
+  await expect(open).toHaveCount(0);
+  expect(posts).toHaveLength(2);
+  expect(posts[1]).toEqual({ ...approval, incidentKey: next, reason: privateReason });
+  const usage = page.getByTestId('market-maker-trial-usage');
+  for (const [label, qty] of [
+    [copy.makerTrialLimit, 5],
+    [copy.makerTrialFilled, 3],
+    [copy.makerTrialLive, 2],
+    [copy.makerTrialRemaining, 0],
+  ] as const)
+    await expect(usage).toContainText(`${label} ${qty}${copy.unitContracts}`);
+
+  expect((await request.get(root)).status()).toBe(401);
+  for (const url of [
+    `/api/v1/markets/${market.id}`,
+    `/api/v1/markets/${market.id}/book`,
+    `/markets/${market.slug}`,
+  ]) {
+    const response = await request.get(url);
+    expect(response.ok(), url).toBe(true);
+    const text = await response.text();
+    expect(text).not.toMatch(
+      /market-maker-trial|maker-trial-open|trialCap|trialRequired|incidentKey/,
+    );
+    for (const secret of [first, next, privateReason]) expect(text).not.toContain(secret);
+  }
 });

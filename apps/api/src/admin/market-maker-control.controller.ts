@@ -1,6 +1,8 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import {
+  adminMarketMakerSchema,
+  approveMarketMakerTrialBodySchema,
   cursorQuerySchema,
   decideMarketMakerControlBodySchema,
   expectedAccountBodySchema,
@@ -10,6 +12,7 @@ import {
   marketMakerControlWriteSchema,
   requestMarketMakerControlBodySchema,
   uuidParamSchema,
+  type ApproveMarketMakerTrialBody,
   type CursorQuery,
   type DecideMarketMakerControlBody,
   type ExpectedAccountBody,
@@ -78,6 +81,29 @@ export class MarketMakerControlController {
   ) {
     const page = await this.controls.history(marketId, query);
     return new ApiPage(page.items, { nextCursor: page.nextCursor });
+  }
+  @Post('trial')
+  @HttpCode(200)
+  @ApiOperation({
+    operationId: 'adminApproveMarketMakerTrial',
+    summary: 'Approve limited trial supply for the observed market maker incident',
+  })
+  @ApiData(adminMarketMakerSchema)
+  @ApiErrors(
+    'UNAUTHENTICATED',
+    'FORBIDDEN',
+    'ONBOARDING_REQUIRED',
+    'VALIDATION_ERROR',
+    'MARKET_MAKER_CONTROL_NOT_ALLOWED',
+    'TRANSACTION_BUSY',
+  )
+  trial(
+    @CurrentUser() admin: SessionUser,
+    @Param('marketId', { schema: uuidParamSchema }) marketId: string,
+    @Body({ schema: approveMarketMakerTrialBodySchema }) body: ApproveMarketMakerTrialBody,
+  ) {
+    assertExpectedAccount(admin.id, body.expectedAccountId);
+    return this.controls.trial(admin.id, marketId, body);
   }
   @Post('control-requests')
   @HttpCode(200)

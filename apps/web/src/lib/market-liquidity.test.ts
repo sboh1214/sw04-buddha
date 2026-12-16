@@ -3,6 +3,7 @@ import { copy } from '@/copy';
 import {
   MARKET_LIQUIDITY_DEFAULT_SETTINGS,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
+  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   RELEASE_REASON_REQUIRED,
   SEED_OPENING_BATCH_REVIEW,
 } from '@buddha/shared';
@@ -17,7 +18,9 @@ import {
   liquidityVersionChanged,
   m15RulesText,
   standardSupplyCaps,
+  standardTrialCap,
   supplyCapsText,
+  trialCapText,
 } from './market-liquidity';
 
 const settings = {
@@ -196,6 +199,14 @@ describe('관리자 유동성 설정', () => {
       undefined,
     );
 
+    const trial = MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING;
+    expect(standardTrialCap([row(trial, 'proposal', 5)])).toBe(5);
+    expect(standardTrialCap([row(trial, 'undecided', null)])).toBeNull();
+    expect(standardTrialCap([row(trial, 'test', 0)])).toBeUndefined();
+    expect(standardTrialCap([row(increase, 'test', 20)])).toBeUndefined();
+    expect(trialCapText(null)).toContain('시험 공급 승인 불가');
+    expect(trialCapText(1_000)).toBe('승인 1회당 1,000계약');
+
     const text = liquidityTexts(settings);
     const markedNone = { ...settings, m15Rules: true, supplyCaps: null };
     const markedCaps = { ...markedNone, supplyCaps: caps };
@@ -213,7 +224,12 @@ describe('관리자 유동성 설정', () => {
     expect(liquidityDraft(text, reason, markedNone, true).unchanged).toBe(true);
     // An unmarked save records none, whatever the standard values hold.
     const unmarked = { ...settings, m15Rules: false, supplyCaps: null };
-    expect(liquidityDraft(text, reason, unmarked, false, caps).unchanged).toBe(true);
+    expect(liquidityDraft(text, reason, unmarked, false, caps, 5).unchanged).toBe(true);
+    const markedTrial = { ...markedNone, trialCap: 5 };
+    expect(liquidityDraft(text, reason, markedNone, true, null, 5).ready).toBe(true);
+    expect(liquidityDraft(text, reason, markedTrial, true, null, 5).unchanged).toBe(true);
+    expect(liquidityDraft(text, reason, markedTrial, true, null, null).ready).toBe(true);
+    expect(liquidityDraft(text, reason, markedTrial, true, null, 4).ready).toBe(true);
   });
 
   it('shows the risk-increasing cap as the bot uses it: at most the 기본 물량 (#411)', () => {

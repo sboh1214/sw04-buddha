@@ -98,13 +98,13 @@ const LIQUIDITY_ITEMS = [
 ] as const;
 
 /**
- * #411 (ADR-0235; M15-Q7): the supply caps' two standard values, after the six liquidity standard
- * values — whole contracts in one order's size, 봇 운영 group. The suite enters no value for
- * them: 미정 keeps every marked version uncapped (M15-D6).
+ * #411 and #420: the two directional caps and the independent trial cap, whole contracts.
+ * Undecided leaves a marked version without directional caps or trial approval.
  */
 const SUPPLY_CAP_ITEMS = [
   ['market_maker.default_supply_increase_cap', '위험 증가 공급 상한 표준값'],
   ['market_maker.default_supply_decrease_cap', '위험 감소 공급 상한 표준값'],
+  ['market_maker.default_trial_cap', '시험 공급 상한 표준값'],
 ] as const;
 const PLANNED_RISK_KEY = 'market_maker.use_planned_risk';
 const GLOBAL_LIMIT_ITEMS = [
@@ -234,7 +234,7 @@ test.describe('출시 설정 (#170)', () => {
     // The API: every registered item, including liquidity defaults and basis-point risk stages.
     const items = await dataOf<ReleaseSetting[]>(await admin.get(LIST));
     expect(items.map((item) => item.key)).toEqual(SHIPPED_KEYS);
-    expect(SHIPPED_KEYS).toHaveLength(57);
+    expect(SHIPPED_KEYS).toHaveLength(58);
     const plannedRisk = items.find((item) => item.key === PLANNED_RISK_KEY);
     expect(plannedRisk).toMatchObject({
       label: '예약 위험 단계의 기준',

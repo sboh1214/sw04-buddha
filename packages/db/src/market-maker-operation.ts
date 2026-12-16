@@ -1,18 +1,11 @@
-import { runsM15Rules, type AdminMarketMakerOperation } from '@buddha/shared';
+import { runsM15Rules, trialLiveQty, type AdminMarketMakerOperation } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { readMarketMakerRiskSnapshot, type MarketMakerRiskSnapshot } from './market-maker-risk.js';
 import type { MarketMakerRuntimeRow } from './market-maker-runtime.js';
-import {
-  marketMakerControls,
-  marketMakerProtectionEvents,
-  marketPauses,
-  markets,
-  reconciliationHolds,
-  reconciliationResults,
-} from './schema/index.js';
+import { marketMakerProtectionEvents, marketPauses, markets } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Market = Pick<typeof markets.$inferSelect, 'id' | 'status' | 'closeAt'>;
@@ -31,17 +24,22 @@ export async function readAdminMarketMakerOperation(
   market: Market,
   runtime: MarketMakerRuntimeRow | null,
   asOf: Date,
-  observed: { marked?: boolean; validatedRiskKind?: MarketMakerRiskSnapshot['kind'] } = {},
+  observed: {
+    marked?: boolean;
+    cap?: number | null;
+    snapshot?: MarketMakerRiskSnapshot;
+    validatedRiskKind?: MarketMakerRiskSnapshot['kind'];
+  } = {},
 ): Promise<{ operation?: AdminMarketMakerOperation }> {
   if (!runtime) return {};
-  const marked = observed.marked ?? runsM15Rules(await readMarketMakerConfig(tx, market.id));
+  const config =
+    observed.marked === undefined ? await readMarketMakerConfig(tx, market.id) : undefined;
+  const marked = observed.marked ?? runsM15Rules(config ?? null);
+  const cap = observed.cap ?? config?.trialCap ?? null;
   if (!marked) return {};
   if (!['open', 'paused'].includes(market.status) || market.closeAt <= asOf)
     return { operation: { state: 'ended', fault: null, trialRequired: false } };
 
-  // 0073 permits a control-generation increment only for an applied control
-  // or an actual stop on retry exhaustion. A late failed job can still append
-  // a run, but cannot advance the generation. Never infer a stop from a run.
   const key = sql`${market.id}::uuid`;
   const [evidence] = await tx
     .select({
@@ -53,22 +51,16 @@ export async function readAdminMarketMakerOperation(
           : sql<boolean>`${observed.validatedRiskKind === 'ready'}::boolean`,
       paused: sql<boolean>`exists(select 1 from ${marketPauses} p
       where p.market_id=${key} and p.reason='ledger_failure' and p.ended_at is null)`,
-      ledgerIncident: sql<boolean>`exists(select 1 from ${marketPauses} p
-      where p.market_id=${key} and p.reason='ledger_failure')
-      or exists(select 1 from ${reconciliationHolds} h
-        left join ${reconciliationResults} r on r.id=h.failure_result_id
-        where h.market_id=${key} and (h.legacy_pause_id is not null
-          or r.facts->>'status' in ('open','paused')))`,
-      retryStop: sql<boolean>`${runtime.controlGeneration.toString()}::bigint >
-      1+(select count(*) from ${marketMakerControls} c where c.market_id=${key})`,
-      protected: sql<boolean>`coalesce((select e.state='protected' from ${marketMakerProtectionEvents} e
-        where e.market_id=${key} order by e.id desc limit 1),false)`,
+      incidentKey: sql<string | null>`public.market_maker_trial_incident(${key})`,
+      latest: sql<string | null>`(select e.state from ${marketMakerProtectionEvents} e
+        where e.market_id=${key} order by e.id desc limit 1)`,
     })
     .from(markets)
     .where(eq(markets.id, market.id));
   if (!evidence) throw new Error('Market disappeared from the admin snapshot');
-  const riskKind =
-    observed.validatedRiskKind ?? (await readMarketMakerRiskSnapshot(tx, market.id)).kind;
+  const activeTrial = evidence.latest === 'trial' && !evidence.incidentKey;
+  const risk = observed.snapshot ?? (await readMarketMakerRiskSnapshot(tx, market.id));
+  const riskKind = observed.validatedRiskKind ?? risk.kind;
   let fault: AdminMarketMakerOperation['fault'] = null;
   if (evidence.paused) fault = 'ledger_failure';
   else if (evidence.held) fault = 'ledger_hold';
@@ -77,18 +69,40 @@ export async function readAdminMarketMakerOperation(
     fault = 'retry_exhausted';
   else if (runtime.state === 'error') fault = 'execution_failed';
 
-  const trialRequired =
-    evidence.protected ||
-    evidence.retryStop ||
-    evidence.ledgerIncident ||
-    (fault !== null && fault !== 'execution_failed');
+  const trialRequired = !!evidence.incidentKey || (fault !== null && fault !== 'execution_failed');
   const state =
     fault !== null
       ? 'fault'
       : !runtime.desiredEnabled
         ? 'manual_stop'
-        : evidence.protected
+        : evidence.latest === 'protected'
           ? 'protected'
-          : null;
-  return { operation: { state, trialRequired, fault } };
+          : activeTrial
+            ? 'trial'
+            : null;
+  const operation: AdminMarketMakerOperation = { state, trialRequired, fault };
+  if (
+    market.status === 'open' &&
+    cap !== null &&
+    evidence.incidentKey &&
+    (fault === null || fault === 'retry_exhausted')
+  ) {
+    operation.incidentKey = evidence.incidentKey;
+  }
+  if (
+    activeTrial &&
+    cap !== null &&
+    riskKind === 'ready' &&
+    risk.kind === 'ready' &&
+    risk.trialRemainingQty !== undefined
+  ) {
+    const liveQty = trialLiveQty(risk.book, risk.liveOrders);
+    operation.trial = {
+      limitQty: cap,
+      filledQty: cap - risk.trialRemainingQty,
+      liveQty,
+      remainingQty: Math.max(0, risk.trialRemainingQty - liveQty),
+    };
+  }
+  return { operation };
 }

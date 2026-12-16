@@ -5,20 +5,20 @@ import {
   runsM15Rules,
   supplyCapsOf,
 } from '@buddha/shared';
-import { and, asc, desc, eq, inArray, not } from 'drizzle-orm';
+import { and, asc, eq, inArray, not } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { isMarketMakerRow } from './account-types.js';
 import type { Db } from './client.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
 import { currentMakerLossWindows } from './market-maker-protection-signals.js';
 import { makerCapital, marketMakerRiskOf } from './market-maker-risk.js';
+import { currentTrialPolicySql, trialConstraints } from './market-maker-trial-risk.js';
 import { publicBookFromRows } from './order-book.js';
 import { cardOrderRows, liveBookOrderOf, type LiveBookOrder } from './orders.js';
 import {
   balances,
   ledgerAccounts,
   marketLiquidityVersions,
-  marketMakerProtectionEvents as events,
   marketMakerRuntime,
   markets,
   positions,
@@ -54,16 +54,21 @@ export async function readPublicBestAsks(
   const no = alias(positions, 'card_no');
   const config = marketLiquidityVersions;
   const funds = ledgerAccounts;
+  // This projection must stay above the one-to-many quote join. DISTINCT ON
+  // gives the planner one incident lookup and one fill sum per marked market.
+  const trials = reader
+    .selectDistinctOn([markets.id], {
+      marketId: markets.id,
+      policy: currentTrialPolicySql(markets.id).as('trial_policy'),
+    })
+    .from(markets)
+    .innerJoin(
+      config,
+      and(eq(config.marketId, markets.id), eq(config.version, markets.currentLiquidityVersion)),
+    )
+    .where(and(inArray(markets.id, ids), eq(config.m15Rules, true)))
+    .as('card_trials');
   const timer = currentMakerLossWindows(reader, ids, asOf).as('card_loss_window');
-  // #417. Protection survives a new control version. Read the latest event
-  // per requested market, with the caps of its current version below.
-  const protection = reader
-    .selectDistinctOn([events.marketId], { marketId: events.marketId, state: events.state })
-    .from(events)
-    .where(inArray(events.marketId, ids))
-    .orderBy(asc(events.marketId), desc(events.id))
-    .as('card_protection');
-
   const rows = await reader
     .with(live)
     .select({
@@ -77,7 +82,7 @@ export async function readPublicBestAsks(
       humanYes: human.yes,
       humanNo: human.no,
       enabled: marketMakerRuntime.desiredEnabled,
-      protectionState: protection.state,
+      trialPolicy: trials.policy,
       timer: {
         marketId: timer.marketId,
         ms: timer.ms,
@@ -92,6 +97,7 @@ export async function readPublicBestAsks(
         version: config.version,
         maxLossCoin: config.maxLossCoin,
         m15Rules: config.m15Rules,
+        trialCap: config.trialCap,
         supplyIncreaseCap: config.supplyIncreaseCap,
         supplyDecreaseCap: config.supplyDecreaseCap,
       },
@@ -107,6 +113,7 @@ export async function readPublicBestAsks(
       capital: { invested: capital.invested, recovered: capital.recovered },
     })
     .from(markets)
+    .leftJoin(trials, eq(trials.marketId, markets.id))
     .leftJoin(human, eq(human.marketId, markets.id))
     .leftJoin(live, and(eq(live.marketId, markets.id), not(live.human)))
     .leftJoin(marketMakerRuntime, eq(marketMakerRuntime.marketId, markets.id))
@@ -114,7 +121,6 @@ export async function readPublicBestAsks(
       config,
       and(eq(config.marketId, markets.id), eq(config.version, markets.currentLiquidityVersion)),
     )
-    .leftJoin(protection, eq(protection.marketId, config.marketId))
     .innerJoin(timer, eq(timer.marketId, markets.id))
     .leftJoin(maker, isMarketMakerRow(maker))
     .leftJoin(funds, and(eq(funds.marketId, markets.id), eq(funds.kind, 'market_maker_funds')))
@@ -157,9 +163,7 @@ export async function readPublicBestAsks(
       marketId,
       book: raw,
       config: assets.config,
-      ...(assets.config && runsM15Rules(assets.config) && assets.protectionState === 'protected'
-        ? { decreaseOnly: true, supplyCaps: supplyCapsOf(assets.config) }
-        : {}),
+      ...(assets.config ? trialConstraints(assets.config, assets.trialPolicy) : {}),
       ownerId: assets.ownerId,
       funds: assets.funds,
       holdings: () => [assets.yes, assets.no].filter((holding) => holding !== null),

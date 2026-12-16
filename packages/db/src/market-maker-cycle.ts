@@ -275,6 +275,9 @@ export async function runMarketMakerCycle(
         limits: { ...snapshot.limits, ...stages.settings },
         terms: CONTRACT_TERMS,
         m15Rules,
+        ...(snapshot.trialRemainingQty !== undefined
+          ? { trialRemainingQty: snapshot.trialRemainingQty }
+          : {}),
         decreaseOnly: snapshot.decreaseOnly === true,
         supplyCaps,
         usePlannedRisk,

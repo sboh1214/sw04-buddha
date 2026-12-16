@@ -49,6 +49,37 @@ function deferred<T>() {
   return { promise, resolve };
 }
 describe('committed maker control cache', () => {
+  it('applies the trial snapshot without inventing a request, invalidating only this operator’s metrics', async () => {
+    const client = new QueryClient();
+    try {
+      const operator = 'admin-b';
+      const snapshot: AdminMarketMaker = {
+        ...fresh.marketMaker,
+        operation: {
+          state: 'trial',
+          trialRequired: false,
+          fault: null,
+          trial: { limitQty: 5, filledQty: 0, liveQty: 0, remainingQty: 5 },
+        },
+      };
+      const key = adminMarketMakerKey(snapshot.marketId);
+      const metrics = derivedKeys(operator);
+      client.setQueryData(['me'], { id: 'other' });
+      client.setQueryData(key, marketMaker);
+      for (const queryKey of metrics) client.setQueryData(queryKey, { cached: true });
+      expect(await applyControlWrite(client, operator, snapshot)).toBe(false);
+      expect(client.getQueryData(key)).toEqual(marketMaker);
+      client.setQueryData(['me'], { id: operator });
+      expect(await applyControlWrite(client, operator, snapshot)).toBe(true);
+      expect(client.getQueryData(key)).toEqual(snapshot);
+      expect(client.getQueriesData({ queryKey: CONTROL_KEY })).toEqual([]);
+      for (const [i, queryKey] of metrics.entries()) {
+        expect(client.getQueryState(queryKey)?.isInvalidated).toBe(i < 3);
+      }
+    } finally {
+      client.clear();
+    }
+  });
   it.each(['stop', 'resume', 'settings', 'increase'] as const)(
     'marks only the derived reads changed by an executed %s stale',
     async (action) => {

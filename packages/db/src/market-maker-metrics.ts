@@ -160,7 +160,15 @@ function projectStage(
 async function riskOf(tx: Tx, market: Market, policy: StagePolicy, book: readonly LiveBookOrder[]) {
   const { config, snapshot } = await readMarketMakerRiskWithConfig(tx, market.id, book);
   const risk = await metricsRisk(tx, market, policy, book, snapshot, config);
-  return { risk, observed: { marked: runsM15Rules(config), validatedRiskKind: risk.kind } };
+  return {
+    risk,
+    observed: {
+      marked: runsM15Rules(config),
+      cap: config?.trialCap ?? null,
+      snapshot,
+      validatedRiskKind: risk.kind,
+    },
+  };
 }
 
 async function metricsRisk(

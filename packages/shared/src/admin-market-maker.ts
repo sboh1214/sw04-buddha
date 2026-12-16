@@ -45,6 +45,18 @@ export const adminMarketMakerOperationSchema = z
       .enum(['retry_exhausted', 'assets', 'ledger_hold', 'ledger_failure', 'execution_failed'])
       .nullable(),
     trialRequired: z.boolean(),
+    incidentKey: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    trial: z
+      .object({
+        limitQty: z.number().int().positive(),
+        filledQty: z.number().int().nonnegative(),
+        liveQty: z.number().int().nonnegative(),
+        remainingQty: z.number().int().nonnegative(),
+      })
+      .optional(),
   })
   .meta({ id: 'AdminMarketMakerOperation' });
 export type AdminMarketMakerOperation = z.infer<typeof adminMarketMakerOperationSchema>;

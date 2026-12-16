@@ -67,6 +67,12 @@ export const marketSupplyCapsSchema = z
   });
 export type MarketSupplyCaps = z.infer<typeof marketSupplyCapsSchema>;
 
+/** 시험 공급 상한 (#420, ADR-0269). Frozen independently of the directional pair. */
+export const marketTrialCapSchema = z.number().int().min(1).max(ORDER_QTY_MAX).nullable().meta({
+  description:
+    '시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 저장 당시 표준값이 미정이거나 0119 이전 버전이면 null.',
+});
+
 export const marketLiquidityVersionSchema = marketLiquiditySettingsSchema
   .extend({
     marketId: uuidSchema,
@@ -76,6 +82,7 @@ export const marketLiquidityVersionSchema = marketLiquiditySettingsSchema
         "'M15 운영 규칙' 표시 (#410, ADR-0232): the version runs M15's per-market and per-quote market maker and realtime rules (`runsM15Rules`). Chosen by an admin with a new version of a draft or a market in review; an OPEN market's control version carries it unchanged. False on every version before migration 0097.",
     }),
     supplyCaps: marketSupplyCapsSchema,
+    trialCap: marketTrialCapSchema,
     reason: z.string(),
     createdAt: z.iso.datetime(),
     createdBy: adminAccountActorSchema,

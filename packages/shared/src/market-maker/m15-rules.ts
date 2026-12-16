@@ -9,6 +9,7 @@ import {
   type RiskLimits,
 } from './risk.js';
 import { cappedLadderSettings, planCappedBotQuotes, type SupplyCaps } from './supply-caps.js';
+import { trialPlanLimits } from './trial.js';
 
 /**
  * 'M15 운영 규칙' 표시 (#410, ADR-0232; ADR-0215 결정 7 '적용 범위', I-13): a marker on the market's
@@ -56,6 +57,8 @@ export interface MarketMakerPlanInput {
   readonly maxReservedLossCoin?: bigint;
   /** #417. A marked market in protection posts only decreasing orders, caps or not. */
   readonly decreaseOnly?: boolean;
+  /** #420. Approval quantity less increasing fills, before live reservations. */
+  readonly trialRemainingQty?: number;
 }
 
 export interface MarketMakerPlan {
@@ -90,6 +93,10 @@ export function planMarketMakerQuotes(input: MarketMakerPlanInput): MarketMakerP
     m15Rules && input.decreaseOnly === true
       ? protectionAllowance(book, supplyCaps ?? null)
       : undefined;
+  const trial =
+    m15Rules && !protection && input.trialRemainingQty !== undefined
+      ? trialPlanLimits(book, liveOrders, input.trialRemainingQty, terms)
+      : undefined;
   if (m15Rules && supplyCaps) {
     const ladder = quoteLadder(d, cappedLadderSettings(settings, supplyCaps), terms);
     const { plannedWorstLoss, ...plan } = planCappedBotQuotes(
@@ -103,6 +110,7 @@ export function planMarketMakerQuotes(input: MarketMakerPlanInput): MarketMakerP
       input.usePlannedRisk === true,
       allowance,
       protection,
+      trial,
     );
     return plannedWorstLoss === undefined ? { ladder, plan } : { ladder, plan, plannedWorstLoss };
   }
@@ -118,6 +126,7 @@ export function planMarketMakerQuotes(input: MarketMakerPlanInput): MarketMakerP
       terms,
       allowance,
       protection,
+      trial,
     ),
   };
 }

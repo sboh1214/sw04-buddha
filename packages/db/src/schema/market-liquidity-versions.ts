@@ -48,6 +48,9 @@ export const marketLiquidityVersions = pgTable(
      */
     supplyIncreaseCap: integer(),
     supplyDecreaseCap: integer(),
+    /** #420. One trial approval's total increasing supply, independent of the
+     * two directional caps. Frozen on a marked version, null on legacy versions. */
+    trialCap: integer(),
     reason: text().notNull(),
     createdBy: text()
       .notNull()
@@ -72,6 +75,10 @@ export const marketLiquidityVersions = pgTable(
     check(
       'market_liquidity_versions_supply_caps_check',
       sql`(${t.supplyIncreaseCap} IS NULL AND ${t.supplyDecreaseCap} IS NULL) OR (${t.m15Rules} AND ${t.supplyIncreaseCap} IS NOT NULL AND ${t.supplyDecreaseCap} IS NOT NULL AND ${t.supplyIncreaseCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))} AND ${t.supplyDecreaseCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))})`,
+    ),
+    check(
+      'market_liquidity_versions_trial_cap_check',
+      sql`${t.trialCap} IS NULL OR (${t.m15Rules} AND ${t.trialCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))})`,
     ),
     check(
       'market_liquidity_versions_reason_check',

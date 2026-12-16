@@ -1,26 +1,25 @@
 import {
   runsM15Rules,
-  supplyCapsOf,
   type SupplyCaps,
   type BookOrder,
   type BotBook,
   type LiveBotOrder,
 } from '@buddha/shared';
-import { and, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { marketMakerAccountId } from './account-types.js';
 import { findLedgerAccount } from './ledger.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
+import {
+  currentTrialPolicySql,
+  trialConstraints,
+  trialRoom,
+  type TrialFacts,
+} from './market-maker-trial-risk.js';
 import { readLiveBook } from './orders.js';
 import type * as schema from './schema/index.js';
-import {
-  balances,
-  ledgerAccounts,
-  ledgerEntries,
-  positions,
-  marketMakerProtectionEvents,
-} from './schema/index.js';
+import { balances, ledgerAccounts, ledgerEntries, positions, markets } from './schema/index.js';
 
 /** Both a pooled reader and a read-only transaction; no write/lock capability is required. */
 type Reader = Pick<NodePgDatabase<typeof schema>, 'select'>;
@@ -34,7 +33,8 @@ export type MarketMakerRiskInconsistency =
   | 'owner_mismatch'
   | 'coin_gap'
   | 'coin_lock'
-  | 'contract_lock';
+  | 'contract_lock'
+  | 'asset_validation';
 
 /** Internal facts only. Neither this snapshot nor its failure reasons belong in a public DTO. */
 export type MarketMakerRiskSnapshot =
@@ -50,6 +50,7 @@ export type MarketMakerRiskSnapshot =
       limits: { maxLoss: bigint };
       liveOrders: LiveBotOrder[];
       decreaseOnly?: boolean;
+      trialRemainingQty?: number;
       supplyCaps?: SupplyCaps | null;
     }
   | { kind: 'unavailable'; marketId: string; reason: MarketMakerRiskUnavailable }
@@ -84,11 +85,9 @@ export async function readMarketMakerRiskWithConfig(
   const config = await readMarketMakerConfig(reader, marketId);
   const [latest] = runsM15Rules(config)
     ? await reader
-        .select({ state: marketMakerProtectionEvents.state })
-        .from(marketMakerProtectionEvents)
-        .where(eq(marketMakerProtectionEvents.marketId, marketId))
-        .orderBy(desc(marketMakerProtectionEvents.id))
-        .limit(1)
+        .select({ policy: currentTrialPolicySql(sql`${marketId}::uuid`) })
+        .from(markets)
+        .where(and(eq(markets.id, marketId), inArray(markets.status, ['open', 'paused'])))
     : [];
   const ownerId = await marketMakerAccountId(reader);
   const funds = await findLedgerAccount(reader, { kind: 'market_maker_funds', marketId });
@@ -96,9 +95,7 @@ export async function readMarketMakerRiskWithConfig(
   const snapshot = await marketMakerRiskOf({
     marketId,
     config,
-    ...(config && latest?.state === 'protected'
-      ? { decreaseOnly: true, supplyCaps: supplyCapsOf(config) }
-      : {}),
+    ...(config ? trialConstraints(config, latest?.policy) : {}),
     ownerId,
     funds,
     book,
@@ -125,6 +122,7 @@ export async function marketMakerRiskOf(input: {
   marketId: string;
   decreaseOnly?: boolean;
   supplyCaps?: SupplyCaps | null;
+  trial?: TrialFacts;
   config: { version: number; maxLossCoin: bigint } | null;
   ownerId: string | null;
   funds: { id: number; ownerId: string | null } | null;
@@ -139,12 +137,19 @@ export async function marketMakerRiskOf(input: {
   if (input.config === null)
     return { kind: 'unavailable', marketId: input.marketId, reason: 'missing_config' };
   if (assets.kind === 'unavailable') return assets;
+  const book = assets.book(await input.capital());
+  const trialRemainingQty = input.trial ? trialRoom(book, input.trial) : undefined;
+  if (trialRemainingQty === null)
+    return { kind: 'inconsistent', marketId: input.marketId, reason: 'asset_validation' };
   return {
     ...assets,
     configVersion: input.config.version,
     ...(input.decreaseOnly ? { decreaseOnly: true, supplyCaps: input.supplyCaps ?? null } : {}),
     limits: { maxLoss: input.config.maxLossCoin },
-    book: assets.book(await input.capital()),
+    book,
+    // Re-entry preserves approval history for validation only. #417 sets
+    // the protected order allowance independently of the old trial.
+    ...(!input.decreaseOnly && trialRemainingQty !== undefined ? { trialRemainingQty } : {}),
   };
 }
 

@@ -86,6 +86,17 @@ describe('explicit market liquidity settings (#72)', () => {
     const { baseVersion: _base, ...missing } = body;
     expect(setMarketLiquidityBodySchema.safeParse(missing).success).toBe(false);
     expect(setMarketLiquidityBodySchema.safeParse({ ...body, reason: ' ' }).success).toBe(false);
+    // #420. Trial supply is captured from the server's standard at save time.
+    expect(
+      setMarketLiquidityBodySchema.safeParse({ ...body, m15Rules: true, trialCap: 5 }).success,
+    ).toBe(false);
+    expect(
+      setMarketLiquidityBodySchema.safeParse({
+        ...body,
+        m15Rules: true,
+        settings: { ...settings, trialCap: 5 },
+      }).success,
+    ).toBe(false);
     // #404 (ADR-0226 I-10): the release's confirmation is optional and a boolean.
     expect(setMarketLiquidityBodySchema.parse(body)).not.toHaveProperty('releaseApproval');
     expect(

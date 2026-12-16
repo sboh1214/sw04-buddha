@@ -14,7 +14,7 @@ import {
   type ReleaseSettingsRegistry,
   type ReleaseSettingState,
 } from '@buddha/shared';
-import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, lte, or, sql } from 'drizzle-orm';
 import { isMarketMakerTypeSql } from './account-types.js';
 import type { Db } from './client.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
@@ -26,7 +26,6 @@ import {
   fills,
   marketLiquidityVersions,
   marketMakerLossWindows as windows,
-  marketMakerProtectionEvents as events,
   marketMakerRuntime as runtime,
   markets,
   releaseSettings,
@@ -290,38 +289,47 @@ async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
   // A valid fill can precede close by less than the time needed to
   // remove the remaining orders. Roll back just the attempted transition
   // on 0117's last clock check. All other failures abort the intake.
-  const result = await tx
-    .transaction((savepoint) =>
-      enterMarketMakerProtection(
-        savepoint,
-        {
-          marketId,
-          controlGeneration,
-          liquidityVersion,
-          reason: sustained ? 'cumulative_risk' : 'directional_flow',
-        },
-        input.discard,
-      ),
-    )
-    .catch(async (error: unknown) => {
-      const cause = error instanceof Error ? error.cause : null;
-      if (
-        cause instanceof Error &&
-        'code' in cause &&
-        cause.code === '23514' &&
-        cause.message.startsWith('protection requires an open M15 market')
-      ) {
-        const [market] = await tx
-          .select({ closed: sql<boolean>`${markets.closeAt} <= clock_timestamp()` })
-          .from(markets)
-          .where(eq(markets.id, marketId));
-        if (market?.closed) return null;
-      }
-      throw error;
-    });
+  const result = await writeProtectionBeforeClose(tx, marketId, (savepoint) =>
+    enterMarketMakerProtection(
+      savepoint,
+      {
+        marketId,
+        controlGeneration,
+        liquidityVersion,
+        reason: sustained ? 'cumulative_risk' : 'directional_flow',
+      },
+      input.discard,
+    ),
+  );
   if (result?.outcome !== 'entered') return null;
   await tx.delete(windows).where(eq(windows.marketId, marketId));
   return result;
+}
+
+/** The event trigger checks the database clock again after any waits.
+ * Only translate that rejection, and only after confirming close outside the savepoint. */
+export async function writeProtectionBeforeClose<T>(
+  tx: Tx,
+  marketId: string,
+  write: (savepoint: Tx) => Promise<T>,
+): Promise<T | null> {
+  return tx.transaction(write).catch(async (error: unknown) => {
+    const cause = error instanceof Error ? error.cause : null;
+    if (
+      cause instanceof Error &&
+      'code' in cause &&
+      cause.code === '23514' &&
+      cause.message ===
+        'protection requires an open M15 market at the current version and control generation'
+    ) {
+      const [market] = await tx
+        .select({ closed: sql<boolean>`${markets.closeAt} <= clock_timestamp()` })
+        .from(markets)
+        .where(eq(markets.id, marketId));
+      if (market?.closed) return null;
+    }
+    throw error;
+  });
 }
 
 /** Pin the settings before assigning a fill time. An already running
@@ -379,12 +387,11 @@ export async function marketMakerProtectionCandidates(db: Db, ids: readonly stri
   const eligible = await db
     .select({ id: runtime.marketId })
     .from(runtime)
-    .leftJoin(events, eq(events.marketId, runtime.marketId))
     .where(
       and(
         inArray(runtime.marketId, [...candidates]),
         eq(runtime.desiredEnabled, true),
-        isNull(events.id),
+        sql`public.market_maker_trial_incident(${runtime.marketId}) IS NULL`,
       ),
     )
     .orderBy(runtime.marketId);

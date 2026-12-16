@@ -1942,6 +1942,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/markets/{marketId}/market-maker/trial": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve limited trial supply for the observed market maker incident */
+        post: operations["adminApproveMarketMakerTrial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/media/{mediaId}": {
         parameters: {
             query?: never;
@@ -6827,8 +6844,15 @@ export type components = {
         AdminMarketMakerOperation: {
             /** @enum {string|null} */
             fault: "retry_exhausted" | "assets" | "ledger_hold" | "ledger_failure" | "execution_failed" | null;
+            incidentKey?: string;
             /** @enum {string|null} */
             state: "protected" | "trial" | "manual_stop" | "fault" | "ended" | null;
+            trial?: {
+                filledQty: number;
+                limitQty: number;
+                liveQty: number;
+                remainingQty: number;
+            };
             trialRequired: boolean;
         };
         AdminMarketNewsItem: {
@@ -7604,6 +7628,8 @@ export type components = {
                 reason: string;
                 safetyTicks: number;
                 supplyCaps: components["schemas"]["MarketSupplyCaps"];
+                /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 저장 당시 표준값이 미정이거나 0119 이전 버전이면 null. */
+                trialCap: number | null;
                 version: number;
             } | null;
             /** Format: uuid */
@@ -7849,6 +7875,13 @@ export type components = {
         };
         ApproveMarketCancelBody: {
             expectedAccountId: string;
+            reason: string;
+        };
+        ApproveMarketMakerTrialBody: {
+            baseControlGeneration: string;
+            baseVersion: number;
+            expectedAccountId: string;
+            incidentKey: string;
             reason: string;
         };
         ApproveMarketReviewBody: {
@@ -8925,6 +8958,8 @@ export type components = {
             reason: string;
             safetyTicks: number;
             supplyCaps: components["schemas"]["MarketSupplyCaps"];
+            /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 저장 당시 표준값이 미정이거나 0119 이전 버전이면 null. */
+            trialCap: number | null;
             version: number;
         };
         MarketMakerControlExecution: {
@@ -21998,6 +22033,78 @@ export interface operations {
                 };
             };
             /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminApproveMarketMakerTrial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                marketId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveMarketMakerTrialBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminMarketMaker"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
             409: {
                 headers: {
                     [name: string]: unknown;

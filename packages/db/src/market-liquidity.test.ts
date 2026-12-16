@@ -234,6 +234,71 @@ describe.skipIf(!hasTestDb())('market liquidity versions (#72)', () => {
     expect(caps((await readMarketLiquidityHistory(t.db, market.id))[0]!)).toEqual([20, 100]);
   });
 
+  it('freezes trial supply independently on marked versions only (#420)', async () => {
+    const { market, actorId } = await draft();
+    const mark = (baseVersion: number | null, m15Rules = true) =>
+      t.db.transaction((tx) =>
+        setMarketLiquidity(tx, {
+          marketId: market.id,
+          actorId,
+          baseVersion,
+          settings: SETTINGS,
+          m15Rules,
+          reason: '시험 공급 상한',
+        }),
+      );
+    const standard = (value: number | null) =>
+      setReleaseSetting(t.db, {
+        adminId: actorId,
+        key: 'market_maker.default_trial_cap',
+        status: value === null ? 'undecided' : 'proposal',
+        value,
+      });
+    expect((await mark(null)).trialCap).toBeNull();
+    await standard(5);
+    expect(await mark(1)).toMatchObject({
+      trialCap: 5,
+      supplyIncreaseCap: null,
+      supplyDecreaseCap: null,
+    });
+    await expect(mark(2)).rejects.toMatchObject({ code: 'unchanged' });
+    await standard(3);
+    expect((await readMarketMakerConfig(t.db, market.id))?.trialCap).toBe(5);
+    expect((await mark(2)).trialCap).toBe(3);
+    expect((await mark(3, false)).trialCap).toBeNull();
+    expect((await mark(4)).trialCap).toBe(3);
+    await standard(null);
+    expect((await mark(5)).trialCap).toBeNull();
+    expect((await readMarketLiquidityHistory(t.db, market.id)).map((row) => row.trialCap)).toEqual([
+      null,
+      3,
+      null,
+      3,
+      5,
+      null,
+    ]);
+    for (const [m15Rules, trialCap] of [
+      [false, 5],
+      [true, 0],
+      [true, 1_000_001],
+    ] as const) {
+      await expect(
+        t.db.insert(marketLiquidityVersions).values({
+          marketId: market.id,
+          version: 7,
+          ...SETTINGS,
+          m15Rules,
+          trialCap,
+          reason: '원시',
+          createdBy: actorId,
+          createdAt: new Date(),
+        }),
+      ).rejects.toMatchObject({
+        cause: { code: '23514', constraint: 'market_liquidity_versions_trial_cap_check' },
+      });
+    }
+  });
+
   it('serializes simultaneous forms with the same base version', async () => {
     const { market, actorId } = await draft();
     const results = await Promise.allSettled([

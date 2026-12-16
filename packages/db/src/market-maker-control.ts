@@ -1,6 +1,7 @@
 import {
   MARKET_MAKER_CONTROL_KIND,
   MAX_COIN_AMOUNT,
+  runsM15Rules,
   marketLiquiditySettingsInputSchema,
   marketMakerControlPayloadSchema,
   marketMakerDemandSnapshotSchema,
@@ -84,6 +85,15 @@ async function context(
     refuse('state');
   if ((await ledgerHeldMarketIds(tx, [marketId])).has(marketId)) refuse('held');
   if (market.closeAt <= (await clockTimestamp(tx))) refuse('close_passed');
+  if (action === 'resume' && runsM15Rules(config)) {
+    const [pending] = await tx
+      .select({
+        incident: sql<string | null>`public.market_maker_trial_incident(${marketId}::uuid)`,
+      })
+      .from(marketMakerRuntime)
+      .where(eq(marketMakerRuntime.marketId, marketId));
+    if (pending?.incident) refuse('state');
+  }
   if (
     (action === 'stop' && !runtime.desiredEnabled) ||
     (action === 'resume' && runtime.desiredEnabled)
@@ -310,10 +320,11 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
       version: nextVersion,
       ...marketLiquiditySettingsInputSchema.parse(current.next),
       // The market keeps the M15 운영 규칙 표시 it opened with (#410, ADR-0232; migration 0097),
-      // and its supply caps (#411, ADR-0235; migration 0099).
+      // its supply caps (#411, ADR-0235) and its independent trial cap (#420, ADR-0269).
       m15Rules: current.config.m15Rules,
       supplyIncreaseCap: current.config.supplyIncreaseCap,
       supplyDecreaseCap: current.config.supplyDecreaseCap,
+      trialCap: current.config.trialCap,
       createdBy: approval.decidedBy,
       reason: approval.decisionReason!,
       createdAt: at,

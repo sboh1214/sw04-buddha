@@ -834,6 +834,13 @@
       "when": 1797344267260,
       "tag": "0118_market_maker_loss_windows",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1797345303508,
+      "tag": "0119_market_maker_trial_supply",
+      "breakpoints": true
     }
   ]
 }

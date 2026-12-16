@@ -45,28 +45,51 @@ export function currentMaker(old: AdminMarketMaker | undefined, fresh: AdminMark
 export async function applyControlWrite(
   client: QueryClient,
   operator: string,
-  fresh: MarketMakerControlWrite,
+  fresh: MarketMakerControlWrite | AdminMarketMaker,
 ) {
   if (client.getQueryData<{ id: string }>(['me'])?.id !== operator) return false;
   // Only the committed execution changes assets/configuration. Pending/cleanup responses
   // must not refresh economic reads, even when a cached request is already approved.
-  const action = fresh.request.status === 'approved' ? fresh.request.execution?.action : undefined;
+  const snapshot = 'request' in fresh ? fresh.marketMaker : fresh;
+  const action = !('request' in fresh)
+    ? 'trial'
+    : fresh.request.status === 'approved'
+      ? fresh.request.execution?.action
+      : undefined;
   const changedReads: QueryKey[] = action
     ? [
-        makerMetricsKey(operator, fresh.request.marketId),
+        makerMetricsKey(operator, snapshot.marketId),
         makerOverviewKey(operator),
         makerMetricsListKey(operator),
       ]
     : [];
   if (action === 'settings' || action === 'increase')
-    changedReads.push(adminMarketKey(fresh.request.marketId));
+    changedReads.push(adminMarketKey(snapshot.marketId));
   if (action === 'increase') changedReads.push(treasuryBalanceKey);
   await Promise.all([
     client.cancelQueries({ queryKey: [...CONTROL_KEY, operator] }),
-    client.cancelQueries({ queryKey: adminMarketMakerKey(fresh.marketMaker.marketId) }),
+    client.cancelQueries({ queryKey: adminMarketMakerKey(snapshot.marketId) }),
     ...changedReads.map((queryKey) => client.cancelQueries({ queryKey, exact: true })),
   ]);
   if (client.getQueryData<{ id: string }>(['me'])?.id !== operator) return false;
+  const maker = currentMaker(
+    client.getQueryData<AdminMarketMaker>(adminMarketMakerKey(snapshot.marketId)),
+    snapshot,
+  );
+  client.setQueryData(adminMarketMakerKey(maker.marketId), maker);
+  // A trial is a single-operator action with no two-operator request row.
+  if ('request' in fresh) applyRequest(client, operator, fresh, maker);
+  // Cancel the old GETs first; active views refresh, while unmounted views become stale.
+  // Keep the authoritative control/maker response if any dependent refresh fails.
+  for (const queryKey of changedReads) void client.invalidateQueries({ queryKey, exact: true });
+  return true;
+}
+function applyRequest(
+  client: QueryClient,
+  operator: string,
+  fresh: MarketMakerControlWrite,
+  maker: AdminMarketMaker,
+) {
   const key = controlDetailKey(operator, fresh.request.marketId, fresh.request.id);
   const old = client.getQueryData<MarketMakerControlWrite>(key);
   let request =
@@ -80,11 +103,6 @@ export async function applyControlWrite(
       .find((row) => row.id === request.id);
     if (prior && prior.status !== 'pending' && request.status === 'pending') request = prior;
   }
-  const maker = currentMaker(
-    client.getQueryData<AdminMarketMaker>(adminMarketMakerKey(fresh.marketMaker.marketId)),
-    fresh.marketMaker,
-  );
-  client.setQueryData(adminMarketMakerKey(maker.marketId), maker);
   client.setQueryData(key, { request, marketMaker: maker });
   for (const query of client.getQueryCache().findAll({ queryKey: [...CONTROL_KEY, operator] })) {
     if (query.queryKey[4] !== 'list') continue;
@@ -109,10 +127,6 @@ export async function applyControlWrite(
       return { ...oldPages, pages };
     });
   }
-  // Cancel the old GETs first; active views refresh, while unmounted views become stale.
-  // Keep the authoritative control/maker response if any dependent refresh fails.
-  for (const queryKey of changedReads) void client.invalidateQueries({ queryKey, exact: true });
-  return true;
 }
 export function useMarketMakerControlRequests(
   operator: string | undefined,

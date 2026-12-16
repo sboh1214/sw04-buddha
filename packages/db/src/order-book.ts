@@ -178,6 +178,9 @@ export async function publicBookFromRows(
         risk: {
           book: snapshot.book,
           limits: snapshot.limits,
+          ...(snapshot.trialRemainingQty !== undefined
+            ? { trialRemainingQty: snapshot.trialRemainingQty }
+            : {}),
           ...(snapshot.decreaseOnly
             ? { decreaseOnly: true, supplyCaps: snapshot.supplyCaps ?? null }
             : {}),

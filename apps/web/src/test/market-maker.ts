@@ -14,6 +14,7 @@ export const marketMaker: AdminMarketMaker = {
     safetyTicks: 1,
     m15Rules: false,
     supplyCaps: null,
+    trialCap: null,
     reason: '비공개 설정 근거',
     createdAt: '2026-11-10T01:00:00.000Z',
     createdBy: { id: 'admin-a', nickname: '관리자' },

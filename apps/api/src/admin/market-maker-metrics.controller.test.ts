@@ -114,7 +114,7 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
       expect(response.statusCode, response.body).toBe(200);
       expect(response.body).toContain(marketId);
       expect(response.body).not.toMatch(
-        /"(operation|trialRequired|fault|protected|manual_stop|retry_exhausted|directional_flow|decreaseOnly)"|PRIVATE_RUN_ERROR/,
+        /"(operation|trialRequired|incidentKey|trial|trialCap|fault|protected|manual_stop|retry_exhausted|directional_flow|decreaseOnly)"|PRIVATE_RUN_ERROR/,
       );
     }
   }

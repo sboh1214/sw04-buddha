@@ -78,6 +78,12 @@ export const fills = pgTable(
     // (`marketPriceAt`) and 추천's `(asOf − 24h, asOf]` volume. The key shape of
     // `price_ticks_market_id_ts_id_idx` (migration 0010), which the chart read before.
     index('fills_market_id_created_at_id_idx').on(t.marketId, t.createdAt, t.id),
+    // Trial supply counts only this maker's volume after a market-local fill cursor.
+    index('fills_maker_market_id_id_idx')
+      .on(t.marketId, t.id)
+      .where(
+        sql`${t.incomingAccountType} = 'market_maker' OR ${t.restingAccountType} = 'market_maker'`,
+      ),
     // #98 bounded global time-range report; does not change any execution or price record.
     index('fills_created_at_id_idx').on(t.createdAt, t.id),
     index('fills_incoming_order_id_idx').on(t.incomingOrderId),
