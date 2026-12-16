@@ -63,7 +63,7 @@ const THREE_PRICES: LegalListItem = {
 const SECTIONS: Readonly<Record<ServiceGuideAnchor, Omit<ServiceGuideSection, 'anchor'>>> = {
   // NR, N01 §3, N02 §1; ADR-0107 결정 1 #177 1항·결정 2 #73 15항.
   contract: {
-    heading: copy.serviceGuideContractTitle,
+    heading: copy.marketPayoutCriteria,
     blocks: [
       bullets(S.contractChoice, S.eventContract, S.payout, S.priceRange, S.holdingByFill, S.noFee),
     ],
@@ -128,6 +128,7 @@ const SECTIONS: Readonly<Record<ServiceGuideAnchor, Omit<ServiceGuideSection, 'a
     blocks: [
       bullets(
         S.operatingLiquidity,
+        copy.serviceGuideLiquidityPriceImpact,
         S.operatingLiquidityRules,
         copy.serviceGuideLiquidityHidden,
         copy.serviceGuideLiquidityNotPerson,

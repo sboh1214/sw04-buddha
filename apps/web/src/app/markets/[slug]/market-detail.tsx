@@ -20,12 +20,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { Route } from 'next';
 import NextLink from 'next/link';
 import { type ReactNode } from 'react';
-import { PayoutCriteria, SummaryFacts } from '@/components/market/core-rules';
+import { SummaryFacts } from '@/components/market/core-rules';
 import { MarketJudgingRecord } from '@/components/market/market-judging-record';
 import { MarketSeriesOrTheme } from '@/components/market/market-series-or-theme';
 import { MarketShareButton } from '@/components/market/market-share-button';
 import { CountdownBadge } from '@/components/market/countdown-badge';
-import { MyPosition } from '@/components/market/my-position';
+import { MarketPayout } from '@/components/market/market-payout';
+import { MyPosition, useMarketPosition } from '@/components/market/my-position';
 import { OrderBookSection } from '@/components/market/order-book';
 import { OrderEntryBar } from '@/components/market/order-entry-bar';
 import { OrderPanel } from '@/components/market/order-panel';
@@ -176,6 +177,11 @@ export function MarketDetail({
     signedIn: session.data != null,
   });
   const data = market.data;
+  const position = useMarketPosition(
+    marketId,
+    data?.status,
+    viewer === 'member' ? session.data?.user.id : undefined,
+  );
   // Read off the live row, so a `market:status` that closes the market takes the order column,
   // the 매수 bar and an open sheet away with it (ADR-0048).
   const orderArea = showsOrderArea(data?.status);
@@ -287,8 +293,7 @@ export function MarketDetail({
             documented default; the page seeds the cache before the first client render, so that
             is a fallback and not the path. */}
       <MyPosition
-        marketId={marketId}
-        status={data?.status}
+        reading={position}
         live={data}
         correction={data?.judgingRecord.correction ?? null}
       />
@@ -328,7 +333,7 @@ export function MarketDetail({
                     <MarketNews marketId={marketId} />
                   </Stack>
                 ),
-                payout: <PayoutCriteria testId="market-payout" headingAs="h2" />,
+                payout: <MarketPayout testId="market-payout" viewer={viewer} reading={position} />,
                 timeline: <MarketJudgingRecord market={data} testId="market-judging-record" />,
                 discussion: <MarketDiscussion marketId={marketId} now={now} />,
               }}

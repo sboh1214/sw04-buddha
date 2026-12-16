@@ -3,6 +3,7 @@ import type { Fill, Market } from '@buddha/shared';
 import { copy } from '../src/copy';
 import { formatKst } from '../src/lib/datetime';
 import { expectNoExcludedText } from './acceptance';
+import { selectDetailTab } from './detail-tabs';
 import {
   accountIdOf,
   adminAccount,
@@ -15,12 +16,14 @@ import {
   expectNoSideScroll,
   expect,
   expectYellowWarning,
+  freshEmail,
   helperTraders,
   leaveNoSupplement,
   placeOrder,
   REALTIME_BUDGET_MS,
   requestSupplement,
   signIn,
+  signUp,
   subscribed,
   test,
 } from './helpers';
@@ -1294,6 +1297,58 @@ async function expectVisitorLayout(page: Page, title: string) {
   await expect(page.getByTestId('market-judging-record')).toBeHidden();
   await expect(page.getByTestId('market-discussion')).toBeHidden();
 }
+
+test('지급·정산은 방문자에게 한 계약 기준을, 보유자에게 매도 대기분을 포함한 총액을 보여 준다 (#459)', async ({
+  admin,
+  page,
+}) => {
+  const market = await createOpenMarket(admin);
+  const path = `/markets/${market.slug}#payout`;
+  await page.goto(path);
+  const tab = page.getByTestId('market-payout');
+  const field = (name: string) => tab.getByTestId(`market-payout-${name}`);
+  await expect(tab).toBeVisible();
+  await expect(tab.getByRole('heading', { name: copy.marketPayoutCriteria })).toBeVisible();
+  for (const row of ['yes', 'no', 'void']) await expect(field(row)).toBeVisible();
+  await expect(field('void-note')).toContainText('환불');
+  await expect(field('void-example')).toBeVisible();
+  await expect(field('guidance')).toContainText('로그인');
+  await expect(field('examples')).toHaveCount(0);
+  await expectNoSideScroll(page);
+
+  await signUp(page, freshEmail());
+  await page.goto(path);
+  await expect(field('guidance')).toBeVisible();
+  await expect(field('examples')).toHaveCount(0);
+  const [maker] = await helperTraders(admin);
+  const trade = async (
+    context: typeof maker,
+    side: 'buy' | 'sell',
+    outcome: 'YES' | 'NO',
+    qty: number,
+    limitPriceCoin: number,
+    timeInForce: 'gtc' | 'ioc',
+  ) =>
+    (
+      await placeOrder(context, market.id, crypto.randomUUID(), {
+        side,
+        outcome,
+        qty,
+        limitPriceCoin,
+        timeInForce,
+      })
+    ).order.status;
+  expect(await trade(maker, 'buy', 'NO', 10, 40, 'gtc')).toBe('open');
+  expect(await trade(page.request, 'buy', 'YES', 10, 60, 'ioc')).toBe('filled');
+  expect(await trade(page.request, 'sell', 'YES', 6, 70, 'gtc')).toBe('open');
+  await page.reload();
+  await selectDetailTab(page, 'payout');
+  await expect(field('example-yes')).toContainText('YES면 1,000 Coin');
+  await expect(field('example-no')).toContainText('0 Coin');
+  await expect(field('example-void')).toContainText('500 Coin');
+  await expect(field('examples')).not.toContainText('손익');
+  await expectNoSideScroll(page);
+});
 
 for (const readElsewhere of [false, true]) {
   test(`체결 목록이 늦게 도착해도 ${readElsewhere ? '독자가 옮긴 위치를 유지한다' : '판정 기록의 위치를 유지한다'} (#458)`, async ({

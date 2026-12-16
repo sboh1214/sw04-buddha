@@ -2,28 +2,39 @@
 
 import { Alert, Button, Card, Heading, Skeleton, Stack } from '@chakra-ui/react';
 import { type MarketStatus } from '@buddha/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import { ProfileUnavailable } from '@/components/my/profile-unavailable';
 import { AccountBlockLine } from '@/components/position/account-block-line';
 import { HoldingRow, type SellAccount } from '@/components/position/holding-rows';
 import { EmptyState } from '@/components/ui/empty-state';
 import { copy } from '@/copy';
 import { useMarketSettlements } from '@/hooks/use-market-recap';
-import { useMe } from '@/hooks/use-me';
+import { ME_QUERY_KEY, useMe } from '@/hooks/use-me';
 import {
   type LiveMarketReading,
   markToLiveMarket,
   positionListStatusFor,
+  positionsKey,
   usePositions,
 } from '@/hooks/use-portfolio';
 import { useSellableReadings } from '@/hooks/use-sellable-readings';
 import { type MySettlement, type PublicMarketJudgementCorrection } from '@/lib/api';
 import {
+  type RecapView,
   positionEmptyCopy,
   recapViewOf,
   recordsReadingOf,
   settledRecapOf,
 } from '@/lib/market-recap';
-import { refreshFailed, sessionListSection } from '@/lib/query-client';
+import { mySettlementsKey } from '@/lib/market-keys';
+import { historyListFilters } from '@/lib/my-history';
+import {
+  positionsRefreshFailed,
+  profileView,
+  readRefusal,
+  refreshFailed,
+  sessionListSection,
+} from '@/lib/query-client';
 import { POSITION_ACCOUNT_LINE_ID, positionAccountLine } from '@/lib/sellable-view';
 import { useOrderPanel } from './order-panel-provider';
 import { CorrectionRecap } from './correction-recap';
@@ -57,16 +68,7 @@ import { SettledRecap } from './settled-recap';
  */
 
 export interface MyPositionProps {
-  /** The market's canonical lower-cased uuid — `Position.marketId` carries the same string. */
-  marketId: string;
-  /**
-   * The market's current status, which is what says which of the two position lists this
-   * account's rows are in. Optional and `'open'` by default: a caller that has not loaded the
-   * row yet keeps exactly the pre-terminal reading rather than guessing at the wrong list, and
-   * the detail page seeds the row into the cache before the first client render, so the
-   * default is a fallback and not the ordinary path.
-   */
-  status?: MarketStatus;
+  reading: ReturnType<typeof useMarketPosition>;
   /**
    * The market's live row — its price with the fill's time and count, and its status with its
    * key — which 최근 체결가, 참고 평가 and 미실현 손익 are marked to (`markToLiveMarket`, #67).
@@ -88,15 +90,19 @@ export interface MyPositionProps {
   'data-testid'?: string;
 }
 
-export function MyPosition({
-  marketId,
-  status = 'open',
-  live,
-  correction = null,
-  'data-testid': testId = 'market-my-position',
-}: MyPositionProps) {
+// One observer for both 내 포지션 and 지급·정산. A second settlement hook would
+// cancel the first observer's fresh read on mount. While the session and /me
+// disagree, neither the old account nor the new one owns a reading.
+export function useMarketPosition(
+  marketId: string,
+  status: MarketStatus = 'open',
+  sessionId?: string,
+) {
   const listStatus = positionListStatusFor(status);
-  const accountId = useMe().data?.id;
+  const client = useQueryClient();
+  const profile = useMe();
+  const accountId =
+    sessionId === profile.data?.id && !readRefusal(client, ME_QUERY_KEY) ? sessionId : undefined;
   const positions = usePositions(listStatus, accountId);
   const rows = (positions.data ?? []).filter((row) => row.marketId === marketId);
   // A paid-out market's settlement records (ADR-0145): no request before `settled`.
@@ -104,6 +110,78 @@ export function MyPosition({
   const recordRows: MySettlement[] = (
     records.data?.pages.flatMap((page) => page.items) ?? []
   ).filter((record) => record.marketId.toLowerCase() === marketId.toLowerCase());
+  // Four states, not three. A refetch that fails after the list has answered KEEPS the rows and
+  // reports `isRefetchError`, which this ladder folded into the ordinary reading — and on this
+  // card that silence is a false sentence, not merely a stale one. `user:position` can neither
+  // BUILD a row (it carries no marketSlug/Title/Status/LastPrice) nor MOVE one between the two
+  // lists, so `applyPositionEvent` answers `refetch` for exactly the two cases that matter here:
+  // another tab opening this market's first holding, and a settlement. That refetch is the only
+  // path, and when it failed the card told an account that DOES hold — and on a settled market,
+  // one that was already paid out — 아직 이 시장에 참여하지 않았습니다.
+  //
+  // The count is the MARKET-FILTERED one: a stale list full of other markets' rows is empty for
+  // this market, which is the reading that has to reach the empty rung rather than an empty list.
+  const section = sessionListSection(positions, rows.length);
+  const key = positionsKey(listStatus, accountId);
+  let view: RecapView;
+  if (accountId === undefined || section.body === 'signedOut') {
+    // Match ProfileUnavailable: waiting for /me and a completed failure have
+    // different actions, even though neither provides an account for the list.
+    view = profileView({ ...profile, hasProfile: false }) === 'failed' ? 'failed' : 'pending';
+  } else if (readRefusal(client, key)) {
+    view = 'failed';
+  } else if (
+    status === 'settled' &&
+    readRefusal(client, mySettlementsKey(historyListFilters({ market: marketId }), accountId))
+  ) {
+    view = 'recordsFailed';
+  } else {
+    view = recapViewOf({
+      status,
+      list: listStatus,
+      positions: section.body,
+      // Only a list read on this mount decides; a failed read over an older one is a failure.
+      records: recordsReadingOf(records, mountedAt, recordRows.length),
+    });
+  }
+  // A records refresh that failed after a read on this mount keeps the recap and says so with the
+  // rows' own notice — on a paid-out market alone, where the records are read; with no such read
+  // the card is `recordsFailed` and its own 다시 시도.
+  const recordsStale = status === 'settled' && view !== 'recordsFailed' && refreshFailed(records);
+  return {
+    marketId,
+    status,
+    listStatus,
+    accountId,
+    positions,
+    rows,
+    records,
+    recordRows,
+    view,
+    recordsStale,
+    stale: section.stale || positionsRefreshFailed(client, key) || recordsStale,
+  };
+}
+
+export function MyPosition({
+  reading,
+  live,
+  correction = null,
+  'data-testid': testId = 'market-my-position',
+}: MyPositionProps) {
+  const {
+    marketId,
+    status,
+    listStatus,
+    accountId,
+    positions,
+    rows,
+    records,
+    recordRows,
+    view,
+    recordsStale,
+    stale,
+  } = reading;
   const panel = useOrderPanel();
   // The same 매도 가능액 entry as the order panel's (`sellableKey`): no request of its own.
   const marked = listStatus === 'open' ? rows.map((row) => markToLiveMarket(row, live)) : rows;
@@ -125,34 +203,6 @@ export function MyPosition({
     accountKnown: panel.accountKnown && panel.me !== undefined,
     describedBy: accountLine.describedBy,
   };
-  // Four states, not three. A refetch that fails after the list has answered KEEPS the rows and
-  // reports `isRefetchError`, which this ladder folded into the ordinary reading — and on this
-  // card that silence is a false sentence, not merely a stale one. `user:position` can neither
-  // BUILD a row (it carries no marketSlug/Title/Status/LastPrice) nor MOVE one between the two
-  // lists, so `applyPositionEvent` answers `refetch` for exactly the two cases that matter here:
-  // another tab opening this market's first holding, and a settlement. That refetch is the only
-  // path, and when it failed the card told an account that DOES hold — and on a settled market,
-  // one that was already paid out — 아직 이 시장에 참여하지 않았습니다.
-  //
-  // The count is the MARKET-FILTERED one: a stale list full of other markets' rows is empty for
-  // this market, which is the reading that has to reach the empty rung rather than an empty list.
-  const section = sessionListSection(positions, rows.length);
-  // A personal area, so a signed-in reader's only (ADR-0061 decision 1, item 18): the detail
-  // draws this card for one alone (`personalAreaView`), and a visitor gets the detail's one
-  // sign-in prompt for every personal area rather than a card of this one's own (owner decision
-  // 2026-10-17). The rung is the card's own half of that rule.
-  if (section.body === 'signedOut') return null;
-  const view = recapViewOf({
-    status,
-    list: listStatus,
-    positions: section.body,
-    // Only a list read on this mount decides; a failed read over an older one is a failure.
-    records: recordsReadingOf(records, mountedAt, recordRows.length),
-  });
-  // A records refresh that failed after a read on this mount keeps the recap and says so with the
-  // rows' own notice — on a paid-out market alone, where the records are read; with no such read
-  // the card is `recordsFailed` and its own 다시 시도.
-  const recordsStale = status === 'settled' && view !== 'recordsFailed' && refreshFailed(records);
   const retry = () => {
     void positions.refetch();
     if (recordsStale) void records.refetch();
@@ -170,7 +220,7 @@ export function MyPosition({
           {/* Above the body, never in place of it: the rows are real and worth keeping on
                 screen, and the empty rung is the one that needs the label most. The same shape
                 as 최근 체결's stale notice (recent-fills.tsx). */}
-          {(section.stale || recordsStale) && (
+          {stale && view !== 'failed' && view !== 'recordsFailed' && (
             <Alert.Root status="warning" role="status" data-testid="market-my-position-stale">
               <Alert.Indicator />
               <Alert.Content>

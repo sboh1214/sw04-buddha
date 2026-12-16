@@ -464,6 +464,12 @@ describe('ReviewScreenBody', () => {
     expect(byTestId(html, 'market-review-preview-core-payout')?.text).toContain(
       copy.marketPayoutCriteria,
     );
+    expect(byTestId(html, 'market-review-preview-payout-table')?.text).toContain('무효(VOID)');
+    expect(byTestId(html, 'market-review-preview-payout-void-note')?.text).toContain(
+      '원금 환불이 아니',
+    );
+    expect(byTestId(html, 'market-review-preview-payout-guidance')?.text).toContain('로그인');
+    expect(byTestId(html, 'market-review-preview-payout-examples')).toBeUndefined();
     const rules = byTestId(html, 'market-review-preview-rules');
     expect(rules?.text).toContain(inReview.yesCondition);
     expect(rules?.text).toContain(inReview.noCondition);
@@ -499,6 +505,7 @@ describe('ReviewScreenBody', () => {
       `h5 ${copy.marketPayoutCriteria}`,
       `h4 ${copy.marketBackground}`,
       `h4 ${copy.rulesSectionTitle}`,
+      `h4 ${copy.marketPayoutCriteria}`,
       `h3 ${copy.adminMarketReviewEvidence}`,
       `h3 ${copy.adminMarketValidation}`,
       `h3 ${copy.adminSemanticReview}`,

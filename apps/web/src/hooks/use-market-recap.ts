@@ -18,8 +18,8 @@ import { settlementHistoryQueryOptions } from './use-my-history';
  * On only while the market is `settled`: a record is written in the payout's own transaction, so
  * before it there is none, and a cancelled market never has one. The entry is shared, so a list
  * MY's history cached before the payout may still be there, fresh, and the recap decides nothing
- * from it: `mountedAt` is when this card mounted, and only a list written at or after it is a
- * reading (`recordsReadingOf` — `isFetchedAfterMount` also counts a failed read).
+ * from it: `mountedAt` is when this card started reading this account's records, and only a list
+ * written at or after it counts (`isFetchedAfterMount` includes a failed read).
  *
  * A read already in flight at the mount is no reading either: it began before the mount, perhaps
  * before the payout, and the mount's read would join it rather than ask. So on mount, and when the
@@ -46,13 +46,24 @@ export function useMarketSettlements(
   accountId: string | undefined,
 ) {
   const { data: session } = useSession();
-  const [mountedAt] = useState(() => Date.now());
   const base = settlementHistoryQueryOptions(
     historyListFilters({ market: marketId }),
     accountId,
     session,
   );
   const enabled = base.enabled && status === 'settled';
+  // The detail mounts before its session is known and can stay mounted through
+  // account changes. Only accept a read from the current account and payout.
+  const [scope, setScope] = useState(() => ({
+    marketId,
+    accountId,
+    enabled,
+    mountedAt: Date.now(),
+  }));
+  if (scope.marketId !== marketId || scope.accountId !== accountId || scope.enabled !== enabled) {
+    setScope(() => ({ marketId, accountId, enabled, mountedAt: Date.now() }));
+  }
+  const { mountedAt } = scope;
   const queryClient = useQueryClient();
   useEffect(() => {
     cancelEarlierRecordReads(

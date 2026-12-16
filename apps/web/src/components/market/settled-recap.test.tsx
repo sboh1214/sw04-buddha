@@ -208,6 +208,10 @@ describe('the detail’s 내 포지션 (my-position.tsx)', () => {
     expect(hook).toContain('[queryClient, marketId, accountId, enabled]');
     expect(hook).toContain("refetchOnMount: 'always'");
     expect(hook).toContain('staleTime: recordsStaleTime(mountedAt)');
-    expect(hook).toContain('const [mountedAt] = useState(() => Date.now());');
+    expect(hook).toContain('scope.accountId !== accountId');
+    expect(hook).toContain('scope.enabled !== enabled');
+    expect(hook).toContain(
+      'setScope(() => ({ marketId, accountId, enabled, mountedAt: Date.now() }))',
+    );
   });
 });
