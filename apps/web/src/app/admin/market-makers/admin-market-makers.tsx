@@ -28,6 +28,7 @@ import { metricsCount, metricsReason } from '@/lib/market-maker-metrics';
 import { TreasuryBalance } from '../treasury/admin-treasury';
 import { MarketMakerControlInbox } from '../markets/[id]/market-maker-controls';
 import { MakerRiskFacts, MetricsFields } from './metrics-facts';
+import { MakerOperation } from './maker-operation';
 
 export function MakerOverview({ data }: { data: AdminMarketMakerMetricsOverview }) {
   return (
@@ -101,8 +102,11 @@ export function MakerMetricsRow({ data }: { data: AdminMarketMakerMetricsListIte
         </Link>
         <HStack flexWrap="wrap">
           <Badge>{MARKET_STATUS_LABEL[data.status]}</Badge>
-          {data.runtime && <Badge>{MARKET_MAKER_STATE_LABEL[data.runtime.state]}</Badge>}
+          {data.runtime && !data.operation && (
+            <Badge>{MARKET_MAKER_STATE_LABEL[data.runtime.state]}</Badge>
+          )}
         </HStack>
+        {data.operation && <MakerOperation operation={data.operation} runtime={data.runtime} />}
         <Text fontSize="sm">
           {copy.makerMetricsAsOf}: {formatKst(data.asOf)}
         </Text>
@@ -111,7 +115,7 @@ export function MakerMetricsRow({ data }: { data: AdminMarketMakerMetricsListIte
         ) : (
           <>
             {!data.runtime.desiredEnabled && <Text fontSize="sm">{copy.marketMakerDisabled}</Text>}
-            {data.runtime.reason && (
+            {!data.operation && data.runtime.reason && (
               <Text fontSize="sm">{marketMakerReason(data.runtime.reason)}</Text>
             )}
           </>

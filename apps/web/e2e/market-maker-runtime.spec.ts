@@ -1,8 +1,15 @@
 import type { APIResponse } from '@playwright/test';
-import type { AdminMarketMaker, Market, OrderBook } from '@buddha/shared';
+import type {
+  AdminMarketMaker,
+  AdminMarketMakerMetrics,
+  Market,
+  MarketMakerControlWrite,
+  OrderBook,
+} from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
   TEST_MARKET_LIQUIDITY,
+  accountIdOf,
   adminAccount,
   createDraftMarket,
   expect,
@@ -49,6 +56,7 @@ test('관리자 실행 관측은 미배정과 실제 개장을 구분하고 공�
     .not.toBeNull();
   const opened = await dataOf<AdminMarketMaker>(await admin.get(path));
   expect(opened.runtime).not.toBeNull();
+  expect(opened).not.toHaveProperty('operation');
   expect(opened.openedVersion).toBe(opened.config?.version);
   expect(opened.lastOpenAttempt?.succeededAt ?? null).not.toBeNull();
   expect(opened.readiness.blockers).not.toContain('not_allocated');
@@ -100,4 +108,93 @@ test('관리자 실행 관측은 미배정과 실제 개장을 구분하고 공�
   const html = await (await request.get(`/markets/${market.slug}`)).text();
   expect(html).not.toContain(privateReason);
   expect(html).not.toContain('market-maker-panel');
+});
+
+test('M15 봇의 수동 중지와 장애, 시험 공급 필요 여부는 관리자만 확인한다 (#418) @market-maker-quotes', async ({
+  page,
+  admin,
+  secondAdmin,
+  request,
+}) => {
+  const market = await createDraftMarket(admin, { liquidity: false });
+  const path = `/api/v1/admin/markets/${market.id}`;
+  const root = `${path}/market-maker`;
+  const expectedAccountId = await accountIdOf(admin);
+  await dataOf(
+    await admin.post(`${path}/liquidity-settings`, {
+      data: {
+        settings: TEST_MARKET_LIQUIDITY,
+        m15Rules: true,
+        baseVersion: null,
+        expectedAccountId,
+        reason: 'M15 운영 규칙이 적용된 시장의 봇 상태 확인',
+      },
+    }),
+  );
+  await openThroughReview(admin, market.id);
+  const opened = await dataOf<AdminMarketMaker>(await admin.get(root));
+  expect(opened.operation).toEqual({ state: null, trialRequired: false, fault: null });
+  const pending = await dataOf<MarketMakerControlWrite>(
+    await admin.post(`${root}/control-requests`, {
+      data: {
+        expectedAccountId,
+        baseVersion: opened.config!.version,
+        baseControlGeneration: opened.runtime!.controlGeneration,
+        change: { action: 'stop' },
+        reason: '관리자가 요청한 수동 중지',
+      },
+    }),
+  );
+  const approved = await dataOf<MarketMakerControlWrite>(
+    await secondAdmin.post(`${root}/control-requests/${pending.request.id}/approve`, {
+      data: { expectedAccountId: await accountIdOf(secondAdmin), reason: '중지 조건 독립 검토' },
+    }),
+  );
+  expect(approved.marketMaker.operation).toEqual({
+    state: 'manual_stop',
+    trialRequired: false,
+    fault: null,
+  });
+
+  await signIn(page, adminAccount.email, adminAccount.password);
+  await page.goto('/admin/market-makers');
+  const row = page.getByTestId(`maker-metrics-market-${market.id}`);
+  await expect(row.getByTestId('market-maker-state')).toHaveText('수동 중지');
+  await expect(row.getByTestId('market-maker-trial-required')).toHaveCount(0);
+  await row.getByRole('link', { name: market.title, exact: true }).click();
+  await expect(page.getByTestId('market-maker-current-metrics')).toBeVisible();
+  const execution = page.getByTestId('market-maker-panel');
+  await expect(execution.getByTestId('market-maker-state')).toHaveText('수동 중지');
+  await expect(page.getByTestId('market-maker-state')).toHaveCount(1);
+  await expect(page.getByTestId('market-maker-trial-required')).toHaveCount(0);
+  await expect(execution).not.toContainText(copy.marketMakerReady);
+
+  // Exercise the metrics fallback with a browser-only retry-exhaustion fixture.
+  // Do not disrupt the shared worker or change the actual manual stop.
+  await page.route(
+    (url) => url.pathname === root,
+    (route) =>
+      route.fulfill({ status: 503, json: { error: { code: 'INTERNAL', message: 'unavailable' } } }),
+  );
+  await page.route(
+    (url) => url.pathname === `${root}/metrics`,
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { data: AdminMarketMakerMetrics };
+      body.data.operation = { state: 'fault', fault: 'retry_exhausted', trialRequired: true };
+      await route.fulfill({ response, json: body });
+    },
+  );
+  await page.reload();
+  const metrics = page.getByTestId('market-maker-current-metrics');
+  await expect(metrics.getByTestId('market-maker-state')).toHaveText('장애');
+  await expect(metrics.getByTestId('market-maker-trial-required')).toHaveText('시험 공급 필요');
+  await expect(metrics.getByTestId('market-maker-fault')).toHaveText(copy.marketMakerFaultRetry);
+  await expect(page.getByTestId('market-maker-state')).toHaveCount(1);
+
+  const publicMarket = await dataOf<Market>(await request.get(`/api/v1/markets/${market.id}`));
+  expect(publicMarket).not.toHaveProperty('operation');
+  const html = await request.get(`/markets/${market.slug}`);
+  expect(html.ok()).toBe(true);
+  expect(await html.text()).not.toMatch(/market-maker-operation|manual_stop|trialRequired/);
 });

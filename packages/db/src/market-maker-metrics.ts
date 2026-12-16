@@ -27,10 +27,17 @@ import {
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { isHumanAccountSql } from './account-types.js';
 import type { Db } from './client.js';
-import { readMarketMakerConfig } from './market-liquidity.js';
-import { readMarketMakerRiskSnapshot, type MarketMakerRiskSnapshot } from './market-maker-risk.js';
+import type { MarketLiquidityVersionRow } from './market-liquidity.js';
+import {
+  readMarketMakerRiskWithConfig,
+  type MarketMakerRiskSnapshot,
+} from './market-maker-risk.js';
 import { readMarketMakerPeriodMetrics } from './market-maker-period-metrics.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
+import {
+  adminMakerAssetsValidSql,
+  readAdminMarketMakerOperation,
+} from './market-maker-operation.js';
 import {
   readBotOrderTtlSeconds,
   readMarketMakerStageSettings,
@@ -41,6 +48,7 @@ import { executableBookAt, readLiveBook, type LiveBookOrder } from './orders.js'
 import { getReleaseSetting } from './release-settings.js';
 import {
   balances,
+  marketMakerRuntime,
   markets,
   marketSettlementSteps,
   positions,
@@ -113,15 +121,14 @@ async function readStagePolicy(
  * Simulate expiry, pair burn and the first TTL activation in cycle order. Keep
  * every actual balance, order, lock and PnL in the read-only snapshot intact.
  */
-async function projectStage(
-  tx: Tx,
+function projectStage(
+  config: MarketLiquidityVersionRow | null,
   snapshot: Extract<MarketMakerRiskSnapshot, { kind: 'ready' }>,
   book: readonly LiveBookOrder[],
   policy: StagePolicy,
 ) {
   const { stage, projection } = policy;
   if (!projection || stage.kind !== 'ready') return;
-  const config = await readMarketMakerConfig(tx, snapshot.marketId);
   if (!config || !runsM15Rules(config)) return;
   const supplyCaps = supplyCapsOf(config);
   if (!supplyCaps) return;
@@ -150,20 +157,47 @@ async function projectStage(
   });
 }
 
-async function riskOf(
+async function riskOf(tx: Tx, market: Market, policy: StagePolicy, book: readonly LiveBookOrder[]) {
+  const { config, snapshot } = await readMarketMakerRiskWithConfig(tx, market.id, book);
+  const risk = await metricsRisk(tx, market, policy, book, snapshot, config);
+  return { risk, observed: { marked: runsM15Rules(config), validatedRiskKind: risk.kind } };
+}
+
+async function metricsRisk(
   tx: Tx,
   market: Market,
   policy: StagePolicy,
   book: readonly LiveBookOrder[],
+  snapshot: MarketMakerRiskSnapshot,
+  config: MarketLiquidityVersionRow | null,
 ): Promise<Risk> {
-  const snapshot = await readMarketMakerRiskSnapshot(tx, market.id, book);
   if (snapshot.kind !== 'ready') return { kind: snapshot.kind, reason: snapshot.reason };
+  // Operations end at close. The asset proof still applies to every
+  // subsequent snapshot, including paid, recalled and cancelled markets.
+  // Historic unmarked books and markets without runtime keep their #182 checks.
   const [balance] = await tx
-    .select()
+    .select({
+      availableCoin: balances.availableCoin,
+      lockedCoin: balances.lockedCoin,
+      assetsValid: runsM15Rules(config)
+        ? sql<boolean>`CASE WHEN EXISTS (SELECT 1 FROM ${marketMakerRuntime}
+            WHERE ${marketMakerRuntime.marketId}=${market.id}::uuid)
+          THEN ${adminMakerAssetsValidSql(market.id)} ELSE true END`
+        : sql<boolean>`true`,
+    })
     .from(balances)
     .where(eq(balances.accountId, snapshot.fundsAccountId));
   // The caller's repeatable snapshot guarantees the row read by #128 still exists here.
   if (!balance) return { kind: 'inconsistent', reason: 'missing_balance' };
+  if (!balance.assetsValid) {
+    // The proof also covers collateral, contract supply and human sell locks.
+    // Only diagnose a maker Coin gap if its own ledger confirms one.
+    const { rows } = await tx.execute<{ gap: boolean }>(sql`
+      SELECT b->>'ledger' IS DISTINCT FROM b->>'sum'
+          OR b->>'ledger' IS DISTINCT FROM b->>'last' AS gap
+      FROM public.reconciliation_correction_book(${snapshot.fundsAccountId}::bigint) AS maker(b)`);
+    if (rows[0]?.gap) return { kind: 'inconsistent', reason: 'coin_gap' };
+  }
   const holdings = await tx.select().from(positions).where(eq(positions.marketId, market.id));
   const botHoldings = holdings.filter((p) => p.userId === snapshot.ownerId && !p.settled);
   const [coinStep] = await tx
@@ -202,13 +236,14 @@ async function riskOf(
     )
       return { kind: 'inconsistent', reason: 'cancelled_books' };
   }
+  if (!balance.assetsValid) return { kind: 'inconsistent', reason: 'asset_validation' };
   const pnl = resultPnl(snapshot.book, CONTRACT_TERMS);
   const reserved = reservedPnl(snapshot.book, snapshot.liveOrders, CONTRACT_TERMS);
   const loss = worstLoss(pnl);
   const { stage, projection } = policy;
   const projected =
     projection && market.status === 'open' && market.closeAt > projection.asOf
-      ? await projectStage(tx, snapshot, book, policy)
+      ? projectStage(config, snapshot, book, policy)
       : undefined;
   return {
     kind: 'ready',
@@ -308,11 +343,21 @@ export async function readMarketMakerMetrics(
   marketId: string,
   registry: ReleaseSettingsRegistry = RELEASE_SETTINGS,
 ): Promise<AdminMarketMakerMetrics | null> {
+  const asOf = await clockTimestamp(tx);
   const [market] = await tx.select().from(markets).where(eq(markets.id, marketId));
   if (!market) return null;
-  const asOf = await clockTimestamp(tx);
   const book = await readLiveBook(tx, marketId);
+  const { risk, observed } = await riskOf(
+    tx,
+    market,
+    await readStagePolicy(tx, registry, asOf),
+    book,
+  );
+  const runtime = await readMarketMakerRuntime(tx, marketId);
   return {
+    ...(await readAdminMarketMakerOperation(tx, market, runtime, asOf, observed)),
+    ...(observed.marked &&
+      runtime && { operationControlGeneration: runtime.controlGeneration.toString() }),
     marketId: market.id,
     title: market.title,
     status: market.status,
@@ -320,7 +365,7 @@ export async function readMarketMakerMetrics(
     period: await readMarketMakerPeriodMetrics(tx, market, asOf),
     configVersion: market.currentLiquidityVersion,
     openedVersion: market.openedLiquidityVersion,
-    risk: await riskOf(tx, market, await readStagePolicy(tx, registry, asOf), book),
+    risk,
     depth: {
       bot: depth(book.filter((o) => !o.owner.human)),
       human: depth(book.filter((o) => o.owner.human)),
@@ -348,7 +393,7 @@ export async function readMarketMakerMetricsOverview(
     funds = 0n;
   const missing: AdminMarketMakerMetricsOverview['missing'] = [];
   for (const market of rows) {
-    const risk = await riskOf(tx, market, { stage }, await readLiveBook(tx, market.id));
+    const { risk } = await riskOf(tx, market, { stage }, await readLiveBook(tx, market.id));
     if (risk.kind !== 'ready') {
       missing.push({ marketId: market.id, ...risk });
       continue;
@@ -407,14 +452,16 @@ export async function readMarketMakerMetricsPage(
   const data: AdminMarketMakerMetricsListItem[] = [];
   for (const market of rows.slice(0, query.limit)) {
     const runtime = await readMarketMakerRuntime(tx, market.id);
+    const { risk, observed } = await riskOf(tx, market, policy, await readLiveBook(tx, market.id));
     data.push({
+      ...(await readAdminMarketMakerOperation(tx, market, runtime, asOf, observed)),
       marketId: market.id,
       title: market.title,
       status: market.status,
       asOf: asOf.toISOString(),
       configVersion: market.currentLiquidityVersion,
       openedVersion: market.openedLiquidityVersion,
-      risk: await riskOf(tx, market, policy, await readLiveBook(tx, market.id)),
+      risk,
       runtime: runtime
         ? { desiredEnabled: runtime.desiredEnabled, state: runtime.state, reason: runtime.reason }
         : null,

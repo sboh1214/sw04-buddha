@@ -1,6 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  clockTimestamp,
   ledgerHeldMarketIds,
+  readAdminMarketMakerOperation,
   readMarketMakerOpenAttempt,
   readMarketMakerRuntime,
   schema,
@@ -11,6 +13,7 @@ import {
   MARKET_MAKER_STAGE_SETTINGS,
   marketMakerStageSettings,
   ORDER_ACCEPTING_SETTING,
+  runsM15Rules,
   type AdminMarketMaker,
 } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
@@ -39,6 +42,8 @@ export class AdminMarketMakerService {
     tx: Parameters<Parameters<Db['transaction']>[0]>[0],
     marketId: string,
   ): Promise<AdminMarketMaker> {
+    // The first DB read dates the snapshot, independent of HTTP completion.
+    const asOf = await clockTimestamp(tx);
     const [market] = await tx.select().from(schema.markets).where(eq(schema.markets.id, marketId));
     if (!market) throw new AppError('NOT_FOUND', { message: 'Market not found' });
     const liquidity = await readAdminMarketLiquidity(tx, market);
@@ -80,8 +85,12 @@ export class AdminMarketMakerService {
     if (!isOrderIntakeOpen(intake)) blockers.push('intake_closed');
     if (!runtime) blockers.push('not_allocated');
     else if (!runtime.desiredEnabled) blockers.push('disabled');
+    const { operation } = await readAdminMarketMakerOperation(tx, market, runtime, asOf, {
+      marked: runsM15Rules(liquidity.current),
+    });
     return {
       marketId,
+      ...(operation && { operation, operationAsOf: asOf.toISOString() }),
       config: liquidity.current,
       openedVersion: liquidity.openedVersion,
       runtime:

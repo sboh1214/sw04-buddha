@@ -6510,6 +6510,9 @@ export type components = {
             /** Format: uuid */
             marketId: string;
             openedVersion: number | null;
+            operation?: components["schemas"]["AdminMarketMakerOperation"];
+            /** Format: date-time */
+            operationAsOf?: string;
             readiness: {
                 blockers: ("market_not_open" | "ledger_hold" | "liquidity_missing" | "risk_settings_missing" | "risk_settings_invalid" | "intake_closed" | "not_allocated" | "disabled")[];
             };
@@ -6666,6 +6669,8 @@ export type components = {
             /** Format: uuid */
             marketId: string;
             openedVersion: number | null;
+            operation?: components["schemas"]["AdminMarketMakerOperation"];
+            operationControlGeneration?: string;
             period: components["schemas"]["MarketMakerPeriodMetrics"];
             risk: {
                 assets: {
@@ -6730,6 +6735,8 @@ export type components = {
             /** Format: uuid */
             marketId: string;
             openedVersion: number | null;
+            operation?: components["schemas"]["AdminMarketMakerOperation"];
+            operationControlGeneration?: string;
             risk: {
                 assets: {
                     availableCoin: string;
@@ -6816,6 +6823,13 @@ export type components = {
                 worstLossCoin: string;
             };
             treasury: components["schemas"]["AdminTreasury"];
+        };
+        AdminMarketMakerOperation: {
+            /** @enum {string|null} */
+            fault: "retry_exhausted" | "assets" | "ledger_hold" | "ledger_failure" | "execution_failed" | null;
+            /** @enum {string|null} */
+            state: "protected" | "trial" | "manual_stop" | "fault" | "ended" | null;
+            trialRequired: boolean;
         };
         AdminMarketNewsItem: {
             /** Format: date-time */

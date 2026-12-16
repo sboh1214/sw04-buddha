@@ -20,6 +20,7 @@ export function metricsReason(reason: string): string {
     missing_balance: copy.makerMetricsMissingBalance,
     owner_mismatch: copy.makerMetricsOwnerMismatch,
     coin_gap: copy.makerMetricsCoinGap,
+    asset_validation: copy.makerMetricsAssetValidation,
     coin_lock: copy.makerMetricsCoinLock,
     contract_lock: copy.makerMetricsContractLock,
     settlement_books: copy.makerMetricsSettlementBooks,

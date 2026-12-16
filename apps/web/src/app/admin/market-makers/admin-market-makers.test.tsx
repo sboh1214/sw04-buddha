@@ -13,7 +13,7 @@ import { makerMetrics, makerMetricsRow, makerOverview } from '@/test/market-make
 import { byTestId } from '@/test/render';
 import { system } from '@/theme/system';
 import { AdminMarketMakersScreen } from './admin-market-makers';
-import { MarketMakerMetricsPanel } from '../markets/[id]/market-maker-metrics-panel';
+import { MarketMakerPanel } from '../markets/[id]/market-maker-panel';
 
 function render(client: QueryClient, node: ReactNode) {
   return renderToStaticMarkup(
@@ -46,7 +46,7 @@ describe('metrics query screen states', () => {
         client,
         <>
           <AdminMarketMakersScreen />
-          <MarketMakerMetricsPanel marketId={makerMetrics.marketId} />
+          <MarketMakerPanel marketId={makerMetrics.marketId} />
         </>,
       );
       expect(html).toContain(copy.errUnknown);
@@ -80,7 +80,7 @@ describe('metrics query screen states', () => {
         client,
         <>
           <AdminMarketMakersScreen />
-          <MarketMakerMetricsPanel marketId={makerMetrics.marketId} />
+          <MarketMakerPanel marketId={makerMetrics.marketId} />
         </>,
       );
       expect(html).toContain(copy.adminMarketRefreshFailed);
@@ -106,7 +106,7 @@ describe('metrics query screen states', () => {
         client,
         <>
           <AdminMarketMakersScreen />
-          <MarketMakerMetricsPanel marketId={makerMetrics.marketId} />
+          <MarketMakerPanel marketId={makerMetrics.marketId} />
         </>,
       );
       expect(byTestId(html, 'maker-metrics-overview')).toBeUndefined();

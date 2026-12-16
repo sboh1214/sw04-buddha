@@ -36,10 +36,25 @@ export const MARKET_MAKER_READINESS_BLOCKERS = [
   'disabled',
 ] as const;
 
+/** #418. Only the admin surfaces read these five special states. Null
+ * leaves ordinary quoting and transient waits to the runtime indicators. */
+export const adminMarketMakerOperationSchema = z
+  .object({
+    state: z.enum(['protected', 'trial', 'manual_stop', 'fault', 'ended']).nullable(),
+    fault: z
+      .enum(['retry_exhausted', 'assets', 'ledger_hold', 'ledger_failure', 'execution_failed'])
+      .nullable(),
+    trialRequired: z.boolean(),
+  })
+  .meta({ id: 'AdminMarketMakerOperation' });
+export type AdminMarketMakerOperation = z.infer<typeof adminMarketMakerOperationSchema>;
+
 /** Private observations only: an old success is distinct from the conditions read now. */
 export const adminMarketMakerSchema = z
   .object({
     marketId: z.uuid(),
+    operation: adminMarketMakerOperationSchema.optional(),
+    operationAsOf: z.iso.datetime().optional(),
     config: marketLiquidityVersionSchema.nullable(),
     openedVersion: z.number().int().positive().nullable(),
     runtime: z
