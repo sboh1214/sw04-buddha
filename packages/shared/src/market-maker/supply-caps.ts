@@ -1,6 +1,7 @@
 import type { ContractTerms } from '../contract.js';
 import { quoteLadder, type LadderSettings, type QuoteLadder, type QuoteLevel } from './ladder.js';
 import type { MarketMakerPlanInput } from './m15-rules.js';
+import type { ProtectionAllowance } from './protection.js';
 import {
   DIRECTION_OUTCOME,
   addResultPnl,
@@ -73,6 +74,11 @@ export function assertSupplyCaps(caps: SupplyCaps): void {
 /** How one contract on a side moves d = held NO − held YES. */
 export const SIDE_D_STEP: Readonly<Record<QuoteDirection, -1 | 1>> = { yesBids: -1, noBids: 1 };
 
+/** The only direction in which a fill can reduce |d|. */
+export function decreasingDirection(d: number): QuoteDirection | null {
+  return d > 0 ? 'yesBids' : d < 0 ? 'noBids' : null;
+}
+
 /** The bot's position a contract is judged from: PnL on each result and d. */
 export interface SupplyPosition {
   readonly pnl: ByResult<bigint>;
@@ -89,8 +95,7 @@ export function classifySupplyUnit(
   side: QuoteDirection,
   delta: ByResult<bigint>,
 ): SupplyRisk {
-  const towardNeutral = SIDE_D_STEP[side] < 0 ? position.d > 0 : position.d < 0;
-  if (!towardNeutral) return 'increasing';
+  if (side !== decreasingDirection(position.d)) return 'increasing';
   return worstLoss(addResultPnl(position.pnl, delta)) > worstLoss(position.pnl)
     ? 'increasing'
     : 'decreasing';
@@ -176,6 +181,7 @@ export function planCappedBotQuotes(
   terms: ContractTerms,
   usePlannedRisk = false,
   maxReservedLossCoin?: bigint,
+  protection?: ProtectionAllowance,
 ): PlannedQuotes & { readonly plannedWorstLoss?: bigint } {
   const { heldLoss, planAt, project } = cappedPlanner(
     ladder,
@@ -186,12 +192,15 @@ export function planCappedBotQuotes(
     limits,
     terms,
   );
-  if (!usePlannedRisk) return planAt(riskStage(heldLoss, limits), maxReservedLossCoin);
+  if (!usePlannedRisk) return planAt(riskStage(heldLoss, limits), maxReservedLossCoin, protection);
   // Stage from the unrestricted local plan (#412). Reallocate Coin under the
-  // global allowance only after the stage has been fixed.
+  // global allowance and protection only after the stage has been fixed.
   const { full, stage, plannedWorstLoss } = project();
   const fits = maxReservedLossCoin === undefined || plannedWorstLoss <= maxReservedLossCoin;
-  const plan = stage === 'normal' && fits ? full : planAt(stage, maxReservedLossCoin);
+  const plan =
+    stage === 'normal' && fits && !protection
+      ? full
+      : planAt(stage, maxReservedLossCoin, protection);
   return { ...plan, plannedWorstLoss };
 }
 
@@ -239,10 +248,11 @@ function cappedPlanner(
     reservedPnl: reservedPnl(book, pending, terms),
     overLimit: worstLoss(reservedPnl(book, liveOrders, terms)) > limits.maxLoss,
   };
-  const planAt = (stage: RiskStage, allowance?: bigint) =>
+  const planAt = (stage: RiskStage, allowance?: bigint, protection?: ProtectionAllowance) =>
     walkCappedLadder(ladder, book, pending, quantity, caps, limits, terms, {
       ...risk,
       stage,
+      protection,
       maxLoss: quoteLossLimit(risk.reservedPnl, limits.maxLoss, allowance),
     });
   const project = () => {
@@ -277,9 +287,10 @@ function walkCappedLadder(
   risk: Pick<BotRisk, 'pnl' | 'worstLoss' | 'reservedPnl' | 'stage'> & {
     overLimit: boolean;
     maxLoss: bigint;
+    protection: ProtectionAllowance | undefined;
   },
 ): PlannedQuotes {
-  const { overLimit } = risk;
+  const { overLimit, protection } = risk;
   const normal = Math.min(caps.increaseQty, quantity);
   const budget: Record<'decreasing' | 'increasing', number> = {
     increasing: overLimit
@@ -329,8 +340,10 @@ function walkCappedLadder(
     // |d| units toward neutral pass classifySupplyUnit at ANY valid prices.
     // Apply BOTH caps to the whole path, including pending orders behind us.
     const toward = Math.max(0, -SIDE_D_STEP[side] * (book.noQty - book.yesQty));
+    if (protection && side !== protection.direction) return;
     const total = toward > budget.decreasing ? budget.decreasing : toward + budget.increasing;
-    let room = Math.min(maxNew, total - pending[side]);
+    const limit = protection ? Math.min(total, protection.qty) : total;
+    let room = Math.min(maxNew, limit - pending[side]);
     const line = waiting[side];
     let next = 0;
     let ahead = 0;

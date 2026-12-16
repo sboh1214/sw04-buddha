@@ -2,6 +2,7 @@ import { ORDER_QTY_MAX } from '../constants.js';
 import { ORDER_SIDES, OUTCOMES, type OrderSide, type Outcome } from '../enums.js';
 import { type QuoteLadder, type QuoteLevel } from './ladder.js';
 import type { ContractTerms } from '../contract.js';
+import type { ProtectionAllowance } from './protection.js';
 import { assertContractTerms } from './terms.js';
 import { assertWhole } from './validate.js';
 
@@ -475,6 +476,7 @@ export function planBotQuotes(
   limits: RiskLimits,
   terms: ContractTerms,
   maxReservedLossCoin?: bigint,
+  protection?: ProtectionAllowance,
 ): PlannedQuotes {
   assertWhole('quantity', quantity, 1);
   const pendingCancelOrders = liveOrders.filter((o) => o.cancelPending === true);
@@ -509,7 +511,9 @@ export function planBotQuotes(
     firstRise('noBids') < firstRise('yesBids') ? ['noBids', 'yesBids'] : ['yesBids', 'noBids'];
 
   const planned: Record<QuoteDirection, number[]> = { yesBids: [], noBids: [] };
+  const limit = protection ? Math.min(quantity, protection.qty) : quantity;
   for (const direction of order) {
+    if (protection && direction !== protection.direction) continue;
     const curve = unitsOf(ladder[direction]);
     const waiting = pendingCancelPath(direction, pendingCancelOrders, terms);
     let pnl = risk.pnl;
@@ -526,12 +530,12 @@ export function planBotQuotes(
         continue;
       }
       // Every pending contract counts toward 기본 물량, wherever it stands on the path.
-      if (priceCoin === undefined || planned[direction].length + waiting.length >= quantity) break;
+      if (priceCoin === undefined || planned[direction].length + waiting.length >= limit) break;
       const delta = unitDelta(direction, priceCoin);
       const after = add(pnl, delta);
       const raises = worstLoss(after) > worstLoss(pnl);
       // The pending contracts still behind may raise the risk when they fill: count them so.
-      if (raises && raised + (waiting.length - next) >= raiseBudget) break;
+      if (raises && (protection || raised + (waiting.length - next) >= raiseBudget)) break;
       if (!withinLossLimit(reserved, delta, maxLoss)) break;
       if (BigInt(priceCoin) > freeCoin) break;
       planned[direction].push(priceCoin);

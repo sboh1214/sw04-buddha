@@ -162,11 +162,13 @@ describe('the bot order plan equals the pre-#410 plan (ADR-0232)', () => {
     const original = planMarketMakerQuotes(input);
     expect(original).not.toHaveProperty('plannedWorstLoss');
     expect(planMarketMakerQuotes({ ...input, usePlannedRisk: true })).toStrictEqual(original);
+    // Protection cannot opt an unmarked market in (#417).
+    expect(planMarketMakerQuotes({ ...input, decreaseOnly: !m15Rules })).toStrictEqual(original);
   });
 
   it.each(golden.entries)('keeps the #411 plan with planned risk off (#412) — $name', (entry) => {
     const input = inputFor(entry, true, SUPPLY_CAPS);
-    for (const request of [input, { ...input, usePlannedRisk: false }]) {
+    for (const request of [input, { ...input, usePlannedRisk: false, decreaseOnly: false }]) {
       const result = planMarketMakerQuotes(request);
       expect(result).not.toHaveProperty('plannedWorstLoss');
       const { ladder, plan } = result;
