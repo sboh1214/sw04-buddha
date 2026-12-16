@@ -5,10 +5,12 @@ import type { marketTimeline, TimelineMarket } from '@/lib/market-timeline';
 
 /** Draw only the published milestones selected by the caller, in their supplied order. */
 export function MarketTimelineCard({
+  headingAs = 'h2',
   statusLabel,
   rows,
   judgementTimeZone,
 }: {
+  headingAs?: 'h2' | 'h6';
   statusLabel: string;
   rows: Readonly<ReturnType<typeof marketTimeline>>;
   judgementTimeZone: TimelineMarket['judgementTimeZone'];
@@ -17,7 +19,7 @@ export function MarketTimelineCard({
     <Card.Root data-testid="market-timeline">
       <Card.Header>
         <HStack justify="space-between" wrap="wrap">
-          <Heading as="h2" size="md">
+          <Heading as={headingAs} size="md">
             {copy.marketDetailTimeline}
           </Heading>
           <Badge data-testid="market-timeline-status">{statusLabel}</Badge>
