@@ -371,8 +371,12 @@ function CreateMarketCard({ onAccessDenied }: { onAccessDenied: () => void }) {
       router.push(`/admin/markets/${market.id}`);
     },
     onError: (error) => {
-      sessionChanged(error);
-      if (isAccessRefusal(error)) return onAccessDenied();
+      const changed = sessionChanged(error);
+      if (isAccessRefusal(error)) {
+        // The form disappears on refusal. Keep the account-switch notice visible across the reset.
+        if (changed) toaster.create({ type: 'error', title: copy.sessionChanged });
+        return onAccessDenied();
+      }
       // A taken slug, a category a market may not be filed under, a refused tag or rule item (a
       // source's name or address on its own input) lands on its field (design §4, #17, #23); the
       // rest — and a VALIDATION_ERROR naming nothing the form has — is the toast. A refused
