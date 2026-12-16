@@ -1407,7 +1407,20 @@ for (const readElsewhere of [false, true]) {
       await expect(target).toBeFocused();
       await expect(target).toBeInViewport();
       if (readElsewhere) {
-        await page.keyboard.press('PageUp');
+        // One PageUp can leave part of the tab in view. Move to a known
+        // position without changing the selected tab (as Home would).
+        expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+        await expect
+          .poll(
+            async () => {
+              await page.keyboard.press('PageUp');
+              return page.evaluate(() => window.scrollY);
+            },
+            { intervals: [250, 350] },
+          )
+          .toBe(0);
+        await expect(target).toBeFocused();
+        await expect(target).toHaveAttribute('aria-selected', 'true');
         await expect(target).not.toBeInViewport();
       }
     } finally {
@@ -1420,8 +1433,10 @@ for (const readElsewhere of [false, true]) {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         ),
     );
-    if (readElsewhere) await expect(target).not.toBeInViewport();
-    else await expect(target.getByRole('heading', { level: 2 })).toBeInViewport();
+    if (readElsewhere) {
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      await expect(target).not.toBeInViewport();
+    } else await expect(target.getByRole('heading', { level: 2 })).toBeInViewport();
   });
 }
 
