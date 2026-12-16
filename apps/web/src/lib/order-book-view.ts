@@ -1,6 +1,7 @@
 import { type MarketStatusRejectReason } from '@buddha/shared';
 import { copy } from '@/copy';
 import { type Market, type OrderBookContract, type OrderBookLevel } from './api';
+import type { OrderTerms } from './order-panel';
 
 /**
  * 호가창 (#122, ADR-0138): what the detail's book section decides without React, so it can be
@@ -19,6 +20,41 @@ export type BookSide = (typeof BOOK_SIDES)[number];
 export type BookOutcome = OrderBookContract['outcome'];
 /** One side of one contract, the unit 더 보기 opens and 접기 folds (`yes-asks`). */
 export type BookSideKey = `${Lowercase<BookOutcome>}-${BookSide}`;
+
+/**
+ * #461: only public levels can explain a thin book. Check the whole returned
+ * side, including folded levels. A budget has no requested contract count.
+ * This is guidance, never a quote or a reason to reject an order.
+ */
+export function bookLiquidityHint(
+  contract: OrderBookContract,
+  terms?: OrderTerms,
+  scope: 'book' | 'quantity' = 'book',
+) {
+  const hints: string[] = [];
+  // The sheet only needs its order's quantity warning. A buyer, for
+  // example, may have enough asks even when the book has no bids.
+  if (scope === 'book') {
+    if (!contract.asks.length && !contract.bids.length) hints.push(copy.marketBookNeitherSide);
+    else if (!contract.asks.length) hints.push(copy.marketBookNoAsks);
+    else if (!contract.bids.length) hints.push(copy.marketBookNoBids);
+  }
+  if (terms?.outcome === contract.outcome && terms.qty !== undefined) {
+    const buy = terms.side === 'buy';
+    const limit = terms.limitPriceCoin;
+    let available = 0;
+    for (const level of buy ? contract.asks : contract.bids) {
+      if (limit !== undefined && (buy ? level.priceCoin > limit : level.priceCoin < limit)) break;
+      available += level.qty;
+      if (available >= terms.qty) break;
+    }
+    if (available > 0 && available < terms.qty)
+      hints.push(buy ? copy.marketBookPartialBuy : copy.marketBookPartialSell);
+  }
+  if (!hints.length) return null;
+  hints.push(copy.marketBookWaitLimit);
+  return hints.join(' ');
+}
 
 export function bookSideKey(outcome: BookOutcome, side: BookSide): BookSideKey {
   return `${outcome === 'YES' ? 'yes' : 'no'}-${side}`;

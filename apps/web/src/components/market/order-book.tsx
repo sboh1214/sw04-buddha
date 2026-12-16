@@ -32,6 +32,7 @@ import {
   type BookOutcome,
   type BookSide,
   type BookSideKey,
+  bookLiquidityHint,
   bookMoreLabel,
   bookReasonMessage,
   bookRereadAt,
@@ -39,6 +40,7 @@ import {
   depthLevels,
   hiddenLevelCount,
 } from '@/lib/order-book-view';
+import type { OrderTerms } from '@/lib/order-panel';
 import { type ListView, listView, restartQueries } from '@/lib/query-client';
 import { type OrderPanelContextValue, useOrderPanel } from './order-panel-provider';
 
@@ -99,6 +101,30 @@ export function bookPanelControls(
   };
 }
 
+export function liquidityTerms(
+  panel: Pick<OrderPanelContextValue, 'check' | 'block' | 'inputClosed' | 'shortfall'>,
+) {
+  return panel.check.ok && !panel.block && !panel.inputClosed && !panel.shortfall
+    ? panel.check.terms
+    : undefined;
+}
+
+/** The modal hides the underlying table. Show the same depth warning
+ * beside a valid quantity, using the panel's existing book observer. */
+export function OrderSheetLiquidityHint() {
+  const panel = useOrderPanel();
+  const terms = liquidityTerms(panel);
+  if (!panel.bookHintReady || terms?.qty === undefined || !bookPanelControls(panel).onPrice)
+    return null;
+  const contract = panel.book?.contracts.find((entry) => entry.outcome === terms.outcome);
+  const hint = contract && bookLiquidityHint(contract, terms, 'quantity');
+  return hint ? (
+    <Text role="status" fontSize="sm" data-testid="order-sheet-liquidity-hint">
+      {hint}
+    </Text>
+  ) : null;
+}
+
 export function OrderBookSection({ marketId, market, now }: OrderBookSectionProps) {
   const queryClient = useQueryClient();
   const query = useOrderBook(marketId);
@@ -132,6 +158,8 @@ export function OrderBookSection({ marketId, market, now }: OrderBookSectionProp
       view={staleDepth ? (query.isFetching ? 'pending' : 'failed') : listView(query)}
       book={query.data}
       {...bookPanelControls(panel, { outcome: inspected, onSelect: inspect })}
+      showLiquidityHint={panel.bookHintReady && query.data === panel.book}
+      terms={liquidityTerms(panel)}
       expanded={expanded}
       onToggle={toggleSide}
       onRetry={() => {
@@ -148,6 +176,8 @@ export interface OrderBookViewProps {
   outcome: BookOutcome;
   onSelect?: (outcome: BookOutcome) => void;
   onPrice?: OrderPanelContextValue['pickBookPrice'];
+  showLiquidityHint: boolean;
+  terms?: OrderTerms;
   expanded: Readonly<Record<BookSideKey, boolean>>;
   /** Opens a folded side or folds an open one: its 더 보기 and 접기 are one button. */
   onToggle: (key: BookSideKey) => void;
@@ -167,12 +197,18 @@ export function OrderBookView({
   outcome,
   onSelect,
   onPrice,
+  showLiquidityHint,
+  terms,
   expanded,
   onToggle,
   onRetry,
 }: OrderBookViewProps) {
   const contract = book?.contracts.find((entry) => entry.outcome === outcome);
   const pick = view === 'ready' ? onPrice : undefined;
+  const hint =
+    showLiquidityHint && pick && contract && book?.marketRejectReason === null
+      ? bookLiquidityHint(contract, terms)
+      : null;
   return (
     <Card.Root data-testid="market-order-book">
       <Card.Header>
@@ -240,6 +276,11 @@ export function OrderBookView({
           </Text>
         ) : contract ? (
           <Stack gap="3">
+            {hint && (
+              <Text fontSize="sm" role="status" data-testid="market-order-book-liquidity-hint">
+                {hint}
+              </Text>
+            )}
             {pick && (contract.asks.length > 0 || contract.bids.length > 0) && (
               <Text fontSize="sm" color="fg.muted">
                 {copy.marketBookLimitHint}

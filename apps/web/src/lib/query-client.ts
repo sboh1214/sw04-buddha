@@ -87,6 +87,22 @@ export function afterRestricted(client: QueryClient, error: unknown): void {
  * socket. A WeakMap so a server render's client never holds an entry past itself.
  */
 const resnapshotOwed = new WeakMap<QueryClient, readonly (readonly unknown[])[]>();
+const resnapshotListeners = new WeakMap<QueryClient, Set<() => void>>();
+
+/** A disconnected tab may still have a successful cached book. Let its
+ * guidance follow the existing reconnect signal without issuing a read. */
+export function observeResnapshot(client: QueryClient, listener: () => void) {
+  const listeners = resnapshotListeners.get(client) ?? new Set<() => void>();
+  resnapshotListeners.set(client, listeners);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function resnapshotPending(client: QueryClient, key: QueryKey) {
+  return resnapshotOwed.get(client)?.some((root) => partialMatchKey(key, root)) ?? false;
+}
 
 /** Records the roots `client`'s next socket `connect` will re-read; `null` says none are owed. */
 export function setResnapshotOwed(
@@ -95,6 +111,7 @@ export function setResnapshotOwed(
 ): void {
   if (keys === null) resnapshotOwed.delete(client);
   else resnapshotOwed.set(client, keys);
+  resnapshotListeners.get(client)?.forEach((listener) => listener());
 }
 
 // A later transport failure replaces query.error while TanStack keeps the private
@@ -162,10 +179,7 @@ function makeQueryClient() {
         // On, as TanStack's default, except for a key a resnapshot is owed on (`setResnapshotOwed`):
         // the socket's `connect` re-reads those, and an `online` read before it is thrown away. A
         // hook's own `refetchOnReconnect` still wins.
-        refetchOnReconnect: (query) =>
-          !(
-            resnapshotOwed.get(client)?.some((key) => partialMatchKey(query.queryKey, key)) ?? false
-          ),
+        refetchOnReconnect: (query) => !resnapshotPending(client, query.queryKey),
         retry: (failureCount, error) => {
           // 4xx never fixes itself by retrying (401 in particular must fail fast).
           if (isApiError(error) && error.status < 500) return false;
@@ -496,6 +510,20 @@ export function restartQueries(
     queryKey,
     ...(predicate === undefined ? {} : { predicate }),
   });
+}
+
+/**
+ * A failed first attempt, or a book already one refresh window old when the
+ * session finally connects, can leave depth from before subscription (#461).
+ * Only active books need a read. Replace requests begun before joining the
+ * rooms, including a first fetch without data, without invalidating any key.
+ */
+export function recoverInitialBooks(client: QueryClient, delayed: boolean, staleBefore: number) {
+  const needsRead = (query: Query) =>
+    query.isActive() &&
+    (delayed || (query.state.dataUpdatedAt > 0 && query.state.dataUpdatedAt <= staleBefore));
+  cancelFirstFetch(client, MARKET_BOOK_KEY, needsRead);
+  return client.refetchQueries({ queryKey: MARKET_BOOK_KEY, predicate: needsRead });
 }
 
 /** What a section that renders a LIST can say about the query behind it. */

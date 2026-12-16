@@ -158,6 +158,9 @@ async function expectDetailRecap(
   await expect(field('cost')).toHaveText(formatCoin(BigInt(record.costBasisCoin)));
   await expect(field('each')).toHaveText(formatCoin(BigInt(record.payoutPerContractCoin)));
   await expect(field('payout')).toHaveText(formatCoin(BigInt(record.payoutCoin)));
+  await expect(holderPage.getByTestId('market-detail-payout')).toHaveText(
+    `내 지급액 +${formatCoin(BigInt(record.payoutCoin))}`,
+  );
   await expect(field('settlement-pnl')).toHaveText(formatCoin(BigInt(record.settlementPnlCoin)));
   await expect(field('realized')).toHaveText(formatCoin(BigInt(position?.realizedPnlCoin ?? '')));
   await expect(field('resolved-at')).toHaveText(formatKst(record.resolvedAt ?? ''));
@@ -622,6 +625,7 @@ test.describe('정산', () => {
         }
         await expect(page.getByTestId('market-status-badge')).toHaveText(copy.marketStatusSettled);
         await expect(page.getByTestId('market-detail-result')).toHaveText(resultLabel);
+        await expect(page.getByTestId('market-detail-payout')).toHaveCount(0);
         // #189 기준 6 (N03 §5 '결과 확정과 실제 지급 완료를 각각 표시한다'): the public 판정 기록 says
         // when the result was confirmed and when the payout ended, each on its own row.
         const publicMarket = await dataOf<Market>(
