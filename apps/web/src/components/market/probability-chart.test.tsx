@@ -57,7 +57,7 @@ describe('ProbabilityChart', () => {
         .map((el) => el.attributes.value),
     ).toEqual(['YES', '1D']);
     expect(byTestId(html, 'probability-chart-svg')?.attributes['aria-label']).toContain(
-      'YES · 시작 51%, 최고 89%, 최저 51%, 현재 57%',
+      'YES · 시작 51 Coin, 최고 89 Coin, 최저 51 Coin, 현재 57 Coin',
     );
     expect(byTestId(html, 'probability-chart-dot')).toBeDefined();
     expect(byTestId(html, 'probability-chart-line')?.attributes.d).toContain('V18');
@@ -65,6 +65,19 @@ describe('ProbabilityChart', () => {
     expect(byTestId(html, 'chart-no-hold-label')?.text).toBe('2026.09.07 11:15 이후 체결 없음');
     expect(byTestId(html, 'chart-readout')?.attributes.role).toBe('tooltip');
     expect(byTagName(html, 'button').map((button) => button.text)).toContain(copy.chartPrevious);
+  });
+
+  it.each([
+    { bp: 100, expected: ['10 Coin', '5 Coin', '0 Coin'] },
+    { bp: 9900, expected: ['100 Coin', '95 Coin', '90 Coin'] },
+  ])('labels all three axis ticks in Coin at the $bp bp edge', ({ bp, expected }) => {
+    const html = paint([{ fillId: '1', ts: to, pYesBp: bp, quantity: 1 }]);
+    const labels = byTagName(html, 'span').filter(
+      (el) => el.attributes['data-testid'] === 'probability-chart-axis-label',
+    );
+    expect(labels.map((label) => label.text)).toEqual(expected);
+    expect(labels.every((label) => label.attributes['aria-hidden'] === 'true')).toBe(true);
+    expect(byTestId(html, 'probability-chart')?.text).not.toContain('%');
   });
 
   it('provides a linked, chronological table with exact local times, quantity and the peak price', () => {
@@ -78,9 +91,9 @@ describe('ProbabilityChart', () => {
         .map((r) => r.text)
         .slice(1),
     ).toEqual([
-      '2026.09.06 22:15:08.204 (GMT-4)51%7계약',
-      '2026.09.06 22:15:08.204 (GMT-4)89%1,234계약',
-      '2026.09.06 22:15:31 (GMT-4)57%22계약',
+      '2026.09.06 22:15:08.204 (GMT-4)51 Coin7계약',
+      '2026.09.06 22:15:08.204 (GMT-4)89 Coin1,234계약',
+      '2026.09.06 22:15:31 (GMT-4)57 Coin22계약',
     ]);
     expect(byTestId(html, 'chart-no-hold-label')?.text).toBe(
       '2026.09.06 (GMT-4) 22:15 이후 체결 없음',
@@ -116,7 +129,7 @@ describe('ProbabilityChart', () => {
     });
     expect(byTestId(html, 'chart-no-hold-label')?.text).toBe('2026.09.07 00:03 이후 체결 없음');
     expect(byTestId(html, 'probability-chart-svg')?.attributes['aria-label']).toContain(
-      '마지막 64%',
+      '마지막 64 Coin',
     );
     for (const id of [
       'probability-chart-empty',
@@ -143,7 +156,7 @@ describe('ProbabilityChart', () => {
   it('opens a closed market on the complete series and calls its price final', () => {
     const html = paint(points, { status: 'closed' });
     expect(byTestId(html, 'probability-chart-svg')?.attributes['aria-label']).toMatch(
-      /마지막 57%$/,
+      /마지막 57 Coin$/,
     );
   });
 });

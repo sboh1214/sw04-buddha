@@ -36,6 +36,7 @@ import {
   outcomeRows,
   participantsText,
 } from '@/lib/market-card';
+import { marketPriceCoin } from '@/lib/market-price';
 import { marketStatusLabel } from '@/lib/market-status';
 import { CategoryIcon } from './category-icon';
 import { CountdownBadge } from './countdown-badge';
@@ -573,12 +574,12 @@ export function MarketCard({
 
 /**
  * One outcome row's grid cells (a fragment, so the parent `Grid` places them). The reading
- * "YES 63%" is announced ONCE per row, by the bar: a labelled `progressbar` with that string.
+ * "YES 63 Coin" is announced ONCE per row, by the bar: a labelled `progressbar` with that string.
  * The reading is a `<span>`, and `aria-label` on a generic element is prohibited by ARIA 1.2 and
  * dropped by browsers, so the reading is the one hidden — it paints the same number the bar
  * already names.
  *
- * The reading paints a percent, never a Coin price, and is not a control: YES is the last fill and
+ * The reading shows the last price in Coin and is not a control: YES is the last fill and
  * NO only its display complement (ADR-0061 decision 1, item 2), and neither is a price anyone
  * can buy at. A click on it falls through to the card's overlay like a click anywhere else.
  *
@@ -589,7 +590,7 @@ export function MarketCard({
  */
 function OutcomeRowCells({ row }: { row: OutcomeRow }) {
   const { reading } = row;
-  const percentText = reading === null ? EMPTY : `${String(reading.percent)}%`;
+  const price = reading === null ? EMPTY : marketPriceCoin(reading.percent);
   const testId = row.key === 'yes' ? 'market-card-probability' : 'market-card-probability-no';
   return (
     <>
@@ -604,6 +605,7 @@ function OutcomeRowCells({ row }: { row: OutcomeRow }) {
           <Box
             role="progressbar"
             aria-valuenow={reading.percent}
+            aria-valuetext={price}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-label={reading.accessibleName}
@@ -614,7 +616,7 @@ function OutcomeRowCells({ row }: { row: OutcomeRow }) {
           >
             <Box
               h="100%"
-              w={percentText}
+              w={`${String(reading.percent)}%`}
               // Kalshi's floor: a 1% market still shows a sliver of colour, not an empty track.
               minW="4px"
               bg={row.accent}
@@ -629,7 +631,7 @@ function OutcomeRowCells({ row }: { row: OutcomeRow }) {
       </Stack>
       {reading !== null && <Box />}
       <Box as="span" aria-hidden="true" {...READING} justifySelf="end" data-testid={testId}>
-        {percentText}
+        {price}
       </Box>
     </>
   );

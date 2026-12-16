@@ -78,6 +78,7 @@ import {
 } from '@buddha/shared';
 import * as z from 'zod';
 import { copy } from '@/copy';
+import { marketPriceCoin } from './market-price';
 import {
   type ApiError,
   type MarketRuleContent,
@@ -584,20 +585,20 @@ export function settlementStepViews(
 }
 
 /**
- * PLAN 11.2: never colour alone — "YES 63%". `null` is a market with no fill yet, which reads
+ * PLAN 11.2: never colour alone — "YES 63 Coin". `null` is a market with no fill yet, which reads
  * 체결 없음 rather than any number (N02 §5): no initial setting is shown as a price.
  */
 export function formatYesPrice(lastPrice: number | null): string {
-  return lastPrice === null ? copy.noFills : `${copy.yes} ${String(lastPrice)}%`;
+  return lastPrice === null ? copy.noFills : `${copy.yes} ${marketPriceCoin(lastPrice)}`;
 }
 
 /**
- * The other side of the same reading — "NO 37%" for a 63% market. The complement is taken
- * from the same `lastPrice` (the whole percent the API sends), so YES and NO on the same card
+ * The other side of the same reading — "NO 37 Coin" for a 63 Coin market. The complement is taken
+ * from the same `lastPrice` (the whole Coin price the API sends), so YES and NO on the same card
  * always add up to 100.
  */
 export function formatNoPrice(lastPrice: number): string {
-  return `${copy.no} ${String(100 - lastPrice)}%`;
+  return `${copy.no} ${marketPriceCoin(100 - lastPrice)}`;
 }
 
 /**
@@ -610,7 +611,7 @@ export function formatPricePerContract(bp: number): string {
 }
 
 /**
- * The probability move for the delta badge (PLAN 11.4), in percentage points: "+2%p" or
+ * The price alert change (#146), in percentage points: "+2%p" or
  * "−2%p" with U+2212, never an ASCII hyphen — the minus then has the same width as the plus
  * and does not read as a stray dash beside the number.
  *

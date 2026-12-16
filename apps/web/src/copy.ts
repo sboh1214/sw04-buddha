@@ -4821,7 +4821,7 @@ export const copy = {
   // 규칙 버전의 항목 이름 가운데 배경의 근거 링크(#401, ADR-0222). 배경과 따로 바뀔 수 있어 이름을 따로 둔다.
   ruleVersionsItemBackgroundLinks: '배경 근거 링크',
 
-  // 시장가격 추이 차트. 값의 이름은 '확률'이 아니라 시장가격이다(N02 §5). 표기 단위 %는 #60.
+  // 시장가격 추이 차트. 값의 이름은 '확률'이 아니라 시장가격이다(N02 §5). 최근 체결가는 Coin 단위로 표시한다(#464).
   chartLabel: '시장가격 추이',
   chartSideLabel: '시장가격 기준',
   chartNoComplement: '100 − YES 보완값',
@@ -4837,7 +4837,7 @@ export const copy = {
   chartRangeAll: '전체',
   chartTruncated: '최근 구간만 표시하고 있습니다.',
   // 스크린 리더용 표의 캡션과 두 열 머리글. 한 쌍으로 읽히므로 차트 라벨 옆에 둔다.
-  // 차트의 접근 가능한 이름이 되는 한 문장('시작 61%, 최고 66%, 최저 60%, 현재 63%').
+  // 차트의 접근 가능한 이름이 되는 한 문장('시작 61 Coin, 최고 66 Coin, 최저 60 Coin, 현재 63 Coin').
   chartSummaryStart: '시작',
   chartSummaryHigh: '최고',
   chartSummaryLow: '최저',
@@ -6111,7 +6111,7 @@ export const copy = {
     "취소를 요청해도 처리가 끝나기 전에 체결될 수 있고, 처리가 끝나야 '취소 완료'로 표시합니다.",
   serviceGuideMarketPriceTitle: '시장가격의 뜻',
   serviceGuideYesBasis:
-    'NO 체결도 YES 기준 가격으로 바꿔 셉니다. 개장만으로는 시장가격이 생기지 않습니다.',
+    '카드와 상세 화면, 차트는 이 비율을 한 계약의 가격으로 환산해 Coin으로 보여 줍니다. 비율을 퍼센트로 쓴 숫자와 한 계약의 Coin 가격은 같습니다. NO 체결도 YES 기준 가격으로 바꿔 셉니다. 개장만으로는 시장가격이 생기지 않습니다.',
   serviceGuideNotBelief: '시장가격은 한 사람이 믿는 확률도 아닙니다.',
   serviceGuideThreePrices: '한 화면의 세 가격은 서로 다른 숫자입니다.',
   // 라벨은 회원 화면의 것이다: '최근 체결가'는 보유 행(positionCurrentPrice), '평균가'는 MY 주문·체결(orderAvgPrice).

@@ -359,7 +359,7 @@ describe('settlementStepViews', () => {
 
 describe('formats', () => {
   it('pairs the price with its label (PLAN 11.2: never colour alone)', () => {
-    expect(formatYesPrice(63)).toBe(`${copy.yes} 63%`);
+    expect(formatYesPrice(63)).toBe(`${copy.yes} 63 Coin`);
   });
 
   it('reads a market with no fill as 체결 없음, never as a number (N02 §5)', () => {
@@ -375,8 +375,8 @@ describe('formats', () => {
 
   it('reads the NO side as the complement of the same price', () => {
     // The two labels on one card must add up to 100, so both come from lastPrice.
-    expect(formatNoPrice(63)).toBe(`${copy.no} 37%`);
-    expect(formatNoPrice(1)).toBe(`${copy.no} 99%`);
+    expect(formatNoPrice(63)).toBe(`${copy.no} 37 Coin`);
+    expect(formatNoPrice(1)).toBe(`${copy.no} 99 Coin`);
   });
 
   it('reads basis points as what one contract costs', () => {

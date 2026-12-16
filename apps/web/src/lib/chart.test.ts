@@ -14,7 +14,7 @@ import {
   chartGeometry,
   chartLayout,
   chartSummary,
-  formatChartPct,
+  formatChartCoin,
   pointerIndex,
   readoutIndex,
   readoutMove,
@@ -32,7 +32,7 @@ const MINUTE = 60_000;
 
 const point = (minutes: number, bp: number): ChartPoint => ({ t: BASE + minutes * MINUTE, bp });
 
-/** `n` points a minute apart, wandering between 50% and 70%. */
+/** `n` points a minute apart, wandering between 50 and 70 Coin. */
 const series = (n: number): ChartPoint[] =>
   Array.from({ length: n }, (_, i) => point(i, 5000 + ((i * 37) % 2000)));
 
@@ -230,7 +230,7 @@ describe('chartGeometry', () => {
 
 describe('chartDomain', () => {
   it('widens a narrow span to exactly the floor, centred on the data', () => {
-    // 61% -> 66% must not read as a flat line, and a 0.2%p ripple must not read as a crash.
+    // 61 to 66 Coin must not read as a flat line, and a 0.2 Coin ripple must not read as a crash.
     expect(chartDomain([point(0, 6100), point(1, 6600)])).toMatchObject({ lo: 5850, hi: 6850 });
     expect(chartDomain([point(0, 6290), point(1, 6310)])).toMatchObject({ lo: 5800, hi: 6800 });
   });
@@ -297,6 +297,7 @@ describe('chartLayout', () => {
   it('complements the same fills, including both extrema and every quantity, for NO', () => {
     const { points, geometry } = chartLayout(answer(), row(37, 6100), false, 'NO');
     expect(points.map((p) => p.bp)).toEqual([4000, 900, 3900]);
+    expect(points.map((p) => formatChartCoin(p.bp))).toEqual(['40 Coin', '9 Coin', '39 Coin']);
     expect(points[1]).toEqual({ ...point(36, 900), fillId: '2', quantity: 7 });
     expect(geometry.at[1]).toEqual({ x: 0.36, y: 1 - CHART_PAD });
     expect(geometry.shade).toEqual({ x: 370, width: 630 });
@@ -397,13 +398,13 @@ describe('pointerIndex', () => {
 });
 
 describe('axisLabels', () => {
-  it('names whole percents at the top, middle and bottom of the floating window', () => {
+  it('names whole Coin values at the top, middle and bottom of the floating window', () => {
     // Mandatory, not decorative: the window floats, so an unlabelled axis would be a lie. The
-    // window is 58.5%~68.5%; the labels are whole percents inside it (ADR-0139), each drawn
+    // window is 58.5 to 68.5 Coin; the labels are whole Coin values inside it (ADR-0139), each drawn
     // where its value is.
     const rows = axisLabels(chartDomain([point(0, 6100), point(1, 6600)]));
     expect(rows.map((row) => row.bp)).toEqual([6800, 6400, 5900]);
-    expect(rows.map((row) => formatChartPct(row.bp))).toEqual(['68%', '64%', '59%']);
+    expect(rows.map((row) => formatChartCoin(row.bp))).toEqual(['68 Coin', '64 Coin', '59 Coin']);
     expect(rows[0]?.y).toBeCloseTo(CHART_PAD + 0.05 * (1 - 2 * CHART_PAD), 4);
     expect(rows[1]?.y).toBeCloseTo(CHART_PAD + 0.45 * (1 - 2 * CHART_PAD), 4);
     expect(rows[2]?.y).toBeCloseTo(CHART_PAD + 0.95 * (1 - 2 * CHART_PAD), 4);
@@ -415,13 +416,15 @@ describe('chartSummary', () => {
 
   it('reads the whole series as one sentence', () => {
     const points = [point(0, 6100), point(1, 6600), point(2, 6000), point(3, 6300)];
-    expect(chartSummary(points, labels)).toBe('시작 61%, 최고 66%, 최저 60%, 현재 63%');
-    expect(chartExtent(points)).toEqual({ first: 6100, min: 6000, max: 6600, last: 6300 });
-    // An ended market's last word is '마지막' (ADR-0139); every number is a whole percent.
-    expect(chartSummary(points, { ...labels, current: '마지막' })).toBe(
-      '시작 61%, 최고 66%, 최저 60%, 마지막 63%',
+    expect(chartSummary(points, labels)).toBe(
+      '시작 61 Coin, 최고 66 Coin, 최저 60 Coin, 현재 63 Coin',
     );
-    expect([6300, 6349, 6350].map(formatChartPct)).toEqual(['63%', '63%', '64%']);
+    expect(chartExtent(points)).toEqual({ first: 6100, min: 6000, max: 6600, last: 6300 });
+    // An ended market's last word is '마지막' (ADR-0139); every number is in whole Coin.
+    expect(chartSummary(points, { ...labels, current: '마지막' })).toBe(
+      '시작 61 Coin, 최고 66 Coin, 최저 60 Coin, 마지막 63 Coin',
+    );
+    expect([6300, 6349, 6350].map(formatChartCoin)).toEqual(['63 Coin', '63 Coin', '64 Coin']);
   });
 
   it('says nothing about an empty series', () => {

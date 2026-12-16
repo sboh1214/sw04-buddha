@@ -692,10 +692,10 @@ describe('voidPayoutText (무효 지급, #173 item 9)', () => {
 
 describe('complementReading (ADR-0061 decision 1, item 2; its own line, owner decision 2026-10-17)', () => {
   it('is NO as the complement of the same last fill, so YES and NO add up to 100', () => {
-    expect(complementReading(63)).toBe(`${copy.no} 37%`);
+    expect(complementReading(63)).toBe(`${copy.no} 37 Coin`);
     for (const price of [1, 50, 99]) {
       const reading = complementReading(price);
-      expect(reading).toBe(`${copy.no} ${String(100 - price)}%`);
+      expect(reading).toBe(`${copy.no} ${String(100 - price)} Coin`);
     }
   });
 

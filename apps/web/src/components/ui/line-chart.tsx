@@ -5,7 +5,7 @@ import {
   type ChartGeometry,
   type ChartFill,
   type ChartSide,
-  formatChartPct,
+  formatChartCoin,
 } from '@/lib/chart';
 import { formatChartTime } from '@/lib/datetime';
 import { formatContracts } from '@/lib/market-admin';
@@ -191,7 +191,7 @@ export function ChartDataTable({ id, rows, side, zone }: ChartDataTableProps) {
           {rows.map((row) => (
             <tr key={row.fillId}>
               <td>{formatChartTime(row.t, zone)}</td>
-              <td>{formatChartPct(row.bp)}</td>
+              <td>{formatChartCoin(row.bp)}</td>
               <td>{formatContracts(row.quantity)}</td>
             </tr>
           ))}
