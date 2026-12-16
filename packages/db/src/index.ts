@@ -497,3 +497,5 @@ export {
   saveSeriesIdeas,
 } from './series-plan-input.js';
 export { activeMarketRecommendationSql } from './market-recommendations.js';
+export * from './beta-activity.js';
+export * from './beta-risk-daily.js';

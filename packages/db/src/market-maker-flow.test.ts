@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { MARKET_MAKER_PROTECTION_SETTINGS as settings } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { readBetaActivity } from './beta-activity.js';
 import {
   checkMarketMakerProtection,
   marketMakerProtectionCandidates,
@@ -83,7 +84,7 @@ describe.skipIf(!hasTestDb())('directional protection from actual bot fills (#41
   it('enters at 27:3, returns the cancelled incoming remainder and requests one refresh', async () => {
     const bot = await open();
     const { marketId, ownerId } = bot;
-    await tradeOnce(t.db, marketId, { yesOwner: member, noOwner: ownerId, qty: 3 });
+    const first = await tradeOnce(t.db, marketId, { yesOwner: member, noOwner: ownerId, qty: 3 });
     const unsafe = await placed({ ...bot, limitPriceCoin: 40 });
     const safe = await placed({ ...bot, outcome: 'NO', limitPriceCoin: 40 });
     // Two rows at the same timestamp are separate fills of a single request.
@@ -97,6 +98,7 @@ describe.skipIf(!hasTestDb())('directional protection from actual bot fills (#41
       qty: 31,
       filledQty: 27,
       cancelReason: 'by_owner',
+      makerQuoteUnposted: true,
     });
     expect([...result.cancelledBotOrderIds].sort()).toEqual(
       [unsafe.order.id, result.order.id].sort(),
@@ -105,6 +107,19 @@ describe.skipIf(!hasTestDb())('directional protection from actual bot fills (#41
     expect(await history(marketId)).toMatchObject([
       { reason: 'directional_flow', state: 'protected' },
     ]);
+    const [older] = await t.db.select().from(orders).where(eq(orders.id, unsafe.order.id));
+    expect(older).toMatchObject({
+      status: 'cancelled',
+      filledQty: 0,
+      makerQuoteInsertTxid: unsafe.order.makerQuoteInsertTxid,
+      makerQuoteUnposted: false,
+    });
+    // The original three and both old quotes rested. The new four never did,
+    // even though both withdrawals have the same reason and protection event.
+    const to = new Date(result.order.endedAt!.getTime() + 1);
+    expect(
+      await t.db.transaction((tx) => readBetaActivity(tx, first.no.createdAt, to)),
+    ).toMatchObject({ botPostedQty: '5', botFilledQty: '3' });
     expect(await readMarketMakerRiskSnapshot(t.db, marketId)).toMatchObject({
       kind: 'ready',
       decreaseOnly: true,
@@ -126,14 +141,24 @@ describe.skipIf(!hasTestDb())('directional protection from actual bot fills (#41
     await tradeOnce(t.db, marketId, { yesOwner: ownerId, noOwner: member, qty: 3 });
     await placed({ marketId, ownerId: member, qty: 3 });
     const sold = await placed({ ...bot, side: 'sell', qty: 3 });
-    expect(sold.order.filledQty).toBe(3);
+    expect(sold.order).toMatchObject({
+      filledQty: 3,
+      status: 'filled',
+      makerQuoteInsertTxid: null,
+      makerQuoteUnposted: false,
+    });
     const bid = await placed({ ...bot, outcome: 'NO', qty: 26 });
     const before = await generation(marketId);
     const result = await placed({ marketId, ownerId: member, qty: 24 });
     expect(result.fills).toMatchObject([{ qty: 24, restingAccountType: 'market_maker' }]);
     expect(result.cancelledBotOrderIds).toEqual([bid.order.id]);
     const [tail] = await t.db.select().from(orders).where(eq(orders.id, bid.order.id));
-    expect(tail).toMatchObject({ status: 'cancelled', qty: 26, filledQty: 24 });
+    expect(tail).toMatchObject({
+      status: 'cancelled',
+      qty: 26,
+      filledQty: 24,
+      makerQuoteUnposted: false,
+    });
     expect(await history(marketId)).toMatchObject([{ reason: 'directional_flow' }]);
     expect(await generation(marketId)).toBe(before + 1n);
     await invariants();

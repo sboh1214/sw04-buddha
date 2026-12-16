@@ -1104,6 +1104,11 @@ describe.skipIf(!hasTestDb())('job handlers (integration)', () => {
     expect(explicit).toMatchObject({ marketId: market.id, passed: true, held: false });
     expect(() => JSON.stringify(explicit)).not.toThrow();
     expect(published).toEqual([]);
+    // Only the scheduled scan contributes an observation. An explicit
+    // recheck must not affect the peak or the sample count.
+    expect(await t.db.select().from(schema.betaRiskDaily)).toMatchObject([
+      { observations: 1, missed: 0, maxHeldLossCoin: 0n, maxReservedLossCoin: 0n },
+    ]);
   });
 
   it('market.audit refuses malformed targets before checking any market', async () => {

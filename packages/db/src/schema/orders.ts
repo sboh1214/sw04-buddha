@@ -1,6 +1,7 @@
 import { desc, sql } from 'drizzle-orm';
 import {
   bigint,
+  boolean,
   check,
   index,
   integer,
@@ -110,6 +111,10 @@ export const orders = pgTable(
     /** #423. Private strategy identity stamped only on maker orders. A historical
      * maker row with no stamp belongs to the same pool as today's single strategy. */
     makerStrategy: text(),
+    /** #466. Immutable top-level transaction of a new live maker GTC.
+     * Only quotes withdrawn before that same commit are unposted. */
+    makerQuoteInsertTxid: text(),
+    makerQuoteUnposted: boolean().notNull().default(false),
     /** Latest in-place renewal of a live bot order (#425). A fill never advances it. */
     renewedAt: timestampTz(),
     /** When it left the live states; null while it rests. */

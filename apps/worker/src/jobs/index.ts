@@ -1,4 +1,4 @@
-import { runSeriesSchedule, type Db } from '@buddha/db';
+import { recordBetaRisk, runSeriesSchedule, type Db } from '@buddha/db';
 import { type ObjectStorage } from '@buddha/storage';
 import {
   claudeGenerationJobDataSchema,
@@ -239,6 +239,14 @@ const HANDLERS: Partial<Record<string, Handler>> = {
       return { ...result };
     }
     const result = await reconcileDueMarkets(db, publish, logger);
+    // #466. Sample after the regular minute scan in a separate transaction.
+    // Manual audits don't bias the observations. A metrics failure must
+    // neither undo reconciliation nor cause the job to replay its alerts.
+    try {
+      await recordBetaRisk(db);
+    } catch (err) {
+      logger.warn({ err }, 'beta risk observation failed');
+    }
     return reportReconciliation(result, 'market audit', logger, false);
   },
   [JOB_NAMES.startGrantPay]: async (_job, { db, publish, logger }) => {

@@ -108,6 +108,40 @@ function visitWeekCut(
 }
 
 test.describe('관측 지표 (#96)', () => {
+  test('베타 운영 지표는 선택한 한국 날짜와 월요일 기준 주를 구분한다 (#466)', async ({
+    page,
+    admin,
+  }) => {
+    expect((await admin.get('/api/v1/admin/observation-metrics/beta')).status()).toBe(200);
+    await signIn(page, adminAccount.email, adminAccount.password);
+    await page.goto('/admin/observation-metrics');
+    await page.getByTestId('observation-to-beta').click();
+    await expect(page.getByTestId('beta-bot-fill')).toBeVisible();
+    await page.getByTestId('beta-date').fill('2024-03-03');
+    await page.getByTestId('beta-apply').click();
+    const range = page.getByTestId('beta-range');
+    await expect(range).toContainText('2024-03-03 00:00');
+    await page.getByTestId('beta-period-week').click();
+    await expect(range).toContainText('2024-02-26 00:00');
+    await expect(range).toContainText('2024-03-04 00:00');
+    for (const id of [
+      'member-sell',
+      'two-sided',
+      'bot-two-sided',
+      'approval',
+      'risk-held',
+      'risk-reserved',
+      'mismatch-assets',
+      'mismatch-collateral',
+      'mismatch-settlement',
+    ]) {
+      await expect(page.getByTestId('beta-' + id)).toBeVisible();
+    }
+    await expect(page.getByTestId('beta-to-observation')).toHaveAttribute(
+      'href',
+      '/admin/observation-metrics',
+    );
+  });
   test('관리자가 메뉴 끝의 관측 지표를 열면 여섯 표가 주 12개씩 보이고, 방금 쓴 글·댓글·신고 처리와 온보딩이 이번 주 값에 든다', async ({
     page,
     admin,

@@ -36495,6 +36495,252 @@
         ]
       }
     },
+    "/api/v1/admin/observation-metrics/beta": {
+      "get": {
+        "operationId": "getAdminBetaMetrics",
+        "parameters": [
+          {
+            "name": "date",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:19|20)\\d{2}-\\d{2}-\\d{2}$"
+            }
+          },
+          {
+            "name": "period",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "day",
+                "week"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "period": {
+                          "type": "string",
+                          "enum": [
+                            "day",
+                            "week"
+                          ]
+                        },
+                        "date": {
+                          "type": "string",
+                          "format": "date",
+                          "pattern": "^(?:19|20)\\d{2}-\\d{2}-\\d{2}$"
+                        },
+                        "from": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "to": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "activity": {
+                          "type": "object",
+                          "properties": {
+                            "botPostedQty": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "botFilledQty": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "memberSellQty": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "memberSoldQty": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "openMs": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "twoSidedMs": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "botTwoSidedMs": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "approvalCount": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "approvalMs": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "assetMismatches": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "collateralMismatches": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "settlementMismatches": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            }
+                          },
+                          "required": [
+                            "botPostedQty",
+                            "botFilledQty",
+                            "memberSellQty",
+                            "memberSoldQty",
+                            "openMs",
+                            "twoSidedMs",
+                            "botTwoSidedMs",
+                            "approvalCount",
+                            "approvalMs",
+                            "assetMismatches",
+                            "collateralMismatches",
+                            "settlementMismatches"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "risk": {
+                          "type": "object",
+                          "properties": {
+                            "observations": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "missed": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "maxHeldLossCoin": {
+                              "nullable": true,
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "maxReservedLossCoin": {
+                              "nullable": true,
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            }
+                          },
+                          "required": [
+                            "observations",
+                            "missed",
+                            "maxHeldLossCoin",
+                            "maxReservedLossCoin"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "period",
+                        "date",
+                        "from",
+                        "to",
+                        "asOf",
+                        "activity",
+                        "risk"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "베타 운영 지표 (#466). 선택한 한국 날짜 또는 그 날짜가 속한 월요일 기준 주의 체결·호가·승인·대사 집계와 관측한 위험 최댓값. 기본은 한국 시각 오늘.",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/observation-metrics": {
       "get": {
         "operationId": "getAdminObservationMetrics",

@@ -95,8 +95,9 @@ const FLAT_MENU = [
 
 /** Screens added to the menu since #395, each with its ADR: not in the flat menu or D32's ten. */
 const ADDED_SINCE_395 = [
-  // 디자인 미리보기 (#396, ADR-0217): in 기타 관리, just before 관측 지표.
+  // 디자인 미리보기 (#396) and 베타 운영 지표 (#466) precede 관측 지표.
   '/admin/design',
+  '/admin/beta-metrics',
   // 관리자 알림 (#397, ADR-0218): in 기타 관리, right after SMS 발송 현황.
   '/admin/alerts',
   // 관심 키워드 and 출처 (#434, ADR-0233): in 주제·시리즈, where ADR-0216 held their places.
@@ -173,9 +174,18 @@ describe('ADMIN_NAV', () => {
     expect(menuLinks().at(-1)).toBe('/admin/observation-metrics');
   });
 
-  it('puts 디자인 미리보기 in 기타 관리, just before 관측 지표 (#396, ADR-0217)', () => {
+  it('keeps 디자인 미리보기 and both metric pages together in 기타 관리 (#396, #466)', () => {
     const other = linksOf(areaOf('other'));
-    expect(other.slice(-2)).toEqual(['/admin/design', '/admin/observation-metrics']);
+    expect(other.slice(-3)).toEqual([
+      '/admin/design',
+      '/admin/beta-metrics',
+      '/admin/observation-metrics',
+    ]);
+    expect(areaOf('other').items).toContainEqual({
+      kind: 'link',
+      href: '/admin/beta-metrics',
+      label: '베타 운영 지표',
+    });
     expect(areaOf('other').items).toContainEqual({
       kind: 'link',
       href: '/admin/design',

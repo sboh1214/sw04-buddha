@@ -1,3 +1,6 @@
+import { Link, Stack } from '@chakra-ui/react';
+import NextLink from 'next/link';
+import { copy } from '@/copy';
 import { AdminObservationMetrics } from './admin-observation-metrics';
 
 /**
@@ -6,5 +9,14 @@ import { AdminObservationMetrics } from './admin-observation-metrics';
  * Access is checked in the admin layout; the API checks it on every call.
  */
 export default function AdminObservationMetricsPage() {
-  return <AdminObservationMetrics />;
+  return (
+    <Stack gap="3">
+      <Link asChild alignSelf="flex-start" variant="underline">
+        <NextLink href="/admin/beta-metrics" prefetch={false} data-testid="observation-to-beta">
+          {copy.adminBetaMetrics}
+        </NextLink>
+      </Link>
+      <AdminObservationMetrics />
+    </Stack>
+  );
 }

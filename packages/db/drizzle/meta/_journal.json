@@ -890,6 +890,13 @@
       "when": 1797360978833,
       "tag": "0126_market_pause_notices",
       "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "7",
+      "when": 1797364307843,
+      "tag": "0127_beta_risk_daily",
+      "breakpoints": true
     }
   ]
 }

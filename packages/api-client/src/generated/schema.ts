@@ -2651,6 +2651,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/observation-metrics/beta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 베타 운영 지표 (#466). 선택한 한국 날짜 또는 그 날짜가 속한 월요일 기준 주의 체결·호가·승인·대사 집계와 관측한 위험 최댓값. 기본은 한국 시각 오늘. */
+        get: operations["getAdminBetaMetrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/operations/closing": {
         parameters: {
             query?: never;
@@ -25833,6 +25850,106 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["AdminObservationMetrics"];
                     };
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getAdminBetaMetrics: {
+        parameters: {
+            query?: {
+                date?: string;
+                period?: "day" | "week";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            activity: {
+                                approvalCount: string;
+                                approvalMs: string;
+                                assetMismatches: string;
+                                botFilledQty: string;
+                                botPostedQty: string;
+                                botTwoSidedMs: string;
+                                collateralMismatches: string;
+                                memberSellQty: string;
+                                memberSoldQty: string;
+                                openMs: string;
+                                settlementMismatches: string;
+                                twoSidedMs: string;
+                            };
+                            /** Format: date-time */
+                            asOf: string;
+                            /** Format: date */
+                            date: string;
+                            /** Format: date-time */
+                            from: string;
+                            /** @enum {string} */
+                            period: "day" | "week";
+                            risk: {
+                                maxHeldLossCoin: string | null;
+                                maxReservedLossCoin: string | null;
+                                missed: string;
+                                observations: string;
+                            };
+                            /** Format: date-time */
+                            to: string;
+                        };
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description UNAUTHENTICATED */

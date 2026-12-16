@@ -1,6 +1,16 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { readObservationMetrics, type Db } from '@buddha/db';
-import { type AdminObservationMetrics } from '@buddha/shared';
+import { readBetaActivity, readBetaRisk, readObservationMetrics, type Db } from '@buddha/db';
+import {
+  type AdminObservationMetrics,
+  type AdminBetaMetrics,
+  type AdminBetaMetricsQuery,
+  kstDateOf,
+  kstDatePlusDays,
+  kstStartOfDate,
+  kstWeekStartOf,
+} from '@buddha/shared';
+import { clockTimestamp } from '../infra/db/clock.js';
+import { fieldError } from '../markets/market-item-rules.js';
 import { DB } from '../infra/db/db.provider.js';
 
 /**
@@ -14,6 +24,36 @@ import { DB } from '../infra/db/db.provider.js';
 @Injectable()
 export class ObservationMetricsService {
   constructor(@Inject(DB) private readonly db: Db) {}
+
+  beta(query: AdminBetaMetricsQuery): Promise<AdminBetaMetrics> {
+    return this.db.transaction(
+      async (tx) => {
+        const now = await clockTimestamp(tx);
+        const today = kstDateOf(now);
+        const { date = today, period = 'day' } = query;
+        if (date > today) throw fieldError('date', 'Choose today or an earlier date', 'future');
+        const anchor = kstStartOfDate(date);
+        const from = period === 'week' ? kstWeekStartOf(anchor) : anchor;
+        const startDay = kstDateOf(from);
+        const endDay = kstDatePlusDays(startDay, period === 'week' ? 7 : 1);
+        const to = new Date(Math.min(now.getTime(), kstStartOfDate(endDay).getTime()));
+        return {
+          period,
+          date,
+          from: from.toISOString(),
+          to: to.toISOString(),
+          asOf: now.toISOString(),
+          activity: await readBetaActivity(tx, from, to),
+          risk: await readBetaRisk(
+            tx,
+            startDay,
+            kstDatePlusDays(kstDateOf(new Date(to.getTime() - 1)), 1),
+          ),
+        };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+  }
 
   read(): Promise<AdminObservationMetrics> {
     return readObservationMetrics(this.db);

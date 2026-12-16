@@ -6965,6 +6965,44 @@ export const copy = {
   adminCategoryChangeAutoGenerationOn: '허용',
   adminCategoryChangeAutoGenerationOff: '꺼짐',
 
+  // #466: 관리자만 보는 한국 시간 일별·주별 합계.
+  adminBetaMetrics: '베타 운영 지표',
+  adminBetaDay: '일별',
+  adminBetaWeek: '주별',
+  adminBetaDate: '기준일 (한국 시간)',
+  adminBetaToday: '오늘',
+  adminBetaApply: '조회',
+  adminBetaPeriodHint: '주별로 보면 기준일이 속한 주의 월요일부터 집계합니다.',
+  adminBetaRange: '{from}부터 {to} 직전까지 (한국 시간)',
+  adminBetaError: '베타 운영 지표를 불러오지 못했습니다.',
+  adminBetaLiquidity: '체결과 호가',
+  adminBetaBotFill: '봇 호가 체결 수량 비율',
+  adminBetaBotFillHint: '대기 중 체결된 수량 / 봇이 호가창에 올린 수량',
+  adminBetaMemberSell: '회원 중도 매도 체결률',
+  adminBetaMemberSellHint: '체결된 수량 / 마감 전 회원 매도 주문 수량',
+  adminBetaTwoSided: '양방향 매도 호가 시간 비율',
+  adminBetaTwoSidedHint:
+    'YES와 NO 매도 호가가 모두 남아 있던 시간 / 관측한 거래 시간. 만료 후 정리 전인 호가도 포함해 실제로 매수할 수 있던 시간과 다를 수 있습니다.',
+  adminBetaBotTwoSided: '봇 양방향 매수 호가 시간 비율',
+  adminBetaBotTwoSidedHint: '봇의 YES·NO 매수 호가가 모두 있던 시간 / 관측한 거래 시간',
+  adminBetaContracts: '{n}계약',
+  adminBetaSeconds: '{n}초',
+  adminBetaApproval: '초안 검토 요청부터 승인까지 걸린 평균 시간',
+  adminBetaApprovalHint: '승인 {n}건 · 총 소요 시간 {duration}',
+  adminBetaLoss: '봇 최악 손실 합계의 관측 최댓값',
+  adminBetaLossHint:
+    '자금을 회수하지 않은 시장의 손실 합계를 분 단위 대사 때 관측합니다. 관측 사이에는 더 큰 손실이 있었을 수 있습니다.',
+  adminBetaHeld: '보유분 기준',
+  adminBetaReserved: '대기 주문 포함',
+  adminBetaSamples: '관측 {n}회 · 집계 누락 {missed}회',
+  adminBetaMissed: '일부 시장을 확인하지 못한 시점은 최댓값에서 제외했습니다.',
+  adminBetaMismatch: '새로 발견한 대사 불일치',
+  adminBetaAssets: '자산 불일치',
+  adminBetaCollateral: '담보 불일치',
+  adminBetaSettlement: '정산 불일치',
+  adminBetaReview: '확인 필요',
+  adminBetaCount: '{n}건',
+
   // --- admin: 관측 지표 (#96, ADR-0169; 오너 답 ADR-0167 95-1~95-12·96-1~96-6, 96-7~96-9) ---
   // 관측 지표(#96, ADR-0169): 관리자 메뉴의 맨 끝(기타 관리의 끝, 96-7 — ADR-0216). 첫 체결 전환·정산 후 재참여(코호트, 7×24시간)·유효
   // 토론·신고 처리 시간(발생 주)을 최근 한국 시간 주 12개마다 서비스 전체 값으로 보인다(95-5·95-6·95-7). 볼 때마다 원자료에서 다시 센다(95-8).

@@ -1,4 +1,4 @@
-import { CONTRACT_TERMS, reservedPnl, worstLoss, type BookOrder } from '@buddha/shared';
+import { CONTRACT_TERMS, reservedPnl, resultPnl, worstLoss, type BookOrder } from '@buddha/shared';
 import { and, eq, isNotNull, isNull, ne, not, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { isHumanAccountSql, marketMakerAccountId } from './account-types.js';
@@ -67,7 +67,36 @@ export function marketMakerLossAssessment(tx: Tx, replacing?: Replacement) {
   return readLosses(tx, { kind: 'budget', replacing });
 }
 
-async function readLosses(tx: Tx, scope: Scope) {
+// The reservation cache omits the held-only amount. During the minute
+// audit, reconstruct both totals together even on a cache hit. Never
+// publish a partial sum as an observed peak.
+export async function observedMakerLosses(tx: Tx) {
+  const ownerId = await marketMakerAccountId(tx);
+  // readLosses starts at the funds accounts. Check the other direction
+  // against the same repeatable-read snapshot, using the maker's live-order
+  // and position indexes, so missing accounts cannot erase exposure.
+  if (ownerId !== null) {
+    const orphan = await tx.execute(sql`
+      SELECT 1 FROM (
+        SELECT market_id FROM public.orders WHERE user_id = ${ownerId}
+          AND status IN ('open', 'partially_filled')
+        UNION ALL
+        SELECT market_id FROM public.positions WHERE user_id = ${ownerId}
+          AND (NOT settled OR locked_qty <> 0)
+      ) exposure
+      WHERE NOT EXISTS (
+        SELECT 1 FROM public.ledger_accounts f WHERE f.kind = 'market_maker_funds'
+          AND f.market_id = exposure.market_id AND f.owner_id = ${ownerId}
+      ) LIMIT 1
+    `);
+    if (orphan.rows.length) return null;
+  }
+  const sample = { held: 0n };
+  const result = await readLosses(tx, { kind: 'reservations', ownerId }, sample);
+  return result.complete ? { held: sample.held, reserved: result.reserved } : null;
+}
+
+async function readLosses(tx: Tx, scope: Scope, sample?: { held: bigint }) {
   const funds = alias(ledgerAccounts, 'other_funds');
   const cached = marketMakerReservations;
   // A closed market still carries risk until the Coin step commits. #414
@@ -128,11 +157,11 @@ async function readLosses(tx: Tx, scope: Scope) {
       no: { outcome: no.outcome, settled: no.settled, qty: no.qty, lockedQty: no.lockedQty },
       invested: capital.invested,
       recovered: capital.recovered,
-      // #415. A cached or projected reservation could itself have been
-      // computed from two matching but corrupted mutable balance columns.
+      // #415 and #466. Matching mutable columns alone cannot prove the
+      // balance behind a budget decision or a permanent daily observation.
       // Subtract non-negative amounts to avoid overflow on a damaged book.
       invalidBalance:
-        scope.kind === 'budget'
+        scope.kind === 'budget' || sample !== undefined
           ? sql<boolean>`(${balances.accountId} IS NULL
             OR ${balances.availableCoin} <> ${balances.ledgerCoin} - ${balances.lockedCoin}
             OR ${balances.ledgerCoin} <> public.ledger_account_last_after(${funds.id}))`
@@ -185,7 +214,7 @@ async function readLosses(tx: Tx, scope: Scope) {
       marketSettlementSteps,
       and(eq(marketSettlementSteps.marketId, markets.id), eq(marketSettlementSteps.step, 'coin')),
     )
-    .leftJoin(cached, and(not(realized), eq(cached.marketId, funds.marketId)))
+    .leftJoin(cached, sample ? sql`false` : and(not(realized), eq(cached.marketId, funds.marketId)))
     .leftJoin(
       balances,
       and(scope.kind === 'reservations' ? missing : undefined, eq(balances.accountId, funds.id)),
@@ -243,6 +272,7 @@ async function readLosses(tx: Tx, scope: Scope) {
       continue;
     }
     const book = assets.book({ invested: row.invested ?? '0', recovered: row.recovered ?? '0' });
+    if (sample) sample.held += worstLoss(resultPnl(book, CONTRACT_TERMS));
     total.reserved += worstLoss(reservedPnl(book, assets.liveOrders, CONTRACT_TERMS));
   }
   if (!replacementChecked) total.complete = false;
