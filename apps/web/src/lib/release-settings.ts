@@ -1,6 +1,7 @@
 import {
   APPROVAL_REASON_MAX_LENGTH,
   MARKET_MAKER_TIMING_SETTINGS,
+  ORDER_ACCEPTING_SETTING,
   RELEASE_SETTING_REASON_MAX_LENGTH,
   RELEASE_SETTING_STAGE_SLOTS,
   RELEASE_SETTING_STATUS_LABELS,
@@ -179,6 +180,24 @@ export function releaseSettingFormSchema(valueSchema: ValueSchema) {
     });
 }
 
+/** The emergency shortcut only closes an open intake (#429). Keeping 승인됨
+ * would request a second approval. The dialog must show this status change. */
+export function intakeCloseForm(item: ReleaseSetting): ReleaseSettingFormValues | null {
+  if (
+    item.key !== ORDER_ACCEPTING_SETTING.key ||
+    item.approval.group !== 'order_intake' ||
+    item.valueSchema.type !== 'boolean' ||
+    item.status === 'undecided' ||
+    item.value !== true
+  )
+    return null;
+  return {
+    status: item.status === 'approved' ? 'test' : item.status,
+    value: 'false',
+    reason: '',
+  };
+}
+
 /** The dialog's starting values: the item as it stands, and no reason yet. */
 export function releaseSettingFormDefaults(item: ReleaseSetting): ReleaseSettingFormValues {
   return {
@@ -198,9 +217,11 @@ export function toReleaseSettingChangeBody(
   operatorId: string,
 ): ReleaseSettingChangeBody {
   // The dialog keeps the item it opened on, even if the list refetches.
-  const revision = MARKET_MAKER_TIMING_SETTINGS.some(({ key }) => key === item.key)
-    ? { expectedUpdatedAt: item.updatedAt }
-    : {};
+  const revision =
+    item.key === ORDER_ACCEPTING_SETTING.key ||
+    MARKET_MAKER_TIMING_SETTINGS.some(({ key }) => key === item.key)
+      ? { expectedUpdatedAt: item.updatedAt }
+      : {};
   const body = {
     status: values.status,
     reason: values.reason,

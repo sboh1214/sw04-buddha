@@ -1,5 +1,10 @@
-import type { APIRequestContext, Browser, Page } from '@playwright/test';
-import { OPEN_RECHECK_VERSION, type AdminMarket, type Market } from '@buddha/shared';
+import type { APIRequestContext, Browser, Page, Route } from '@playwright/test';
+import {
+  OPEN_RECHECK_VERSION,
+  type AdminMarket,
+  type Market,
+  type ReleaseSetting,
+} from '@buddha/shared';
 import { copy } from '../src/copy';
 import { test as roleTest } from './admin-role-fixture';
 import {
@@ -142,6 +147,22 @@ test.describe('공개 보류 (#406)', () => {
       await page.goto('/admin/markets');
       await page.getByTestId('market-status-filter').selectOption('scheduled');
       await expect(page.getByTestId(`admin-market-open-hold-${market.id}`)).toHaveText(heldText);
+      await page.getByTestId('admin-openings-search').fill(market.tag);
+      const opening = page.getByTestId(`admin-opening-${market.id}`);
+      for (const filter of ['held', 'budget']) {
+        await page.getByTestId('admin-openings-filter').selectOption(filter);
+        await expect(opening.getByTestId('admin-opening-hold')).toContainText(heldText);
+        await expect(opening.getByTestId('admin-opening-budget')).toContainText(
+          copy.openHoldTreasuryInsufficient,
+        );
+      }
+      await expect(opening.getByRole('link')).toHaveAttribute(
+        'href',
+        `/admin/markets/${market.id}`,
+      );
+      expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth + 1)).toBe(
+        true,
+      );
 
       await expectVisitorSeesScheduled(browser, market);
 
@@ -225,6 +246,266 @@ test.describe('공개 보류 (#406)', () => {
     }
   });
 });
+
+async function intakeForPage(route: Route, accepting = true) {
+  const response = await route.fetch();
+  const body = (await response.json()) as { data: ReleaseSetting[] };
+  body.data = body.data.map((s) =>
+    s.key === 'order.accepting' ? { ...s, value: accepting, status: 'approved' } : s,
+  );
+  return route.fulfill({ response, json: body });
+}
+
+test('긴급 패널은 주문 접수와 모든 봇의 중단을 구분하며 확인 전에 쓰지 않는다 (#429)', async ({
+  page,
+}) => {
+  await signIn(page, adminAccount.email, adminAccount.password);
+  const writes: string[] = [];
+  // The dialog sees an open, approved intake only in this browser. A request
+  // accidentally submitted during the test cannot change shared settings.
+  await page.route('**/api/v1/admin/**', async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (!['GET', 'OPTIONS', 'HEAD'].includes(req.method())) {
+      writes.push(path);
+      return route.abort('blockedbyclient');
+    }
+    if (path !== '/api/v1/admin/release-settings') return route.continue();
+    return intakeForPage(route);
+  });
+  await page.goto('/admin/markets');
+  const panel = page.getByTestId('admin-market-emergency');
+  await panel.getByTestId('admin-market-intake-close').click();
+  const dialog = page.getByTestId('release-setting-dialog');
+  await expect(dialog.getByTestId('admin-intake-target')).toBeVisible();
+  await expect(dialog.getByTestId('release-setting-path')).toHaveAttribute(
+    'data-path',
+    'one_admin',
+  );
+  const submit = dialog.getByTestId('release-setting-submit');
+  await submit.click();
+  await expect(dialog.getByTestId('release-setting-reason')).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  );
+  expect(writes).toEqual([]);
+  await dialog.getByTestId('release-setting-reason').fill('접수 중단 절차 확인');
+  await expect(submit).toBeEnabled();
+  await dialog.getByTestId('release-setting-cancel').click();
+  await expect(dialog).toBeHidden();
+  await panel.getByTestId('maker-stop-all-open').click();
+  const stop = page.getByTestId('maker-stop-all-dialog');
+  await expect(stop).toContainText(copy.makerStopAllEffect);
+  await expect(stop.getByTestId('maker-stop-all-dialog-confirm')).toBeDisabled();
+  await stop.getByTestId('maker-stop-all-dialog-cancel').click();
+  await expect(stop).toBeHidden();
+  expect(writes).toEqual([]);
+});
+
+test('늦은 주문 접수 응답은 봇 중단 확인을 덮지 않고 담당자 목록의 권한 거절은 확인을 닫는다 (#429)', async ({
+  page,
+}) => {
+  await signIn(page, adminAccount.email, adminAccount.password);
+  const intake = Promise.withResolvers<void>();
+  const admins = Promise.withResolvers<void>();
+  const settings = '/api/v1/admin/release-settings';
+  const writes: string[] = [];
+  await page.route('**/api/v1/admin/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {
+      writes.push(path);
+      return route.abort('blockedbyclient');
+    }
+    if (request.method() !== 'GET') return route.continue();
+    if (path === ADMINS) {
+      await admins.promise;
+      return route.fulfill({
+        status: 403,
+        json: { error: { code: 'FORBIDDEN', message: 'denied' } },
+      });
+    }
+    if (path !== settings) return route.continue();
+    await intake.promise;
+    return intakeForPage(route);
+  });
+  try {
+    await page.goto('/admin/markets');
+    await expect(page.getByTestId('admin-openings-count')).toBeVisible();
+    const check = page.getByTestId('admin-market-intake-close');
+    const started = page.waitForRequest((request) => new URL(request.url()).pathname === settings);
+    await check.click();
+    await started;
+    await page.getByTestId('maker-stop-all-open').click();
+    const reason = page.getByTestId('maker-stop-all-reason');
+    await reason.fill('봇 중단 절차 확인');
+    const answer = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === settings,
+    );
+    intake.resolve();
+    expect((await answer).ok()).toBe(true);
+    await expect(check).toBeEnabled();
+    await expect(page.getByTestId('release-setting-dialog')).toHaveCount(0);
+    await expect(reason).toHaveValue('봇 중단 절차 확인');
+    await expect(page.getByTestId('maker-stop-all-dialog-confirm')).toBeEnabled();
+  } finally {
+    intake.resolve();
+    admins.resolve();
+  }
+  await expect(page.getByText(copy.adminOnly)).toBeVisible();
+  for (const id of [
+    'maker-stop-all-dialog',
+    'release-setting-dialog',
+    'admin-market-emergency',
+    'admin-market-openings',
+    'market-status-filter',
+  ])
+    await expect(page.getByTestId(id)).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+test('접수가 닫혔다는 안내는 잠시만 표시하고 다음 확인에서 설정을 다시 읽는다 (#429)', async ({
+  page,
+}) => {
+  await signIn(page, adminAccount.email, adminAccount.password);
+  let reads = 0;
+  await page.route('**/api/v1/admin/**', async (route) => {
+    const req = route.request();
+    if (!['GET', 'OPTIONS', 'HEAD'].includes(req.method())) return route.abort('blockedbyclient');
+    if (req.method() !== 'GET' || new URL(req.url()).pathname !== '/api/v1/admin/release-settings')
+      return route.continue();
+    return intakeForPage(route, reads++ > 0);
+  });
+  await page.goto('/admin/markets');
+  const check = page.getByTestId('admin-market-intake-close');
+  const status = page.getByTestId('admin-intake-status');
+  await check.click();
+  await expect(status).toHaveText(copy.adminIntakeClosed);
+  await expect(status).toHaveCount(0, { timeout: 10_000 });
+  expect(reads).toBe(1);
+  await check.click();
+  await expect(page.getByTestId('release-setting-dialog')).toBeVisible();
+  await page.getByTestId('release-setting-cancel').click();
+  expect(reads).toBe(2);
+});
+
+test('주문 접수 설정이 바뀌면 이전 긴급 닫기 확인과 사유를 버린다 (#429)', async ({ page }) => {
+  await signIn(page, adminAccount.email, adminAccount.password);
+  const expectedAccountId = await accountIdOf(page.request);
+  const revision = '2026-12-16T01:02:03.456Z';
+  const writes: unknown[] = [];
+  let reads = 0;
+  // Only this page sees the reviewed value. No write reaches shared settings.
+  await page.route('**/api/v1/admin/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'PATCH' && path === '/api/v1/admin/release-settings/order.accepting') {
+      writes.push(request.postDataJSON());
+      return route.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: 'RELEASE_SETTING_NOT_ALLOWED',
+            message: 'changed',
+            details: { reason: 'stale' },
+          },
+        },
+      });
+    }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method()))
+      return route.abort('blockedbyclient');
+    if (path !== '/api/v1/admin/release-settings' || request.method() !== 'GET')
+      return route.continue();
+    const response = await route.fetch();
+    const body = (await response.json()) as { data: ReleaseSetting[] };
+    const updatedAt = reads++ === 0 ? revision : '2026-12-16T01:02:03.457Z';
+    body.data = body.data.map((item) =>
+      item.key === 'order.accepting'
+        ? { ...item, value: true, status: 'approved', updatedAt }
+        : item,
+    );
+    return route.fulfill({ response, json: body });
+  });
+  await page.goto('/admin/markets');
+  const check = page.getByTestId('admin-market-intake-close');
+  const dialog = page.getByTestId('release-setting-dialog');
+  const reason = dialog.getByTestId('release-setting-reason');
+  await check.click();
+  await reason.fill('접수 중단 절차 확인');
+  await dialog.getByTestId('release-setting-submit').click();
+  await expect(page.getByText(copy.errReleaseSettingEditStale)).toBeVisible();
+  await expect(dialog).toBeHidden();
+  expect(writes).toEqual([
+    {
+      expectedAccountId,
+      expectedUpdatedAt: revision,
+      status: 'test',
+      value: false,
+      reason: '접수 중단 절차 확인',
+    },
+  ]);
+  await check.click();
+  await expect(reason).toHaveValue('');
+  expect(reads).toBeGreaterThanOrEqual(2);
+  await dialog.getByTestId('release-setting-cancel').click();
+  expect(writes).toHaveLength(1);
+});
+
+for (const action of ['전체 봇 중단', '주문 접수 중단']) {
+  test(`공개 일정 재조회에서 권한이 거절되면 열어 둔 ${action} 확인을 버린다 (#429)`, async ({
+    page,
+  }) => {
+    await signIn(page, adminAccount.email, adminAccount.password);
+    const path = '/api/v1/admin/market-openings';
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let refuse = false;
+    const writes: string[] = [];
+    await page.route('**/api/v1/admin/**', async (route) => {
+      const request = route.request();
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {
+        writes.push(new URL(request.url()).pathname);
+        return route.abort('blockedbyclient');
+      }
+      const pathname = new URL(request.url()).pathname;
+      if (pathname === '/api/v1/admin/release-settings' && request.method() === 'GET')
+        return intakeForPage(route);
+      if (!refuse || pathname !== path || request.method() !== 'GET') return route.continue();
+      await held;
+      return route.fulfill({
+        status: 403,
+        json: { error: { code: 'FORBIDDEN', message: 'denied' } },
+      });
+    });
+    await page.goto('/admin/markets');
+    await expect(page.getByTestId('admin-openings-count')).toBeVisible();
+    refuse = true;
+    try {
+      const started = page.waitForRequest((request) => new URL(request.url()).pathname === path);
+      await page.getByTestId('admin-openings-refresh').click();
+      await started;
+      if (action === '전체 봇 중단') {
+        await page.getByTestId('maker-stop-all-open').click();
+        await page.getByTestId('maker-stop-all-reason').fill('권한 재확인');
+        await expect(page.getByTestId('maker-stop-all-dialog-confirm')).toBeEnabled();
+      } else {
+        await page.getByTestId('admin-market-intake-close').click();
+        await page.getByTestId('release-setting-reason').fill('권한 재확인');
+        await expect(page.getByTestId('release-setting-submit')).toBeEnabled();
+      }
+    } finally {
+      release();
+    }
+    await expect(page.getByText(copy.adminOnly)).toBeVisible();
+    await expect(page.getByTestId('maker-stop-all-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('release-setting-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('admin-market-emergency')).toHaveCount(0);
+    await expect(page.getByTestId('admin-market-openings')).toHaveCount(0);
+    expect(writes).toEqual([]);
+  });
+}
 
 test.describe('공개 보류 — 화면으로 만들 수 없는 시장 (#406)', () => {
   test('승인 버전이 바뀐 시장과 유동성 설정이 없는 시장은 관리자 목록·상세에 공개 보류와 사유가 보이고 회원에게는 개장 예정이며, 기한 전의 결과 선공개 의심 보류는 목록에 배지로만 보인다', async ({

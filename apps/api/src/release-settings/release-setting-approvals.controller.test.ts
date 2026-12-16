@@ -271,6 +271,79 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
     expect(await rowOf(ACCEPTING)).toBeUndefined();
   });
 
+  it('pins a supplied intake revision through approval even after the value returns (#429)', async () => {
+    const close = () =>
+      setReleaseSetting(t.db, { adminId: c.id, key: ACCEPTING, status: 'test', value: false });
+    await close();
+    const expectedUpdatedAt = (await itemOf(ACCEPTING)).updatedAt;
+    const pending = await request(ACCEPTING, {
+      expectedUpdatedAt,
+      status: 'approved',
+      value: true,
+      reason: '주문 접수 재개',
+    });
+    expect(pending.stale).toBe(false);
+    expect((await requestRows())[0]!.payload).toMatchObject({ expectedUpdatedAt });
+    await setReleaseSetting(t.db, {
+      adminId: c.id,
+      key: ACCEPTING,
+      status: 'undecided',
+      value: null,
+    });
+    await close();
+    expect((await itemOf(ACCEPTING)).pendingRequest).toMatchObject({ id: pending.id, stale: true });
+    expectNotAllowed(
+      await decide(pending.id, 'approve', b),
+      'RELEASE_SETTING_NOT_ALLOWED',
+      'stale',
+    );
+    expect(await itemOf(ACCEPTING)).toMatchObject({ status: 'test', value: false });
+  });
+
+  it('requires a fresh intake confirmation after a concurrent close, even if the same state returns (#429)', async () => {
+    await setReleaseSetting(t.db, {
+      adminId: a.id,
+      key: ACCEPTING,
+      value: true,
+      status: 'approved',
+    });
+    const reviewed = (await itemOf(ACCEPTING)).updatedAt;
+    expect(reviewed).not.toBeNull();
+    const close = (expectedUpdatedAt: string | null) =>
+      patch(ACCEPTING, {
+        expectedUpdatedAt,
+        status: 'test',
+        value: false,
+        reason: '신규 주문 중단',
+      });
+    // An existing caller without the revision can still close intake.
+    const withdrawn = await patch(ACCEPTING, { status: 'undecided', reason: '주문 접수 중단' }, b);
+    expect(withdrawn.statusCode, withdrawn.body).toBe(200);
+    const afterWithdraw = await rowOf(ACCEPTING);
+    const audit = await actions('release_setting_change');
+    for (const revision of [reviewed, null]) {
+      expectNotAllowed(await close(revision), 'RELEASE_SETTING_NOT_ALLOWED', 'stale');
+    }
+    expect(await rowOf(ACCEPTING)).toEqual(afterWithdraw);
+    expect(await actions('release_setting_change')).toEqual(audit);
+    expect(await requestRows()).toEqual([]);
+    const reopen = await request(ACCEPTING, {
+      status: 'approved',
+      value: true,
+      reason: '접수 재개',
+    });
+    expect((await decide(reopen.id, 'approve', b)).statusCode).toBe(200);
+    expectNotAllowed(await close(reviewed), 'RELEASE_SETTING_NOT_ALLOWED', 'stale');
+    const current = await itemOf(ACCEPTING);
+    expect(current).toMatchObject({ status: 'approved', value: true });
+    const closed = await close(current.updatedAt);
+    expect(closed.statusCode, closed.body).toBe(200);
+    expect(data<ReleaseSettingChangeResult>(closed)).toMatchObject({
+      outcome: 'applied',
+      setting: { status: 'test', value: false, updatedBy: { id: a.id } },
+    });
+  });
+
   describe('maker timing approvals (#426)', () => {
     const ttl = BOT_ORDER_TTL_SECONDS_SETTING.key;
     const proposal = { status: 'approved', value: 30, reason: '적용 기준 확인' };

@@ -21,6 +21,7 @@ import { AdminMarketJudgementCompensationsController } from './admin-market-judg
 import { AdminMarketJudgementDelaysController } from './admin-market-judgement-delays.controller.js';
 import { AdminMarketNewsController } from './admin-market-news.controller.js';
 import { AdminLiquidityPresetsController } from './admin-liquidity-presets.controller.js';
+import { AdminMarketOpeningsController } from './admin-market-openings.controller.js';
 import { AdminMarketRecommendationsController } from './admin-market-recommendations.controller.js';
 import { MarketRecommendationsService } from './market-recommendations.service.js';
 import {
@@ -136,6 +137,7 @@ import { SeedOpeningService } from './seed-opening.service.js';
     AdminMarketJudgementCompensationsController,
     AdminMarketNewsController,
     AdminLiquidityPresetsController,
+    AdminMarketOpeningsController,
     AdminMarketRecommendationsController,
     AdminSeedOpeningController,
   ],

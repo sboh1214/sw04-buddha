@@ -302,6 +302,44 @@ export const adminMarketSummarySchema = marketSummarySchema
 export type AdminMarketSummary = z.infer<typeof adminMarketSummarySchema>;
 
 /**
+ * Whether the treasury could fund this market's A in isolation (#429). A null reason
+ * is a point-in-time budget check. It neither reserves Coin nor replaces the open's
+ * rechecks. A hold in openReadiness describes the last attempt, which can differ.
+ */
+export const adminMarketOpeningBudgetSchema = z
+  .object({
+    requiredCoin: coinAmountSchema.nullable(),
+    availableCoin: coinAmountSchema.nullable(),
+    reason: z
+      .enum([
+        'liquidity_missing',
+        'treasury_missing',
+        'treasury_inconsistent',
+        'funds_inconsistent',
+        'loss_budget',
+        'market_count_limit',
+        'allocation_limit',
+        'treasury_insufficient',
+      ])
+      .nullable(),
+  })
+  .meta({ id: 'AdminMarketOpeningBudget' });
+export type AdminMarketOpeningBudget = z.infer<typeof adminMarketOpeningBudgetSchema>;
+
+/** All scheduled markets in one admin-only snapshot, earliest scheduled open first. */
+export const adminMarketOpeningsSchema = z
+  .object({
+    asOf: z.iso.datetime(),
+    markets: z.array(
+      adminMarketSummarySchema
+        .pick({ id: true, title: true, scheduledOpenAt: true, closeAt: true, openReadiness: true })
+        .extend({ budget: adminMarketOpeningBudgetSchema }),
+    ),
+  })
+  .meta({ id: 'AdminMarketOpenings' });
+export type AdminMarketOpenings = z.infer<typeof adminMarketOpeningsSchema>;
+
+/**
  * Public detail (PLAN 7.1): no author, exposure or settlement steps — those are
  * `adminMarketSchema` only. The rule items (`marketRuleItemsSchema`, #23) and the market's times
  * and judgement time zone (`marketTimesSchema`, #22: the close is the summary's) are public in

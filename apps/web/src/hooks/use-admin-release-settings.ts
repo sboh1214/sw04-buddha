@@ -1,7 +1,8 @@
 'use client';
+import { isAccessRefusal } from '@/lib/query-client';
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MARKET_MAKER_TIMING_SETTINGS } from '@buddha/shared';
+import { MARKET_MAKER_TIMING_SETTINGS, ORDER_ACCEPTING_SETTING } from '@buddha/shared';
 import {
   api,
   isApiError,
@@ -68,7 +69,9 @@ export function useReleaseSettingChanges() {
 // #426. Timing approvals and withdrawals can cancel all current maker
 // quotes. Never defer the confirmation to a later set of orders.
 function settingWrite<T, R>(key: string | undefined, send: (input: T) => Promise<R>) {
-  return key === undefined || MARKET_MAKER_TIMING_SETTINGS.some((setting) => setting.key === key)
+  return key === undefined ||
+    key === ORDER_ACCEPTING_SETTING.key ||
+    MARKET_MAKER_TIMING_SETTINGS.some((setting) => setting.key === key)
     ? immediateMakerWrite(send)
     : { mutationFn: send };
 }
@@ -101,7 +104,7 @@ export function releaseSettingChangeOptions(settingKey?: string) {
  * SessionCacheGuard empties the cache and the screen shows who is really signed in. The toast and
  * the dialog are the caller's, per `mutate`.
  */
-export function useChangeReleaseSetting(key?: string) {
+export function useChangeReleaseSetting(key?: string, onAccessDenied?: () => void) {
   const queryClient = useQueryClient();
   const { refetch: refetchSession } = useSession();
   const refresh = () => queryClient.invalidateQueries({ queryKey: ADMIN_RELEASE_SETTINGS_KEY });
@@ -114,6 +117,8 @@ export function useChangeReleaseSetting(key?: string) {
       return refresh();
     },
     onError: async (error: unknown) => {
+      // Mutation callbacks run even when navigation unmounts the dialog.
+      if (isAccessRefusal(error)) onAccessDenied?.();
       if (isForAnotherAccount(error)) {
         void refetchSession();
         return;

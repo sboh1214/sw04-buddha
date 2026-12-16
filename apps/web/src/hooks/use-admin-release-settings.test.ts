@@ -64,6 +64,10 @@ describe('timing confirmations (#426)', () => {
   );
 
   it('keeps unrelated settings on their existing mutation policy', () => {
+    expect(releaseSettingChangeOptions('order.accepting')).toMatchObject({
+      networkMode: 'always',
+      retry: false,
+    });
     expect(releaseSettingChangeOptions('grant.start_coin')).not.toHaveProperty('networkMode');
     expect(releaseSettingDecisionOptions('grant.start_coin')).not.toHaveProperty('networkMode');
   });

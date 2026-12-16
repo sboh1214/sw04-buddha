@@ -899,6 +899,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/market-openings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Scheduled openings and public holds in time order. Each funding check is independent and reserves no Coin. */
+        get: operations["adminMarketOpenings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/market-pause-decisions": {
         parameters: {
             query?: never;
@@ -3103,7 +3120,7 @@ export type paths = {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a release setting's status and value with a reason. One admin applies every Claude change immediately, including approval. For all other groups, changes ending at approved require another admin. The item's rule determines other changes, such as one admin editing a bot operation value or closing order intake. Undecided takes no value and all other statuses require a valid value. Unchanged settings are refused. Maker timing changes require expectedUpdatedAt from the displayed setting, null if never set. */
+        /** Change a release setting's status and value with a reason. One admin applies every Claude change immediately, including approval. For all other groups, changes ending at approved require another admin. The item's rule determines other changes, such as one admin editing a bot operation value or closing order intake. Undecided takes no value and all other statuses require a valid value. Unchanged settings are refused. Maker timing changes require expectedUpdatedAt from the displayed setting, null if never set. Order intake changes check the same revision when supplied. A stale revision requires fresh confirmation. */
         patch: operations["adminChangeReleaseSetting"];
         trace?: never;
     };
@@ -7019,6 +7036,27 @@ export type components = {
             reasons: components["schemas"]["OpenHoldReason"][];
             recheckVersion: number | null;
             requiredCoin: components["schemas"]["CoinAmount"] | null;
+        };
+        AdminMarketOpeningBudget: {
+            availableCoin: components["schemas"]["CoinAmount"] | null;
+            /** @enum {string|null} */
+            reason: "liquidity_missing" | "treasury_missing" | "treasury_inconsistent" | "funds_inconsistent" | "loss_budget" | "market_count_limit" | "allocation_limit" | "treasury_insufficient" | null;
+            requiredCoin: components["schemas"]["CoinAmount"] | null;
+        };
+        AdminMarketOpenings: {
+            /** Format: date-time */
+            asOf: string;
+            markets: {
+                budget: components["schemas"]["AdminMarketOpeningBudget"];
+                /** Format: date-time */
+                closeAt: string;
+                /** Format: uuid */
+                id: string;
+                openReadiness: components["schemas"]["AdminMarketOpenReadiness"];
+                /** Format: date-time */
+                scheduledOpenAt: string | null;
+                title: string;
+            }[];
         };
         AdminMarketOpenReadiness: {
             hold: components["schemas"]["AdminMarketOpenHold"] | null;
@@ -16908,6 +16946,63 @@ export interface operations {
                 };
             };
             /** @description ONBOARDING_REQUIRED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminMarketOpenings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminMarketOpenings"];
+                    };
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -103,9 +103,26 @@ export async function reassessMarketMakerLossBudget(tx: Tx, registry = RELEASE_S
 }
 
 export async function lossBudgetFundingHold(tx: Tx, registry = RELEASE_SETTINGS) {
-  const room = await reassessMarketMakerLossBudget(tx, registry);
+  return fundingHold(await reassessMarketMakerLossBudget(tx, registry));
+}
+
+function fundingHold(room: bigint | null | undefined) {
   if (room === null) return 'funds_inconsistent' as const;
   return room === 0n ? ('loss_budget' as const) : null;
+}
+
+/** #429. Mirror lossBudgetRoom for a decided cap without taking locks, recording
+ * a stop or sending an alert. Even a partial sum can establish exhaustion. */
+export async function readLossBudgetFundingHold(tx: Tx, budgetCoin: bigint) {
+  const [last] = await tx
+    .select({ stopped: events.stopped })
+    .from(events)
+    .orderBy(desc(events.id))
+    .limit(1);
+  if (last?.stopped) return fundingHold(0n);
+  const total = await marketMakerLossAssessment(tx);
+  const room = budgetCoin - total.realized - total.reserved;
+  return fundingHold(room <= 0n ? 0n : total.complete ? room : null);
 }
 
 /** Called in the setting writer's transaction, under the exclusive key

@@ -28,6 +28,7 @@ import {
   KNOWN_RESULT_HOLD_CHANGED,
   KNOWN_RESULT_HOLD_NOT_ACTIVE,
   OPEN_RECHECK_VERSION,
+  adminMarketOpeningsSchema,
   marketOpenJobId,
   type AdminMarket,
   type AdminMarketSummary,
@@ -96,6 +97,12 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
   const get = (url: string, who: TestUser = first) =>
     t.app.inject({ method: 'GET', url, headers: { cookie: who.cookie } });
   const marketUrl = (id: string) => `/api/v1/admin/markets/${id}`;
+  const openingsUrl = '/api/v1/admin/market-openings';
+  async function openings() {
+    const res = await get(openingsUrl);
+    expect(res.statusCode, res.body).toBe(200);
+    return adminMarketOpeningsSchema.parse(res.json<{ data: unknown }>().data);
+  }
   const detail = async (id: string) =>
     (await get(marketUrl(id))).json<{ data: AdminMarket }>().data;
   const listed = async (id: string) => {
@@ -152,6 +159,41 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
       .orderBy(asc(schema.marketEvents.id));
   }
 
+  it('restricts opening and funding checks to administrators (#429)', async () => {
+    const user = await signUpTestUser(t);
+    await completeOnboarding(t.db, { userId: user.id });
+    expect((await t.app.inject({ method: 'GET', url: openingsUrl })).statusCode).toBe(401);
+    expect((await get(openingsUrl, user)).statusCode).toBe(403);
+    expect((await openings()).markets).toEqual([]);
+  });
+
+  it('keeps an old hold visible beyond the first page and orders upcoming markets by time (#429)', async () => {
+    const now = Date.now();
+    const old = await createMarket(t.db, { status: 'scheduled', assignedAdminId: first.id });
+    await createMarket(t.db, { status: 'draft', createdBy: first.id });
+    for (let n = 21; n > 0; n--) {
+      await createScheduledMarket(t.db, {
+        scheduledOpenAt: new Date(now + n * MINUTE_MS),
+        assignedAdminId: first.id,
+      });
+    }
+    const { markets, asOf } = await openings();
+    expect(Date.parse(asOf)).toBeGreaterThanOrEqual(now);
+    expect(markets).toHaveLength(22);
+    expect(markets[0]).toMatchObject({
+      id: old.id,
+      title: old.title,
+      openReadiness: { hold: { reasons: ['liquidity_missing'] } },
+      budget: { requiredCoin: null, reason: 'liquidity_missing' },
+    });
+    const upcoming = markets.slice(1);
+    expect(upcoming.map((row) => row.scheduledOpenAt)).toEqual(
+      Array.from({ length: 21 }, (_, i) => new Date(now + (i + 1) * MINUTE_MS).toISOString()),
+    );
+    expect(upcoming.every((row) => row.openReadiness.hold === null)).toBe(true);
+    expect(await openings().then((page) => page.markets)).toEqual(markets);
+  });
+
   it('AC5: shows a due market nothing holds as waiting, then 확인 대기 once the worker has not reached it, and opens it as before', async () => {
     // An approval from before #399 (no 승인 버전), no attempt row: a market scheduled before #406.
     // Due a minute ago, it waits for the open: no 공개 보류 (ADR-0228 I-12).
@@ -181,6 +223,10 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
       warnings: [],
     });
     expect((await listed(stale.id))?.openReadiness.hold?.reasons).toEqual(['not_checked']);
+    expect((await openings()).markets.map((row) => row.openReadiness.hold?.reasons)).toEqual([
+      ['not_checked'],
+      undefined,
+    ]);
     await prepareMarketMakerOpening(t.db, market.id);
     expect(await workerOpen(market.id)).toBe('opened');
     const opened = await detail(market.id);
@@ -214,8 +260,21 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
     const { market: short } = await createScheduledMarket(t.db, { assignedAdminId: first.id });
     await prepareMarketMakerOpening(t.db, funded.id);
     await prepareMarketMakerOpening(t.db, short.id);
+    const before = await openings();
+    expect(before.markets.map((row) => row.budget)).toEqual(
+      Array(2).fill({ requiredCoin: '10000', availableCoin: '10000', reason: null }),
+    );
     expect(await workerOpen(funded.id)).toBe('opened');
+    expect((await openings()).markets).toMatchObject([
+      {
+        id: short.id,
+        budget: { requiredCoin: '10000', availableCoin: '0', reason: 'treasury_insufficient' },
+      },
+    ]);
     expect(await workerOpen(short.id)).toBe('treasury_insufficient');
+    expect((await openings()).markets[0]?.openReadiness).toEqual(
+      (await detail(short.id)).openReadiness,
+    );
     expect((await detail(short.id)).openReadiness.hold).toMatchObject({
       reasons: ['treasury_insufficient'],
       requiredCoin: '10000',

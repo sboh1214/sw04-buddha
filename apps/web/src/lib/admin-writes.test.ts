@@ -570,7 +570,10 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       fieldsets: 1,
     },
     '../app/admin/markets/admin-markets.tsx': {
-      keys: ["<CreateMarketCard key={operatorId ?? ''} />"],
+      keys: [
+        '<MarketEmergency key={`emergency-${operatorId}`}',
+        '<CreateMarketCard key={operatorId} onAccessDenied={denyAccess} />',
+      ],
       fieldsets: 1,
     },
     // The edit form, and with it the open market's confirmation

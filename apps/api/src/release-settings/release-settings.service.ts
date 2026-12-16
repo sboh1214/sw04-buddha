@@ -252,7 +252,14 @@ export class ReleaseSettingsService {
     const timed = makerTimingKeys.has(definition.key);
     // An edit of an inactive value must never become a withdrawal because
     // someone else approved it. Missing and explicitly never set are distinct.
-    if (timed && expectedUpdatedAt !== (current?.updatedAt.toISOString() ?? null))
+    // #429. An emergency close names the intake revision it confirmed.
+    // Existing callers that omit it retain the normal intake approval rules.
+    const reviewedIntake =
+      definition.key === ORDER_ACCEPTING_SETTING.key && expectedUpdatedAt !== undefined;
+    if (
+      (timed || reviewedIntake) &&
+      expectedUpdatedAt !== (current?.updatedAt.toISOString() ?? null)
+    )
       throw releaseSettingNotAllowed('stale');
     const classification = classifyReleaseSettingChange(
       definition.approval,
@@ -329,7 +336,8 @@ export class ReleaseSettingsService {
           after,
           reason: body.reason,
           basis,
-          ...(makerTimingKeys.has(key)
+          ...(makerTimingKeys.has(key) ||
+          (key === ORDER_ACCEPTING_SETTING.key && body.expectedUpdatedAt !== undefined)
             ? { expectedUpdatedAt: current?.updatedAt.toISOString() ?? null }
             : {}),
         };

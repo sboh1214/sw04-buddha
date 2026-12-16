@@ -15,16 +15,22 @@ import { ReasonField, ReviewDialogShell } from '../markets/[id]/market-review-di
 function StopAllDialog({
   operator,
   close,
+  onAccessDenied,
 }: {
   operator: string;
   close: (result: StopAllMarketMakersResult | null) => void;
+  onAccessDenied: (() => void) | undefined;
 }) {
   const [reason, setReason] = useState('');
   const draft = stopAllMarketMakersBodySchema.safeParse({ expectedAccountId: operator, reason });
-  const mutation = useStopAllMarketMakers(close, () => {
-    close(null);
-    toaster.create({ type: 'error', title: copy.sessionChanged });
-  });
+  const mutation = useStopAllMarketMakers(
+    close,
+    () => {
+      close(null);
+      toaster.create({ type: 'error', title: copy.sessionChanged });
+    },
+    onAccessDenied,
+  );
   const error = mutation.error;
   const refusal = !error
     ? null
@@ -97,7 +103,13 @@ export function StopAllReceipt({ result }: { result: StopAllMarketMakersResult }
   );
 }
 
-export function StopAllMarketMakers() {
+export function StopAllMarketMakers({
+  onAccessDenied,
+  onOpen,
+}: {
+  onAccessDenied?: () => void;
+  onOpen?: () => void;
+}) {
   const operator = useOperatorId();
   const [state, hold] = useHeldForOperator<'confirm' | StopAllMarketMakersResult>();
   return (
@@ -109,11 +121,16 @@ export function StopAllMarketMakers() {
         alignSelf="start"
         data-testid="maker-stop-all-open"
         disabled={!operator}
-        onClick={() => hold('confirm')}
+        onClick={() => {
+          onOpen?.();
+          hold('confirm');
+        }}
       >
         {copy.makerStopAll}
       </Button>
-      {state === 'confirm' && operator && <StopAllDialog operator={operator} close={hold} />}
+      {state === 'confirm' && operator && (
+        <StopAllDialog operator={operator} close={hold} onAccessDenied={onAccessDenied} />
+      )}
       {state && state !== 'confirm' && <StopAllReceipt result={state} />}
     </Stack>
   );
