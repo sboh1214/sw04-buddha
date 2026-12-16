@@ -16,6 +16,8 @@ const ORDER_WRITERS: Record<string, string> = {
   'packages/db/src/orders.ts': 'the intake: the order, its fills and the resting orders they fill',
   'packages/db/src/order-cancel.ts':
     'the cancel and the expiry (#178, #120): one order, a market, an account — under lockMarket',
+  'packages/db/src/market-maker-renewal.ts':
+    'in-place bot deadlines only (#425), under lockMarket and the existing runtime guards',
   // `createOrder`, `createFillRecord`: rows as the intake leaves them, under `lockMarket`, for
   // reads and fixtures with no intake (their docs say so).
   'packages/db/src/test/orders.ts': 'test fixture',

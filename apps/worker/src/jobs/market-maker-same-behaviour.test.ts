@@ -101,6 +101,8 @@ const M15_KEY_VALUES: readonly KeyValue[] = [
   { key: 'market_maker.trial_bias_bp', value: 4_000, status: 'test' },
   // #424 (ADR-0215 I-6): an unmarked market ignores even an approved order lifetime.
   BOT_TTL,
+  { key: 'realtime.bot_order_renew_seconds', value: 5, status: 'approved' },
+  { key: 'realtime.recalc_batch_ms', value: 250, status: 'approved' },
 ];
 
 /** The market and settings of each variant; every one must replay the golden trace. */

@@ -9,6 +9,8 @@ import {
 } from './market-judgement.js';
 import {
   BOT_ORDER_TTL_SECONDS_SETTING,
+  BOT_ORDER_RENEW_SECONDS_SETTING,
+  RECALC_BATCH_MS_SETTING,
   CLAUDE_DAILY_DRAFT_LIMIT,
   CLAUDE_GENERATION_SETTINGS,
   DISPUTE_WINDOW_SETTING,
@@ -185,6 +187,8 @@ describe('release settings registry', () => {
       'market_maker.reduce_ratio_bp',
       'market_maker.concentration_top_n',
       'realtime.bot_order_ttl_seconds',
+      'realtime.bot_order_renew_seconds',
+      'realtime.recalc_batch_ms',
       'trading_anomaly.pair_min_fills',
       'trading_anomaly.pair_window_seconds',
       'trading_anomaly.pair_lookback_seconds',
@@ -396,6 +400,20 @@ describe('release settings registry', () => {
         }
       }
       for (const value of [minimum - 1, 1.5, '1', true, null, maximum + 1, Infinity, NaN])
+        expect(definition.schema.safeParse(value).success).toBe(false);
+    },
+  );
+
+  it.each([BOT_ORDER_RENEW_SECONDS_SETTING, RECALC_BATCH_MS_SETTING])(
+    'keeps $key undecided until explicitly configured and accepts positive whole units (#425)',
+    (definition) => {
+      expect(readReleaseSetting(RELEASE_SETTINGS, definition, undefined)).toMatchObject({
+        status: 'undecided',
+        value: null,
+      });
+      for (const value of [1, 5, 250, 2_147_483_647])
+        expect(definition.schema.safeParse(value).success).toBe(true);
+      for (const value of [-1, 0, 1.5, '5', null, 2_147_483_648])
         expect(definition.schema.safeParse(value).success).toBe(false);
     },
   );
@@ -967,6 +985,8 @@ describe('release settings registry', () => {
       'market_maker.trial_bias_bp',
       // #424: a bot order has no expiry unless approved and its market marked (ADR-0215 I-6).
       'realtime.bot_order_ttl_seconds',
+      'realtime.bot_order_renew_seconds',
+      'realtime.recalc_batch_ms',
       // #432: missing generation controls disable only Claude, never market maker quotes.
       'claude.enabled',
       'claude.model',
@@ -988,6 +1008,8 @@ describe('release settings registry', () => {
       ...Object.values(MARKET_MAKER_PROTECTION_SETTINGS).map((d) => d.key),
       ...Object.values(MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS).map((d) => d.key),
       BOT_ORDER_TTL_SECONDS_SETTING.key,
+      BOT_ORDER_RENEW_SECONDS_SETTING.key,
+      RECALC_BATCH_MS_SETTING.key,
       ...Object.values(CLAUDE_GENERATION_SETTINGS).map((d) => d.key),
       CLAUDE_DAILY_DRAFT_LIMIT.key,
     ]).toEqual(M15_KEEPS_TODAY);

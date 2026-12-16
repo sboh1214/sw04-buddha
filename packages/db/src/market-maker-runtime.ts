@@ -1,5 +1,18 @@
 import { eq, inArray, sql } from 'drizzle-orm';
-import { OPEN_RECHECK_VERSION } from '@buddha/shared';
+import {
+  CONTRACT_TERMS,
+  projectMarketMakerStage,
+  resultPnl,
+  riskStage,
+  supplyCapsOf,
+  worstLoss,
+  type BotBook,
+  OPEN_RECHECK_VERSION,
+  RECALC_BATCH_MS_SETTING,
+  RELEASE_SETTINGS,
+  runsM15Rules,
+  type ReleaseSettingsRegistry,
+} from '@buddha/shared';
 import type { Db } from './client.js';
 import {
   marketMakerRuntime,
@@ -7,7 +20,10 @@ import {
   marketMakerOpenAttempts,
   markets,
 } from './schema/index.js';
-import { readMarketMakerConfig } from './market-liquidity.js';
+import { readMarketMakerRiskWithConfig } from './market-maker-risk.js';
+import { readQuoteStagePolicy } from './market-maker-settings.js';
+import { readMarketMakerConfig, type MarketLiquidityVersionRow } from './market-liquidity.js';
+import { getReleaseSetting } from './release-settings.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -166,16 +182,110 @@ export async function readMarketMakerRuntime(
   return row ?? null;
 }
 
-/** Dirty work is durable before the producer enqueues after COMMIT. No runtime backfill. */
+/** #425. No timer at all on unmarked markets or for an unapproved value. */
+export async function normalRecalcMs(
+  tx: Tx,
+  marketId: string,
+  registry: ReleaseSettingsRegistry = RELEASE_SETTINGS,
+) {
+  if (
+    !registry.has(RECALC_BATCH_MS_SETTING.key) ||
+    !runsM15Rules(await readMarketMakerConfig(tx, marketId))
+  )
+    return null;
+  const setting = await getReleaseSetting(tx, registry, RECALC_BATCH_MS_SETTING);
+  return setting.status === 'approved' ? setting.value : null;
+}
+
+type FillRisk = { config: MarketLiquidityVersionRow; book: BotBook };
+
+/** Pair burns leave P&L unchanged. The normal holdings policy needs only the
+ * intake's projected inventory. A reservation-based stage also needs the
+ * remaining live orders, but never a second, reduced placement plan. */
+async function blocksIncreasingSupply(
+  tx: Tx,
+  marketId: string,
+  { config, book }: FillRisk,
+  registry: ReleaseSettingsRegistry,
+) {
+  const supplyCaps = supplyCapsOf(config);
+  const policy = await readQuoteStagePolicy(tx, registry, supplyCaps !== null);
+  if (policy.stage.kind !== 'ready') return true;
+  const limits = { ...policy.stage.settings, maxLoss: config.maxLossCoin };
+  let stage = riskStage(worstLoss(resultPnl(book, CONTRACT_TERMS)), limits);
+  if (policy.usePlannedRisk && supplyCaps) {
+    const { snapshot } = await readMarketMakerRiskWithConfig(tx, marketId);
+    if (snapshot.kind !== 'ready' || snapshot.decreaseOnly) return true;
+    const projected = projectMarketMakerStage({
+      settings: config,
+      book: snapshot.book,
+      liveOrders: snapshot.liveOrders,
+      terms: CONTRACT_TERMS,
+      limits,
+      m15Rules: true,
+      supplyCaps,
+      usePlannedRisk: true,
+    });
+    if (!projected) return true;
+    stage = projected.stage;
+  }
+  const size = Math.min(config.quantity, supplyCaps?.increaseQty ?? config.quantity);
+  return stage === 'halt' || (stage === 'reduce' && size * limits.reduceRatioBp < 10_000);
+}
+
+/** Dirty work is durable before enqueue. Urgent changes clear any outstanding
+ * delay. Keep the first deadline even when delivery is already late. A fill by
+ * the cycle itself dirties the NEXT generation and starts its own window. */
 export async function requestMarketMakerRefresh(
   tx: Tx,
   marketId: string,
+  options?: {
+    normal: true;
+    filledAt?: Date;
+    fillRisk?: FillRisk;
+    registry?: ReleaseSettingsRegistry;
+    fromCycle?: boolean;
+  },
 ): Promise<MarketMakerRuntimeRow | null> {
   await lockMarket(tx, marketId);
+  let windowMs = options?.normal ? await normalRecalcMs(tx, marketId, options.registry) : null;
+  if (
+    windowMs !== null &&
+    options?.fillRisk &&
+    (await blocksIncreasingSupply(
+      tx,
+      marketId,
+      options.fillRisk,
+      options.registry ?? RELEASE_SETTINGS,
+    ))
+  )
+    windowMs = null;
   const now = await clockTimestamp(tx);
+  const due = windowMs === null ? null : new Date((options?.filledAt ?? now).getTime() + windowMs);
+  const r = marketMakerRuntime;
   const [row] = await tx
     .update(marketMakerRuntime)
-    .set({ generation: sql`${marketMakerRuntime.generation}+1`, updatedAt: now })
+    .set({
+      generation: sql`${r.generation}+1`,
+      updatedAt: now,
+      // A waiting run leaves a dirty generation. Only re-batch after that
+      // exact attempt, never over an urgent request in the same millisecond.
+      normalDueAt:
+        !due || options?.fromCycle
+          ? due
+          : sql`CASE
+        WHEN NOT ${r.desiredEnabled} THEN NULL
+        WHEN ${r.normalDueAt} IS NOT NULL THEN ${r.normalDueAt}
+        WHEN ${r.generation} > 1 AND ${r.generation} > ${r.completedGeneration}
+          AND NOT EXISTS (
+            SELECT 1 FROM ${marketMakerRuns}
+            WHERE ${marketMakerRuns.marketId} = ${r.marketId}
+              AND ${marketMakerRuns.finishedAt} = ${r.lastAttemptAt}
+              AND ${marketMakerRuns.generation} = ${r.generation}
+              AND ${marketMakerRuns.outcome} = 'waiting'
+          ) THEN NULL
+        ELSE ${due.toISOString()}::timestamptz END`,
+    })
     .where(eq(marketMakerRuntime.marketId, marketId))
     .returning();
   return row ?? null;
@@ -265,6 +375,11 @@ export async function recordMarketMakerRun(tx: Tx, input: RecordMarketMakerRunIn
       reason: !current.desiredEnabled ? current.reason : reason,
       lastAttemptAt: finishedAt,
       updatedAt: finishedAt,
+      // Keep a later fill's window. A rolled-back attempt can retry the
+      // original deadline. A final stop always bypasses ordinary batching.
+      ...(stopping || (input.outcome !== 'error' && current.generation === input.generation)
+        ? { normalDueAt: null }
+        : {}),
       lastConfigVersion: input.configVersion ?? current.lastConfigVersion,
       ...(stopping
         ? {
@@ -295,4 +410,28 @@ export async function recordMarketMakerRun(tx: Tx, input: RecordMarketMakerRunIn
     .where(eq(marketMakerRuntime.marketId, input.marketId))
     .returning();
   return { runtime: runtime!, run: run!, stale: false };
+}
+
+/** #425. One post-commit invalidation, independent of the number of markets.
+ * A holder of a market or runtime lock must not delay the other markets.
+ * The worker compares setting versions for any row skipped here. */
+export async function invalidateMakerPlans(db: Db, onlyPending: boolean) {
+  const { rows } = await db.execute<{ id: string; generation: string }>(sql`
+    WITH eligible AS MATERIALIZED (
+      SELECT m.id FROM markets m
+      JOIN market_liquidity_versions v ON v.market_id=m.id AND v.version=m.current_liquidity_version
+      JOIN market_maker_runtime r ON r.market_id=m.id
+      WHERE m.status='open' AND v.m15_rules AND r.desired_enabled
+        AND (NOT ${onlyPending}::boolean OR r.normal_due_at IS NOT NULL)
+    ), available AS MATERIALIZED (
+      SELECT r.market_id FROM market_maker_runtime r JOIN eligible e ON e.id=r.market_id
+      WHERE pg_try_advisory_xact_lock(hashtext(e.id::text))
+      FOR UPDATE OF r SKIP LOCKED
+    )
+    UPDATE market_maker_runtime r SET generation=r.generation+1, normal_due_at=NULL,
+      updated_at=clock_timestamp()::timestamptz(3)
+    FROM available a WHERE r.market_id=a.market_id AND r.desired_enabled
+      AND (NOT ${onlyPending}::boolean OR r.normal_due_at IS NOT NULL)
+    RETURNING r.market_id AS id,r.generation::text`);
+  return rows.map((row) => ({ marketId: row.id, generation: BigInt(row.generation) }));
 }

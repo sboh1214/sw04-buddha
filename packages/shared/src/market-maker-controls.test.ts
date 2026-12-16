@@ -4,6 +4,7 @@ import {
   MARKET_MAKER_CONTROL_REFUSALS,
   approveMarketMakerTrialBodySchema,
   expandMarketMakerTrialBodySchema,
+  marketMakerControlPayloadSchema,
   requestMarketMakerControlBodySchema,
   switchMarketMakerBodySchema,
 } from './market-maker-controls.js';
@@ -15,6 +16,28 @@ const body = {
   change: { action: 'stop' },
 };
 describe('private fixed maker controls wire', () => {
+  it('reads later version history without enabling those changes on older write routes (#426)', () => {
+    const settings = { maxLossCoin: '100', quantity: 2, levels: 1, safetyTicks: 1 };
+    for (const extra of [
+      { b: 200 },
+      { supplyIncreaseCap: 20, supplyDecreaseCap: 100, trialCap: 5 },
+    ]) {
+      const change = { action: 'settings', settings: { ...settings, ...extra } };
+      const history = {
+        change,
+        baseVersion: 1,
+        baseControlGeneration: '1',
+        beforeDesiredEnabled: true,
+        beforeConfig: { ...settings, budgetCoin: '1000', b: 100 },
+        demandSnapshot: null,
+      };
+      expect(marketMakerControlPayloadSchema.parse(history)).toEqual(history);
+      expect(requestMarketMakerControlBodySchema.safeParse({ ...body, change }).success).toBe(
+        false,
+      );
+      expect(switchMarketMakerBodySchema.safeParse({ ...body, change }).success).toBe(false);
+    }
+  });
   it('restricts immediate operation to a reviewed stop or resume (#422)', () => {
     for (const action of ['stop', 'resume']) {
       const input = { ...body, change: { action } };

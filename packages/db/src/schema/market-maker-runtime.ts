@@ -133,6 +133,8 @@ export const marketMakerRuntime = pgTable(
       .default(sql`1`),
     generation: bigint({ mode: 'bigint' }).notNull(),
     completedGeneration: bigint({ mode: 'bigint' }).notNull(),
+    /** #425. The first ordinary change fixes the deadline. Urgent work has no delay. */
+    normalDueAt: timestampTz(),
     state: varchar({ length: 16 }).$type<MarketMakerOperationalState>().notNull(),
     reason: text(),
     lastConfigVersion: integer().notNull(),
@@ -154,11 +156,34 @@ export const marketMakerRuntime = pgTable(
       sql`${t.state} IN ('ready','waiting','stopped','error')`,
     ),
     check('market_maker_runtime_failures_check', sql`${t.consecutiveFailures} >= 0`),
+    check(
+      'market_maker_runtime_due_check',
+      sql`${t.normalDueAt} IS NULL OR isfinite(${t.normalDueAt})`,
+    ),
     foreignKey({
       columns: [t.marketId, t.lastConfigVersion],
       foreignColumns: [marketLiquidityVersions.marketId, marketLiquidityVersions.version],
     }).onDelete('restrict'),
     index('market_maker_runtime_due_idx').on(t.lastAttemptAt, t.marketId),
+  ],
+);
+
+/** #425. Only the renewal triggers maintain this marker. The next transaction replaces it.
+ * An explicit constraint flush drains pending work but keeps the earliest original deadline. */
+export const marketMakerRenewalChecks = pgTable(
+  'market_maker_renewal_checks',
+  {
+    marketId: uuid()
+      .primaryKey()
+      .references(() => markets.id, { onDelete: 'restrict' }),
+    appliedTxid: text().notNull(),
+    firstArrivalSeq: bigint({ mode: 'bigint' }).notNull(),
+    deadline: timestampTz().notNull(),
+    pending: integer().notNull(),
+  },
+  (t) => [
+    index('market_maker_renewal_checks_txid_idx').on(t.appliedTxid),
+    check('market_maker_renewal_checks_pending_check', sql`${t.pending} >= 0`),
   ],
 );
 

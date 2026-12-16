@@ -890,10 +890,38 @@ export const BOT_ORDER_TTL_SECONDS_SETTING = defineReleaseSetting({
   label: '봇 주문 유효기간',
   unit: '초',
   description:
-    '승인됨일 때만 M15 운영 규칙 표시가 있는 시장의 새 봇 지정가 주문에 적용한다. DB 시각으로 주문을 만든 뒤 이 시간이 지나면 호가창과 체결에서 제외한다. 미정·설계 제안·시험값이면 새 주문에 유효기간을 붙이지 않는다. 기존 주문의 만료 시각은 바뀌지 않는다. 주문 갱신 기능과 지연·중복·취소 경합 시험을 마치기 전에는 미정으로 둔다.',
+    '승인됨일 때만 M15 운영 규칙 표시가 있는 시장의 새 봇 지정가 주문에 적용한다. DB 시각으로 주문을 만들거나 갱신한 뒤 이 시간이 지나면 호가창과 체결에서 제외한다. 미정·설계 제안·시험값이면 새 주문에 유효기간을 붙이지 않는다. 설정 변경 자체는 기존 주문의 만료 시각을 바꾸지 않는다.',
   schema: z.number().int().min(1).max(INT4_MAX),
   approval: { group: 'bot_operation', reduce: 'lower' },
 });
+
+/** #425. Both clocks stay off until separately approved (ADR-0215 I-6). */
+export const BOT_ORDER_RENEW_SECONDS_SETTING = defineReleaseSetting({
+  key: 'realtime.bot_order_renew_seconds',
+  label: '봇 주문 유효기간 갱신 시점',
+  unit: '초',
+  description:
+    'M15 시장에서 주문 생성 또는 직전 갱신 후 이 시간이 지나면 기존 봇 주문의 기한을 늘린다. 거래 중이고 봇이 정상이며 갱신 시점과 유효기간이 모두 승인됨일 때만 적용한다. 갱신 시점은 유효기간보다 짧아야 한다. 주문 번호와 대기 순서는 유지한다.',
+  schema: z.number().int().min(1).max(INT4_MAX),
+  approval: { group: 'bot_operation', reduce: null },
+});
+
+export const RECALC_BATCH_MS_SETTING = defineReleaseSetting({
+  key: 'realtime.recalc_batch_ms',
+  label: '봇 일반 재계산 묶음',
+  unit: '밀리초',
+  description:
+    '승인됨일 때만 M15 시장별로 첫 변경부터 이 시간 안의 일반 갱신을 한 번에 계산한다. 위험 증가 차단과 마감은 기다리지 않는다. 미정·설계 제안·시험값이면 기존 주기를 유지한다.',
+  schema: z.number().int().min(1).max(INT4_MAX),
+  approval: { group: 'bot_operation', reduce: null },
+});
+
+/** #426. Recognize the timing keys in newer approval requests during rollback. */
+export const MARKET_MAKER_TIMING_SETTINGS = [
+  BOT_ORDER_TTL_SECONDS_SETTING,
+  BOT_ORDER_RENEW_SECONDS_SETTING,
+  RECALC_BATCH_MS_SETTING,
+] as const;
 
 /** #98: no values/defaults; duration bound is the JavaScript Date range in whole seconds. */
 const anomalyCountSchema = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -1289,7 +1317,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
-  BOT_ORDER_TTL_SECONDS_SETTING,
+  ...MARKET_MAKER_TIMING_SETTINGS,
   ...Object.values(TRADING_ANOMALY_SETTINGS),
   ...Object.values(PRICE_ALERT_SETTINGS),
   ...Object.values(CLAUDE_GENERATION_SETTINGS),
@@ -1489,8 +1517,16 @@ export const releaseSettingChangeRequestPayloadSchema = z
     after: releaseSettingStateSchema,
     reason: z.string(),
     basis: releaseSettingChangeBasisSchema,
+    /** #426. Only timing approvals pin a revision. This API reads but
+     * never approves requests with this field, even when null. */
+    expectedUpdatedAt: z.iso.datetime().nullable().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (payload) =>
+      !('expectedUpdatedAt' in payload) ||
+      MARKET_MAKER_TIMING_SETTINGS.some(({ key }) => key === payload.key),
+  );
 export type ReleaseSettingChangeRequestPayload = z.infer<
   typeof releaseSettingChangeRequestPayloadSchema
 >;
@@ -1695,3 +1731,17 @@ export const releaseSettingChangeListQuerySchema = cursorQuerySchema.extend({
   key: releaseSettingKeySchema.optional(),
 });
 export type ReleaseSettingChangeListQuery = z.infer<typeof releaseSettingChangeListQuerySchema>;
+
+// Only inputs to live plans. Standard values copied on a new version,
+// concentration reports, and the renewal clock have no effect on a plan.
+export const MARKET_MAKER_PLAN_SETTINGS = [
+  ...MARKET_MAKER_STAGE_SETTINGS,
+  ...Object.values(MARKET_MAKER_PROTECTION_SETTINGS),
+  ...Object.values(MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS),
+  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
+  MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
+  BOT_ORDER_TTL_SECONDS_SETTING,
+  ORDER_ACCEPTING_SETTING,
+  RECALC_BATCH_MS_SETTING,
+] as const;

@@ -981,7 +981,26 @@ export async function placeOrder(
   const refresh =
     entry ??
     (makerFilled || cancelledBotOrderIds.length > 0
-      ? await requestMarketMakerRefresh(tx, marketId)
+      ? await requestMarketMakerRefresh(
+          tx,
+          marketId,
+          // Protection entries and safety cancellations never wait for a batch.
+          makerFilled &&
+            !cancelledBotOrderIds.length &&
+            config &&
+            runsM15Rules(config) &&
+            risk?.kind === 'planned' &&
+            snapshot?.kind === 'ready' &&
+            !snapshot.decreaseOnly
+            ? {
+                normal: true,
+                filledAt: at,
+                fillRisk: { config, book: risk.projectedBook },
+                registry: options.registry ?? RELEASE_SETTINGS,
+                fromCycle: !!options.reservation,
+              }
+            : undefined,
+        )
       : null);
   const finalOrder =
     entry?.cancelledOrderIds.includes(order.id) || entry?.expiredOrderIds.includes(order.id)

@@ -9076,15 +9076,6 @@ export type components = {
                     action: "resume";
                 } | {
                     /** @enum {string} */
-                    action: "settings";
-                    settings: {
-                        levels: number;
-                        maxLossCoin: string;
-                        quantity: number;
-                        safetyTicks: number;
-                    };
-                } | {
-                    /** @enum {string} */
                     action: "increase";
                     additionalCoin: string;
                     demand: {
@@ -9095,6 +9086,19 @@ export type components = {
                         independentParticipants: string;
                         /** Format: date-time */
                         to: string;
+                    };
+                } | {
+                    /** @enum {string} */
+                    action: "settings";
+                    settings: {
+                        b?: number;
+                        levels: number;
+                        maxLossCoin: string;
+                        quantity: number;
+                        safetyTicks: number;
+                        supplyDecreaseCap?: number;
+                        supplyIncreaseCap?: number;
+                        trialCap?: number;
                     };
                 };
                 demandSnapshot: {
@@ -10898,15 +10902,6 @@ export type components = {
                 action: "resume";
             } | {
                 /** @enum {string} */
-                action: "settings";
-                settings: {
-                    levels: number;
-                    maxLossCoin: string;
-                    quantity: number;
-                    safetyTicks: number;
-                };
-            } | {
-                /** @enum {string} */
                 action: "increase";
                 additionalCoin: string;
                 demand: {
@@ -10917,6 +10912,15 @@ export type components = {
                     independentParticipants: string;
                     /** Format: date-time */
                     to: string;
+                };
+            } | {
+                /** @enum {string} */
+                action: "settings";
+                settings: {
+                    levels: number;
+                    maxLossCoin: string;
+                    quantity: number;
+                    safetyTicks: number;
                 };
             };
             expectedAccountId: string;

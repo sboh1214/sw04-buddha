@@ -808,6 +808,31 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     expect((await requestDecision(NO_REQUEST, { path: 'resume' })).statusCode).toBe(404);
   });
 
+  it('queues a marked market on approved resume, leaving closure and cancellation immediate (#425)', async () => {
+    await setReleaseSetting(t.db, {
+      adminId: asker.id,
+      key: 'realtime.recalc_batch_ms',
+      status: 'approved',
+      value: 250,
+    });
+    const market = await opened({ m15Rules: true });
+    const send = vi.spyOn(t.app.get(MarketJobs), 'refreshMarketMaker').mockResolvedValue(undefined);
+    try {
+      expect((await pause(market.id, asker, { reason: 'ledger_failure' })).statusCode).toBe(200);
+      expect((await requestDecision(market.id, { path: 'resume' })).statusCode).toBe(200);
+      expect(send).not.toHaveBeenCalled();
+      expect((await approve(market.id, await pendingId(market.id))).statusCode).toBe(200);
+      const [runtime] = await t.db
+        .select()
+        .from(schema.marketMakerRuntime)
+        .where(eq(schema.marketMakerRuntime.marketId, market.id));
+      expect(runtime?.normalDueAt).toBeInstanceOf(Date);
+      expect(send).toHaveBeenCalledExactlyOnceWith(market.id, runtime!.generation);
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   it('refuses a request naming a pause that has ended since: stale, writing nothing', async () => {
     // The request names the pause its author saw, as #80's supplements their base version: one
     // asked on a pause since resumed, the market paused again, decides nothing of the new pause —

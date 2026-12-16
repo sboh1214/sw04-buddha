@@ -1,8 +1,11 @@
 import {
   checkMarketMakerProtection,
   checkMarketMakerTrial,
+  expireBotOrders,
   marketMakerProtectionCandidates,
+  marketMakerRenewalCandidates,
   marketMakerTrialCandidates,
+  renewMarketMakerOrders,
   type Db,
 } from '@buddha/db';
 import { marketBookEvent, marketChannel } from '@buddha/shared';
@@ -16,6 +19,9 @@ import type { TickMarket } from './market-set.js';
 
 vi.mock(import('@buddha/db'), async (importOriginal) => ({
   ...(await importOriginal()),
+  expireBotOrders: vi.fn<typeof expireBotOrders>().mockResolvedValue(null),
+  marketMakerRenewalCandidates: vi.fn<typeof marketMakerRenewalCandidates>().mockResolvedValue([]),
+  renewMarketMakerOrders: vi.fn<typeof renewMarketMakerOrders>(),
   marketMakerProtectionCandidates: vi.fn<typeof marketMakerProtectionCandidates>(),
   checkMarketMakerProtection: vi.fn<typeof checkMarketMakerProtection>(),
   marketMakerTrialCandidates: vi.fn<typeof marketMakerTrialCandidates>(),
@@ -30,7 +36,7 @@ const db = {} as Db;
 const now = new Date('2026-12-10T00:00:00Z');
 const entry = { generation: 7n, enteredAt: new Date(now.getTime() + 35), bookChanged: true };
 
-function market(id: string): TickMarket {
+function market(id: string, ...deadlines: (Date | null)[]): TickMarket {
   return {
     id,
     m15Rules: true,
@@ -44,7 +50,19 @@ function market(id: string): TickMarket {
       lastAttemptAt: null,
       lastConfigVersion: 1,
     },
-    botOrders: [],
+    botOrders: deadlines.map((expiresAt, index) => ({
+      id: `${id}-${index}`,
+      marketId: id,
+      outcome: 'YES',
+      side: 'buy',
+      status: index === 0 ? 'open' : 'partially_filled',
+      limitPrice: 41,
+      qty: 10,
+      filledQty: index === 0 ? 0 : 2,
+      arrivalSeq: index + 1,
+      createdAt: new Date(now.getTime() - 6_000),
+      expiresAt,
+    })),
   };
 }
 
@@ -57,7 +75,12 @@ function harness(...markets: TickMarket[]) {
     checks,
     logger: pino({ level: 'silent' }),
     lease: { acquire: () => Promise.resolve(true), release: () => Promise.resolve() },
-    loadMarketSet: () => Promise.resolve({ now, markets, botOrderCount: 0 }),
+    loadMarketSet: () =>
+      Promise.resolve({
+        now,
+        markets,
+        botOrderCount: markets.reduce((n, m) => n + (m.botOrders?.length ?? 0), 0),
+      }),
   });
   return { tick, publish, enqueueMarketMaker };
 }
@@ -81,6 +104,7 @@ describe('market maker protection and trial observation on the shared tick (#419
       { name: 'bot-order-expiry', outcome: 'ok' },
       { name: 'market-maker-protection', outcome: 'ok' },
       { name: 'market-maker-trial', outcome: 'ok' },
+      { name: 'bot-order-renewal', outcome: 'ok' },
     ]);
     expect(candidates).not.toHaveBeenCalled();
     expect(check).not.toHaveBeenCalled();
@@ -193,7 +217,7 @@ describe('market maker protection and trial observation on the shared tick (#419
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ ...entry, bookChanged: false });
     const report = await tick.runOnce();
-    expect(report.checks.at(-1)).toMatchObject({ name: 'market-maker-trial', outcome: 'failed' });
+    expect(report.checks.find((c) => c.name === 'market-maker-trial')?.outcome).toBe('failed');
     expect(tick.status().failures).toBe(1);
     expect(trialCheck.mock.calls).toEqual([
       [db, 'lost'],
@@ -202,5 +226,90 @@ describe('market maker protection and trial observation on the shared tick (#419
     ]);
     expect(publish).not.toHaveBeenCalled();
     expect(enqueueMarketMaker).toHaveBeenCalledExactlyOnceWith('safe', entry.generation);
+  });
+});
+
+describe('in-place renewal after safety checks (#425)', () => {
+  const find = vi.mocked(marketMakerRenewalCandidates);
+  const renew = vi.mocked(renewMarketMakerOrders);
+  const later = new Date(now.getTime() + 4_000);
+  beforeEach(() => {
+    vi.mocked(expireBotOrders).mockReset().mockResolvedValue(null);
+    candidates.mockReset().mockResolvedValue([]);
+    trials.mockReset().mockResolvedValue([]);
+    check.mockReset().mockResolvedValue(null);
+    trialCheck.mockReset().mockResolvedValue(null);
+    find.mockReset().mockResolvedValue([]);
+    renew.mockReset().mockResolvedValue(1);
+  });
+
+  it('does no renewal reads for legacy, untimed, expired, inactive or unfinished markets', async () => {
+    const sample = market('timed', later);
+    const { tick } = harness(
+      { ...sample, m15Rules: false },
+      market('no-orders'),
+      market('no-ttl', null),
+      market('expired', now),
+      { ...sample, id: 'paused', status: 'paused' },
+      { ...sample, id: 'closed', closeAt: now },
+      { ...sample, id: 'disabled', runtime: { ...sample.runtime, desiredEnabled: false } },
+      { ...sample, id: 'waiting', runtime: { ...sample.runtime, state: 'waiting' } },
+      { ...sample, id: 'pending', runtime: { ...sample.runtime, generation: 7n } },
+    );
+    const report = await tick.runOnce();
+    expect(report.checks.at(-1)).toMatchObject({ name: 'bot-order-renewal', outcome: 'ok' });
+    expect(find).not.toHaveBeenCalled();
+    expect(renew).not.toHaveBeenCalled();
+  });
+
+  it('batches at DB time after expiry, protection and trial, and silently accepts lost races', async () => {
+    const { tick, publish, enqueueMarketMaker } = harness(
+      market('mixed', now, later),
+      market('not-due', later),
+      market('due', later, later),
+    );
+    candidates.mockResolvedValueOnce(['mixed']);
+    trials.mockResolvedValueOnce(['not-due']);
+    const pending = Promise.withResolvers<null>();
+    trialCheck.mockReturnValueOnce(pending.promise);
+    find.mockResolvedValueOnce(['mixed', 'due']);
+    renew.mockResolvedValueOnce(0).mockResolvedValueOnce(2);
+    const pass = tick.runOnce(now.getTime() + 20_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(expireBotOrders).toHaveBeenCalledBefore(check);
+    expect(check).toHaveBeenCalledBefore(trialCheck);
+    expect(find).not.toHaveBeenCalled();
+    pending.resolve(null);
+    const report = await pass;
+    expect(report.checks.at(-1)).toMatchObject({ name: 'bot-order-renewal', outcome: 'ok' });
+    expect(find).toHaveBeenCalledExactlyOnceWith(db, ['mixed', 'not-due', 'due'], now);
+    expect(renew.mock.calls).toEqual([
+      [db, 'mixed'],
+      [db, 'due'],
+    ]);
+    expect(publish).not.toHaveBeenCalled();
+    expect(enqueueMarketMaker).not.toHaveBeenCalled();
+  });
+
+  it('renews other candidates after failure and rechecks the failed one next tick', async () => {
+    const { tick, publish, enqueueMarketMaker } = harness(
+      market('held', later),
+      market('ok', later),
+    );
+    find.mockResolvedValueOnce(['held', 'ok']).mockResolvedValueOnce(['held']);
+    renew.mockRejectedValueOnce(new Error('lock timeout'));
+    expect((await tick.runOnce()).checks.at(-1)).toMatchObject({
+      name: 'bot-order-renewal',
+      outcome: 'failed',
+    });
+    expect((await tick.runOnce()).checks.at(-1)?.outcome).toBe('ok');
+    expect(tick.status().failures).toBe(1);
+    expect(renew.mock.calls).toEqual([
+      [db, 'held'],
+      [db, 'ok'],
+      [db, 'held'],
+    ]);
+    expect(publish).not.toHaveBeenCalled();
+    expect(enqueueMarketMaker).not.toHaveBeenCalled();
   });
 });

@@ -427,6 +427,7 @@ export * from './treasury-snapshot.js';
 export * from './market-maker-allocation.js';
 export { applyMarketMakerLossBudgetChange } from './market-maker-loss-budget.js';
 export * from './market-maker-runtime.js';
+export * from './market-maker-renewal.js';
 export * from './market-maker-recall.js';
 
 export * from './market-maker-cycle.js';

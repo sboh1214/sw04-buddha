@@ -855,6 +855,13 @@
       "when": 1797347763749,
       "tag": "0121_immediate_market_maker_stop",
       "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1797349006936,
+      "tag": "0122_maker_order_refresh",
+      "breakpoints": true
     }
   ]
 }

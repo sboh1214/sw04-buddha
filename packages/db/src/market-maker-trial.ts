@@ -152,6 +152,7 @@ async function applyTrialDecision(
     .set({
       controlGeneration,
       generation,
+      normalDueAt: null,
       desiredEnabled: true,
       state: 'waiting',
       reason: null,

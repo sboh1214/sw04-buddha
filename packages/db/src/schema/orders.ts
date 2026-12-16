@@ -29,7 +29,8 @@ const LIVE = sql.raw(`('open', 'partially_filled')`);
  * Orders (#119, ADR-0112; ADR-0107 결정 1 #177 2·3·7·8·9항, ADR-0111 결정 6·8): every order the intake
  * took — a person's or the 운영 마켓메이커's, resting, filled, ended or rejected — written only by
  * @buddha/db orders.ts and order-cancel.ts (the cancel #178, and the expiry #120 that the close and
- * a non-held early close call as `expireLockedOrders`) under the market lock (`lockMarket`,
+ * a non-held early close call as `expireLockedOrders`) and market-maker-renewal.ts (#425, only
+ * a resting bot order's deadline and renewal timestamp) under the market lock (`lockMarket`,
  * order-writes.test.ts). A rejected order (a market, asset or quote reason) is a row with its
  * request id and reason; a refusal that writes no row is an error. Inserted in its final state of
  * the intake, then updated in place while it rests:
@@ -106,6 +107,8 @@ export const orders = pgTable(
     /** #421. Immutable INSERT evidence for the first eligible trial quote only.
      * A resting order's mutable tuple version cannot establish its intake transaction. */
     trialInsertTxid: text(),
+    /** Latest in-place renewal of a live bot order (#425). A fill never advances it. */
+    renewedAt: timestampTz(),
     /** When it left the live states; null while it rests. */
     endedAt: timestampTz(),
   },
@@ -124,7 +127,12 @@ export const orders = pgTable(
       .where(sql`${t.status} IN ${LIVE}`),
     index('orders_user_id_arrival_seq_idx').on(t.userId, desc(t.arrivalSeq)),
     index('orders_market_id_user_id_idx').on(t.marketId, t.userId),
-    // 0100's trigger also verifies the owner and marker, and prevents editing a deadline.
+    // 0100 and 0122 check the owner, marker and approved in-place renewal. No backfill.
+    check(
+      'orders_renewal_check',
+      sql`${t.renewedAt} IS NULL OR (${t.expiresAt} IS NOT NULL AND isfinite(${t.renewedAt})
+        AND ${t.renewedAt} > ${t.createdAt} AND ${t.renewedAt} < ${t.expiresAt})`,
+    ),
     check(
       'orders_expiry_check',
       sql`${t.expiresAt} IS NULL OR (${t.timeInForce} = 'gtc' AND isfinite(${t.expiresAt})

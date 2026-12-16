@@ -1,8 +1,9 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   applyMarketMakerLossBudgetChange,
   getReleaseSetting,
   lockAdminRoles,
+  invalidateMakerPlans,
   schema,
   storedReleaseSettingValue,
   type Db,
@@ -12,8 +13,11 @@ import {
   decodeKeyset,
   encodeKeyset,
   isReleaseSettingUnchanged,
+  MARKET_MAKER_PLAN_SETTINGS,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
+  BOT_ORDER_RENEW_SECONDS_SETTING,
+  RECALC_BATCH_MS_SETTING,
   parseReleaseSettingChange,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
   RELEASE_SETTING_STAGE_SLOTS,
@@ -54,6 +58,9 @@ import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
 import { type Page } from '../wallet/wallet.service.js';
 import { RELEASE_SETTINGS_REGISTRY } from './release-settings.registry.js';
+import { MarketJobs } from '../jobs/market-jobs.service.js';
+
+const makerInputs = new Set<string>(MARKET_MAKER_PLAN_SETTINGS.map((d) => d.key));
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Reader = Db | Tx;
@@ -108,7 +115,8 @@ export function releaseSettingNotAllowed(
 ): AppError {
   const messages = {
     request_pending: 'A change request of this release setting waits for its decision already',
-    stale: 'The release setting changed since the request; reject or retract it',
+    stale:
+      'This request is no longer valid for the current settings or API version. Reject or retract it.',
     requester_ineligible: 'The requester is no longer an admin; reject the request',
     loss_budget_unavailable:
       'The loss assessment is incomplete. The budget is unchanged and the stop remains in effect.',
@@ -146,6 +154,7 @@ export class ReleaseSettingsService {
     @Inject(DB) private readonly db: Db,
     @Inject(RELEASE_SETTINGS_REGISTRY) private readonly registry: ReleaseSettingsRegistry,
     private readonly approvals: ApprovalService,
+    private readonly jobs: MarketJobs,
   ) {
     this.stageKeys = {};
     for (const definition of registry.values()) {
@@ -307,6 +316,7 @@ export class ReleaseSettingsService {
       return request.id;
     });
 
+    if (requestId === null) await this.refreshMakers(definition.key);
     const setting = await this.setting(this.db, definition);
     if (requestId === null) return { outcome: 'applied', setting, request: null };
     return { outcome: 'requested', setting, request: await this.requestById(this.db, requestId) };
@@ -353,7 +363,31 @@ export class ReleaseSettingsService {
       });
       return definition;
     });
+    await this.refreshMakers(definition.key);
     return this.requestWrite(id, definition);
+  }
+
+  /** #425. Never wait for a market while holding a setting lock. Re-read
+   * eligibility after commit. A stale plan or unavailable queue is also
+   * covered by the regular settings scan. An applied change stays applied. */
+  private async refreshMakers(key: string): Promise<void> {
+    if (!makerInputs.has(key) || !this.registry.has(RECALC_BATCH_MS_SETTING.key)) return;
+    const retry = () =>
+      Logger.warn('Maker refresh deferred to the settings scan', ReleaseSettingsService.name);
+    try {
+      const batching = await getReleaseSetting(this.db, this.registry, RECALC_BATCH_MS_SETTING);
+      const renewal = this.registry.has(BOT_ORDER_RENEW_SECONDS_SETTING.key)
+        ? await getReleaseSetting(this.db, this.registry, BOT_ORDER_RENEW_SECONDS_SETTING)
+        : null;
+      const enabled =
+        batching.status === 'approved' ||
+        (key !== RECALC_BATCH_MS_SETTING.key && renewal?.status === 'approved');
+      if (!enabled && key !== RECALC_BATCH_MS_SETTING.key) return;
+      const work = await invalidateMakerPlans(this.db, !enabled);
+      await this.jobs.refreshMarketMakers(work);
+    } catch {
+      retry();
+    }
   }
 
   /** Another admin's 반려: nothing changes; recorded as `release_setting_change_reject`. */
@@ -606,6 +640,9 @@ export class ReleaseSettingsService {
     payload: ReleaseSettingChangeRequestPayload,
     states: ReadonlyMap<string, ReleaseSettingState>,
   ): boolean {
+    // #426 requests require cancellation and reconciliation unavailable
+    // here. A rollback can display and close them, never execute them.
+    if ('expectedUpdatedAt' in payload) return true;
     const current = states.get(payload.key);
     if (!isReleaseSettingUnchanged(current, payload.before)) return true;
     if (definition === undefined) return false;

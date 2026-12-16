@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
+  BOT_ORDER_RENEW_SECONDS_SETTING,
   CONTRACT_TERMS,
+  MARKET_MAKER_PLAN_SETTINGS,
+  RECALC_BATCH_MS_SETTING,
   ORDER_ACCEPTING_SETTING,
   ORDER_FILLED_NOTIFICATION,
   RELEASE_SETTINGS,
@@ -11,7 +14,7 @@ import {
   type Outcome,
   type ReleaseSettingsRegistry,
 } from '@buddha/shared';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { lockOrderHolders } from './contracts.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
@@ -24,7 +27,12 @@ import {
   storeMarketMakerReservation,
 } from './market-maker-reservation.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
-import { readMarketMakerRuntime, recordMarketMakerRun } from './market-maker-runtime.js';
+import {
+  normalRecalcMs,
+  readMarketMakerRuntime,
+  recordMarketMakerRun,
+  type MarketMakerRuntimeRow,
+} from './market-maker-runtime.js';
 import { readBotOrderTtlSeconds, readQuoteStagePolicy } from './market-maker-settings.js';
 import { createNotifications, notifiedUserIds } from './notifications.js';
 import { cancelOrder, expireDueBotOrders } from './order-cancel.js';
@@ -35,11 +43,97 @@ import {
   type PlaceOrderResult,
 } from './orders.js';
 import { getReleaseSetting } from './release-settings.js';
-import { markets } from './schema/index.js';
+import { marketMakerRuns, marketMakerRuntime, markets } from './schema/index.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/**
+ * #425. A setting's updated_at strictly advances per key (0020), even
+ * when it is withdrawn. Compare the entire version vector: a write can
+ * commit after our read with a timestamp before this run's finished_at,
+ * or even before a different key's timestamp. Keep only a digest, never
+ * any setting value or admin identity. No query round trip for the cycle.
+ */
+const planStamp = sql<
+  string | null
+>`(SELECT md5(jsonb_object_agg(key,extract(epoch FROM updated_at))::text)
+  FROM release_settings WHERE key IN (${sql.join(
+    MARKET_MAKER_PLAN_SETTINGS.map(({ key }) => sql`${key}`),
+    sql`,`,
+  )}))`;
+
+// Renewal without batching also needs to see a change hidden by a run's
+// finish timestamp. The renewal cadence itself is not an input to the plan.
+const monitoredPlanStamp = sql<string | null>`CASE WHEN EXISTS (
+  SELECT 1 FROM release_settings WHERE status='approved'
+    AND key IN (${RECALC_BATCH_MS_SETTING.key}, ${BOT_ORDER_RENEW_SECONDS_SETTING.key})
+) AND EXISTS (
+  SELECT 1 FROM market_liquidity_versions v WHERE v.market_id=markets.id
+    AND v.version=markets.current_liquidity_version AND v.m15_rules
+) THEN ${planStamp} END`;
+
+/** #425. Compare the observed settings both in the scan of markets joined
+ * to market_maker_runtime and again after locking. Matching the completed
+ * generation avoids a second ready run in the same millisecond masking
+ * the current one. A pending batch without a reliable stamp wakes immediately.
+ * Withdrawing the last timing setting also invalidates the old stamp. */
+export function makerPlanChangedSql() {
+  const r = marketMakerRuntime;
+  return sql<boolean>`EXISTS (
+    SELECT 1 FROM (SELECT ${monitoredPlanStamp} AS stamp) current_plan
+    LEFT JOIN market_maker_runs prior ON prior.market_id=${r.marketId}
+      AND prior.finished_at=${r.lastAttemptAt}
+      AND prior.control_generation=${r.controlGeneration}
+      AND prior.outcome=${r.state} AND prior.outcome IN ('ready','waiting','error')
+      AND (prior.outcome<>'ready' OR prior.generation=${r.completedGeneration})
+    WHERE (prior.detail->>'planStamp') IS DISTINCT FROM current_plan.stamp
+       OR (${r.normalDueAt} IS NOT NULL AND prior.detail->>'planStamp' IS NULL)
+  )`;
+}
+
+// A waiting attempt consumes its timer. A failed attempt does not: keep
+// the BullMQ key of the delivery that failed, including during backoff.
+// Only the minute scan initiates retries of committed waiting attempts.
+export async function makerBatchRetry(tx: Tx, runtime: MarketMakerRuntimeRow) {
+  if (
+    (runtime.state !== 'waiting' && runtime.state !== 'error') ||
+    !runtime.lastAttemptAt ||
+    (runtime.state === 'waiting' && runtime.normalDueAt) ||
+    runtime.generation <= runtime.completedGeneration
+  )
+    return undefined;
+  const [run] = await tx
+    .select({ id: marketMakerRuns.id, detail: marketMakerRuns.detail })
+    .from(marketMakerRuns)
+    .where(
+      and(
+        eq(marketMakerRuns.marketId, runtime.marketId),
+        // Another ordinary fill advances generation, but the first fill
+        // still owns the timer. Only an urgent request clears that deadline.
+        runtime.state === 'error' && runtime.normalDueAt
+          ? sql`${marketMakerRuns.generation} BETWEEN ${runtime.completedGeneration} + 1::bigint
+               AND ${runtime.generation}
+              AND ${marketMakerRuns.detail}->>'batchDueAt' = ${String(runtime.normalDueAt.getTime())}`
+          : eq(marketMakerRuns.generation, runtime.generation),
+        eq(marketMakerRuns.controlGeneration, runtime.controlGeneration),
+        eq(marketMakerRuns.finishedAt, runtime.lastAttemptAt),
+        eq(marketMakerRuns.outcome, runtime.state),
+      ),
+    )
+    .limit(1);
+  if (!run) return undefined;
+  if (runtime.state === 'waiting')
+    return run.detail.normalBatch === true ? { retryRunId: run.id } : undefined;
+  if (runtime.normalDueAt && runtime.normalDueAt.getTime() === run.detail.batchDueAt)
+    return { dueAt: runtime.normalDueAt };
+  if (!runtime.normalDueAt && typeof run.detail.retryRunId === 'string')
+    return { retryRunId: run.detail.retryRunId };
+  return undefined;
+}
+
 export interface MarketMakerCycleContext {
+  planStamp?: string;
   marketId: string;
   generation: bigint;
   controlGeneration: bigint;
@@ -54,7 +148,19 @@ export class MarketMakerCycleError extends Error {
   }
 }
 export type MarketMakerCycleResult =
-  | { outcome: 'skipped'; marketId: string; reason: 'no_runtime' | 'already_completed' }
+  | {
+      outcome: 'skipped';
+      marketId: string;
+      reason: 'no_runtime' | 'already_completed' | 'batch_superseded';
+    }
+  | {
+      outcome: 'skipped';
+      marketId: string;
+      reason: 'batch_pending';
+      generation: bigint;
+      dueAt: Date;
+      delayMs: number;
+    }
   | (MarketMakerCycleContext & {
       /** Permanent identity of this successful attempt, including normal waiting. */
       runId: string;
@@ -107,7 +213,14 @@ export async function runMarketMakerCycle(
   {
     marketId,
     registry = RELEASE_SETTINGS,
-  }: { marketId: string; registry?: ReleaseSettingsRegistry },
+    batchDueAt,
+    retryRunId,
+  }: {
+    marketId: string;
+    registry?: ReleaseSettingsRegistry;
+    batchDueAt?: number;
+    retryRunId?: string;
+  },
 ): Promise<MarketMakerCycleResult> {
   // #422. Concurrent cycles share this lock. A global stop drains all
   // successful posts before taking the affected market locks.
@@ -117,7 +230,14 @@ export async function runMarketMakerCycle(
   if (!runtime) return { outcome: 'skipped', marketId, reason: 'no_runtime' };
   if (runtime.generation <= runtime.completedGeneration)
     return { outcome: 'skipped', marketId, reason: 'already_completed' };
-  const context = {
+  // A timer is only for its original window. In particular a waiting run
+  // does not complete the generation, but has still consumed that window.
+  if (batchDueAt !== undefined && runtime.normalDueAt?.getTime() !== batchDueAt)
+    return { outcome: 'skipped', marketId, reason: 'batch_superseded' };
+  const retry = await makerBatchRetry(tx, runtime);
+  if (retry?.retryRunId !== retryRunId || (retry?.dueAt && retry.dueAt.getTime() !== batchDueAt))
+    return { outcome: 'skipped', marketId, reason: 'batch_superseded' };
+  const context: MarketMakerCycleContext = {
     marketId,
     generation: runtime.generation,
     controlGeneration: runtime.controlGeneration,
@@ -155,6 +275,10 @@ export async function runMarketMakerCycle(
         reason,
         ...(configVersion === null ? {} : { configVersion }),
         detail: {
+          ...(context.planStamp ? { planStamp: context.planStamp } : {}),
+          ...(outcome === 'waiting' && (runtime.normalDueAt || retryRunId)
+            ? { normalBatch: true }
+            : {}),
           placedOrders: placed.length,
           cancelledOrders: cancelledOrderIds.length,
           burnedQty,
@@ -190,14 +314,39 @@ export async function runMarketMakerCycle(
         fillNotified: notifiedUserIds(fillNotices).length,
       };
     };
-    const [market] = await tx.select().from(markets).where(eq(markets.id, marketId)).for('update');
-    if (!market) throw new Error('Allocated market disappeared');
+    const [locked] = await tx
+      .select({ market: markets, stamp: monitoredPlanStamp })
+      .from(markets)
+      .where(eq(markets.id, marketId))
+      .for('update');
+    if (!locked) throw new Error('Allocated market disappeared');
+    const { market } = locked;
+    if (locked.stamp) context.planStamp = locked.stamp;
     if (market.status !== 'open' && market.status !== 'paused')
       return await finish('waiting', 'not_trading');
     if ((await ledgerHeldMarketIds(tx, [marketId])).has(marketId))
       return await finish('waiting', 'ledger_hold');
     if (market.closeAt.getTime() <= context.startedAt.getTime())
       return await finish('waiting', 'close_passed');
+    if (
+      runtime.desiredEnabled &&
+      market.status === 'open' &&
+      runtime.normalDueAt &&
+      runtime.normalDueAt > context.startedAt
+    ) {
+      const windowMs = await normalRecalcMs(tx, marketId, registry);
+      const now = await clockTimestamp(tx);
+      const delayMs = runtime.normalDueAt.getTime() - now.getTime();
+      if (windowMs !== null && delayMs > 0 && delayMs <= windowMs && market.closeAt > now)
+        return {
+          outcome: 'skipped',
+          marketId,
+          reason: 'batch_pending',
+          generation: runtime.generation,
+          dueAt: runtime.normalDueAt,
+          delayMs,
+        };
+    }
     let book = await readLiveBook(tx, marketId);
     let snapshot = await readMarketMakerRiskSnapshot(tx, marketId, book);
     if (snapshot.kind === 'inconsistent')
