@@ -15,7 +15,7 @@ import {
   type MarketMakerControlWrite,
 } from '@/lib/api';
 import { operationTimeDelta } from '@/lib/market-maker';
-import { adminMarketMakerKey } from './use-admin-market-maker';
+import { adminMarketMakerKey, consoleGenerationKey } from './use-admin-market-maker';
 import { adminMarketKey } from './use-admin-markets';
 import { makerMetricsKey, makerMetricsListKey, makerOverviewKey } from './use-market-maker-metrics';
 import { treasuryBalanceKey } from './use-treasury';
@@ -73,6 +73,12 @@ export async function applyControlWrite(
     : fresh.request.status === 'approved'
       ? fresh.request.execution?.action
       : undefined;
+  const generation = snapshot.runtime?.controlGeneration;
+  if (action && generation) {
+    client.setQueryData<string>(consoleGenerationKey(operator, snapshot.marketId), (previous) =>
+      previous && BigInt(previous) > BigInt(generation) ? previous : generation,
+    );
+  }
   const changedReads: QueryKey[] = action
     ? [
         makerMetricsKey(operator, snapshot.marketId),
@@ -85,7 +91,9 @@ export async function applyControlWrite(
   if (action === 'increase') changedReads.push(treasuryBalanceKey);
   await Promise.all([
     client.cancelQueries({ queryKey: [...CONTROL_KEY, operator] }),
-    client.cancelQueries({ queryKey: adminMarketMakerKey(snapshot.marketId) }),
+    // A new console dialog owns its own uncached GET. Only replace the
+    // ordinary detail snapshot below, never cancel that independent read.
+    client.cancelQueries({ queryKey: adminMarketMakerKey(snapshot.marketId), exact: true }),
     ...changedReads.map((queryKey) => client.cancelQueries({ queryKey, exact: true })),
   ]);
   if (client.getQueryData<{ id: string }>(['me'])?.id !== operator) return false;

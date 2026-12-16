@@ -20,6 +20,7 @@ import {
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
   MARKET_MAKER_TIMING_SETTINGS,
+  ORDER_ACCEPTING_SETTING,
   BOT_ORDER_RENEW_SECONDS_SETTING,
   RECALC_BATCH_MS_SETTING,
   parseReleaseSettingChange,
@@ -740,7 +741,8 @@ export class ReleaseSettingsService {
     // A timing change cancels outstanding quotes. Even a return to the
     // same value needs fresh review. Missing pre-#426 revisions fail closed.
     if (
-      makerTimingKeys.has(payload.key) &&
+      (makerTimingKeys.has(payload.key) ||
+        (payload.key === ORDER_ACCEPTING_SETTING.key && payload.expectedUpdatedAt !== undefined)) &&
       payload.expectedUpdatedAt !== (current?.updatedAt.toISOString() ?? null)
     )
       return true;

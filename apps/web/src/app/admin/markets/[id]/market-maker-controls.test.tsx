@@ -110,9 +110,13 @@ describe('control dialog read and stale boundaries', () => {
         { state: 'ended', fault: null, trialRequired: false },
         { state: null, fault: null, trialRequired: false, controlGeneration: '900' },
         { state: 'fault', fault: 'ledger_failure', trialRequired: true },
+        { state: 'fault', fault: 'assets', trialRequired: true },
         { state: 'fault', fault: 'ledger_hold', trialRequired: true },
-      ] as const)
+      ] as const) {
         expect(switches(maker, 'open', true, operation)).toEqual(neither);
+        if (operation.fault === 'assets')
+          expect(switches({ ...maker, operation }, 'open')).toEqual(neither);
+      }
       expect(switches(maker, 'open', false)).toEqual(neither);
       expect(switches(maker, 'closed')).toEqual(neither);
       expect(switches({ ...maker, readiness: { blockers: ['ledger_hold'] } }, 'open')).toEqual(

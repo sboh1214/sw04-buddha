@@ -1,6 +1,10 @@
 import {
   CONTRACT_TERMS,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
+  MARKET_MAKER_LOSS_BUDGET_COIN_SETTING as lossBudget,
+  MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING as allocationLimit,
+  MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING as fundingLimit,
+  MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING as reservationLimit,
   PAYOUT_PER_CONTRACT_COIN,
   RELEASE_SETTINGS,
   decodeKeyset,
@@ -28,6 +32,11 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import { isHumanAccountSql } from './account-types.js';
 import type { Db } from './client.js';
 import type { MarketLiquidityVersionRow } from './market-liquidity.js';
+import { readMarketMakerFunding } from './market-maker-budget.js';
+import {
+  marketMakerLossAssessment,
+  marketMakerReservationAssessment,
+} from './market-maker-reservation-total.js';
 import {
   readMarketMakerRiskWithConfig,
   type MarketMakerRiskSnapshot,
@@ -45,9 +54,10 @@ import {
 } from './market-maker-settings.js';
 import { checkMarketSettlementBooks } from './market-settlement.js';
 import { executableBookAt, readLiveBook, type LiveBookOrder } from './orders.js';
-import { getReleaseSetting } from './release-settings.js';
+import { getReleaseSetting, getReleaseSettings } from './release-settings.js';
 import {
   balances,
+  marketMakerLossBudgetEvents,
   marketMakerRuntime,
   markets,
   marketSettlementSteps,
@@ -382,6 +392,53 @@ export async function readMarketMakerMetrics(
   };
 }
 
+/** #428. Admission counts funding and reserved risk through recall. The
+ * cumulative budget instead carries realized losses beyond recall. Only
+ * the writer may stop/release funding or emit an alert, even at the cap. */
+async function readLimits(
+  tx: Tx,
+  registry: ReleaseSettingsRegistry,
+): Promise<AdminMarketMakerMetricsOverview['limits']> {
+  const definitions = [fundingLimit, allocationLimit, reservationLimit, lossBudget];
+  const readings = await getReleaseSettings(
+    tx,
+    registry,
+    definitions.filter(({ key }) => registry.has(key)),
+  );
+  function usage(key: string, used: string, complete = true) {
+    const setting = readings.find((row) => row.key === key);
+    return {
+      used,
+      complete,
+      cap: setting?.value == null ? null : String(setting.value),
+      status: setting?.status ?? 'undecided',
+    } as const;
+  }
+  const funding = await readMarketMakerFunding(tx);
+  const risk = await marketMakerReservationAssessment(tx);
+  const budget = await marketMakerLossAssessment(tx);
+  const [last] = await tx
+    .select({
+      stopped: marketMakerLossBudgetEvents.stopped,
+      budgetCoin: marketMakerLossBudgetEvents.budgetCoin,
+    })
+    .from(marketMakerLossBudgetEvents)
+    .orderBy(desc(marketMakerLossBudgetEvents.id))
+    .limit(1);
+  return {
+    fundedMarkets: usage(fundingLimit.key, funding.funded),
+    allocatedCoin: usage(allocationLimit.key, funding.allocated),
+    reservedLossCoin: usage(reservationLimit.key, String(risk.reserved), risk.complete),
+    lossBudgetCoin: {
+      ...usage(lossBudget.key, String(budget.realized + budget.reserved), budget.complete),
+      realizedCoin: String(budget.realized),
+      reservedCoin: String(budget.reserved),
+      stopped: last?.stopped ?? false,
+      stoppedBudgetCoin: last?.stopped ? String(last.budgetCoin) : null,
+    },
+  };
+}
+
 /** All funded markets, not the current page; positive PnL never cancels another market's loss.
  * A missing/invalid market contributes to missing, not a fabricated zero or full total.
  */
@@ -422,6 +479,7 @@ export async function readMarketMakerMetricsOverview(
     readyCount: String(ready),
     complete: missing.length === 0 && treasury.status !== 'inconsistent',
     treasury,
+    limits: await readLimits(tx, registry),
     totals: {
       worstLossCoin: String(loss),
       reservedWorstLossCoin: String(reserved),
@@ -432,6 +490,15 @@ export async function readMarketMakerMetricsOverview(
     },
     missing,
   };
+}
+
+/** Controls close before the worker necessarily records the status change.
+ * A paused market can still stop its bot. Resume requires an open market. */
+export function marketMakerControlWindowOpen(
+  market: Pick<typeof markets.$inferSelect, 'status' | 'closeAt'>,
+  asOf: Date,
+) {
+  return (market.status === 'open' || market.status === 'paused') && market.closeAt > asOf;
 }
 
 /** Keyset pagination is only for the list; use the independent overview for whole-domain sums. */
@@ -460,9 +527,20 @@ export async function readMarketMakerMetricsPage(
   const data: AdminMarketMakerMetricsListItem[] = [];
   for (const market of rows.slice(0, query.limit)) {
     const runtime = await readMarketMakerRuntime(tx, market.id);
-    const { risk, observed } = await riskOf(tx, market, policy, await readLiveBook(tx, market.id));
+    const book = await readLiveBook(tx, market.id);
+    const { risk, observed } = await riskOf(tx, market, policy, book);
+    // Use actual still-reserved rows, including elapsed orders waiting
+    // for release. Converted book levels can show an order twice.
+    const orders = book.filter((o) => !o.owner.human);
     data.push({
       ...(await readAdminMarketMakerOperation(tx, market, runtime, asOf, observed)),
+      controlWindowOpen: marketMakerControlWindowOpen(market, asOf),
+      ...(observed.marked &&
+        runtime && { operationControlGeneration: runtime.controlGeneration.toString() }),
+      botOrders: {
+        count: String(orders.length),
+        remainingQty: String(orders.reduce((sum, o) => sum + BigInt(o.remainingQty), 0n)),
+      },
       marketId: market.id,
       title: market.title,
       status: market.status,
@@ -471,7 +549,12 @@ export async function readMarketMakerMetricsPage(
       openedVersion: market.openedLiquidityVersion,
       risk,
       runtime: runtime
-        ? { desiredEnabled: runtime.desiredEnabled, state: runtime.state, reason: runtime.reason }
+        ? {
+            controlGeneration: runtime.controlGeneration.toString(),
+            desiredEnabled: runtime.desiredEnabled,
+            state: runtime.state,
+            reason: runtime.reason,
+          }
         : null,
     });
   }

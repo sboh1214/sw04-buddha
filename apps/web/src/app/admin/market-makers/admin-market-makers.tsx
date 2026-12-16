@@ -9,17 +9,32 @@ import {
   HStack,
   Link,
   Skeleton,
+  SimpleGrid,
   Stack,
   Text,
 } from '@chakra-ui/react';
+import { useQueryClient } from '@tanstack/react-query';
+import { type ReactNode, useLayoutEffect, useRef } from 'react';
 import { formatCoin } from '@buddha/shared';
 import NextLink from 'next/link';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
 import { copy } from '@/copy';
 import {
+  makerMetricsListKey,
+  makerOverviewKey,
   useMarketMakerMetricsList,
   useMarketMakerOverview,
 } from '@/hooks/use-market-maker-metrics';
+import {
+  consoleMakerKey,
+  freshConsoleRead,
+  restoreConsoleAccess,
+  useAdminMarketMaker,
+  useConsoleAccess,
+} from '@/hooks/use-admin-market-maker';
+import { ME_QUERY_KEY, useMe } from '@/hooks/use-me';
+import { useHeldForOperator } from '@/hooks/use-operator';
+import { isAccessRefusal, readFailed, readRefusal, refreshFailed } from '@/lib/query-client';
 import type { AdminMarketMakerMetricsListItem, AdminMarketMakerMetricsOverview } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { MARKET_STATUS_LABEL } from '@/lib/market-admin';
@@ -30,17 +45,20 @@ import { MarketMakerControlInbox } from '../markets/[id]/market-maker-controls';
 import { MakerRiskFacts, MetricsFields } from './metrics-facts';
 import { MakerOperation } from './maker-operation';
 import { StopAllMarketMakers } from './stop-all-market-makers';
+import { MakerLimits, ReservedLossMeter, ConsoleInventory } from './console-metrics';
+import { type ConsoleTarget, ConsoleActions, ConsoleActionDialog } from './console-actions';
 import { LiquidityPresets } from './liquidity-presets';
 
 export function MakerOverview({ data }: { data: AdminMarketMakerMetricsOverview }) {
   return (
     <Stack gap="4" data-testid="maker-metrics-overview">
-      <Heading as="h3" size="lg">
-        {copy.makerMetricsAllFunded}
-      </Heading>
       <Text fontSize="sm">
         {copy.makerMetricsAsOf}: {formatKst(data.asOf)}
       </Text>
+      <MakerLimits limits={data.limits} />
+      <Heading as="h3" size="lg">
+        {copy.makerMetricsAllFunded}
+      </Heading>
       <Text fontWeight="medium" data-testid="maker-overview-completeness">
         {data.complete ? copy.makerMetricsComplete : copy.makerMetricsPartial}
       </Text>
@@ -95,11 +113,17 @@ export function MakerOverview({ data }: { data: AdminMarketMakerMetricsOverview 
   );
 }
 
-export function MakerMetricsRow({ data }: { data: AdminMarketMakerMetricsListItem }) {
+export function MakerMetricsRow({
+  data,
+  children,
+}: {
+  data: AdminMarketMakerMetricsListItem;
+  children?: ReactNode;
+}) {
   return (
     <Card.Root data-testid={`maker-metrics-market-${data.marketId}`}>
       <Card.Body gap="3">
-        <Link asChild fontWeight="semibold">
+        <Link asChild fontWeight="semibold" overflowWrap="anywhere">
           <NextLink href={`/admin/markets/${data.marketId}`}>{data.title}</NextLink>
         </Link>
         <HStack flexWrap="wrap">
@@ -122,15 +146,96 @@ export function MakerMetricsRow({ data }: { data: AdminMarketMakerMetricsListIte
             )}
           </>
         )}
-        <MakerRiskFacts risk={data.risk} compact />
+        {children}
+        <SimpleGrid columns={{ base: 1, lg: 2 }} gap="4">
+          <ConsoleInventory data={data} />
+          <Stack gap="3" minW="0">
+            {data.risk.kind === 'ready' && <ReservedLossMeter risk={data.risk} />}
+            <MakerRiskFacts risk={data.risk} compact />
+          </Stack>
+        </SimpleGrid>
       </Card.Body>
     </Card.Root>
   );
 }
 
 export function AdminMarketMakersScreen() {
+  const me = useMe();
+  const operator = me.data?.id;
+  const client = useQueryClient();
+  const access = useConsoleAccess(operator);
+  // Keep an access refusal, never the selected bot or its draft reason. A
+  // successful retry of the console requires the operator to choose afresh.
+  const [selection, hold] = useHeldForOperator<ConsoleTarget | 'denied'>();
+  const target = selection === 'denied' ? null : selection;
+  // A poll can replace an in-flight confirmation before its POST resolves.
+  // Even choosing the same action again creates a distinct target object.
+  const active = useRef<ConsoleTarget | null>(null);
+  useLayoutEffect(() => {
+    active.current = target;
+    return () => {
+      active.current = null;
+    };
+  }, [target]);
   const overview = useMarketMakerOverview();
   const list = useMarketMakerMetricsList();
+  const detail = useAdminMarketMaker(target?.row.marketId ?? '', operator);
+  const denied =
+    (me.data?.profile && me.data.profile.role !== 'admin') ||
+    [
+      me.error,
+      overview.error,
+      list.error,
+      detail.error,
+      readRefusal(client, ME_QUERY_KEY),
+      readRefusal(client, makerOverviewKey(operator)),
+      readRefusal(client, makerMetricsListKey(operator)),
+      target && operator && readRefusal(client, consoleMakerKey(target.row.marketId, operator)),
+    ].some(isAccessRefusal);
+  if (denied || selection === 'denied' || access?.denied) {
+    if (target) hold('denied');
+    const retry = async () => {
+      const results = await Promise.all([
+        freshConsoleRead(client, ME_QUERY_KEY, me.refetch),
+        freshConsoleRead(client, makerOverviewKey(operator), overview.refetch),
+        freshConsoleRead(client, makerMetricsListKey(operator), list.refetch),
+      ]).catch(() => null);
+      if (!results) return;
+      const [account, totals, markets] = results;
+      if (
+        operator &&
+        account?.isSuccess &&
+        account.data?.id === operator &&
+        account.data.profile?.role === 'admin' &&
+        totals?.isSuccess &&
+        markets?.isSuccess &&
+        client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id === operator &&
+        restoreConsoleAccess(client, operator, access)
+      )
+        hold(null);
+    };
+    return (
+      <Stack>
+        <Text role="alert">{copy.adminOnly}</Text>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={[me, overview, list].some((read) => read.fetchStatus !== 'idle')}
+          onClick={() => void retry()}
+        >
+          {copy.retry}
+        </Button>
+      </Stack>
+    );
+  }
+  // A retryable failure leaves isError false while the last page data is
+  // still held. An append failure says nothing about the rows already read.
+  const retryingRefresh =
+    list.failureCount > 0 &&
+    list.fetchStatus !== 'idle' &&
+    client.getQueryState(makerMetricsListKey(operator))?.fetchMeta?.fetchMore?.direction !==
+      'forward';
+  const failed = readFailed(list) || retryingRefresh;
   const items = list.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <Stack gap="6" data-testid="admin-market-makers">
@@ -139,7 +244,6 @@ export function AdminMarketMakersScreen() {
       </Heading>
       <Text color="fg.muted">{copy.makerMetricsIntro}</Text>
       <StopAllMarketMakers />
-      <LiquidityPresets />
       <Card.Root>
         <Card.Body gap="4">
           <Button
@@ -170,6 +274,7 @@ export function AdminMarketMakersScreen() {
           )}
         </Card.Body>
       </Card.Root>
+      <LiquidityPresets />
       <HStack justify="space-between" flexWrap="wrap">
         <Heading as="h3" size="lg">
           {copy.makerMetricsMarkets}
@@ -178,7 +283,9 @@ export function AdminMarketMakersScreen() {
           size="sm"
           variant="outline"
           loading={list.isRefetching}
-          onClick={() => void list.refetch()}
+          disabled={list.fetchStatus !== 'idle'}
+          data-testid="maker-metrics-refresh"
+          onClick={() => void list.refetch({ cancelRefetch: false })}
         >
           {copy.retry}
         </Button>
@@ -194,7 +301,7 @@ export function AdminMarketMakersScreen() {
         </Alert.Root>
       ) : (
         <>
-          {list.isRefetchError && (
+          {(refreshFailed(list) || retryingRefresh) && (
             <Alert.Root status="warning" role="status">
               <Alert.Indicator />
               <Alert.Content>
@@ -204,8 +311,28 @@ export function AdminMarketMakersScreen() {
           )}
           {items.length === 0 && <Text>{copy.makerMetricsEmpty}</Text>}
           {items.map((item) => (
-            <MakerMetricsRow key={item.marketId} data={item} />
+            <MakerMetricsRow key={item.marketId} data={item}>
+              <ConsoleActions row={item} disabled={!operator || failed || !!target} onPick={hold} />
+            </MakerMetricsRow>
           ))}
+          {operator && target && (
+            <ConsoleActionDialog
+              key={operator}
+              operator={operator}
+              query={detail}
+              target={target}
+              current={
+                failed
+                  ? undefined
+                  : (items.find((item) => item.marketId === target.row.marketId) ?? null)
+              }
+              close={() => {
+                if (active.current === target) hold(null);
+              }}
+              deny={() => hold('denied')}
+              list={list}
+            />
+          )}
           {list.hasNextPage && (
             <>
               <LoadMoreFailed
@@ -217,8 +344,13 @@ export function AdminMarketMakersScreen() {
                 alignSelf="center"
                 size="sm"
                 variant="ghost"
+                data-testid="maker-metrics-more"
+                disabled={failed || list.fetchStatus !== 'idle'}
                 loading={list.isFetchingNextPage}
-                onClick={() => void list.fetchNextPage()}
+                onClick={() => {
+                  if (client.getQueryState(makerMetricsListKey(operator))?.fetchStatus === 'idle')
+                    void list.fetchNextPage();
+                }}
               >
                 {copy.loadMore}
               </Button>

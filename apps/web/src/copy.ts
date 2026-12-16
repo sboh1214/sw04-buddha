@@ -722,6 +722,32 @@ export const copy = {
   adminMarketMakers: '마켓메이커 지표',
   makerMetricsIntro:
     '실제 자금이 배정된 시장의 현재 관측값입니다. 전체 합계와 시장별 목록은 각각 표시된 조회 시각을 기준으로 합니다.',
+  makerConsoleLimits: '전체 봇 운영 한도',
+  makerConsoleLimitHelp:
+    '현재 사용량과 한도입니다. 동시 지원 시장 수와 배정 총액은 봇 자금을 회수할 때까지 집계합니다.',
+  makerConsoleMarketCount: '동시 지원 시장 수',
+  makerConsoleAllocation: '배정 총액',
+  makerConsoleReservation: '전체 예약 위험',
+  makerConsoleLoss: '누적 운영 손실 예산',
+  makerConsoleRealized: '종료 시장 실현 손실',
+  makerConsoleOngoing: '진행 시장 예약 위험',
+  makerConsoleLossHint:
+    '종료 시장의 손실을 이익으로 상쇄하지 않고 진행 시장의 예약 위험을 더합니다.',
+  makerConsoleLimitPartial: '합계에 빠진 시장이 있어 확인된 최소값만 표시합니다.',
+  makerConsoleLimitReached: '한도 도달',
+  makerConsoleLossStopped:
+    '손실 예산에 따른 중단이 유지되고 있습니다. 사용량이 줄어도 자동으로 재개되지 않습니다.',
+  makerConsoleLossInactive:
+    '예산은 미정으로 현재 적용되지 않습니다. 이전 중단 기록은 남아 있습니다.',
+  makerConsoleLossStoppedAt: '중단 당시 예산',
+  makerConsoleMeter: '예약 위험 비율',
+  makerConsoleMeterHint:
+    '대기 주문을 포함한 최악 손실을 최대 손실 한도와 비교합니다. 70%와 90%는 참고선입니다. 실제 위험 단계는 아래 산정 기준을 따릅니다.',
+  makerConsoleOrders: '미체결 봇 주문',
+  makerConsoleOrdersValue: '{count}건 · 잔량 {qty}계약',
+  makerConsoleOrdersHint: '만료 후 잠금 해제를 기다리는 주문도 포함합니다.',
+  makerConsoleLoading: '이 시장의 봇 설정과 상태를 다시 확인하고 있습니다.',
+  makerConsoleActionBlocked: '시험 공급 요건과 위험 단계 설정을 시장 상세에서 확인해 주세요.',
   makerMetricsTitle: '마켓메이커 운영 지표',
   makerPeriodTitle: '개장 이후 누적 체결',
   makerPeriodNotOpened: '아직 개장하지 않아 누적 기간이 없습니다.',

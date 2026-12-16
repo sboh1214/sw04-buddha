@@ -96,8 +96,12 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
       .json<{ data: { marketId: string }[] }>()
       .data.find((row) => row.marketId === marketId);
     expect(item).toBeDefined();
+    const snapshot = adminMarketMakerSchema.parse(control.json<{ data: unknown }>().data);
+    expect(adminMarketMakerMetricsListItemSchema.parse(item).runtime?.controlGeneration).toBe(
+      snapshot.runtime?.controlGeneration,
+    );
     for (const row of [
-      adminMarketMakerSchema.parse(control.json<{ data: unknown }>().data),
+      snapshot,
       adminMarketMakerMetricsSchema.parse(metrics.json<{ data: unknown }>().data),
       adminMarketMakerMetricsListItemSchema.parse(item),
     ]) {
@@ -114,14 +118,39 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
       expect(response.statusCode, response.body).toBe(200);
       expect(response.body).toContain(marketId);
       expect(response.body).not.toMatch(
-        /"(operation|trialRequired|incidentKey|trial|trialCap|fault|protected|manual_stop|retry_exhausted|directional_flow|decreaseOnly)"|PRIVATE_RUN_ERROR/,
+        /"(operation|controlWindowOpen|controlGeneration|trialRequired|incidentKey|trial|trialCap|fault|protected|manual_stop|retry_exhausted|directional_flow|decreaseOnly)"|PRIVATE_RUN_ERROR/,
       );
     }
   }
 
+  it.each(['open', 'paused'] as const)(
+    'ends both legacy control windows at close while the market still reads %s',
+    async (status) => {
+      const { market } = await createOpenedMarket(t.db, { m15Rules: false });
+      const { id } = market;
+      if (status === 'paused') await createMarketPause(t.db, { marketId: id, by: admin.id });
+      const check = async (controlWindowOpen: boolean) => {
+        const page = await get(base);
+        const detail = await get(`/api/v1/admin/markets/${id}/market-maker`);
+        const row = adminMarketMakerMetricsListItemSchema.parse(
+          page.json<{ data: unknown[] }>().data[0],
+        );
+        const maker = adminMarketMakerSchema.parse(detail.json<{ data: unknown }>().data);
+        expect(row).toMatchObject({ marketId: id, status, controlWindowOpen });
+        expect(maker).toMatchObject({ marketId: id, controlWindowOpen });
+        expect(row.operation).toBeUndefined();
+        expect(maker.operation).toBeUndefined();
+      };
+      await check(true);
+      await passMarketClose(t.db, id);
+      await check(false);
+    },
+  );
+
   it('omits operation for an unmarked runtime and for a marked market with no runtime (#418)', async () => {
     const unmarked = await createOpenedMarket(t.db, { m15Rules: false });
     await expectOperation(unmarked.market.id);
+    await expectPublicOnly(unmarked.market.id);
     const { market } = await createScheduledMarket(t.db, { m15Rules: true });
     for (const url of [`/api/v1/admin/markets/${market.id}/market-maker`, detailPath(market.id)]) {
       const response = await get(url);
@@ -246,6 +275,9 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
       complete: true,
       treasury: { status: 'uninitialized' },
     });
+    for (const limit of Object.values(overview.limits)) {
+      expect(limit).toMatchObject({ used: '0', cap: null, status: 'undecided', complete: true });
+    }
     expect(await facts()).toEqual(before);
   });
 
@@ -267,6 +299,9 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
     const next = nextResponse.json<{ data: unknown[]; meta: { nextCursor: string | null } }>();
     expect(next.data).toHaveLength(1);
     const nextItem = adminMarketMakerMetricsListItemSchema.parse(next.data[0]);
+    for (const row of [item, nextItem]) {
+      expect(row.botOrders).toEqual({ count: '0', remainingQty: '0' });
+    }
     expect([item.marketId, nextItem.marketId].sort()).toEqual(
       [first.market.id, second.market.id].sort(),
     );
@@ -278,6 +313,11 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
     expect(overview).toMatchObject({
       marketCount: '2',
       readyCount: '2',
+      limits: {
+        fundedMarkets: { used: '2', complete: true },
+        reservedLossCoin: { used: '0', complete: true },
+        lossBudgetCoin: { realizedCoin: '0', reservedCoin: '0', stopped: false },
+      },
       complete: true,
       missing: [],
     });
@@ -396,6 +436,7 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
       overviewResponse.json<{ data: unknown }>().data,
     );
     expect(overview.complete).toBe(false);
+    expect(overview.limits.reservedLossCoin.complete).toBe(false);
     expect(overview.missing).toEqual([
       expect.objectContaining({ marketId: market.id, kind: 'inconsistent' }),
     ]);

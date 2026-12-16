@@ -6606,6 +6606,7 @@ export type components = {
         };
         AdminMarketMaker: {
             config: components["schemas"]["MarketLiquidityVersion"] | null;
+            controlWindowOpen?: boolean;
             lastOpenAttempt: {
                 availableCoin: components["schemas"]["CoinAmount"] | null;
                 /** Format: date-time */
@@ -6840,7 +6841,12 @@ export type components = {
         AdminMarketMakerMetricsListItem: {
             /** Format: date-time */
             asOf: string;
+            botOrders: {
+                count: string;
+                remainingQty: string;
+            };
             configVersion: number | null;
+            controlWindowOpen?: boolean;
             /** Format: uuid */
             marketId: string;
             openedVersion: number | null;
@@ -6899,6 +6905,7 @@ export type components = {
                 reason: string;
             };
             runtime: {
+                controlGeneration: string;
                 desiredEnabled: boolean;
                 reason: string | null;
                 /** @enum {string} */
@@ -6912,6 +6919,36 @@ export type components = {
             /** Format: date-time */
             asOf: string;
             complete: boolean;
+            limits: {
+                allocatedCoin: {
+                    cap: string | null;
+                    complete: boolean;
+                    status: components["schemas"]["ReleaseSettingStatus"];
+                    used: string;
+                };
+                fundedMarkets: {
+                    cap: string | null;
+                    complete: boolean;
+                    status: components["schemas"]["ReleaseSettingStatus"];
+                    used: string;
+                };
+                lossBudgetCoin: {
+                    cap: string | null;
+                    complete: boolean;
+                    realizedCoin: string;
+                    reservedCoin: string;
+                    status: components["schemas"]["ReleaseSettingStatus"];
+                    stopped: boolean;
+                    stoppedBudgetCoin: string | null;
+                    used: string;
+                };
+                reservedLossCoin: {
+                    cap: string | null;
+                    complete: boolean;
+                    status: components["schemas"]["ReleaseSettingStatus"];
+                    used: string;
+                };
+            };
             marketCount: string;
             missing: {
                 /** @enum {string} */
