@@ -4,6 +4,7 @@ import { type ReactNode } from 'react';
 import { DateTimeText, TimeZoneNameText } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
 import { type Market } from '@/lib/api';
+import { disputeWindowText } from '@/lib/market-timeline';
 import {
   LONG_DELAY_SEPARATOR,
   type RuleSource,
@@ -63,7 +64,12 @@ const EMPTY = '—';
  */
 export type RulesSectionMarket = Pick<
   Market,
-  Exclude<RuleItem, 'description' | 'yesExplanation' | 'noExplanation'> | TimeItem | 'status'
+  | Exclude<RuleItem, 'description' | 'yesExplanation' | 'noExplanation'>
+  | TimeItem
+  | 'status'
+  | 'disputeWindowMinutes'
+  | 'judgingRecordStale'
+  | 'publicReadRejected'
 >;
 
 export interface RulesSectionProps {
@@ -150,6 +156,12 @@ export function RulesSection({
           </RuleRow>
           <RuleRow label={copy.rulesVoidPayout} testId={`${testId}-void-payout`}>
             {voidPayoutText()}
+          </RuleRow>
+          <RuleRow label={copy.rulesDisputeWindow} testId={`${testId}-dispute-window`}>
+            {disputeWindowText(market)}
+          </RuleRow>
+          <RuleRow label={copy.rulesDisputeProcedure} testId={`${testId}-dispute-procedure`}>
+            {copy.rulesDisputeProcedureText}
           </RuleRow>
           {showsScheduledOpen(market.status) && (
             <RuleRow label={copy.rulesScheduledOpenAt} testId={`${testId}-scheduled-open-at`}>

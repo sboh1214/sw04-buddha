@@ -21,7 +21,7 @@ import type { Route } from 'next';
 import NextLink from 'next/link';
 import { type ReactNode } from 'react';
 import { SummaryFacts } from '@/components/market/core-rules';
-import { MarketJudgingRecord } from '@/components/market/market-judging-record';
+import { MarketTimeline } from '@/components/market/market-timeline';
 import { MarketSeriesOrTheme } from '@/components/market/market-series-or-theme';
 import { MarketShareButton } from '@/components/market/market-share-button';
 import { CountdownBadge } from '@/components/market/countdown-badge';
@@ -334,7 +334,7 @@ export function MarketDetail({
                   </Stack>
                 ),
                 payout: <MarketPayout testId="market-payout" viewer={viewer} reading={position} />,
-                timeline: <MarketJudgingRecord market={data} testId="market-judging-record" />,
+                timeline: <MarketTimeline market={data} now={now} />,
                 discussion: <MarketDiscussion marketId={marketId} now={now} />,
               }}
             />
@@ -644,7 +644,10 @@ export function StatusNotice({ market, now }: { market: Market; now?: number }) 
   const reviewCame = useInstantReached(nextReviewWaitAt(delay), now, readAgain);
   const notice = statusNotice(market);
   if (notice === undefined) return null;
-  const deadline = market.status === 'provisional' ? market.disputeDeadline : null;
+  const deadline =
+    market.status === 'provisional' && !market.judgingRecordStale && !market.publicReadRejected
+      ? market.disputeDeadline
+      : null;
   const reviewPassed = delay !== null && (delay.nextReviewPassed || reviewCame);
   const resultRows = market.resolvedResult !== null || deadline !== null;
   // A confirmed 판정 오류 사건 (#144, 144-5): the 결과 줄 follows the corrected result and marks it,
@@ -757,7 +760,7 @@ export function StatusNotice({ market, now }: { market: Market; now?: number }) 
             </DataList.Item>
           </DataList.Root>
         )}
-        {open && (
+        {open && deadline !== null && (
           <ChakraLink
             asChild
             colorPalette="brand"

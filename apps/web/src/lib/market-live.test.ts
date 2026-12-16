@@ -858,6 +858,44 @@ describe('joinMarket', () => {
     });
   });
 
+  it('keeps the published dispute period and deadline together across older REST answers (#460)', () => {
+    const before: Market = {
+      ...detail,
+      status: 'closed',
+      statusEventId: '3',
+      disputeWindowMinutes: 90,
+    };
+    const published: Market = {
+      ...before,
+      status: 'provisional',
+      statusEventId: '4',
+      judgementVersion: 1,
+      disputeWindowMinutes: 120,
+      disputeOpen: true,
+      disputeDeadline: '2026-11-04T05:00:00.000Z',
+    };
+    for (const joined of [joinMarket(published, before), joinMarket(before, published)]) {
+      expect(joined.disputeWindowMinutes).toBe(120);
+      expect(joined.disputeDeadline).toBe(published.disputeDeadline);
+    }
+    const unconfigured = { ...before, statusEventId: '2', disputeWindowMinutes: null };
+    expect(
+      joinMarket(
+        { ...before, disputeWindowMinutes: null },
+        { ...unconfigured, disputeWindowMinutes: 30 },
+      ).disputeWindowMinutes,
+    ).toBeNull();
+    expect(
+      joinMarket({ ...detail, statusEventId: '5' }, before).disputeWindowMinutes,
+    ).toBeUndefined();
+    expect(joinMarket(before, { ...before, disputeWindowMinutes: 30 }).disputeWindowMinutes).toBe(
+      30,
+    );
+    expect(joinMarket({ ...card, statusEventId: '9' }, card)).not.toHaveProperty(
+      'disputeWindowMinutes',
+    );
+  });
+
   it('keeps the 판정 지연 기록 with the status it was read for, and takes a tie’s new one (#142)', () => {
     // ADR-0106: a `GET` that left while the market was CLOSED and delayed lands after the
     // approval's `provisional`: its record was the CLOSED market's and must not label the 잠정 결과.

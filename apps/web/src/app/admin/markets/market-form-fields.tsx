@@ -1,9 +1,11 @@
 'use client';
 
+import { DISPUTE_WINDOW_SETTING } from '@buddha/shared';
 import { Field, Input, NativeSelect, Stack } from '@chakra-ui/react';
 import { type UseFormReturn } from 'react-hook-form';
 import { copy } from '@/copy';
-import { type Category, type MarketSummary } from '@/lib/api';
+import { useReleaseSettings } from '@/hooks/use-admin-release-settings';
+import { type AdminMarket, type Category } from '@/lib/api';
 import { groupCategories } from '@/lib/category-tree';
 import { type MarketFormValues } from '@/lib/market-form';
 import { MarketAssignedAdminField } from './market-assigned-admin-field';
@@ -11,6 +13,18 @@ import { MarketPreview } from './market-preview';
 import { MarketRuleFields } from './market-rule-fields';
 import { MarketTagsField } from './market-tags-field';
 import { MarketTimeFields } from './market-time-fields';
+
+/** The admin detail already carries the duration in its own snapshot. An
+ * unsaved draft has no detail, so use the applied setting once it has a title. */
+function usePreviewDisputeWindow(base: AdminMarket | undefined, title: string): number | null {
+  const settings = useReleaseSettings(!base && title.trim() !== '');
+  if (base) return base.disputeWindowMinutes ?? null;
+  if (settings.isError) return null;
+  const setting = settings.data?.find((item) => item.key === DISPUTE_WINDOW_SETTING.key);
+  if (!setting || setting.status === 'undecided') return null;
+  const minutes = DISPUTE_WINDOW_SETTING.schema.safeParse(setting.value);
+  return minutes.success ? minutes.data : null;
+}
 
 interface MarketFormFieldsProps {
   form: UseFormReturn<MarketFormValues>;
@@ -46,7 +60,7 @@ interface MarketFormFieldsProps {
    * The market being edited, passed straight to the 미리보기 so an already-traded market previews
    * at its LIVE price and volume rather than as an untraded draft. Absent on 시장 만들기.
    */
-  base?: MarketSummary;
+  base?: AdminMarket;
 }
 
 /**
@@ -85,6 +99,7 @@ export function MarketFormFields({
   // The whole values object: `watch()` re-renders this component on every keystroke, which is
   // what makes the preview below track typing.
   const values = watch();
+  const disputeWindowMinutes = usePreviewDisputeWindow(base, values.title);
   // The flat `GET /categories` list as the two-level tree the select draws (ADR-0041). Grouped
   // here on every render rather than memoised: it is a few dozen rows, and `watch()` above
   // already re-renders this component per keystroke for the preview's sake.
@@ -194,7 +209,12 @@ export function MarketFormFields({
         <Field.ErrorText>{errors.imageUrl?.message}</Field.ErrorText>
       </Field.Root>
 
-      <MarketPreview values={values} categories={categories} base={base} />
+      <MarketPreview
+        values={values}
+        categories={categories}
+        base={base}
+        disputeWindowMinutes={disputeWindowMinutes}
+      />
     </Stack>
   );
 }

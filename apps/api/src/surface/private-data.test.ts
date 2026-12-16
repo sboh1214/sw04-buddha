@@ -2319,6 +2319,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     } = await createCorrectedMarket(t.db, {
       provisional: {
         market: { createdBy: admin.id },
+        disputeWindowMinutes: 137,
         description: correctionText.v1Description,
         evidence: { links: [correctionText.v1Link] },
         approvalReason: correctionText.v1Approval,
@@ -3296,6 +3297,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     // was something to leak, and the 관련 시장 answer's item had its field names checked rather
     // than an empty page passing for one.
     expect(bodies.get('GET /markets')).toContain(f.market.id);
+    expect(bodies.get('GET /markets')).not.toContain('disputeWindowMinutes');
     // The market's detail answered its rule version history (#80) — v2, the supplement A asked for
     // and an admin approved, then v1 — so the check read a history that could have named A or
     // carried a decision's reason, a 정산 영향 검토 or a request no one approved.
@@ -3373,6 +3375,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       disputeDeadline: f.correctedMarket.disputeDeadline!.toISOString(),
       disputeOpen: true,
     });
+    expect(correctedCard).not.toHaveProperty('disputeWindowMinutes');
     // Its detail said the same, so the check above read the corrected market's judgement.
     expect(parse(correctedBody)).toMatchObject({
       data: {
@@ -3380,6 +3383,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         status: 'provisional',
         resolvedResult: f.correctedMarket.resolvedResult,
         judgementVersion: 2,
+        disputeWindowMinutes: 137,
         disputeDeadline: f.correctedMarket.disputeDeadline!.toISOString(),
         disputeOpen: true,
       },

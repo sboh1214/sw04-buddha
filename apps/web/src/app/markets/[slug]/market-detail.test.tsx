@@ -329,6 +329,18 @@ describe('StatusNotice: 판정 지연 기록 (#142)', () => {
     expect(byTestId(moved, 'market-status-notice')?.text).toContain(copy.marketClosedNotice);
   });
 
+  it('does not reuse the previous version’s deadline or submission link while awaiting a correction read (#460)', () => {
+    const html = notice({
+      ...delayed,
+      status: 'provisional',
+      judgingRecordStale: true,
+      disputeDeadline: '2026-12-01T03:00:00.000Z',
+      disputeOpen: true,
+    });
+    expect(byTestId(html, 'market-detail-dispute-deadline')).toBeUndefined();
+    expect(byTestId(html, 'market-dispute-link')).toBeUndefined();
+  });
+
   it('adds the rows under a 잠정 결과 held past its deadline, after its result and deadline', () => {
     const held: Market = {
       ...delayed,
@@ -606,6 +618,7 @@ describe('market detail information tabs (#458)', () => {
       'market-detail-panel-payout',
       'market-payout',
       'market-detail-panel-timeline',
+      'market-timeline',
       'market-judging-record',
       'market-detail-panel-discussion',
       'market-discussion',

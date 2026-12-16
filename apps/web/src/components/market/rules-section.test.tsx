@@ -101,6 +101,8 @@ describe('RulesSection', () => {
       `${ID}-delay-handling`,
       `${ID}-early-result`,
       `${ID}-void-payout`,
+      `${ID}-dispute-window`,
+      `${ID}-dispute-procedure`,
       `${ID}-close-at`,
       `${ID}-announcement-at`,
       `${ID}-judgement-at`,
@@ -119,6 +121,8 @@ describe('RulesSection', () => {
       copy.rulesDelayHandling,
       copy.rulesEarlyResult,
       copy.rulesVoidPayout,
+      copy.rulesDisputeWindow,
+      copy.rulesDisputeProcedure,
       copy.rulesCloseAt,
       copy.rulesAnnouncementAt,
       copy.rulesJudgementAt,
@@ -128,6 +132,47 @@ describe('RulesSection', () => {
     const labels = byTagName(html, 'dt').map((label) => label.text);
     expect(labels).not.toContain(copy.marketStatusClosed);
     expect(labels).not.toContain(copy.marketStatusScheduled);
+  });
+
+  it('explains who may dispute, how often and what a correction reopens (#460)', () => {
+    const procedure = value(draw(BLANK), 'dispute-procedure');
+    expect(procedure).toBe(copy.rulesDisputeProcedureText);
+    for (const phrase of [
+      '체결된 회원',
+      '관리자 제외',
+      '이의 기한 전',
+      copy.marketDisputeSubmit,
+      '근거 링크와 사유',
+      '현재 판정에 한 번',
+      '정정되면 이의 기간이 새로 시작',
+    ]) {
+      expect(procedure).toContain(phrase);
+    }
+    expect(value(draw(BLANK), 'dispute-window')).toBe(copy.rulesDisputeWindowUnknown);
+    expect(value(draw({ ...FULL, disputeWindowMinutes: null }), 'dispute-window')).toBe(
+      copy.rulesDisputeWindowUnknown,
+    );
+  });
+
+  it('distinguishes the current setting from the published fixed period and hides stale values (#460)', () => {
+    const configured = { ...FULL, disputeWindowMinutes: 90 };
+    expect(value(draw(configured), 'dispute-window')).toContain('현재 설정은 1시간 30분');
+    const judged = { ...configured, status: 'provisional' as const };
+    for (const [minutes, expected] of [
+      [1, '1분'],
+      [120, '2시간'],
+      [125, '2시간 5분'],
+    ] as const) {
+      expect(value(draw({ ...judged, disputeWindowMinutes: minutes }), 'dispute-window')).toBe(
+        '잠정 결과 공개 시점부터 ' + expected,
+      );
+    }
+    expect(value(draw({ ...judged, judgingRecordStale: true }), 'dispute-window')).toBe(
+      copy.judgingRecordStale,
+    );
+    expect(value(draw({ ...judged, status: 'cancelled' }), 'dispute-window')).toBe(
+      copy.judgingCancelledNoJudgement,
+    );
   });
 
   it('writes each text as it was written, line breaks kept, and the times in KST on the server', () => {
@@ -302,6 +347,8 @@ describe('RulesSection', () => {
       `${ID}-delay-handling`,
       `${ID}-early-result`,
       `${ID}-void-payout`,
+      `${ID}-dispute-window`,
+      `${ID}-dispute-procedure`,
       `${ID}-close-at`,
       `${ID}-announcement-at`,
       `${ID}-judgement-at`,

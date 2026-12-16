@@ -98,6 +98,8 @@ const RULE_ROWS = [
   copy.rulesDelayHandling,
   copy.rulesEarlyResult,
   copy.rulesVoidPayout,
+  copy.rulesDisputeWindow,
+  copy.rulesDisputeProcedure,
   copy.rulesCloseAt,
   copy.rulesAnnouncementAt,
   copy.rulesJudgementAt,
@@ -565,6 +567,22 @@ test.describe('규칙 항목', () => {
     await expect(page.getByTestId(`${id}-delay-handling`)).toHaveText(delayHandling);
     // One fixed sentence on every market (M15-D13, ADR-0102), never a per-market input.
     await expect(page.getByTestId(`${id}-early-result`)).toHaveText(copy.rulesEarlyResultText);
+    await expect(page.getByTestId(`${id}-dispute-procedure`)).toHaveText(
+      copy.rulesDisputeProcedureText,
+    );
+    const { disputeWindowMinutes: minutes } = await dataOf<{ disputeWindowMinutes: number }>(
+      await page.request.get(`/api/v1/markets/${slug}`),
+    );
+    expect(minutes).toBeGreaterThan(0);
+    const duration = [
+      minutes >= 60 && `${Math.floor(minutes / 60)}시간`,
+      minutes % 60 !== 0 && `${minutes % 60}분`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    await expect(page.getByTestId(`${id}-dispute-window`)).toHaveText(
+      copy.rulesDisputeWindowCurrent.replace('{duration}', duration),
+    );
     const voidPayout = page.getByTestId(`${id}-void-payout`);
     await expect(voidPayout).toHaveText(VOID_PAYOUT);
     await expect(voidPayout).not.toContainText(/환불|원금/);
