@@ -3,7 +3,7 @@
 // configurations write (playwright.config.ts `e2eReporters`, one per configuration and shard) and
 // writes e2e-summary.json and e2e-summary.md — the commit, each configuration's and each result
 // file's passed / failed / flaky / skipped, the totals with every test counted once, the
-// `@ac189-N` tags and the tests that did not pass. Both are small enough to commit as evidence.
+// `@ac189-N` and `@acM15-N` tags and the tests that did not pass.
 //
 //   node apps/web/scripts/e2e-summary.mjs [--expect <config>]... [--out <dir>] [--sha <sha>]
 //     [--require-complete] <result file or folder>...
@@ -126,7 +126,7 @@ const LABELS = /** @type {Record<string, string>} */ ({
   treasury: '부족 금고',
 });
 
-const DEFAULT_TAG_PREFIX = 'ac189-';
+const DEFAULT_TAG_PREFIXES = ['ac189-', 'acM15-'];
 
 /** How many tests of each kind the Markdown lists; the JSON has them all. */
 const LISTED = 20;
@@ -312,13 +312,13 @@ function countsOf(rows) {
  * @param {object} [options]
  * @param {string[]} [options.expect] the configurations there must be results of, and no other
  * @param {Partial<RunInfo>} [options.run]
- * @param {string} [options.tagPrefix] the tags to count, `ac189-` by default
+ * @param {string} [options.tagPrefix] override both default acceptance tag families
  * @param {string[]} [options.problems] those found before (unreadable files, missing folders)
  * @returns {Summary}
  */
 export function summarize(runs, options = {}) {
   const expect = options.expect ?? [];
-  const tagPrefix = options.tagPrefix ?? DEFAULT_TAG_PREFIX;
+  const prefixes = options.tagPrefix === undefined ? DEFAULT_TAG_PREFIXES : [options.tagPrefix];
   const problems = [...(options.problems ?? [])];
   const configNames = [
     ...expect.filter((config) => runs.some((run) => run.config === config)),
@@ -392,7 +392,8 @@ export function summarize(runs, options = {}) {
   /** @type {Map<string, TestRow[]>} */
   const tagged = new Map();
   for (const row of byKey.values()) {
-    for (const tag of row.tags.filter((t) => t.startsWith(tagPrefix))) {
+    for (const tag of new Set(row.tags)) {
+      if (!prefixes.some((prefix) => tag.startsWith(prefix))) continue;
       tagged.set(tag, [...(tagged.get(tag) ?? []), row]);
     }
   }
