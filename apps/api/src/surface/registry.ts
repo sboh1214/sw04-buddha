@@ -1,5 +1,5 @@
 import { errorEnvelopeSchema, realtimeEventSchema } from '@buddha/shared';
-import type * as z from 'zod';
+import * as z from 'zod';
 
 /**
  * The API's public and owner-only routes, registered (#113). A public route is one with no
@@ -707,6 +707,13 @@ export interface RegisteredEmit {
  * gateway parses with, nor an answer reach a client unreviewed or carry what the line does not say.
  */
 export const REALTIME_EMITS: readonly RegisteredEmit[] = [
+  {
+    file: 'realtime/market.gateway.ts',
+    event: 'ACCOUNT_MATCH_EVENT',
+    payload: z.object({ socketId: z.string().min(1), matched: z.boolean() }).strict(),
+    reason:
+      '주문 전 계정 확인(ADR-0285). 연결할 때 계정 번호를 제시한 소켓에만 현재 소켓 번호와 세션 계정의 일치 여부를 답한다. 계정 번호는 보내지 않는다.',
+  },
   {
     file: 'realtime/market.gateway.ts',
     event: 'event.type',
