@@ -212,6 +212,71 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each(['classification', 'draft'] as const)(
+    'signals an urgent %s failure before the request can attach its issue',
+    async (kind) => {
+      const admin = await enable();
+      await add('first.go.kr', admin);
+      if (kind === 'draft') {
+        await add('second.go.kr', admin);
+        // Classify successfully, then fail the paid draft. No receipt
+        // has yet promoted the two-source issue to the urgent queue.
+        for (let i = 0; i < 2; i++) {
+          vi.mocked(fetch).mockResolvedValueOnce(
+            Response.json({
+              type: 'message',
+              role: 'assistant',
+              model: 'claude-haiku-5-5',
+              stop_reason: 'end_turn',
+              usage: { input_tokens: 200, output_tokens: 40 },
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    categoryIds: [],
+                    issueId: null,
+                    marketId: null,
+                    stage: 'reported',
+                    resultKnown: false,
+                    sameQuestionMarketId: null,
+                  }),
+                },
+              ],
+            }),
+          );
+        }
+      }
+      await collectUrgentIssue(t.db, { kind: 'keyword', input: 'HBM' }, () => true, {
+        fake: false,
+        apiKey: 'test-only',
+      });
+      const failures = await t.db
+        .select()
+        .from(schema.claudeRuns)
+        .where(eq(schema.claudeRuns.status, 'provider_error'));
+      expect(failures).toMatchObject([{ kind, fake: false }]);
+      const alerts = await t.db.select().from(schema.adminAlerts);
+      expect(alerts).toMatchObject([
+        {
+          eventKey: 'claude:' + failures[0]!.id,
+          urgency: 'urgent',
+          type: 'generation_failed',
+        },
+      ]);
+      const [draft] = await t.db.select().from(schema.issueDraftRuns);
+      expect(alerts[0]!.params).toStrictEqual({
+        kind,
+        reason: 'provider_error',
+        urgent: true,
+        ...(kind === 'draft' ? { issueId: draft!.issueId } : {}),
+      });
+      expect(await t.db.select().from(schema.adminAlertDeliveries)).toMatchObject([
+        { recipientId: admin, channel: 'sms', status: 'pending', alertId: alerts[0]!.id },
+      ]);
+      expect(await t.db.select().from(schema.draftReviews)).toEqual([]);
+    },
+  );
+
   it('uses a verified matching feed before the admin copy, keeping the typed URL out of the model', async () => {
     const admin = await enable();
     await add('first.go.kr', undefined, 'feed2');
@@ -325,6 +390,55 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     expect(draft).not.toHaveBeenCalled();
     expect(await t.db.select().from(schema.claudeRuns)).toHaveLength(1);
   });
+
+  it.each(['provider_error', 'refusal'] as const)(
+    'keeps a deferred archive classification %s urgent on the next scheduled scan',
+    async (reason) => {
+      const admin = await enable();
+      const source = await add('first.go.kr', admin, 'feed', true);
+      plain.mockImplementation((address) =>
+        Promise.resolve(address === source.feedUrl ? feed(address, 1, false) : page(address)),
+      );
+      vi.mocked(Date.now).mockReturnValue(at('02:00'));
+      await runScheduledCollection(t.db, new Date(at('02:00')));
+      const [item] = await t.db.select().from(schema.collectedItems);
+      await run(await enqueueLink(admin, item!.canonicalUrl));
+      const [deferred] = await t.db.select().from(schema.urgentIssueRequests);
+      expect(deferred).toMatchObject({ reason: 'archive_pending', deferredItemId: item!.id });
+      expect(deferred?.finishedAt).toBeInstanceOf(Date);
+      expect(await t.db.select().from(schema.claudeRuns)).toEqual([]);
+      if (reason === 'refusal') {
+        vi.mocked(fetch).mockResolvedValueOnce(
+          Response.json({
+            type: 'message',
+            role: 'assistant',
+            model: 'claude-haiku-5-5',
+            stop_reason: 'refusal',
+            usage: { input_tokens: 200, output_tokens: 10 },
+            content: [{ type: 'text', text: 'private provider message' }],
+          }),
+        );
+      }
+      vi.mocked(Date.now).mockReturnValue(at('12:00'));
+      await runScheduledCollection(t.db, new Date(at('12:00')), undefined, {
+        fake: false,
+        apiKey: 'test-only',
+      });
+      expect(fetch).toHaveBeenCalledOnce();
+      const alerts = await t.db.select().from(schema.adminAlerts);
+      expect(alerts).toMatchObject([
+        {
+          eventKey: 'claude:' + item!.id,
+          urgency: 'urgent',
+          type: reason === 'refusal' ? 'generation_refused' : 'generation_failed',
+        },
+      ]);
+      expect(alerts[0]!.params).toStrictEqual({ kind: 'classification', urgent: true, reason });
+      expect(await t.db.select().from(schema.adminAlertDeliveries)).toMatchObject([
+        { alertId: alerts[0]!.id, recipientId: admin, channel: 'sms', status: 'pending' },
+      ]);
+    },
+  );
 
   it('defers a link to an overnight archive for classification from the next approved feed', async () => {
     const admin = await enable();
@@ -603,6 +717,50 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     expect(plain.mock.calls.map(([address]) => address)).toEqual([source.feedUrl, source.feedUrl]);
     expect(await t.db.select().from(schema.claudeRuns)).toHaveLength(1);
   });
+
+  it.each(['timeout', 'success'])(
+    'does not claim a link when the feed interval changes before a late %s',
+    async (outcome) => {
+      const adminId = await enable();
+      const source = await add('first.go.kr', adminId);
+      const link = 'https://first.go.kr/release/0';
+      plain.mockImplementationOnce(async (address) => {
+        await t.db
+          .update(schema.allowedSources)
+          .set({ expectedIntervalMinutes: 120, updatedAt: sql`clock_timestamp()` })
+          .where(eq(schema.allowedSources.id, source.id));
+        if (outcome === 'timeout') throw new CollectionError('timeout');
+        return feed(address);
+      });
+      expect(await collect('link', link)).toEqual({ issueIds: [], reason: 'collection_failed' });
+      expect(plain).toHaveBeenCalledExactlyOnceWith(source.feedUrl, source.domain);
+      expect(await t.db.select().from(schema.collectionRuns)).toMatchObject([
+        { origin: 'source', status: 'disabled', sourceId: null, failure: null },
+      ]);
+      expect(await t.db.select().from(schema.collectedItems)).toEqual([]);
+      expect(await t.db.select().from(schema.claudeRuns)).toEqual([]);
+
+      // The edit revokes approval. A fresh review lets the feed own and classify this URL.
+      const [current] = await t.db.select().from(schema.allowedSources);
+      await t.db.insert(schema.sourceArticleApprovals).values({
+        approvedBy: adminId,
+        sourceId: source.id,
+        sourceUpdatedAt: current!.updatedAt,
+        feedUrl: source.feedUrl!,
+        reason: 'Public releases only',
+      });
+      expect((await collect('link', link)).issueIds).toHaveLength(1);
+      expect(
+        await t.db
+          .select()
+          .from(schema.collectedItems)
+          .where(eq(schema.collectedItems.canonicalUrl, link)),
+      ).toMatchObject([{ sourceId: source.id, sourceKind: 'official' }]);
+      expect(await t.db.select().from(schema.claudeRuns)).toMatchObject([
+        { kind: 'classification', fake: true },
+      ]);
+    },
+  );
 
   it('retains the matched issue and its reason when a different publisher times out', async () => {
     await add('first.go.kr');

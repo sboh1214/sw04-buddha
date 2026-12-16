@@ -12,12 +12,15 @@ import { UnrecoverableError, type Job, type Processor } from 'bullmq';
 import { type Logger } from 'pino';
 import * as z from 'zod';
 import { runScheduledCollection } from '../collection/scheduled.js';
+import { scanSourceAlerts } from '../collection/source-alerts.js';
+import { recordOperationsDigest } from './operations-digest.js';
 import { runUrgentIssue } from '../collection/urgent.js';
 import {
   collectionScheduledAt,
   DEFAULT_JOB_OPTIONS,
   JOB_NAMES,
   seriesScheduledAt,
+  operationsScheduledAt,
 } from '../queues.js';
 import { type EnqueueFinalize } from '../market-jobs.js';
 import {
@@ -408,6 +411,18 @@ export function createProcessor({ generation, ...context }: JobContext): Process
       } catch {
         // BullMQ persists the failure and main logs it. Drop upstream error text and causes.
         throw new UnrecoverableError('Claude generation failed');
+      }
+    }
+    if (job.name === JOB_NAMES.sourceAlerts || job.name === JOB_NAMES.operationsDigest) {
+      const at = operationsScheduledAt(job);
+      if (job.queueName !== 'stats' || !at || !z.strictObject({}).safeParse(job.data).success)
+        throw new UnrecoverableError('Invalid monitoring job');
+      try {
+        if (job.name === JOB_NAMES.sourceAlerts) await scanSourceAlerts(context.db);
+        else await recordOperationsDigest(context.db, at);
+        return {};
+      } catch {
+        throw new Error('Operations monitoring failed');
       }
     }
     const weekly = job.name === JOB_NAMES.weeklyPlan;

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import * as db from '@buddha/db';
 import {
   attachIssue,
   changeDraftGeneration,
@@ -16,6 +17,7 @@ import {
   connectTestDb,
   createCategory,
   createMarket,
+  createMarketInReview,
   createUser,
   hasTestDb,
   setReleaseSetting,
@@ -30,6 +32,7 @@ import {
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claudeCostUsdE7, claudePeriods, runIssueDraft } from './claude-generation.js';
+import { recordOperationsDigest } from './operations-digest.js';
 
 const opus = 'claude-opus-5-5';
 const mocked = { fake: false, apiKey: 'test-only' };
@@ -261,6 +264,55 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
       expect(vi.mocked(fetch).mock.calls[0]![1]!.body).not.toContain(privateNote);
     },
   );
+
+  it('counts unchecked-by-admin drafts and pending reviews once per Seoul slot (#450)', async () => {
+    const { observation } = await observe();
+    const runId = randomUUID();
+    vi.mocked(fetch).mockResolvedValueOnce(reply(candidate(categoryId)));
+    expect(await run(observation, runId)).toMatchObject({ status: 'succeeded' });
+    await createMarketInReview(t.db, { createdBy: adminId });
+    const morning = new Date('2026-12-01T09:00:00+09:00');
+    const evening = new Date('2026-12-01T18:00:00+09:00');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(morning.getTime() + 60000);
+    try {
+      const digest = (at: Date) => recordOperationsDigest(t.db, at);
+      expect(await digest(evening)).toBe(false);
+      expect((await Promise.all([digest(morning), digest(morning)])).sort()).toEqual([false, true]);
+      await t.db
+        .update(schema.draftReviews)
+        .set({ startedAt: new Date(), reviewerId: adminId })
+        .where(eq(schema.draftReviews.runId, runId));
+      expect(await digest(morning)).toBe(false);
+      clock.mockReturnValue(evening.getTime() + 5 * 60000);
+      // A delayed morning iteration runs at 18:05 after a worker outage.
+      expect(await digest(morning)).toBe(true);
+      expect(await digest(evening)).toBe(false);
+      const receipts = await t.db
+        .select()
+        .from(schema.adminAlerts)
+        .orderBy(schema.adminAlerts.createdAt);
+      expect(receipts).toMatchObject([
+        {
+          type: 'operations_digest',
+          urgency: 'regular',
+          params: { slot: '2026-12-01 09:00', unreviewedDrafts: 1, pendingReviews: 1 },
+        },
+        {
+          type: 'operations_digest',
+          urgency: 'regular',
+          params: { slot: '2026-12-01 18:00', unreviewedDrafts: 0, pendingReviews: 1 },
+        },
+      ]);
+      const deliveries = await t.db.select().from(schema.adminAlertDeliveries);
+      expect(deliveries).toHaveLength(2);
+      expect(deliveries.every((row) => row.channel === 'email' && row.status === 'pending')).toBe(
+        true,
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 
   it('captures the approved observation and creates only an automation-owned draft, once', async () => {
     const { observation, item } = await observe();
@@ -504,6 +556,131 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
     expect((await run(second, secondId)).status).toBe('succeeded');
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(await markets()).toHaveLength(2);
+  });
+
+  it('recognizes a failed scheduled draft of an already urgent issue, without an alert on replay', async () => {
+    const { observation } = await observe();
+    const now = new Date();
+    const [request] = await t.db
+      .insert(schema.urgentIssueRequests)
+      .values({
+        adminId,
+        kind: 'keyword',
+        claimedAt: now,
+        finishedAt: now,
+      })
+      .returning();
+    await t.db.insert(schema.urgentIssueResults).values({
+      requestId: request!.id,
+      issueId: observation.issueId,
+      reason: 'no_draft',
+    });
+    const result = await run(observation);
+    expect(result.status).toBe('provider_error');
+    expect(await run(observation, result.runId)).toEqual(result);
+    expect(fetch).toHaveBeenCalledOnce();
+    const alerts = await t.db.select().from(schema.adminAlerts);
+    expect(alerts).toMatchObject([
+      {
+        type: 'generation_failed',
+        eventKey: 'claude:' + result.runId,
+        urgency: 'urgent',
+      },
+    ]);
+    expect(alerts[0]!.params).toStrictEqual({
+      kind: 'draft',
+      issueId: observation.issueId,
+      urgent: true,
+      reason: 'provider_error',
+    });
+    expect(await t.db.select().from(schema.adminAlertDeliveries)).toMatchObject([
+      { alertId: alerts[0]!.id, recipientId: adminId, channel: 'sms', status: 'pending' },
+    ]);
+  });
+
+  it.each(['explicit request', 'scheduled grade 1'] as const)(
+    'keeps urgent dispatch provenance across crash recovery (%s)',
+    async (mode) => {
+      const scheduled = mode === 'scheduled grade 1';
+      const title = '중앙은행 기준금리 결정 발표';
+      const now = Date.now();
+      const linked = scheduled
+        ? await createMarket(t.db, {
+            createdBy: adminId,
+            title: title + ' 예정',
+            openAt: new Date(now - 3_600_000),
+            scheduledOpenAt: new Date(now - 3_600_000),
+            closeAt: new Date(now + 3_600_000),
+          })
+        : null;
+      const { observation } = scheduled ? await observe(title, false) : await observe();
+      const issue = async () => (await readIssueQueue(t.db, observation.issueId))[0];
+      expect((await issue())?.urgent).toBe(scheduled);
+      if (linked) expect(await issue()).toMatchObject({ grade: 1, marketId: linked.id });
+      const id = randomUUID();
+      const late = Promise.withResolvers<Response>();
+      vi.mocked(fetch).mockReturnValueOnce(late.promise);
+      // Age the reservation before insert, since the receipt is immutable.
+      const admission = vi
+        .spyOn(db, 'clockTimestamp')
+        .mockResolvedValue(new Date(Date.now() - 16 * 60_000));
+      const pending = runIssueDraft(t.db, id, mocked, observation, active, !scheduled);
+      try {
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+        expect(await receipts()).toMatchObject([
+          { id, promptVersion: 'draft-v2-urgent', status: 'running' },
+        ]);
+        expect(await t.db.select().from(schema.urgentIssueResults)).toEqual([]);
+        if (linked) {
+          await t.db
+            .update(schema.markets)
+            .set({ closeAt: new Date(now - 60_000) })
+            .where(eq(schema.markets.id, linked.id));
+          expect((await issue())?.urgent).toBe(false);
+        }
+        await recoverAbandonedDrafts(t.db);
+        await recoverAbandonedDrafts(t.db);
+      } finally {
+        admission.mockRestore();
+        late.resolve(reply(candidate(categoryId)));
+        await pending;
+      }
+      expect(await pending).toEqual({ runId: id, status: 'provider_error' });
+      expect(await run(observation, id)).toEqual({ runId: id, status: 'provider_error' });
+      expect(fetch).toHaveBeenCalledOnce();
+      expect((await markets()).map((market) => market.id)).toEqual(linked ? [linked.id] : []);
+      expect(await receipts()).toMatchObject([
+        { id, status: 'provider_error', costUsdE7: null, reservedUsdE7: 40_204_800n },
+      ]);
+      const alerts = await t.db.select().from(schema.adminAlerts);
+      expect(alerts).toMatchObject([
+        {
+          type: 'generation_failed',
+          eventKey: 'claude:' + id,
+          urgency: 'urgent',
+          params: { kind: 'draft', urgent: true, reason: 'provider_error' },
+        },
+      ]);
+      expect(await t.db.select().from(schema.adminAlertDeliveries)).toMatchObject([
+        { alertId: alerts[0]!.id, recipientId: adminId, channel: 'sms', status: 'pending' },
+      ]);
+    },
+  );
+
+  it('identifies malformed provider output separately from rejection at local settlement', async () => {
+    const { observation } = await observe();
+    vi.mocked(fetch).mockResolvedValueOnce(
+      reply({ ...candidate(categoryId), tags: ['a', 'b', 'c', 'd', 'e', 'f'] }),
+    );
+    const { runId, status } = await run(observation);
+    expect(status).toBe('invalid_response');
+    expect(await t.db.select().from(schema.adminAlerts)).toMatchObject([
+      {
+        type: 'generation_failed',
+        eventKey: 'claude:' + runId,
+        params: { kind: 'draft', urgent: false, reason: 'invalid_response' },
+      },
+    ]);
   });
 
   it('does not pay again for the same failed body at a second canonical URL', async () => {
@@ -793,6 +970,14 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
     });
     await recoverAbandonedDrafts(t.db);
     await recoverAbandonedDrafts(t.db);
+    expect(await t.db.select().from(schema.adminAlerts)).toMatchObject([
+      {
+        type: 'generation_failed',
+        eventKey: 'claude:' + id,
+        urgency: 'regular',
+        params: { kind: 'draft', urgent: false, reason: 'provider_error' },
+      },
+    ]);
     expect((await receipts()).find((row) => row.id === id)).toMatchObject({
       status: 'provider_error',
       costUsdE7: null,
@@ -839,6 +1024,13 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
       });
       const result = await run(observation);
       expect(result.status).toBe('invalid_response');
+      expect(await t.db.select().from(schema.adminAlerts)).toMatchObject([
+        {
+          type: 'generation_failed',
+          eventKey: 'claude:' + result.runId,
+          params: { kind: 'draft', urgent: false, reason: 'draft_rejected' },
+        },
+      ]);
       expect(await receipts()).toMatchObject([
         { status: 'invalid_response', result: null, costUsdE7: claudeCostUsdE7(opus, 300, 150) },
       ]);

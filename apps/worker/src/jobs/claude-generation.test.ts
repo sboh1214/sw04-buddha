@@ -527,6 +527,95 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('records one regular refusal without exposing the response or recharging a replay', async () => {
+    await configure();
+    await eligible();
+    const input = job();
+    const options = { fake: false, apiKey: 'test-only' };
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json({
+        type: 'message',
+        role: 'assistant',
+        model: haiku,
+        stop_reason: 'refusal',
+        usage: { input_tokens: 200, output_tokens: 10 },
+        content: [{ type: 'text', text: 'unapproved explanation' }],
+      }),
+    );
+    for (let i = 0; i < 2; i++) {
+      expect(await runClaudeGeneration(t.db, input, options)).toEqual({
+        runId: input.runId,
+        status: 'invalid_response',
+      });
+    }
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(await run(input.runId)).toMatchObject({
+      status: 'invalid_response',
+      costUsdE7: 250n,
+      result: null,
+    });
+    const rows = await alerts();
+    expect(rows).toMatchObject([
+      {
+        type: 'generation_refused',
+        eventKey: 'claude:' + input.runId,
+        urgency: 'regular',
+      },
+    ]);
+    expect(rows[0]!.params).toStrictEqual({
+      kind: 'classification',
+      urgent: false,
+      reason: 'refusal',
+    });
+    expect(await t.db.select().from(schema.adminAlertDeliveries)).toMatchObject([
+      { alertId: rows[0]!.id, recipientId: adminId, channel: 'email', status: 'pending' },
+    ]);
+  });
+
+  it('keeps known charges if alert delivery insertion fails and logs no private error', async () => {
+    await configure();
+    await eligible();
+    const input = job();
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.mocked(fetch).mockImplementationOnce(() => {
+      const transaction = t.db.transaction.bind(t.db);
+      vi.spyOn(t.db, 'transaction').mockImplementationOnce((work) =>
+        transaction((tx) => {
+          const nested = tx.transaction.bind(tx);
+          vi.spyOn(tx, 'transaction').mockImplementationOnce((write) =>
+            nested(async (savepoint) => {
+              await write(savepoint);
+              throw new Error('sensitive database message');
+            }),
+          );
+          return work(tx);
+        }),
+      );
+      return Promise.resolve(
+        Response.json({
+          type: 'message',
+          role: 'assistant',
+          model: haiku,
+          stop_reason: 'max_tokens',
+          usage: { input_tokens: 200, output_tokens: 10 },
+          content: [],
+        }),
+      );
+    });
+    expect(await runClaudeGeneration(t.db, input, { fake: false, apiKey: 'test-only' })).toEqual({
+      runId: input.runId,
+      status: 'invalid_response',
+    });
+    expect(await run(input.runId)).toMatchObject({
+      status: 'invalid_response',
+      costUsdE7: 250n,
+      result: null,
+    });
+    expect(warning.mock.calls).toEqual([['Generation alert could not be recorded']]);
+    expect(await alerts()).toEqual([]);
+    expect(await t.db.select().from(schema.adminAlertDeliveries)).toEqual([]);
+  });
+
   it('settles under the market lock and charges malformed semantic output without storing it', async () => {
     await configure();
     const { market, input } = await vetted();
@@ -551,6 +640,19 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
       costUsdE7: 12_000n,
       semanticWarnings: null,
       result: null,
+    });
+    const rows = await alerts();
+    expect(rows).toMatchObject([
+      {
+        type: 'generation_failed',
+        eventKey: 'claude:' + input.runId,
+        urgency: 'regular',
+      },
+    ]);
+    expect(rows[0]!.params).toStrictEqual({
+      kind: 'validation',
+      urgent: false,
+      reason: 'invalid_response',
     });
   });
 

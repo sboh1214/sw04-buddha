@@ -13,8 +13,9 @@ import {
   adminAlertStatusText,
   adminAlertUrgencyLabel,
   draftReviewAlertLink,
+  operationsAlert,
   reconciliationAlert,
-} from '@/lib/admin-alerts';
+} from './alert-content';
 import { type AdminAlert, type AdminAlertDelivery } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 
@@ -82,7 +83,9 @@ export function AdminAlerts() {
 /** One alert: what and when, its parameters, then a line per admin's delivery. */
 function AlertRow({ alert }: { alert: AdminAlert }) {
   const watch = reconciliationAlert(alert);
-  const params = watch ? [] : adminAlertParamLines(alert.params);
+  const operation = operationsAlert(alert);
+  const title = watch?.cause ?? operation?.title;
+  const params = watch ? [] : (operation?.lines ?? adminAlertParamLines(alert.params));
   const review = draftReviewAlertLink(alert);
   return (
     <Stack
@@ -101,9 +104,9 @@ function AlertRow({ alert }: { alert: AdminAlert }) {
         >
           {adminAlertUrgencyLabel(alert.urgency)}
         </Badge>
-        {watch ? (
+        {title ? (
           <Text fontWeight="semibold" data-testid="admin-alert-type">
-            {watch.cause}
+            {title}
           </Text>
         ) : (
           <Code size="sm" data-testid="admin-alert-type">
@@ -149,6 +152,20 @@ function AlertRow({ alert }: { alert: AdminAlert }) {
             </Text>
           ))}
         </Stack>
+      )}
+      {operation?.link && (
+        <Link asChild alignSelf="start" wordBreak="break-all" fontSize="sm">
+          <NextLink href={operation.link.href} data-testid="admin-alert-operation-link">
+            {operation.link.label}
+          </NextLink>
+        </Link>
+      )}
+      {alert.type === 'operations_digest' && (
+        <Link asChild alignSelf="start" wordBreak="break-all" fontSize="sm">
+          <NextLink href="/admin/markets?status=draft" data-testid="admin-alert-drafts-link">
+            {copy.adminAlertsSeriesDrafts}
+          </NextLink>
+        </Link>
       )}
       {alert.deliveries.length === 0 ? (
         <Text fontSize="sm" color="fg.muted" data-testid="admin-alert-no-deliveries">

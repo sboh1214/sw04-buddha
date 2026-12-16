@@ -74,8 +74,8 @@ const createSchema = marketFormSchema();
 export const marketAccessRefusalKey = (operator: string | undefined) =>
   ['admin', 'market-access-refusal', operator] as const;
 
-export function AdminMarkets() {
-  const [status, setStatus] = useState<MarketStatus | ''>('');
+export function AdminMarkets({ initialStatus = '' }: { initialStatus?: 'draft' | '' }) {
+  const [status, setStatus] = useState<MarketStatus | ''>(initialStatus);
   // The admin on screen: 시장 만들기 is drawn again for each (ADR-0092 answer 1, `OperatorFieldset`).
   const operatorId = useOperatorId();
   const me = useMe();

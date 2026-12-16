@@ -88,3 +88,200 @@ describe('reconciliation watch (#423)', () => {
     expect(byTestId(other, 'admin-alert-params')?.text).toContain('resultId: 37');
   });
 });
+
+describe('operations alerts (#450)', () => {
+  function inbox(type: string, params: AdminAlert['params']) {
+    const html = render({
+      ...watch,
+      type,
+      params: { ...params, privateNote: 'private-note' },
+      deliveries: [
+        {
+          recipient: { id: 'admin', nickname: '관리자' },
+          channel: 'email',
+          status: 'not_sent',
+          reason: 'channel_off',
+          attempts: 0,
+          finishedAt: watch.createdAt,
+        },
+      ],
+    });
+    expect(html).not.toContain('private-note');
+    expect(byTestId(html, 'admin-alert-draft-review')).toBeUndefined();
+    expect(byTestId(html, 'admin-alert-status')?.text).toBe('보내지 않음 · 발송 꺼짐');
+    return {
+      title: byTestId(html, 'admin-alert-type')?.text,
+      details: byTestId(html, 'admin-alert-params')?.text,
+      href: byTestId(html, 'admin-alert-operation-link')?.attributes.href,
+      drafts: byTestId(html, 'admin-alert-drafts-link')?.attributes.href,
+    };
+  }
+
+  it.each([
+    ['draft', '질문 초안 생성', '/admin/issues'],
+    ['classification', '이슈 분류', '/admin/issues'],
+    ['validation', 'Claude 검토', '/admin/markets/reviews'],
+    ['weekly', '시리즈 제안 생성', '/admin/series/plans'],
+  ])('identifies the %s task and links to its admin area', (kind, task, href) => {
+    const failed = inbox('generation_failed', { kind, urgent: true, reason: 'provider_error' });
+    expect(failed.title).toBe('Claude 요청 실패');
+    expect(failed.details).toContain('긴급 · ' + task);
+    expect(failed.details).toContain(copy.adminAlertsProviderError);
+    expect(failed.href).toBe(href);
+
+    const refused = inbox('generation_refused', { kind, urgent: false, reason: 'refusal' });
+    expect(refused.title).toBe('Claude 응답 거절');
+    expect(refused.details).toBe(task);
+    expect(refused.href).toBe(href);
+  });
+
+  it('links a draft alert to the exact issue only for a valid issue ID', () => {
+    const issueId = '2b46aa85-aead-4ed3-84c1-757350d25e6d';
+    for (const type of ['generation_failed', 'generation_refused'] as const) {
+      expect(inbox(type, { kind: 'draft', issueId }).href).toBe('/admin/issues/' + issueId);
+      expect(inbox(type, { kind: 'draft', issueId: '../other' }).href).toBe('/admin/issues');
+      expect(inbox(type, { kind: 'classification', issueId }).href).toBe('/admin/issues');
+    }
+  });
+
+  it('does not infer refusal from a malformed provider response or accept raw errors', () => {
+    expect(
+      inbox('generation_failed', { kind: 'draft', urgent: true, reason: 'draft_rejected' }).details,
+    ).toContain(copy.adminAlertsDraftRejected);
+    expect(
+      inbox('generation_failed', {
+        kind: 'draft',
+        urgent: false,
+        reason: 'invalid_response',
+      }).details,
+    ).toContain(copy.adminAlertsInvalidResponse);
+    expect(
+      inbox('generation_failed', {
+        kind: 'toString',
+        urgent: 'true',
+        reason: 'private-note',
+        marketId,
+      }),
+    ).toEqual({ title: 'Claude 요청 실패', details: undefined, href: undefined });
+  });
+
+  it('distinguishes a declined reservation from an actual daily or monthly cap hit', () => {
+    const daily = inbox('claude_budget_limit', {
+      period: 'daily',
+      periodStart: '2026-12-16',
+      limitUsd: 4.01,
+      reason: 'insufficient_headroom',
+      fake: true,
+    });
+    expect(daily.title).toBe('Claude 비용 상한');
+    expect(daily.href).toBe('/admin/settings');
+    expect(daily.details).toContain('모의 실행');
+    expect(daily.details).toContain('하루 비용 상한 · 4.01 USD · 2026-12-16 KST');
+    expect(daily.details).toContain(copy.adminAlertsClaudeHeadroom);
+    expect(daily.details).not.toContain(copy.adminAlertsClaudeReached);
+    const monthly = inbox('claude_budget_limit', {
+      period: 'monthly',
+      periodStart: '2026-12',
+      limitUsd: 1000,
+      reason: 'reached',
+      fake: false,
+    });
+    expect(monthly.details).not.toContain('모의 실행');
+    expect(monthly.details).toContain('월 비용 상한 · 1,000.00 USD · 2026-12 KST');
+    expect(monthly.details).toContain(copy.adminAlertsClaudeReached);
+  });
+
+  it.each([
+    ['market_maker_fault', 'execution_failed', copy.marketMakerFaultExecution],
+    ['market_maker_fault', 'retry_exhausted', copy.marketMakerFaultRetry],
+    ['market_maker_protection', 'directional_flow', copy.adminAlertsDirectionalFlow],
+    ['market_maker_protection', 'cumulative_risk', copy.adminAlertsCumulativeRisk],
+    ['market_maker_protection', 'trial_timeout', copy.adminAlertsTrialTimeout],
+    ['market_maker_protection', 'trial_exhausted', copy.adminAlertsTrialExhausted],
+  ])('links %s for %s to the affected market', (type, reason, message) => {
+    const fault = type === 'market_maker_fault';
+    const alert = inbox(type, {
+      reason,
+      marketId: marketId.toUpperCase(),
+      eventId: '19',
+      runId: watch.id,
+    });
+    expect(alert.title).toBe(fault ? '봇 실행 장애' : '봇 보호 상태 진입');
+    expect(alert.details).toContain(message);
+    expect(alert.details).toContain(fault ? '실행 ID ' + watch.id : '보호 기록 번호 19');
+    expect(alert.href).toBe('/admin/markets/' + marketId);
+    expect(
+      inbox(type, {
+        marketId: '../issues',
+        reason: 'private-note',
+        runId: 'private-note',
+        eventId: 'private-note',
+      }),
+    ).toEqual({
+      title: alert.title,
+      details: undefined,
+      href: undefined,
+    });
+  });
+
+  it('retains exact loss totals, zeroes, and the partial-sum warning', () => {
+    const loss = inbox('market_maker_loss_budget', {
+      budgetCoin: '500000',
+      realizedCoin: '0',
+      reservedCoin: '9007199254740993',
+      partial: true,
+    });
+    expect(loss.title).toBe('봇 누적 손실 예산 도달');
+    expect(loss.details).toContain('중단 당시 예산 500,000 Coin');
+    expect(loss.details).toContain('종료 시장 실현 손실 0 Coin');
+    expect(loss.details).toContain('진행 시장 예약 위험 9,007,199,254,740,993 Coin');
+    expect(loss.details).toContain(copy.makerConsoleLimitPartial);
+    expect(loss.href).toBe('/admin/market-makers');
+    expect(
+      inbox('market_maker_loss_budget', {
+        budgetCoin: '0xFF',
+        realizedCoin: 'NaN',
+        partial: 'true',
+      }).details,
+    ).toBeUndefined();
+  });
+
+  it.each([
+    ['stale', copy.adminAlertsCollectionStale],
+    ['failures', copy.adminAlertsCollectionFailures],
+  ])(
+    'links the numeric source of a %s collection alert without printing its feed',
+    (reason, message) => {
+      const alert = inbox('collection_stale', { reason, sourceId: 28, feedUrl: 'private-note' });
+      expect(alert.title).toBe('출처 수집 점검');
+      expect(alert.details).toContain(message);
+      expect(alert.details).toContain('출처 ID 28');
+      expect(alert.href).toBe('/admin/sources');
+    },
+  );
+
+  it.each(['09:00', '18:00'])(
+    'uses the scheduled %s KST slot plus both counts even on a delayed run',
+    (hour) => {
+      const slot = '2026-12-15 ' + hour;
+      const digest = inbox('operations_digest', {
+        slot,
+        unreviewedDrafts: 0,
+        pendingReviews: 1234,
+      });
+      expect(digest.title).toBe('운영 요약');
+      expect(digest.details).toContain(slot + ' KST');
+      expect(digest.details).toContain('미검토 초안 0건');
+      expect(digest.details).toContain('검수 대기 1,234건');
+      expect(digest.href).toBe('/admin/markets/reviews');
+      expect(digest.drafts).toBe('/admin/markets?status=draft');
+      expect(
+        inbox('operations_digest', {
+          slot: 'private-note',
+          unreviewedDrafts: -1,
+          pendingReviews: '0',
+        }).details,
+      ).toBeUndefined();
+    },
+  );
+});

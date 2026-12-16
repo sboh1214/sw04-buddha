@@ -35,6 +35,7 @@ async function classify(
   approvalId: string,
   options: ClassifierConfig,
   active?: () => boolean,
+  urgentRequest = false,
 ): Promise<IssueDecision | undefined> {
   const eligibleIds = (await readCollectionSources(db)).map((source) => source.id);
   const candidates = await db
@@ -99,6 +100,7 @@ async function classify(
     },
     [approvalId, ...candidates.map((c) => c.approvalId)],
     active,
+    urgentRequest,
   );
   if (result.status === 'deferred') return;
   const receipt = { runId: result.runId, approvalId };
@@ -142,6 +144,7 @@ export async function triageItem(
     redirected: boolean;
     options: ClassifierConfig;
     active?: () => boolean;
+    urgentRequest?: true;
   },
   report?: (classification: IssueDecision['classification']) => void,
 ) {
@@ -189,7 +192,7 @@ export async function triageItem(
     item.sourceName === source.name &&
     /^https:\/\//i.test(source.feedUrl);
   const decision: IssueDecision | undefined = authorized
-    ? await classify(db, verified, body, review.id, options, input.active)
+    ? await classify(db, verified, body, review.id, options, input.active, input.urgentRequest)
     : { classification: 'skipped_unapproved' };
   // If the first worker settled before it could attach its result, recover the
   // saved IDs under the observation lock and use this body's calendar terms.

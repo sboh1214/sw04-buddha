@@ -1,6 +1,8 @@
 import {
   clockTimestamp,
   enqueueAdminAlert,
+  enqueueGenerationFailure,
+  URGENT_DRAFT_VERSION_SUFFIX,
   getReleaseSettings,
   loadSemanticInput,
   loadSeriesPlanInput,
@@ -62,9 +64,10 @@ type ArticleTask = (
   z.infer<typeof articleTaskSchema> | { article: null; approvalIds: readonly [] }
 ) & {
   active: (() => boolean) | undefined;
+  urgentRequest: boolean;
 };
 type RunResult = { runId: string; status: Status; classification?: ClassificationResult };
-type DraftTask = { observation: DraftObservation; active: () => boolean };
+type DraftTask = { observation: DraftObservation; active: () => boolean; urgentRequest: boolean };
 const deferred = { status: 'deferred' } as const;
 type Deferred = typeof deferred & { scope?: DraftDeferral };
 const stopScan = { ...deferred, scope: 'scan' } as const;
@@ -218,7 +221,8 @@ async function admit(
       input.kind === 'weekly'
         ? WEEKLY_PROMPT_VERSION
         : drafting
-          ? DRAFT_PROMPT_VERSION
+          ? DRAFT_PROMPT_VERSION +
+            (drafting.urgentRequest || plan?.urgent ? URGENT_DRAFT_VERSION_SUFFIX : '')
           : semantic
             ? SEMANTIC_PROMPT_VERSION
             : task === undefined
@@ -331,10 +335,15 @@ export function runArticleClassification(
   article: ClassificationInput,
   approvalIds: readonly string[],
   active?: () => boolean,
+  urgentRequest = false,
 ): Promise<ArticleResult> {
   // Project and copy the complete approved input before the first asynchronous wait.
   const snapshot = articleTaskSchema.safeParse({ article, approvalIds }).data;
-  const task: ArticleTask = { ...(snapshot ?? { article: null, approvalIds: [] }), active };
+  const task: ArticleTask = {
+    ...(snapshot ?? { article: null, approvalIds: [] }),
+    active,
+    urgentRequest,
+  };
   return run(db, { runId, kind: 'classification', trigger: 'scheduled' }, options, task);
 }
 
@@ -346,8 +355,10 @@ export function runIssueDraft(
   options: Options,
   observation: DraftObservation,
   active: () => boolean,
+  urgentRequest = false,
 ): Promise<ArticleResult> {
   const drafting = {
+    urgentRequest,
     observation: { ...observation, observedAt: new Date(observation.observedAt) },
     active,
   };
@@ -455,6 +466,16 @@ async function run(
       },
       0n,
     );
+    if (!budget.fake && (status === 'provider_error' || status === 'invalid_response')) {
+      const failureReason =
+        reply.status === 'invalid_response' && reply.refused === true
+          ? 'refusal'
+          : drafting && candidate && reply.status === 'succeeded'
+            ? 'draft_rejected'
+            : undefined;
+      const urgentRequest = task?.urgentRequest ?? false;
+      await enqueueGenerationFailure(tx, runId, failureReason, urgentRequest);
+    }
   });
   if (task && reply.status === 'succeeded' && reply.classification) {
     return { runId, status, classification: reply.classification };

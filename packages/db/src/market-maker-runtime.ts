@@ -13,7 +13,11 @@ import {
   runsM15Rules,
   type ReleaseSettingsRegistry,
 } from '@buddha/shared';
+import { enqueueAdminAlert } from './admin-alerts.js';
 import type { Db } from './client.js';
+import { ledgerHeldMarketSql } from './ledger-held-markets.js';
+import { monitorMakerIncident } from './market-maker-alerts.js';
+import { adminMakerAssetsValidSql } from './market-maker-operation.js';
 import {
   marketMakerRuntime,
   marketMakerRuns,
@@ -409,6 +413,36 @@ export async function recordMarketMakerRun(tx: Tx, input: RecordMarketMakerRunIn
     })
     .where(eq(marketMakerRuntime.marketId, input.marketId))
     .returning();
+  // #450. The market lock serializes the first error and a possible later
+  // retry stop. A failed cleanup of a stopped bot is neither transition.
+  // Normal waits (including #415) and stale/lost commit replies stay silent.
+  if (
+    input.outcome === 'error' &&
+    current.desiredEnabled &&
+    (current.state !== 'error' || stopping)
+  ) {
+    const { marketId } = input;
+    // A cycle can fail on damaged assets before the audit runs. Leave those
+    // incidents to #423 and its list-only policy (ADR-0215 I-11).
+    await monitorMakerIncident(tx, async (savepoint) => {
+      const [market] = await savepoint
+        .select({
+          active: sql<boolean>`${markets.status} IN ('open', 'paused') AND ${markets.closeAt} > ${now}`,
+          held: ledgerHeldMarketSql(sql`${marketId}::uuid`),
+          valid: adminMakerAssetsValidSql(marketId),
+        })
+        .from(markets)
+        .where(eq(markets.id, marketId));
+      if (!market?.active || market.held || !market.valid) return;
+      const runId = run!.id;
+      await enqueueAdminAlert(savepoint, {
+        type: 'market_maker_fault',
+        eventKey: `market:${marketId}:run:${runId}`,
+        urgency: 'urgent',
+        params: { marketId, runId, reason: stopping ? 'retry_exhausted' : 'execution_failed' },
+      });
+    });
+  }
   return { runtime: runtime!, run: run!, stale: false };
 }
 

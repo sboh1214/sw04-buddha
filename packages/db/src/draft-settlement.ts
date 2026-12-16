@@ -11,7 +11,8 @@ import {
   type IssueDraftCandidate,
   type OpenItemsInput,
 } from '@buddha/shared';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, exists, isNotNull, sql } from 'drizzle-orm';
+import { enqueueAdminAlert } from './admin-alerts.js';
 import { readCategorySelectability } from './category-selectability.js';
 import type { Db } from './client.js';
 import { draftSlotAvailable, lockDraftSource, readDraftCategories } from './draft-admission.js';
@@ -29,6 +30,7 @@ import {
   markets,
   marketEvents,
   marketSources,
+  urgentIssueRequests,
 } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -228,6 +230,67 @@ export async function finishIssueDraft(
   return true;
 }
 
+// #450. Both explicit requests and scheduled drafts of urgent issues retain
+// their priority through recovery. Both use the same draft template.
+export const URGENT_DRAFT_VERSION_SUFFIX = '-urgent';
+
+// Called once when a real run settles, including the recovery path. Urgent
+// requests attach issue results only after drafting, possibly after a crash.
+// An outbox failure must never undo known usage or reopen an attempted draft.
+export async function enqueueGenerationFailure(
+  tx: Tx,
+  runId: string,
+  failureReason?: 'refusal' | 'draft_rejected',
+  urgentRequest = false,
+): Promise<void> {
+  try {
+    await tx.transaction(async (savepoint) => {
+      const [receipt] = await savepoint
+        .select({
+          kind: claudeRuns.kind,
+          status: claudeRuns.status,
+          promptVersion: claudeRuns.promptVersion,
+          issueId: attempts.issueId,
+          // A deferred archive is classified under the canonical item ID
+          // before any issue is attached. Only a completed link qualifies.
+          deferred: exists(
+            savepoint
+              .select({ id: urgentIssueRequests.id })
+              .from(urgentIssueRequests)
+              .where(
+                and(
+                  eq(urgentIssueRequests.deferredItemId, claudeRuns.id),
+                  isNotNull(urgentIssueRequests.finishedAt),
+                  eq(urgentIssueRequests.reason, 'archive_pending'),
+                ),
+              ),
+          ),
+        })
+        .from(claudeRuns)
+        .leftJoin(attempts, eq(attempts.runId, claudeRuns.id))
+        .where(and(eq(claudeRuns.id, runId), eq(claudeRuns.fake, false)));
+      if (!receipt) return;
+      const { kind, status, issueId } = receipt;
+      if (status !== 'provider_error' && status !== 'invalid_response') return;
+      const urgent =
+        urgentRequest ||
+        (kind === 'classification' && receipt.deferred === true) ||
+        (kind === 'draft' && receipt.promptVersion.endsWith(URGENT_DRAFT_VERSION_SUFFIX)) ||
+        (issueId !== null && (await readIssueQueue(savepoint, issueId))[0]?.urgent === true);
+      const reason = status === 'invalid_response' ? (failureReason ?? status) : status;
+      await enqueueAdminAlert(savepoint, {
+        type: reason === 'refusal' ? 'generation_refused' : 'generation_failed',
+        eventKey: `claude:${runId}`,
+        urgency: urgent ? 'urgent' : 'regular',
+        params: { kind, urgent, reason, ...(kind === 'draft' && issueId ? { issueId } : {}) },
+      });
+    });
+  } catch {
+    // Never log an exception containing provider, market or recipient data.
+    console.warn('Generation alert could not be recorded');
+  }
+}
+
 // A crashed worker leaves an unanswered dispatch. Keep its entire reservation
 // against both USD limits, but release the draft slot and consume the single
 // manual request exactly as a provider failure would. The spend lock excludes
@@ -253,6 +316,7 @@ export async function recoverAbandonedDrafts(db: Db) {
         .update(claudeRuns)
         .set({ status: 'provider_error', finishedAt: await clockTimestamp(tx) })
         .where(eq(claudeRuns.id, id));
+      await enqueueGenerationFailure(tx, id);
     }
   });
 }

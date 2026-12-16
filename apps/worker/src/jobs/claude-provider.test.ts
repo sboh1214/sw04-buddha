@@ -197,12 +197,25 @@ describe('Claude Messages transport (#432)', () => {
     });
   });
 
+  it('keeps usage and a refusal bit, without forwarding refusal text', async () => {
+    const raw = {
+      ...message,
+      stop_reason: 'refusal',
+      content: [{ type: 'text', text: 'sensitive provider explanation' }],
+    };
+    expect(await callClaude(request, transport(raw))).toStrictEqual({
+      status: 'invalid_response',
+      ...counts,
+      refused: true,
+    });
+    expect(await callClaude(request, transport({ ...raw, usage: null }))).toStrictEqual(failed);
+  });
+
   it('retains known usage on malformed, partial, tool or out-of-scope results', async () => {
     for (const change of [
       { role: 'user' },
       { type: 'error' },
       { stop_reason: 'max_tokens' },
-      { stop_reason: 'refusal' },
       { content: [] },
       { content: [text, text] },
       { content: [{ type: 'tool_use', name: 'arbitrary' }, text] },
