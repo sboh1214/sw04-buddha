@@ -6,8 +6,43 @@ import {
   uuidSchema,
 } from '@buddha/shared';
 import { copy } from '@/copy';
+import { adminMarketPath } from './admin-operations';
 import { type AdminAlert, type AdminAlertDelivery } from './api';
 import { marketReviewScreenPath } from './market-review';
+
+/** #423. The transition in this audit is historical. An already paused
+ * or closed market can also report false. Never infer its current state. */
+export function reconciliationAlert(alert: Pick<AdminAlert, 'type' | 'params'>) {
+  if (alert.type !== 'reconciliation_watch') return null;
+  const { cause, automaticPause, resultId } = alert.params;
+  const marketId = uuidSchema.safeParse(alert.params.marketId).data;
+  return {
+    cause: reconciliationCause(cause),
+    pause:
+      typeof automaticPause === 'boolean'
+        ? automaticPause
+          ? copy.adminAlertsAutomaticPause
+          : copy.adminAlertsNoNewPause
+        : null,
+    resultId: typeof resultId === 'string' && /^[1-9]\d*$/.test(resultId) ? resultId : null,
+    market: marketId ? { id: marketId, href: adminMarketPath(marketId) } : null,
+  };
+}
+
+function reconciliationCause(cause: unknown): string {
+  switch (cause) {
+    case 'asset_mismatch':
+      return copy.adminAlertsAssetMismatch;
+    case 'post_close_fill':
+      return copy.reconciliationPostCloseFill;
+    case 'duplicate_payout':
+      return copy.reconciliationDuplicatePayout;
+    case 'duplicate_active_strategy':
+      return copy.reconciliationDuplicateStrategy;
+    default:
+      return copy.adminAlertsReconciliation;
+  }
+}
 
 /** Only explicit draft review alerts may link to an internal review. */
 export function draftReviewAlertLink(alert: Pick<AdminAlert, 'type' | 'params'>) {

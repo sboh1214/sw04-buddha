@@ -83,7 +83,7 @@ describe('NOTIFICATION_TYPES (#113, #53)', () => {
   });
 
   it('words the 시장 five as 54-1 answered, the pause labels as the 공개 판정 기록 shows them', () => {
-    const labels = ['사건 선공개(조기 결과)', '담보·원장 장애', '실질 기준 변경'];
+    const labels = ['사건 선공개(조기 결과)', '담보·원장 장애', '거래 기록 확인', '실질 기준 변경'];
     expect(NOTIFICATION_TYPE_REGISTRY.market_closed.text).toEqual([
       '{market} 거래 마감',
       '{market} 거래 조기 마감',

@@ -1,5 +1,6 @@
 import {
   type RECONCILIATION_FINDING_CODES,
+  type ReconciliationFinding,
   reconciliationTargetSchema,
   type ReconciliationTarget,
 } from '@buddha/shared';
@@ -45,10 +46,21 @@ export const RECONCILIATION_FINDING_LABEL: Record<
   unexpected_settlement_records: copy.reconciliationFindingUnexpectedSettlement,
   pair_ledger: copy.reconciliationFindingPairLedger,
   settled_live_orders: copy.reconciliationFindingSettledOrders,
+  post_close_fill: copy.reconciliationPostCloseFill,
+  duplicate_payout: copy.reconciliationDuplicatePayout,
+  duplicate_active_strategy: copy.reconciliationDuplicateStrategy,
   ledger_account_missing: copy.reconciliationFindingAccountMissing,
   supply_balance: copy.reconciliationFindingSupplyBalance,
   supply_ledger_copy: copy.reconciliationFindingSupplyCopy,
 };
+
+export function reconciliationFindingLabel(
+  finding: Pick<ReconciliationFinding, 'code' | 'detail'>,
+) {
+  return finding.code === 'pair_ledger' && finding.detail?.startsWith('settlement:payout:')
+    ? copy.reconciliationFindingUnmatchedPayout
+    : RECONCILIATION_FINDING_LABEL[finding.code];
+}
 
 export type ReconciliationInputKind = 'market' | 'user' | 'account' | 'supply';
 export type RecoveryAction = 'request' | 'approve' | 'reject' | 'retract';

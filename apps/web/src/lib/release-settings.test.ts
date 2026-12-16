@@ -480,6 +480,7 @@ describe('releaseSettingApprovalSummary (#331)', () => {
       copy.adminReleaseSettingRuleObservation,
     );
     expect(summary('order.accepting')).toBe(copy.adminReleaseSettingRuleIntake);
+    expect(summary('reconciliation.auto_pause')).toBe(copy.adminReleaseSettingRuleAutoPause);
     expect(summary('retention.notifications')).toBe(copy.adminReleaseSettingRuleRetention);
     expect(summary('grant.start_coin')).toBe(copy.adminReleaseSettingRuleLower);
     expect(summary('grant.regrant_wait_hours')).toBe(copy.adminReleaseSettingRuleHigher);
@@ -623,6 +624,40 @@ describe('releaseSettingChangePreview (#331)', () => {
       ).toMatchObject({ path: 'two_admin', basis: 'approved_target' });
     },
   );
+
+  it('previews enabling, disabling, resetting and approving automatic pauses (#423)', () => {
+    const flag = shipped('reconciliation.auto_pause', {
+      valueSchema: { type: 'boolean' },
+      status: 'undecided',
+      value: null,
+    });
+    const on = { ...flag, status: 'test', value: true } as const;
+    expect(
+      releaseSettingChangePreview({ status: 'test', value: 'true' }, flag, [flag]),
+    ).toMatchObject({
+      path: 'one_admin',
+      basis: 'enter_tightens',
+    });
+    for (const item of [flag, on])
+      expect(
+        releaseSettingChangePreview({ status: 'test', value: 'false' }, item, [item]),
+      ).toMatchObject({
+        path: 'two_admin',
+        basis: item === flag ? 'enter_value' : 'increase',
+      });
+    expect(releaseSettingChangePreview({ status: 'undecided', value: '' }, on, [on])).toMatchObject(
+      {
+        path: 'two_admin',
+        basis: 'undecided_loosens',
+      },
+    );
+    expect(
+      releaseSettingChangePreview({ status: 'approved', value: 'true' }, on, [on]),
+    ).toMatchObject({
+      path: 'two_admin',
+      basis: 'approved_target',
+    });
+  });
 
   it('previews the planned-risk switch and keeps false distinct from undecided (#412)', () => {
     const flag = shipped('market_maker.use_planned_risk', {

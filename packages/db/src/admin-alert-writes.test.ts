@@ -65,7 +65,13 @@ const TABLES = {
   adminAlerts: 'admin_alerts',
   adminAlertDeliveries: 'admin_alert_deliveries',
 } as const;
-type Table = keyof typeof TABLES;
+const SQL_NAMES = {
+  ...TABLES,
+  releaseSettings: 'release_settings',
+  marketLiquidityVersions: 'market_liquidity_versions',
+  marketMakerControls: 'market_maker_controls',
+} as const;
+type Table = keyof typeof SQL_NAMES;
 
 /** The names `source` refers to `table` by: its own, and each `const name = (schema.)table;`. */
 function handlesOf(source: string, table: Table): string[] {
@@ -75,6 +81,9 @@ function handlesOf(source: string, table: Table): string[] {
     'g',
   );
   for (const match of source.matchAll(alias)) names.push(match[1]!);
+  // Both import { table as name } and const { table: name } = schema.
+  const renamed = new RegExp(String.raw`\b${table}\s*(?:as\s+|:\s*)(\w+)`, 'g');
+  for (const match of source.matchAll(renamed)) names.push(match[1]!);
   return names;
 }
 
@@ -83,14 +92,14 @@ type Write = 'insert' | 'update' | 'delete';
 /** Whether `source` writes `table` that way: a builder call or a raw statement. */
 function writes(source: string, table: Table, write: Write): boolean {
   const handles = handlesOf(source, table).join('|');
-  const builder = new RegExp(String.raw`\.${write}\(\s*(?:schema\.)?(?:${handles})\s*\)`);
+  const builder = new RegExp(String.raw`\.${write}\s*\(\s*(?:\w+\.)?(?:${handles})\s*\)`);
   const keyword = {
-    insert: String.raw`INSERT\s+INTO`,
+    insert: String.raw`(?:INSERT|MERGE)\s+INTO`,
     update: String.raw`UPDATE(?:\s+ONLY)?`,
     delete: String.raw`(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?(?:\s+ONLY)?)`,
   }[write];
   const raw = new RegExp(
-    String.raw`\b${keyword}\s+(?:\$\{\s*(?:schema\.)?(?:${handles})\s*\}|(?:public\.)?"?${TABLES[table]}\b(?!_))`,
+    String.raw`\b${keyword}\s+(?:\$\{\s*(?:schema\.)?(?:${handles})\s*\}|(?:"?public"?\.)?"?${SQL_NAMES[table]}\b(?!_))`,
     'i',
   );
   return builder.test(source) || raw.test(source);
@@ -109,6 +118,13 @@ const NAMES_TEMPLATE_FUNCTION = /\b(?:adminAlertEmail|adminAlertSms|devAdminAler
 
 const WRITE_PATH = 'packages/db/src/admin-alerts.ts';
 const DISPATCHER = 'apps/api/src/admin-alerts/admin-alert-dispatcher.ts';
+
+const sources = productionSources();
+const where = (test: (source: string) => boolean) =>
+  sources
+    .filter(({ source }) => test(source))
+    .map(({ path }) => path)
+    .sort();
 
 describe('who writes and who sends admin alerts (#397, ADR-0218; static)', () => {
   it('matches each way to write, send or build, and nothing else (positive and negative controls)', () => {
@@ -208,13 +224,6 @@ describe('who writes and who sends admin alerts (#397, ADR-0218; static)', () =>
     }
   });
 
-  const sources = productionSources();
-  const where = (test: (source: string) => boolean) =>
-    sources
-      .filter(({ source }) => test(source))
-      .map(({ path }) => path)
-      .sort();
-
   it('finds the write path, the dispatcher and the senders where they are (the scan is not blind)', () => {
     const paths = sources.map(({ path }) => path);
     for (const path of [
@@ -267,5 +276,103 @@ describe('who writes and who sends admin alerts (#397, ADR-0218; static)', () =>
       'apps/api/src/mail/templates.ts',
       'apps/api/src/sms/templates.ts',
     ]);
+  });
+});
+
+// #423, N07 §10.2. The market watch may pause a market and alert administrators.
+// A low fill rate in the admin observation is never an input to changing a risk
+// limit, even through a helper that has permission to write the policy tables.
+describe('reconciliation watch cannot relax risk limits based on fill rates (#423, static)', () => {
+  const controls = 'packages/db/src/market-maker-control.ts';
+  const liquidity = 'packages/db/src/market-liquidity.ts';
+  const settings = 'apps/api/src/release-settings/release-settings.service.ts';
+
+  it('limits all policy writes to the existing administrative workflows', () => {
+    const writers = (table: Table) =>
+      where(
+        (text) =>
+          writes(text, table, 'insert') ||
+          writes(text, table, 'update') ||
+          writes(text, table, 'delete'),
+      );
+    expect(writers('releaseSettings')).toEqual([settings]);
+    expect(writers('marketLiquidityVersions')).toEqual([liquidity, controls]);
+    expect(writers('marketMakerControls')).toEqual([controls]);
+    expect(
+      where((text) =>
+        /\b(?:applyMarketMakerControl|prepareMarketMakerControlRequest|setMarketLiquidity)\b/.test(
+          text,
+        ),
+      ),
+    ).toEqual([
+      'apps/api/src/admin/market-maker-control.service.ts',
+      'apps/api/src/markets/market-admin.service.ts',
+      liquidity,
+      controls,
+    ]);
+  });
+
+  it('keeps the fill-rate observations in read-only admin metrics and out of worker actions', () => {
+    const backend = sources.filter(({ path }) =>
+      /^(?:apps\/(?:api|worker)|packages\/(?:db|shared))\/src\//.test(path),
+    );
+    expect(backend.map(({ path }) => path)).toEqual(
+      expect.arrayContaining([
+        'apps/worker/src/jobs/reconciliation.ts',
+        'apps/worker/src/jobs/market-maker.ts',
+        'packages/db/src/maker-watch.ts',
+        'packages/db/src/reconciliation-watch.ts',
+        'packages/db/src/reconciliation-audit.ts',
+      ]),
+    );
+    const rate =
+      /\b(?:fillBp|fillRate|fillRatio|fill_rate|fill_ratio|readMarketMakerPeriodMetrics|readMarketMakerMetrics(?:Overview|Page)?)\b/;
+    expect(
+      backend
+        .filter(({ source }) => rate.test(source))
+        .map(({ path }) => path)
+        .sort(),
+    ).toEqual([
+      'apps/api/src/admin/market-maker-metrics.service.ts',
+      'packages/db/src/market-maker-metrics.ts',
+      'packages/db/src/market-maker-period-metrics.ts',
+      'packages/shared/src/market-maker-period-metrics.ts',
+    ]);
+    for (const { path, source } of backend) {
+      if (
+        path.startsWith('apps/worker/') ||
+        /\/(?:reconciliation[^/]*|maker-watch)\.ts$/.test(path)
+      )
+        expect(source, path).not.toMatch(
+          /\b(?:ReleaseSettingsService|MarketMakerControlService|setReleaseSetting)\b/,
+        );
+    }
+  });
+
+  it('detects direct, aliased and SQL limit writes without treating a read as a write', () => {
+    expect(writes('tx.insert(schema.releaseSettings)', 'releaseSettings', 'insert')).toBe(true);
+    expect(
+      writes(
+        'const { marketLiquidityVersions: versions } = schema; tx.insert(versions)',
+        'marketLiquidityVersions',
+        'insert',
+      ),
+    ).toBe(true);
+    expect(
+      writes(
+        'import { releaseSettings as limits } from "./schema"; tx.update(limits)',
+        'releaseSettings',
+        'update',
+      ),
+    ).toBe(true);
+    expect(
+      writes('UPDATE "public"."release_settings" SET value = 100', 'releaseSettings', 'update'),
+    ).toBe(true);
+    expect(
+      writes('sql`MERGE INTO ${schema.marketMakerControls}`', 'marketMakerControls', 'insert'),
+    ).toBe(true);
+    expect(
+      writes('db.select().from(schema.releaseSettings).for("update")', 'releaseSettings', 'update'),
+    ).toBe(false);
   });
 });

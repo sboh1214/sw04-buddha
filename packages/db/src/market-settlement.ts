@@ -342,6 +342,10 @@ export async function settleMarketPositions(
     ...new Map(paying.map((row) => [row.userId, recipients.get(row.userId)!])).values(),
   ]);
   await checkMarketSettlementBooks(tx, market, holdings, records, false);
+  // One VOID recipient can have two legitimate payouts. Even if the caller flushed
+  // this constraint earlier, check the pair only after its binding rows exist (0124).
+  if (result === 'VOID' && paying.length > 0)
+    await tx.execute(sql`SET CONSTRAINTS public.maker_watch_payout DEFERRED`);
   const at = await clockTimestamp(tx);
   const settlements: MarketSettlementResult['settlements'] = [];
   for (const row of pending) {

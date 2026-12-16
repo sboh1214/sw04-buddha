@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { RECONCILIATION_AUTO_PAUSE_SETTING } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { findLedgerAccount, recordLedgerEntry } from './ledger.js';
@@ -8,6 +10,9 @@ import { settleMarketPositions } from './market-settlement.js';
 import { transitionMarket } from './market-transitions.js';
 import { runMarketReconciliation, runSupplyReconciliation } from './reconciliation-audit.js';
 import {
+  adminAlerts,
+  adminAlertDeliveries,
+  makerWatchBaseline,
   balances,
   ledgerEntries,
   marketMakerRecalls,
@@ -25,6 +30,7 @@ import {
   createOpenedMarket,
   createUser,
   createPosition,
+  setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import {
@@ -535,6 +541,13 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     await expect(
       t.db.delete(marketMakerRecalls).where(eq(marketMakerRecalls.marketId, market.id)),
     ).rejects.toThrow();
+    const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: RECONCILIATION_AUTO_PAUSE_SETTING.key,
+      status: 'test',
+      value: true,
+    });
     await fundMarketMakerFunds(t.db, market.id, 10n); // explicit legacy/owner incident helper
     expect(await run(market.id)).toEqual({ outcome: 'unavailable', reason: 'recall_inconsistent' });
     const observed = await audit(market.id);
@@ -543,6 +556,33 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     );
     expect(observed.hold).not.toBeNull();
     expect(await transfers()).toHaveLength(1);
+    await audit(market.id);
+    expect(
+      await t.db.select().from(adminAlerts).where(eq(adminAlerts.type, 'reconciliation_watch')),
+    ).toMatchObject([{ params: { cause: 'asset_mismatch', automaticPause: false } }]);
+    expect((await t.db.select().from(adminAlertDeliveries)).length).toBeGreaterThan(0);
+  });
+  it('baselines funds already remaining after a completed recall and alerts on the next change', async () => {
+    const { market } = await legacyTerminal();
+    await run(market.id);
+    await fundMarketMakerFunds(t.db, market.id, 10n);
+    const baseline = readFileSync(
+      new URL('../drizzle/0124_maker_watch.sql', import.meta.url),
+      'utf8',
+    )
+      .split('--> statement-breakpoint')
+      .find((s) => s.includes('INSERT INTO maker_watch_baseline'))!;
+    await t.asOwner(baseline);
+    expect(await t.db.select().from(makerWatchBaseline)).toMatchObject([
+      { marketId: market.id, code: 'market_maker_recall', detail: 'recall:remaining', delta: '10' },
+    ]);
+    expect((await audit(market.id)).result.passed).toBe(false);
+    const alerts = () =>
+      t.db.select().from(adminAlerts).where(eq(adminAlerts.type, 'reconciliation_watch'));
+    expect(await alerts()).toEqual([]);
+    await fundMarketMakerFunds(t.db, market.id, 1n);
+    await audit(market.id);
+    expect(await alerts()).toMatchObject([{ params: { cause: 'asset_mismatch' } }]);
   });
   it('does not invent completion for an old unbound recall and observes it as an audit failure', async () => {
     const { market } = await legacyTerminal();
@@ -562,5 +602,8 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     expect(await run(market.id)).toEqual({ outcome: 'unavailable', reason: 'recall_inconsistent' });
     expect(await t.db.select().from(marketMakerRecalls)).toEqual([]);
     expect((await audit(market.id)).result.passed).toBe(false);
+    expect(
+      await t.db.select().from(adminAlerts).where(eq(adminAlerts.type, 'reconciliation_watch')),
+    ).toEqual([]);
   });
 });

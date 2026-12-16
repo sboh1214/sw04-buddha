@@ -2051,6 +2051,7 @@ export const copy = {
   // 마감을 당겨야 하는 경우는 실질 기준 변경이다(오너 답 Q2).
   pauseReasonEarlyResult: '사건 선공개(조기 결과)',
   pauseReasonLedgerFailure: '담보·원장 장애',
+  pauseReasonTradeCheck: '거래 기록 확인',
   pauseReasonBasisChange: '실질 기준 변경',
   // 사건 선공개로 멈춘 시장은 재개하지 않고 조기 마감만 한다(오너 답 2026-12-12 '코드에서 막기', ADR-0223).
   pauseReasonEarlyResultHint:
@@ -3599,6 +3600,8 @@ export const copy = {
     '봇 운영 · 관리자 한 명이 사유를 적어 값을 넣거나 바꾸거나 미정으로 돌릴 수 있습니다. 승인됨으로 바꾸려면 다른 관리자의 승인이 필요합니다.',
   adminReleaseSettingRuleClaude:
     'Claude 생성 · 관리자 한 명이 사유를 적어 값을 바로 승인하거나 바꾸거나 미정으로 돌릴 수 있습니다.',
+  adminReleaseSettingRuleAutoPause:
+    '즉시 중단 자동화 · 켜기(참)는 관리자 한 명이 바로 적용합니다. 거짓으로 설정하기, 미정으로 되돌리기, 승인됨으로 바꾸기에는 다른 관리자의 승인이 필요합니다.',
   adminReleaseSettingRuleIntake:
     '주문 접수 · 닫기(거짓·미정)는 관리자 한 명이 바로, 열기(참)는 승인.',
   adminReleaseSettingRuleRetention:
@@ -3781,8 +3784,14 @@ export const copy = {
   // 남는다(ADR-0218 결정 7).
   adminAlerts: '관리자 알림',
   adminAlertsIntro:
-    '운영 중 생긴 일을 관리자에게 알린 기록입니다. 긴급 알림은 SMS로, 정기 알림은 이메일로 보내고, 보냈든 보내지 않았든 모든 알림이 이 목록에 남습니다. 관리자마다 전달 결과를 보이며, 휴대전화 번호와 이메일 주소는 보이지 않습니다. 시각은 한국 시간입니다.',
+    '운영 중 생긴 일을 관리자에게 알린 기록입니다. 발송 대상이 있으면 긴급 알림은 SMS로, 정기 알림은 이메일로 보냅니다. 발송 여부와 관계없이 모든 알림이 이 목록에 남습니다. 관리자마다 전달 결과를 보이며, 휴대전화 번호와 이메일 주소는 보이지 않습니다. 시각은 한국 시간입니다.',
   adminAlertsEmpty: '아직 알림이 없습니다.',
+  adminAlertsReconciliation: '시장 대사 이상 감지',
+  adminAlertsAssetMismatch: '자산·담보 불일치',
+  adminAlertsAutomaticPause: '이번 대사에서 이 시장의 거래를 자동으로 일시 중단했습니다.',
+  adminAlertsNoNewPause: '이번 대사에서 이 시장의 거래를 새로 중단하지 않았습니다.',
+  adminAlertsReconciliationResult: '대사 결과 번호',
+  adminAlertsReconciliationMarket: '시장 상세 보기',
   adminAlertsUrgent: '긴급',
   adminAlertsRegular: '정기',
   adminAlertsChannelSms: 'SMS',
@@ -6852,6 +6861,10 @@ export const copy = {
   reconciliationFindingCollateral: '계약 수량과 담보',
   reconciliationFindingUnexpectedSettlement: '정산 전의 지급 기록',
   reconciliationFindingPairLedger: '계약 발행·소각과 담보 원장',
+  reconciliationFindingUnmatchedPayout: '정산 기록과 연결되지 않은 지급',
+  reconciliationPostCloseFill: '거래 마감 후 체결',
+  reconciliationDuplicatePayout: '중복 지급',
+  reconciliationDuplicateStrategy: '마켓메이커 전략 중복 실행',
   reconciliationFindingSettledOrders: '지급 완료 시장의 대기 주문',
   reconciliationFindingAccountMissing: '사용자 원장 계정 누락',
   reconciliationFindingSupplyBalance: '발행·소멸과 전체 잔고',

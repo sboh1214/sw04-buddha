@@ -31,6 +31,7 @@ import {
   MARKET_MAKER_PROTECTION_SETTINGS,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  RECONCILIATION_AUTO_PAUSE_SETTING,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
   type ReleaseSetting,
   type ReleaseSettingChange,
@@ -181,6 +182,46 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
       expect(error.details).toEqual({ reason });
     }
   }
+
+  it('enables automatic pauses directly but requires a second admin for false, reset or approval (#423)', async () => {
+    const { key } = RECONCILIATION_AUTO_PAUSE_SETTING;
+    const off = { status: 'test', value: false, reason: '관리자 알림만 사용' };
+    const on = { status: 'test', value: true, reason: '시장별 즉시 중단 적용' };
+    expect((await patch(key, { status: 'test', value: true })).statusCode).toBe(400);
+    expect((await patch(key, { ...off, value: 'false' })).statusCode).toBe(400);
+    const first = await request(key, off);
+    expect(first.basis).toBe('enter_value');
+    expect((await decide(first.id, 'approve', a)).statusCode).toBe(409);
+    expect(await rowOf(key)).toBeUndefined();
+    expect((await decide(first.id, 'approve', b)).statusCode).toBe(200);
+    expect(await rowOf(key)).toMatchObject({ status: 'test', value: false, updatedBy: b.id });
+
+    const enabled = await patch(key, on);
+    expect(data<ReleaseSettingChangeResult>(enabled)).toMatchObject({
+      outcome: 'applied',
+      setting: { key, status: 'test', value: true },
+      request: null,
+    });
+    expect((await actions('release_setting_change')).at(-1)?.payload).toMatchObject({
+      key,
+      path: 'one_admin',
+      basis: 'reduce',
+      reason: on.reason,
+    });
+    const approved = await request(key, { ...on, status: 'approved' });
+    expect(approved.basis).toBe('approved_target');
+    expect((await decide(approved.id, 'approve', b)).statusCode).toBe(200);
+    const disabled = await request(key, off);
+    expect(disabled.basis).toBe('increase');
+    expect(await itemOf(key)).toMatchObject({ status: 'approved', value: true });
+    expect((await decide(disabled.id, 'approve', b)).statusCode).toBe(200);
+    const reset = await request(key, { status: 'undecided', reason: '미정으로 복귀' });
+    expect(reset.basis).toBe('undecided_loosens');
+    expect(await itemOf(key)).toMatchObject({ status: 'test', value: false });
+    expect((await decide(reset.id, 'approve', b)).statusCode).toBe(200);
+    expect(await rowOf(key)).toMatchObject({ status: 'undecided', value: null, updatedBy: b.id });
+    expect(await rowOf(ACCEPTING)).toBeUndefined();
+  });
 
   describe('maker timing approvals (#426)', () => {
     const ttl = BOT_ORDER_TTL_SECONDS_SETTING.key;

@@ -87,6 +87,10 @@ export const ledgerEntries = pgTable(
     index('ledger_entries_market_capital_idx')
       .on(t.marketId, t.id)
       .where(sql`${t.type} IN ('BOT_ALLOCATION', 'BOT_RECALL', 'RECONCILIATION_CORRECTION')`),
+    // #423. A holder's payouts for a market, including both outcomes under VOID.
+    index('ledger_entries_market_payout_idx')
+      .on(t.marketId, t.toAccountId, t.id)
+      .where(sql`${t.type}='SETTLEMENT_PAYOUT'`),
     index('ledger_entries_ref_type_ref_id_idx').on(t.refType, t.refId),
     /**
      * One forfeiture per closed account (#140, '탈퇴 소멸'): its entry refers to the account itself

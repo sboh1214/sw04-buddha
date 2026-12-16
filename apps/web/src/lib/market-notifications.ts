@@ -39,7 +39,10 @@ export function marketClosedTitle(params: MarketClosedParams): string {
 export function marketPausedTitle(params: MarketPausedParams): string {
   return fillNotificationText(copy.notificationMarketPaused, {
     market: params.marketTitle,
-    reason: PAUSE_REASON_LABEL[params.reason],
+    reason:
+      params.tradeCheck && params.reason === 'ledger_failure'
+        ? copy.pauseReasonTradeCheck
+        : PAUSE_REASON_LABEL[params.reason],
   });
 }
 
@@ -50,7 +53,10 @@ export function marketPausedTitle(params: MarketPausedParams): string {
 export function marketResumedTitle(params: MarketResumedParams): string {
   return fillNotificationText(copy.notificationMarketResumed, {
     market: params.marketTitle,
-    reason: PAUSE_REASON_LABEL[params.reason],
+    reason:
+      params.tradeCheck && params.reason === 'ledger_failure'
+        ? copy.pauseReasonTradeCheck
+        : PAUSE_REASON_LABEL[params.reason],
   });
 }
 

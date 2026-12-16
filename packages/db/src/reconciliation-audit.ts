@@ -5,6 +5,7 @@ import {
   LEDGER_MINT_TYPES,
   MARKET_SCAN_BATCH_MAX,
   RECONCILIATION_SYSTEM_PAUSE_NOTE,
+  RECONCILIATION_WATCH_PAUSE_NOTE,
   type MarketStatusEvent,
   type ReconciliationFinding,
   type ReconciliationSource,
@@ -13,6 +14,8 @@ import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { isHumanAccountSql, isHumanAccountTypeSql } from './account-types.js';
 import type { Db } from './client.js';
 import { checkMarketSettlementBooks } from './market-settlement.js';
+import { freshAssetCategories, marketWatch, readAutoPausePolicy } from './reconciliation-watch.js';
+import { makerWatchDueSql } from './maker-watch.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
 import { transitionMarket } from './market-transitions.js';
 import { lockReconciliationUserKey } from './reconciliation-holds.js';
@@ -20,6 +23,7 @@ import {
   auditFailures,
   balances,
   ledgerAccounts,
+  makerWatchPositionRevisions,
   marketPauses,
   markets,
   positions,
@@ -59,6 +63,7 @@ export interface ReconciliationRun {
 
 /** `ReconciliationRun.systemPause`: what the notices of an automatic pause need (#54 B′). */
 export interface ReconciliationSystemPause {
+  tradeCheck?: true;
   marketId: string;
   slug: string;
   title: string;
@@ -264,13 +269,16 @@ async function keepHold(
  * audit or many. No per-market round trips for open/paused markets. */
 async function loadMarketChecks(tx: Tx, ids: string[]) {
   const locked = await tx
-    .select()
+    .select({ market: markets, revision: makerWatchPositionRevisions.revision })
     .from(markets)
+    .leftJoin(makerWatchPositionRevisions, eq(makerWatchPositionRevisions.marketId, markets.id))
     .where(inArray(markets.id, ids))
     .orderBy(markets.id)
-    .for('update');
+    .for('update', { of: markets });
   if (locked.length !== ids.length)
-    throw new Error(`Market ${ids.find((id) => !locked.some((m) => m.id === id))} not found`);
+    throw new Error(
+      `Market ${ids.find((id) => !locked.some((m) => m.market.id === id))} not found`,
+    );
   const accounts = await tx
     .select()
     .from(ledgerAccounts)
@@ -342,6 +350,8 @@ async function loadMarketChecks(tx: Tx, ids: string[]) {
     id: string;
     live: string;
     principal: string;
+    payout: boolean;
+    evidence: boolean;
     cursor: string;
     recall: string[];
     held: boolean;
@@ -349,21 +359,21 @@ async function loadMarketChecks(tx: Tx, ids: string[]) {
     SELECT m.id, ${ledgerHeldMarketSql(sql`m.id`)} AS held,
     (SELECT count(*)::text FROM orders o JOIN "user" u ON u.id=o.user_id WHERE o.market_id=m.id
       AND o.status IN ('open','partially_filled') AND NOT ${isHumanAccountSql(sql`u.id`)}) AS live,
-    l.principal, l.cursor, ARRAY(SELECT issue::text FROM public.market_maker_recall_findings(m.id) AS issue) AS recall
+    l.principal, l.cursor, l.payout, EXISTS(SELECT FROM maker_watch_evidence e WHERE e.market_id=m.id) AS evidence, ARRAY(SELECT issue::text FROM public.market_maker_recall_findings(m.id) AS issue) AS recall
     FROM markets m CROSS JOIN LATERAL (
       SELECT coalesce(sum(CASE WHEN type='PAIR_MINT_COLLATERAL' THEN amount_coin
         WHEN type='PAIR_BURN_RETURN' THEN -amount_coin ELSE 0 END),0)::text AS principal,
-        coalesce(max(id),0)::text AS cursor FROM ledger_entries WHERE market_id=m.id
+        coalesce(bool_or(type='SETTLEMENT_PAYOUT'),false) AS payout, coalesce(max(id),0)::text AS cursor FROM ledger_entries WHERE market_id=m.id
     ) l WHERE ${inArray(sql`m.id`, ids)}`);
   const byMarket = new Map(summaries.map((row) => [row.id, row]));
   const balancesByMarket = Map.groupBy(books, (b) => b.marketId);
   const lots = Map.groupBy(holdings, (p) => p.marketId);
   const settlements = Map.groupBy(records, (r) => r.marketId);
   const issues = Map.groupBy(locks, (r) => r.market_id);
-  return locked.map((market) => ({
+  return locked.map(({ market, revision }) => ({
     market,
     closedOwners,
-    stats: byMarket.get(market.id)!,
+    stats: { ...byMarket.get(market.id)!, positionRevision: revision?.toString() ?? null },
     books: balancesByMarket.get(market.id) ?? [],
     holdings: lots.get(market.id) ?? [],
     records: settlements.get(market.id) ?? [],
@@ -389,6 +399,9 @@ async function checkMarket(
     findings.push({ code: 'market_maker_account_missing', expected: 'present', actual: 'missing' });
   let yes = 0n,
     no = 0n;
+  // A restored position can lose its settled flag, but the permanent
+  // settlement still retires precisely this holder and outcome.
+  const retired = new Set(records.map((r) => `${r.userId}:${r.outcome}`));
   for (const p of holdings) {
     if (p.qty > 0 && closedOwners.has(p.userId))
       findings.push({
@@ -406,12 +419,15 @@ async function checkMarket(
       });
     if (p.outcome === 'YES') yes += BigInt(p.qty);
     else no += BigInt(p.qty);
-    if (p.settled && (p.qty !== 0 || p.costBasisCoin !== 0n))
+    if (
+      (p.qty !== 0 || p.costBasisCoin !== 0n || p.lockedQty !== 0) &&
+      (p.settled || retired.has(`${p.userId}:${p.outcome}`))
+    )
       findings.push({
         code: 'retired_position',
         expected: '0',
         actual: String(p.qty),
-        detail: p.userId,
+        detail: `${p.userId}:${p.outcome}`,
       });
   }
   const collateral = books.find((b) => b.kind === 'market_collateral');
@@ -464,6 +480,7 @@ async function checkMarket(
     ledgerCursor: Number(stats.cursor),
     findings,
     facts: {
+      positionRevision: stats.positionRevision,
       liveMakerOrders: stats.live,
       yesQty: String(yes),
       noQty: String(no),
@@ -495,6 +512,29 @@ async function checkMarket(
   };
 }
 
+// Even a passing audit can emit an alert for an unmatched early payout.
+// Persist the triggering categories alongside its watch on both paths.
+async function observeMarket(tx: Tx, check: MarketCheck, audit: AuditInput, autoPause: boolean) {
+  const { market, stats, books } = check;
+  const earlyPayout = market.status !== 'settling' && market.status !== 'settled' && stats.payout;
+  const observation = await marketWatch(
+    tx,
+    market.id,
+    audit.checkedAt,
+    audit.findings,
+    autoPause,
+    earlyPayout,
+  );
+  audit.facts.watch = observation.watch;
+  if (observation.freshAssets.length) {
+    audit.facts.newMismatchCategories = freshAssetCategories(
+      observation.freshAssets,
+      books.find((book) => book.kind === 'market_collateral')?.accountId,
+    );
+  }
+  return observation;
+}
+
 /** #426. Only the all-passing branch can commit. The caller aborts the
  * surrounding transaction on any mismatch, including a prior hold. */
 export async function reconcileTradingBatch(
@@ -504,30 +544,50 @@ export async function reconcileTradingBatch(
 ): Promise<boolean> {
   if (!ids.length) return true;
   await lockMarkets(tx, ids, { batch: true });
+  const autoPause = await readAutoPausePolicy(tx);
   // Each evidence row binds a dozen values. Keep the parameter count and
   // in-memory holdings bounded per audit pass. The caller rolls back all
   // earlier passes when even the very last market fails.
   const batchSize = 500;
   for (let first = 0; first < ids.length; first += batchSize) {
-    if (!(await checkTradingBatch(tx, ids.slice(first, first + batchSize), actorId))) return false;
+    if (!(await checkTradingBatch(tx, ids.slice(first, first + batchSize), actorId, autoPause)))
+      return false;
   }
   return true;
 }
 
-async function checkTradingBatch(tx: Tx, ids: string[], actorId: string) {
+async function checkTradingBatch(tx: Tx, ids: string[], actorId: string, autoPause: boolean) {
   const checks = await loadMarketChecks(tx, ids);
   const at = await clockTimestamp(tx);
   const rows = [];
+  const observed = new Map<string, Awaited<ReturnType<typeof marketWatch>>>();
   for (const check of checks) {
     if (check.stats.held || !['open', 'paused'].includes(check.market.status)) return false;
     const audit = await checkMarket(tx, check, { source: 'manual', actorId }, at);
     if (audit.findings.length || audit.facts.liveMakerOrders !== '0') return false;
+    // No ledger discrepancies remain in a passing batch. Only a book
+    // with immutable evidence or early payouts needs historical comparison.
+    const { id } = check.market;
+    if (check.stats.evidence || check.stats.payout) {
+      const observation = await observeMarket(tx, check, audit, autoPause);
+      if (observation.blocking.length) return false;
+      observed.set(id, observation);
+    } else {
+      audit.facts.watch = {
+        postCloseFill: null,
+        duplicateStrategy: null,
+        duplicatePayout: null,
+        assets: [],
+        baseline: [],
+      };
+    }
     rows.push({ ...audit, passed: true });
   }
   const saved = await tx
     .insert(reconciliationResults)
     .values(rows)
-    .returning({ id: reconciliationResults.id });
+    .returning({ id: reconciliationResults.id, marketId: reconciliationResults.marketId });
+  for (const row of saved) await observed.get(row.marketId!)?.notify(row.id, false);
   return saved.length === ids.length;
 }
 
@@ -537,10 +597,15 @@ export async function runMarketReconciliation(
   options: ReconciliationOptions,
 ): Promise<ReconciliationRun> {
   await lockMarket(tx, marketId);
-  const [check] = await loadMarketChecks(tx, [marketId]);
-  const { market } = check!;
+  // Snapshot once before any book reads or balance-lock waits.
+  const autoPause = await readAutoPausePolicy(tx);
+  const check = (await loadMarketChecks(tx, [marketId]))[0]!;
+  const { market } = check;
   const at = await clockTimestamp(tx);
-  const audit = await checkMarket(tx, check!, options, at);
+  const audit = await checkMarket(tx, check, options, at);
+  const observation = await observeMarket(tx, check, audit, autoPause);
+  const watchOnly = audit.findings.length === 0 && observation.blocking.length > 0;
+  audit.findings.push(...observation.blocking);
   const result = await saveResult(tx, audit);
   const [legacy] = await tx
     .select({ id: marketPauses.id })
@@ -576,7 +641,7 @@ export async function runMarketReconciliation(
       id: pauseId,
       marketId,
       reason: 'ledger_failure',
-      note: RECONCILIATION_SYSTEM_PAUSE_NOTE,
+      note: watchOnly ? RECONCILIATION_WATCH_PAUSE_NOTE : RECONCILIATION_SYSTEM_PAUSE_NOTE,
       pausedAt: at,
       pausedBy: null,
       pauseEventId: eventId,
@@ -599,8 +664,16 @@ export async function runMarketReconciliation(
       ts: at.toISOString(),
     };
     // #54 B′: what the owner's notices name; no audience read or input here (54-5).
-    systemPause = { marketId, slug: market.slug, title: market.title, eventId, at };
+    systemPause = {
+      marketId,
+      slug: market.slug,
+      title: market.title,
+      eventId,
+      at,
+      ...(watchOnly ? { tradeCheck: true } : {}),
+    };
   }
+  await observation.notify(result.id, systemPause !== null);
   return { result, hold: hold ?? null, statusEvent, systemPause };
 }
 
@@ -716,9 +789,35 @@ export async function selectDueMarketReconciliationIds(
 ): Promise<string[]> {
   const limit = options.limit ?? MARKET_SCAN_BATCH_MAX;
   const { rows } = await reader.execute<{ id: string }>(sql`SELECT m.id FROM markets m
-    LEFT JOIN LATERAL (SELECT r.id,r.passed,r.ledger_cursor,r.checked_at FROM reconciliation_results r
+    LEFT JOIN maker_watch_position_revisions p ON p.market_id=m.id
+    LEFT JOIN LATERAL (SELECT r.id,r.passed,r.ledger_cursor,r.checked_at,r.facts FROM reconciliation_results r
       WHERE r.target_key='market:'||m.id::text ORDER BY r.id DESC LIMIT 1) r ON true
     WHERE r.id IS NULL OR NOT r.passed OR EXISTS(SELECT 1 FROM ledger_entries e WHERE e.market_id=m.id AND e.id>r.ledger_cursor)
+      -- An unbacked order or a damaged account need not advance the
+      -- ledger cursor or even the timestamp on the corresponding balance.
+      OR EXISTS(SELECT 1 FROM ledger_accounts a LEFT JOIN balances b ON b.account_id=a.id
+        WHERE a.market_id=m.id AND (b.updated_at>r.checked_at OR b.account_id IS NULL
+          OR b.available_coin::numeric+b.locked_coin<>b.ledger_coin
+          -- Restoring an earlier copy can roll back both totals and updated_at.
+          -- A passing audit already verified each carried balance against its ledger.
+          OR (r.facts->'accounts' @> jsonb_build_array(jsonb_build_object(
+            'accountId',a.id::text,'ledgerCoin',b.ledger_coin::text))) IS NOT TRUE
+          OR (a.kind='market_collateral' AND b.locked_coin<>0)
+          OR (a.kind='market_maker_funds' AND b.locked_coin<>(
+            SELECT coalesce(sum(o.protected_limit_price::bigint*(o.qty-o.filled_qty)),0)
+            FROM orders o WHERE o.market_id=m.id AND o.user_id=a.owner_id AND o.side='buy'
+              AND o.status IN ('open','partially_filled')))))
+      -- Even a member bid with no market ledger entries or position
+      -- changes violates the settled market's empty-book requirement.
+      OR EXISTS(SELECT 1 FROM orders o
+        WHERE o.market_id=m.id AND o.status IN ('open','partially_filled')
+          AND (m.status='settled' OR (NOT ${isHumanAccountSql(sql`o.user_id`)}
+            AND NOT EXISTS(SELECT 1 FROM ledger_accounts a WHERE a.market_id=m.id AND a.kind='market_maker_funds'))))
+      -- Revisit each pre-0124 audit once, even before the first position
+      -- revision. An explicit JSON null means this market was checked.
+      OR NOT (r.facts ? 'positionRevision')
+      OR p.revision::text IS DISTINCT FROM r.facts->>'positionRevision'
+      OR ${makerWatchDueSql(sql`m.id`, sql`r.facts`)}
     ORDER BY r.checked_at ASC NULLS FIRST,m.id LIMIT ${limit}`);
   return rows.map((row) => row.id);
 }

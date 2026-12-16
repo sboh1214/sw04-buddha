@@ -376,6 +376,7 @@ export function releaseSettingApprovalSummary(rule: ReleaseSettingApprovalRule):
   if (rule.group === 'bot_operation') return copy.adminReleaseSettingRuleBotOperation;
   if (rule.group === 'claude') return copy.adminReleaseSettingRuleClaude;
   if (rule.group === 'order_intake') return copy.adminReleaseSettingRuleIntake;
+  if (rule.group === 'reconciliation') return copy.adminReleaseSettingRuleAutoPause;
   if (rule.group === 'retention') return copy.adminReleaseSettingRuleRetention;
   if (rule.stage !== undefined) return copy.adminReleaseSettingRuleStage;
   if (rule.undecided === 'block') return copy.adminReleaseSettingRuleDisputeWindow;

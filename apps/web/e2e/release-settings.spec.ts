@@ -4,7 +4,7 @@ import { copy } from '../src/copy';
 import { accountIdOf, adminAccount, expect, freshEmail, signIn, signUp, test } from './helpers';
 
 /**
- * 출시 설정 (#170, ADR-0055) as the shipped build has it: thirty-five registered items — 시작 지급액
+ * 출시 설정 (#170, ADR-0055) as the shipped build has it, including — 시작 지급액
  * (`grant.start_coin`, #70, ADR-0071), the re-grant's six (`grant.regrant_*`, #74, ADR-0155: 소진
  * 기준액, 1회 지급액, 대기기간, 주기, 주기 안 횟수, 누적 상한), 선행 마감 최소 간격 (`market.lead_close_gap`, #22, ADR-0098), 이의
  * 기간 (`market.dispute_window`, #152, ADR-0103), 주문 접수, 주문 속도 제한 and 가격 보호 폭 표준값 (`order.*`, #119,
@@ -106,6 +106,7 @@ const SUPPLY_CAP_ITEMS = [
   ['market_maker.default_supply_decrease_cap', '위험 감소 공급 상한 표준값'],
   ['market_maker.default_trial_cap', '시험 공급 상한 표준값'],
 ] as const;
+const AUTO_PAUSE_KEY = 'reconciliation.auto_pause';
 const PLANNED_RISK_KEY = 'market_maker.use_planned_risk';
 const GLOBAL_LIMIT_ITEMS = [
   ['market_maker.max_funded_markets', '동시 봇 지원 시장 수 한도', '개', 3],
@@ -188,7 +189,9 @@ const SHIPPED_KEYS = [
   ...REGRANT_ITEMS.map(([key]) => key),
   LEAD_CLOSE_GAP_KEY,
   DISPUTE_WINDOW_KEY,
-  ...ORDER_ITEMS.map(([key]) => key),
+  ORDER_ITEMS[0][0],
+  AUTO_PAUSE_KEY,
+  ...ORDER_ITEMS.slice(1).map(([key]) => key),
   ...LIQUIDITY_ITEMS.map(([key]) => key),
   ...SUPPLY_CAP_ITEMS.map(([key]) => key),
   PLANNED_RISK_KEY,
@@ -239,7 +242,14 @@ test.describe('출시 설정 (#170)', () => {
     // The API: every registered item, including liquidity defaults and basis-point risk stages.
     const items = await dataOf<ReleaseSetting[]>(await admin.get(LIST));
     expect(items.map((item) => item.key)).toEqual(SHIPPED_KEYS);
-    expect(SHIPPED_KEYS).toHaveLength(63);
+    expect(SHIPPED_KEYS).toHaveLength(64);
+    const autoPause = items.find((item) => item.key === AUTO_PAUSE_KEY);
+    expect(autoPause).toMatchObject({
+      label: '즉시 중단 자동화',
+      unit: null,
+      valueSchema: { type: 'boolean' },
+      approval: { group: 'reconciliation' },
+    });
     const plannedRisk = items.find((item) => item.key === PLANNED_RISK_KEY);
     expect(plannedRisk).toMatchObject({
       label: '예약 위험 단계의 기준',
@@ -372,7 +382,7 @@ test.describe('출시 설정 (#170)', () => {
     // waiting: the global setup's requests were all approved.
     for (const item of items) {
       expect(item.approval.group, item.key).toMatch(
-        /^(economic|observation|retention|order_intake|bot_operation|claude)$/,
+        /^(economic|observation|retention|order_intake|reconciliation|bot_operation|claude)$/,
       );
       expect(item.pendingRequest, item.key).toBeNull();
     }
@@ -489,6 +499,20 @@ test.describe('출시 설정 (#170)', () => {
     await expect(
       flagDialog.getByText(copy.adminReleaseSettingValue, { exact: true }),
     ).toBeVisible();
+    await flagDialog.getByTestId('release-setting-cancel').click();
+    await expect(flagDialog).toHaveCount(0);
+    // #423. Preview a change without writing even a temporary value to this shared profile.
+    await page.getByTestId(`release-setting-edit-${AUTO_PAUSE_KEY}`).click();
+    await expect(flagDialog).toContainText('즉시 중단 자동화');
+    await flagDialog.getByTestId('release-setting-status-test').click();
+    for (const value of [true, false]) {
+      if (autoPause?.value === value) continue;
+      await flagInput.fill(String(value));
+      await expect(flagDialog.getByTestId('release-setting-path')).toHaveAttribute(
+        'data-path',
+        value ? 'one_admin' : 'two_admin',
+      );
+    }
     await flagDialog.getByTestId('release-setting-cancel').click();
     await expect(flagDialog).toHaveCount(0);
     // #412: try the other basis, preview both paths, and leave the setting untouched.

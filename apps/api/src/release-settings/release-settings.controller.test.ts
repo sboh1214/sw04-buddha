@@ -54,6 +54,7 @@ import {
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
   TRADING_ANOMALY_SETTINGS,
   ORDER_ACCEPTING_SETTING,
+  RECONCILIATION_AUTO_PAUSE_SETTING,
   ORDER_RATE_LIMIT_SETTING,
   PRICE_ALERT_INTERVAL_MAX_HOURS,
   PRICE_ALERT_SETTINGS,
@@ -1466,6 +1467,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       LEAD_CLOSE_GAP_SETTING.key,
       DISPUTE_WINDOW_SETTING.key,
       ORDER_ACCEPTING_SETTING.key,
+      RECONCILIATION_AUTO_PAUSE_SETTING.key,
       ORDER_RATE_LIMIT_SETTING.key,
       PRICE_PROTECTION_TICKS_SETTING.key,
       ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS).map(({ key }) => key),
@@ -1496,8 +1498,8 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       ...retention.map((definition) => definition.key),
     ]);
     // 37 at launch + two price alerts, three supply caps, stage basis, four global limits,
-    // five protection thresholds, three trial observation values, TTL and five Claude settings.
-    expect(RELEASE_SETTINGS.size).toBe(63);
+    // five protection thresholds, three trial observations, three clocks, automatic pauses and five Claude settings.
+    expect(RELEASE_SETTINGS.size).toBe(64);
     const res = await t.app.inject({
       method: 'GET',
       url: BASE,
@@ -1613,6 +1615,17 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         label: '주문 접수',
         unit: null,
         description: ORDER_ACCEPTING_SETTING.description,
+        valueSchema: expect.objectContaining({ type: 'boolean' }) as unknown,
+        status: 'undecided',
+        value: null,
+        updatedAt: null,
+        updatedBy: null,
+      },
+      {
+        key: 'reconciliation.auto_pause',
+        label: '즉시 중단 자동화',
+        unit: null,
+        description: RECONCILIATION_AUTO_PAUSE_SETTING.description,
         valueSchema: expect.objectContaining({ type: 'boolean' }) as unknown,
         status: 'undecided',
         value: null,

@@ -13,6 +13,7 @@ import {
   adminAlertStatusText,
   adminAlertUrgencyLabel,
   draftReviewAlertLink,
+  reconciliationAlert,
 } from '@/lib/admin-alerts';
 import { type AdminAlert, type AdminAlertDelivery } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
@@ -80,7 +81,8 @@ export function AdminAlerts() {
 
 /** One alert: what and when, its parameters, then a line per admin's delivery. */
 function AlertRow({ alert }: { alert: AdminAlert }) {
-  const params = adminAlertParamLines(alert.params);
+  const watch = reconciliationAlert(alert);
+  const params = watch ? [] : adminAlertParamLines(alert.params);
   const review = draftReviewAlertLink(alert);
   return (
     <Stack
@@ -99,9 +101,15 @@ function AlertRow({ alert }: { alert: AdminAlert }) {
         >
           {adminAlertUrgencyLabel(alert.urgency)}
         </Badge>
-        <Code size="sm" data-testid="admin-alert-type">
-          {alert.type}
-        </Code>
+        {watch ? (
+          <Text fontWeight="semibold" data-testid="admin-alert-type">
+            {watch.cause}
+          </Text>
+        ) : (
+          <Code size="sm" data-testid="admin-alert-type">
+            {alert.type}
+          </Code>
+        )}
         <Text fontSize="sm" color="fg.muted" data-testid="admin-alert-created-at">
           {formatKst(alert.createdAt)}
         </Text>
@@ -113,6 +121,23 @@ function AlertRow({ alert }: { alert: AdminAlert }) {
           </Link>
         )}
       </HStack>
+      {watch && (
+        <Stack fontSize="sm" gap="1" data-testid="admin-alert-reconciliation">
+          {watch.pause && <Text>{watch.pause}</Text>}
+          {watch.resultId && (
+            <Text>
+              {copy.adminAlertsReconciliationResult} {watch.resultId}
+            </Text>
+          )}
+          {watch.market && (
+            <Link asChild alignSelf="start" wordBreak="break-all">
+              <NextLink href={watch.market.href} data-testid="admin-alert-reconciliation-market">
+                {copy.adminAlertsReconciliationMarket} {watch.market.id}
+              </NextLink>
+            </Link>
+          )}
+        </Stack>
+      )}
       <Text fontSize="sm" color="fg.muted" wordBreak="break-all" data-testid="admin-alert-key">
         {copy.adminAlertsEventKey} {alert.eventKey}
       </Text>

@@ -144,7 +144,8 @@ export type ReleaseSettingValue = Exclude<ReleaseSettingJson, null>;
 /**
  * The approval groups of ADR-0171 결정 10의 1 (#331, ADR-0175; 339-2, ADR-0181; #146's two in the
  * economic group, 146-14, ADR-0183): 경제 값 (22), 관측 값 (7), 보존기간 (9) and 주문 접수 (1) — and
- * 봇 운영 (8), the market maker keys M15 adds (M15-Q7, ADR-0215 결정 7·I-4·I-6; #411–#415, #424),
+ * 봇 운영 (19), the market maker keys M15 adds (M15-Q7, ADR-0215 결정 7·I-4·I-6),
+ * 즉시 중단 자동화 (1, #423, ADR-0274),
  * and Claude generation (5, #432 and #441, ADR-0237).
  */
 export const RELEASE_SETTING_APPROVAL_GROUPS = [
@@ -152,6 +153,7 @@ export const RELEASE_SETTING_APPROVAL_GROUPS = [
   'observation',
   'retention',
   'order_intake',
+  'reconciliation',
   'bot_operation',
   'claude',
 ] as const;
@@ -171,6 +173,7 @@ export type ReleaseSettingStageSlot = (typeof RELEASE_SETTING_STAGE_SLOTS)[numbe
  *   clearing a value alike (M15-Q7; ADR-0215 I-6: the observation group's shape). Its `reduce` is
  *   only the record of ADR-0215 결정 7's '줄이는 방향' column (I-4), read by no path;
  * - `order_intake`: closing (false or 미정) is one admin's, opening (true) two (결정 10의 1);
+ * - `reconciliation`: enabling automatic pauses takes one admin, disabling or resetting two;
  * - `economic` and `retention`: a value-to-value change is one admin's only in `reduce`'s
  *   direction — `lower` or `higher` (331-1), null for none (always two, 331-1 and 331-3);
  *   `undecided` says what 미정 does (331-5): `stop` (to 미정 one admin, from it two), `loosen`
@@ -184,6 +187,7 @@ export type ReleaseSettingApprovalRule =
   | { readonly group: 'claude' }
   | { readonly group: 'observation' }
   | { readonly group: 'order_intake' }
+  | { readonly group: 'reconciliation' }
   | { readonly group: 'bot_operation'; readonly reduce: 'lower' | 'higher' | null }
   | {
       readonly group: 'economic' | 'retention';
@@ -203,6 +207,7 @@ export const releaseSettingApprovalRuleSchema = z
   .discriminatedUnion('group', [
     z.object({ group: z.literal('observation') }).strict(),
     z.object({ group: z.literal('order_intake') }).strict(),
+    z.object({ group: z.literal('reconciliation') }).strict(),
     z.object({ group: z.literal('bot_operation'), reduce: directedRuleFields.reduce }).strict(),
     z.object({ group: z.literal('claude') }).strict(),
     z.object({ group: z.literal('economic'), ...directedRuleFields }).strict(),
@@ -536,6 +541,17 @@ export const ORDER_ACCEPTING_SETTING = defineReleaseSetting({
 export function isOrderIntakeOpen(reading: ReleaseSettingReading<boolean>): boolean {
   return reading.status !== 'undecided' && reading.value;
 }
+
+/** #423, ADR-0274. This switch extends the existing reconciliation safeguards. */
+export const RECONCILIATION_AUTO_PAUSE_SETTING = defineReleaseSetting({
+  key: 'reconciliation.auto_pause',
+  label: '즉시 중단 자동화',
+  unit: null,
+  description:
+    '참이면 배포 뒤 자산·담보 불일치, 중복 지급, 봇 전략 중복 실행, 마감 후 체결을 새로 감지할 때 해당 시장과 봇만 자동으로 중단하고 관리자에게 알린다. 설계 제안·시험값도 참이면 즉시 적용된다. 거짓·미정이면 새 감지는 관리자 알림함에만 남기고 문자·이메일은 보내지 않는다. 기존 장부 대사와 보류·자동 중단은 항상 유지되며 전체 주문 접수는 관리자가 따로 닫는다.',
+  schema: z.boolean(),
+  approval: { group: 'reconciliation' },
+});
 
 /**
  * 주문 속도 제한 (#119, ADR-0112; ADR-0107 결정 1 #177 9항): how many orders one account may submit
@@ -1301,6 +1317,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   LEAD_CLOSE_GAP_SETTING,
   DISPUTE_WINDOW_SETTING,
   ORDER_ACCEPTING_SETTING,
+  RECONCILIATION_AUTO_PAUSE_SETTING,
   ORDER_RATE_LIMIT_SETTING,
   PRICE_PROTECTION_TICKS_SETTING,
   ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS),

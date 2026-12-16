@@ -10366,6 +10366,8 @@ export type components = {
             /** Format: date-time */
             resultPublishedAt: string | null;
             reviewResult: components["schemas"]["MarketPauseReviewResult"] | null;
+            /** @enum {boolean} */
+            tradeCheck?: true;
         };
         PublicProfile: {
             bio: string | null;
@@ -10531,7 +10533,7 @@ export type components = {
             findings: {
                 actual: string;
                 /** @enum {string} */
-                code: "balance_missing" | "account_balance" | "account_ledger_copy" | "coin_lock" | "negative_coin" | "contract_lock" | "market_maker_account_missing" | "market_maker_recall" | "retired_position" | "closed_position_holder" | "empty_position_cost" | "settlement_books" | "pair_supply" | "pair_collateral" | "unexpected_settlement_records" | "pair_ledger" | "settled_live_orders" | "ledger_account_missing" | "supply_balance" | "supply_ledger_copy";
+                code: "balance_missing" | "account_balance" | "account_ledger_copy" | "coin_lock" | "negative_coin" | "contract_lock" | "market_maker_account_missing" | "market_maker_recall" | "retired_position" | "closed_position_holder" | "empty_position_cost" | "settlement_books" | "pair_supply" | "pair_collateral" | "unexpected_settlement_records" | "pair_ledger" | "settled_live_orders" | "post_close_fill" | "duplicate_active_strategy" | "duplicate_payout" | "ledger_account_missing" | "supply_balance" | "supply_ledger_copy";
                 detail?: string;
                 expected: string;
             }[];
@@ -10744,6 +10746,9 @@ export type components = {
         } | {
             /** @enum {string} */
             group: "order_intake";
+        } | {
+            /** @enum {string} */
+            group: "reconciliation";
         } | {
             /** @enum {string} */
             group: "bot_operation";
