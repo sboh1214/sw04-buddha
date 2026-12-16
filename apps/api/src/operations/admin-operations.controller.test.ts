@@ -29,6 +29,9 @@ import {
 } from '@buddha/db/test';
 import {
   longDelayDeadline,
+  kstDateOf,
+  type AdminDailyOperations,
+  type AdminDailyCheck,
   type AdminAwaitingJudgementMarket,
   type AdminClosingMarket,
   type AdminOperationsFailure,
@@ -49,8 +52,8 @@ const DAY_MS = 24 * HOUR_MS;
 type Page<T> = { data: T[]; meta: { nextCursor: string | null } };
 type ErrorBody = { error: { code: string; details?: { path: (string | number)[] }[] } };
 
-describe('the routes #145 adds (static)', () => {
-  it('are the three queue reads and the one retry, nothing that sets a status or a result', () => {
+describe('the operations routes (#145, #465)', () => {
+  it('exposes three queues, one retry, today’s summary and the daily check', () => {
     const added = discoverRoutes()
       .map((route) => route.key)
       .filter((key) => /\/admin\/operations\b|\/settlement-retries\b/.test(key))
@@ -59,7 +62,9 @@ describe('the routes #145 adds (static)', () => {
       'GET /admin/operations/closing',
       'GET /admin/operations/failures',
       'GET /admin/operations/judgements',
+      'GET /admin/operations/today',
       'POST /admin/markets/:id/settlement-retries',
+      'POST /admin/operations/today',
     ]);
   });
 });
@@ -103,6 +108,65 @@ describe.skipIf(!hasTestInfra)('운영 대기열 lists (integration)', () => {
       url: `/api/v1/admin/operations/${path}`,
       headers: cookie === null ? {} : { cookie },
     });
+
+  const completeDay = (user: TestUser, expectedDay: string, expectedAccountId = user.id) =>
+    t.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/operations/today',
+      headers: {
+        origin: 'http://localhost:3000',
+        'content-type': 'application/json',
+        cookie: user.cookie,
+      },
+      payload: { expectedDay, expectedAccountId },
+    });
+
+  it('records only the first completion of the Seoul day, even when admins race', async () => {
+    const second = await makeAdmin();
+    const initial = await get('today');
+    expect(initial.statusCode, initial.body).toBe(200);
+    const summary = initial.json<{ data: AdminDailyOperations }>().data;
+    expect(summary.day).toBe(kstDateOf(new Date(summary.asOf)));
+    expect(summary.check).toBeNull();
+    expect(summary.urgentStops).toBe(0);
+    const [a, b] = await Promise.all([
+      completeDay(admin, summary.day),
+      completeDay(second, summary.day),
+    ]);
+    expect(a.statusCode, a.body).toBe(200);
+    expect(b.statusCode, b.body).toBe(200);
+    const check = a.json<{ data: AdminDailyCheck }>().data;
+    expect([admin.id, second.id]).toContain(check.checkedBy);
+    expect(check.day).toBe(summary.day);
+    expect(b.json<{ data: AdminDailyCheck }>().data).toEqual(check);
+    expect((await get('today')).json<{ data: AdminDailyOperations }>().data.check).toEqual(check);
+    const rows = await t.db
+      .select()
+      .from(schema.adminActions)
+      .where(eq(schema.adminActions.type, 'operations_daily_check'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      adminId: check.checkedBy,
+      createdAt: new Date(check.checkedAt),
+      targetType: 'operations_day',
+      targetId: summary.day,
+    });
+  });
+
+  it('refuses a stale day, account change and non-admin access without recording a check', async () => {
+    const member = await signUpTestUser(t);
+    const day = kstDateOf(now);
+    expect((await get('today', null)).statusCode).toBe(401);
+    expect((await get('today', member.cookie)).statusCode).toBe(403);
+    expect((await completeDay(member, day)).statusCode).toBe(403);
+    expect((await completeDay(admin, day, member.id)).statusCode).toBe(403);
+    const stale = await completeDay(admin, '2000-01-01');
+    expect(stale.statusCode, stale.body).toBe(400);
+    expect(stale.json<{ error: { details: unknown } }>().error.details).toMatchObject([
+      { path: ['expectedDay'] },
+    ]);
+    expect((await get('today')).json<{ data: AdminDailyOperations }>().data.check).toBeNull();
+  });
   async function page<T>(path: string): Promise<Page<T>> {
     const res = await get(path);
     expect(res.statusCode, res.body).toBe(200);

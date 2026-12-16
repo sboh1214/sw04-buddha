@@ -891,7 +891,7 @@ describe.skipIf(!hasTestInfra)(
       }
     });
 
-    it('lists the alerts with their deliveries for an admin — no number, no address — and to nobody else', async () => {
+    async function signInAlertReader() {
       const reader = await signUpTestUser(t);
       await t.db
         .update(schema.profiles)
@@ -899,6 +899,77 @@ describe.skipIf(!hasTestInfra)(
         .where(eq(schema.profiles.userId, reader.id));
       await completeOnboarding(t.db, { userId: reader.id });
       await t.app.get(AdminGuard).invalidate(reader.id);
+      return reader;
+    }
+
+    it('filters daily operations alerts by KST date and event type, including records without recipients', async () => {
+      const { cookie } = await signInAlertReader();
+      const day = '2024-02-29';
+      const row = (type: string, eventKey: string, at: string, urgency = 'regular') => ({
+        type,
+        eventKey,
+        urgency,
+        createdAt: new Date(at),
+      });
+      await t.db
+        .insert(schema.adminAlerts)
+        .values([
+          row('generation_failed', 'before', '2024-02-28T14:59:59.999Z'),
+          row('generation_failed', 'start', '2024-02-28T15:00:00.000Z'),
+          row('generation_refused', 'end', '2024-02-29T14:59:59.999Z'),
+          row('generation_refused', 'after', '2024-02-29T15:00:00.000Z'),
+          row('market_maker_protection', 'protection', '2024-02-29T00:00:00.000Z'),
+          row('market_maker_fault', 'fault', '2024-02-29T08:00:00.000Z', 'urgent'),
+          row('reconciliation_watch', 'watch', '2024-02-29T06:00:00.000Z'),
+          row('other', 'other', '2024-02-29T08:00:00.000Z', 'urgent'),
+        ]);
+      const read = async (query: string) =>
+        t.app.inject({
+          method: 'GET',
+          url: `${URL}?${query}`,
+          headers: { cookie },
+        });
+      const page = async (group: string, cursor?: string, date = day) => {
+        const response = await read(
+          `day=${date}&group=${group}&limit=1` +
+            (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''),
+        );
+        expect(response.statusCode).toBe(200);
+        return response.json<{ data: AdminAlert[]; meta: { nextCursor: string | null } }>();
+      };
+      const first = await page('generation');
+      expect(first.data).toMatchObject([{ eventKey: 'end', deliveries: [] }]);
+      expect(first.meta.nextCursor).toBeTruthy();
+      const cursor = first.meta.nextCursor!;
+      const second = await page('generation', cursor);
+      expect(second.data).toMatchObject([{ eventKey: 'start' }]);
+      expect(second.meta.nextCursor).toBeNull();
+      expect((await page('generation', cursor, '2024-03-01')).data).toMatchObject([
+        { eventKey: 'after' },
+      ]);
+      for (const [group, eventKey] of [
+        ['protection', 'protection'],
+        ['fault', 'fault'],
+        ['urgent', 'watch'],
+      ] as const) {
+        const result = await page(group, cursor);
+        expect(result.data).toMatchObject([{ eventKey, deliveries: [] }]);
+        expect(result.meta.nextCursor).toBeNull();
+      }
+      for (const invalid of [
+        `day=${day}`,
+        'group=fault',
+        `day=${day}&group=other`,
+        'day=2023-02-29&group=urgent',
+        'day=0000-01-01&group=urgent',
+        `day=${day}&group=fault&group=urgent`,
+      ]) {
+        expect((await read(invalid)).statusCode).toBe(400);
+      }
+    });
+
+    it('lists the alerts with their deliveries for an admin — no number, no address — and to nobody else', async () => {
+      const reader = await signInAlertReader();
       const other = await createAdmin();
       const member = await signUpTestUser(t);
       for (let index = 0; index < 3; index += 1) {

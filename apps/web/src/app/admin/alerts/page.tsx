@@ -1,6 +1,14 @@
-import { AdminAlerts } from './admin-alerts';
+import { adminAlertsFilterSchema } from '@buddha/shared';
+import { AdminAlerts, InvalidAlertsFilter } from './admin-alerts';
 
-/** 관리자 알림 (#397, ADR-0218). Access is checked in the admin layout. */
-export default function AdminAlertsPage() {
-  return <AdminAlerts />;
+/** 관리자 알림 (#397, #465). Access is checked in the admin layout. */
+export default async function AdminAlertsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ group?: string | string[]; day?: string | string[] }>;
+}) {
+  const { group, day } = await searchParams;
+  if (group === undefined && day === undefined) return <AdminAlerts />;
+  const filter = adminAlertsFilterSchema.safeParse({ group, day });
+  return filter.success ? <AdminAlerts filter={filter.data} /> : <InvalidAlertsFilter />;
 }

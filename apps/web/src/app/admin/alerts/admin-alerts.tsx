@@ -1,6 +1,18 @@
 'use client';
 
-import { Alert, Badge, Button, Code, HStack, Link, Skeleton, Stack, Text } from '@chakra-ui/react';
+import { ADMIN_ALERTS_PATH, type AdminAlertGroup, type AdminAlertsFilter } from '@buddha/shared';
+import {
+  Alert,
+  Badge,
+  Button,
+  Code,
+  Heading,
+  HStack,
+  Link,
+  Skeleton,
+  Stack,
+  Text,
+} from '@chakra-ui/react';
 import NextLink from 'next/link';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
 import { copy } from '@/copy';
@@ -19,6 +31,34 @@ import {
 import { type AdminAlert, type AdminAlertDelivery } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 
+const groupLabels = {
+  generation: copy.adminDailyGeneration,
+  protection: copy.adminDailyProtection,
+  fault: copy.adminDailyFault,
+  urgent: copy.adminDailyUrgent,
+} satisfies Record<AdminAlertGroup, string>;
+
+function ClearFilter() {
+  return (
+    <Link asChild>
+      <NextLink href={ADMIN_ALERTS_PATH} data-testid="admin-alerts-clear">
+        {copy.adminAlertsClearFilter}
+      </NextLink>
+    </Link>
+  );
+}
+
+export function InvalidAlertsFilter() {
+  return (
+    <Stack gap="2">
+      <Text role="alert" data-testid="admin-alerts-invalid">
+        {copy.adminAlertsFilterInvalid}
+      </Text>
+      <ClearFilter />
+    </Stack>
+  );
+}
+
 /**
  * 관리자 알림 (#397, ADR-0218; M15-Q5 '모두 관리자 화면 목록에도 남김'): every alert written to the
  * outbox, newest first — its urgency, type, event key, parameters and instant in Seoul — with a
@@ -28,12 +68,22 @@ import { formatKst } from '@/lib/datetime';
  * so far and says so above its button (`LoadMoreFailed`, owner decision 2026-10-20 7), and only a
  * first read that failed shows the error in their place.
  */
-export function AdminAlerts() {
-  const alerts = useAdminAlerts();
+export function AdminAlerts({ filter }: { filter?: AdminAlertsFilter }) {
+  const alerts = useAdminAlerts(filter);
   const items = alerts.data?.pages.flatMap((page) => page.items) ?? [];
 
   return (
     <Stack gap="4" data-testid="admin-alerts">
+      {filter && (
+        <HStack gap="3" flexWrap="wrap" justify="space-between">
+          <Heading as="h2" size="md" data-testid="admin-alerts-filter">
+            {copy.adminAlertsFilter
+              .replace('{day}', filter.day)
+              .replace('{group}', groupLabels[filter.group])}
+          </Heading>
+          <ClearFilter />
+        </HStack>
+      )}
       <Text color="fg.muted">{copy.adminAlertsIntro}</Text>
       {alerts.isPending ? (
         <Skeleton height="24" />
@@ -46,7 +96,7 @@ export function AdminAlerts() {
         </Alert.Root>
       ) : items.length === 0 ? (
         <Text color="fg.muted" data-testid="admin-alerts-empty">
-          {copy.adminAlertsEmpty}
+          {filter ? copy.adminAlertsFilterEmpty : copy.adminAlertsEmpty}
         </Text>
       ) : (
         <Stack gap="2">

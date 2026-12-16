@@ -24,7 +24,26 @@ describe('adminLoginPath', () => {
     expect(next(adminLoginPath('/admin/markets?status=open'))).toBe('/admin/markets');
   });
 
-  it('falls back to the user list when the header is missing or not an admin path', () => {
+  it('carries only a complete, valid daily alert filter through sign-in', () => {
+    const path = '/admin/alerts';
+    const valid = '?day=2024-02-29&_rsc=ignored&group=urgent&next=%2Fother';
+    expect(next(adminLoginPath(path, valid))).toBe('/admin/alerts?group=urgent&day=2024-02-29');
+    expect(next(adminLoginPath('/admin/operations', valid))).toBe('/admin/operations');
+    expect(next(adminLoginPath(null, valid))).toBe(ADMIN_LOGIN_FALLBACK);
+    for (const search of [
+      null,
+      '?group=fault',
+      '?day=2024-02-29',
+      '?group=none&day=2024-02-29',
+      '?group=urgent&day=2023-02-29',
+      valid + '&group=urgent',
+      valid + '&day=2024-02-29',
+    ]) {
+      expect(next(adminLoginPath(path, search))).toBe(path);
+    }
+  });
+
+  it('falls back to operations when the header is missing or not an admin path', () => {
     for (const value of [null, undefined, '', '/', '/my/settings', '/my/wallet', 'admin/markets']) {
       expect(next(adminLoginPath(value)), JSON.stringify(value)).toBe(ADMIN_LOGIN_FALLBACK);
     }

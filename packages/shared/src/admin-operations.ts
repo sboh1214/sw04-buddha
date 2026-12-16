@@ -5,6 +5,44 @@ import { approvalReasonSchema } from './approvals.js';
 import { settlementStepStatusSchema } from './enums.js';
 import { expectedAccountIdSchema } from './expected-account.js';
 
+/** One completion per Seoul calendar day. Counts stay live after the check. */
+export const adminDailyCheckSchema = z
+  .object({
+    day: z.iso.date(),
+    checkedAt: z.iso.datetime(),
+    checkedBy: expectedAccountIdSchema,
+  })
+  .meta({ id: 'AdminDailyCheck' });
+export type AdminDailyCheck = z.infer<typeof adminDailyCheckSchema>;
+
+export const adminDailyCheckBodySchema = z
+  .object({
+    expectedDay: z.iso.date(),
+    expectedAccountId: expectedAccountIdSchema,
+  })
+  .meta({ id: 'AdminDailyCheckBody' });
+export type AdminDailyCheckBody = z.infer<typeof adminDailyCheckBodySchema>;
+
+const dailyCount = z.number().int().nonnegative();
+export const adminDailyOperationsSchema = z
+  .object({
+    day: z.iso.date(),
+    asOf: z.iso.datetime(),
+    check: adminDailyCheckSchema.nullable(),
+    reconciliationHolds: dailyCount,
+    reconciliationFailures: dailyCount,
+    settlementRetries: dailyCount,
+    generationFailures: dailyCount,
+    unreviewedDrafts: dailyCount,
+    pendingReviews: dailyCount,
+    openingHolds: dailyCount,
+    makerProtections: dailyCount,
+    makerFaults: dailyCount,
+    urgentStops: dailyCount,
+  })
+  .meta({ id: 'AdminDailyOperations' });
+export type AdminDailyOperations = z.infer<typeof adminDailyOperationsSchema>;
+
 /*
  * 운영 대기열 (#145 part 1, ADR-0163): `/admin/operations`'s three lists — 마감 예정 (145-1),
  * 판정 대기·지연 (145-2, 145-11, 145-17) and 정산 실패 with 처리 멈춤 and 봇 자금 회수 실패 in the same

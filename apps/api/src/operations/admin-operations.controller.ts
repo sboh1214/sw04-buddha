@@ -3,6 +3,12 @@ import { ApiCookieAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger'
 import {
   adminAwaitingJudgementMarketSchema,
   adminClosingMarketSchema,
+  adminDailyCheckBodySchema,
+  adminDailyCheckSchema,
+  adminDailyOperationsSchema,
+  type AdminDailyCheck,
+  type AdminDailyCheckBody,
+  type AdminDailyOperations,
   adminOperationsClosingQuerySchema,
   adminOperationsFailureSchema,
   adminOperationsFailuresQuerySchema,
@@ -36,8 +42,7 @@ import { SettlementRetryService } from './settlement-retry.service.js';
  * 운영 대기열 (#145, ADR-0163): the operators' three queue lists of `/admin/operations`. Every
  * admin reads them (ADR-0056 결정 1-2: "운영 목록·작업 이력(#145)"); guards in order SessionGuard
  * (401), AdminGuard (403 for a member — operation records, N04 §6), OnboardedGuard (409,
- * ADR-0072). Reads only (AC 3): no `admin_actions` row (admin-audit.test), each list in a READ
- * ONLY transaction, and the time passing changes nothing.
+ * ADR-0072). Reads take no action. Only a separate explicit POST marks today's check complete.
  */
 @ApiTags('admin')
 @ApiCookieAuth(SESSION_SECURITY_SCHEME)
@@ -45,6 +50,34 @@ import { SettlementRetryService } from './settlement-retry.service.js';
 @UseGuards(SessionGuard, AdminGuard, OnboardedGuard)
 export class AdminOperationsController {
   constructor(private readonly operations: AdminOperationsService) {}
+
+  @Get('today')
+  @ApiOperation({
+    operationId: 'adminGetDailyOperations',
+    summary: '오늘의 점검 — current queues, KST day events and the first completion for this day',
+  })
+  @ApiData(adminDailyOperationsSchema)
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED')
+  today(): Promise<AdminDailyOperations> {
+    return this.operations.today();
+  }
+
+  @Post('today')
+  @HttpCode(200)
+  @ApiOperation({
+    operationId: 'adminCompleteDailyCheck',
+    summary:
+      '오늘 점검 완료 — record the first admin and time for this Seoul day, leaving all queues and alerts intact',
+  })
+  @ApiData(adminDailyCheckSchema)
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
+  completeDay(
+    @CurrentUser() admin: SessionUser,
+    @Body({ schema: adminDailyCheckBodySchema }) body: AdminDailyCheckBody,
+  ): Promise<AdminDailyCheck> {
+    assertExpectedAccount(admin.id, body.expectedAccountId);
+    return this.operations.completeDay(admin.id, body.expectedDay);
+  }
 
   @Get('closing')
   @ApiOperation({

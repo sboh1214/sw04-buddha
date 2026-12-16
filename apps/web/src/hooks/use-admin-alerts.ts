@@ -1,6 +1,7 @@
 'use client';
 
-import { useInfiniteQuery } from '@tanstack/react-query';
+import type { AdminAlertsFilter } from '@buddha/shared';
+import { infiniteQueryOptions, useInfiniteQuery } from '@tanstack/react-query';
 import { type AdminAlert, api, unwrap } from '@/lib/api';
 
 /**
@@ -18,13 +19,22 @@ interface AdminAlertPage {
  * The admin alerts (`GET /admin/alerts`), newest first, 20 per page with 더 보기 (A-M2-5), each with
  * its deliveries. Read-only: producers write the alerts and the API's dispatcher their results.
  */
-export function useAdminAlerts() {
-  return useInfiniteQuery({
-    queryKey: ADMIN_ALERTS_KEY,
-    queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<AdminAlertPage> => {
+export function adminAlertsOptions(filter?: AdminAlertsFilter) {
+  return infiniteQueryOptions({
+    queryKey: filter ? [...ADMIN_ALERTS_KEY, filter.group, filter.day] : ADMIN_ALERTS_KEY,
+    // A freshly read daily count can change inside the inbox's normal cache window.
+    ...(filter && { refetchOnMount: 'always' as const }),
+    queryFn: async ({
+      pageParam,
+      signal,
+    }: {
+      pageParam: string | undefined;
+      signal: AbortSignal;
+    }): Promise<AdminAlertPage> => {
       const { data, meta } = unwrap(
         await api.GET('/api/v1/admin/alerts', {
-          params: { query: pageParam ? { cursor: pageParam } : {} },
+          signal,
+          params: { query: pageParam ? { ...filter, cursor: pageParam } : { ...filter } },
         }),
       );
       return { items: data, nextCursor: meta.nextCursor };
@@ -32,4 +42,8 @@ export function useAdminAlerts() {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: AdminAlertPage) => last.nextCursor ?? undefined,
   });
+}
+
+export function useAdminAlerts(filter?: AdminAlertsFilter) {
+  return useInfiniteQuery(adminAlertsOptions(filter));
 }

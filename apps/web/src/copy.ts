@@ -3924,6 +3924,10 @@ export const copy = {
   adminAlertsIntro:
     '운영 중 생긴 일을 관리자에게 알린 기록입니다. 발송 대상이 있으면 긴급 알림은 SMS로, 정기 알림은 이메일로 보냅니다. 발송 여부와 관계없이 모든 알림이 이 목록에 남습니다. 관리자마다 전달 결과를 보이며, 휴대전화 번호와 이메일 주소는 보이지 않습니다. 시각은 한국 시간입니다.',
   adminAlertsEmpty: '아직 알림이 없습니다.',
+  adminAlertsFilter: '{day} (KST) · {group}',
+  adminAlertsFilterEmpty: '이 날짜에 해당하는 알림이 없습니다.',
+  adminAlertsFilterInvalid: '알림 종류와 날짜를 확인해 주세요.',
+  adminAlertsClearFilter: '전체 알림 보기',
   // 운영 알림 (#450). 상태는 사건 당시 기록이며 현재 운영 상태와 다를 수 있다.
   adminAlertsGenerationFailed: 'Claude 요청 실패',
   adminAlertsGenerationRefused: 'Claude 응답 거절',
@@ -6745,6 +6749,30 @@ export const copy = {
   // 마감 줄에만 보인다(145-17). 정산 다시 시도는 지급 중(SETTLING) 줄에만 있다(145-14): 관리자 한 명이 사유를
   // 적고 바로 실행하며 매 분 자동 재시도와 같은 검사를 한다(145-7). 바깥 알림은 없다(145-9).
   adminOperations: '운영 대기열',
+  // 오늘의 운영 점검(#465). 남은 일은 이월되고, 발생 건수는 한국 시각 자정부터 센다.
+  adminDailyTitle: '오늘의 운영 점검',
+  adminDailyAsOf: '{day} · {time} 기준 (한국 시각)',
+  adminDailyRefresh: '점검 현황 새로고침',
+  adminDailyBacklog: '현재 처리 대기',
+  adminDailyEvents: '오늘 발생',
+  adminDailyHolds: '대사 보류',
+  adminDailyRetry: '정산 재시도 대상',
+  adminDailyDrafts: '미검토 초안',
+  adminDailyReviews: '개설 검수 대기',
+  adminDailyOpenings: '개장 보류',
+  adminDailyReconciliation: '대사 실패',
+  adminDailyGeneration: '생성 실패·거절',
+  adminDailyProtection: '봇 보호 진입',
+  adminDailyFault: '봇 장애',
+  adminDailyUrgent: '즉시 중단 사유',
+  adminDailyAttention: '즉시 확인 필요',
+  adminDailyCount: '{count}건',
+  adminDailyShared: '모든 관리자가 점검 기록을 공유합니다. 알림은 따로 확인해 주세요.',
+  adminDailyCheck: '오늘 점검 완료',
+  adminDailyCheckedBy: '점검한 관리자 ID',
+  adminDailyReadError: '오늘의 점검 현황을 불러오지 못했습니다.',
+  adminDailyWriteError: '완료 기록을 확인하지 못했습니다. 점검 현황을 새로고침해 주세요.',
+  adminDailyChanged: '한국 시각으로 날짜가 바뀌었습니다. 새 점검 현황을 확인해 주세요.',
   adminOperationsIntro:
     '마감 예정·판정 대기·정산 실패 시장을 모아 보고, 시장을 눌러 처리 화면으로 갑니다. 예정 시각이 지나도 목록이 시장의 상태나 결과를 바꾸지는 않습니다.',
   // 소개 아래 고정 줄: 뒤에 '검수 대기'(adminMarketReviews)와 '이의 접수'(adminDisputes) 링크가 붙는다.

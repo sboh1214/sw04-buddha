@@ -189,6 +189,7 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   // the failure record — the step's attempt and error, which IS a failed attempt's effect — in
   // that record's own transaction, never alone. A refused click (not settling) writes nothing.
   'POST /admin/markets/:id/settlement-retries': 'market_settlement_retry',
+  'POST /admin/operations/today': 'operations_daily_check',
   'POST /admin/markets/:id/related': 'market_link',
   'DELETE /admin/markets/:id/related/:relatedMarketId': 'market_unlink',
   'PUT /admin/market-recommendations/:marketId': 'market_recommendation_change',
