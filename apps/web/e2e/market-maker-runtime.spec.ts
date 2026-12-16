@@ -6,6 +6,7 @@ import type {
   Market,
   MarketMakerControlWrite,
   OrderBook,
+  PriceSeries,
 } from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
@@ -13,10 +14,13 @@ import {
   accountIdOf,
   adminAccount,
   createDraftMarket,
+  documentSurvived,
   expect,
+  markDocument,
   openThroughReview,
   setMarketLiquidity,
   signIn,
+  subscribed,
   test,
 } from './helpers';
 
@@ -136,6 +140,97 @@ async function openMarkedMarket(admin: APIRequestContext) {
   expect(opened.controlWindowOpen).toBe(true);
   return { market, root, expectedAccountId, opened };
 }
+
+test('체결 없이 봇 호가만 사라졌다 돌아와도 차트·거래량·참여자 수가 그대로다 @market-maker-quotes @acM15-10', async ({
+  page,
+  admin,
+  request,
+}, testInfo) => {
+  expect(testInfo.config.metadata.marketMakerProfile).toBe('quotes');
+  const { market, root, expectedAccountId, opened } = await openMarkedMarket(admin);
+  const path = `/api/v1/markets/${market.id}`;
+  const change = async (action: 'stop' | 'resume', current: AdminMarketMaker) => {
+    const result = await dataOf<MarketMakerControlWrite>(
+      await admin.post(`${root}/switch`, {
+        data: {
+          expectedAccountId,
+          baseVersion: current.config!.version,
+          baseControlGeneration: current.runtime!.controlGeneration,
+          change: { action },
+          reason: '체결이 없는 시장에서 호가 변동과 체결 기록을 구분합니다.',
+        },
+      }),
+    );
+    expect(result.marketMaker.runtime?.desiredEnabled).toBe(action === 'resume');
+  };
+
+  // First prove the real two-sided supply changed. Check both the REST
+  // history and the same subscribed visitor, so neither can mask the other.
+  const check = async (quoted: boolean) => {
+    await expect
+      .poll(
+        async () => {
+          const book = await dataOf<OrderBook>(await request.get(`${path}/book`));
+          return (
+            book.marketRejectReason === null &&
+            book.contracts.length === 2 &&
+            book.contracts.every(({ bids, asks }) =>
+              quoted ? bids.length > 0 && asks.length > 0 : bids.length === 0 && asks.length === 0,
+            )
+          );
+        },
+        { timeout: 60_000 },
+      )
+      .toBe(true);
+    for (const side of ['asks', 'bids']) {
+      const id = `market-order-book-yes-${side}`;
+      const levels = page.locator(`[data-testid^="${id}-level-"]`);
+      if (quoted) await expect(levels.first()).toBeVisible();
+      else {
+        await expect(page.getByTestId(`${id}-empty`)).toBeVisible();
+        await expect(levels).toHaveCount(0);
+      }
+    }
+    expect(await documentSurvived(page)).toBe(true);
+    await expect(page.getByTestId('market-status-badge')).toHaveText(copy.marketStatusOpen);
+    await expect(page.getByTestId('probability-chart-empty')).toHaveText(copy.noFills);
+    await expect(page.getByTestId('probability-chart-svg')).toHaveCount(0);
+    await expect(page.getByTestId('market-probability-value')).toHaveText(copy.noFills);
+    await expect(page.getByTestId('market-detail-volume')).toHaveText(
+      `${copy.marketVolume} 0 Coin`,
+    );
+    await expect(page.getByTestId('market-detail-traders')).toHaveText(`${copy.marketTraders} 0`);
+    expect(await dataOf<Market>(await request.get(path))).toMatchObject({
+      status: 'open',
+      tradeCount: 0,
+      volumeCoin: '0',
+      traderCount: 0,
+      lastPrice: null,
+      lastFillAt: null,
+    });
+    expect(await dataOf(await request.get(`${path}/fills`))).toEqual([]);
+    expect(
+      await dataOf<PriceSeries>(await request.get(`${path}/ticks?resolution=raw`)),
+    ).toMatchObject({
+      tradeCount: 0,
+      points: [],
+    });
+  };
+
+  const joined = subscribed(page, market.id);
+  await page.goto(`/markets/${market.slug}`);
+  await joined;
+  await markDocument(page);
+  await check(true);
+  try {
+    await change('stop', opened);
+    await check(false);
+  } finally {
+    const current = await dataOf<AdminMarketMaker>(await admin.get(root));
+    if (current.operation?.state === 'manual_stop') await change('resume', current);
+  }
+  await check(true);
+});
 
 test('봇 운영 목록에서 합계·위험과 선택한 시장의 정지·재개를 확인한다 (#428) @market-maker-quotes', async ({
   page,

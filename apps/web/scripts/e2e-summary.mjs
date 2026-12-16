@@ -124,6 +124,7 @@ const LABELS = /** @type {Record<string, string>} */ ({
   general: '일반 회귀',
   'market-maker': '실제 봇 호가',
   treasury: '부족 금고',
+  restart: '서비스 재시작',
 });
 
 const DEFAULT_TAG_PREFIXES = ['ac189-', 'acM15-'];

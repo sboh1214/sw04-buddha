@@ -16,7 +16,7 @@ import {
 
 /**
  * The e2e result summary (#189, ADR-0178; scripts/e2e-summary.mjs): what it counts from the
- * Playwright JSON reports the three configurations write, when it calls a set of results complete,
+ * Playwright JSON reports the configurations write, when it calls a set of results complete,
  * and the command CI's `E2E Results Summary` job runs. The reports here are built in the shape of
  * Playwright 1.62's `json` reporter (config.configFile/shard/projects, suites → specs → tests →
  * results, stats, errors).
@@ -134,7 +134,7 @@ function report({
 
 const run = (value: ReturnType<typeof report>, file = 'result.json') => readReport(value, file);
 
-/** The CI set: six general shards (mobile first, as Playwright orders projects), and the two dedicated configs. */
+/** The original CI set. Preserve the historical six-shard totals alongside M15's new matrix. */
 function ciRuns() {
   const general = [1, 2, 3, 4, 5, 6].map((current) =>
     run(
@@ -200,6 +200,7 @@ describe('configOf — the configuration from its file', () => {
     ['/runner/work/repo/apps/web/playwright.config.ts', 'general'],
     ['/runner/work/repo/apps/web/playwright.market-maker.config.ts', 'market-maker'],
     ['playwright.treasury.config.ts', 'treasury'],
+    ['playwright.restart.config.ts', 'restart'],
     ['custom.config.ts', 'custom.config.ts'],
     [undefined, 'unknown'],
   ])('%s is %s', (file, name) => {
@@ -254,6 +255,43 @@ describe('readReport', () => {
 });
 
 describe('summarize', () => {
+  it('requires both restart projects in addition to the seven general shards and both prior profiles', () => {
+    const general = Array.from({ length: 7 }, (_, i) =>
+      run(
+        report({
+          shard: { current: i + 1, total: 7 },
+          tests: PROJECTS.map((project) => t(project, `검사 ${i + 1}`)),
+        }),
+        `general-${i + 1}.json`,
+      ),
+    );
+    const base = [...general, ...ciRuns().filter((item) => item.config !== 'general')];
+    const options = { expect: [...EXPECT, 'restart'] };
+    expect(summarize(base, options).complete).toBe(false);
+    const restart = (projects: string[]) =>
+      run(
+        report({
+          config: 'playwright.restart.config.ts',
+          tests: projects.map((project) =>
+            t(project, '재시작 @acM15-9', 'expected', {
+              tags: ['acM15-9'],
+              file: 'restart.e2e.ts',
+            }),
+          ),
+        }),
+        'restart.json',
+      );
+    expect(summarize([...base, restart(['mobile-375'])], options).complete).toBe(false);
+    const all = summarize([...base, restart(PROJECTS)], options);
+    expect(all).toMatchObject({
+      ok: true,
+      complete: true,
+      total: { tests: 20 },
+      tags: [{ tag: 'acM15-9', tests: 2 }],
+    });
+    expect(toMarkdown(all)).toContain('서비스 재시작');
+  });
+
   it('calls the CI set complete and counts each configuration, each file and every test once', () => {
     const summary = summarize(ciRuns(), {
       expect: EXPECT,

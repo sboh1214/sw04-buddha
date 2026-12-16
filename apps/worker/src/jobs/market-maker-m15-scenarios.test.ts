@@ -1,15 +1,20 @@
 /**
  * #430, ADR-0215 Q9. Focused service scenarios, independent of the historical
  * economic model and its frozen receipts. Only the isolated test DB gets values.
+ * #472 uses the same real intake, worker and reconciliation paths for acceptance.
  */
 import { randomUUID } from 'node:crypto';
 import {
   allocateMarketMakerInitial,
+  applyMarketMakerControl,
   approveMarketMakerTrial,
   clockTimestamp,
+  enterMarketMakerProtection,
   expandMarketMakerTrial,
+  lockMarket,
   marketMakerProtectionCandidates,
   marketMakerTrialCandidates,
+  prepareMarketMakerControlRequest,
   readAdminTreasurySnapshot,
   readMarketMakerMetrics,
   readMarketMakerMetricsOverview,
@@ -27,6 +32,7 @@ import {
   checkOrderInvariants,
   closeMarketEarly,
   connectTestDb,
+  createApprovalRequest,
   createOpenedMarket,
   createProvisionalMarket,
   createScheduledMarket,
@@ -39,10 +45,17 @@ import {
   resolveMarketNow,
   setReleaseSetting,
   tradeOnce,
+  waitForLockWaiter,
   type TestDb,
 } from '@buddha/db/test';
-import { botRisk, CONTRACT_TERMS, sideSupply, type Outcome } from '@buddha/shared';
-import { eq } from 'drizzle-orm';
+import {
+  botRisk,
+  CONTRACT_TERMS,
+  MARKET_MAKER_OPERATION_KIND,
+  sideSupply,
+  type Outcome,
+} from '@buddha/shared';
+import { eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { EnqueueMarketMaker } from '../market-maker-jobs.js';
@@ -78,7 +91,16 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
     await t?.close();
   });
 
-  async function scenario(count: 1 | 3, { reservation = 30_000, budget = 30_000 } = {}) {
+  async function scenario(
+    count: 1 | 3,
+    {
+      reservation = 30_000,
+      budget = 30_000,
+      b = settings.b,
+      quantity = settings.quantity,
+      maxLossCoin = settings.maxLossCoin,
+    } = {},
+  ) {
     await t.reset();
     const { db } = t;
     const adminId = (await createUser(db, { role: 'admin' })).user.id;
@@ -109,7 +131,11 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
       await setReleaseSetting(db, { adminId, key: 'market_maker.' + name, value, status: 'test' });
     const issued = BigInt(count) * settings.budgetCoin + 10_000n;
     await fundTestTreasury(db, issued);
-    const input = { m15Rules: true, liquiditySettings: settings, priceProtectionTicks: 5 };
+    const input = {
+      m15Rules: true,
+      liquiditySettings: { ...settings, b, quantity, maxLossCoin },
+      priceProtectionTicks: 5,
+    };
     const ids: string[] = [];
     for (let i = 0; i < count; i++) ids.push((await createOpenedMarket(db, input)).market.id);
     const extra = await createScheduledMarket(db, input);
@@ -164,8 +190,8 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
       for (const id of ids) {
         if (recalled.has(id)) continue;
         const { book, liveOrders } = await snapshot(id);
-        const risk = botRisk(book, liveOrders, limits, CONTRACT_TERMS);
-        expect(risk.reservedWorstLoss).toBeLessThanOrEqual(settings.maxLossCoin);
+        const risk = botRisk(book, liveOrders, { ...limits, maxLoss: maxLossCoin }, CONTRACT_TERMS);
+        expect(risk.reservedWorstLoss).toBeLessThanOrEqual(maxLossCoin);
         expect(risk.worstLoss).toBeLessThanOrEqual(risk.reservedWorstLoss);
         if (risk.worstLoss > observed.maxMarketHeld) observed.maxMarketHeld = risk.worstLoss;
         if (risk.reservedWorstLoss > observed.maxMarketReserved)
@@ -220,6 +246,36 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
         outcome: 'ready',
       });
       await checkpoint();
+    }
+    // Hold the contested lock until every worker is actually waiting. Releasing
+    // the gate lets PostgreSQL choose the winner without a timing assumption.
+    async function compete(markets: string[], gate: 'market' | 'reservation') {
+      const run = (id: string) => refreshMarketMaker(db, id, publish, enqueue, logger);
+      type Attempt = Awaited<ReturnType<typeof run>>;
+      let attempts = Promise.resolve<PromiseSettledResult<Attempt>[]>([]);
+      const gateFailure = await db
+        .transaction(async (tx) => {
+          if (gate === 'market') await lockMarket(tx, markets[0]!);
+          else
+            await tx.execute(
+              sql`SELECT pg_advisory_xact_lock(hashtext('buddha:market-maker-reservations'))`,
+            );
+          attempts = Promise.allSettled(markets.map(run));
+          await waitForLockWaiter(
+            db.$client,
+            'concurrent maker workers at the ' + gate + ' lock',
+            markets.length,
+          );
+        })
+        .catch((error: unknown) => ({ error }));
+      // Drain only after commit or rollback released the gate. If a worker
+      // failed before taking its lock, surface that error over the poll timeout.
+      const results = (await attempts).map((attempt) => {
+        if (attempt.status === 'rejected') throw attempt.reason;
+        return attempt.value;
+      });
+      if (gateFailure) throw gateFailure.error;
+      return results;
     }
     // Only submitted member IOC demand against the maker enters the ratio. The
     // replay, human-only control and maker's resting inventory are not demand.
@@ -298,6 +354,7 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
       bot,
       ids,
       refresh,
+      compete,
       settleYesLoss,
       take,
       bid,
@@ -309,6 +366,214 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
       enqueue,
     };
   }
+
+  it('only one strategy can post when two workers compete for one market @acM15-5', async () => {
+    const s = await scenario(1);
+    const id = s.ids[0]!;
+    // Allocation registers the pool on the market. A second registration
+    // must return that same allocation without resetting the pending worker.
+    const registration = async () => ({
+      allocations: await s.db.select().from(schema.marketMakerAllocations),
+      runtime: await readMarketMakerRuntime(s.db, id),
+    });
+    const initial = await registration();
+    expect(initial).toMatchObject({
+      allocations: [{ marketId: id, amountCoin: settings.budgetCoin, liquidityVersion: 1 }],
+      runtime: { marketId: id, generation: 1n, completedGeneration: 0n, desiredEnabled: true },
+    });
+    await expect(
+      s.db.transaction((tx) =>
+        allocateMarketMakerInitial(tx, { marketId: id, liquidityVersion: 1 }),
+      ),
+    ).resolves.toMatchObject({ outcome: 'duplicate', allocation: initial.allocations[0] });
+    expect(await registration()).toEqual(initial);
+    expect((await s.snapshot(id)).liveOrders).toEqual([]);
+
+    // The single owner constraint and delivery deduplication protect
+    // different boundaries from registration.
+    await expect(
+      s.db.insert(schema.user).values({
+        id: randomUUID(),
+        email: 'other-maker@test.local',
+        name: '',
+        accountType: 'market_maker',
+      }),
+    ).rejects.toMatchObject({ cause: { code: '23505', constraint: 'user_market_maker_uidx' } });
+    const attempts = await s.compete([id, id], 'market');
+    expect(attempts.map((r) => r.outcome).sort()).toEqual(['ready', 'skipped']);
+    expect(attempts).toContainEqual(expect.objectContaining({ reason: 'already_completed' }));
+    const orders = await s.db.select().from(schema.orders).where(eq(schema.orders.marketId, id));
+    expect(orders.length).toBeGreaterThan(0);
+    expect(attempts).toContainEqual(
+      expect.objectContaining({ outcome: 'ready', placedOrders: orders.length }),
+    );
+    for (const order of orders)
+      expect(order).toMatchObject({ userId: s.bot, makerStrategy: 'pool', status: 'open' });
+    expect(s.publish.mock.calls.map(([, event]) => event.type)).toEqual(['market:book']);
+    await s.finish();
+  }, 30_000);
+
+  it('aggregates two prices per direction against one 20-contract cap and reserves both levels @acM15-7', async () => {
+    // The uncapped curve asks for 40. With b=250 the first ten contracts
+    // cost 48 each and the next ten 47, symmetrically from neutral inventory.
+    const s = await scenario(1, { b: 250, quantity: 40 });
+    const id = s.ids[0]!;
+    await s.refresh(id);
+    const { book, liveOrders } = await s.snapshot(id);
+    for (const outcome of ['YES', 'NO'] as const) {
+      const levels = liveOrders
+        .filter((o) => o.outcome === outcome)
+        .sort((a, b) => b.priceCoin - a.priceCoin);
+      expect(levels).toMatchObject([
+        { side: 'buy', priceCoin: 48, qty: 10 },
+        { side: 'buy', priceCoin: 47, qty: 10 },
+      ]);
+    }
+    expect(sideSupply(book, liveOrders, CONTRACT_TERMS)).toEqual({
+      yesBids: { increasing: 20, decreasing: 0 },
+      noBids: { increasing: 20, decreasing: 0 },
+    });
+    // One adverse outcome can consume the entire YES or NO side. The
+    // reservation includes both prices and survives a fill of the best price.
+    expect(await s.checkpoint()).toEqual({ reserved: 950n, realized: 0n });
+    await s.take(id, 'NO', 10);
+    expect(await s.checkpoint()).toEqual({ reserved: 950n, realized: 0n });
+    expect(await s.finish()).toMatchObject({ maxReserved: 950n, maxHeld: 480n });
+  }, 30_000);
+
+  it.each(['market loss', 'budget'] as const)(
+    'replaying approval and stopping/resuming cannot reset the five trial contracts or evade the %s cap @acM15-8',
+    async (ceiling) => {
+      const s = await scenario(
+        1,
+        ceiling === 'market loss' ? { maxLossCoin: 250n } : { budget: 250 },
+      );
+      const { db, adminId } = s;
+      const marketId = s.ids[0]!;
+      const current = async () => (await readMarketMakerRuntime(db, marketId))!;
+      const usage = async () =>
+        (await db.transaction((tx) => readMarketMakerMetrics(tx, marketId), {
+          isolationLevel: 'repeatable read',
+          accessMode: 'read only',
+        }))!.operation!;
+      const reason = '시험 공급 누적 수량과 손실 한도 확인';
+      const runtime = await current();
+      expect(
+        await db.transaction((tx) =>
+          enterMarketMakerProtection(tx, {
+            marketId,
+            liquidityVersion: runtime.lastConfigVersion,
+            controlGeneration: runtime.controlGeneration,
+            reason: 'directional_flow',
+          }),
+        ),
+      ).toMatchObject({ outcome: 'entered' });
+      const trial = {
+        marketId,
+        adminId,
+        reason,
+        baseVersion: 1,
+        baseControlGeneration: String((await current()).controlGeneration),
+        incidentKey: (await usage()).incidentKey!,
+      };
+      const approve = (baseControlGeneration = trial.baseControlGeneration) =>
+        db.transaction((tx) => approveMarketMakerTrial(tx, { ...trial, baseControlGeneration }));
+      await approve();
+      await s.bid(marketId, 'YES', 5, 45);
+      await s.take(marketId, 'NO', 2);
+      expect((await usage()).trial).toMatchObject({ filledQty: 2, liveQty: 3, remainingQty: 0 });
+      await expect(approve()).rejects.toMatchObject({ code: 'stale' });
+      for (const action of ['stop', 'resume'] as const) {
+        await db.transaction(async (tx) => {
+          const r = (await readMarketMakerRuntime(tx, marketId))!;
+          const payload = await prepareMarketMakerControlRequest(tx, marketId, adminId, {
+            expectedAccountId: adminId,
+            baseVersion: r.lastConfigVersion,
+            baseControlGeneration: String(r.controlGeneration),
+            reason,
+            change: { action },
+          });
+          const at = await clockTimestamp(tx);
+          const request = await createApprovalRequest(tx as unknown as TestDb['db'], {
+            kind: MARKET_MAKER_OPERATION_KIND,
+            requestedBy: adminId,
+            reason,
+            requestedAt: new Date(at.getTime() - 1),
+            targetType: 'market',
+            targetId: marketId,
+            payload,
+            decision: { status: 'approved', by: adminId, reason, at },
+          });
+          await applyMarketMakerControl(tx, { approvalId: request.id });
+        });
+        expect((await current()).desiredEnabled).toBe(action === 'resume');
+        expect((await s.snapshot(marketId)).liveOrders).toEqual([]);
+        await s.checkpoint();
+      }
+      // Even with fresh control versions the old incident may not be reused.
+      await expect(approve(String((await current()).controlGeneration))).rejects.toMatchObject({
+        code: 'stale',
+      });
+      expect((await usage()).trial).toMatchObject({ filledQty: 2, liveQty: 0, remainingQty: 3 });
+      const rejectBid = async (qty: number, limitPriceCoin: number) => {
+        expect(
+          await placeTestOrder(db, {
+            marketId,
+            ownerId: s.bot,
+            outcome: 'YES',
+            qty,
+            limitPriceCoin,
+          }),
+        ).toEqual({
+          kind: 'bot_risk_rejected',
+          reason: 'loss_limit',
+        });
+      };
+      await rejectBid(4, 20); // 170 Coin fits, six increasing contracts do not.
+      await rejectBid(3, 54); // Five fit, 90 + 162 exceeds the binding 250 Coin ceiling.
+      expect(await s.checkpoint()).toEqual({ reserved: 90n, realized: 0n });
+      await s.bid(marketId, 'YES', 3, 53);
+      await s.take(marketId, 'NO', 3);
+      await rejectBid(1, 1);
+      await expect(approve()).rejects.toMatchObject({ code: 'stale' });
+      expect((await usage()).trial).toMatchObject({ filledQty: 5, liveQty: 0, remainingQty: 0 });
+      await s.refresh(marketId);
+      const { book, liveOrders } = await s.snapshot(marketId);
+      for (const side of Object.values(sideSupply(book, liveOrders, CONTRACT_TERMS)))
+        expect(side.increasing).toBe(0);
+      expect(await s.finish()).toMatchObject({
+        maxReserved: 249n,
+        maxHeld: 249n,
+        filled: 5,
+        protections: 1,
+      });
+    },
+    30_000,
+  );
+
+  it.each(['reservation', 'budget'] as const)(
+    'three simultaneous market refreshes respect total allocations and the binding %s @acM15-12',
+    async (limit) => {
+      // Each unconstrained side would reserve 944 Coin. Leave only five
+      // contracts at 48 plus one Coin after the first two full quote sets.
+      const s = await scenario(3, { [limit]: 2129 });
+      const results = await s.compete(s.ids, 'reservation');
+      expect(results.map((r) => r.outcome).sort()).toEqual(['ready', 'ready', 'waiting']);
+      const quantities = [];
+      for (const id of s.ids) {
+        const { book, liveOrders } = await s.snapshot(id);
+        const sides = sideSupply(book, liveOrders, CONTRACT_TERMS);
+        expect(sides.yesBids).toEqual(sides.noBids);
+        quantities.push(sides.yesBids.increasing);
+      }
+      expect(quantities.sort((a, b) => a - b)).toEqual([5, 20, 20]);
+      expect(await s.checkpoint()).toEqual({ reserved: 2128n, realized: 0n });
+      // Convert part of every reservation to held risk at the best price.
+      for (const id of s.ids) await s.take(id, 'NO', 5);
+      expect(await s.finish()).toMatchObject({ maxReserved: 2128n, maxHeld: 720n, filled: 15 });
+    },
+    30_000,
+  );
 
   // Lower each ceiling in isolation so 11 contracts are locally safe, but
   // would put the three markets 50 Coin over that one global limit.

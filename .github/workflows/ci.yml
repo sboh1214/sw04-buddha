@@ -224,7 +224,40 @@ jobs:
       # show nothing of the suite. The args after `--` (the shard) reach vitest and turbo's
       # task hash alike, so each shard caches on its own.
       - name: Run integration tests
+        id: integration
         run: pnpm turbo run test --filter='${{ matrix.filter }}' --log-order=stream ${{ matrix.args }}
+
+      # Re-run just the six tagged cases on this disposable worker DB, even on
+      # a turbo cache hit. Keep Vitest results out of the Playwright totals.
+      - name: M15 worker acceptance tests
+        if: ${{ !cancelled() && matrix.cache == 'worker' && (steps.integration.outcome == 'success' || steps.integration.outcome == 'failure') }}
+        run: |
+          report="$RUNNER_TEMP/m15-worker.json"
+          status=0
+          pnpm --filter worker exec vitest run src/jobs/market-maker-m15-scenarios.test.ts \
+            -t '@acM15-' --reporter=default --reporter=json --outputFile.json="$report" || status=$?
+          summary_status=0
+          python3 - "$report" >> "$GITHUB_STEP_SUMMARY" <<'PY' || summary_status=$?
+          import json, sys
+          from pathlib import Path
+
+          tests = []
+          report = Path(sys.argv[1])
+          if report.is_file():
+              tests = [case for suite in json.loads(report.read_text())['testResults'] for case in suite['assertionResults']]
+          print('### M15 워커 통합 시험\n\n| 인수 조건 | 통과 | 필수 |\n| --- | ---: | ---: |')
+          complete = True
+          for number, required in ((5, 1), (7, 1), (8, 2), (12, 2)):
+              tag = f'@acM15-{number}'
+              cases = [test for test in tests if tag in test['title'].split()]
+              passed = sum(test['status'] == 'passed' for test in cases)
+              print(f'| `{tag}` | {passed} | {required} |')
+              complete &= passed == len(cases) == required
+          if not complete:
+              raise SystemExit('Incomplete M15 worker acceptance results')
+          PY
+          if ((status)); then exit "$status"; fi
+          exit "$summary_status"
 
   # ---- e2e (PLAN 14 AC 7, A-M1-10): its own build, database and servers per shard ----------------
   e2e:
@@ -269,7 +302,7 @@ jobs:
           - id: shard-7
             label: Playwright 7/7
             command: pnpm --filter web test:e2e --shard=7/7
-          # Both dedicated profiles have their own service DB/Redis and run both viewports.
+          # The dedicated profiles have their own service DB/Redis and run both viewports.
           # Their tests are excluded from the general profile, never skipped from CI.
           - id: market-maker
             label: Market maker quotes
@@ -277,6 +310,9 @@ jobs:
           - id: treasury
             label: Isolated treasury
             command: pnpm --filter web test:e2e:treasury
+          - id: restart
+            label: API and worker restart
+            command: pnpm --filter web test:e2e:restart
 
     # Mailpit exists for the Playwright e2e alone: every spec signs up and reads the
     # verification link out of Mailpit's HTTP API. The vitest suites never reach it — they
@@ -361,6 +397,8 @@ jobs:
       # 1-minute window), the settlement spec then on `market.finalize`, and
       # scheduled-open.spec.ts on its `market.open` (#21).
       - name: Start the API, the worker and the web server
+        # The restart fixture starts and probes its own children, including the font check.
+        if: matrix.id != 'restart'
         run: |
           mkdir -p "$RUNNER_TEMP/e2e-logs"
           pnpm --filter api start > "$RUNNER_TEMP/e2e-logs/api.log" 2>&1 &
@@ -371,6 +409,7 @@ jobs:
       # before the API is up would retry on a 500. `localhost` is IPv4-only on the runner, which
       # is what all three servers bind.
       - name: Wait for the stack
+        if: matrix.id != 'restart'
         run: |
           for url in \
             http://localhost:4000/api/health \
@@ -392,6 +431,7 @@ jobs:
       # Installation only warns about missing host libraries. Launch without a custom
       # executable or validation bypass, and require actual Pretendard Korean glyphs.
       - name: Verify browser runtime and Korean font
+        if: matrix.id != 'restart'
         run: pnpm --filter web exec node e2e/verify-runtime.mjs
 
       # Invoked outside turbo (pnpm runs the package script directly), so CI / E2E_BASE_URL /
@@ -462,14 +502,14 @@ jobs:
           path: e2e-results
 
       # The --expect list follows the e2e matrix: general (whose results number its shards
-      # themselves), market-maker and treasury. A pull request's run tests the merge commit
+      # themselves), market-maker, treasury and restart. A pull request's run tests the merge commit
       # (github.sha), so its head is named beside it.
       - name: Summarize the e2e results
         env:
           E2E_RESULT: ${{ needs.e2e.result }}
           E2E_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          args=(--out e2e-summary --expect general --expect market-maker --expect treasury)
+          args=(--out e2e-summary --expect general --expect market-maker --expect treasury --expect restart)
           if [ "$E2E_RESULT" = success ]; then args+=(--require-complete); fi
           status=0
           node apps/web/scripts/e2e-summary.mjs "${args[@]}" e2e-results || status=$?
