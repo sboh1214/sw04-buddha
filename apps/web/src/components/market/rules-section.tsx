@@ -71,8 +71,7 @@ export interface RulesSectionProps {
   /**
    * The card's id; each row's is this with its suffix (`-yes`, `-close-at`…), and a time's two
    * lines that with `-viewer-zone` and `-judgement-zone` (`DateTimeText`). No default: each
-   * caller has its own — the admin preview's must not be the form's ids beside it, and the market
-   * detail renders one copy per width, each under that copy's id (`copyTestId`).
+   * caller has its own to distinguish the admin preview from the form beside it.
    */
   'data-testid': string;
   /**

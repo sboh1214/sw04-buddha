@@ -17,6 +17,7 @@ import {
   signUp,
   test,
 } from './helpers';
+import { selectDetailTab } from './detail-tabs';
 
 /**
  * 서비스 안내 (#136, ADR-0177) at both widths: `/guide` is the same page for a visitor, a member
@@ -160,8 +161,9 @@ test.describe('서비스 안내 (#136)', () => {
     await priceLink.click();
     await expectSectionShown(page, 'market-price');
 
-    // The judging record's head, beside its principle, in the copy this width draws.
+    // The timeline has the guide link beside the judging principle.
     await page.goto(`/markets/${market.slug}`);
+    await selectDetailTab(page, 'timeline');
     const record = detailCopyTestId(page, 'market-judging-record');
     await expect(page.getByTestId(`${record}-principle`)).toHaveText(copy.judgingPrinciple);
     const judgingLink = page.getByTestId(`${record}-guide-link`);

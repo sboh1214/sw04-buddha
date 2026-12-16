@@ -5,7 +5,6 @@ import { RuleVersionsSection } from '@/components/market/rule-versions-section';
 import { RulesSection } from '@/components/market/rules-section';
 import { useMarket } from '@/hooks/use-markets';
 import { type Market } from '@/lib/api';
-import { type DetailWidth, copyTestId } from '@/lib/market-detail';
 
 export function LiveCoreRules({ fallback }: { fallback: Market }) {
   const market = useMarket(fallback.id).data ?? fallback;
@@ -31,22 +30,13 @@ export function LiveCoreRules({ fallback }: { fallback: Market }) {
  * rules into the HTML exactly as `MarketDetail`'s own header writes the question and the
  * probability — and if the query ever holds nothing, `fallback` is the row the server fetched,
  * so no branch here can leave 규칙 out of view-source.
- *
- * The detail draws 규칙 in a different place at each width, so it renders one copy per width
- * (`DETAIL_SLOTS`), and `width` names this one: the card is `market-rules-<width>` and each row
- * that with its suffix — `-yes`, `-close-at` and the rest (`copyTestId`, `RulesSection`); the
- * history card is `market-rule-versions-<width>`. Both are the copy's: the slot draws no box of its
- * own (`copyDisplay`), so they stand as two cards of the column.
  */
-export function LiveRulesSection({ fallback, width }: { fallback: Market; width: DetailWidth }) {
+export function LiveRulesSection({ fallback }: { fallback: Market }) {
   const market = useMarket(fallback.id).data ?? fallback;
   return (
     <>
-      <RulesSection market={market} data-testid={copyTestId('market-rules', width)} />
-      <RuleVersionsSection
-        market={market}
-        data-testid={copyTestId('market-rule-versions', width)}
-      />
+      <RulesSection market={market} data-testid="market-rules" />
+      <RuleVersionsSection market={market} data-testid="market-rule-versions" />
     </>
   );
 }

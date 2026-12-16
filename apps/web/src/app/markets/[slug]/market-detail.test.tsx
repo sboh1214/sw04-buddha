@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { HydrationBoundary, QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
+import { LiveBackgroundSection } from '@/components/market/live-background-section';
+import { LiveCoreRules, LiveRulesSection } from '@/components/market/live-rules-section';
 import { ProbabilityDisplay } from '@/components/market/probability-display';
 import { copy } from '@/copy';
 import { ApiError, type Market, type MarketJudgementDelay, type MarketNewsItem } from '@/lib/api';
@@ -10,8 +12,8 @@ import { applyStatus, applyTick } from '@/lib/market-live';
 import { prefetchMarketNews } from '@/lib/market-news';
 import { getQueryClient } from '@/lib/query-client';
 import { serviceGuideHref } from '@/lib/service-guide';
-import { byTagName, byTestId, renderWithQueries } from '@/test/render';
-import { MarketHeaderRow, MarketRefreshAlert, StatusNotice } from './market-detail';
+import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
+import { MarketDetail, MarketHeaderRow, MarketRefreshAlert, StatusNotice } from './market-detail';
 import { MarketNews } from './market-news';
 import { RelatedMarkets } from './related-markets';
 
@@ -20,6 +22,7 @@ const SCHEDULED_JUDGEMENT_AT = '2026-12-01T01:00:00.000Z';
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
   usePathname: () => '/markets/first-snow',
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 /** A CLOSED market past its scheduled judgement: it reads 판정 지연 (#173 item 11, #22). */
@@ -548,8 +551,124 @@ describe('관련 소식 in the detail (#82)', () => {
     expect(byTestId(html, 'market-news-notice')?.text).toBe(copy.marketNewsNotice);
     expect(byTestId(html, `market-news-title-${item.id}`)?.attributes.href).toBe(item.sourceUrl);
     expect(byTestId(html, 'market-news-loading')).toBeUndefined();
-    // The detail fills its `news` slot with this section.
-    const detail = readFileSync(new URL('./market-detail.tsx', import.meta.url), 'utf8');
-    expect(detail).toContain('news: <MarketNews marketId={marketId} />');
+  });
+});
+
+describe('market detail information tabs (#458)', () => {
+  const row: Market = {
+    ...delayed,
+    status: 'open',
+    judgementDelayed: false,
+    description: '서울 관측소 기준',
+    primarySource: { name: '기상청', url: 'https://example.com/weather' },
+    ruleVersions: [
+      {
+        version: 1,
+        createdAt: delayed.createdAt,
+        changedItems: [],
+        reason: null,
+        content: delayed,
+      },
+    ],
+  };
+  const render = () =>
+    renderWithQueries(
+      <MarketDetail
+        marketId={row.id}
+        marketSeedUpdatedAt={0}
+        now={Date.parse(row.createdAt)}
+        question={<h2>{row.title}</h2>}
+        coreRules={<LiveCoreRules fallback={row} />}
+        background={<LiveBackgroundSection fallback={row} />}
+        rules={<LiveRulesSection fallback={row} />}
+        themes={null}
+        related={<div data-testid="suggestions" />}
+      />,
+      [[marketKey(row.id), row]],
+    );
+
+  it('renders the trading area first and mounts each section once on the server', () => {
+    const html = render();
+    const ids = [
+      'market-summary',
+      'market-core-rules',
+      'probability-chart',
+      'market-activity-book',
+      'market-order-book',
+      'market-activity-history',
+      'market-fills',
+      'market-detail-tabs',
+      'market-detail-panel-rules',
+      'market-background',
+      'market-rules',
+      'market-rule-versions',
+      'market-news',
+      'market-detail-panel-payout',
+      'market-payout',
+      'market-detail-panel-timeline',
+      'market-judging-record',
+      'market-detail-panel-discussion',
+      'market-discussion',
+      'market-discussion-write',
+      'market-discussion-loading',
+      'suggestions',
+    ];
+    expect(testIdsStartingWith(html, '').filter((id) => ids.includes(id))).toEqual(ids);
+    const rules = byTestId(html, 'market-detail-panel-rules')!.text;
+    for (const fact of [
+      '서울 관측소 기준',
+      row.yesCondition,
+      '기상청',
+      copy.ruleVersionsTitle,
+      copy.marketNewsHeading,
+    ]) {
+      expect(rules).toContain(fact);
+    }
+    expect(byTestId(html, 'market-judging-record')?.attributes.id).toBe('judging-record');
+    expect(byTestId(html, 'market-detail-panel-timeline')?.text).toContain(
+      copy.marketJudgingRecord,
+    );
+    expect(byTestId(html, 'market-detail-panel-payout')?.text).toBe(
+      byTestId(html, 'market-core-rules-payout')?.text,
+    );
+    expect(byTestId(html, 'market-detail-panel-discussion')?.text).toContain(copy.communityWrite);
+    for (const personal of [
+      'market-my-trades',
+      'market-my-position',
+      'market-my-open-orders',
+      'market-discussion-list',
+    ]) {
+      expect(byTestId(html, personal), personal).toBeUndefined();
+    }
+  });
+
+  it('exposes exactly four labelled tabs and only the default rules panel to assistive technology', () => {
+    const html = render();
+    const list = byTagName(html, 'div').find(({ attributes }) => attributes.role === 'tablist');
+    expect(list?.attributes['aria-label']).toBe('시장 상세 정보');
+    expect(testIdsStartingWith(html, 'market-detail-tab-')).toHaveLength(4);
+    for (const [name, label] of [
+      ['rules', '규칙·근거'],
+      ['payout', '지급·정산'],
+      ['timeline', '진행 일정'],
+      ['discussion', '토론'],
+    ]) {
+      const active = name === 'rules';
+      const id = `market-detail-tab-${name}`;
+      const panelId = `market-detail-panel-${name}`;
+      expect(byTestId(html, id)).toMatchObject({
+        text: label,
+        attributes: {
+          id,
+          role: 'tab',
+          'aria-selected': String(active),
+          'aria-controls': panelId,
+          tabindex: active ? '0' : '-1',
+        },
+      });
+      const panel = byTestId(html, panelId)!.attributes;
+      expect(panel).toMatchObject({ id: panelId, role: 'tabpanel', 'aria-labelledby': id });
+      expect('hidden' in panel).toBe(!active);
+    }
   });
 });

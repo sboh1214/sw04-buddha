@@ -26,12 +26,6 @@ export async function openPanel(
       return socket;
     });
   const [socket] = await Promise.all([connected, page.goto(`/markets/${market.slug}`)]);
-  if (view === 'trade' && (page.viewportSize()?.width ?? 0) < 768) {
-    await page
-      .getByTestId('market-activity-switch')
-      .getByText(copy.marketTradeHistory, { exact: true })
-      .click();
-  }
   if (view === 'trade')
     await page.getByTestId('market-fills').getByText(copy.marketFillsEmpty).waitFor();
   else await page.getByTestId(`${ASK}-empty`).waitFor();

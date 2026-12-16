@@ -36,6 +36,7 @@ import {
   unreadCountOf,
   watchThroughApi,
 } from './helpers';
+import { expectDetailTab } from './detail-tabs';
 
 /**
  * 시장 상태 알림 (#54, ADR-0159; owner answers 52-1, 52-5, 52-8…52-10, 54-1…54-8) on the screens,
@@ -376,6 +377,7 @@ test.describe('시장 상태 알림 (#54)', () => {
       // --- Pressed: the detail, whose version history shows v3 with the same reason (AC 4).
       await row.click();
       await expect(page).toHaveURL(`/markets/${market.slug}`);
+      await expectDetailTab(page, 'rules');
       const card = detailCopyTestId(page, 'market-rule-versions');
       await expect(page.getByTestId(`${card}-version-3-reason`)).toHaveText(reason);
     } finally {

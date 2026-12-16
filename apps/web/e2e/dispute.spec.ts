@@ -32,6 +32,7 @@ import {
   test,
   waitForResolved,
 } from './helpers';
+import { selectDetailTab } from './detail-tabs';
 
 /**
  * 판정 이의 (#175, ADR-0104; ADR-0093 decision 1 #173 items 1·2·5–8·11–13·15, decision 3 '#175
@@ -285,6 +286,7 @@ test.describe('판정 이의', () => {
       const notice = page.getByTestId('market-status-notice');
       const deadlineRow = notice.getByTestId('market-detail-dispute-deadline');
       const link = notice.getByTestId('market-dispute-link');
+      await selectDetailTab(page, 'discussion');
       const discussionNote = page.getByTestId('market-discussion-dispute-note');
       await expect(deadlineRow).toHaveCount(0);
       await expect(link).toHaveCount(0);
@@ -306,6 +308,7 @@ test.describe('판정 이의', () => {
       );
       await expect(link).toHaveText(copy.marketDisputeSubmit);
       await expect(link).toHaveAttribute('href', screenPath);
+      await expect(discussionNote).toBeVisible();
       await expect(discussionNote).toContainText(copy.discussionDisputeNote);
       await expect(
         discussionNote.getByTestId('market-discussion-dispute-note-link'),

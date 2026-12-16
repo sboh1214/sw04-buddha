@@ -47,6 +47,7 @@ import {
   waitPast,
   watchThroughApi,
 } from './helpers';
+import { selectDetailTab } from './detail-tabs';
 
 /**
  * 판정·정산 알림 (#188, ADR-0160; owner answers 52-1, 52-11…52-15, 188-1…188-6) on the screens,
@@ -300,6 +301,7 @@ test.describe('판정·정산 알림 (#188)', () => {
         formatKst(deadline),
       );
       await expect(notice.getByTestId('market-dispute-link')).toBeVisible();
+      await selectDetailTab(page, 'timeline');
       const record = detailCopyTestId(page, 'market-judging-record');
       await expect(page.getByTestId(`${record}-version-1-source`)).toContainText(
         copy.judgingPrimarySource,
@@ -504,6 +506,7 @@ test.describe('판정·정산 알림 (#188)', () => {
       );
       await aRow.click();
       await expect(page).toHaveURL(`/markets/${market.slug}`);
+      await selectDetailTab(page, 'timeline');
       await expect(page.getByTestId(detailCopyTestId(page, 'market-judging-record'))).toContainText(
         dismissal,
       );

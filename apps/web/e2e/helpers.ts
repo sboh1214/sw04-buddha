@@ -3382,30 +3382,10 @@ export async function watchThroughApi(page: Page, marketId: string, watched = tr
  */
 const MD_MIN_WIDTH_PX = 768;
 
-/**
- * Which of the market detail's two layouts this page's viewport draws: `md` from md up, `base`
- * below it — Chakra's names, and lib/market-detail.ts `DetailWidth`. Read at the call, so a spec
- * that resizes asks again.
- */
-export function detailWidth(page: Page): 'base' | 'md' {
-  const viewport = page.viewportSize();
-  if (viewport === null) throw new Error('no viewport size');
-  return viewport.width < MD_MIN_WIDTH_PX ? 'base' : 'md';
-}
-
-/**
- * The test id of the copy of a market detail section that this page's width draws (#122,
- * ADR-0067). 배경 (`market-background`), 규칙 (`market-rules`) and 공개 판정 기록
- * (`market-judging-record`) stand in different places at the two widths, so the detail holds each
- * twice — once where md and up draws it, once where a phone does — and hides the other width's
- * copy; each copy's ids carry its width after the section's (lib/market-detail.ts `copyTestId`):
- * `market-rules-md`, `market-rules-base-close-at`. A sub-id goes after this one:
- * `${detailCopyTestId(page, 'market-rules')}-close-at`, and a time's two lines after that: the
- * viewer's `-close-at-viewer-zone` and, when the 판정 기준 시간대 differs, `-close-at-judgement-zone`
- * (#22, `DateTimeText`).
- */
-export function detailCopyTestId(page: Page, testId: string): string {
-  return `${testId}-${detailWidth(page)}`;
+// All widths now render a single copy. Preserve the helper's page argument
+// so existing callers that compose field suffixes address the same element.
+export function detailCopyTestId(_page: Page, testId: string): string {
+  return testId;
 }
 
 /**

@@ -10,7 +10,6 @@ import {
   Grid,
   HStack,
   Link as ChakraLink,
-  SegmentGroup,
   Skeleton,
   Stack,
   Tag,
@@ -20,8 +19,8 @@ import { formatCoin, isPreCloseMarketStatus, parseCoinAmount } from '@buddha/sha
 import { useQueryClient } from '@tanstack/react-query';
 import type { Route } from 'next';
 import NextLink from 'next/link';
-import { Fragment, type ReactNode, useEffect, useState } from 'react';
-import { SummaryFacts } from '@/components/market/core-rules';
+import { type ReactNode } from 'react';
+import { PayoutCriteria, SummaryFacts } from '@/components/market/core-rules';
 import { MarketJudgingRecord } from '@/components/market/market-judging-record';
 import { MarketSeriesOrTheme } from '@/components/market/market-series-or-theme';
 import { MarketShareButton } from '@/components/market/market-share-button';
@@ -52,37 +51,25 @@ import { CATEGORY_TRAIL_SEPARATOR, categoryBreadcrumb } from '@/lib/category-lab
 import { disputePath } from '@/lib/disputes';
 import { MARKET_RESULT_LABEL, MARKET_STATUS_PALETTE } from '@/lib/market-admin';
 import {
-  type CopiedSection,
-  DEFAULT_DETAIL_VIEW,
-  DETAIL_SLOTS,
-  DETAIL_VIEW_ITEMS,
-  type DetailView,
-  type DetailWidth,
-  JUDGING_RECORD_ANCHOR,
+  judgingRecordFragment,
   ORDER_COLUMN_MAX_H,
   ORDER_COLUMN_TOP,
   type PersonalAreaView,
-  type SharedSection,
   canShareMarket,
-  copyDisplay,
-  copyTestId,
   delta24h,
-  detailViewOf,
   marketRefreshNotice,
   nextReviewWaitAt,
-  perWidth,
   personalAreaView,
-  scrollToJudgingRecord,
   showsOrderArea,
   shownJudgementDelay,
   statusNotice,
-  viewDisplay,
 } from '@/lib/market-detail';
 import { marketKey } from '@/lib/market-keys';
 import { marketStatusLabel } from '@/lib/market-status';
 import { serviceGuideHref } from '@/lib/service-guide';
 import { initialTickRange } from '@/lib/ticks';
 import { useSession } from '@/lib/use-session';
+import { MarketDetailTabs } from './market-detail-tabs';
 import { MarketDiscussion } from './market-discussion';
 import { MarketNews } from './market-news';
 import { MarketTags } from './market-tags';
@@ -102,28 +89,10 @@ import { MarketTags } from './market-tags';
  * status transition moves the badge and the notice below without one line of event handling in
  * this file.
  *
- * The frame (#122, ADR-0067) is N02 §4's list in the owner's order (ADR-0061 decision 1, item 16;
- * approved from this PR's screenshots, owner decisions 2026-10-17): 요약 — the question with its
- * category, status, countdown, 관심 등록, YES·NO, 거래량 and 참여자, and at its end the links out:
- * the tags (#17) and the themes (#81) — then 배경, 규칙 (the rule items of #23, the VOID payout
- * and 마감), 공개 판정 기록, the chart, 호가창 with 최근 체결 and 내 거래, 내 포지션 and 내 대기 주문,
- * 토론 (#47, ADR-0075), and optional 관련 시장 (#445) — and 관련 소식 (#82, ADR-0184) where
- * its one line in `DETAIL_SLOTS` puts it (the owner's place from screen mocks). The order at each
- * width is `lib/market-detail.ts`'s — the sections are rendered by iterating `DETAIL_SLOTS`, where
- * 배경, 규칙 and 공개 판정 기록 have one copy for each width's place, so the DOM holds what each
- * width draws in the order it draws it — and this file builds each section and lays the two
- * columns out.
- *
- * - From md up: two columns. The left one holds every section; the right one is the order panel
- *   (#66, ADR-0140), sticky under the header so it stays beside the chart and the 호가 while the
- *   page scrolls (N02 §4 "차트·호가와 주문 패널을 병렬 배치"), and scrolling in itself when 확인 is
- *   taller than the window. Any other status than 거래 중 leaves the column empty: the status
- *   notice on the left already says what the market is (ADR-0048, ADR-0135 D1), and the left
- *   column keeps its width when a market closes under a reader.
- * - Below md: one column whose first screen is 요약 and the chart, then a switch between 호가 and
- *   거래 내역 (최근 체결 and 내 거래), then the rest (N02 §4). The order panel is a bottom sheet
- *   opened from a YES 매수 · NO 매수 bar on an open market (`OrderEntryBar`); a signed-out visitor
- *   types and reads a quote there too and is asked to sign in at 주문 확인 (ADR-0135 D3).
+ * #458 (N07 §8.1, §8.6). A single column of content in reading order at both widths.
+ * Summary and core rules, chart, book and trades, then the reader's position and orders
+ * all precede the detailed information tabs. The order panel stays beside this column
+ * from md up. Below md the bottom entry bar opens the same panel as a sheet.
  *
  * The order panel is one (`OrderPanelProvider`): the column and the sheet draw the same state, and
  * only one of them at a time. The provider wraps the whole detail whatever the status, so an order
@@ -149,20 +118,6 @@ const DETAIL_COLUMNS = {
   lg: 'minmax(0, 1fr) 360px',
 };
 
-/**
- * `/markets/<slug>#judging-record` (#124, ADR-0143 결정 11-8): the way 거래·정산 이력's 정산 줄 opens the
- * detail at 공개 판정 기록. The record is in the DOM once per width, so the address names a
- * `data-anchor`, not an id, and the copy this width draws is the one scrolled to (`drawnAnchor`).
- * Once, when the market's row — which carries the record — is there (`ready`): the sections above
- * it are laid out by then, so the place holds. Nothing happens under any other address.
- */
-function useJudgingRecordAnchor(ready: boolean) {
-  useEffect(() => {
-    if (!ready || window.location.hash !== `#${JUDGING_RECORD_ANCHOR}`) return;
-    scrollToJudgingRecord();
-  }, [ready]);
-}
-
 export interface MarketDetailProps {
   /** The row's canonical lower-cased uuid — the key the page seeded and the socket writes. */
   marketId: string;
@@ -179,18 +134,12 @@ export interface MarketDetailProps {
    * only places them; it never renders them, so no branch of the ladder below — and no hydration
    * failure — can take the question or the rules out of the HTML that AC 2 reads. Each follows
    * the live row on its own (`LiveQuestionHeading`, `LiveBackgroundSection`, `LiveRulesSection`).
-   * 배경 and 규칙 come as one copy per width, each built with that copy's test ids
-   * (`copyTestId`): the two widths draw them in different places (`DETAIL_SLOTS`).
    */
   question: ReactNode;
   coreRules: ReactNode;
-  background: Record<DetailWidth, ReactNode>;
-  rules: Record<DetailWidth, ReactNode>;
-  /**
-   * Public suggestions (#445) are rendered in the initial HTML when present.
-   * One node, not one per width: both widths draw it last (`DETAIL_SLOTS`), and it holds a query
-   * and its cards' socket rooms, so it is mounted once.
-   */
+  background: ReactNode;
+  rules: ReactNode;
+  /** Public suggestions (#445) appear last when present. */
   related: ReactNode;
   /**
    * The themes this market is in (#81, ADR-0088): a line of links at the end of 요약, rendered by
@@ -227,117 +176,109 @@ export function MarketDetail({
     signedIn: session.data != null,
   });
   const data = market.data;
-  useJudgingRecordAnchor(data !== undefined);
   // Read off the live row, so a `market:status` that closes the market takes the order column,
   // the 매수 bar and an open sheet away with it (ADR-0048).
   const orderArea = showsOrderArea(data?.status);
 
-  // Every shared section by its key, and every copied one by its key and width: `DETAIL_SLOTS`,
-  // iterated below, is the order they are rendered in. The records have to name a node for each
-  // key, and the list alone decides where it goes.
-  const sections: Record<SharedSection, ReactNode> = {
-    summary: (
-      <>
-        <Stack gap="4" data-testid="market-summary">
-          {/* A failed REFETCH keeps the row that is already drawn — the numbers on screen are
+  const summary = (
+    <>
+      <Stack gap="4" data-testid="market-summary">
+        {/* A failed REFETCH keeps the row that is already drawn — the numbers on screen are
             simply the last ones that arrived, which is what the notice says; a NOT_FOUND says the
             market is not public any more (#78: sent back to a draft). */}
-          <MarketRefreshAlert market={market} />
-          <Stack gap="3">
-            {data !== undefined && (
-              <MarketHeaderRow
-                market={data}
-                now={now}
-                shareable={canShareMarket(data, market.error)}
-              />
-            )}
-            {question}
-          </Stack>
-          {data === undefined ? (
-            market.isLoadingError ? (
-              <Stack gap="2" align="flex-start">
-                <Alert.Root status="error" role="alert">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Description>{copy.errUnknown}</Alert.Description>
-                  </Alert.Content>
-                </Alert.Root>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    void market.refetch();
-                  }}
-                >
-                  {copy.retry}
-                </Button>
-              </Stack>
-            ) : (
-              // A sibling skeleton, never a wrapper: `loading` defaults to true, so a Skeleton
-              // AROUND the header would hide it for good.
-              <Skeleton height="48" />
-            )
-          ) : (
-            <>
-              <MarketSummary market={data} />
-              <StatusNotice market={data} now={now} />
-              {/* The '#이름' chips (#17), each its tag's search: the first of the two lines of links
-                out at the end of 요약, the themes' after it (market-tags.tsx). */}
-              <MarketTags tags={data.tags} />
-            </>
+        <MarketRefreshAlert market={market} />
+        <Stack gap="3">
+          {data !== undefined && (
+            <MarketHeaderRow
+              market={data}
+              now={now}
+              shareable={canShareMarket(data, market.error)}
+            />
           )}
-          {themes}
+          {question}
         </Stack>
-        {coreRules}
-      </>
-    ),
-    chart: (
-      <Box minW="0">
-        {/* `currentBp`, `lastFillAt` and `currentTradeCount` come from ONE read of the row, so
+        {data === undefined ? (
+          market.isLoadingError ? (
+            <Stack gap="2" align="flex-start">
+              <Alert.Root status="error" role="alert">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Description>{copy.errUnknown}</Alert.Description>
+                </Alert.Content>
+              </Alert.Root>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  void market.refetch();
+                }}
+              >
+                {copy.retry}
+              </Button>
+            </Stack>
+          ) : (
+            // A sibling skeleton, never a wrapper: `loading` defaults to true, so a Skeleton
+            // AROUND the header would hide it for good.
+            <Skeleton height="48" />
+          )
+        ) : (
+          <>
+            <MarketSummary market={data} />
+            <StatusNotice market={data} now={now} />
+            {/* The '#이름' chips (#17), each its tag's search: the first of the two lines of links
+                out at the end of 요약, the themes' after it (market-tags.tsx). */}
+            <MarketTags tags={data.tags} />
+          </>
+        )}
+        {themes}
+      </Stack>
+      {coreRules}
+    </>
+  );
+  const chart = (
+    <Box minW="0">
+      {/* `currentBp`, `lastFillAt` and `currentTradeCount` come from ONE read of the row, so
             the chart can never draw one fill's price under another's claim. The range it opens
             on follows the status the page opened with (ADR-0135 C4). */}
-        {data !== undefined && (
-          <ProbabilityChart
-            marketId={marketId}
-            label={data.title}
-            currentBp={data.lastPrice === null ? null : data.lastPrice * 100}
-            currentTradeCount={data.tradeCount}
-            lastFillAt={data.lastFillAt}
-            status={data.status}
-            defaultRange={initialTickRange(data.status)}
-          />
-        )}
-        {/* Right under the chart on every public status (ADR-0135 결정 1의 3, A4), and outside
+      {data !== undefined && (
+        <ProbabilityChart
+          marketId={marketId}
+          label={data.title}
+          currentBp={data.lastPrice === null ? null : data.lastPrice * 100}
+          currentTradeCount={data.tradeCount}
+          lastFillAt={data.lastFillAt}
+          status={data.status}
+          defaultRange={initialTickRange(data.status)}
+        />
+      )}
+      {/* Right under the chart on every public status (ADR-0135 결정 1의 3, A4), and outside
             the row's condition: a row or a series still loading or failed leaves it there. Its
             link opens the guide's 시장가격의 뜻 (ADR-0135 '남은 것', #136, ADR-0177). The link's
             line box is a fractional height (fontSize xs), so the scroll that brings it above the
             매수 bar on focus (ORDER_ENTRY_SCROLL_PADDING) rounds to a whole pixel and could leave
             its ring a fraction under the bar; its own 4px scroll margin keeps it clear. */}
-        <HStack mt="2" wrap="wrap" columnGap="2" rowGap="0.5" fontSize="xs">
-          <Text color="fg.muted" data-testid="market-price-notice">
-            {copy.marketPriceNotice}
-          </Text>
-          <ChakraLink
-            asChild
-            color="fg.muted"
-            textDecoration="underline"
-            scrollMarginBottom="1"
-            data-testid="market-price-guide-link"
-          >
-            <NextLink href={serviceGuideHref('market-price')}>{copy.guideLinkMarketPrice}</NextLink>
-          </ChakraLink>
-        </HStack>
-      </Box>
-    ),
-    activity: (
-      <MarketActivity marketId={marketId} market={data} now={now} member={viewer === 'member'} />
-    ),
-    // 내 포지션 and 내 대기 주문: personal areas, so a signed-in reader's only (ADR-0061 decision 1,
-    // item 18). A signed-out visitor gets ONE sign-in prompt in their place, which stands for 내
-    // 거래 as well (owner decision 2026-10-17, '로그인 안내 하나'). Neither is in the server's HTML.
-    position: (
-      <PersonalArea viewer={viewer}>
-        {/* Both readings follow the LIVE row rather than the positions list's own copy of it:
+      <HStack mt="2" wrap="wrap" columnGap="2" rowGap="0.5" fontSize="xs">
+        <Text color="fg.muted" data-testid="market-price-notice">
+          {copy.marketPriceNotice}
+        </Text>
+        <ChakraLink
+          asChild
+          color="fg.muted"
+          textDecoration="underline"
+          scrollMarginBottom="1"
+          data-testid="market-price-guide-link"
+        >
+          <NextLink href={serviceGuideHref('market-price')}>{copy.guideLinkMarketPrice}</NextLink>
+        </ChakraLink>
+      </HStack>
+    </Box>
+  );
+  // 내 포지션 and 내 대기 주문: personal areas, so a signed-in reader's only (ADR-0061 decision 1,
+  // item 18). A signed-out visitor gets ONE sign-in prompt in their place, which stands for 내
+  // 거래 as well (owner decision 2026-10-17, '로그인 안내 하나'). Neither is in the server's HTML.
+  const personal = (
+    <PersonalArea viewer={viewer}>
+      {/* Both readings follow the LIVE row rather than the positions list's own copy of it:
             `status` says which of the two position lists this account's rows moved to — a
             settled market's holder is in 정산 이력, and asking the open list would tell them
             they never participated — and `live` is what 최근 체결가 and 미실현 손익 are marked
@@ -345,41 +286,17 @@ export function MarketDetail({
             the price above it. `undefined` while the row is unknown, which is each prop's
             documented default; the page seeds the cache before the first client render, so that
             is a fallback and not the path. */}
-        <MyPosition
-          marketId={marketId}
-          status={data?.status}
-          live={data}
-          correction={data?.judgingRecord.correction ?? null}
-        />
-        {/* 내 대기 주문 (#123, ADR-0141): this market's live orders of the account, the rows MY
+      <MyPosition
+        marketId={marketId}
+        status={data?.status}
+        live={data}
+        correction={data?.judgingRecord.correction ?? null}
+      />
+      {/* 내 대기 주문 (#123, ADR-0141): this market's live orders of the account, the rows MY
             draws with 주문 취소 and '취소 요청 중'. */}
-        <MarketMyOpenOrders marketId={marketId} />
-      </PersonalArea>
-    ),
-    // 토론 (#47, ADR-0075): this market's posts as the community list's cards (without their
-    // market line), newest first, every one of them a 더 보기 at a time, the count beside the
-    // heading and 글쓰기 always there. Public, but read in the browser only — no post in the
-    // server's HTML (market-discussion.tsx). One slot at both widths: it holds a query.
-    discussion: <MarketDiscussion marketId={marketId} now={now} />,
-    // 관련 소식 (#82, ADR-0184): the news items an operator entered, under 82-8's fixed line, newest
-    // publish time first. Public: the page read the list on the server (market-news.tsx). One slot
-    // at both widths — it holds a query — whose place is `DETAIL_SLOTS`' one line (I-14).
-    news: <MarketNews marketId={marketId} />,
-    // Public suggestions come last at both widths, when the server has any (#445).
-    related,
-  };
-  // The sections each width draws in its own place, one copy per width. Only 공개 판정 기록 is
-  // built here; 배경 and 규칙 are the server's, already one per width.
-  const copies: Record<CopiedSection, Record<DetailWidth, ReactNode>> = {
-    background,
-    rules,
-    // 공개 판정 기록 (#24) right after the rules it applies (N03 §8 lists the rules, the current
-    // state, the result and the 출처 together), on every public status (owner decision
-    // 2026-10-17).
-    judging: perWidth((width) => (
-      <MarketJudgingRecord market={data} testId={copyTestId('market-judging-record', width)} />
-    )),
-  };
+      <MarketMyOpenOrders marketId={marketId} />
+    </PersonalArea>
+  );
 
   return (
     <OrderPanelProvider
@@ -392,21 +309,31 @@ export function MarketDetail({
     >
       <Box data-testid="market-detail">
         <Grid templateColumns={DETAIL_COLUMNS} gap={{ base: '6', md: '8' }}>
-          {/* One flex column, in DOM order (`DETAIL_SLOTS`): each width draws its own copies
-              and the shared sections, and never anything out of the order the DOM holds it in. A
-              copy's wrapper is `display: contents` at its width, so the section in it is the flex
-              item, and `none` at the other. Fragments keep each shared section's own element the
-              item. */}
           <Stack gap="6" minW="0" data-testid="market-detail-sections">
-            {DETAIL_SLOTS.map((slot) =>
-              slot.width === 'all' ? (
-                <Fragment key={slot.section}>{sections[slot.section]}</Fragment>
-              ) : (
-                <Box key={`${slot.section}-${slot.width}`} display={copyDisplay(slot.width)}>
-                  {copies[slot.section][slot.width]}
-                </Box>
-              ),
-            )}
+            {summary}
+            {chart}
+            <MarketActivity
+              marketId={marketId}
+              market={data}
+              now={now}
+              member={viewer === 'member'}
+            />
+            {personal}
+            <MarketDetailTabs
+              panels={{
+                rules: (
+                  <Stack gap="6">
+                    {background}
+                    {rules}
+                    <MarketNews marketId={marketId} />
+                  </Stack>
+                ),
+                payout: <PayoutCriteria testId="market-payout" headingAs="h2" />,
+                timeline: <MarketJudgingRecord market={data} testId="market-judging-record" />,
+                discussion: <MarketDiscussion marketId={marketId} now={now} />,
+              }}
+            />
+            {related}
           </Stack>
 
           {orderArea ? <OrderArea /> : null}
@@ -442,22 +369,7 @@ function PersonalArea({ viewer, children }: { viewer: PersonalAreaView; children
   );
 }
 
-/**
- * 호가 and 거래 내역 (N02 §4): from md up the 호가창 (#122, ADR-0138: the public book of #179) and,
- * under it, 최근 체결 with 내 거래 (#123, ADR-0116 결정 10의 18; signed-in only — a visitor's prompt
- * is the one at 내 포지션's place); below md a switch between the two, opening on 호가 (ADR-0061
- * decision 1, item 16: 거래 내역 is the market's recent fills and the reader's own trades).
- *
- * Both panels are always rendered and the switch only decides which is displayed below md
- * (`viewDisplay`), so one DOM serves both widths: 호가창 and 최근 체결 are mounted once and never
- * refetched by a switch, the server's HTML is the same at every width, and no test id is drawn
- * twice. The switch is the chart's control (`SegmentGroup`, a radio group under a name) rather
- * than ARIA tabs: from md up the same two panels stand side by side under their own headings with
- * no switch, and a `tabpanel` there would point at tabs nobody can see.
- *
- * `market` is the live row, undefined while it is unknown, and `now` the server's instant: the
- * 호가창 reads its book once more at an open market's close (`bookRereadAt`).
- */
+/** Keep the public book and recent fills visible, independently of the information tabs. */
 function MarketActivity({
   marketId,
   market,
@@ -469,32 +381,12 @@ function MarketActivity({
   now?: number;
   member: boolean;
 }) {
-  const [view, setView] = useState<DetailView>(DEFAULT_DETAIL_VIEW);
   return (
     <Stack gap={{ base: '4', md: '6' }} minW="0" data-testid="market-activity">
-      <SegmentGroup.Root
-        hideFrom="md"
-        size="md"
-        w="full"
-        value={view}
-        onValueChange={(details) => {
-          const next = detailViewOf(details.value);
-          if (next !== undefined) setView(next);
-        }}
-        aria-label={copy.marketDetailViewLabel}
-        data-testid="market-activity-switch"
-      >
-        <SegmentGroup.Indicator />
-        <SegmentGroup.Items items={DETAIL_VIEW_ITEMS} flex="1" justifyContent="center" />
-      </SegmentGroup.Root>
-      <Box display={viewDisplay(view, 'book')} data-testid="market-activity-book">
+      <Box data-testid="market-activity-book">
         <OrderBookSection marketId={marketId} market={market} now={now} />
       </Box>
-      <Stack
-        gap="6"
-        display={viewDisplay(view, 'history', 'flex')}
-        data-testid="market-activity-history"
-      >
+      <Stack gap="6" data-testid="market-activity-history">
         <RecentFills marketId={marketId} />
         {member && <MyMarketTrades marketId={marketId} />}
       </Stack>
@@ -774,20 +666,12 @@ export function StatusNotice({ market, now }: { market: Market; now?: number }) 
                       {MARKET_RESULT_LABEL[correction?.result ?? market.resolvedResult]}
                     </Text>
                     {correction !== null && (
-                      // The record is in the page once per width with no id (`data-anchor`), so
-                      // the mark scrolls to the drawn copy itself rather than leaving it to the
-                      // hash; the address stays a working link without script.
-                      <ChakraLink
-                        href={`#${JUDGING_RECORD_ANCHOR}`}
-                        onClick={(event) => {
-                          event.preventDefault();
-                          scrollToJudgingRecord();
-                        }}
-                        data-testid="market-detail-result-corrected"
-                      >
-                        <Badge colorPalette="orange" variant="subtle">
-                          {copy.marketResultCorrected}
-                        </Badge>
+                      <ChakraLink asChild data-testid="market-detail-result-corrected">
+                        <NextLink {...judgingRecordFragment}>
+                          <Badge colorPalette="orange" variant="subtle">
+                            {copy.marketResultCorrected}
+                          </Badge>
+                        </NextLink>
                       </ChakraLink>
                     )}
                   </HStack>

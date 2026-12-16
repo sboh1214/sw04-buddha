@@ -36,6 +36,7 @@ import {
   subscribed,
   waitForSettled,
 } from './helpers';
+import { expectDetailTab, selectDetailTab } from './detail-tabs';
 
 /**
  * 판정 오류 사건과 공개 정정 기록 (#144 part 1, ADR-0165; owner answers 144-3·144-4·144-5·144-8·144-9,
@@ -253,6 +254,7 @@ test.describe('판정 오류 사건 (#144, ADR-0165)', () => {
     const result = notice.getByTestId('market-detail-result');
     await expect(result).toHaveText(copy.yes);
     await expect(notice.getByTestId('market-detail-result-corrected')).toHaveCount(0);
+    await selectDetailTab(page, 'timeline');
     const record = page.getByTestId(detailCopyTestId(page, 'market-judging-record'));
     const recordId = detailCopyTestId(page, 'market-judging-record');
     // 144-9: 결과 확정 뒤의 판정 오류는 고객센터 이메일로 — on the record before any incident.
@@ -461,10 +463,31 @@ test.describe('판정 오류 사건 (#144, ADR-0165)', () => {
       for (const secret of [reason, first, second]) expect(shown).not.toContain(secret);
       // All of it came to the open page through the same-key repeat, not a reload.
       expect(await documentSurvived(page)).toBe(true);
-      // The mark leads to the record, scrolling the same document.
+      // The mark reveals the record from a different tab and scrolls the same document.
+      await selectDetailTab(page, 'rules');
+      await expect(record).toBeHidden();
       await notice.getByTestId('market-detail-result-corrected').click();
+      await expectDetailTab(page, 'timeline');
       await expect(record).toBeInViewport();
       expect(await documentSurvived(page)).toBe(true);
+
+      // The fragment entry belongs to the app router too. Back must restore
+      // the market page itself, even though the guide is a separate route.
+      const recordUrl = `/markets/${market.slug}#judging-record`;
+      await expect(page).toHaveURL(recordUrl);
+      await page.getByTestId(`${recordId}-guide-link`).click();
+      await expect(page).toHaveURL('/guide#judgement');
+      await page.goBack();
+      await expect(page).toHaveURL(recordUrl);
+      await expectDetailTab(page, 'timeline');
+      await expect(page.getByTestId(`${recordId}-correction-result`)).toHaveText(copy.no);
+      await expect(page.getByTestId('service-guide')).toHaveCount(0);
+      await page.goto(`/markets/${market.slug}#discussion`);
+      await page.reload();
+      await expectDetailTab(page, 'discussion');
+      await notice.getByTestId('market-detail-result-corrected').click();
+      await expect(page).toHaveURL(recordUrl);
+      await expectDetailTab(page, 'timeline');
 
       // --- 작업 이력 under 판정: the registration and the confirmation.
       const history = await dataOf<AdminMarketWorkEntry[]>(
@@ -768,7 +791,10 @@ test.describe('판정 오류 보상 (#144, ADR-0166)', () => {
         'href',
         `/markets/${market.slug}#judging-record`,
       );
-      await noPage.goto(`/markets/${market.slug}`);
+      await ledger.getByTestId('ledger-judging-link').click();
+      await expect(noPage).toHaveURL(`/markets/${market.slug}#judging-record`);
+      await expectDetailTab(noPage, 'timeline');
+      await expect(noPage.getByTestId('market-judging-record')).toBeInViewport();
       const noPosition = noPage.getByTestId('market-my-position');
       await expect(noPosition.getByTestId('market-settled-corrected-result')).toHaveText(
         '정정된 결과 NO',
@@ -780,6 +806,11 @@ test.describe('판정 오류 보상 (#144, ADR-0166)', () => {
       await expect(noPage.getByTestId(`${recordId}-correction-compensation`)).toHaveText(
         '지급 완료 · 대상 계정 1개 · 총 100 Coin',
       );
+      await selectDetailTab(noPage, 'rules');
+      await noPosition.getByTestId('market-settled-judging').click();
+      await expect(noPage).toHaveURL(`/markets/${market.slug}#judging-record`);
+      await expectDetailTab(noPage, 'timeline');
+      await expect(noPage.getByTestId(recordId)).toBeInViewport();
       await openCounted(noPage, '/my/notifications');
       if (notice === undefined) throw new Error('no compensation notice');
       await expect(
@@ -847,6 +878,7 @@ test.describe('판정 오류 보상 (#144, ADR-0166)', () => {
       // --- 375 wide, the record with its 판정 정정 and 보상 scrolls nothing sideways.
       await noPage.setViewportSize({ width: 375, height: 812 });
       await noPage.goto(`/markets/${market.slug}`);
+      await selectDetailTab(noPage, 'timeline');
       await expect(
         noPage.getByTestId(`${detailCopyTestId(noPage, 'market-judging-record')}-correction`),
       ).toBeVisible();

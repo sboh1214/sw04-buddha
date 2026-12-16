@@ -14,6 +14,7 @@ import {
   subscribed,
   test,
 } from './helpers';
+import { selectDetailTab } from './detail-tabs';
 
 /**
  * Representative themes take precedence in the public suggestions section (#445).
@@ -193,8 +194,9 @@ test.describe('관련 시장', () => {
       await page.goto(`/markets/${a.slug}`);
       await expect(card(page, b.id)).toBeVisible();
       await expect(related(page).getByRole('heading', { level: 2 })).toHaveText(copy.marketRelated);
-      await expectBelow(page, 'market-discussion', 'market-related');
       await expectBelow(page, 'market-news', 'market-related');
+      await selectDetailTab(page, 'discussion');
+      await expectBelow(page, 'market-discussion', 'market-related');
       await expect(related(page)).toHaveCSS('border-top-width', '0px');
       await expect(page.getByTestId('market-order-book')).not.toHaveCSS('border-top-width', '0px');
       await expect(page.getByTestId('market-discussion')).toHaveCSS('border-top-width', '0px');

@@ -37,7 +37,7 @@ import { listSection } from '@/lib/query-client';
  * Public (item 18): the page read the list on the server (`prefetchMarketNews`) and dehydrated
  * it, so every visitor's HTML holds it. The ladder is 최근 체결's (`listSection`): a first read that
  * failed with 다시 시도, a refresh that failed over the rows kept, and the house empty block.
- * Where the detail draws it is `DETAIL_SLOTS`' one shared slot `news` (lib/market-detail.ts).
+ * The detail draws this once in 규칙·근거 after the full rules and their versions.
  */
 export function MarketNews({ marketId }: { marketId: string }) {
   const news = useMarketNews(marketId);

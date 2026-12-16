@@ -61,15 +61,14 @@ async function profileLoaded(page: Page): Promise<void> {
 }
 
 /**
- * The detail's close time (규칙's 거래 마감 시각) in the copy of 규칙 this page's width draws: the
- * detail holds one copy per width, each under its own ids (ADR-0067). The viewer's line, by its
- * element: a market judged in another zone than the viewer's has a second line under it (#22).
+ * The close time in the default rules panel. Read the viewer's line specifically, because a
+ * market judged in another zone has a second line under it (#22).
  */
 function closeAtTestId(page: Page): string {
   return `${detailCopyTestId(page, 'market-rules')}-close-at-viewer-zone`;
 }
 
-/** 규칙's 사건 기한 (#23) in the same copy: an absolute time read in the same zone as 마감. */
+/** 규칙's 사건 기한 (#23) is an absolute time read in the same zone as 마감. */
 function eventDeadlineTestId(page: Page): string {
   return `${detailCopyTestId(page, 'market-rules')}-event-deadline-viewer-zone`;
 }

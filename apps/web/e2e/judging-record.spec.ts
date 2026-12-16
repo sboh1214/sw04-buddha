@@ -29,6 +29,7 @@ import {
   tradeOnce,
   waitForSettled,
 } from './helpers';
+import { expectDetailTab, selectDetailTab } from './detail-tabs';
 
 /** #24: real approved records, visible anonymously and to a member; no owner SQL or fake DTOs. */
 const minuteIso = (ms: number) => new Date(Math.floor(ms / 60_000) * 60_000).toISOString();
@@ -50,6 +51,7 @@ async function visit(page: Page, market: { id: string; slug: string }) {
   await page.goto(`/markets/${market.slug}`);
   await joined;
   await markDocument(page);
+  await selectDetailTab(page, 'timeline');
   await expect(recordOf(page)).toContainText(copy.judgingPrinciple);
 }
 async function noOverflow(page: Page) {
@@ -506,17 +508,16 @@ test.describe('공개 판정 기록 (#24)', () => {
       });
       expect(auto.judgingRecord.cancellation?.reason).toBe(NO_FILL_CANCEL_REASON);
       expect(auto.judgingRecord.versions).toEqual([]);
-      await page.goto(`/markets/${quiet.slug}`);
+      await page.goto(`/markets/${quiet.slug}#timeline`);
+      await expectDetailTab(page, 'timeline');
       await expect(recordOf(page)).toContainText(NO_FILL_CANCEL_REASON);
       await expect(recordOf(page)).toContainText(copy.judgingCancelledAt);
       await expect(recordOf(page)).not.toContainText(copy.judgingSettledAt);
-      // 거래·정산 이력's 판정 기록 link (#124, ADR-0143 결정 11-8): the detail opened at
-      // `#judging-record` scrolls to the copy of the record this width draws. A new document: the
-      // tab is on this very detail, and a goto that changes only the hash is a same-document
-      // navigation — nothing mounts again, and the detail scrolls only when it mounts (the way
-      // the 정산 줄's link and a pasted address both reach it).
+      // A fresh document opened from 거래·정산 이력's 판정 기록 link selects the timeline
+      // and scrolls to its record on both viewport widths (#124, ADR-0143 결정 11-8).
       await page.goto('about:blank');
       await page.goto(`/markets/${quiet.slug}#judging-record`);
+      await expectDetailTab(page, 'timeline');
       await expect(recordOf(page)).toContainText(NO_FILL_CANCEL_REASON);
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
       await expect(recordOf(page)).toBeInViewport();

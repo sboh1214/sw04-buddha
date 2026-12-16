@@ -1,5 +1,5 @@
 import { type Locator, type Page } from '@playwright/test';
-import type { Market } from '@buddha/shared';
+import type { Fill, Market } from '@buddha/shared';
 import { copy } from '../src/copy';
 import { formatKst } from '../src/lib/datetime';
 import { expectNoExcludedText } from './acceptance';
@@ -12,6 +12,7 @@ import {
   createOpenMarket,
   dataOf,
   detailCopyTestId,
+  expectNoSideScroll,
   expect,
   expectYellowWarning,
   helperTraders,
@@ -216,13 +217,11 @@ test.describe('시장 상세', () => {
     expect(html).not.toContain('data-testid="market-discussion-coming-soon"');
     expect(html).not.toContain('data-testid="market-related"');
     expect(html).not.toContain(copy.marketRelatedEmpty);
-    for (const width of ['md', 'base']) {
-      for (const section of ['market-background', 'market-rules', 'market-judging-record']) {
-        expect(html, `${section}-${width}`).toContain(`data-testid="${section}-${width}"`);
-      }
-      expect(html).toContain(`data-testid="market-judging-record-${width}-principle"`);
-      expect(html).toContain(`data-testid="market-judging-record-${width}-empty"`);
+    for (const section of ['market-background', 'market-rules', 'market-judging-record']) {
+      expect(html.split(`data-testid="${section}"`), section).toHaveLength(2);
     }
+    expect(html).toContain('data-testid="market-judging-record-principle"');
+    expect(html).toContain('data-testid="market-judging-record-empty"');
     expect(html).toContain(copy.judgingPrinciple);
     expect(html).toContain(copy.judgingNoVersion);
     const memberHtml = await (await admin.get(`/markets/${market.slug}`)).text();
@@ -961,15 +960,16 @@ test.describe('시장 상세 · 375px', () => {
      * and its ring was drawn under the bar, unless the page reserves that band for focus
      * scrolling (`scroll-padding-bottom`, order-entry-bar.tsx).
      *
-     * A phone a little shorter than this project's puts the 호가·거래 내역 switch, a focus stop,
+     * Adjusting the viewport height puts the YES order book selector, a focus stop,
      * wholly inside that band on the first screen. The height that does it is measured rather
      * than fixed, so the test holds however the question wraps.
      */
     const viewport = page.viewportSize();
     if (viewport === null) throw new Error('no viewport size');
+    await expect(page.getByTestId('market-order-book-select-yes')).toBeVisible();
     const [tabs, switcher] = await Promise.all([
       boxOf(page, 'bottom-tabs'),
-      boxOf(page, 'market-activity-switch'),
+      boxOf(page, 'market-order-book-select-yes'),
     ]);
     const height = Math.round(switcher.y + switcher.height + tabs.height + 8);
     await page.setViewportSize({ width: viewport.width, height });
@@ -982,7 +982,7 @@ test.describe('시장 상세 · 375px', () => {
     // YES 매수: each ends above the bar — with the 4px of its focus ring — once it has the focus.
     await page.getByTestId('market-detail-category').focus();
     const stops: string[] = [];
-    for (let press = 0; press < 20; press += 1) {
+    for (let press = 0; press < 50; press += 1) {
       const focused = await page.evaluate(() => {
         const active = document.activeElement;
         if (!(active instanceof HTMLElement)) return null;
@@ -991,6 +991,7 @@ test.describe('시장 상세 · 375px', () => {
         const rect = drawn.getBoundingClientRect();
         return {
           name: `${active.tagName} ${drawn.textContent ?? ''}`.trim(),
+          testId: active.dataset.testid,
           inSections: active.closest('[data-testid="market-detail-sections"]') !== null,
           inBar: active.closest('[data-testid="order-entry-bar"]') !== null,
           top: rect.top,
@@ -999,15 +1000,15 @@ test.describe('시장 상세 · 375px', () => {
       });
       if (focused === null || focused.inBar) break;
       if (focused.inSections) {
-        stops.push(focused.name);
+        stops.push(focused.testId ?? focused.name);
         const bar = await boxOf(page, 'order-entry-bar');
         expect(focused.bottom + 4, `${focused.name} clears the bar`).toBeLessThanOrEqual(bar.y);
         expect(focused.top, `${focused.name} is on screen`).toBeGreaterThanOrEqual(0);
       }
       await page.keyboard.press('Tab');
     }
-    // The walk did reach the switch, which is the stop that was under the band.
-    expect(stops.some((stop) => stop.includes(copy.marketDetailViewBook))).toBe(true);
+    // The walk reached the contract selector that started under the bar.
+    expect(stops).toContain('market-order-book-select-yes');
   });
 
   test('YES 매수·NO 매수는 최우선 매도호가를 붙여 같은 시트를 열고, 시트는 누른 계약을 제목에 두고 비로그인도 주문 패널을 쓰며 주문 확인에서 로그인 안내를 보인다 @ac189-4', async ({
@@ -1140,7 +1141,7 @@ test.describe('시장 상세 · 375px', () => {
     await expect(page.getByTestId('order-sheet')).toHaveCount(0);
   });
 
-  test('요약과 차트 다음에 호가·거래 내역을 전환하고, 배경·규칙은 그 아래에 있다', async ({
+  test('요약과 차트 아래에 호가와 거래 내역을 함께 표시하고 상세 정보는 그 아래에 둔다 (#458)', async ({
     admin,
     page,
   }) => {
@@ -1148,47 +1149,10 @@ test.describe('시장 상세 · 375px', () => {
     await page.goto(`/markets/${market.slug}`);
     await expect(page.getByTestId('watch-button')).toBeVisible();
 
-    // N02 §4: the first screen is 요약 and the chart, the switch under them, then the rest in the
-    // list's order (lib/market-detail.ts `drawnOrder('base')`). This reader is signed out, so 내
-    // 포지션's place holds the one sign-in prompt (below, '시장 상세 · 상태와 로그인'). 배경, 규칙 and
-    // 공개 판정 기록 are this width's copies (`-base`), after the switch in the DOM as on screen;
-    // 규칙 버전, the open's v1 (#80), is a card of 규칙's copy, under it.
-    const switcher = page.getByTestId('market-activity-switch');
-    await expectInOrder(page, [
-      'market-summary',
-      'market-core-rules',
-      'probability-chart',
-      'market-activity-switch',
-      'market-activity-book',
-      'market-background-base',
-      'market-rules-base',
-      'market-rule-versions-base',
-      'market-judging-record-base',
-      'market-personal-signed-out',
-      'market-discussion',
-      'market-news',
-    ]);
-    await expectSummaryOrder(page);
-    await expectReadingOrder(page, [
-      market.title,
-      copy.marketCoreRules,
-      copy.marketOrderBook,
-      copy.marketBackground,
-      copy.rulesSectionTitle,
-      copy.ruleVersionsTitle,
-      copy.marketJudgingRecord,
-      copy.marketDiscussion,
-      copy.marketNewsHeading,
-    ]);
-
-    // It opens on 호가 — N02 §4's short name on the switch, the slot under it titled 호가창 (owner
-    // decision 2026-10-17); 거래 내역 is 최근 체결 (and 내 거래 for a member, below).
+    await expectVisitorLayout(page, market.title);
     const book = page.getByTestId('market-order-book');
     const fills = page.getByTestId('market-fills');
     // Exact: Playwright matches a name as a substring, and '호가창' would pass for '호가'.
-    await expect(
-      switcher.getByRole('radio', { name: copy.marketDetailViewBook, exact: true }),
-    ).toBeChecked();
     await expect(book).toBeVisible();
     await expect(book.getByRole('heading', { level: 2 })).toHaveText(copy.marketOrderBook);
     // Only the selected contract contributes levels. On mobile toggling
@@ -1211,20 +1175,12 @@ test.describe('시장 상세 · 375px', () => {
     }
     await expect(page.getByTestId('order-sheet')).toBeHidden();
     await expect(book.getByTestId('market-order-book-reason')).toHaveCount(0);
-    await expect(fills).toBeHidden();
-
-    await switcher.getByText(copy.marketTradeHistory).click();
-    await expect(switcher.getByRole('radio', { name: copy.marketTradeHistory })).toBeChecked();
     await expect(fills).toBeVisible();
-    await expect(book).toBeHidden();
+    await expect(book).toBeVisible();
     // A visitor's 거래 내역 is 최근 체결 alone: no 내 거래, and no second sign-in prompt in its place.
     const history = page.getByTestId('market-activity-history');
     await expect(history.getByTestId('market-my-trades')).toHaveCount(0);
     await expect(history.getByRole('link', { name: copy.login })).toHaveCount(0);
-
-    await switcher.getByText(copy.marketDetailViewBook, { exact: true }).click();
-    await expect(book).toBeVisible();
-    await expect(fills).toBeHidden();
   });
 });
 
@@ -1268,12 +1224,7 @@ async function expectInOrder(page: Page, testIds: readonly string[]): Promise<vo
   }
 }
 
-/**
- * The detail's section headings as a screen reader lists them: in document order, leaving out
- * what is `display: none` — the copies of 배경, 규칙 and 공개 판정 기록 for the other width, the
- * switch's other panel (WCAG 1.3.2, ADR-0067). The question comes first; each section's title
- * follows in the order the width draws them.
- */
+// Only headings from the selected panel enter the accessibility tree.
 async function expectReadingOrder(page: Page, headings: readonly string[]): Promise<void> {
   await expect(
     page.getByTestId('market-detail-sections').getByRole('heading', { level: 2 }),
@@ -1312,60 +1263,154 @@ async function expectSummaryOrder(page: Page): Promise<void> {
   }
 }
 
-/**
- * The md-and-up frame (#122, ADR-0067), pinned at the desktop project's width so it runs in both
- * projects: the sections in N02 §4's order beside the order panel, which stays beside them as the
- * page scrolls (N02 §4 "차트·호가와 주문 패널을 병렬 배치").
- */
+async function expectVisitorLayout(page: Page, title: string) {
+  await expectInOrder(page, [
+    'market-summary',
+    'market-core-rules',
+    'probability-chart',
+    'market-order-book',
+    'market-fills',
+    'market-personal-signed-out',
+    'market-detail-tabs',
+    'market-background',
+    'market-rules',
+    'market-rule-versions',
+    'market-news',
+  ]);
+  await expectSummaryOrder(page);
+  await expectReadingOrder(page, [
+    title,
+    copy.marketCoreRules,
+    copy.marketOrderBook,
+    copy.marketRecentFills,
+    copy.marketBackground,
+    copy.rulesSectionTitle,
+    copy.ruleVersionsTitle,
+    copy.marketNewsHeading,
+  ]);
+  await expect(
+    page.getByTestId('market-detail-panel-rules').getByTestId('market-news'),
+  ).toBeVisible();
+  await expect(page.getByTestId('market-judging-record')).toBeHidden();
+  await expect(page.getByTestId('market-discussion')).toBeHidden();
+}
+
+for (const readElsewhere of [false, true]) {
+  test(`체결 목록이 늦게 도착해도 ${readElsewhere ? '독자가 옮긴 위치를 유지한다' : '판정 기록의 위치를 유지한다'} (#458)`, async ({
+    admin,
+    page,
+  }) => {
+    const market = await createOpenMarket(admin);
+    const release = Promise.withResolvers<void>();
+    // Only this browser sees the delayed public fills. Turn off native
+    // scroll anchoring so the page must account for the change in height.
+    const data: Fill[] = Array.from({ length: 20 }, (_, i) => ({
+      id: String(20 - i),
+      outcome: 'YES',
+      qty: 1,
+      priceCoin: 50,
+      yesPriceCoin: 50,
+      amountCoin: '50',
+      createdAt: '2026-09-07T00:00:00.000Z',
+    }));
+    await page.route(`**/api/v1/markets/${market.id}/fills`, async (route) => {
+      await release.promise;
+      return route.fulfill({ json: { data } });
+    });
+    const anchor = readElsewhere ? 'discussion' : 'judging-record';
+    const target = page.getByTestId(
+      readElsewhere ? 'market-detail-tab-discussion' : 'market-judging-record',
+    );
+    try {
+      await page.goto(`/markets/${market.slug}#${anchor}`);
+      await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
+      await expect(target).toBeFocused();
+      await expect(target).toBeInViewport();
+      if (readElsewhere) {
+        // One PageUp can leave part of the tab in view. Move to a known
+        // position without changing the selected tab (as Home would).
+        expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+        await expect
+          .poll(
+            async () => {
+              await page.keyboard.press('PageUp');
+              return page.evaluate(() => window.scrollY);
+            },
+            { intervals: [250, 350] },
+          )
+          .toBe(0);
+        await expect(target).toBeFocused();
+        await expect(target).toHaveAttribute('aria-selected', 'true');
+        await expect(target).not.toBeInViewport();
+      }
+    } finally {
+      release.resolve();
+    }
+    await expect(page.getByTestId('market-fill-1')).toBeVisible();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    if (readElsewhere) {
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      await expect(target).not.toBeInViewport();
+    } else await expect(target.getByRole('heading', { level: 2 })).toBeInViewport();
+  });
+}
+
+test('상세 탭을 키보드로 이동해도 차트와 호가를 유지한다 (#458)', async ({ admin, page }) => {
+  const market = await createOpenMarket(admin, { description: '근거를 확인합니다.' });
+  await page.goto(`/markets/${market.slug}`);
+  const tabs = page.getByRole('tablist', { name: copy.marketDetailTabs });
+  const names = ['rules', 'payout', 'timeline', 'discussion'];
+  const trigger = (name: string) => tabs.getByTestId('market-detail-tab-' + name);
+  const select = async (name: string) => {
+    await expect(trigger(name)).toHaveAttribute('aria-selected', 'true');
+    await expect(trigger(name)).toBeFocused();
+    for (const item of names)
+      await expect(page.getByTestId('market-detail-panel-' + item)).toBeVisible({
+        visible: item === name,
+      });
+    await expect(page.getByTestId('market-order-book')).toBeVisible();
+    await expect(page.getByTestId('probability-chart')).toBeVisible();
+    await expectNoSideScroll(page);
+  };
+  await expect(tabs.getByRole('tab')).toHaveCount(4);
+  await expect(page.getByTestId('watch-button')).toBeVisible();
+  await trigger('rules').focus();
+  await select('rules');
+  await page.keyboard.press('ArrowRight');
+  await select('payout');
+  await page.keyboard.press('ArrowRight');
+  await select('timeline');
+  await expect(
+    page.getByTestId('market-judging-record').getByRole('heading', { level: 2 }),
+  ).toHaveText(copy.marketJudgingRecord);
+  await page.keyboard.press('End');
+  await select('discussion');
+  await expect(page.getByTestId('market-discussion')).toBeVisible();
+  await page.keyboard.press('Home');
+  await select('rules');
+  await expect(page.getByTestId('market-news')).toBeVisible();
+});
+
 test.describe('시장 상세 · 1280px', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test('섹션 열과 주문 패널 열이 나란히 있고, 섹션은 N02 §4의 순서다', async ({ admin, page }) => {
+  test('데스크톱 차트·호가 옆에 주문 패널이 있고 상세 정보가 그 아래에 있다 (#458)', async ({
+    admin,
+    page,
+  }) => {
     const market = await createOpenMarket(admin, { description: '배경 문단' });
     await page.goto(`/markets/${market.slug}`);
     await expect(page.getByTestId('watch-button')).toBeVisible();
 
-    // Signed out, so the one sign-in prompt where 내 포지션 would be (below, '시장 상세 · 상태와
-    // 로그인'). The slots carry the owner's titles, 호가창 and 공개 판정 기록 (2026-10-17). 배경, 규칙
-    // and 공개 판정 기록 are this width's copies (`-md`), before the chart in the DOM as on screen;
-    // 규칙 버전, the open's v1 (#80), is a card of 규칙's copy, under it.
-    await expectInOrder(page, [
-      'market-summary',
-      'market-core-rules',
-      'market-background-md',
-      'market-rules-md',
-      'market-rule-versions-md',
-      'market-judging-record-md',
-      'probability-chart',
-      'market-order-book',
-      'market-fills',
-      'market-personal-signed-out',
-      'market-discussion',
-      'market-news',
-    ]);
+    await expectVisitorLayout(page, market.title);
     await expect(
       page.getByTestId('market-order-book').getByRole('heading', { level: 2 }),
     ).toHaveText(copy.marketOrderBook);
-    await expect(
-      page.getByTestId('market-judging-record-md').getByRole('heading', { level: 2 }),
-    ).toHaveText(copy.marketJudgingRecord);
-    await expectSummaryOrder(page);
-    await expectReadingOrder(page, [
-      market.title,
-      copy.marketCoreRules,
-      copy.marketBackground,
-      copy.rulesSectionTitle,
-      copy.ruleVersionsTitle,
-      copy.marketJudgingRecord,
-      copy.marketOrderBook,
-      copy.marketRecentFills,
-      copy.marketDiscussion,
-      copy.marketNewsHeading,
-    ]);
-
-    // No switch and no 매수 bar at this width: 호가 and 최근 체결 stand one under the other, and the
-    // order panel is the right column.
-    await expect(page.getByTestId('market-activity-switch')).toBeHidden();
     await expect(page.getByTestId('order-entry-bar')).toBeHidden();
     await expect(page.getByTestId('market-order-book')).toBeVisible();
     await expect(page.getByTestId('market-fills')).toBeVisible();
@@ -1498,7 +1543,6 @@ test.describe('시장 상세 · 상태와 로그인', () => {
     page,
   }) => {
     const market = await createOpenMarket(admin);
-    const narrow = (page.viewportSize()?.width ?? 0) < 768;
 
     await page.goto(`/markets/${market.slug}`);
     await expect(page.getByTestId('watch-button')).toBeVisible();
@@ -1517,17 +1561,10 @@ test.describe('시장 상세 · 상태와 로그인', () => {
       'href',
       `/login?next=${encodeURIComponent(`/markets/${market.slug}`)}`,
     );
-    await expectInOrder(page, [
-      detailCopyTestId(page, 'market-judging-record'),
-      'market-personal-signed-out',
-      'market-discussion',
-    ]);
+    await expectInOrder(page, ['market-fills', 'market-personal-signed-out', 'market-detail-tabs']);
     // The only 로그인 in the detail, 거래 내역 included: 내 거래 gets no prompt of its own.
     const detail = page.getByTestId('market-detail');
-    if (narrow) {
-      await page.getByTestId('market-activity-switch').getByText(copy.marketTradeHistory).click();
-      await expect(page.getByTestId('market-fills')).toBeVisible();
-    }
+    await expect(page.getByTestId('market-fills')).toBeVisible();
     await expect(detail.getByRole('link', { name: copy.login })).toHaveCount(1);
     await expect(page.getByText(copy.marketPersonalSignedOut)).toHaveCount(1);
     // No market opens without a 배경 since #23 (an open item), so a detail with no 배경 section —
@@ -1544,10 +1581,7 @@ test.describe('시장 상세 · 상태와 로그인', () => {
     // A member's detail has the areas and not the prompt.
     await expect(page.getByTestId('market-personal-signed-out')).toHaveCount(0);
     // 내 포지션 keeps its place after 판정 기록 at both widths (ADR-0067 decision 2).
-    await expectInOrder(page, [
-      detailCopyTestId(page, 'market-judging-record'),
-      'market-my-position',
-    ]);
+    await expectInOrder(page, ['market-fills', 'market-my-position']);
     const openOrders = page.getByTestId('market-my-open-orders');
     await expect(openOrders).toBeVisible();
     await expect(openOrders).toContainText(copy.marketMyOpenOrders);
@@ -1557,11 +1591,12 @@ test.describe('시장 상세 · 상태와 로그인', () => {
     );
     await expect(openOrders).not.toContainText(copy.comingSoon);
     // 내 대기 주문 is under 내 포지션 (N02 §4 '내 포지션·대기 주문') and before 토론, at both widths.
-    await expectInOrder(page, ['market-my-position', 'market-my-open-orders', 'market-discussion']);
+    await expectInOrder(page, [
+      'market-my-position',
+      'market-my-open-orders',
+      'market-detail-tabs',
+    ]);
     // 내 거래 is in 거래 내역: beside 최근 체결 from md up, behind the switch below md.
-    if (narrow) {
-      await page.getByTestId('market-activity-switch').getByText(copy.marketTradeHistory).click();
-    }
     const myTrades = page.getByTestId('market-activity-history').getByTestId('market-my-trades');
     await expect(myTrades).toBeVisible();
     await expect(myTrades).toContainText(copy.marketMyTrades);
@@ -1575,7 +1610,7 @@ test.describe('시장 상세 · 상태와 로그인', () => {
       'market-my-trades',
       'market-my-position',
       'market-my-open-orders',
-      'market-discussion',
+      'market-detail-tabs',
     ]);
   });
 });

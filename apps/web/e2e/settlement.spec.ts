@@ -47,6 +47,7 @@ import {
   waitForSettled,
   watchThroughApi,
 } from './helpers';
+import { selectDetailTab } from './detail-tabs';
 
 /**
  * 마감 · 판정 · 정산 (PLAN 13 M5 AC 7, ADR-0046; since #152, ADR-0103 — ADR-0093 decision 1 #173
@@ -163,13 +164,9 @@ async function expectDetailRecap(
   await expect(field('settled-at')).toHaveText(formatKst(record.settledAt));
   await expect(card.getByTestId(`market-settled-${own === 'yes' ? 'no' : 'yes'}`)).toHaveCount(0);
   await expect(card).not.toContainText('환불');
-  // 내 거래: the one fill, and the way to this market's fills (behind '거래 내역' below md).
-  if (narrow) {
-    await holderPage
-      .getByTestId('market-activity-switch')
-      .getByText(copy.marketTradeHistory, { exact: true })
-      .click();
-  }
+  // 내 거래 and the book remain visible together on both viewport widths.
+  await expect(holderPage.getByTestId('market-activity-book')).toBeVisible();
+  await expect(holderPage.getByTestId('market-activity-history')).toBeVisible();
   const trades = holderPage.getByTestId('market-my-trades');
   await expect(trades.getByTestId('market-my-trade-detail')).toHaveCount(1);
   await expect(trades.getByTestId('market-history-fills')).toHaveAttribute(
@@ -343,7 +340,7 @@ test.describe('정산', () => {
     await expect(notice.getByTestId('market-detail-result')).toHaveText(copy.yes);
     await expect(page.getByTestId('dispute-section')).toHaveCount(0);
     await expect(notice).not.toContainText('이의');
-    // 규칙 as this width draws it (the detail holds one copy per width, ADR-0067).
+    // The default rules panel.
     await expect(page.getByTestId(detailCopyTestId(page, 'market-rules'))).not.toContainText(
       '정산 예정',
     );
@@ -625,6 +622,7 @@ test.describe('정산', () => {
         const publicMarket = await dataOf<Market>(
           await page.request.get(`/api/v1/markets/${market.id}`),
         );
+        await selectDetailTab(page, 'timeline');
         const record = page.getByTestId(detailCopyTestId(page, 'market-judging-record'));
         const recordId = detailCopyTestId(page, 'market-judging-record');
         await expect(record).toContainText(copy.judgingResolvedAt);
@@ -639,6 +637,7 @@ test.describe('정산', () => {
         if (postId !== null) {
           // #189 기준 7 (N05 §3): the ended market reads its rules, its chart, its result and its
           // 토론 — the chart ends on '마지막' at the one fill, YES 30.
+          await selectDetailTab(page, 'rules');
           await expect(page.getByTestId(detailCopyTestId(page, 'market-rules'))).toContainText(
             market.yesCondition,
           );
@@ -648,6 +647,7 @@ test.describe('정산', () => {
             'aria-label',
             new RegExp(`${copy.chartSummaryLast} 30%$`),
           );
+          await selectDetailTab(page, 'discussion');
           const post = page.getByTestId('market-discussion').getByTestId(`post-card-${postId}`);
           await expect(post.getByRole('heading', { level: 3 })).toHaveText(postTitle);
         }

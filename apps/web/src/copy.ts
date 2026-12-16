@@ -4334,12 +4334,11 @@ export const copy = {
   // 비로그인 방문자에게 개인 영역(내 포지션·내 대기 주문·내 거래) 대신 그 자리에 하나만 보이는
   // 로그인 안내(오너 결정 2026-10-17, '로그인 안내 하나'). 버튼은 copy.login이고 이 상세로 돌아온다.
   marketPersonalSignedOut: '로그인하면 이 시장의 내 포지션·대기 주문·거래를 볼 수 있습니다.',
-  // 모바일의 호가·거래 내역 전환(N02 §4). 거래 내역은 시장의 최근 체결과 내 거래다(ADR-0061 결정 1의
-  // 16). 첫 것은 전환 묶음의 이름이고 화면 낭독기에만 들린다. 두 선택지는 N02 §4의 이름 '호가'·'거래
-  // 내역'이고, 호가 판의 자리 제목(marketOrderBook '호가창')과 따로 둔다.
-  marketDetailViewLabel: '호가와 거래 내역 보기',
-  marketDetailViewBook: '호가',
-  marketTradeHistory: '거래 내역',
+  // 차트와 호가 아래의 시장 상세 정보 (N07 §8.6).
+  marketDetailTabs: '시장 상세 정보',
+  marketDetailRules: '규칙·근거',
+  marketDetailPayout: '지급·정산',
+  marketDetailTimeline: '진행 일정',
   // 주문 패널(#66, ADR-0140). 모바일 진입점 'YES 매수'·'NO 매수'는 copy.yes·copy.no와 copy.buy를
   // 잇고 그 옆에 최우선 매도호가를 붙인다(ADR-0135 D2). 패널은 데스크톱 열과 모바일 시트가 같다.
   orderPanelTitle: '주문',

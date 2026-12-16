@@ -4,12 +4,7 @@ import { Box, Card, Heading, Link as ChakraLink, Stack, Text } from '@chakra-ui/
 import { copy } from '@/copy';
 import { useMarket } from '@/hooks/use-markets';
 import { type Market } from '@/lib/api';
-import {
-  type DetailWidth,
-  backgroundLinksShown,
-  backgroundText,
-  copyTestId,
-} from '@/lib/market-detail';
+import { backgroundLinksShown, backgroundText } from '@/lib/market-detail';
 
 /**
  * 배경 (N02 §4 질문·배경·규칙…, #122): the market's `description`, which the public DTO has always
@@ -25,20 +20,10 @@ import {
  * an approved supplement since #80 (ADR-0101) — and the rest of the screen follows the
  * `['market', id]` row. The server's row is the fallback,
  * and this renders inside the page's `HydrationBoundary`, so the text is in the server's HTML.
- *
- * The detail draws 배경 in a different place at each width, so it renders one copy per width
- * (`DETAIL_SLOTS`), and `width` names this one: the card is `market-background-<width>`, its text
- * that with `-text` (`copyTestId`) and its list that with `-links`.
  */
-export function LiveBackgroundSection({
-  fallback,
-  width,
-}: {
-  fallback: Market;
-  width: DetailWidth;
-}) {
+export function LiveBackgroundSection({ fallback }: { fallback: Market }) {
   const market = useMarket(fallback.id).data ?? fallback;
-  return <BackgroundSection market={market} testId={copyTestId('market-background', width)} />;
+  return <BackgroundSection market={market} testId="market-background" />;
 }
 
 /**

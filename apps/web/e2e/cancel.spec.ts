@@ -225,12 +225,7 @@ test.describe('거래 없는 시장의 취소 (#20)', () => {
       copy.marketMyPositionEmptyEnded,
     );
     await expect(page.locator('[data-testid^="market-settled-"]')).toHaveCount(0);
-    if ((page.viewportSize()?.width ?? 0) < 768) {
-      await page
-        .getByTestId('market-activity-switch')
-        .getByText(copy.marketTradeHistory, { exact: true })
-        .click();
-    }
+    await expect(page.getByTestId('market-activity-history')).toBeVisible();
     const trades = page.getByTestId('market-my-trades');
     await expect(trades.getByTestId('market-my-trades-empty')).toHaveText(copy.marketMyTradesEmpty);
     await expect(page.getByTestId('market-history-fills')).toHaveCount(0);

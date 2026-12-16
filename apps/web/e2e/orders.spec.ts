@@ -1440,11 +1440,9 @@ async function expectBookSide(page: Page, side: BookSideId, rows: BookSideRows):
   }
 }
 
-/** Below md the 호가 and 거래 내역 panels take turns behind the switch (ADR-0067). */
+// Both panels must stay visible on phones as well as wide screens (#458).
 async function showActivity(page: Page, view: 'book' | 'history'): Promise<void> {
-  if ((page.viewportSize()?.width ?? 0) >= 768) return;
-  const label = view === 'book' ? copy.marketDetailViewBook : copy.marketTradeHistory;
-  await page.getByTestId('market-activity-switch').getByText(label, { exact: true }).click();
+  await expect(page.getByTestId('market-activity-' + view)).toBeVisible();
 }
 
 /** An order's intake as a quote states it: the quote is what the order then did. */

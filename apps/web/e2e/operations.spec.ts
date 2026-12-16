@@ -40,6 +40,7 @@ import {
   waitPast,
   workerProbeDisabled,
 } from './helpers';
+import { selectDetailTab } from './detail-tabs';
 
 /**
  * 운영 대기열 (#145 part 1, ADR-0163; N03 §8): `/admin/operations`, after 이의 접수 in the admin menu,
@@ -643,6 +644,7 @@ test.describe('운영 대기열 (#145)', () => {
       await expect(holderPage.getByTestId('market-status-badge')).toHaveText(
         copy.marketStatusSettling,
       );
+      await selectDetailTab(holderPage, 'timeline');
       const holderRecord = detailCopyTestId(holderPage, 'market-judging-record');
       await expect(holderPage.getByTestId(`${holderRecord}-payout-delay`)).toContainText(
         copy.judgingPayoutDelayed,

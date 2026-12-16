@@ -3,6 +3,7 @@ import { type APIRequestContext, type Locator, type Page, type Response } from '
 import type { Me } from '@buddha/shared';
 import { copy } from '../src/copy';
 import { createOpenMarket, expect, freshEmail, freshTag, meOf, signUp, test } from './helpers';
+import { expectDetailTab, selectDetailTab } from './detail-tabs';
 
 /**
  * 프로필 이미지 (#141, ADR-0079; owner decisions in ADR-0069 decision 3 #37-6 and decision 4 #141): a
@@ -481,6 +482,7 @@ test.describe('프로필 이미지', () => {
     await expectImage(replyFace, first);
     await page.getByTestId('post-market-link').click();
     await expect(page).toHaveURL(`/markets/${market.slug}`);
+    await selectDetailTab(page, 'discussion');
     await expectImage(discussionCard.getByTestId('post-author-image'), first);
     await discussionCard.getByTestId('post-author-link').click();
     await expect(page).toHaveURL(`/u/${me.profile.publicId}`);
@@ -508,7 +510,8 @@ test.describe('프로필 이미지', () => {
     await answerListReads();
     await expectImage(profilePostFace, second);
     await page.goBack();
-    await expect(page).toHaveURL(`/markets/${market.slug}`);
+    await expect(page).toHaveURL(`/markets/${market.slug}#discussion`);
+    await expectDetailTab(page, 'discussion');
     await expectImage(discussionCard.getByTestId('post-author-image'), second);
     await page.goBack();
     await expect(page).toHaveURL(`/community/posts/${postId}`);
@@ -519,6 +522,7 @@ test.describe('프로필 이미지', () => {
     // --- deleted: the nickname's first letter on every one of them.
     await page.getByTestId('post-market-link').click();
     await expect(page).toHaveURL(`/markets/${market.slug}`);
+    await selectDetailTab(page, 'discussion');
     await discussionCard.getByTestId('post-author-link').click();
     await expect(page).toHaveURL(`/u/${me.profile.publicId}`);
     await expectImage(profilePostFace, second);
@@ -540,7 +544,8 @@ test.describe('프로필 이미지', () => {
     await expect(profileComments.getByTestId('post-author-image')).toHaveCount(0);
     await answerListReads();
     await page.goBack();
-    await expect(page).toHaveURL(`/markets/${market.slug}`);
+    await expect(page).toHaveURL(`/markets/${market.slug}#discussion`);
+    await expectDetailTab(page, 'discussion');
     await expect(discussionCard.getByTestId('post-byline')).toContainText(initial);
     await expect(discussionCard.getByTestId('post-author-image')).toHaveCount(0);
     await page.goBack();

@@ -1,6 +1,7 @@
 'use client';
 
 import { Button, HStack, Link as ChakraLink, Stack, Text } from '@chakra-ui/react';
+import NextLink from 'next/link';
 import { copy } from '@/copy';
 import { useLedger } from '@/hooks/use-wallet';
 import { type PublicMarketJudgementCorrection } from '@/lib/api';
@@ -10,7 +11,7 @@ import {
   recapCompensationText,
   recapCorrectedResultText,
 } from '@/lib/judgement-correction';
-import { JUDGING_RECORD_ANCHOR, scrollToJudgingRecord } from '@/lib/market-detail';
+import { judgingRecordFragment } from '@/lib/market-detail';
 
 /**
  * The recap's 판정 정정 (#144 part 2, ADR-0166; owner answers 144-11, 144-19): under a paid-out
@@ -86,21 +87,15 @@ export function CorrectionRecapView({
           </Button>
         )}
       </HStack>
-      {/* The record is in the page once per width with no id (`data-anchor`): the drawn copy is
-          scrolled to, the address a working link without script (the 결과 줄's mark's way). */}
       <ChakraLink
-        href={`#${JUDGING_RECORD_ANCHOR}`}
-        onClick={(event) => {
-          event.preventDefault();
-          scrollToJudgingRecord();
-        }}
+        asChild
         fontSize="sm"
         colorPalette="brand"
         color="colorPalette.fg"
         alignSelf="flex-start"
         data-testid="market-settled-judging"
       >
-        {copy.recapJudgingRecord}
+        <NextLink {...judgingRecordFragment}>{copy.recapJudgingRecord}</NextLink>
       </ChakraLink>
     </Stack>
   );

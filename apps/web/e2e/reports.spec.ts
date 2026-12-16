@@ -11,6 +11,7 @@ import { fillBusinessInfo } from '../src/legal/business-info';
 import { expectNoExcludedText } from './acceptance';
 import { deadlineOnCard, expectDeadlineLine } from './appeal';
 import {
+  E2E_PASSWORD,
   adminAccount,
   createOpenMarket,
   expect,
@@ -26,6 +27,7 @@ import {
   switchMeBeforeSession,
   test,
 } from './helpers';
+import { expectDetailTab, selectDetailTab } from './detail-tabs';
 
 /**
  * 신고와 운영 처리 (#50, ADR-0081; owner decisions in ADR-0069 decision 2 #45-10…#45-15, decision 3
@@ -994,7 +996,8 @@ test.describe('신고와 운영 처리', () => {
     const tag = freshTag();
     const market = await createOpenMarket(admin);
     // The author, with a post and a comment under it.
-    await signUp(page, freshEmail());
+    const authorEmail = freshEmail();
+    await signUp(page, authorEmail);
     const author = await meOf(page.request);
     const postTitle = `카드에서 신고될 글 ${tag}`;
     const postId = await postThroughApi(page.request, market.id, postTitle, `본문 ${tag}`);
@@ -1002,7 +1005,7 @@ test.describe('신고와 운영 처리', () => {
     const listPath = `/community?market=${market.id}`;
     const profileUrl = `/u/${author.profile.publicId}`;
     // The market detail's 토론 (#47) draws the community list's cards, 신고 and all (ADR-0081 결과 5).
-    const detailPath = `/markets/${market.slug}`;
+    const detailPath = `/markets/${market.slug}#discussion`;
     const discussionCard = (on: Page) =>
       on.getByTestId('market-discussion-list').getByTestId(`post-card-${postId}`);
 
@@ -1041,10 +1044,17 @@ test.describe('신고와 운영 처리', () => {
       await visitor.goto(listPath);
       await visitor.getByTestId(`post-card-${postId}`).getByTestId('report-open').click();
       await expect(visitor).toHaveURL(`/login?next=${encodeURIComponent(listPath)}`);
-      // And on the market detail's 토론, back to that detail.
-      await visitor.goto(detailPath);
+      // Sign-in returns to the discussion tab that opened the report.
+      await visitor.goto(`/markets/${market.slug}`);
+      await selectDetailTab(visitor, 'discussion');
       await discussionCard(visitor).getByTestId('report-open').click();
       await expect(visitor).toHaveURL(`/login?next=${encodeURIComponent(detailPath)}`);
+      await visitor.getByLabel(copy.email).fill(authorEmail);
+      await visitor.getByLabel(copy.password, { exact: true }).fill(E2E_PASSWORD);
+      await visitor.getByRole('button', { name: copy.loginWithEmail }).click();
+      await expect(visitor).toHaveURL(detailPath);
+      await expectDetailTab(visitor, 'discussion');
+      await expect(discussionCard(visitor)).toBeVisible();
 
       // Another member reports the post from its card: the dialog opens over the list — the
       // press opens no post — and the button is no part of the card's link.

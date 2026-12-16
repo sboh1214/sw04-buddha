@@ -60,8 +60,8 @@ const draw = (market: JudgingRecordMarket = EMPTY) =>
 describe('public judging record (#24)', () => {
   it('carries the anchor 거래·정산 이력 links to, on its own card (#124, ADR-0143)', () => {
     const card = byTestId(draw(), ID);
-    expect(card?.attributes['data-anchor']).toBe('judging-record');
-    expect(card?.attributes.id).toBeUndefined();
+    expect(card?.attributes.id).toBe('judging-record');
+    expect(card?.attributes.tabindex).toBe('-1');
   });
 
   it.each([
