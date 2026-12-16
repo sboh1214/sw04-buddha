@@ -86,6 +86,32 @@ export const marketMakerSettingsChangeSchema = legacySettings
       }),
   })
   .strict();
+type Settings = {
+  b: number;
+  maxLossCoin: bigint;
+  levels: number;
+  quantity: number;
+  safetyTicks: number;
+  supplyIncreaseCap: number | null;
+  supplyDecreaseCap: number | null;
+  trialCap: number | null;
+};
+/** Compare the actual deltas after resolving omitted fields from the locked version. */
+export function marketMakerSettingsGroup(before: Settings, after: Settings) {
+  const sensitivity = before.b !== after.b;
+  const volume = (
+    [
+      'maxLossCoin',
+      'levels',
+      'quantity',
+      'safetyTicks',
+      'supplyIncreaseCap',
+      'supplyDecreaseCap',
+      'trialCap',
+    ] as const
+  ).some((key) => before[key] !== after[key]);
+  return sensitivity ? (volume ? 'mixed' : 'sensitivity') : volume ? 'volume' : 'unchanged';
+}
 const otherChanges = [
   z.object({ action: z.literal('stop') }).strict(),
   z.object({ action: z.literal('resume') }).strict(),
@@ -113,8 +139,12 @@ export const requestMarketMakerControlBodySchema = expectedAccountBodySchema
   .strict()
   .meta({ id: 'RequestMarketMakerControlBody' });
 export type RequestMarketMakerControlBody = z.infer<typeof requestMarketMakerControlBodySchema>;
-/** #422. Only a fixed stop or resume can be requested and executed by
- * one administrator. Settings and funding use the independent review path. */
+export const applyMarketMakerSettingsBodySchema = requestMarketMakerControlBodySchema
+  .extend({ change: marketMakerSettingsChangeSchema })
+  .strict()
+  .meta({ id: 'ApplyMarketMakerSettingsBody' });
+export type ApplyMarketMakerSettingsBody = z.infer<typeof applyMarketMakerSettingsBodySchema>;
+/** #422. This route is exclusively for the immediate stop and resume switch. */
 export const switchMarketMakerBodySchema = requestMarketMakerControlBodySchema
   .extend({ change: z.object({ action: z.enum(['stop', 'resume']) }).strict() })
   .strict()
@@ -158,6 +188,10 @@ export const MARKET_MAKER_CONTROL_REFUSALS = [
   'held',
   'stale',
   'unchanged',
+  'mixed_settings',
+  'pause_required',
+  'reconciliation',
+  'trial_locked',
   'requester',
   'settings',
   'assets',

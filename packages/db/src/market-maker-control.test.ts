@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import { MARKET_MAKER_CONTROL_KIND, type MarketMakerControlChange } from '@buddha/shared';
 import {
@@ -12,7 +12,11 @@ import {
   recordMarketMakerRun,
 } from './market-maker-runtime.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
+import { errorMessageOf } from './error-message.js';
 import { recordLedgerEntry } from './ledger.js';
+import * as ledger from './ledger.js';
+import { runMarketReconciliation } from './reconciliation-audit.js';
+import * as helpers from './tx-helpers.js';
 import { clockTimestamp, lockAdminRoles, lockMarket } from './tx-helpers.js';
 import {
   approvalRequests,
@@ -26,6 +30,7 @@ import {
   notifications,
   orders,
   profiles,
+  reconciliationResults,
 } from './schema/index.js';
 import {
   createApprovalRequest,
@@ -247,7 +252,7 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
     expect(await ledgerSupply(t.db)).toEqual(before);
   });
 
-  it('keeps the M15 운영 규칙 표시 and the supply caps of the version the market opened with through every control version (#410, #411, #420)', async () => {
+  it('preserves the M15 marker and existing caps on independent two-admin controls (#410, #411, #420)', async () => {
     // An unmarked market — production's 547 are (M15-Q6) — stays unmarked, a marked one marked;
     // the caps' standard values set before a marked market's version, it keeps those caps.
     const standard = (value: number) =>
@@ -300,7 +305,7 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
     }
   });
 
-  it('refuses, in the database, a control version that adds or drops the marker or changes the caps (#410, #411, migrations 0097 and 0099)', async () => {
+  it('rejects a changed marker or an unapproved change to the caps in the database (#410, #411, #426)', async () => {
     type Row = typeof marketLiquidityVersions.$inferInsert;
     for (const [m15Rules, change, refusal] of [
       [false, (row: Row) => ({ ...row, m15Rules: true }), /keeps the market's M15 rules marker/],
@@ -368,7 +373,20 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
       marketId: market.id,
     });
     const r = await request(market.id, increase());
+    await run(market.id);
+    const live = await t.db.select().from(orders).where(eq(orders.status, 'open'));
+    expect(live.length).toBeGreaterThan(0);
     const result = await approve(r.id);
+    expect(result.bookChanged).toBe(true);
+    expect(result.cancelledOrderIds.sort()).toEqual(live.map((order) => order.id).sort());
+    expect(await t.db.select().from(reconciliationResults)).toMatchObject([
+      {
+        marketId: market.id,
+        actorId: decider,
+        source: 'manual',
+        passed: true,
+      },
+    ]);
     expect(result.execution).toMatchObject({
       action: 'increase',
       additionalCoin: 1000n,
@@ -387,6 +405,49 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
       await t.db.transaction((tx) => applyMarketMakerControl(tx, { approvalId: r.id })),
     ).toMatchObject({ outcome: 'duplicate', bookChanged: false, refreshRequested: false });
     expect(await state(market.id)).toEqual(snapshot);
+  });
+
+  it('rejects an audit of an already transferred increase even at the same millisecond', async () => {
+    const { id } = await opened();
+    await fundTestTreasury(t.db, 1_000n);
+    const r = await request(id, increase());
+    const before = await state(id);
+    // Simulate a writer that replaces the approval's audit with one after
+    // the transfer. All other authorization and asset checks still pass.
+    const record = recordLedgerEntry;
+    const reordered = vi
+      .spyOn(ledger, 'recordLedgerEntry')
+      .mockImplementationOnce(async (tx, input) => {
+        const transfer = await record(tx, input);
+        expect(transfer.entry.type).toBe('BOT_ALLOCATION');
+        const clock = vi
+          .spyOn(helpers, 'clockTimestamp')
+          .mockResolvedValueOnce(transfer.entry.createdAt);
+        try {
+          const audit = await runMarketReconciliation(tx, id, {
+            source: 'manual',
+            actorId: decider,
+          });
+          expect(audit.result).toMatchObject({
+            passed: true,
+            checkedAt: transfer.entry.createdAt,
+            ledgerCursor: transfer.entry.id,
+          });
+        } finally {
+          clock.mockRestore();
+        }
+        return transfer;
+      });
+    try {
+      const failure = await approve(r.id).then(() => '', errorMessageOf);
+      expect(failure).toMatch(/^23514 .*fresh passing reconciliation/);
+      expect(reordered).toHaveBeenCalledOnce();
+    } finally {
+      reordered.mockRestore();
+    }
+    expect(await state(id)).toEqual(before);
+    expect(await t.db.select().from(reconciliationResults)).toEqual([]);
+    expect((await approve(r.id)).outcome).toBe('applied');
   });
 
   it('charges only the additional Coin against the global cap at approval, with no new slot (#413)', async () => {

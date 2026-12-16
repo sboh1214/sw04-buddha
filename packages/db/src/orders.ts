@@ -280,7 +280,7 @@ export async function readLiveBook(
 }
 
 /** The same raw order set feeds a single market and a page of public cards (#453). */
-function liveBookRows(executor: Pick<Db, 'select'>, marketIds: readonly string[]) {
+export function liveBookRows(executor: Pick<Db, 'select'>, marketIds: readonly string[]) {
   return executor
     .select({
       marketId: orders.marketId,

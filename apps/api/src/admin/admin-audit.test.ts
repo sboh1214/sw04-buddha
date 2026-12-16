@@ -56,6 +56,10 @@ import { discoverRoutes, isAdminPath } from '../test/routes.js';
  */
 const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionType[]>> = {
   'POST /admin/market-makers/stop-all': ['market_maker_stop_all', 'release_setting_change'],
+  'POST /admin/markets/:marketId/market-maker/settings': [
+    'market_maker_control_request',
+    'market_maker_control_approve',
+  ],
   'POST /admin/markets/:marketId/market-maker/switch': [
     'market_maker_control_request',
     'market_maker_control_approve',
@@ -394,10 +398,12 @@ describe('admin audit log completeness', () => {
     const shared: Partial<Record<AdminActionType, readonly string[]>> = {
       market_maker_control_request: [
         'POST /admin/markets/:marketId/market-maker/control-requests',
+        'POST /admin/markets/:marketId/market-maker/settings',
         'POST /admin/markets/:marketId/market-maker/switch',
       ],
       market_maker_control_approve: [
         'POST /admin/markets/:marketId/market-maker/control-requests/:requestId/approve',
+        'POST /admin/markets/:marketId/market-maker/settings',
         'POST /admin/markets/:marketId/market-maker/switch',
       ],
       series_occurrence: [

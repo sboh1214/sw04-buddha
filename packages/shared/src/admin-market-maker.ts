@@ -45,6 +45,8 @@ export const adminMarketMakerOperationSchema = z
       .enum(['retry_exhausted', 'assets', 'ledger_hold', 'ledger_failure', 'execution_failed'])
       .nullable(),
     trialRequired: z.boolean(),
+    /** #426. The latest trial has not been expanded, even if protection resumed. */
+    trialCapLocked: z.boolean().optional(),
     incidentKey: z
       .string()
       .regex(/^[a-f0-9]{64}$/)

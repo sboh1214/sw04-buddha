@@ -15,7 +15,9 @@ import {
   documentSurvived,
   markDocument,
   openThroughReview,
+  pauseMarket,
   signIn,
+  TEST_MARKET_LIQUIDITY,
 } from './helpers';
 async function data<T>(response: APIResponse | Response): Promise<T> {
   expect(response.ok(), new URL(response.url()).pathname).toBe(true);
@@ -244,7 +246,7 @@ test('봇 정지·재개는 관리자 한 명이 사유를 적고 즉시 실행�
   }
 });
 
-test('설정·고정 증액은 원본 근거를 남기고 낡은 요청은 반려·철회할 수 있다 @market-maker-quotes', async ({
+test('설정은 바로 적용되고 증액은 다른 관리자가 승인해야 하며 낡은 요청은 철회할 수 있다 (#426) @market-maker-quotes', async ({
   page,
   admin,
   secondAdmin,
@@ -256,22 +258,6 @@ test('설정·고정 증액은 원본 근거를 남기고 낡은 요청은 반�
   const second = await accountIdOf(secondAdmin);
   await signIn(page, adminAccount.email, adminAccount.password);
   await page.goto(`/admin/markets/${market.id}`);
-  await page.getByTestId('maker-control-open-settings').click();
-  let dialog = page.getByTestId('maker-control-request-dialog');
-  await dialog.getByTestId('maker-control-maxLossCoin').fill('4000');
-  await dialog.getByTestId('maker-control-reason').fill('기존 곡선 보존 설정');
-  let next = postResponse(page, `${root}/control-requests`);
-  await dialog.getByTestId('maker-control-request-dialog-confirm').click();
-  const setting = await data<MarketMakerControlWrite>(await next);
-  expect(setting.request.status).toBe('pending');
-  expect(
-    (
-      await admin.post(`${root}/control-requests/${setting.request.id}/approve`, {
-        data: { expectedAccountId: first, reason: 'self denied' },
-      })
-    ).status(),
-  ).toBe(409);
-  await expect(page.getByTestId(`maker-control-approve-${setting.request.id}`)).toHaveCount(0);
   const stale = await data<MarketMakerControlWrite>(
     await admin.post(`${root}/control-requests`, {
       data: {
@@ -283,13 +269,30 @@ test('설정·고정 증액은 원본 근거를 남기고 낡은 요청은 반�
       },
     }),
   );
-  expect(
-    (
-      await secondAdmin.post(`${root}/control-requests/${setting.request.id}/approve`, {
-        data: { expectedAccountId: second, reason: '독립 설정 검토' },
-      })
-    ).status(),
-  ).toBe(200);
+  await page.getByTestId('maker-control-open-settings').click();
+  let dialog = page.getByTestId('maker-control-request-dialog');
+  const confirm = dialog.getByTestId('maker-control-request-dialog-confirm');
+  await expect(dialog.getByTestId('maker-control-b')).toBeDisabled();
+  await expect(dialog.getByTestId('maker-control-trialCap')).toHaveCount(0);
+  await dialog.getByTestId('maker-control-reason').fill('기존 곡선 보존 설정');
+  await expect(confirm).toBeDisabled();
+  await dialog.getByTestId('maker-control-maxLossCoin').fill('4000');
+  let next = postResponse(page, `${root}/settings`);
+  await confirm.click();
+  const setting = await data<MarketMakerControlWrite>(await next);
+  expect(setting.request).toMatchObject({
+    status: 'approved',
+    requestedBy: { id: first },
+    decidedBy: { id: first },
+    execution: { action: 'settings', beforeVersion: 1, afterVersion: 2 },
+  });
+  expect(setting.marketMaker.config).toMatchObject({
+    version: 2,
+    b: 100,
+    maxLossCoin: '4000',
+    budgetCoin: '10000',
+  });
+  await expect(dialog).toHaveCount(0);
   expect(
     (
       await secondAdmin.post(`${root}/control-requests/${stale.request.id}/approve`, {
@@ -319,6 +322,14 @@ test('설정·고정 증액은 원본 근거를 남기고 낡은 요청은 반�
   const increase = await data<MarketMakerControlWrite>(await next);
   expect(increase.request.status).toBe('pending');
   expect(increase.request.payload.demandSnapshot?.fillCount).toBe('0');
+  expect(
+    (
+      await admin.post(`${root}/control-requests/${increase.request.id}/approve`, {
+        data: { expectedAccountId: first, reason: 'self denied' },
+      })
+    ).status(),
+  ).toBe(409);
+  await expect(page.getByTestId(`maker-control-approve-${increase.request.id}`)).toHaveCount(0);
   const approved = await data<MarketMakerControlWrite>(
     await secondAdmin.post(`${root}/control-requests/${increase.request.id}/approve`, {
       data: { expectedAccountId: second, reason: '정량 자동판정 아닌 독립 검토' },
@@ -332,6 +343,64 @@ test('설정·고정 증액은 원본 근거를 남기고 낡은 요청은 반�
   });
   expect(approved.marketMaker.openedVersion).toBe(1);
   expect(approved.request.execution).toMatchObject({ additionalCoin: '100' });
+});
+
+test('일시 중지한 시장의 민감도와 공급 상한을 따로 적용해도 거래가 재개되지 않는다 (#426) @market-maker-quotes', async ({
+  page,
+  admin,
+}) => {
+  const market = await createDraftMarket(admin, { liquidity: false });
+  const path = `/api/v1/admin/markets/${market.id}`;
+  await data(
+    await admin.post(`${path}/liquidity-settings`, {
+      data: {
+        expectedAccountId: await accountIdOf(admin),
+        settings: TEST_MARKET_LIQUIDITY,
+        m15Rules: true,
+        baseVersion: null,
+        reason: '공급 상한을 개별 설정할 시장',
+      },
+    }),
+  );
+  await openThroughReview(admin, market.id);
+  await pauseMarket(admin, market.id);
+  await signIn(page, adminAccount.email, adminAccount.password);
+  await page.goto(`/admin/markets/${market.id}`);
+  const open = page.getByTestId('maker-control-open-settings');
+  const dialog = page.getByTestId('maker-control-request-dialog');
+  const confirm = dialog.getByTestId('maker-control-request-dialog-confirm');
+  const apply = async () => {
+    const next = postResponse(page, `${path}/market-maker/settings`);
+    await confirm.click();
+    const result = await data<MarketMakerControlWrite>(await next);
+    await expect(dialog).toHaveCount(0);
+    expect(await data(await admin.get(path))).toMatchObject({ status: 'paused' });
+    return result.marketMaker;
+  };
+  await open.click();
+  await dialog.getByTestId('maker-control-reason').fill('일시 중지 중 가격 민감도 조정');
+  await dialog.getByTestId('maker-control-b').fill('120');
+  const quantity = dialog.getByTestId('maker-control-quantity');
+  await quantity.fill('11');
+  await expect(dialog.getByTestId('maker-settings-validation')).toHaveText(copy.makerSettingsMixed);
+  await expect(confirm).toBeDisabled();
+  await quantity.fill(String(TEST_MARKET_LIQUIDITY.quantity));
+  expect((await apply()).config).toMatchObject({ version: 2, b: 120, quantity: 10 });
+
+  await clearToasts(page);
+  await open.click();
+  await expect(dialog.getByTestId('maker-control-b')).toHaveValue('120');
+  await dialog.getByTestId('maker-control-supplyIncreaseCap').fill('21');
+  await dialog.getByTestId('maker-control-supplyDecreaseCap').fill('13');
+  await dialog.getByTestId('maker-control-trialCap').fill('4');
+  await dialog.getByTestId('maker-control-reason').fill('방향별 공급 상한과 시험 공급 상한 조정');
+  expect((await apply()).config).toMatchObject({
+    m15Rules: true,
+    version: 3,
+    b: 120,
+    supplyCaps: { increaseQty: 21, decreaseQty: 13 },
+    trialCap: 4,
+  });
 });
 
 // The profile shares risk settings with other tests. Only this page sees the emergency stop.

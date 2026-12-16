@@ -120,6 +120,57 @@ describe('control dialog read and stale boundaries', () => {
       );
     }
   });
+  it('permits settings on paused markets, separates funding and links to global settings (#426)', () => {
+    const panel = (status: AdminMarket['status'], data = marketMaker, operator = true) => {
+      const html = renderWithQueries(
+        <MarketMakerControlsPanel market={{ id: marketMaker.marketId, status } as AdminMarket} />,
+        [
+          [['me'], operator ? { id: 'admin-b' } : null],
+          [adminMarketMakerKey(marketMaker.marketId), data],
+        ],
+      );
+      expect(html).toContain('href="/admin/settings"');
+      const enabled = (action: 'settings' | 'increase') =>
+        !Object.hasOwn(byTestId(html, `maker-control-open-${action}`)!.attributes, 'disabled');
+      return { settings: enabled('settings'), increase: enabled('increase') };
+    };
+    expect(panel('open')).toEqual({ settings: true, increase: true });
+    expect(panel('paused')).toEqual({ settings: true, increase: false });
+    const neither = { settings: false, increase: false };
+    expect(panel('closed')).toEqual(neither);
+    expect(panel('open', marketMaker, false)).toEqual(neither);
+    expect(panel('paused', { ...marketMaker, readiness: { blockers: ['ledger_hold'] } })).toEqual(
+      neither,
+    );
+  });
+  it('shows the exact pinned settings version and generation even if a new read advances either (#426)', () => {
+    const base: AdminMarketMaker = {
+      ...marketMaker,
+      config: { ...marketMaker.config!, version: 7 },
+      runtime: { ...marketMaker.runtime!, controlGeneration: '9007199254740993' },
+    };
+    for (const current of [
+      base,
+      { ...base, config: { ...base.config!, version: 8 } },
+      { ...base, runtime: { ...base.runtime!, controlGeneration: '9007199254740994' } },
+    ]) {
+      const html = renderWithQueries(
+        <RequestDialog
+          target={{ kind: 'request', action: 'settings', maker: base }}
+          status="open"
+          onClose={() => undefined}
+        />,
+        [
+          [['me'], { id: 'admin-b' }],
+          [adminMarketMakerKey(base.marketId), current],
+        ],
+      );
+      expect(byTestId(html, 'maker-settings-base')?.text).toBe(
+        '설정 버전: 7 · 운영 세대: 9007199254740993',
+      );
+      expect(html.includes(copy.makerSwitchChanged)).toBe(current !== base);
+    }
+  });
   it('renders recorded settings without inferring new optional fields on legacy pending requests (#426)', () => {
     const facts = (
       request: typeof makerControlRequest,

@@ -5,6 +5,7 @@ import { ledgerHeldMarketSql } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { readMarketMakerRiskSnapshot, type MarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { trialObservation } from './market-maker-trial-observation.js';
+import { trialCapLockedSql } from './market-maker-trial-risk.js';
 import type { MarketMakerRuntimeRow } from './market-maker-runtime.js';
 import { marketMakerProtectionEvents, marketPauses, markets } from './schema/index.js';
 
@@ -45,6 +46,7 @@ export async function readAdminMarketMakerOperation(
   const [evidence] = await tx
     .select({
       held: ledgerHeldMarketSql(key),
+      trialCapLocked: trialCapLockedSql(market.id),
       // The metrics read already checked the ledger before returning ready.
       assetsValid:
         observed.validatedRiskKind === undefined
@@ -86,6 +88,7 @@ export async function readAdminMarketMakerOperation(
             ? 'trial'
             : null;
   const operation: AdminMarketMakerOperation = { state, trialRequired, fault };
+  if (evidence.trialCapLocked) operation.trialCapLocked = true;
   if (
     market.status === 'open' &&
     cap !== null &&

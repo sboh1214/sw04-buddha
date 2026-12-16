@@ -6,9 +6,12 @@ import {
   MAX_COIN_AMOUNT,
   runsM15Rules,
   marketLiquiditySettingsInputSchema,
-  marketMakerControlPayloadSchema,
   marketMakerControlChangeSchema,
+  marketMakerControlPayloadSchema,
   marketMakerDemandSnapshotSchema,
+  marketMakerSettingsChangeSchema,
+  marketMakerSettingsGroup,
+  type ApplyMarketMakerSettingsBody,
   type MarketMakerControlPayload,
   type RequestMarketMakerControlBody,
   type MARKET_MAKER_CONTROL_REFUSALS,
@@ -20,10 +23,12 @@ import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
+import { trialCapLockedSql } from './market-maker-trial-risk.js';
 import { lockMarketMakerStageSettings } from './market-maker-settings.js';
 import { readAdminTreasurySnapshot } from './treasury-snapshot.js';
 import { cancelOrder, prepareMakerOrderStop } from './order-cancel.js';
 import { checkMarketMakerBudget } from './market-maker-budget.js';
+import { runMarketReconciliation } from './reconciliation-audit.js';
 import {
   adminActions,
   releaseSettings,
@@ -35,7 +40,6 @@ import {
   markets,
   profiles,
 } from './schema/index.js';
-import { runMarketReconciliation } from './reconciliation-audit.js';
 import { clockTimestamp, lockAdminRoles, lockMarket } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -88,7 +92,10 @@ async function context(
   )
     refuse('stale');
   const action = payload.change.action;
-  if (market.status !== 'open' && !(action === 'stop' && market.status === 'paused'))
+  if (
+    market.status !== 'open' &&
+    !(market.status === 'paused' && (action === 'stop' || action === 'settings'))
+  )
     refuse('state');
   if ((await ledgerHeldMarketIds(tx, [marketId])).has(marketId)) refuse('held');
   if (market.closeAt <= (await clockTimestamp(tx))) refuse('close_passed');
@@ -106,13 +113,50 @@ async function context(
     (action === 'resume' && runtime.desiredEnabled)
   )
     refuse('unchanged');
-  const next = configWire(config);
-  if (payload.change.action === 'settings') Object.assign(next, payload.change.settings);
+  const terms = configWire(config);
+  const caps = {
+    supplyIncreaseCap: config.supplyIncreaseCap,
+    supplyDecreaseCap: config.supplyDecreaseCap,
+    trialCap: config.trialCap,
+  };
+  if (payload.change.action === 'settings') {
+    const checked = marketMakerSettingsChangeSchema.safeParse(payload.change);
+    if (!checked.success) return refuse('settings');
+    const { b, supplyIncreaseCap, supplyDecreaseCap, trialCap, ...volume } = checked.data.settings;
+    Object.assign(terms, volume);
+    if (b !== undefined) terms.b = b;
+    if (supplyIncreaseCap !== undefined || supplyDecreaseCap !== undefined) {
+      if (
+        !runsM15Rules(config) ||
+        supplyIncreaseCap === undefined ||
+        supplyDecreaseCap === undefined
+      )
+        return refuse('settings');
+      caps.supplyIncreaseCap = supplyIncreaseCap;
+      caps.supplyDecreaseCap = supplyDecreaseCap;
+    }
+    if (trialCap !== undefined) {
+      if (!runsM15Rules(config)) return refuse('settings');
+      caps.trialCap = trialCap;
+    }
+  }
   if (payload.change.action === 'increase')
-    next.budgetCoin = (config.budgetCoin + BigInt(payload.change.additionalCoin)).toString();
-  if (!marketLiquiditySettingsInputSchema.safeParse(next).success) refuse('settings');
-  if (action === 'settings' && JSON.stringify(next) === JSON.stringify(configWire(config)))
-    refuse('unchanged');
+    terms.budgetCoin = (config.budgetCoin + BigInt(payload.change.additionalCoin)).toString();
+  const parsed = marketLiquiditySettingsInputSchema.safeParse(terms);
+  if (!parsed.success) return refuse('settings');
+  const next = { ...parsed.data, ...caps };
+  if (action === 'settings') {
+    const group = marketMakerSettingsGroup(config, next);
+    if (group === 'unchanged') refuse('unchanged');
+    if (group === 'mixed') refuse('mixed_settings');
+    if (group === 'sensitivity' && market.status !== 'paused') refuse('pause_required');
+    if (next.trialCap !== config.trialCap) {
+      const { rows } = await tx.execute<{ locked: boolean }>(
+        sql`SELECT ${trialCapLockedSql(marketId)} AS locked`,
+      );
+      if (rows[0]!.locked) refuse('trial_locked');
+    }
+  }
   return { market, config, runtime, next };
 }
 
@@ -121,7 +165,7 @@ export async function prepareMarketMakerControlRequest(
   tx: Tx,
   marketId: string,
   actorId: string,
-  body: RequestMarketMakerControlBody,
+  body: RequestMarketMakerControlBody | ApplyMarketMakerSettingsBody,
 ): Promise<MarketMakerControlPayload> {
   await lockMarket(tx, marketId);
   await assertMarketMakerControlAdmin(tx, actorId);
@@ -236,8 +280,9 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
   const payload = marketMakerControlPayloadSchema.parse(identity.payload);
   const immediate = identity.kind === MARKET_MAKER_OPERATION_KIND;
   if (
-    !marketMakerControlChangeSchema.safeParse(payload.change).success ||
-    (immediate && payload.change.action !== 'stop' && payload.change.action !== 'resume')
+    immediate
+      ? payload.change.action === 'increase'
+      : !marketMakerControlChangeSchema.safeParse(payload.change).success
   )
     return refuse('approval');
   const current = await lockMarketMakerControl(tx, marketId, payload);
@@ -290,7 +335,8 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
       source: 'manual',
       actorId: approval.decidedBy,
     });
-    if (!checked.result.passed || checked.hold || checked.systemPause !== null) refuse('assets');
+    if (!checked.result.passed || checked.hold || checked.systemPause !== null)
+      refuse('reconciliation');
   }
   const at = await clockTimestamp(tx);
   if (at >= current.market.closeAt) refuse('close_passed');
@@ -340,13 +386,9 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
     await tx.insert(marketLiquidityVersions).values({
       marketId,
       version: nextVersion,
-      ...marketLiquiditySettingsInputSchema.parse(current.next),
-      // The market keeps the M15 운영 규칙 표시 it opened with (#410, ADR-0232; migration 0097),
-      // its supply caps (#411, ADR-0235) and its independent trial cap (#420, ADR-0269).
+      ...current.next,
+      // Every control keeps the M15 운영 규칙 표시 the market opened with.
       m15Rules: current.config.m15Rules,
-      supplyIncreaseCap: current.config.supplyIncreaseCap,
-      supplyDecreaseCap: current.config.supplyDecreaseCap,
-      trialCap: current.config.trialCap,
       createdBy: approval.decidedBy,
       reason: approval.decisionReason!,
       createdAt: at,

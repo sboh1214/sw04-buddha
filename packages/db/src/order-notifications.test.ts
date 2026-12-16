@@ -396,6 +396,10 @@ const CALLERS: Record<string, CallerClass> = {
     class: 'excluded',
     reason: 'global stop ends only bot orders (#422)',
   },
+  'packages/db/src/market-maker-timing.ts': {
+    class: 'excluded',
+    reason: 'a timing change ends only maker orders on marked markets (#426)',
+  },
   'packages/db/src/market-maker-cycle.ts': { class: 'notifies', event: 'F2 the bot’s cycle' },
   'apps/api/src/markets/market-pause.service.ts': {
     class: 'notifies',

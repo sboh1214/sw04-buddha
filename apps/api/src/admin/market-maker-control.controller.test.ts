@@ -152,6 +152,103 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       .from(schema.approvalRequests)
       .where(eq(schema.approvalRequests.kind, MARKET_MAKER_OPERATION_KIND))
       .orderBy(schema.approvalRequests.requestedAt);
+  describe('single-group version changes (#426)', () => {
+    const volume = { maxLossCoin: '5000', levels: 3, quantity: 10, safetyTicks: 1 };
+    const submit = (patch: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+      t.app.inject({
+        method: 'POST',
+        url: `/api/v1/admin/markets/${marketId}/market-maker/settings`,
+        headers: { origin, cookie: asker.cookie },
+        payload: {
+          expectedAccountId: asker.id,
+          reason: '  PRIVATE_VERSION  ',
+          baseVersion: 1,
+          baseControlGeneration: '1',
+          change: { action: 'settings', settings: { ...volume, ...patch } },
+          ...extra,
+        },
+      });
+    it('commits a new size with one actual admin, then publishes and queues exactly once', async () => {
+      marketId = (await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings: settings }))
+        .market.id;
+      await t.db
+        .update(schema.profiles)
+        .set({ role: 'user' })
+        .where(ne(schema.profiles.userId, asker.id));
+      await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
+      bookSpy.mockImplementation(async () => {
+        expect(await switches()).toMatchObject([{ status: 'approved' }]);
+      });
+      const patch = { quantity: 6, supplyIncreaseCap: 8, supplyDecreaseCap: 9, trialCap: 3 };
+      const res = await submit(patch);
+      expect(res.statusCode, res.body).toBe(200);
+      const written = data(res);
+      expect(written.request).toMatchObject({
+        requestedBy: { id: asker.id },
+        decidedBy: { id: asker.id },
+        reason: 'PRIVATE_VERSION',
+        payload: { change: { action: 'settings', settings: patch } },
+        execution: {
+          action: 'settings',
+          beforeVersion: 1,
+          afterVersion: 2,
+          afterControlGeneration: '2',
+        },
+      });
+      expect(written.marketMaker.config).toMatchObject({
+        version: 2,
+        b: settings.b,
+        quantity: 6,
+        supplyCaps: { increaseQty: 8, decreaseQty: 9 },
+        trialCap: 3,
+        reason: 'PRIVATE_VERSION',
+      });
+      expect((await submit(patch)).statusCode).toBe(409);
+      expect(bookSpy).toHaveBeenCalledTimes(1);
+      expect(refreshSpy).toHaveBeenCalledExactlyOnceWith(
+        marketId,
+        BigInt(written.marketMaker.runtime!.generation),
+      );
+    });
+    it('rejects mixed groups, new funding, missing reasons and an open-market curve change before approval', async () => {
+      for (const patch of [
+        { haltAtBp: 4000 },
+        { budgetCoin: '12000' },
+        { openingPrice: 50 },
+        { supplyIncreaseCap: 2 },
+      ])
+        expect((await submit({ quantity: 7, ...patch })).statusCode).toBe(400);
+      expect((await submit({ quantity: 2 }, { reason: ' ' })).statusCode).toBe(400);
+      expect((await submit({}, { change: increase })).statusCode).toBe(400);
+      for (const [patch, reason] of [
+        [{ b: 50, quantity: 9 }, 'mixed_settings'],
+        [{ b: 50 }, 'pause_required'],
+        [{}, 'unchanged'],
+      ] as const) {
+        const res = await submit(patch);
+        expect(res.statusCode, res.body).toBe(409);
+        expect(res.json()).toMatchObject({ error: { details: { reason } } });
+      }
+      expect(await switches()).toEqual([]);
+      expect(refreshSpy).not.toHaveBeenCalled();
+      expect(bookSpy).not.toHaveBeenCalled();
+    });
+    it('changes b on the paused market without resuming trades or changing the opening terms', async () => {
+      await createMarketPause(t.db, { marketId, by: asker.id });
+      const res = await submit({ b: 200 });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(data(res).marketMaker.config).toMatchObject({ ...volume, version: 2, b: 200 });
+      const [after] = await t.db
+        .select()
+        .from(schema.markets)
+        .where(eq(schema.markets.id, marketId));
+      expect(after).toMatchObject({
+        status: 'paused',
+        currentLiquidityVersion: 2,
+        openedLiquidityVersion: 1,
+      });
+    });
+  });
   describe('immediate market maker switch (#422)', () => {
     const stop = {
       reason: '  PRIVATE_SWITCH  ',
@@ -548,6 +645,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       );
       expect(maker.operation).toEqual({
         state: 'trial',
+        trialCapLocked: true,
         trialRequired: false,
         fault: null,
         trial: { limitQty: 5, filledQty: 0, liveQty: 0, remainingQty: 5 },
@@ -585,7 +683,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         expect(read.body).toContain(marketId);
         expect(read.body).not.toContain(body.incidentKey);
         expect(read.body).not.toMatch(
-          /"(operation|trialRequired|incidentKey|trial|trialCap)"|PRIVATE_TRIAL_APPROVAL/,
+          /"(operation|trialRequired|incidentKey|trial|trialCap|trialCapLocked)"|PRIVATE_TRIAL_APPROVAL/,
         );
       }
     });

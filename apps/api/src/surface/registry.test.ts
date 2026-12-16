@@ -780,9 +780,14 @@ describe('the public API document (static)', () => {
     expect(found).toEqual([]);
   });
 
-  it('keeps immediate maker operations admin-only and limits single-market writes to stop and resume (#422)', () => {
+  it('keeps immediate maker operations admin-only with separate switch and settings contracts (#422, #426)', () => {
     const admin = new Set(byClass('admin').map((route) => route.key));
     for (const [key, body, result] of [
+      [
+        'POST /admin/markets/:marketId/market-maker/settings',
+        'ApplyMarketMakerSettingsBody',
+        'MarketMakerControlWrite',
+      ],
       [
         'POST /admin/markets/:marketId/market-maker/switch',
         'SwitchMarketMakerBody',
@@ -830,6 +835,7 @@ describe('the public API document (static)', () => {
         'incidentKey',
         'state',
         'trial',
+        'trialCapLocked',
         'trialRequired',
       ]);
       expect(objectShapes(schemas[name]), name).toContainEqual(trialUsage);
@@ -869,6 +875,7 @@ describe('the public API document (static)', () => {
               'operation',
               'operationasof',
               'operationcontrolgeneration',
+              'trialcaplocked',
               'trialrequired',
               'trial',
               'trialcap',

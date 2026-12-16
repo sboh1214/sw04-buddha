@@ -19,6 +19,7 @@ import {
   Textarea,
 } from '@chakra-ui/react';
 import {
+  MARKET_MAKER_TIMING_SETTINGS,
   RELEASE_SETTING_STATUSES,
   type ReleaseSettingStatus,
   releaseSettingStatusSchema,
@@ -37,6 +38,7 @@ import {
   useReleaseSettings,
   useRetractReleaseSettingChange,
 } from '@/hooks/use-admin-release-settings';
+import { MakerControlOffline } from '@/hooks/use-market-maker-controls';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { nicknameShown } from '@/lib/account-closure';
 import {
@@ -252,6 +254,29 @@ function SettingRow({ item, onEdit }: { item: ReleaseSetting; onEdit: () => void
   );
 }
 
+/** #426. A candidate edit alone keeps existing orders. Explain the effect
+ * of approval, including a status-only change, before either admin acts. */
+export function SettingApplyNotice({
+  settingKey,
+  decision = false,
+}: {
+  settingKey: string;
+  decision?: boolean;
+}) {
+  if (MARKET_MAKER_TIMING_SETTINGS.some(({ key }) => key === settingKey))
+    return (
+      <Alert.Root status="warning" role="note" data-testid="release-setting-timing-warning">
+        <Alert.Indicator />
+        <Alert.Description>{copy.adminReleaseSettingTimingWarning}</Alert.Description>
+      </Alert.Root>
+    );
+  return decision ? null : (
+    <Text fontSize="sm" color="fg.muted">
+      {copy.adminReleaseSettingApplyNotice}
+    </Text>
+  );
+}
+
 /**
  * The change: status by radio, the value (typed as the item's shape asks, hidden while 미정 —
  * which drops it), and the required reason that goes into the record. 저장 is off while the
@@ -272,7 +297,7 @@ function ChangeDialog({
   items: readonly ReleaseSetting[];
   onClose: () => void;
 }) {
-  const change = useChangeReleaseSetting();
+  const change = useChangeReleaseSetting(item.key);
   const operatorId = useOperatorId();
   const schema = useMemo(() => releaseSettingFormSchema(item.valueSchema), [item.valueSchema]);
   const input = releaseSettingValueInput(item.valueSchema);
@@ -298,7 +323,7 @@ function ChangeDialog({
   const submit = handleSubmit((values) => {
     if (operatorId === undefined) return;
     change.mutate(
-      { key: item.key, body: toReleaseSettingChangeBody(values, item.valueSchema, operatorId) },
+      { key: item.key, body: toReleaseSettingChangeBody(values, item, operatorId) },
       {
         onSuccess: (result) => {
           toaster.create({
@@ -311,6 +336,10 @@ function ChangeDialog({
           onClose();
         },
         onError: (error) => {
+          if (error instanceof MakerControlOffline) {
+            toaster.create({ type: 'error', title: copy.makerControlOffline });
+            return;
+          }
           const refusal = releaseSettingChangeRefusal(error);
           if ('field' in refusal) {
             setError(refusal.field, { message: refusal.message });
@@ -361,9 +390,7 @@ function ChangeDialog({
                     )}
                   </HStack>
                 </Stack>
-                <Text fontSize="sm" color="fg.muted">
-                  {copy.adminReleaseSettingApplyNotice}
-                </Text>
+                <SettingApplyNotice settingKey={item.key} />
                 <Field.Root invalid={!!errors.status} required>
                   <Controller
                     name="status"
@@ -703,7 +730,7 @@ function ChangeRequests() {
  * (`useHeldForOperator`, ADR-0091/0092): a reason typed for A is never sent as B's.
  */
 function RequestRow({ request }: { request: ReleaseSettingChangeRequest }) {
-  const decide = useDecideReleaseSettingChange();
+  const decide = useDecideReleaseSettingChange(request.key);
   const retract = useRetractReleaseSettingChange();
   const operatorId = useOperatorId();
   const actions = changeRequestActions(request, operatorId);
@@ -713,6 +740,10 @@ function RequestRow({ request }: { request: ReleaseSettingChangeRequest }) {
   const loading = decide.isPending || retract.isPending;
 
   const onError = (error: unknown) => {
+    if (error instanceof MakerControlOffline) {
+      toaster.create({ type: 'error', title: copy.makerControlOffline });
+      return;
+    }
     const outcome = releaseSettingRequestFailure(error);
     if ('field' in outcome) setReasonError(outcome.message);
     else toaster.create({ type: 'error', title: outcome.message });
@@ -826,6 +857,7 @@ function RequestRow({ request }: { request: ReleaseSettingChangeRequest }) {
           </Stack>
         ) : (
           <Stack gap="2">
+            {actions.canApprove && <SettingApplyNotice settingKey={request.key} decision />}
             <Field.Root invalid={reasonError !== undefined} required>
               <Field.Label>{copy.adminReleaseSettingRequestDecisionReason}</Field.Label>
               <Textarea
