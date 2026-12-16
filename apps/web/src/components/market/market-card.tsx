@@ -18,7 +18,7 @@ import {
 import { formatCoin } from '@buddha/shared';
 import type { Route } from 'next';
 import NextLink from 'next/link';
-import { useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { useFormatDateTime } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
 import { useCategories } from '@/hooks/use-categories';
@@ -26,7 +26,6 @@ import { useCardClock } from '@/hooks/use-card-clock';
 import { type MarketSummary } from '@/lib/api';
 import { cardOrderHref } from '@/lib/card-order-intent';
 import { cardIconSlug } from '@/lib/category-tree';
-import { MARKET_STATUS_PALETTE } from '@/lib/market-admin';
 import {
   type OutcomeRow,
   cardLabels,
@@ -37,8 +36,8 @@ import {
   participantsText,
 } from '@/lib/market-card';
 import { marketPriceCoin } from '@/lib/market-price';
-import { marketStatusLabel } from '@/lib/market-status';
 import { CategoryIcon } from './category-icon';
+import { MarketStatusBadge } from './market-status-badge';
 import { CountdownBadge } from './countdown-badge';
 import { CardWatchButton } from './card-watch-button';
 import { MarketSeriesOrTheme } from './market-series-or-theme';
@@ -232,13 +231,54 @@ const LABELS = {
   closing: { text: copy.marketClosingSoon, color: 'orange' },
 } as const;
 
-export function MarketCard({
+export function MarketCard({ market, now, interactive = true, ...props }: MarketCardProps) {
+  const clock = useCardClock(market, now);
+  /**
+   * The tile at the head of the card shows the glyph of the market's TOP-LEVEL category, which
+   * the leaf inherits (`cardIconSlug`): from the public category list once it has come (#61,
+   * ADR-0136; ADR-0231 결정 6) — one shared query on every screen, the header's row too — and
+   * before it from the seeded trees, so the server's HTML already has a seeded category's glyph.
+   * A slug neither holds (the preview's `''` before a category is chosen, a hidden category an
+   * admin added — under the five's tree a hidden legacy slug too, ADR-0231 I-18) answers
+   * itself: the neutral glyph.
+   */
+  const { data: categories } = useCategories();
+  const iconSlug = cardIconSlug(market.category.slug, categories);
+  const formatDateTime = useFormatDateTime();
+  return (
+    <MarketCardView
+      {...props}
+      market={market}
+      interactive={interactive}
+      clock={clock}
+      iconSlug={iconSlug}
+      formatDateTime={formatDateTime}
+      countdown={<CountdownBadge market={market} now={now} variant="text" />}
+    />
+  );
+}
+
+interface MarketCardViewProps extends Omit<MarketCardProps, 'now'> {
+  clock: number | undefined;
+  iconSlug: string;
+  formatDateTime: (iso: string) => string;
+  countdown: ReactNode;
+  /** A fixed book can show the two prices without offering any route into an order. */
+  showQuotes?: boolean;
+}
+
+/** A static card needs neither a query client nor a ticking clock. */
+export function MarketCardView({
   market,
-  now,
-  interactive = true,
+  clock,
+  iconSlug,
+  formatDateTime,
+  countdown,
+  interactive = false,
+  showQuotes = false,
   titleAs = 'h2',
   'data-testid': testId,
-}: MarketCardProps) {
+}: MarketCardViewProps) {
   /**
    * The URL that failed, not a boolean: a card whose image is replaced (an admin edit arriving
    * over the socket, or the preview being typed into) then tries the new one instead of staying
@@ -249,8 +289,7 @@ export function MarketCard({
   const buyHintId = useId();
   // The close job can run later than the trading deadline. Use the same time
   // anchor as the countdown, including when a scheduled market opens in place.
-  const open = interactive && market.status === 'open';
-  const clock = useCardClock(market, now);
+  const open = (interactive || showQuotes) && market.status === 'open';
   const labels = cardLabels(market, clock);
   const asks =
     open && (clock === undefined || Date.parse(market.closeAt) > clock)
@@ -283,18 +322,6 @@ export function MarketCard({
       {market.title}
     </Heading>
   );
-  /**
-   * The tile at the head of the card shows the glyph of the market's TOP-LEVEL category, which
-   * the leaf inherits (`cardIconSlug`): from the public category list once it has come (#61,
-   * ADR-0136; ADR-0231 결정 6) — one shared query on every screen, the header's row too — and
-   * before it from the seeded trees, so the server's HTML already has a seeded category's glyph.
-   * A slug neither holds (the preview's `''` before a category is chosen, a hidden category an
-   * admin added — under the five's tree a hidden legacy slug too, ADR-0231 I-18) answers
-   * itself: the neutral glyph.
-   */
-  const { data: categories } = useCategories();
-  const iconSlug = cardIconSlug(market.category.slug, categories);
-  const formatDateTime = useFormatDateTime();
   const opensAt = opensAtLine(market);
   const lastFillAt = lastFillLine(market);
   const categoryHeader = (
@@ -363,15 +390,7 @@ export function MarketCard({
             <MarketSeriesOrTheme market={market} card interactive={interactive} />
           </HStack>
           {/* An open market's state is the countdown below; anything else is worth naming. */}
-          {market.status !== 'open' && (
-            <Badge
-              colorPalette={MARKET_STATUS_PALETTE[market.status]}
-              variant="subtle"
-              flexShrink="0"
-            >
-              {marketStatusLabel(market)}
-            </Badge>
-          )}
+          {market.status !== 'open' && <MarketStatusBadge market={market} compact />}
           {interactive && <CardWatchButton marketId={market.id} title={market.title} />}
         </HStack>
 
@@ -434,7 +453,7 @@ export function MarketCard({
                 )}
                 <Flex as="span" key="countdown">
                   <CloseLineSeparator />
-                  <CountdownBadge market={market} now={now} variant="text" />
+                  {countdown}
                 </Flex>
               </Flex>
             </Box>
@@ -474,7 +493,7 @@ export function MarketCard({
           side of a tradable book still opens a blank limit order for that side. */}
       {asks && (
         <Grid templateColumns="repeat(2, minmax(0, 1fr))" gap="2">
-          <VisuallyHidden id={buyHintId}>{copy.marketCardBuyHint}</VisuallyHidden>
+          {interactive && <VisuallyHidden id={buyHintId}>{copy.marketCardBuyHint}</VisuallyHidden>}
           {(['yes', 'no'] as const).map((key) => {
             const outcome = key === 'yes' ? 'YES' : 'NO';
             const side = key === 'yes' ? copy.yes : copy.no;
@@ -500,14 +519,18 @@ export function MarketCard({
                 textAlign="center"
                 textStyle="emphasisSm"
               >
-                <NextLink
-                  href={cardOrderHref(market.slug, outcome, price)}
-                  prefetch={false}
-                  aria-describedby={`${titleId} ${buyHintId}`}
-                  data-testid={`market-card-buy-${key}`}
-                >
-                  {label}
-                </NextLink>
+                {interactive ? (
+                  <NextLink
+                    href={cardOrderHref(market.slug, outcome, price)}
+                    prefetch={false}
+                    aria-describedby={`${titleId} ${buyHintId}`}
+                    data-testid={`market-card-buy-${key}`}
+                  >
+                    {label}
+                  </NextLink>
+                ) : (
+                  <span>{label}</span>
+                )}
               </Button>
             );
           })}

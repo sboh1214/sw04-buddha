@@ -6,7 +6,6 @@ import {
   Button,
   Card,
   HStack,
-  Heading,
   Link as ChakraLink,
   Stack,
   Text,
@@ -45,6 +44,11 @@ import {
   openHoldRows,
   openHoldText,
 } from '@/lib/market-open-hold';
+import {
+  MarketApprovalActions,
+  MarketApprovalButton,
+  MarketApprovalCard,
+} from './market-approval-card';
 import { type ReviewDialogKind, ReviewDialog } from './market-review-dialogs';
 
 /**
@@ -381,130 +385,82 @@ export function ReviewPanelBody({
   const canReleaseHold =
     held && (status === 'draft' || status === 'review' || status === 'scheduled');
   return (
-    <Card.Root data-testid="market-review" data-status={status}>
-      <Card.Header>
-        {/* An h3 as the other panels of the 질문 검토 화면 are (ADR-0225 결정 3): a heading
-            outline reaches 승인·반려 as its own panel, not as part of 운영 설정 above it. */}
-        <Heading as="h3" size="md">
-          {copy.adminMarketReview}
-        </Heading>
-      </Card.Header>
-      <Card.Body>
-        <Stack gap="5">
-          {/* The 내용 버전 an approval names, and what made it (#399). */}
-          <Text fontSize="sm" data-testid="market-review-content-version">
-            {contentVersionLine(review.contentVersion)}
-          </Text>
-          {status === 'review' && review.pending !== null && (
-            <Alert.Root status="info" role="status" data-testid="market-review-pending">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Description>
-                  {copy.adminMarketReviewPendingBy}{' '}
-                  <Text as="span" fontWeight="medium" data-testid="market-review-pending-by">
-                    {reviewActorName(review.pending.requestedBy)}
-                  </Text>{' '}
-                  · {copy.adminMarketReviewPendingAt}{' '}
-                  <Text as="span" data-testid="market-review-pending-at">
-                    {formatKst(review.pending.requestedAt)}
-                  </Text>
-                </Alert.Description>
-                <Text fontSize="sm">{copy.adminMarketReviewPendingNote}</Text>
-              </Alert.Content>
-            </Alert.Root>
-          )}
+    <MarketApprovalCard
+      status={status}
+      versionLine={contentVersionLine(review.contentVersion)}
+      pending={
+        status === 'review' && review.pending !== null
+          ? { by: reviewActorName(review.pending.requestedBy), at: review.pending.requestedAt }
+          : null
+      }
+      notices={
+        <>
           <ReviewStatusNotices market={market} readAt={readAt} />
           <OpenReadinessNotices market={market} />
-          {status === 'review' && waitingForReview && (
-            <Text fontSize="sm" role="status" data-testid="market-review-wait-for-claude">
-              {copy.adminSemanticWaitForApproval}
-            </Text>
-          )}
+        </>
+      }
+      waitingForReview={waitingForReview}
+      actions={
+        <>
           {revertable && (
-            <HStack gap="2" flexWrap="wrap" data-testid="market-review-actions">
+            <MarketApprovalActions>
               {status === 'review' && (
                 <>
-                  <Button
-                    size="sm"
+                  <MarketApprovalButton
+                    action="approve"
                     disabled={
                       operatorId === undefined ||
                       waitingForReview ||
                       validationBlocksApproval(review.validation, market)
                     }
                     onClick={() => onOpen('approve')}
-                    data-testid="market-review-approve"
-                  >
-                    {copy.adminMarketReviewApprove}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
+                  />
+                  <MarketApprovalButton
+                    action="reject"
                     disabled={operatorId === undefined}
                     onClick={() => onOpen('reject')}
-                    data-testid="market-review-reject"
-                  >
-                    {copy.adminMarketReviewReject}
-                  </Button>
+                  />
                 </>
               )}
               {status === 'scheduled' && !seed && (
-                <Button
-                  size="sm"
-                  variant="outline"
+                <MarketApprovalButton
+                  action="reschedule"
                   disabled={operatorId === undefined}
                   onClick={() => onOpen('reschedule')}
-                  data-testid="market-review-reschedule"
-                >
-                  {copy.adminMarketReviewReschedule}
-                </Button>
+                />
               )}
-              <Button
-                size="sm"
-                variant="outline"
+              <MarketApprovalButton
+                action="revert"
                 disabled={operatorId === undefined}
                 onClick={() => onOpen('revert')}
-                data-testid="market-review-revert"
-              >
-                {copy.adminMarketReviewRevert}
-              </Button>
+              />
               {canSetHold && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  colorPalette="orange"
+                <MarketApprovalButton
+                  action="knownResultHold"
                   disabled={operatorId === undefined}
                   onClick={() => onOpen('knownResultHold')}
-                  data-testid="market-known-result-hold-set"
-                >
-                  {copy.adminKnownResultHoldSet}
-                </Button>
+                />
               )}
-            </HStack>
+            </MarketApprovalActions>
           )}
           {/* The release, wherever a hold stands before the open — a draft's too (a 되돌리기
               keeps it, ADR-0228 I-4). */}
           {canReleaseHold && (
             <HStack gap="2" flexWrap="wrap">
-              <Button
-                size="sm"
-                variant="outline"
-                colorPalette="orange"
+              <MarketApprovalButton
+                action="knownResultHoldRelease"
                 disabled={operatorId === undefined}
                 onClick={() => onOpen('knownResultHoldRelease')}
-                data-testid="market-known-result-hold-release"
-              >
-                {copy.adminKnownResultHoldRelease}
-              </Button>
+              />
             </HStack>
           )}
-          {status === 'review' && <SameConditionList market={market} />}
-          {showsReviewParties(status) && (
-            <ReviewPartiesList market={market} operatorId={operatorId} />
-          )}
-          <ReviewLog market={market} />
-        </Stack>
-      </Card.Body>
-    </Card.Root>
+        </>
+      }
+    >
+      {status === 'review' && <SameConditionList market={market} />}
+      {showsReviewParties(status) && <ReviewPartiesList market={market} operatorId={operatorId} />}
+      <ReviewLog market={market} />
+    </MarketApprovalCard>
   );
 }
 

@@ -17,6 +17,8 @@ import { Stack, Text } from '@chakra-ui/react';
 export interface EmptyStateProps {
   /** Korean, from `copy` — never assembled here. */
   message: string;
+  /** An optional decoration above the empty message. Never used for a failure or an order. */
+  mascot?: React.ReactNode;
   /** Optional single next step, e.g. 로그인 or 검색 지우기. */
   action?: React.ReactNode;
   /**
@@ -29,12 +31,14 @@ export interface EmptyStateProps {
 
 export function EmptyState({
   message,
+  mascot,
   action,
   messageRef,
   'data-testid': testId,
 }: EmptyStateProps) {
   return (
     <Stack align="center" gap="3" py="8" px="4" textAlign="center" data-testid={testId}>
+      {mascot}
       {/* `fg.muted` is 7.73:1 light / 8.19:1 dark — muted to the eye, still AA (AC 6). */}
       <Text
         color="fg.muted"

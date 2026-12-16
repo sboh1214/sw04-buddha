@@ -125,7 +125,14 @@ const config = defineConfig({
     // root (`html`): a custom property is inherited as the value it computed where it was
     // declared, so the root's palette, font, text colour and page would otherwise follow the
     // root's design into it. On the root itself these restate what is already there.
-    [`[${DESIGN_ATTRIBUTE}]`]: { colorPalette: 'brand', fontFamily: 'body', color: 'fg', bg: 'bg' },
+    [`[${DESIGN_ATTRIBUTE}]`]: {
+      colorPalette: 'brand',
+      fontFamily: 'body',
+      color: 'fg',
+      bg: 'bg',
+      '--mascot-display': 'none',
+    },
+    [`[${DESIGN_ATTRIBUTE}="dolmaeng"]`]: { '--mascot-display': 'block' },
   },
   theme: {
     recipes: {

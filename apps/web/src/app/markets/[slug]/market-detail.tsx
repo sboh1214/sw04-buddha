@@ -52,7 +52,7 @@ import { type Market } from '@/lib/api';
 import { marketReadiness } from '@/lib/card-order-intent';
 import { CATEGORY_TRAIL_SEPARATOR, categoryBreadcrumb } from '@/lib/category-label';
 import { disputePath } from '@/lib/disputes';
-import { MARKET_RESULT_LABEL, MARKET_STATUS_PALETTE, PAUSE_REASON_LABEL } from '@/lib/market-admin';
+import { MARKET_RESULT_LABEL, PAUSE_REASON_LABEL } from '@/lib/market-admin';
 import {
   judgingRecordFragment,
   ORDER_COLUMN_MAX_H,
@@ -69,7 +69,7 @@ import {
 } from '@/lib/market-detail';
 import { marketKey } from '@/lib/market-keys';
 import { personalPayout, type PayoutReading } from '@/lib/market-payout';
-import { marketStatusLabel } from '@/lib/market-status';
+import { MarketStatusBadge } from '@/components/market/market-status-badge';
 import { serviceGuideHref } from '@/lib/service-guide';
 import { initialTickRange } from '@/lib/ticks';
 import { useSession } from '@/lib/use-session';
@@ -512,15 +512,7 @@ export function MarketHeaderRow({
           </NextLink>
         </Tag.Root>
         <MarketSeriesOrTheme market={market} />
-        <Badge
-          colorPalette={MARKET_STATUS_PALETTE[market.status]}
-          variant="subtle"
-          data-testid="market-status-badge"
-        >
-          {/* '판정 지연' in place of '거래 마감' once the scheduled judgement has passed (#22), and
-            '이의 검토 중' or '판정 지연' in place of '잠정 결과' while a 판정 이의 holds it (#175). */}
-          {marketStatusLabel(market)}
-        </Badge>
+        <MarketStatusBadge market={market} data-testid="market-status-badge" />
         {/* Until the market has closed — 개장 예정, 거래 중 and 거래 일시 중단, which closes on schedule
           (ADR-0093 decision 1, item 3) — the time left to the close; after it, the status says it. */}
         {isPreCloseMarketStatus(market.status) && <CountdownBadge market={market} now={now} />}

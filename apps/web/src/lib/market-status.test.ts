@@ -81,9 +81,12 @@ describe('marketStatusLabel', () => {
  * the delay).
  */
 describe("the screens that read '판정 지연' and '이의 검토 중'", () => {
-  const SCREENS = [
+  const BADGE_SCREENS = [
     'app/markets/[slug]/market-detail.tsx',
     'components/market/market-card.tsx',
+  ];
+  const SCREENS = [
+    'components/market/market-status-badge.tsx',
     'components/post/market-picker.tsx',
     'app/community/write/write-screen.tsx',
     'components/position/holding-rows.tsx',
@@ -93,6 +96,10 @@ describe("the screens that read '판정 지연' and '이의 검토 중'", () => 
   ];
 
   it('label the status with marketStatusLabel', () => {
+    for (const screen of BADGE_SCREENS) {
+      const source = readFileSync(path.join(SRC, screen), 'utf8');
+      expect(source, screen).toContain('<MarketStatusBadge market={market}');
+    }
     for (const screen of SCREENS) {
       const source = readFileSync(path.join(SRC, screen), 'utf8');
       expect(source, screen).toContain('marketStatusLabel(');

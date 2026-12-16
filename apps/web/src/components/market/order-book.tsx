@@ -368,7 +368,7 @@ function BookSideLevels({
   onToggle: () => void;
   testId: string;
 }) {
-  const name = side === 'asks' ? copy.marketBookAsks : copy.marketBookBids;
+  const name = bookSideName(side);
   return (
     <Stack gap="2" data-testid={testId}>
       <Text fontSize="sm" color="fg.muted">
@@ -406,46 +406,15 @@ function BookSideLevels({
             </Table.Row>
           </Table.Header>
           <Table.Body>
-            {depthLevels(levels, expanded).map(({ priceCoin, qty, cumulativeQty }) => {
-              const price = formatPricePerContract(priceCoin * 100);
-              return (
-                <Table.Row
-                  key={priceCoin}
-                  position="relative"
-                  fontVariantNumeric="tabular-nums"
-                  overflowWrap="anywhere"
-                  _hover={onPrice ? { bg: 'bg.subtle' } : undefined}
-                  _focusWithin={{ bg: 'bg.subtle' }}
-                  data-testid={`${testId}-level-${String(priceCoin)}`}
-                >
-                  <Table.Cell px="1" py="0" h="11">
-                    {/* One native button per row. Its hit area spans all three
-                        cells without replacing the table's row/column semantics. */}
-                    <chakra.button
-                      type="button"
-                      disabled={!onPrice}
-                      cursor={onPrice ? 'pointer' : 'default'}
-                      _focusVisible={{
-                        outline: '2px solid',
-                        outlineColor: 'brand.focusRing',
-                        outlineOffset: '2px',
-                      }}
-                      _after={{ content: '""', position: 'absolute', inset: '0' }}
-                      aria-label={`${outcome} ${name} ${price} ${copy.marketBookLimitAction}`}
-                      onClick={(event) => onPrice?.(outcome, priceCoin, event.currentTarget)}
-                    >
-                      {price}
-                    </chakra.button>
-                  </Table.Cell>
-                  <Table.Cell px="1" textAlign="end">
-                    {formatContracts(qty)}
-                  </Table.Cell>
-                  <Table.Cell px="1" textAlign="end">
-                    {formatContracts(cumulativeQty)}
-                  </Table.Cell>
-                </Table.Row>
-              );
-            })}
+            {depthLevels(levels, expanded).map((level) => (
+              <OrderBookRow
+                key={level.priceCoin}
+                {...level}
+                outcome={outcome}
+                side={side}
+                onPrice={onPrice}
+              />
+            ))}
           </Table.Body>
         </Table.Root>
       )}
@@ -458,6 +427,67 @@ function BookSideLevels({
         testId={`${testId}-more`}
       />
     </Stack>
+  );
+}
+
+function bookSideName(side: BookSide) {
+  return side === 'asks' ? copy.marketBookAsks : copy.marketBookBids;
+}
+
+export interface OrderBookRowProps extends OrderBookLevel {
+  outcome: BookOutcome;
+  side: BookSide;
+  cumulativeQty: number;
+  onPrice?: OrderBookViewProps['onPrice'];
+}
+
+/** One public price level, already accumulated by depthLevels. Without
+ * onPrice it retains its table and button semantics but cannot edit an order. */
+export function OrderBookRow({
+  outcome,
+  side,
+  priceCoin,
+  qty,
+  cumulativeQty,
+  onPrice,
+}: OrderBookRowProps) {
+  const name = bookSideName(side);
+  const price = formatPricePerContract(priceCoin * 100);
+  return (
+    <Table.Row
+      position="relative"
+      fontVariantNumeric="tabular-nums"
+      overflowWrap="anywhere"
+      _hover={onPrice ? { bg: 'bg.subtle' } : undefined}
+      _focusWithin={{ bg: 'bg.subtle' }}
+      data-testid={`market-order-book-${bookSideKey(outcome, side)}-level-${String(priceCoin)}`}
+    >
+      <Table.Cell px="1" py="0" h="11">
+        {/* One native button per row. Its hit area spans all three
+            cells without replacing the table's row/column semantics. */}
+        <chakra.button
+          type="button"
+          disabled={!onPrice}
+          cursor={onPrice ? 'pointer' : 'default'}
+          _focusVisible={{
+            outline: '2px solid',
+            outlineColor: 'brand.focusRing',
+            outlineOffset: '2px',
+          }}
+          _after={{ content: '""', position: 'absolute', inset: '0' }}
+          aria-label={`${outcome} ${name} ${price} ${copy.marketBookLimitAction}`}
+          onClick={(event) => onPrice?.(outcome, priceCoin, event.currentTarget)}
+        >
+          {price}
+        </chakra.button>
+      </Table.Cell>
+      <Table.Cell px="1" textAlign="end">
+        {formatContracts(qty)}
+      </Table.Cell>
+      <Table.Cell px="1" textAlign="end">
+        {formatContracts(cumulativeQty)}
+      </Table.Cell>
+    </Table.Row>
   );
 }
 

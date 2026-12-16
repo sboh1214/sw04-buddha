@@ -8,6 +8,7 @@ import { type ReactNode } from 'react';
 import { MARKET_GRID_COLUMNS, MarketCard } from '@/components/market/market-card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
+import { Pebble } from '@/components/ui/pebble';
 import { copy } from '@/copy';
 import { useMarketSocket } from '@/hooks/use-market-socket';
 import { useWatchlist } from '@/hooks/use-watchlist';
@@ -188,7 +189,11 @@ export function MarketGrid({
       ) : rows.length === 0 && !list.hasNextPage ? (
         <>
           {emptyMessage !== undefined && (
-            <EmptyState message={emptyMessage} data-testid={`${idPrefix}-empty`} />
+            <EmptyState
+              message={emptyMessage}
+              mascot={list.isRefetchError || list.isFetchNextPageError ? undefined : <Pebble />}
+              data-testid={`${idPrefix}-empty`}
+            />
           )}
           {emptyAction}
         </>
