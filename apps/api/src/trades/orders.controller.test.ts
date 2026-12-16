@@ -71,6 +71,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { AdminGuard } from '../auth/admin.guard.js';
 import { REDIS } from '../infra/redis/redis.provider.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
+import { RealtimeLatencyService } from '../realtime/realtime-latency.service.js';
 import { OrderService } from './order.service.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { setNotificationSetting } from '../test/notification-settings.js';
@@ -2178,6 +2179,38 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
       if (!done.closed) throw new Error(`the close skipped: ${done.reason}`);
       return done;
     }
+
+    it('measures only the winning owner cancellation, including its lock wait before publication (#467)', async () => {
+      await open();
+      const resting = placed(await send(a)).order;
+      const latency = t.app.get(RealtimeLatencyService);
+      const measure = vi.spyOn(latency, 'recordCancel');
+      const publish = vi.spyOn(t.app.get(MarketPublisher), 'publishMarket');
+      errorOf(await cancel(b, resting.id), 404, 'NOT_FOUND');
+
+      // Advance only the service's elapsed clock while the cancel waits.
+      // Neither the order's age nor the database clock determines the bin.
+      const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+      let request!: Promise<Order>;
+      try {
+        await t.db.transaction(async (tx) => {
+          await lockMarket(tx, market.id);
+          request = cancelled(a, resting.id);
+          await waitForLockWaiter(t.db.$client, 'owner cancels behind market lock');
+          expect(measure).not.toHaveBeenCalled();
+          now.mockReturnValue(137);
+        });
+        const answer = await request;
+        expect(answer.cancelReason).toBe('by_owner');
+        expect(await cancelled(a, resting.id)).toEqual(answer);
+        expect(measure.mock.calls).toEqual([[37]]);
+        expect(measure.mock.invocationCallOrder[0]).toBeLessThan(
+          publish.mock.invocationCallOrder[0]!,
+        );
+      } finally {
+        now.mockRestore();
+      }
+    });
 
     it('ends a resting order in the request as 취소 완료(본인 취소), its lock back, and answers what GET reads', async () => {
       await open();

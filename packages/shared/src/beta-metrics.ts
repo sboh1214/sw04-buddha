@@ -18,6 +18,19 @@ export type AdminBetaMetricsQuery = z.infer<typeof adminBetaMetricsQuerySchema>;
 
 // No per-user, market or sample data. Totals travel as strings so even a
 // week's aggregate keeps exact Coin, contract and duration arithmetic.
+const latencySummary = z.strictObject({
+  count: z.int().positive(),
+  p95Ms: z.int().nonnegative(),
+  maxMs: z.int().nonnegative(),
+});
+export const betaScreenSummarySchema = z.strictObject({
+  commit: z.string().regex(/^[a-f0-9]{40}$/),
+  createdAt: z.iso.datetime(),
+  passed: z.boolean(),
+  mobile: latencySummary.nullable(),
+  desktop: latencySummary.nullable(),
+});
+
 export const adminBetaMetricsSchema = z.strictObject({
   period,
   date: day,
@@ -37,6 +50,29 @@ export const adminBetaMetricsSchema = z.strictObject({
     assetMismatches: count,
     collateralMismatches: count,
     settlementMismatches: count,
+  }),
+  quality: z.strictObject({
+    generation: z
+      .strictObject({
+        attempts: count,
+        succeeded: count,
+        duplicates: count,
+        editedDrafts: count,
+        edits: count,
+        changedItems: count,
+      })
+      .nullable(),
+    timedQuotes: count,
+    expiredWithoutRenewal: count,
+    botQuotes: count,
+    protectionEntries: count,
+    trialApprovals: count,
+    expandedTrials: count,
+  }),
+  latency: z.strictObject({
+    trade: latencySummary.nullable(),
+    cancel: latencySummary.nullable(),
+    screen: betaScreenSummarySchema.nullable(),
   }),
   risk: z.strictObject({
     observations: count,

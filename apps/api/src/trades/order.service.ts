@@ -46,6 +46,7 @@ import { DB } from '../infra/db/db.provider.js';
 import { assertCanTrade } from '../moderation/restrictions.js';
 import { assertOnboarded } from '../onboarding/onboarded.guard.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
+import { RealtimeLatencyService } from '../realtime/realtime-latency.service.js';
 import { RELEASE_SETTINGS_REGISTRY } from '../release-settings/release-settings.registry.js';
 import { balanceEvent, type Page } from '../wallet/wallet.service.js';
 import { priceProtectionClosed } from './price-protection-closed.js';
@@ -225,6 +226,7 @@ export class OrderService {
     @Inject(RELEASE_SETTINGS_REGISTRY) private readonly registry: ReleaseSettingsRegistry,
     private readonly publisher: MarketPublisher,
     private readonly jobs: MarketJobs,
+    private readonly latency: RealtimeLatencyService,
   ) {}
 
   /** `POST /markets/:id/orders`: the class doc's 제출. */
@@ -324,6 +326,7 @@ export class OrderService {
 
   /** `POST /me/orders/:id/cancel`: the class doc's 취소. */
   async cancel(userId: string, orderId: string): Promise<Order> {
+    const started = performance.now();
     const { answer, touched } = await this.db.transaction(async (tx) => {
       const result = await cancelOrder(tx, { ownerId: userId, orderId, reason: 'by_owner' });
       switch (result.kind) {
@@ -343,7 +346,12 @@ export class OrderService {
         }
       }
     });
-    if (touched) await this.publishCancel(answer.marketId, touched, new Date(answer.endedAt!));
+    if (touched) {
+      // Only a newly committed cancellation. Replays return the same final
+      // order without a new observation. Delivery time is separate (#467).
+      this.latency.recordCancel(performance.now() - started);
+      await this.publishCancel(answer.marketId, touched, new Date(answer.endedAt!));
+    }
     return answer;
   }
 

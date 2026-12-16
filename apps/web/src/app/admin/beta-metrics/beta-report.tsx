@@ -4,7 +4,8 @@ import { copy } from '@/copy';
 import { observationAsOf } from '@/lib/admin-observation-metrics';
 import { isoToKstLocal } from '@/lib/datetime';
 
-const number = (n: string | bigint) => BigInt(n).toLocaleString('ko-KR');
+const number = (n: string | bigint | number) => BigInt(n).toLocaleString('ko-KR');
+const count = (value: string) => copy.adminBetaCount.replace('{n}', number(value));
 const contracts = (value: string) => copy.adminBetaContracts.replace('{n}', number(value));
 const loss = (value: string | null) =>
   value === null ? copy.adminObservationNoData : formatCoin(BigInt(value));
@@ -98,16 +99,15 @@ function Ratio({
   hint,
   part,
   total,
-  time,
+  format = contracts,
 }: {
   id: string;
   label: string;
   hint: string;
   part: string;
   total: string;
-  time?: boolean;
+  format?: (value: string) => string;
 }) {
-  const format = time ? duration : contracts;
   return (
     <Metric
       id={id}
@@ -116,6 +116,190 @@ function Ratio({
       value={percent(part, total)}
       detail={`${format(part)} / ${format(total)}`}
     />
+  );
+}
+
+function Quality({ quality }: { quality: AdminBetaMetrics['quality'] }) {
+  const { generation } = quality;
+  return (
+    <>
+      <Stack as="section" gap="2" data-testid="beta-generation">
+        <Heading as="h4" size="md">
+          {copy.adminBetaGeneration}
+        </Heading>
+        {generation ? (
+          <>
+            <SimpleGrid columns={{ base: 1, md: 2 }} gap="3">
+              <Ratio
+                id="generation-success"
+                label={copy.adminBetaSuccess}
+                part={generation.succeeded}
+                total={generation.attempts}
+                hint={copy.adminBetaSuccessHint}
+                format={count}
+              />
+              <Ratio
+                id="generation-duplicates"
+                label={copy.adminBetaDuplicates}
+                part={generation.duplicates}
+                total={generation.attempts}
+                hint={copy.adminBetaDuplicatesHint}
+                format={count}
+              />
+            </SimpleGrid>
+            <Metric
+              id="generation-edits"
+              label={copy.adminBetaEdits}
+              value={copy.adminBetaEditedDrafts.replace('{n}', number(generation.editedDrafts))}
+              detail={copy.adminBetaEditedItems
+                .replace('{edits}', number(generation.edits))
+                .replace('{items}', number(generation.changedItems))}
+              hint={copy.adminBetaEditsHint}
+            />
+          </>
+        ) : (
+          <Text color="fg.muted">{copy.adminBetaUnavailable}</Text>
+        )}
+      </Stack>
+
+      <Stack as="section" gap="2">
+        <Heading as="h4" size="md">
+          {copy.adminBetaBotQuality}
+        </Heading>
+        <Text color="fg.muted" fontSize="sm">
+          {copy.adminBetaBotWindow}
+        </Text>
+        <SimpleGrid columns={{ base: 1, md: 3 }} gap="3">
+          <Ratio
+            id="bot-expiry"
+            label={copy.adminBetaExpiry}
+            part={quality.expiredWithoutRenewal}
+            total={quality.botQuotes}
+            hint={`${copy.adminBetaExpiryHint} · ${copy.adminBetaTimed.replace('{n}', number(quality.timedQuotes))}`}
+            format={count}
+          />
+          <Metric
+            id="bot-protection"
+            label={copy.adminBetaProtection}
+            value={count(quality.protectionEntries)}
+          />
+          <Ratio
+            id="bot-resume"
+            label={copy.adminBetaResume}
+            part={quality.expandedTrials}
+            total={quality.trialApprovals}
+            hint={copy.adminBetaResumeHint}
+            format={count}
+          />
+        </SimpleGrid>
+      </Stack>
+    </>
+  );
+}
+
+type Latency = AdminBetaMetrics['latency'];
+
+function Timing({
+  id,
+  label,
+  sample,
+  hint,
+}: {
+  id: string;
+  label: string;
+  sample: Latency['trade'];
+  hint?: string;
+}) {
+  return (
+    <Metric
+      id={`latency-${id}`}
+      label={label}
+      value={
+        sample ? copy.adminBetaP95.replace('{ms}', number(sample.p95Ms)) : copy.adminBetaUnavailable
+      }
+      detail={
+        sample
+          ? copy.adminBetaSampled
+              .replace('{count}', number(sample.count))
+              .replace('{ms}', number(sample.maxMs))
+          : undefined
+      }
+      hint={hint}
+    />
+  );
+}
+
+function Timings({ latency }: { latency: Latency }) {
+  const { screen } = latency;
+  return (
+    <>
+      <Stack as="section" gap="2">
+        <Heading as="h4" size="md">
+          {copy.adminBetaServer}
+        </Heading>
+        <Text color="fg.muted" fontSize="sm">
+          {copy.adminBetaServerHint}
+        </Text>
+        <SimpleGrid columns={{ base: 1, md: 2 }} gap="3">
+          <Timing
+            id="trade"
+            label={copy.adminBetaTrade}
+            sample={latency.trade}
+            hint={copy.adminBetaTradeHint}
+          />
+          <Timing
+            id="cancel"
+            label={copy.adminBetaCancel}
+            sample={latency.cancel}
+            hint={copy.adminBetaCancelHint}
+          />
+        </SimpleGrid>
+      </Stack>
+      <Stack as="section" gap="2" data-testid="beta-latency-screen">
+        <Heading as="h4" size="md">
+          {copy.adminBetaSynthetic}
+        </Heading>
+        <Text color="fg.muted" fontSize="sm">
+          {copy.adminBetaSyntheticHint}
+        </Text>
+        {screen ? (
+          <>
+            <HStack flexWrap="wrap">
+              <Badge
+                colorPalette={screen.passed ? 'green' : 'red'}
+                data-testid="beta-screen-result"
+              >
+                {screen.passed ? copy.adminBetaSyntheticPassed : copy.adminBetaSyntheticFailed}
+              </Badge>
+              <Text fontSize="sm">
+                {copy.adminBetaSyntheticRun
+                  .replace('{at}', boundary(screen.createdAt))
+                  .replace('{commit}', screen.commit.slice(0, 7))}
+              </Text>
+            </HStack>
+            <Text color="fg.muted" fontSize="sm">
+              {copy.adminBetaSyntheticCriteria}
+            </Text>
+            <SimpleGrid columns={{ base: 1, md: 2 }} gap="3">
+              <Timing
+                id="mobile"
+                label={copy.adminBetaMobile}
+                sample={screen.mobile}
+                hint={screen.mobile ? undefined : copy.adminBetaIncomplete}
+              />
+              <Timing
+                id="desktop"
+                label={copy.adminBetaDesktop}
+                sample={screen.desktop}
+                hint={screen.desktop ? undefined : copy.adminBetaIncomplete}
+              />
+            </SimpleGrid>
+          </>
+        ) : (
+          <Text color="fg.muted">{copy.adminBetaUnavailable}</Text>
+        )}
+      </Stack>
+    </>
   );
 }
 
@@ -170,7 +354,7 @@ export function BetaReport({ data }: { data: AdminBetaMetrics }) {
             hint={copy.adminBetaTwoSidedHint}
             part={activity.twoSidedMs}
             total={activity.openMs}
-            time
+            format={duration}
           />
           <Ratio
             id="bot-two-sided"
@@ -178,7 +362,7 @@ export function BetaReport({ data }: { data: AdminBetaMetrics }) {
             hint={copy.adminBetaBotTwoSidedHint}
             part={activity.botTwoSidedMs}
             total={activity.openMs}
-            time
+            format={duration}
           />
         </SimpleGrid>
       </Stack>
@@ -221,13 +405,13 @@ export function BetaReport({ data }: { data: AdminBetaMetrics }) {
               ['collateral', copy.adminBetaCollateral, activity.collateralMismatches],
               ['settlement', copy.adminBetaSettlement, activity.settlementMismatches],
             ] as const
-          ).map(([field, label, count]) => (
+          ).map(([field, label, incidents]) => (
             <Metric
               key={field}
               id={`mismatch-${field}`}
               label={label}
-              value={copy.adminBetaCount.replace('{n}', number(count))}
-              attention={count !== '0'}
+              value={count(incidents)}
+              attention={incidents !== '0'}
             />
           ))}
         </SimpleGrid>
@@ -241,6 +425,9 @@ export function BetaReport({ data }: { data: AdminBetaMetrics }) {
           .replace('{n}', number(approvals))
           .replace('{duration}', duration(activity.approvalMs))}
       />
+      {/* An earlier API can still serve the original #466 report during rollout. */}
+      {data.quality && <Quality quality={data.quality} />}
+      {data.latency && <Timings latency={data.latency} />}
     </Stack>
   );
 }
