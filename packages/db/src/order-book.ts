@@ -154,13 +154,27 @@ export async function publicBookFromRows(
   asOf?: Date,
   timer: { window: CurrentMakerLossWindow; supplyCaps: SupplyCaps | null } | null = null,
 ): Promise<{ book: BookOrder[]; risk: BotMatchSnapshot | null }> {
-  const at = asOf ?? (timer ? await clockTimestamp(executor) : undefined);
+  const trialDeadline = snapshot?.kind === 'ready' ? snapshot.trialDeadline : undefined;
+  const at =
+    asOf ?? (timer || trialDeadline !== undefined ? await clockTimestamp(executor) : undefined);
   const book = await publicOrders(executor, raw, at);
-  if (snapshot?.kind === 'ready' && desiredEnabled && !snapshot.decreaseOnly && timer) {
+  if (
+    snapshot?.kind === 'ready' &&
+    desiredEnabled &&
+    !snapshot.decreaseOnly &&
+    (timer || trialDeadline !== undefined)
+  ) {
+    const lossDeadline = timer ? publicLossDeadline(snapshot.book, timer.window) : null;
     const projected = pendingProtection(
       book,
       snapshot,
-      { deadline: publicLossDeadline(snapshot.book, timer.window), supplyCaps: timer.supplyCaps },
+      {
+        deadline:
+          trialDeadline === undefined
+            ? lossDeadline
+            : Math.min(lossDeadline ?? Infinity, trialDeadline),
+        supplyCaps: timer?.supplyCaps ?? snapshot.supplyCaps ?? null,
+      },
       at,
     );
     if (projected) {

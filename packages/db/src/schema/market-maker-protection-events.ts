@@ -25,7 +25,13 @@ export const marketMakerProtectionEvents = pgTable(
     marketId: uuid().notNull(),
     state: varchar({ length: 24 }).$type<'protected' | 'trial'>().notNull(),
     reason: varchar({ length: 24 })
-      .$type<'directional_flow' | 'cumulative_risk' | 'trial_approved'>()
+      .$type<
+        | 'directional_flow'
+        | 'cumulative_risk'
+        | 'trial_timeout'
+        | 'trial_exhausted'
+        | 'trial_approved'
+      >()
       .notNull(),
     liquidityVersion: integer().notNull(),
     controlGeneration: bigint({ mode: 'bigint' }).notNull(),
@@ -52,7 +58,7 @@ export const marketMakerProtectionEvents = pgTable(
     check(
       'market_maker_protection_transition_check',
       sql`(
-        ${t.state}='protected' AND ${t.reason} IN ('directional_flow','cumulative_risk')
+        ${t.state}='protected' AND ${t.reason} IN ('directional_flow','cumulative_risk','trial_timeout','trial_exhausted')
         AND ${t.trialActionId} IS NULL AND ${t.trialAfterFillId} IS NULL
         AND ${t.trialStartImbalance} IS NULL AND ${t.trialFaultCount} IS NULL
         AND ${t.trialGeneration} IS NULL

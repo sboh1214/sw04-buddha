@@ -51,6 +51,8 @@ export type MarketMakerRiskSnapshot =
       liveOrders: LiveBotOrder[];
       decreaseOnly?: boolean;
       trialRemainingQty?: number;
+      trialDeadline?: number;
+      trialPassed?: true;
       supplyCaps?: SupplyCaps | null;
     }
   | { kind: 'unavailable'; marketId: string; reason: MarketMakerRiskUnavailable }
@@ -150,6 +152,10 @@ export async function marketMakerRiskOf(input: {
     // Re-entry preserves approval history for validation only. #417 sets
     // the protected order allowance independently of the old trial.
     ...(!input.decreaseOnly && trialRemainingQty !== undefined ? { trialRemainingQty } : {}),
+    ...(!input.decreaseOnly && input.trial?.passed ? { trialPassed: true as const } : {}),
+    ...(!input.decreaseOnly && input.trial?.deadline != null
+      ? { trialDeadline: input.trial.deadline, supplyCaps: input.supplyCaps ?? null }
+      : {}),
   };
 }
 

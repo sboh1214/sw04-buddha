@@ -23,6 +23,62 @@ const maker = {
 const retry = { state: 'fault', fault: 'retry_exhausted', trialRequired: true } as const;
 
 describe('admin-only bot operation (#418)', () => {
+  it.each([
+    ['waiting', copy.makerTrialWaiting],
+    ['observing', copy.makerTrialObserving],
+    ['expired', copy.makerTrialExpired],
+    ['passed', copy.makerTrialPassed],
+  ] as const)(
+    'renders %s observations on all reads without lifting the trial cap (#421)',
+    (status, label) => {
+      const waiting = status === 'waiting';
+      const operation: Operation = {
+        state: 'trial',
+        fault: null,
+        trialRequired: false,
+        trial: {
+          limitQty: 5,
+          filledQty: waiting ? 0 : 3,
+          liveQty: waiting ? 0 : 1,
+          remainingQty: waiting ? 5 : 1,
+          observation: {
+            status,
+            startedAt: waiting ? null : '2026-10-01T01:02:03.000Z',
+            deadline: waiting ? null : '2026-10-01T01:03:03.000Z',
+            totalQty: waiting ? '0' : '10',
+            netQty: waiting ? '0' : '-4',
+            minQty: 10,
+            biasBp: 4000,
+            windowSeconds: 60,
+          },
+        },
+      };
+      for (const panel of [
+        <MarketMakerFacts key="execution" data={{ ...maker, operation }} />,
+        <MarketMakerMetricsFacts key="metrics" data={{ ...makerMetrics, operation }} />,
+        <MakerMetricsRow key="list" data={{ ...makerMetricsRow, runtime: ready, operation }} />,
+      ]) {
+        const html = renderWithQueries(panel);
+        const text = byTestId(html, 'market-maker-trial-observation')!.text;
+        expect(text).toContain(label);
+        expect(text).toContain('60초');
+        expect(text).toContain('10계약 이상');
+        expect(text).toContain('40.00%');
+        expect(text.includes(copy.makerTrialPassedHint)).toBe(status === 'passed');
+        expect(text.includes(copy.makerTrialExpiredHint)).toBe(status === 'expired');
+        expect(text.includes('10:02:03')).toBe(!waiting);
+        expect(text.includes('10:03:03')).toBe(!waiting);
+        expect(text).toContain(waiting ? '전체 체결 0계약' : 'YES 순매수 -4계약');
+        const usage = byTestId(html, 'market-maker-trial-usage')!.text;
+        if (status === 'expired') {
+          expect(usage).not.toContain(copy.makerTrialRemaining);
+          expect(usage).toContain('누적 체결 3계약');
+          expect(usage).toContain('미체결 잔량 1계약');
+        } else expect(usage).toContain(waiting ? '추가 가능 5계약' : '추가 가능 1계약');
+        expect(html).not.toContain('<button');
+      }
+    },
+  );
   it('shows the cumulative trial allowance and usage without resetting filled quantities (#420)', () => {
     const operation: Operation = {
       state: 'trial',
@@ -35,7 +91,9 @@ describe('admin-only bot operation (#418)', () => {
       <MarketMakerMetricsFacts key="metrics" data={{ ...makerMetrics, operation }} />,
       <MakerMetricsRow key="list" data={{ ...makerMetricsRow, runtime: ready, operation }} />,
     ]) {
-      const usage = byTestId(renderWithQueries(panel), 'market-maker-trial-usage')?.text;
+      const html = renderWithQueries(panel);
+      const usage = byTestId(html, 'market-maker-trial-usage')?.text;
+      expect(byTestId(html, 'market-maker-trial-observation')?.text).toBe(copy.makerTrialDisabled);
       expect(usage).toContain('시험 공급 상한 5계약');
       expect(usage).toContain('누적 체결 2계약');
       expect(usage).toContain('미체결 잔량 1계약');
@@ -329,7 +387,7 @@ describe('admin-only bot operation (#418)', () => {
   it('keeps operation fields, components and labels away from member screens', () => {
     const admin = path.join(SRC, 'app', 'admin') + path.sep;
     const references =
-      /\b(?:MakerOperation|AdminMarketMakerOperation|trialRequired|marketMaker(?:Operation|Trial\w*|Protected|ManualStop|Fault\w*|Ended))\b|시험 공급 필요/;
+      /\b(?:MakerOperation|TrialObservation|AdminMarketMakerOperation|trialRequired|makerTrialExpand\w*|marketMaker(?:Operation|Trial\w*|Protected|ManualStop|Fault\w*|Ended))\b|시험 공급 필요/;
     expect(
       screenSources().filter(
         (file) =>

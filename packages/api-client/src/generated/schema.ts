@@ -1959,6 +1959,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/markets/{marketId}/market-maker/trial/expand": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm expansion after the observed market maker trial passes */
+        post: operations["adminExpandMarketMakerTrial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/media/{mediaId}": {
         parameters: {
             query?: never;
@@ -6851,6 +6868,19 @@ export type components = {
                 filledQty: number;
                 limitQty: number;
                 liveQty: number;
+                observation?: {
+                    biasBp: number;
+                    /** Format: date-time */
+                    deadline: string | null;
+                    minQty: number;
+                    netQty: string;
+                    /** Format: date-time */
+                    startedAt: string | null;
+                    /** @enum {string} */
+                    status: "waiting" | "observing" | "passed" | "expired";
+                    totalQty: string;
+                    windowSeconds: number;
+                };
                 remainingQty: number;
             };
             trialRequired: boolean;
@@ -8433,6 +8463,12 @@ export type components = {
                 details?: unknown;
                 message: string;
             };
+        };
+        ExpandMarketMakerTrialBody: {
+            baseControlGeneration: string;
+            baseVersion: number;
+            expectedAccountId: string;
+            reason: string;
         };
         ExpectedAccountBody: {
             expectedAccountId: string;
@@ -22064,6 +22100,78 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ApproveMarketMakerTrialBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminMarketMaker"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminExpandMarketMakerTrial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                marketId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExpandMarketMakerTrialBody"];
             };
         };
         responses: {

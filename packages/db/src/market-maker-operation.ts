@@ -4,6 +4,7 @@ import type { Db } from './client.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { readMarketMakerRiskSnapshot, type MarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { trialObservation } from './market-maker-trial-observation.js';
 import type { MarketMakerRuntimeRow } from './market-maker-runtime.js';
 import { marketMakerProtectionEvents, marketPauses, markets } from './schema/index.js';
 
@@ -58,8 +59,12 @@ export async function readAdminMarketMakerOperation(
     .from(markets)
     .where(eq(markets.id, market.id));
   if (!evidence) throw new Error('Market disappeared from the admin snapshot');
-  const activeTrial = evidence.latest === 'trial' && !evidence.incidentKey;
   const risk = observed.snapshot ?? (await readMarketMakerRiskSnapshot(tx, market.id));
+  const activeTrial =
+    evidence.latest === 'trial' &&
+    !evidence.incidentKey &&
+    risk.kind === 'ready' &&
+    risk.trialRemainingQty !== undefined;
   const riskKind = observed.validatedRiskKind ?? risk.kind;
   let fault: AdminMarketMakerOperation['fault'] = null;
   if (evidence.paused) fault = 'ledger_failure';
@@ -97,7 +102,9 @@ export async function readAdminMarketMakerOperation(
     risk.trialRemainingQty !== undefined
   ) {
     const liveQty = trialLiveQty(risk.book, risk.liveOrders);
+    const observation = await trialObservation(tx, market.id, asOf);
     operation.trial = {
+      ...(observation ? { observation } : {}),
       limitQty: cap,
       filledQty: cap - risk.trialRemainingQty,
       liveQty,

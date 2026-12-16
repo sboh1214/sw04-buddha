@@ -269,6 +269,7 @@ type Policy = Awaited<ReturnType<typeof policyOf>>;
 type Observation = {
   marketId: string;
   discard?: ReadonlySet<string>;
+  trialExpired?: boolean;
   biasedAtEntry?: boolean;
   at: Date;
   before: BotBook;
@@ -280,23 +281,23 @@ type Observation = {
 async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
   const { marketId, at, before, after, liquidityVersion, controlGeneration } = input;
   const sustained = loss && (await observe(tx, marketId, at, before, after, loss));
-  if (
-    !input.biasedAtEntry &&
-    !sustained &&
-    (!flow || !(await biasedMarkets(tx, [marketId], at, flow)).length)
-  )
-    return null;
+  // Expiry is the fallback even when the last reducing fill itself
+  // crosses the rolling flow threshold (ADR-0270 decision 3).
+  const biased =
+    input.biasedAtEntry ||
+    (!sustained && flow && (await biasedMarkets(tx, [marketId], at, flow)).length > 0);
+  if (!sustained && !biased && !input.trialExpired) return null;
   // A valid fill can precede close by less than the time needed to
   // remove the remaining orders. Roll back just the attempted transition
   // on 0117's last clock check. All other failures abort the intake.
-  const result = await writeProtectionBeforeClose(tx, marketId, (savepoint) =>
+  const result = await writeProtectionBeforeClose(tx, marketId, 'event', (savepoint) =>
     enterMarketMakerProtection(
       savepoint,
       {
         marketId,
         controlGeneration,
         liquidityVersion,
-        reason: sustained ? 'cumulative_risk' : 'directional_flow',
+        reason: sustained ? 'cumulative_risk' : biased ? 'directional_flow' : 'trial_timeout',
       },
       input.discard,
     ),
@@ -306,21 +307,25 @@ async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
   return result;
 }
 
-/** The event trigger checks the database clock again after any waits.
+/** Event and observation triggers check the database clock again after any waits.
  * Only translate that rejection, and only after confirming close outside the savepoint. */
 export async function writeProtectionBeforeClose<T>(
   tx: Tx,
   marketId: string,
+  kind: 'event' | 'expansion',
   write: (savepoint: Tx) => Promise<T>,
 ): Promise<T | null> {
   return tx.transaction(write).catch(async (error: unknown) => {
     const cause = error instanceof Error ? error.cause : null;
+    const rejection =
+      kind === 'event'
+        ? 'protection requires an open M15 market at the current version and control generation'
+        : 'expansion requires an observed pass and fresh approval';
     if (
       cause instanceof Error &&
       'code' in cause &&
       cause.code === '23514' &&
-      cause.message ===
-        'protection requires an open M15 market at the current version and control generation'
+      cause.message === rejection
     ) {
       const [market] = await tx
         .select({ closed: sql<boolean>`${markets.closeAt} <= clock_timestamp()` })
@@ -340,10 +345,11 @@ export async function prepareMakerProtection(
   before: BotBook,
   config: Awaited<ReturnType<typeof readMarketMakerConfig>>,
   registry = RELEASE_SETTINGS,
+  trialDeadline?: number,
 ) {
   if (!config || !runsM15Rules(config)) return null;
   const policy = await policyOf(tx, registry);
-  if (!policy.flow && !policy.loss) return null;
+  if (!policy.flow && !policy.loss && trialDeadline === undefined) return null;
   let deadline: number | null = null;
   if (policy.loss && holdingLoss(before) >= policy.loss.threshold) {
     const [row] = await tx
@@ -353,13 +359,23 @@ export async function prepareMakerProtection(
     if (row) deadline = lossDeadline(before, row.since, policy.loss);
   }
   return {
-    deadline,
+    deadline:
+      trialDeadline === undefined ? deadline : Math.min(deadline ?? Infinity, trialDeadline),
     biasedAt: policy.flow
       ? async (at: Date) => (await biasedMarkets(tx, [marketId], at, policy.flow!)).length > 0
       : null,
     supplyCaps: supplyCapsOf(config),
     observe: (input: Omit<Observation, 'before' | 'marketId'>) =>
-      evaluate(tx, { ...input, before, marketId }, policy),
+      evaluate(
+        tx,
+        {
+          ...input,
+          before,
+          marketId,
+          trialExpired: trialDeadline !== undefined && input.at.getTime() >= trialDeadline,
+        },
+        policy,
+      ),
   };
 }
 
@@ -430,4 +446,38 @@ export function checkMarketMakerProtection(db: Db, marketId: string) {
         }
       : null;
   });
+}
+
+/** #421. The expansion action's INSERT pinned the protection policy,
+ * including absent keys, and assigned this same instant to the audit. */
+export async function trialExpansionSignal(
+  tx: Tx,
+  marketId: string,
+  book: BotBook,
+  performedAt: Date,
+) {
+  return (await pendingTrialSignal(tx, marketId, book, performedAt)) !== null;
+}
+
+/** Trial decisions share the intake's priority, without consuming the
+ * loss timer before protection is actually entered. The caller pins the
+ * policy under the market lock before reading the database clock. */
+export async function pendingTrialSignal(
+  tx: Tx,
+  marketId: string,
+  book: BotBook,
+  performedAt: Date,
+): Promise<'cumulative_risk' | 'directional_flow' | null> {
+  const { flow, loss } = await policyOf(tx, RELEASE_SETTINGS);
+  const [row] = loss
+    ? await tx
+        .select({ since: windows.aboveSince })
+        .from(windows)
+        .where(and(eq(windows.marketId, marketId), samePolicy(loss)))
+    : [];
+  const deadline = row && loss ? lossDeadline(book, row.since, loss) : null;
+  if (deadline != null && performedAt.getTime() >= deadline) return 'cumulative_risk';
+  if (flow && (await biasedMarkets(tx, [marketId], performedAt, flow)).length > 0)
+    return 'directional_flow';
+  return null;
 }

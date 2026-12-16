@@ -8,7 +8,11 @@ import {
 } from '@tanstack/react-query';
 import { useContext, useState } from 'react';
 import NextLink from 'next/link';
-import { approveMarketMakerTrialBodySchema, type MarketMakerControlChange } from '@buddha/shared';
+import {
+  approveMarketMakerTrialBodySchema,
+  expandMarketMakerTrialBodySchema,
+  type MarketMakerControlChange,
+} from '@buddha/shared';
 import { copy } from '@/copy';
 import { toaster } from '@/components/ui/toaster';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
@@ -23,8 +27,10 @@ import {
   useMarketMakerControlRequests,
 } from '@/hooks/use-market-maker-controls';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
+import { makerMetricsKey } from '@/hooks/use-market-maker-metrics';
 import {
   api,
+  isApiError,
   unwrap,
   type AdminMarket,
   type AdminMarketMaker,
@@ -49,12 +55,14 @@ import {
 import { ReviewDialogShell, ReasonField } from './market-review-dialogs';
 import {
   CurrentMakerOperation,
+  TrialObservation,
   type ObservedMakerOperation,
 } from '../../market-makers/maker-operation';
 
 type Decision = 'approve' | 'reject' | 'retract';
+type TrialAction = 'trial' | 'expand';
 type Target =
-  | { kind: 'trial'; maker: AdminMarketMaker }
+  | { kind: TrialAction; maker: AdminMarketMaker }
   | { kind: 'request'; action: MarketMakerControlChange['action']; maker: AdminMarketMaker }
   | { kind: 'decision'; action: Decision; id: string; marketId: string };
 const decisionLabel = (action: Decision) =>
@@ -167,6 +175,7 @@ export function controlWriteOptions<T extends ControlResult>(
   sessionChanged: (error: unknown) => boolean,
   setRefusal: (message: string | null) => void,
   trialMarketId?: string,
+  trialAction: TrialAction = 'trial',
 ): MutationOptions<T, unknown, string> {
   return {
     mutationFn: send,
@@ -178,7 +187,12 @@ export function controlWriteOptions<T extends ControlResult>(
       if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
       toaster.create({
         type: 'success',
-        title: 'request' in fresh ? copy.makerControlsSaved : copy.makerTrialSaved,
+        title:
+          'request' in fresh
+            ? copy.makerControlsSaved
+            : trialAction === 'expand'
+              ? copy.makerTrialExpandSaved
+              : copy.makerTrialSaved,
       });
       close();
       void client.invalidateQueries({ queryKey: CONTROL_KEY });
@@ -192,12 +206,19 @@ export function controlWriteOptions<T extends ControlResult>(
         close();
       } else {
         setRefusal(
-          trialMarketId && failure.message === copy.makerControlsChanged
-            ? copy.makerTrialChanged
-            : failure.message,
+          trialAction === 'expand' &&
+            isApiError(error, 'MARKET_MAKER_CONTROL_NOT_ALLOWED') &&
+            (failure.message === copy.makerControlsChanged ||
+              failure.message === copy.makerControlsInvalid)
+            ? copy.makerTrialExpandChanged
+            : trialMarketId && failure.message === copy.makerControlsChanged
+              ? copy.makerTrialChanged
+              : failure.message,
         );
-        if (trialMarketId)
+        if (trialMarketId) {
           void client.invalidateQueries({ queryKey: adminMarketMakerKey(trialMarketId) });
+          void client.invalidateQueries({ queryKey: makerMetricsKey(by, trialMarketId) });
+        }
       }
       void client.invalidateQueries({ queryKey: CONTROL_KEY });
     },
@@ -208,12 +229,21 @@ function useWrite<T extends ControlResult>(
   send: (by: string) => Promise<T>,
   close: () => void,
   trialMarketId?: string,
+  trialAction?: TrialAction,
 ) {
   const client = useQueryClient();
   const sessionChanged = useSessionChanged();
   const [refusal, setRefusal] = useState<string | null>(null);
   const mutation = useMutation(
-    controlWriteOptions(client, send, close, sessionChanged, setRefusal, trialMarketId),
+    controlWriteOptions(
+      client,
+      send,
+      close,
+      sessionChanged,
+      setRefusal,
+      trialMarketId,
+      trialAction,
+    ),
   );
   return { mutation, refusal };
 }
@@ -226,21 +256,33 @@ export function trialApprovalSnapshot(
   market: Pick<AdminMarket, 'status' | 'updatedAt'>,
   maker: AdminMarketMaker | undefined,
   observed: ObservedMakerOperation | undefined,
+  action: TrialAction = 'trial',
 ) {
   const operation = observed ?? maker?.operation;
   const open =
     market.status === 'open' ||
     (market.status === 'paused' && operationTimeDelta(maker?.operationAsOf, market.updatedAt) > 0);
-  return open &&
-    maker?.runtime &&
-    maker.config?.trialCap &&
-    (observed?.stageReady ?? maker.stageSettings.status === 'ready') &&
-    !maker.readiness.blockers.includes('ledger_hold') &&
-    !maker.readiness.blockers.includes('market_not_open') &&
-    operation?.trialRequired &&
+  if (
+    !open ||
+    !maker?.runtime ||
+    !maker.config?.trialCap ||
+    !(observed?.stageReady ?? maker.stageSettings.status === 'ready') ||
+    maker.readiness.blockers.includes('ledger_hold') ||
+    maker.readiness.blockers.includes('market_not_open') ||
+    (observed?.controlGeneration && observed.controlGeneration !== maker.runtime.controlGeneration)
+  )
+    return undefined;
+  if (action === 'expand') {
+    const selected = { ...maker, operation };
+    return maker.runtime.desiredEnabled &&
+      maker.config.m15Rules &&
+      !expansionBaseChanged(maker, selected)
+      ? selected
+      : undefined;
+  }
+  return operation?.trialRequired &&
     operation.incidentKey &&
-    maker.operation?.incidentKey === operation.incidentKey &&
-    (!observed?.controlGeneration || observed.controlGeneration === maker.runtime.controlGeneration)
+    maker.operation?.incidentKey === operation.incidentKey
     ? maker
     : undefined;
 }
@@ -261,66 +303,126 @@ export function trialBaseChanged(base: AdminMarketMaker, current: AdminMarketMak
   );
 }
 
+function passedObservation(operation: AdminMarketMaker['operation']) {
+  return operation?.state === 'trial' &&
+    !operation.trialRequired &&
+    operation.fault === null &&
+    operation.trial?.observation?.status === 'passed'
+    ? operation.trial.observation
+    : undefined;
+}
+
+/** Pin both the trial generation and the policy the administrator saw.
+ * Further fills alone cannot undo a latched pass. */
+export function expansionBaseChanged(
+  base: AdminMarketMaker,
+  current: AdminMarketMaker | undefined,
+) {
+  const before = passedObservation(base.operation);
+  const now = passedObservation(current?.operation);
+  return (
+    !base.config ||
+    !base.runtime ||
+    !before ||
+    !now ||
+    current?.marketId !== base.marketId ||
+    current.config?.trialCap !== base.config.trialCap ||
+    before.startedAt !== now.startedAt ||
+    before.deadline !== now.deadline ||
+    before.windowSeconds !== now.windowSeconds ||
+    before.minQty !== now.minQty ||
+    before.biasBp !== now.biasBp ||
+    controlBaseChanged(current, {
+      baseVersion: base.config.version,
+      baseControlGeneration: base.runtime.controlGeneration,
+    })
+  );
+}
+
 function TrialDialog({
   base,
+  action,
   current,
   onClose,
 }: {
   base: AdminMarketMaker;
+  action: TrialAction;
   current: AdminMarketMaker | undefined;
   onClose: () => void;
 }) {
   const operator = useOperatorId();
   const [reason, setReason] = useState('');
-  const changed = trialBaseChanged(base, current);
-  const draft = approveMarketMakerTrialBodySchema.safeParse({
+  const expand = action === 'expand';
+  const changed = expand ? expansionBaseChanged(base, current) : trialBaseChanged(base, current);
+  const fields = {
     expectedAccountId: operator,
     baseVersion: base.config?.version,
     baseControlGeneration: base.runtime?.controlGeneration,
-    incidentKey: base.operation?.incidentKey,
     reason,
-  });
+  };
+  const draft = expand
+    ? { action: 'expand' as const, data: expandMarketMakerTrialBodySchema.safeParse(fields).data }
+    : {
+        action: 'trial' as const,
+        data: approveMarketMakerTrialBodySchema.safeParse({
+          ...fields,
+          incidentKey: base.operation?.incidentKey,
+        }).data,
+      };
   const { mutation, refusal } = useWrite(
     async (by) => {
-      if (changed || !draft.success || draft.data.expectedAccountId !== by)
+      if (changed || !draft.data || draft.data.expectedAccountId !== by)
         throw new Error('invalid trial');
+      const params = { path: { marketId: base.marketId } };
+      if (draft.action === 'expand')
+        return unwrap(
+          await api.POST('/api/v1/admin/markets/{marketId}/market-maker/trial/expand', {
+            params,
+            body: draft.data,
+          }),
+        ).data;
       return unwrap(
         await api.POST('/api/v1/admin/markets/{marketId}/market-maker/trial', {
-          params: { path: { marketId: base.marketId } },
+          params,
           body: draft.data,
         }),
       ).data;
     },
     onClose,
     base.marketId,
+    action,
   );
-  const ready = !changed && draft.success && !mutation.isPending;
+  const stale =
+    changed || (expand && isApiError(mutation.error, 'MARKET_MAKER_CONTROL_NOT_ALLOWED'));
+  const ready = !stale && !!draft.data && !mutation.isPending;
+  const title = expand ? copy.makerTrialExpand : copy.makerTrialApprove;
   return (
     <ReviewDialogShell
-      testId="maker-trial-dialog"
-      title={copy.makerTrialApprove}
-      body={copy.makerTrialEffect}
-      confirmLabel={copy.makerTrialApprove}
+      testId={expand ? 'maker-trial-expand-dialog' : 'maker-trial-dialog'}
+      title={title}
+      body={expand ? copy.makerTrialExpandEffect : copy.makerTrialEffect}
+      confirmLabel={title}
       pending={mutation.isPending}
       confirmDisabled={!ready}
-      refusal={changed ? copy.makerTrialChanged : refusal}
+      refusal={changed ? (expand ? copy.makerTrialExpandChanged : copy.makerTrialChanged) : refusal}
       onClose={onClose}
       onConfirm={() => {
         if (operator && ready) mutation.mutate(operator);
       }}
     >
       <Stack>
+        {expand && <TrialObservation reading={base.operation?.trial?.observation} />}
         <Text>
           {copy.makerTrialLimit} {base.config?.trialCap}
           {copy.unitContracts}
         </Text>
         <ReasonField
-          testId="maker-trial-reason"
-          label={copy.makerTrialReason}
+          testId={expand ? 'maker-trial-expand-reason' : 'maker-trial-reason'}
+          label={expand ? copy.makerTrialExpandReason : copy.makerTrialReason}
           error={null}
           value={reason}
           onChange={setReason}
-          disabled={changed || mutation.isPending}
+          disabled={stale || mutation.isPending}
         />
       </Stack>
     </ReviewDialogShell>
@@ -541,8 +643,9 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
   const observed = useContext(CurrentMakerOperation);
   const operation = observed ?? maker.data?.operation;
   // Withdrawing the current snapshot also disables confirmation of an open dialog.
-  const trial =
-    operator && !maker.isError ? trialApprovalSnapshot(market, maker.data, observed) : undefined;
+  const current = operator && !maker.isError ? maker.data : undefined;
+  const trial = trialApprovalSnapshot(market, current, observed);
+  const expansion = trialApprovalSnapshot(market, current, observed, 'expand');
   return (
     <Card.Root data-testid="maker-controls">
       <Card.Header>
@@ -563,6 +666,15 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
                 onClick={() => hold({ kind: 'trial', maker: trial })}
               >
                 {copy.makerTrialApprove}
+              </Button>
+            )}
+            {expansion && (
+              <Button
+                type="button"
+                data-testid="maker-trial-expand-open"
+                onClick={() => hold({ kind: 'expand', maker: expansion })}
+              >
+                {copy.makerTrialExpand}
               </Button>
             )}
             {(['stop', 'resume', 'settings', 'increase'] as const).map((action) => (
@@ -691,8 +803,13 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
               </Button>
             </>
           )}
-          {target?.kind === 'trial' && (
-            <TrialDialog base={target.maker} current={trial} onClose={() => hold(null)} />
+          {(target?.kind === 'trial' || target?.kind === 'expand') && (
+            <TrialDialog
+              action={target.kind}
+              base={target.maker}
+              current={target.kind === 'expand' ? expansion : trial}
+              onClose={() => hold(null)}
+            />
           )}
           {target?.kind === 'request' && (
             <RequestDialog target={target} onClose={() => hold(null)} />

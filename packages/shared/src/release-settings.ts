@@ -793,6 +793,36 @@ export const MARKET_MAKER_PROTECTION_SETTINGS = {
   holdSeconds: MARKET_MAKER_PROTECTION_HOLD_SECONDS_SETTING,
 } as const;
 
+/** #421, ADR-0270. Both pass conditions and the observation window are independent settings. */
+const TRIAL_OBSERVATION_RULES =
+  'M15 운영 규칙이 적용된 시장에서 세 값을 모두 정한 뒤 처음 걸린 시험 호가부터 관측한다. 그때의 시간과 기준을 유지하며 이전 체결은 세지 않는다. 통과한 뒤에도 관리자가 확대하기 전까지 시험 공급 상한을 유지한다.';
+export const MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS = {
+  windowSeconds: defineReleaseSetting({
+    key: 'market_maker.trial_window_seconds',
+    label: '시험 공급 관측 시간',
+    unit: '초',
+    description: `시험 공급을 관측할 최대 시간이다. 마감 전에 체결 수량과 편향 조건을 모두 충족하면 즉시 통과한다. 출시 기준은 60초다. ${TRIAL_OBSERVATION_RULES}`,
+    schema: z.number().int().min(1).max(INT4_MAX),
+    approval: { group: 'bot_operation', reduce: 'lower' },
+  }),
+  minQty: defineReleaseSetting({
+    key: 'market_maker.trial_min_qty',
+    label: '시험 공급 최소 체결 수량',
+    unit: '계약',
+    description: `위험을 줄이는 방향도 포함해 관측 중 봇의 실제 체결 수량이 이 값 이상이어야 한다. 출시 기준은 10계약이다. ${TRIAL_OBSERVATION_RULES}`,
+    schema: z.number().int().min(1).max(INT4_MAX),
+    approval: { group: 'bot_operation', reduce: 'higher' },
+  }),
+  biasBp: defineReleaseSetting({
+    key: 'market_maker.trial_bias_bp',
+    label: '시험 공급 방향 편향 상한',
+    unit: 'bp',
+    description: `관측 중 두 방향의 봇 체결 수량 차이의 절댓값을 전체 봇 체결 수량으로 나눈 비율이 이 값 이하여야 한다. 0이면 두 수량이 같아야 한다. 출시 기준은 4,000bp(40%)다. ${TRIAL_OBSERVATION_RULES}`,
+    schema: z.number().int().min(0).max(10_000),
+    approval: { group: 'bot_operation', reduce: 'lower' },
+  }),
+} as const;
+
 /** Global risk stages (#129). No initial value or economic default is inferred. */
 export const MARKET_MAKER_REDUCE_AT_BP_SETTING = defineReleaseSetting({
   key: 'market_maker.reduce_at_bp',
@@ -1254,6 +1284,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
   MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
   ...Object.values(MARKET_MAKER_PROTECTION_SETTINGS),
+  ...Object.values(MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS),
   MARKET_MAKER_REDUCE_AT_BP_SETTING,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,

@@ -96,6 +96,9 @@ const M15_KEY_VALUES: readonly KeyValue[] = [
   { key: 'market_maker.protection_bias_bp', value: 1, status: 'test' },
   { key: 'market_maker.protection_loss_coin', value: 1, status: 'test' },
   { key: 'market_maker.protection_hold_seconds', value: 1, status: 'test' },
+  { key: 'market_maker.trial_window_seconds', value: 60, status: 'test' },
+  { key: 'market_maker.trial_min_qty', value: 10, status: 'test' },
+  { key: 'market_maker.trial_bias_bp', value: 4_000, status: 'test' },
   // #424 (ADR-0215 I-6): an unmarked market ignores even an approved order lifetime.
   BOT_TTL,
 ];

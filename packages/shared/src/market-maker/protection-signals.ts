@@ -11,15 +11,8 @@ export type MakerFlowGroup = {
   readonly qty: bigint;
 };
 
-/** N07 §6.2. Compare |net| / total in basis points without rounding. */
-export function hasMakerFlowBias(
-  groups: readonly MakerFlowGroup[],
-  minQty: number,
-  biasBp: number,
-): boolean {
-  assertWhole('minQty', minQty, 1);
-  assertWhole('biasBp', biasBp, 1);
-  if (biasBp > 10_000) throw new RangeError('biasBp must be at most 10000');
+/** N07 §6.2. The maker's effective YES bids are positive, NO bids negative. */
+export function makerFlowTotals(groups: readonly MakerFlowGroup[]) {
   let total = 0n;
   let net = 0n;
   for (const group of groups) {
@@ -30,7 +23,19 @@ export function hasMakerFlowBias(
     net += incomingYes === group.makerIncoming ? group.qty : -group.qty;
     total += group.qty;
   }
-  const magnitude = net < 0n ? -net : net;
+  return { total, net, magnitude: net < 0n ? -net : net };
+}
+
+/** Compare |net| / total in basis points without rounding. */
+export function hasMakerFlowBias(
+  groups: readonly MakerFlowGroup[],
+  minQty: number,
+  biasBp: number,
+): boolean {
+  assertWhole('minQty', minQty, 1);
+  assertWhole('biasBp', biasBp, 1);
+  if (biasBp > 10_000) throw new RangeError('biasBp must be at most 10000');
+  const { total, magnitude } = makerFlowTotals(groups);
   return total >= BigInt(minQty) && magnitude * 10_000n >= total * BigInt(biasBp);
 }
 

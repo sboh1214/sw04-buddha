@@ -353,3 +353,110 @@ test('장애가 바뀌면 시험 공급을 다시 승인하고 사용량은 관�
     for (const secret of [first, next, privateReason]) expect(text).not.toContain(secret);
   }
 });
+
+// Pin the server snapshots on this administrator's page so neither observation
+// settings nor bot exposure are changed for the rest of the test environment.
+test('시험 공급 관측을 통과해도 사유를 적고 승인해야 정상 확대한다 (#421) @market-maker-quotes', async ({
+  page,
+  admin,
+}) => {
+  const { market, root, expectedAccountId, opened } = await openMarkedMarket(admin);
+  const metrics = await dataOf<AdminMarketMakerMetrics>(await admin.get(`${root}/metrics`));
+  const { config, runtime } = opened;
+  if (!config || !runtime) throw new Error('Expected a marked runtime');
+  const posts: unknown[] = [];
+  const now = Date.now();
+  const observation = {
+    status: 'observing' as const,
+    startedAt: new Date(now).toISOString(),
+    deadline: new Date(now + 60_000).toISOString(),
+    totalQty: '7',
+    netQty: '-1',
+    minQty: 10,
+    biasBp: 4000,
+    windowSeconds: 60,
+  };
+  const trial = { limitQty: 5, filledQty: 4, liveQty: 0, remainingQty: 1, observation };
+  const maker: AdminMarketMaker = {
+    ...opened,
+    config: { ...config, trialCap: 5 },
+    operation: { state: 'trial', fault: null, trialRequired: false, trial },
+    operationAsOf: new Date(now).toISOString(),
+  };
+  await signIn(page, adminAccount.email, adminAccount.password);
+  await page.route(
+    (url) => url.pathname === root,
+    (route) => route.fulfill({ json: { data: maker } }),
+  );
+  await page.route(
+    (url) => url.pathname === `${root}/metrics`,
+    (route) =>
+      route.fulfill({
+        json: {
+          data: {
+            ...metrics,
+            asOf: maker.operationAsOf,
+            operation: maker.operation,
+            operationControlGeneration: maker.runtime?.controlGeneration,
+          },
+        },
+      }),
+  );
+  await page.route(
+    (url) => url.pathname === `${root}/trial/expand`,
+    (route) => {
+      expect(route.request().method()).toBe('POST');
+      posts.push(route.request().postDataJSON());
+      maker.operationAsOf = new Date(now + 2).toISOString();
+      maker.operation = { state: null, trialRequired: false, fault: null };
+      maker.runtime = {
+        ...runtime,
+        controlGeneration: String(BigInt(runtime.controlGeneration) + 1n),
+        generation: String(BigInt(runtime.generation) + 1n),
+      };
+      return route.fulfill({ json: { data: maker } });
+    },
+  );
+  await page.goto(`/admin/markets/${market.id}`);
+  const status = page.getByTestId('market-maker-trial-observation');
+  const open = page.getByTestId('maker-trial-expand-open');
+  await expect(status).toContainText(copy.makerTrialObserving);
+  await expect(status).toContainText(`${copy.makerTrialNet} -1${copy.unitContracts}`);
+  await expect(open).toHaveCount(0);
+  maker.operationAsOf = new Date(now + 1).toISOString();
+  maker.operation!.trial = {
+    ...trial,
+    filledQty: 5,
+    remainingQty: 0,
+    observation: { ...observation, status: 'passed', totalQty: '10', netQty: '0' },
+  };
+  await page
+    .getByTestId('market-maker-panel')
+    .getByRole('button', { name: copy.retry, exact: true })
+    .click();
+  await expect(status).toContainText(copy.makerTrialPassedHint);
+  await expect(page.getByTestId('market-maker-trial-usage')).toContainText(
+    `${copy.makerTrialRemaining} 0${copy.unitContracts}`,
+  );
+  await open.click();
+  const dialog = page.getByTestId('maker-trial-expand-dialog');
+  await expect(dialog).toContainText(copy.makerTrialExpandEffect);
+  const reason = dialog.getByTestId('maker-trial-expand-reason');
+  const confirm = dialog.getByTestId('maker-trial-expand-dialog-confirm');
+  await reason.fill('   ');
+  await expect(confirm).toBeDisabled();
+  expect(posts).toEqual([]);
+  await reason.fill('  체결 수량과 편향 기준 충족  ');
+  await confirm.click();
+  await expect(dialog).toBeHidden();
+  await expect(open).toHaveCount(0);
+  await expect(page.getByTestId('market-maker-trial-usage')).toHaveCount(0);
+  expect(posts).toEqual([
+    {
+      expectedAccountId,
+      baseVersion: config.version,
+      baseControlGeneration: runtime.controlGeneration,
+      reason: '체결 수량과 편향 기준 충족',
+    },
+  ]);
+});

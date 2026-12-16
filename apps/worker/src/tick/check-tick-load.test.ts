@@ -31,7 +31,7 @@ import { createCheckTickChecks } from './checks.js';
  * 안전 간격 1 — ADR-0171) and the risk stages' 70%·90%·50% as test values, and quoted once by the
  * worker's own cycle, so every market has its runtime, its allocation and its resting bot orders —
  * one tick (the set's reads and the checks) finishes within a second. TICKS ticks run back to back
- * with a read-only check of the set alone, then with the registered checks (#424, #419) — on a
+ * with a read-only check of the set alone, then with the registered checks (#424, #419, #421) — on a
  * pool built as main.ts builds the tick's. About 25 seconds here, most of it the openings, so it
  * runs in CI with the rest. CHECK_TICK_LOAD_REPORT (a file path; vitest run directly — turbo's
  * strict env drops it) writes the measurement there.
@@ -154,7 +154,7 @@ describe.skipIf(!hasTestDb())('the check tick at 547 markets (#416 AC2)', () => 
     expect(seen).toBe(MARKETS);
   }, 300_000);
 
-  it('and with the registered checks on 547 unmarked markets (#424, #419)', async () => {
+  it('and with the registered checks on 547 unmarked markets (#424, #419, #421)', async () => {
     const publish = vi.fn<Publish>().mockResolvedValue(undefined);
     const enqueueMarketMaker = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
     const checks = createCheckTickChecks({ publish, enqueueMarketMaker });

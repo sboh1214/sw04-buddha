@@ -30,6 +30,7 @@ import {
   MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
   MARKET_MAKER_STAGE_SETTINGS,
   MARKET_MAKER_PROTECTION_SETTINGS,
+  MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
   PRICE_ALERT_INTERVAL_SETTING,
@@ -176,6 +177,9 @@ describe('release settings registry', () => {
       'market_maker.protection_bias_bp',
       'market_maker.protection_loss_coin',
       'market_maker.protection_hold_seconds',
+      'market_maker.trial_window_seconds',
+      'market_maker.trial_min_qty',
+      'market_maker.trial_bias_bp',
       'market_maker.reduce_at_bp',
       'market_maker.halt_at_bp',
       'market_maker.reduce_ratio_bp',
@@ -360,13 +364,21 @@ describe('release settings registry', () => {
       MARKET_MAKER_PROTECTION_SETTINGS.holdSeconds,
       INT4_MAX,
     ],
+    [
+      'market_maker.trial_window_seconds',
+      MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS.windowSeconds,
+      INT4_MAX,
+    ],
+    ['market_maker.trial_min_qty', MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS.minQty, INT4_MAX],
+    ['market_maker.trial_bias_bp', MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS.biasBp, 10_000],
   ] as const)(
-    'registers %s as an independent, initially undecided global limit or signal threshold (#413–#415, #419)',
+    'registers %s as an independent, initially undecided limit or threshold (#413–#415, #419, #421)',
     (key, definition, maximum) => {
+      const minimum = key === 'market_maker.trial_bias_bp' ? 0 : 1;
       expect(RELEASE_SETTINGS.get(key)).toBe(definition);
       expect(releaseSettingValueJsonSchema(definition)).toMatchObject({
         type: 'integer',
-        minimum: 1,
+        minimum,
         maximum,
       });
       expect(readReleaseSetting(RELEASE_SETTINGS, definition, undefined)).toEqual({
@@ -375,7 +387,7 @@ describe('release settings registry', () => {
         value: null,
       });
       for (const status of ['proposal', 'test', 'approved'] as const) {
-        for (const value of [1, maximum]) {
+        for (const value of [minimum, maximum]) {
           expect(readReleaseSetting(RELEASE_SETTINGS, definition, { status, value })).toEqual({
             key,
             status,
@@ -383,7 +395,7 @@ describe('release settings registry', () => {
           });
         }
       }
-      for (const value of [-1, 0, 1.5, '1', true, null, maximum + 1, Infinity, NaN])
+      for (const value of [minimum - 1, 1.5, '1', true, null, maximum + 1, Infinity, NaN])
         expect(definition.schema.safeParse(value).success).toBe(false);
     },
   );
@@ -950,6 +962,9 @@ describe('release settings registry', () => {
       'market_maker.protection_bias_bp',
       'market_maker.protection_loss_coin',
       'market_maker.protection_hold_seconds',
+      'market_maker.trial_window_seconds',
+      'market_maker.trial_min_qty',
+      'market_maker.trial_bias_bp',
       // #424: a bot order has no expiry unless approved and its market marked (ADR-0215 I-6).
       'realtime.bot_order_ttl_seconds',
       // #432: missing generation controls disable only Claude, never market maker quotes.
@@ -971,6 +986,7 @@ describe('release settings registry', () => {
       MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING.key,
       MARKET_MAKER_LOSS_BUDGET_COIN_SETTING.key,
       ...Object.values(MARKET_MAKER_PROTECTION_SETTINGS).map((d) => d.key),
+      ...Object.values(MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS).map((d) => d.key),
       BOT_ORDER_TTL_SECONDS_SETTING.key,
       ...Object.values(CLAUDE_GENERATION_SETTINGS).map((d) => d.key),
       CLAUDE_DAILY_DRAFT_LIMIT.key,

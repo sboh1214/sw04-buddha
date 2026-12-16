@@ -14,13 +14,17 @@ import { makerMetrics } from '@/test/market-maker-metrics';
 import { makerControlApproved, makerControlRequest } from '@/test/market-maker-control';
 import { byTestId, renderWithQueries } from '@/test/render';
 import { system } from '@/theme/system';
-import { CurrentMakerOperation } from '../../market-makers/maker-operation';
+import {
+  CurrentMakerOperation,
+  type ObservedMakerOperation,
+} from '../../market-makers/maker-operation';
 import type * as Dialogs from './market-review-dialogs';
 import { MarketMakerPanel } from './market-maker-panel';
 import {
   ControlDecisionDialog,
   MarketMakerControlInbox,
   MarketMakerControlsPanel,
+  expansionBaseChanged,
   trialApprovalSnapshot,
   trialBaseChanged,
 } from './market-maker-controls';
@@ -73,7 +77,7 @@ describe('control dialog read and stale boundaries', () => {
       runtime: { ...marketMaker.runtime!, desiredEnabled: false },
       operation,
     };
-    const controls = (data: AdminMarketMaker, latest?: AdminMarketMaker['operation']) =>
+    const controls = (data: AdminMarketMaker, latest?: ObservedMakerOperation) =>
       renderWithQueries(
         <CurrentMakerOperation.Provider value={latest}>
           <MarketMakerControlsPanel
@@ -109,6 +113,76 @@ describe('control dialog read and stale boundaries', () => {
       expect(byTestId(stopped, 'maker-control-open-resume')?.attributes).not.toHaveProperty(
         'disabled',
       );
+    });
+    it('offers expansion only for a current pass and freezes the reviewed policy and trial (#421)', () => {
+      const observation = {
+        status: 'passed',
+        startedAt: '2026-12-14T01:00:00.000Z',
+        deadline: '2026-12-14T01:01:00.000Z',
+        totalQty: '10',
+        netQty: '0',
+        minQty: 10,
+        biasBp: 0,
+        windowSeconds: 60,
+      } as const;
+      const trial = { limitQty: 5, filledQty: 5, liveQty: 0, remainingQty: 0, observation };
+      const passed = { state: 'trial', fault: null, trialRequired: false, trial } as const;
+      const reviewed = {
+        ...maker,
+        runtime: { ...maker.runtime, desiredEnabled: true },
+        operation: passed,
+      };
+      const open = 'maker-trial-expand-open';
+      expect(byTestId(controls(reviewed), open)?.text).toBe(copy.makerTrialExpand);
+      expect(
+        byTestId(controls(reviewed, { ...passed, controlGeneration: '2' }), open),
+      ).toBeUndefined();
+      expect(expansionBaseChanged(reviewed, reviewed)).toBe(false);
+      expect(
+        expansionBaseChanged(reviewed, {
+          ...reviewed,
+          operation: {
+            ...passed,
+            trial: { ...trial, observation: { ...observation, totalQty: '11', netQty: '1' } },
+          },
+        }),
+      ).toBe(false);
+      for (const stale of [
+        { ...passed, trial: { ...trial, observation: undefined } },
+        { ...passed, trial: { ...trial, observation: { ...observation, status: 'waiting' } } },
+        { ...passed, trial: { ...trial, observation: { ...observation, status: 'observing' } } },
+        { ...passed, trial: { ...trial, observation: { ...observation, status: 'expired' } } },
+        { ...passed, state: 'manual_stop' },
+        operation,
+      ] as const) {
+        expect(byTestId(controls(reviewed, stale), open)).toBeUndefined();
+        expect(byTestId(controls({ ...reviewed, operation: stale }, passed), open)).toBeUndefined();
+        expect(expansionBaseChanged(reviewed, { ...reviewed, operation: stale })).toBe(true);
+      }
+      for (const data of [
+        { ...reviewed, config: { ...reviewed.config, m15Rules: false } },
+        { ...reviewed, config: { ...reviewed.config, trialCap: null } },
+        { ...reviewed, runtime: { ...reviewed.runtime, desiredEnabled: false } },
+        { ...reviewed, readiness: { blockers: ['ledger_hold' as const] } },
+        { ...reviewed, readiness: { blockers: ['market_not_open' as const] } },
+        { ...reviewed, stageSettings: { ...reviewed.stageSettings, status: 'undecided' as const } },
+      ])
+        expect(byTestId(controls(data), open)).toBeUndefined();
+      for (const changed of [
+        undefined,
+        { ...reviewed, marketId: 'other' },
+        { ...reviewed, config: { ...reviewed.config, version: 2 } },
+        { ...reviewed, config: { ...reviewed.config, trialCap: 6 } },
+        { ...reviewed, runtime: { ...reviewed.runtime, controlGeneration: '2' } },
+        {
+          ...reviewed,
+          operation: {
+            ...passed,
+            trial: { ...trial, observation: { ...observation, minQty: 12 } },
+          },
+        },
+      ])
+        expect(expansionBaseChanged(reviewed, changed)).toBe(true);
     });
     it('trusts recovered maker eligibility over a cached pause but never over a newer pause or an active hold', () => {
       const at = (seconds: number) => new Date(1000 * seconds).toISOString();

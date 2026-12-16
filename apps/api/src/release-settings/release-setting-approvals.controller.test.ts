@@ -17,6 +17,7 @@ import {
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   MARKET_MAKER_PROTECTION_SETTINGS,
+  MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
   type ReleaseSetting,
@@ -321,7 +322,7 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
   });
 
   describe('봇 운영 values (M15-Q7, ADR-0235 결정 5)', () => {
-    it('records five protection thresholds and a trial cap with a reason and separate approval each (#419, #420)', async () => {
+    it('records all nine protection and trial values with individual reasons and approvals (#419–#421)', async () => {
       const { windowSeconds, minQty, biasBp, lossCoin, holdSeconds } =
         MARKET_MAKER_PROTECTION_SETTINGS;
       for (const [{ key }, value] of [
@@ -331,6 +332,9 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
         [lossCoin, 3_500],
         [holdSeconds, 3],
         [MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING, 5],
+        [MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS.windowSeconds, 60],
+        [MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS.minQty, 10],
+        [MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS.biasBp, 4_000],
       ] as const) {
         expect((await patch(key, { status: 'test', value })).statusCode).toBe(400);
         expect(await rowOf(key)).toBeUndefined();
@@ -351,6 +355,28 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
         expect((await decide(pending.id, 'approve', b)).statusCode).toBe(200);
         expect(await rowOf(key)).toMatchObject({ status: 'approved', value, updatedBy: b.id });
       }
+    });
+
+    it('distinguishes even trial flow from an undecided bias threshold (#421)', async () => {
+      const { key } = MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS.biasBp;
+      const zero = await patch(key, {
+        status: 'test',
+        value: 0,
+        reason: '양방향 체결량이 같을 때만 통과',
+      });
+      expect(data<ReleaseSettingChangeResult>(zero)).toMatchObject({
+        outcome: 'applied',
+        setting: { key, status: 'test', value: 0 },
+      });
+      expect(await itemOf(key)).toMatchObject({ status: 'test', value: 0 });
+      const clear = await patch(key, {
+        status: 'undecided',
+        reason: '다음 시험 공급부터 관측 중지',
+      });
+      expect(data<ReleaseSettingChangeResult>(clear)).toMatchObject({
+        outcome: 'applied',
+        setting: { key, status: 'undecided', value: null },
+      });
     });
 
     it('lets one admin change the stage basis with a reason and requires two to approve it (#412)', async () => {

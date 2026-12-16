@@ -14,7 +14,9 @@ import { fills } from './schema/index.js';
  * of a person's order. The public card batch reads these same facts. */
 export type TrialPolicyRow = {
   required: boolean;
+  passed: boolean;
   start: number | null;
+  deadline: number | null;
   history: { total: string; net: string } | null;
 };
 
@@ -26,16 +28,19 @@ export function currentTrialPolicySql(mid: SQLWrapper) {
   return sql<TrialPolicyRow>`(SELECT jsonb_build_object(
     'required', public.market_maker_trial_incident(${mid}) IS NOT NULL,
     'start', t.trial_start_imbalance,
-    'history', CASE WHEN t.trial_after_fill_id IS NOT NULL THEN (
+    'passed', o.passed_at IS NOT NULL,
+    'deadline', CASE WHEN o.passed_at IS NULL THEN extract(epoch from o.deadline)*1000 END,
+    'history', CASE WHEN o.expansion_action_id IS NULL AND t.trial_after_fill_id IS NOT NULL THEN (
       SELECT jsonb_build_object('total',coalesce(sum(${fills.qty}),0)::text,
         'net',coalesce(sum(CASE WHEN ${yes} THEN ${fills.qty} ELSE -${fills.qty} END),0)::text)
       FROM ${fills} WHERE ${fills.marketId}=${mid} AND ${fills.id}>t.trial_after_fill_id
         AND (${incoming} OR ${isMarketMakerTypeSql(fills.restingAccountType)}))
       END)
     FROM (VALUES(1)) AS anchor(n)
-    LEFT JOIN LATERAL (SELECT trial_start_imbalance, trial_after_fill_id
+    LEFT JOIN LATERAL (SELECT id, trial_start_imbalance, trial_after_fill_id
       FROM market_maker_protection_events WHERE market_id=${mid} AND state='trial'
-      ORDER BY id DESC LIMIT 1) t ON true)`;
+      ORDER BY id DESC LIMIT 1) t ON true
+    LEFT JOIN market_maker_trial_observations o ON o.trial_id=t.id)`;
 }
 
 export function trialConstraints(
@@ -54,10 +59,20 @@ export function trialConstraints(
       net: BigInt(policy.history.net),
       start: policy.start,
       limit: row.trialCap,
+      deadline: policy.required ? null : policy.deadline,
+      passed: policy.passed,
     },
+    supplyCaps: supplyCapsOf(row),
   };
 }
-export type TrialFacts = { total: bigint; net: bigint; start: number; limit: number };
+export type TrialFacts = {
+  total: bigint;
+  net: bigint;
+  start: number;
+  limit: number;
+  deadline: number | null;
+  passed: boolean;
+};
 /** Zero is a valid exhausted trial. Null means the fill history cannot
  * explain this inventory or exceeds the quantity approved for this trial. */
 export function trialRoom(book: BotBook, trial: TrialFacts): number | null {

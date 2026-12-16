@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { toaster } from '@/components/ui/toaster';
 import { CONTROL_KEY, controlDetailKey } from '@/hooks/use-market-maker-controls';
 import { adminMarketMakerKey } from '@/hooks/use-admin-market-maker';
+import { makerMetricsKey } from '@/hooks/use-market-maker-metrics';
 import {
   ApiError,
   isForAnotherAccount,
@@ -116,55 +117,77 @@ function expectNoForeignEffects(
 }
 
 describe('market-maker control mutation completion belongs to its submitting operator', () => {
-  it('refreshes a refused trial and never applies an old operator’s late approval (#420)', async () => {
-    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-    const close = vi.fn();
-    const refusal = vi.fn();
-    const snapshot: AdminMarketMaker = {
-      ...marketMaker,
-      operation: {
-        state: 'trial',
-        trialRequired: false,
-        fault: null,
-        trial: { limitQty: 5, filledQty: 0, liveQty: 0, remainingQty: 5 },
-      },
-    };
-    const error = new ApiError(409, {
-      code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED',
-      message: 'Changed',
-      details: { reason: 'stale' },
-    });
-    const send = vi
-      .fn<() => Promise<AdminMarketMaker>>()
-      .mockRejectedValueOnce(error)
-      .mockImplementationOnce(() => {
-        client.setQueryData(['me'], { id: 'admin-b' });
-        return Promise.resolve(snapshot);
-      })
-      .mockResolvedValue(snapshot);
-    const observer = new MutationObserver(
-      client,
-      controlWriteOptions(client, send, close, isForAnotherAccount, refusal, marketMaker.marketId),
-    );
-    try {
-      vi.mocked(toaster.create).mockClear();
-      client.setQueryData(['me'], { id: 'admin-a' });
-      client.setQueryData(balanceKey, marketMaker);
-      await expect(observer.mutate('admin-a')).rejects.toBe(error);
-      expect(client.getQueryState(balanceKey)?.isInvalidated).toBe(true);
-      expect(refusal).toHaveBeenLastCalledWith(copy.makerTrialChanged);
-      await observer.mutate('admin-a');
-      expect(client.getQueryData(balanceKey)).toEqual(marketMaker);
-      expect(close).not.toHaveBeenCalled();
-      expect(toaster.create).not.toHaveBeenCalled();
-      await observer.mutate('admin-b');
-      expect(client.getQueryData(balanceKey)).toEqual(snapshot);
-      expect(close).toHaveBeenCalledTimes(1);
-      expect(toaster.create).toHaveBeenCalledWith({ type: 'success', title: copy.makerTrialSaved });
-    } finally {
-      client.clear();
-    }
-  });
+  it.each(['trial', 'expand'] as const)(
+    'refreshes a refused %s and ignores the prior operator’s late approval (#420, #421)',
+    async (action) => {
+      const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+      const close = vi.fn();
+      const refusal = vi.fn();
+      const snapshot: AdminMarketMaker = {
+        ...marketMaker,
+        operation:
+          action === 'expand'
+            ? { state: null, fault: null, trialRequired: false }
+            : {
+                state: 'trial',
+                trialRequired: false,
+                fault: null,
+                trial: { limitQty: 5, filledQty: 0, liveQty: 0, remainingQty: 5 },
+              },
+      };
+      const error = new ApiError(409, {
+        code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED',
+        message: 'Changed',
+        details: { reason: 'stale' },
+      });
+      const send = vi
+        .fn<() => Promise<AdminMarketMaker>>()
+        .mockRejectedValueOnce(error)
+        .mockImplementationOnce(() => {
+          client.setQueryData(['me'], { id: 'admin-b' });
+          return Promise.resolve(snapshot);
+        })
+        .mockResolvedValue(snapshot);
+      const observer = new MutationObserver(
+        client,
+        controlWriteOptions(
+          client,
+          send,
+          close,
+          isForAnotherAccount,
+          refusal,
+          marketMaker.marketId,
+          action,
+        ),
+      );
+      try {
+        vi.mocked(toaster.create).mockClear();
+        client.setQueryData(['me'], { id: 'admin-a' });
+        client.setQueryData(balanceKey, marketMaker);
+        const metricsKey = makerMetricsKey('admin-a', marketMaker.marketId);
+        client.setQueryData(metricsKey, {});
+        await expect(observer.mutate('admin-a')).rejects.toBe(error);
+        expect(client.getQueryState(balanceKey)?.isInvalidated).toBe(true);
+        expect(client.getQueryState(metricsKey)?.isInvalidated).toBe(true);
+        expect(refusal).toHaveBeenLastCalledWith(
+          action === 'expand' ? copy.makerTrialExpandChanged : copy.makerTrialChanged,
+        );
+        await observer.mutate('admin-a');
+        expect(client.getQueryData(balanceKey)).toEqual(marketMaker);
+        expect(close).not.toHaveBeenCalled();
+        expect(toaster.create).not.toHaveBeenCalled();
+        await observer.mutate('admin-b');
+        expect(client.getQueryData(balanceKey)).toEqual(snapshot);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(toaster.create).toHaveBeenCalledWith({
+          type: 'success',
+          title: action === 'expand' ? copy.makerTrialExpandSaved : copy.makerTrialSaved,
+        });
+      } finally {
+        client.clear();
+      }
+    },
+  );
   it.each(['admin-b', undefined])(
     'ignores a late success after operator becomes %s',
     async (operator) => {

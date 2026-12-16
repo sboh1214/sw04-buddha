@@ -1,4 +1,10 @@
-import { checkMarketMakerProtection, marketMakerProtectionCandidates, type Db } from '@buddha/db';
+import {
+  checkMarketMakerProtection,
+  checkMarketMakerTrial,
+  marketMakerProtectionCandidates,
+  marketMakerTrialCandidates,
+  type Db,
+} from '@buddha/db';
 import { marketBookEvent, marketChannel } from '@buddha/shared';
 import { pino } from 'pino';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,10 +18,14 @@ vi.mock(import('@buddha/db'), async (importOriginal) => ({
   ...(await importOriginal()),
   marketMakerProtectionCandidates: vi.fn<typeof marketMakerProtectionCandidates>(),
   checkMarketMakerProtection: vi.fn<typeof checkMarketMakerProtection>(),
+  marketMakerTrialCandidates: vi.fn<typeof marketMakerTrialCandidates>(),
+  checkMarketMakerTrial: vi.fn<typeof checkMarketMakerTrial>(),
 }));
 
 const candidates = vi.mocked(marketMakerProtectionCandidates);
 const check = vi.mocked(checkMarketMakerProtection);
+const trials = vi.mocked(marketMakerTrialCandidates);
+const trialCheck = vi.mocked(checkMarketMakerTrial);
 const db = {} as Db;
 const now = new Date('2026-12-10T00:00:00Z');
 const entry = { generation: 7n, enteredAt: new Date(now.getTime() + 35), bookChanged: true };
@@ -41,9 +51,7 @@ function market(id: string): TickMarket {
 function harness(...markets: TickMarket[]) {
   const publish = vi.fn<Publish>().mockResolvedValue(undefined);
   const enqueueMarketMaker = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
-  const checks = createCheckTickChecks({ publish, enqueueMarketMaker }).filter(
-    ({ name }) => name === 'bot-order-expiry' || name === 'market-maker-protection',
-  );
+  const checks = createCheckTickChecks({ publish, enqueueMarketMaker });
   const tick = createCheckTick({
     db,
     checks,
@@ -54,10 +62,12 @@ function harness(...markets: TickMarket[]) {
   return { tick, publish, enqueueMarketMaker };
 }
 
-describe('market maker protection on the shared tick (#419)', () => {
+describe('market maker protection and trial observation on the shared tick (#419, #421)', () => {
   beforeEach(() => {
     candidates.mockReset().mockResolvedValue([]);
     check.mockReset().mockResolvedValue(entry);
+    trials.mockReset().mockResolvedValue([]);
+    trialCheck.mockReset().mockResolvedValue(null);
   });
 
   it('skips the batch read when no marked market is still trading', async () => {
@@ -70,9 +80,12 @@ describe('market maker protection on the shared tick (#419)', () => {
     expect(report.checks).toMatchObject([
       { name: 'bot-order-expiry', outcome: 'ok' },
       { name: 'market-maker-protection', outcome: 'ok' },
+      { name: 'market-maker-trial', outcome: 'ok' },
     ]);
     expect(candidates).not.toHaveBeenCalled();
     expect(check).not.toHaveBeenCalled();
+    expect(trials).not.toHaveBeenCalled();
+    expect(trialCheck).not.toHaveBeenCalled();
   });
 
   it('batches active markets once at DB time, without checking every market separately', async () => {
@@ -84,7 +97,13 @@ describe('market maker protection on the shared tick (#419)', () => {
       active.map((m) => m.id),
       now,
     );
+    expect(trials).toHaveBeenCalledExactlyOnceWith(
+      db,
+      active.map((m) => m.id),
+      now,
+    );
     expect(check).not.toHaveBeenCalled();
+    expect(trialCheck).not.toHaveBeenCalled();
   });
 
   it('rechecks only candidates and signals the locked timestamp and generation after commit', async () => {
@@ -124,7 +143,7 @@ describe('market maker protection on the shared tick (#419)', () => {
     candidates.mockResolvedValueOnce(['lost', 'ok']);
     check.mockRejectedValueOnce(new Error('lock timeout'));
     const report = await tick.runOnce();
-    expect(report.checks.at(-1)).toMatchObject({
+    expect(report.checks.find((item) => item.name === 'market-maker-protection')).toMatchObject({
       name: 'market-maker-protection',
       outcome: 'failed',
     });
@@ -134,5 +153,54 @@ describe('market maker protection on the shared tick (#419)', () => {
       marketBookEvent('ok', entry.enteredAt),
     );
     expect(enqueueMarketMaker).toHaveBeenCalledExactlyOnceWith('ok', entry.generation);
+  });
+
+  it('waits for protection, then announces trial cancellations only after commit', async () => {
+    const { tick, publish, enqueueMarketMaker } = harness(market('protected'), market('expired'));
+    candidates.mockResolvedValueOnce(['protected']);
+    const pendingProtection = Promise.withResolvers<null>();
+    check.mockReturnValueOnce(pendingProtection.promise);
+    trials.mockResolvedValueOnce(['expired']);
+    const pendingTimeout = Promise.withResolvers<typeof entry>();
+    trialCheck.mockReturnValueOnce(pendingTimeout.promise);
+    const pass = tick.runOnce();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(check).toHaveBeenCalledExactlyOnceWith(db, 'protected');
+    expect(trials).not.toHaveBeenCalled();
+    pendingProtection.resolve(null);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(trialCheck).toHaveBeenCalledExactlyOnceWith(db, 'expired');
+    expect(publish).not.toHaveBeenCalled();
+    expect(enqueueMarketMaker).not.toHaveBeenCalled();
+    pendingTimeout.resolve(entry);
+    await pass;
+    expect(publish).toHaveBeenCalledExactlyOnceWith(
+      marketChannel('expired'),
+      marketBookEvent('expired', entry.enteredAt),
+    );
+    expect(enqueueMarketMaker).toHaveBeenCalledExactlyOnceWith('expired', entry.generation);
+  });
+
+  it('isolates failed trial checks and skips expired candidates that passed before the lock', async () => {
+    const { tick, publish, enqueueMarketMaker } = harness(
+      market('lost'),
+      market('pass'),
+      market('safe'),
+    );
+    trials.mockResolvedValueOnce(['lost', 'pass', 'safe']);
+    trialCheck
+      .mockRejectedValueOnce(new Error('lock timeout'))
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...entry, bookChanged: false });
+    const report = await tick.runOnce();
+    expect(report.checks.at(-1)).toMatchObject({ name: 'market-maker-trial', outcome: 'failed' });
+    expect(tick.status().failures).toBe(1);
+    expect(trialCheck.mock.calls).toEqual([
+      [db, 'lost'],
+      [db, 'pass'],
+      [db, 'safe'],
+    ]);
+    expect(publish).not.toHaveBeenCalled();
+    expect(enqueueMarketMaker).toHaveBeenCalledExactlyOnceWith('safe', entry.generation);
   });
 });

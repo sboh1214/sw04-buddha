@@ -99,3 +99,4 @@ export * from './series.js';
 export * from './issue-draft-runs.js';
 export * from './series-plans.js';
 export * from './market-recommendations.js';
+export * from './market-maker-trial-observations.js';

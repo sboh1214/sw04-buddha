@@ -38,6 +38,7 @@ import {
   MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
   MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
   MARKET_MAKER_PROTECTION_SETTINGS,
+  MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
   TRADING_ANOMALY_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
@@ -1012,6 +1013,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING.key,
       MARKET_MAKER_LOSS_BUDGET_COIN_SETTING.key,
       ...Object.values(MARKET_MAKER_PROTECTION_SETTINGS).map((d) => d.key),
+      ...Object.values(MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS).map((d) => d.key),
       MARKET_MAKER_REDUCE_AT_BP_SETTING.key,
       MARKET_MAKER_HALT_AT_BP_SETTING.key,
       MARKET_MAKER_REDUCE_RATIO_BP_SETTING.key,
@@ -1028,8 +1030,8 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       ...retention.map((definition) => definition.key),
     ]);
     // 37 at launch + two price alerts, three supply caps, stage basis, four global limits,
-    // five protection thresholds, TTL and five Claude settings.
-    expect(RELEASE_SETTINGS.size).toBe(58);
+    // five protection thresholds, three trial observation values, TTL and five Claude settings.
+    expect(RELEASE_SETTINGS.size).toBe(61);
     const res = await t.app.inject({
       method: 'GET',
       url: BASE,
@@ -1240,13 +1242,16 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
           [MARKET_MAKER_PROTECTION_SETTINGS.biasBp, 10_000],
           [MARKET_MAKER_PROTECTION_SETTINGS.lossCoin, Number.MAX_SAFE_INTEGER],
           [MARKET_MAKER_PROTECTION_SETTINGS.holdSeconds, 2_147_483_647],
+          [MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS.windowSeconds, 2_147_483_647],
+          [MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS.minQty, 2_147_483_647],
+          [MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS.biasBp, 10_000, 0],
         ] as const
-      ).map(([definition, maximum]) => ({
+      ).map(([definition, maximum, minimum = 1]) => ({
         key: definition.key,
         label: definition.label,
         unit: definition.unit,
         description: definition.description,
-        valueSchema: expect.objectContaining({ type: 'integer', minimum: 1, maximum }) as unknown,
+        valueSchema: expect.objectContaining({ type: 'integer', minimum, maximum }) as unknown,
         status: 'undecided',
         value: null,
         updatedAt: null,

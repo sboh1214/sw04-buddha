@@ -6,7 +6,11 @@ import { lockOrderHolders } from './contracts.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { assertMarketMakerControlAdmin, MarketMakerControlError } from './market-maker-control.js';
-import { writeProtectionBeforeClose } from './market-maker-protection-signals.js';
+import {
+  trialExpansionSignal,
+  writeProtectionBeforeClose,
+} from './market-maker-protection-signals.js';
+import { latestTrial } from './market-maker-trial-observation.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { readMarketMakerStageSettings } from './market-maker-settings.js';
@@ -17,6 +21,7 @@ import {
   marketMakerLossWindows,
   marketMakerProtectionEvents,
   marketMakerRuntime,
+  marketMakerTrialObservations,
   markets,
   releaseSettings,
 } from './schema/index.js';
@@ -39,18 +44,15 @@ async function trialStageReady(tx: Tx) {
 
 /** #420. One current administrator approves one incident. No control
  * request is manufactured and no treasury or inventory value is reset. */
-export async function approveMarketMakerTrial(
-  tx: Tx,
-  input: {
-    marketId: string;
-    adminId: string;
-    baseVersion: number;
-    baseControlGeneration: string;
-    incidentKey: string;
-    reason: string;
-  },
-) {
-  const { marketId, adminId, incidentKey, baseVersion, baseControlGeneration } = input;
+type Decision = {
+  marketId: string;
+  adminId: string;
+  baseVersion: number;
+  baseControlGeneration: string;
+  reason: string;
+};
+async function verifyTrialDecision(tx: Tx, input: Decision) {
+  const { marketId, adminId, baseVersion, baseControlGeneration } = input;
   const reason = input.reason.trim();
   if (!reason || reason.length > 500) throw new MarketMakerControlError('approval');
   await lockMarket(tx, marketId);
@@ -88,6 +90,12 @@ export async function approveMarketMakerTrial(
     .from(marketMakerRuntime)
     .where(eq(marketMakerRuntime.marketId, marketId));
   if (!evidence?.valid) throw new MarketMakerControlError('assets');
+  return { runtime, config, market, evidence, risk, reason };
+}
+
+export async function approveMarketMakerTrial(tx: Tx, input: Decision & { incidentKey: string }) {
+  const { marketId, adminId, incidentKey, baseVersion, baseControlGeneration } = input;
+  const { runtime, config, market, evidence, risk, reason } = await verifyTrialDecision(tx, input);
   if (!evidence.key || evidence.key !== incidentKey) throw new MarketMakerControlError('stale');
   // No live quote may be silently reclassified as part of a new approval.
   for (const order of risk.liveOrders) {
@@ -119,7 +127,7 @@ export async function approveMarketMakerTrial(
       createdAt: performedAt,
     })
     .returning({ id: adminActions.id });
-  const inserted = await writeProtectionBeforeClose(tx, marketId, (savepoint) =>
+  const inserted = await writeProtectionBeforeClose(tx, marketId, 'event', (savepoint) =>
     savepoint.insert(marketMakerProtectionEvents).values({
       marketId,
       state: 'trial',
@@ -135,6 +143,19 @@ export async function approveMarketMakerTrial(
     }),
   );
   if (inserted === null) throw new MarketMakerControlError('close_passed');
+  await applyTrialDecision(tx, marketId, generation, controlGeneration, performedAt);
+  return { generation, bookChanged: risk.liveOrders.length > 0, performedAt };
+}
+
+/** M15-D23. Both approvals require a fresh crossing below and back above
+ * the loss threshold. Keep holdings and directional history intact. */
+async function applyTrialDecision(
+  tx: Tx,
+  marketId: string,
+  generation: bigint,
+  controlGeneration: bigint,
+  performedAt: Date,
+) {
   await tx.delete(marketMakerLossWindows).where(eq(marketMakerLossWindows.marketId, marketId));
   await tx
     .update(marketMakerRuntime)
@@ -147,5 +168,50 @@ export async function approveMarketMakerTrial(
       updatedAt: performedAt,
     })
     .where(eq(marketMakerRuntime.marketId, marketId));
-  return { generation, bookChanged: risk.liveOrders.length > 0, performedAt };
+}
+
+/** #421. The last successful trial remains capped until this separate decision. */
+export async function expandMarketMakerTrial(tx: Tx, input: Decision) {
+  const { marketId, adminId, baseVersion, baseControlGeneration } = input;
+  const { runtime, market, evidence, risk, reason } = await verifyTrialDecision(tx, input);
+  const trial = await latestTrial(tx, marketId);
+  if (
+    evidence.key ||
+    !runtime.desiredEnabled ||
+    runtime.state === 'error' ||
+    !trial?.window?.passedAt ||
+    risk.trialRemainingQty === undefined
+  )
+    throw new MarketMakerControlError('state');
+  const generation = runtime.generation + 1n,
+    controlGeneration = runtime.controlGeneration + 1n;
+  const [action] = await tx
+    .insert(adminActions)
+    .values({
+      adminId,
+      type: 'market_maker_trial_expand',
+      targetType: 'market',
+      targetId: marketId,
+      payload: { baseVersion, baseControlGeneration, trialId: String(trial.id), reason },
+    })
+    .returning({ id: adminActions.id, performedAt: adminActions.createdAt });
+  // 0120 stamps the decision after locking all signal inputs. A refusal
+  // rolls back this audit insert along with the rest of the decision.
+  const { performedAt } = action!;
+  if (market.closeAt <= performedAt) throw new MarketMakerControlError('close_passed');
+  if (await trialExpansionSignal(tx, marketId, risk.book, performedAt))
+    throw new MarketMakerControlError('state');
+  const expanded = await writeProtectionBeforeClose(tx, marketId, 'expansion', (savepoint) =>
+    savepoint
+      .update(marketMakerTrialObservations)
+      .set({
+        expansionActionId: action!.id,
+        expansionGeneration: generation,
+        expansionControlGeneration: controlGeneration,
+      })
+      .where(eq(marketMakerTrialObservations.trialId, trial.id)),
+  );
+  if (expanded === null) throw new MarketMakerControlError('close_passed');
+  await applyTrialDecision(tx, marketId, generation, controlGeneration, performedAt);
+  return { generation, bookChanged: false, performedAt };
 }

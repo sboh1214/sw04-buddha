@@ -47,7 +47,8 @@ const immediate = {
 
 it('distinguishes exhaustion from impossible or over-limit trial totals', () => {
   const book = { coin: 1_000n, invested: 1_000n, recovered: 0n, yesQty: 0, noQty: 0 };
-  const room = (total: bigint) => trialRoom(book, { total, net: 0n, start: 0, limit: 5 });
+  const room = (total: bigint) =>
+    trialRoom(book, { total, net: 0n, start: 0, limit: 5, deadline: null, passed: false });
   expect(room(10n)).toBe(0);
   expect(room(9n)).toBeNull();
   expect(room(12n)).toBeNull();

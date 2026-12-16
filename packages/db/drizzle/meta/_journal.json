@@ -841,6 +841,13 @@
       "when": 1797345303508,
       "tag": "0119_market_maker_trial_supply",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1797346709205,
+      "tag": "0120_market_maker_trial_observation",
+      "breakpoints": true
     }
   ]
 }

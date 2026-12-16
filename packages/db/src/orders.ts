@@ -56,6 +56,7 @@ import { readBotOrderTtlSeconds } from './market-maker-settings.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readMarketMakerRiskWithConfig } from './market-maker-risk.js';
 import { lossBudgetRoom } from './market-maker-loss-budget.js';
+import { observeTrialOrder, pinTrialCriteria } from './market-maker-trial-observation.js';
 import { pendingProtection } from './market-maker-protection.js';
 import { prepareMakerProtection } from './market-maker-protection-signals.js';
 import { prepareBotReservation, type CycleReservation } from './market-maker-reservation.js';
@@ -666,9 +667,24 @@ export async function placeOrder(
   // quantity, tighten protection or stop the match. Prelock that prefix and the single bot, not
   // every trader inside the submitted limit. Untimed books keep their exact lock set below.
   const incomingOwner = { id: owner.id, human: owner.human };
+  const trialCriteria =
+    !owner.human &&
+    snapshot?.kind === 'ready' &&
+    snapshot.trialRemainingQty !== undefined &&
+    !snapshot.trialPassed &&
+    snapshot.trialDeadline === undefined
+      ? await pinTrialCriteria(tx, options.registry)
+      : null;
   const protectionCheck =
     runtime?.desiredEnabled && snapshot?.kind === 'ready' && !snapshot.decreaseOnly
-      ? await prepareMakerProtection(tx, marketId, snapshot.book, config, options.registry)
+      ? await prepareMakerProtection(
+          tx,
+          marketId,
+          snapshot.book,
+          config,
+          options.registry,
+          snapshot.trialDeadline,
+        )
       : null;
   // Take the growth lock only after holder locks, before the final clock
   // read. A timed book may lose orders while a standalone placement waits.
@@ -919,6 +935,16 @@ export async function placeOrder(
       fill.incomingAccountType === 'market_maker' || fill.restingAccountType === 'market_maker',
   );
   if (makerFilled) await burnAvailableMarketMakerPairs(tx, marketId, `fill:${order.id}`);
+  // The last fill still belongs to this trial if it also causes protection.
+  if (
+    snapshot?.kind === 'ready' &&
+    !snapshot.decreaseOnly &&
+    snapshot.trialRemainingQty !== undefined &&
+    !snapshot.trialPassed &&
+    (makerFilled || (!owner.human && isLiveOrderStatus(order.status)))
+  ) {
+    await observeTrialOrder(tx, marketId, order, made, !owner.human, trialCriteria);
+  }
   // #419. A batch shares one execution timestamp and a final projection.
   // Releasing any new unsafe remainder must precede the next intake.
   const entry =

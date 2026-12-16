@@ -442,7 +442,11 @@ export * from './market-maker-recall-attempts.js';
 export * from './market-maker-metrics.js';
 
 export * from './market-maker-control.js';
-export { approveMarketMakerTrial } from './market-maker-trial.js';
+export { approveMarketMakerTrial, expandMarketMakerTrial } from './market-maker-trial.js';
+export {
+  marketMakerTrialCandidates,
+  checkMarketMakerTrial,
+} from './market-maker-trial-observation.js';
 export * from './trading-anomalies.js';
 
 export * from './fill-classification.js';
