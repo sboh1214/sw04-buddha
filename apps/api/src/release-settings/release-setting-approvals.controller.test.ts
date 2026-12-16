@@ -15,6 +15,7 @@ import {
   CLAUDE_DAILY_DRAFT_LIMIT,
   CLAUDE_GENERATION_SETTINGS,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
+  MARKET_MAKER_PROTECTION_SETTINGS,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
   type ReleaseSetting,
@@ -318,6 +319,33 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
   });
 
   describe('봇 운영 values (M15-Q7, ADR-0235 결정 5)', () => {
+    it('records five independent protection values with a reason and a separate launch approval each (#419)', async () => {
+      const { windowSeconds, minQty, biasBp, lossCoin, holdSeconds } =
+        MARKET_MAKER_PROTECTION_SETTINGS;
+      for (const [{ key }, value] of [
+        [windowSeconds, 60],
+        [minQty, 30],
+        [biasBp, 8_000],
+        [lossCoin, 3_500],
+        [holdSeconds, 3],
+      ] as const) {
+        expect((await patch(key, { status: 'test', value })).statusCode).toBe(400);
+        expect(await rowOf(key)).toBeUndefined();
+        const res = await patch(key, { status: 'test', value, reason: '보호 신호 시험' });
+        expect(res.statusCode, res.body).toBe(200);
+        expect(data<ReleaseSettingChangeResult>(res)).toMatchObject({
+          outcome: 'applied',
+          setting: { key, status: 'test', value },
+          request: null,
+        });
+        const pending = await request(key, { status: 'approved', value, reason: '출시 기준' });
+        expect(pending.basis).toBe('approved_target');
+        expect(await rowOf(key)).toMatchObject({ status: 'test', value, updatedBy: a.id });
+        expect((await decide(pending.id, 'approve', b)).statusCode).toBe(200);
+        expect(await rowOf(key)).toMatchObject({ status: 'approved', value, updatedBy: b.id });
+      }
+    });
+
     it('lets one admin change the stage basis with a reason and requires two to approve it (#412)', async () => {
       const { key } = MARKET_MAKER_USE_PLANNED_RISK_SETTING;
       expect((await patch(key, { status: 'test', value: true })).statusCode).toBe(400);

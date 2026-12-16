@@ -54,8 +54,10 @@ import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { readBotOrderTtlSeconds } from './market-maker-settings.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
-import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { readMarketMakerRiskWithConfig } from './market-maker-risk.js';
 import { lossBudgetRoom } from './market-maker-loss-budget.js';
+import { pendingProtection } from './market-maker-protection.js';
+import { prepareMakerProtection } from './market-maker-protection-signals.js';
 import { prepareBotReservation, type CycleReservation } from './market-maker-reservation.js';
 import { cancelOrder } from './order-cancel.js';
 import { lastFillOf, newHumanParticipants, recordFillStats } from './market-stats.js';
@@ -159,6 +161,8 @@ export type PlaceOrderResult =
       touched: PlaceOrderTouched;
       /** Internal MM remainder cancellations; a zero-fill cancellation still changes the book. */
       cancelledBotOrderIds: string[];
+      /** #419. Protection can expire a bot quote without any fill or cancellation. */
+      protectionChangedBook?: boolean;
       /** Internal durable refresh trigger, only when this intake changed the MM's fills/reservations. */
       marketMakerGeneration?: bigint;
       /**
@@ -627,10 +631,10 @@ export async function placeOrder(
   const liveBook = await readLiveBook(tx, marketId);
   // Every writer of these market-specific funds, positions and orders holds this market lock.
   // Human-only legacy markets need no MM configuration or funds to keep trading.
-  const snapshot =
+  const { snapshot, config } =
     !owner.human || liveBook.some((order) => !order.owner.human)
-      ? await readMarketMakerRiskSnapshot(tx, marketId, liveBook)
-      : null;
+      ? await readMarketMakerRiskWithConfig(tx, marketId, liveBook)
+      : { snapshot: null, config: null };
   if (snapshot?.kind === 'inconsistent') {
     // Do not normalize damaged assets into zero funds, or release their locks. The existing
     // reconciliation audit records/holds the mismatch; this intake makes no asset change.
@@ -662,11 +666,19 @@ export async function placeOrder(
   // quantity, tighten protection or stop the match. Prelock that prefix and the single bot, not
   // every trader inside the submitted limit. Untimed books keep their exact lock set below.
   const incomingOwner = { id: owner.id, human: owner.human };
+  const protectionCheck =
+    runtime?.desiredEnabled && snapshot?.kind === 'ready' && !snapshot.decreaseOnly
+      ? await prepareMakerProtection(tx, marketId, snapshot.book, config, options.registry)
+      : null;
   // Take the growth lock only after holder locks, before the final clock
   // read. A timed book may lose orders while a standalone placement waits.
   let admission: Awaited<ReturnType<typeof prepareBotReservation>> | undefined;
   let lockedAt: Date | undefined;
-  if (participants.some((order) => order.expiresAt !== undefined)) {
+  if (
+    protectionCheck?.biasedAt ||
+    protectionCheck?.deadline != null ||
+    participants.some((order) => order.expiresAt !== undefined)
+  ) {
     const humanPlan = planIntakeMatch(
       participants.filter((order) => order.owner.human),
       input,
@@ -690,10 +702,32 @@ export async function placeOrder(
       );
     lockedAt = await clockTimestamp(tx);
   }
-  const book = lockedAt === undefined ? participants : executableBookAt(participants, lockedAt);
+  const executable =
+    lockedAt === undefined ? participants : executableBookAt(participants, lockedAt);
+  const biasedAtEntry = !!(
+    lockedAt &&
+    protectionCheck?.biasedAt &&
+    (await protectionCheck.biasedAt(lockedAt))
+  );
+  const pending =
+    snapshot?.kind === 'ready'
+      ? pendingProtection(
+          executable,
+          snapshot,
+          biasedAtEntry && protectionCheck ? { ...protectionCheck, deadline: 0 } : protectionCheck,
+          lockedAt,
+        )
+      : null;
+  const book = pending?.book ?? executable;
   const risk =
     snapshot?.kind === 'ready' && !stopped
-      ? planRiskIntakeMatch(book, input, market.widthTicks, incomingOwner, snapshot)
+      ? planRiskIntakeMatch(
+          book,
+          input,
+          market.widthTicks,
+          incomingOwner,
+          pending?.risk ?? snapshot,
+        )
       : null;
   if (risk?.kind === 'bot_risk_rejected') return { kind: 'bot_risk_rejected', reason: risk.reason };
   const plan =
@@ -885,10 +919,34 @@ export async function placeOrder(
       fill.incomingAccountType === 'market_maker' || fill.restingAccountType === 'market_maker',
   );
   if (makerFilled) await burnAvailableMarketMakerPairs(tx, marketId, `fill:${order.id}`);
-  const refresh =
-    makerFilled || cancelledBotOrderIds.length > 0
-      ? await requestMarketMakerRefresh(tx, marketId)
+  // #419. A batch shares one execution timestamp and a final projection.
+  // Releasing any new unsafe remainder must precede the next intake.
+  const entry =
+    (makerFilled || pending) &&
+    runtime &&
+    protectionCheck &&
+    snapshot?.kind === 'ready' &&
+    !snapshot.decreaseOnly &&
+    risk?.kind === 'planned'
+      ? await protectionCheck.observe({
+          at,
+          after: risk.projectedBook,
+          biasedAtEntry,
+          ...(pending ? { discard: pending.discard } : {}),
+          liquidityVersion: snapshot.configVersion,
+          controlGeneration: runtime.controlGeneration,
+        })
       : null;
+  if (entry) cancelledBotOrderIds.push(...entry.cancelledOrderIds);
+  const refresh =
+    entry ??
+    (makerFilled || cancelledBotOrderIds.length > 0
+      ? await requestMarketMakerRefresh(tx, marketId)
+      : null);
+  const finalOrder =
+    entry?.cancelledOrderIds.includes(order.id) || entry?.expiredOrderIds.includes(order.id)
+      ? (await tx.select().from(orders).where(eq(orders.id, order.id)))[0]!
+      : order;
 
   const stats =
     made.length === 0
@@ -914,11 +972,12 @@ export async function placeOrder(
   if (admission?.lossBudget != null) await lossBudgetRoom(tx, admission.lossBudget);
   return {
     kind: 'placed',
-    order,
+    order: finalOrder,
     fills: made,
     stats,
     touched: await touchedOf(tx, marketId, lastEntry, touchedPositions),
     cancelledBotOrderIds,
+    ...(entry?.bookChanged ? { protectionChangedBook: true } : {}),
     ...(refresh === null ? {} : { marketMakerGeneration: refresh.generation }),
     notifications: [
       ...restingFillNotificationInputs({ marketTitle: row.title, at, fills: restingFills }),
@@ -931,7 +990,7 @@ export async function placeOrder(
  * Whether an intake changed the market's live book, so its public book changed (#179: the caller
  * publishes `market:book` after COMMIT): a new order that rests, or any fill (a resting order
  * filled or partly filled), or an MM remainder cancelled by #128. Even an immediate order that
- * filled nothing may cancel an unsafe MM remainder. Every answer that writes nothing leaves
+ * filled nothing may cancel or expire an unsafe MM remainder. Every answer that writes nothing leaves
  * the book unchanged.
  * `market:trade` and `market:tick` follow the result's `fills` and `stats` (#121).
  */
@@ -940,6 +999,7 @@ export function placeOrderChangedBook(result: PlaceOrderResult): boolean {
     result.kind === 'placed' &&
     (result.fills.length > 0 ||
       isLiveOrderStatus(result.order.status) ||
+      result.protectionChangedBook === true ||
       result.cancelledBotOrderIds.length > 0)
   );
 }

@@ -89,6 +89,12 @@ const M15_KEY_VALUES: readonly KeyValue[] = [
   // #415: the first allocation starts with no loss. Even crossing 1 Coin
   // after opening cannot change an unmarked market's subsequent quotes.
   { key: 'market_maker.loss_budget_coin', value: 1, status: 'test' },
+  // #419: even the first directional fill must not protect an unmarked market.
+  { key: 'market_maker.protection_window_seconds', value: 60, status: 'test' },
+  { key: 'market_maker.protection_min_qty', value: 1, status: 'test' },
+  { key: 'market_maker.protection_bias_bp', value: 1, status: 'test' },
+  { key: 'market_maker.protection_loss_coin', value: 1, status: 'test' },
+  { key: 'market_maker.protection_hold_seconds', value: 1, status: 'test' },
   // #424 (ADR-0215 I-6): an unmarked market ignores even an approved order lifetime.
   BOT_TTL,
 ];
