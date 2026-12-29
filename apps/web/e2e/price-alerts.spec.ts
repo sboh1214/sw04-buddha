@@ -1,8 +1,7 @@
-import { type APIRequestContext, type APIResponse, type Page } from '@playwright/test';
+import type { APIRequestContext, APIResponse, Page } from '@playwright/test';
 import type { WatchState } from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
-  type ReleaseSettingAdmins,
   changeReleaseSettingAs,
   createOpenMarket,
   createScheduledMarket,
@@ -14,8 +13,9 @@ import {
   meOf,
   notificationRow,
   pauseMarket,
-  seedAdminContexts,
+  seedAdminContext,
   signUp,
+  soonAt,
   test,
   toastsOf,
   watchThroughApi,
@@ -29,10 +29,10 @@ import { notificationFixture } from './notification-fixture';
  * before its close, with the rule line in force under it — or '준비 중' in its place while the two
  * release settings are not both '승인됨' — and the alert's row in MY › 알림.
  *
- * The spec owns the two settings for its own run (ADR-0183 I-20): `beforeAll` has the two seed
- * admins put both to '승인됨' with the spec's values (1%p, 1시간 — the smallest each takes, never a
- * launch value: 146-13 leaves those to a later ADR), and `afterAll` has one admin step each down to
- * 시험값 with the same value (one admin, `status_only`), so no '승인됨' outlives the run in an e2e
+ * The spec owns the two settings for its own run (ADR-0183 I-20): `beforeAll` has the seed
+ * admin put both to '승인됨' with the spec's values (1%p, 1시간 — the smallest each takes, never the
+ * launch values), and `afterAll` steps each down to
+ * 시험값 with the same value, so no '승인됨' outlives the run in an e2e
  * or development database (docs/SETTINGS.md '상태'). Every expected rule line is built from these
  * constants. The global setup enters neither.
  *
@@ -65,7 +65,6 @@ const RULE_LINE = copy.priceAlertRule
   .replace('{interval}', String(E2E_VALUES[INTERVAL_KEY]));
 
 /** The change record's reasons (1..500 characters). */
-const REQUEST_REASON = 'e2e: price-alerts.spec의 가격 변동 알림 값';
 const APPROVAL_REASON =
   'e2e: price-alerts.spec가 제 시험 동안 넣는 가격 변동 알림 값(끝에서 시험값으로 내린다)';
 const STEP_DOWN_REASON = 'e2e: price-alerts.spec가 끝나며 시험값으로 내린다';
@@ -73,24 +72,23 @@ const STEP_DOWN_REASON = 'e2e: price-alerts.spec가 끝나며 시험값으로 �
 /** How far ahead of its making the close-time test's market closes: room to open it and look. */
 const CLOSE_IN_MS = 40_000;
 
-/** Both keys '승인됨' with the spec's values: two admins each (ADR-0175 rule 2). */
-async function approveRule(admins: ReleaseSettingAdmins): Promise<void> {
+/** Both keys '승인됨' with the spec's values. */
+async function approveRule(admin: APIRequestContext): Promise<void> {
   for (const key of PRICE_ALERT_KEYS) {
-    await changeReleaseSettingAs(
-      admins,
-      key,
-      { status: 'approved', value: E2E_VALUES[key], reason: REQUEST_REASON },
-      APPROVAL_REASON,
-    );
+    await changeReleaseSettingAs(admin, key, {
+      status: 'approved',
+      value: E2E_VALUES[key],
+      reason: APPROVAL_REASON,
+    });
   }
 }
 
-/** `key` stepped down from '승인됨' to 시험값 with the same value: one admin, at once (331-5). */
+/** `key` stepped down from '승인됨' to 시험값 with the same value. */
 async function stepDown(
-  admins: ReleaseSettingAdmins,
+  admin: APIRequestContext,
   key: (typeof PRICE_ALERT_KEYS)[number],
 ): Promise<void> {
-  await changeReleaseSettingAs(admins, key, {
+  await changeReleaseSettingAs(admin, key, {
     status: 'test',
     value: E2E_VALUES[key],
     reason: STEP_DOWN_REASON,
@@ -148,20 +146,20 @@ test.describe('관심 시장 가격 변동 알림 (#146)', () => {
   test.describe.configure({ mode: 'default' });
 
   test.beforeAll(async ({ playwright }, testInfo) => {
-    const admins = await seedAdminContexts(playwright.request, testInfo.project.use.baseURL);
+    const admin = await seedAdminContext(playwright.request, testInfo.project.use.baseURL);
     try {
-      await approveRule(admins);
+      await approveRule(admin);
     } finally {
-      await admins.dispose();
+      await admin.dispose();
     }
   });
 
   test.afterAll(async ({ playwright }, testInfo) => {
-    const admins = await seedAdminContexts(playwright.request, testInfo.project.use.baseURL);
+    const admin = await seedAdminContext(playwright.request, testInfo.project.use.baseURL);
     try {
-      for (const key of PRICE_ALERT_KEYS) await stepDown(admins, key);
+      for (const key of PRICE_ALERT_KEYS) await stepDown(admin, key);
     } finally {
-      await admins.dispose();
+      await admin.dispose();
     }
   });
 
@@ -276,16 +274,14 @@ test.describe('관심 시장 가격 변동 알림 (#146)', () => {
   test('한 관리자가 한 값을 승인됨에서 시험값으로 내리면 상세와 MY의 스위치 자리가 준비 중 줄이 되고, 켜 둔 값은 남아 다시 승인하면 켜진 스위치로 돌아온다', async ({
     page,
     admin,
-    secondAdmin,
   }) => {
-    const admins = { requester: admin, approver: secondAdmin };
     await signUp(page, freshEmail());
     const market = await createOpenMarket(admin);
     await watchThroughApi(page, market.id);
     expect((await sendPriceAlert(page.request, market.id, true)).status()).toBe(200);
     try {
       // --- One admin steps the threshold down at once: no rule, alerts stop (146-4, 146-16).
-      await stepDown(admins, THRESHOLD_KEY);
+      await stepDown(admin, THRESHOLD_KEY);
       await openDetail(page, market.slug);
       await expect(page.getByTestId('watch-button')).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByTestId('price-alert-preparing')).toHaveText(
@@ -305,10 +301,10 @@ test.describe('관심 시장 가격 변동 알림 (#146)', () => {
         priceAlertRule: null,
       });
     } finally {
-      await approveRule(admins);
+      await approveRule(admin);
     }
 
-    // --- Approved again (two admins): the switch is back, still on, with the rule line.
+    // --- Approved again: the switch is back, still on, with the rule line.
     await openDetail(page, market.slug);
     await expect(detailBox(page)).toBeChecked();
     await expect(page.getByTestId('price-alert-rule')).toHaveText(RULE_LINE);
@@ -338,7 +334,7 @@ test.describe('관심 시장 가격 변동 알림 (#146)', () => {
   }) => {
     test.slow(); // the close is waited out
     await signUp(page, freshEmail());
-    const closeAt = new Date(Date.now() + CLOSE_IN_MS).toISOString();
+    const closeAt = soonAt(CLOSE_IN_MS);
     const market = await createOpenMarket(admin, { closeAt });
     await watchThroughApi(page, market.id);
     expect((await sendPriceAlert(page.request, market.id, true)).status()).toBe(200);

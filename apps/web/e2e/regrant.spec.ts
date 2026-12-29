@@ -258,6 +258,43 @@ test.describe('재지급 (#74)', () => {
     await expect(card.getByTestId('regrant-amount')).toHaveCount(0);
     await expect(card.getByTestId('regrant-refusal')).toHaveCount(0);
     await expect(card.getByTestId('regrant-apply')).toBeDisabled();
+    await page.unroute(`**${STATUS}`);
+
+    // An answer that never came is said as unknown, not as a refusal, and '다시 확인' sends the same
+    // request id: the API then names the re-grant the lost request gave. Drawn from made answers.
+    const keys: (string | undefined)[] = [];
+    await page.route(`**${STATUS}`, async (route) => {
+      const request = route.request();
+      if (request.method() === 'GET') {
+        const response = await route.fetch();
+        const body = (await response.json()) as { data: RegrantStatus };
+        // As the lost grant leaves it: the button off, whatever the outcome is.
+        body.data = { ...body.data, eligible: keys.length === 0, refusals: [] };
+        if (keys.length > 0) body.data.refusals = ['live_orders'];
+        return route.fulfill({ response, json: body });
+      }
+      keys.push(request.headers()['idempotency-key']);
+      if (keys.length === 1) return route.abort();
+      const replayed: ApplyRegrantResult = {
+        regrant: {
+          id: crypto.randomUUID(),
+          amountCoin: String(values.amountCoin),
+          createdAt: new Date().toISOString(),
+        },
+        replayed: true,
+      };
+      return route.fulfill({ json: { data: replayed } });
+    });
+    await page.reload();
+    await card.getByTestId('regrant-apply').click();
+    await expect(card.getByTestId('regrant-error')).toContainText(copy.regrantUnknown);
+    await expect(card.getByTestId('regrant-apply')).toBeDisabled();
+    await expect(card.getByTestId('regrant-refusal-link')).toHaveAttribute('href', '/my/orders');
+    await card.getByTestId('regrant-check-again').click();
+    await expect(card.getByTestId('regrant-replayed')).toContainText(copy.regrantReplayedTail);
+    await expect(card.getByTestId('regrant-error')).toHaveCount(0);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
   });
 
   test('가용 코인을 기준까지 쓴 회원은 대기 주문이 있는 동안 거절되고, 주문을 취소하면 지갑에서 한 번 신청해 바로 받으며, 같은 요청 ID는 한 번만 준다', async ({
@@ -303,7 +340,11 @@ test.describe('재지급 (#74)', () => {
       const reasons = card.getByTestId('regrant-refusal');
       await expect(reasons).toHaveCount(1);
       await expect(reasons).toHaveAttribute('data-reason', 'live_orders');
-      await expect(reasons).toHaveText(copy.regrantRefusalLiveOrders);
+      await expect(reasons).toHaveText(copy.regrantRefusalLiveOrders + copy.regrantToOrders);
+      await expect(reasons.getByTestId('regrant-refusal-link')).toHaveAttribute(
+        'href',
+        '/my/orders',
+      );
       await expect(card.getByTestId('regrant-apply')).toBeDisabled();
 
       // --- Cancelled, its lock back (still at the threshold or under): the button is on.

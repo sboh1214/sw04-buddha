@@ -7,7 +7,6 @@ import {
   adminAccount,
   createDraftMarket,
   createOpenMarket,
-  detailCopyTestId,
   expect,
   fillTimeInputs,
   freshTag,
@@ -23,23 +22,22 @@ import {
 } from './helpers';
 
 /**
- * 규칙 항목 (#23, ADR-0097; ADR-0093 decision 2 #172 items 7–10 and decision 3's #23 rows; #173
- * item 9; #400, ADR-0221): an operator writes a market's rules on the market form one item at a
- * time — 배경, the YES and NO 쉬운 설명, the YES and NO conditions, the 사건 기한 in KST, the 1차
- * 출처's name and http(s) address, up to three 대체 출처 in priority order (위로·아래로 move one, 추가
- * is off at three) with the condition for switching to them, the 판정 기준 시점, the 장기 지연 기한 in
- * days and the 취소·연기·자료 미발표 처리 — under which the 조기 결과 공개 sentence and the VOID payout
- * stand fixed. A draft saves with any of them blank or half a source, and its detail names
- * what 검수 제출 still needs — off until then, and refused by the API naming the same (#78); an
- * address that is not http(s) and a fallback row left empty are refused under their inputs, the
- * empty row's refusal going as it is typed into. Once every item is filled the notice goes and the
- * market opens through the review (submitted, then approved by the second admin past its scheduled
- * open — #21, ADR-0100). Open, its items are rule version items that change by a supplement alone
- * (#80, ADR-0101): the form shows them off, the API refuses a PATCH of one, and a supplement may
- * not empty one it had (rule-versions.spec.ts takes a supplement through the screens). 빼기 takes a
- * fallback out, and the last one out takes the switch condition with it: the market saves with no
- * fallback and a blank condition. The market's times (#22) are filled in with the rule items, as
- * the review needs them too (market-times.spec.ts takes them through the form).
+ * 규칙 항목 (#23, ADR-0097; ADR-0093 decision 2 #172 items 7–10 and decision 3's #23 rows; #173 item 9;
+ * #400, ADR-0221): an operator writes a market's rules on the market form one item at a time — 배경,
+ * the YES and NO 쉬운 설명, the YES and NO conditions, the 사건 기한 in KST, the 1차 출처's name and http(s)
+ * address, up to three 대체 출처 in priority order (위로·아래로 move one, 추가 is off at three) with the
+ * condition for switching to them, the 판정 기준 시점, the 장기 지연 기한 in days and the 취소·연기·자료 미발표 처리 —
+ * under which the 조기 결과 공개 sentence and the VOID payout stand fixed. A draft saves with any of them
+ * blank or half a source, and its detail names what 검수 제출 still needs — off until then, and refused
+ * by the API naming the same (#78); an address that is not http(s) and a fallback row left empty
+ * are refused under their inputs, the empty row's refusal going as it is typed into. Once every
+ * item is filled the notice goes and the market opens through the review (submitted, then approved
+ * past its scheduled open — #21, ADR-0100). Open, its items are rule version items that change by a
+ * supplement alone (#80, ADR-0101): the form shows them off, the API refuses a PATCH of one, and a
+ * supplement may not empty one it had (rule-versions.spec.ts takes a supplement through the
+ * screens). 빼기 takes a fallback out, and the last one out takes the switch condition with it: the
+ * market saves with no fallback and a blank condition. The market's times (#22) are filled in with
+ * the rule items, as the review needs them too (market-times.spec.ts takes them through the form).
  *
  * A visitor who is not signed in reads every item on the detail's 규칙 but the 쉬운 설명, in the form's
  * order and all of it at once — nothing folds (decision 3 '#23 문장 길이와 표시') — with each
@@ -109,7 +107,7 @@ const RULE_ROWS = [
 /**
  * What the open-items check names of a draft made on the form with no time but the close (#22):
  * the scheduled judgement. The 판정 기준 시간대 is pre-filled (#172 item 11), and the scheduled open
- * is a draft's choice since #404 (ADR-0226; M15-D11), so neither is.
+ * is a draft's choice (#404, ADR-0226), so neither is.
  */
 const MISSING_TIMES = [copy.openItemScheduledJudgementAt];
 
@@ -147,7 +145,8 @@ test.describe('규칙 항목', () => {
     browser,
     page,
     request,
-    secondAdmin,
+    // The 담당 관리자 the open market is handed over to.
+    otherAdmin,
   }) => {
     const own = `r${freshTag()}`;
     const title = `E2E 규칙 항목 ${own}`;
@@ -423,8 +422,8 @@ test.describe('규칙 항목', () => {
       );
       expect(kstLocalOf(stored.eventDeadline ?? '')).toBe(eventDeadline);
 
-      // --- 검수 제출 is on now; submitted, and approved by the second admin past its scheduled
-      // open, the market opens at once (#21, ADR-0100).
+      // --- 검수 제출 is on now; submitted, and approved past its scheduled open, the market opens
+      // (#21, ADR-0100).
       await expect(submit).toBeEnabled();
       await openThroughReview(admin, marketId);
       await adminPage.reload();
@@ -492,19 +491,19 @@ test.describe('규칙 항목', () => {
         copy.errMarketAssignedAdminUnchanged,
       );
       await expect(confirm).toBeDisabled();
-      const secondId = await accountIdOf(secondAdmin);
-      await pick.selectOption(secondId);
+      const otherId = await accountIdOf(otherAdmin);
+      await pick.selectOption(otherId);
       await expect(confirm).toBeDisabled();
       await dialog.getByTestId('market-assigned-admin-reason').fill(`담당 교대 ${own}`);
       await confirm.click();
       await expect(adminPage.getByText(copy.adminMarketAssignedAdminChanged)).toBeVisible();
-      await expect(assigned).toHaveText((await meOf(secondAdmin)).profile.nickname);
+      await expect(assigned).toHaveText((await meOf(otherAdmin)).profile.nickname);
       await expect(adminPage.getByTestId('market-detail-status')).toHaveText(copy.marketStatusOpen);
       expect(
         await dataOf<{ status: string; assignedAdmin: unknown }>(
           await admin.get(`/api/v1/admin/markets/${marketId}`),
         ),
-      ).toMatchObject({ status: 'open', assignedAdmin: { id: secondId, source: 'assigned' } });
+      ).toMatchObject({ status: 'open', assignedAdmin: { id: otherId } });
     } finally {
       await adminContext.close();
     }
@@ -514,7 +513,7 @@ test.describe('규칙 항목', () => {
     // order, all of it drawn at once, nothing in it that folds.
     await page.goto(`/markets/${slug}`);
     await expect(page.getByTestId('watch-button')).toBeVisible();
-    const backgroundId = detailCopyTestId(page, 'market-background');
+    const backgroundId = 'market-background';
     await expect(page.getByTestId(`${backgroundId}-text`)).toHaveText(background);
     // Its 근거 링크 under it (#401): each address as its text, in a new tab, no referrer or follow.
     const linkList = page.getByTestId(`${backgroundId}-links`);
@@ -525,7 +524,7 @@ test.describe('규칙 항목', () => {
       await expect(anchor).toHaveAttribute('target', '_blank');
       await expect(anchor).toHaveAttribute('rel', 'noopener noreferrer nofollow');
     }
-    const id = detailCopyTestId(page, 'market-rules');
+    const id = 'market-rules';
     const rules = page.getByTestId(id);
     await expect(rules.getByRole('heading', { level: 2 })).toHaveText(copy.rulesSectionTitle);
     await expect(rules.locator('dt')).toHaveText(RULE_ROWS);
@@ -677,7 +676,7 @@ test.describe('규칙 항목', () => {
 
     await page.goto(`/markets/${market.slug}`);
     await expect(page.getByTestId('watch-button')).toBeVisible();
-    const id = detailCopyTestId(page, 'market-rules');
+    const id = 'market-rules';
     await expect(page.getByTestId(id).locator('dt')).toHaveText(
       RULE_ROWS.filter((row) => row !== copy.rulesFallbackCondition),
     );

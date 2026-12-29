@@ -4,10 +4,9 @@ import { copy } from '../src/copy';
 import { formatKst } from '../src/lib/datetime';
 import {
   adminAccount,
-  approveSupplementAsReviewer,
+  approveSupplement,
   closeMarket,
   createOpenMarket,
-  detailCopyTestId,
   documentSurvived,
   expect,
   kstLocalOf,
@@ -15,7 +14,6 @@ import {
   markDocument,
   meOf,
   requestSupplement,
-  secondAdminAccount,
   sendSupplement,
   sendSupplementDecision,
   signIn,
@@ -24,26 +22,24 @@ import {
 } from './helpers';
 
 /**
- * 규칙 버전과 보충 (#80, ADR-0101; ADR-0093 decision 2 #172 items 6·7·14·15, decision 3 '#80 보충의
- * 형태', ADR-0098 A2): the open records the content the review locked as rule v1, and a signed-out
- * visitor reads it on the detail's 규칙 버전 card — 현재 v1, 개장 때 고정. After the open the market's
- * rule version items — the question, the rule items and the times — change by a supplement alone:
- * an admin writes the new text of the items to change, the reason and the 정산 영향 검토 on the
- * admin detail's 규칙 보충 form, which says a change of meaning is no supplement (AC 8); the request
- * changes nothing and waits in 규칙 보충 대기 for another admin. Its requester may not decide it —
- * 승인·반려 are off under a note, and the API refuses them — and alone may retract it. Another
- * admin approves it on the same detail: the market takes the new text as its next version, and a
- * visitor's open detail follows without a reload — 현재 v2, and in the history the reason and each
- * changed item's text before and after, every earlier version's full text in a disclosure — with
- * no admin's name and no 정산 영향 검토. A reviewer who reads a change of meaning rejects it as 의미
- * 변경 and the rules stay as they were — stopping trading is the pause the admin detail then offers
- * (#114, pause.spec.ts). Once the market is closed nothing is supplemented or approved; a request
- * still waiting ends only by its 반려 or 철회, and the history stays public.
+ * 규칙 버전과 보충 (#80, ADR-0101; ADR-0093 decision 2 #172 items 6·7·14·15, decision 3 '#80 보충의 형태',
+ * ADR-0098 A2): the open records the content the review locked as rule v1, and a signed-out visitor
+ * reads it on the detail's 규칙 버전 card — 현재 v1, 개장 때 고정. After the open the market's rule version
+ * items — the question, the rule items and the times — change by a supplement alone: an admin
+ * writes the new text of the items to change, the reason and the 정산 영향 검토 on the admin detail's 규칙
+ * 보충 form, which says a change of meaning is no supplement (AC 8); the request changes nothing and
+ * waits in 운영 대기열's 규칙 보충 승인 대기 for its 승인. Any admin decides it, the one who asked included; its
+ * requester alone may retract it. Approved on the same detail, the market takes the new text as its
+ * next version, and a visitor's open detail follows without a reload — 현재 v2, and in the history
+ * the reason and each changed item's text before and after, every earlier version's full text in a
+ * disclosure — with no admin's name and no 정산 영향 검토. A supplement that changes the meaning is
+ * rejected as 의미 변경 and the rules stay as they were — stopping trading is the pause the admin
+ * detail then offers (#114, pause.spec.ts). Once the market is closed nothing is supplemented or
+ * approved; a request still waiting ends only by its 반려 or 철회, and the history stays public.
  *
- * Admin 1 (`admin`) makes, opens and asks for every supplement here, so admin 2 — `secondAdmin`,
- * or the reviewer `admin` is paired with (helpers.ts `approveSupplementAsReviewer`) — is the one
- * who decides it, as on any database with the two seed admins. No market here has an announcement
- * time, so the lead close never depends on the release setting (docs/SETTINGS.md).
+ * One admin (`admin`) makes, opens, asks for and decides everything here; the other
+ * (`otherAdmin`) only tries the 철회 of a request that is not theirs. No market here has an
+ * announcement time, so the lead close never depends on the release setting (docs/SETTINGS.md).
  *
  * Every refusal's details and order, the records (the version rows, the one `rules_supplemented`
  * event, the admin actions), the database's guard of a versioned market, the lock order, two
@@ -52,7 +48,7 @@ import {
  * markets.controller.test.ts, private-data.test.ts, packages/db market-rules-content.test.ts and
  * schema.test.ts); the card, the panel, the form's rules and what a refusal says are unit-tested
  * (rule-versions-section.test.tsx, market-supplement-panel.test.tsx, lib/market-supplement.test.ts,
- * lib/rule-versions.test.ts). The 규칙 보충 대기 list is oldest first, so a database every earlier
+ * lib/rule-versions.test.ts). The 규칙 보충 승인 대기 list is oldest first, so a database every earlier
  * run has added to may hold a spec's request past its first page: the list is paged through until
  * it shows (`showInSupplements`), and every test retracts what it left waiting.
  */
@@ -96,7 +92,7 @@ async function publicMarketOf(request: APIRequestContext, id: string): Promise<M
   return dataOf<Market>(await request.get(`/api/v1/markets/${id}`));
 }
 
-/** Every request id the 규칙 보충 대기 list holds, read through to its last page. */
+/** Every request id the 규칙 보충 승인 대기 list holds, read through to its last page. */
 async function waitingSupplementIds(context: APIRequestContext): Promise<string[]> {
   const ids: string[] = [];
   let cursor: string | null = null;
@@ -116,7 +112,7 @@ async function waitingSupplementIds(context: APIRequestContext): Promise<string[
 }
 
 /**
- * Presses 더 보기 on the 규칙 보충 대기 list until `row` shows (market-review.spec.ts's
+ * Presses 더 보기 on the 규칙 보충 승인 대기 list until `row` shows (market-review.spec.ts's
  * `showInQueue`): the list is oldest first, and earlier runs may have left requests waiting.
  */
 async function showInSupplements(page: Page, row: Locator): Promise<void> {
@@ -165,16 +161,14 @@ function changeEntries(page: Page, versionTestId: string): Promise<(string | nul
 }
 
 test.describe('규칙 버전', () => {
-  test('로그인하지 않은 방문자는 연 시장의 규칙 v1을 읽고, 관리자가 화면에서 배경과 거래 마감을 보충으로 요청하면 바뀌는 것 없이 다른 관리자를 기다리며 요청한 관리자는 승인하지 못하고, 다른 관리자가 보충 대기에서 찾아 승인하면 열어 둔 상세가 리프레시 없이 v2와 이력(사유, 바뀐 항목의 이전·새 문구, 지난 버전의 전문)을 관리자와 정산 영향 검토 없이 보인다', async ({
+  test('로그인하지 않은 방문자는 연 시장의 규칙 v1을 읽고, 관리자가 화면에서 배경과 거래 마감을 보충으로 요청하면 바뀌는 것 없이 승인을 기다리고, 규칙 보충 승인 대기에서 찾아 승인하면 열어 둔 상세가 리프레시 없이 v2와 이력(사유, 바뀐 항목의 이전·새 문구, 지난 버전의 전문)을 관리자와 정산 영향 검토 없이 보인다', async ({
     admin,
-    secondAdmin,
     browser,
     page,
     request,
   }) => {
-    const [first, second] = await Promise.all([meOf(admin), meOf(secondAdmin)]);
-    const firstName = first.profile.nickname;
-    const secondName = second.profile.nickname;
+    const operator = await meOf(admin);
+    const operatorName = operator.profile.nickname;
     const market = await createOpenMarket(admin);
     const background = market.ruleItems.description ?? '';
     const rewritten = `보충한 배경입니다. 발표 일정이 한 시간 늦춰졌습니다. 확인 코드 ${market.tag}.`;
@@ -190,7 +184,7 @@ test.describe('규칙 버전', () => {
     await page.goto(`/markets/${market.slug}`);
     await joined;
     await expect(page.getByTestId('watch-button')).toBeVisible();
-    const card = detailCopyTestId(page, 'market-rule-versions');
+    const card = 'market-rule-versions';
     await expect(page.getByTestId(card).getByRole('heading', { level: 2 })).toHaveText(
       copy.ruleVersionsTitle,
     );
@@ -215,25 +209,24 @@ test.describe('규칙 버전', () => {
     );
     await markDocument(page);
 
-    const firstContext = await browser.newContext();
-    const secondContext = await browser.newContext();
+    const adminContext = await browser.newContext();
     try {
-      // --- admin 1's detail: the 규칙 보충 panel, its current version and v1 opened by admin 2
-      // (the review's approver), and nothing asked for yet.
-      const firstPage = await firstContext.newPage();
-      await signIn(firstPage, adminAccount.email, adminAccount.password);
-      await firstPage.goto(`/admin/markets/${market.id}`);
-      await expect(firstPage.getByTestId('market-supplement')).toHaveAttribute(
+      // --- the admin's detail: the 규칙 보충 panel, its current version and v1 opened by the
+      // worker, and nothing asked for yet.
+      const adminPage = await adminContext.newPage();
+      await signIn(adminPage, adminAccount.email, adminAccount.password);
+      await adminPage.goto(`/admin/markets/${market.id}`);
+      await expect(adminPage.getByTestId('market-supplement')).toHaveAttribute(
         'data-status',
         'open',
       );
-      await expect(firstPage.getByTestId('market-supplement-version')).toHaveText(
+      await expect(adminPage.getByTestId('market-supplement-version')).toHaveText(
         `${copy.adminMarketSupplementVersion} ${versionName(1)}`,
       );
-      await expect(firstPage.getByTestId('market-supplement-version-1-rows')).toContainText(
-        `${copy.adminRuleVersionOpenedBy} ${secondName}`,
+      await expect(adminPage.getByTestId('market-supplement-version-1-rows')).toContainText(
+        `${copy.adminRuleVersionOpenedBy} ${copy.eventSystem}`,
       );
-      await expect(firstPage.getByTestId('market-supplement-log-empty')).toHaveText(
+      await expect(adminPage.getByTestId('market-supplement-log-empty')).toHaveText(
         copy.adminMarketSupplementLogEmpty,
       );
 
@@ -241,10 +234,10 @@ test.describe('규칙 버전', () => {
       // is no supplement (AC 8); the scheduled open and judgement are locked (#172 item 14). Focus
       // goes into the form as it opens and back to 보충 요청 as it closes (the button and the form
       // take each other's place).
-      await letToastsGo(firstPage);
-      const requestButton = firstPage.getByTestId('market-supplement-request');
+      await letToastsGo(adminPage);
+      const requestButton = adminPage.getByTestId('market-supplement-request');
       await requestButton.click();
-      const form = firstPage.getByTestId('market-supplement-form');
+      const form = adminPage.getByTestId('market-supplement-form');
       await expect(form.getByTestId('market-supplement-form-title')).toBeFocused();
       await form.getByTestId('market-supplement-cancel').click();
       await expect(form).toHaveCount(0);
@@ -264,7 +257,7 @@ test.describe('규칙 버전', () => {
 
       // The new 배경 and close with no reason and no 정산 영향 검토: refused under both, nothing sent.
       const sent: string[] = [];
-      firstPage.on('request', (write) => {
+      adminPage.on('request', (write) => {
         if (write.method() === 'POST' && new URL(write.url()).pathname.endsWith('/supplements')) {
           sent.push(write.url());
         }
@@ -280,29 +273,29 @@ test.describe('규칙 버전', () => {
       );
       expect(sent).toEqual([]);
 
-      // --- with both: sent as the two changed items alone, against v1, naming admin 1.
+      // --- with both: sent as the two changed items alone, against v1, naming the admin on screen.
       await form.getByTestId('market-supplement-reason').fill(reason);
       await form.getByTestId('market-supplement-impact').fill(impact);
-      const requested = nextSupplementWrite(firstPage, market.id, '');
+      const requested = nextSupplementWrite(adminPage, market.id, '');
       await form.getByTestId('market-supplement-submit').click();
       expect((await requested).postDataJSON()).toEqual({
         baseVersion: 1,
         changes: { description: rewritten, closeAt },
         reason,
         settlementImpact: impact,
-        expectedAccountId: first.id,
+        expectedAccountId: operator.id,
       });
-      await expect(firstPage.getByText(copy.adminMarketSupplementRequested)).toBeVisible();
+      await expect(adminPage.getByText(copy.adminMarketSupplementRequested)).toBeVisible();
       await expect(form).toHaveCount(0);
       // 보충 요청 is not drawn while a request waits: focus lands on the waiting request's heading.
-      await expect(firstPage.getByTestId('market-supplement-pending-title')).toBeFocused();
+      await expect(adminPage.getByTestId('market-supplement-pending-title')).toBeFocused();
 
-      // --- waiting: each item's text now and after, the reason and the review; its requester may
-      // not decide it (the note says why) and alone may retract it, and one waits at a time.
-      const pending = firstPage.getByTestId('market-supplement-pending');
+      // --- waiting: each item's text now and after, the reason and the review; the admin who
+      // asked may approve, reject or retract it, and one waits at a time.
+      const pending = adminPage.getByTestId('market-supplement-pending');
       await expect(pending).toBeVisible();
-      await expect(firstPage.getByTestId('market-supplement-pending-by')).toHaveText(firstName);
-      await expect(firstPage.getByTestId('market-supplement-pending-base')).toHaveText(
+      await expect(adminPage.getByTestId('market-supplement-pending-by')).toHaveText(operatorName);
+      await expect(adminPage.getByTestId('market-supplement-pending-base')).toHaveText(
         versionName(1),
       );
       for (const [item, before, after] of [
@@ -310,19 +303,16 @@ test.describe('규칙 버전', () => {
         ['closeAt', formatKst(market.closeAt), formatKst(closeAt)],
       ] as const) {
         const row = `market-supplement-pending-change-${item}`;
-        await expect(firstPage.getByTestId(`${row}-before`)).toHaveText(before);
-        await expect(firstPage.getByTestId(`${row}-after`)).toHaveText(after);
+        await expect(adminPage.getByTestId(`${row}-before`)).toHaveText(before);
+        await expect(adminPage.getByTestId(`${row}-after`)).toHaveText(after);
       }
-      await expect(firstPage.getByTestId('market-supplement-pending-reason')).toHaveText(reason);
-      await expect(firstPage.getByTestId('market-supplement-pending-impact')).toHaveText(impact);
-      await expect(firstPage.getByTestId('market-supplement-requester-note')).toHaveText(
-        copy.adminMarketSupplementExcludedRequester,
-      );
-      await expect(firstPage.getByTestId('market-supplement-approve')).toBeDisabled();
-      await expect(firstPage.getByTestId('market-supplement-reject')).toBeDisabled();
-      await expect(firstPage.getByTestId('market-supplement-retract')).toBeEnabled();
-      await expect(firstPage.getByTestId('market-supplement-request')).toHaveCount(0);
-      await expect(firstPage.getByTestId('market-supplement-log-0')).toHaveAttribute(
+      await expect(adminPage.getByTestId('market-supplement-pending-reason')).toHaveText(reason);
+      await expect(adminPage.getByTestId('market-supplement-pending-impact')).toHaveText(impact);
+      for (const decision of ['approve', 'reject', 'retract'] as const) {
+        await expect(adminPage.getByTestId(`market-supplement-${decision}`)).toBeEnabled();
+      }
+      await expect(adminPage.getByTestId('market-supplement-request')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-supplement-log-0')).toHaveAttribute(
         'data-status',
         'pending',
       );
@@ -330,13 +320,6 @@ test.describe('규칙 버전', () => {
       const requestId = waiting.supplement.pending?.requestId;
       if (requestId === undefined) throw new Error('no supplement waits');
       expect(waiting).toMatchObject({ ruleVersion: 1, description: background });
-      expect(
-        await refusalOf(
-          await sendSupplementDecision(admin, market.id, requestId, 'approve', { reason }),
-          409,
-          'APPROVAL_NOT_ALLOWED',
-        ),
-      ).toEqual([{ path: ['request'], message: 'requester' }]);
       expect(
         await refusalOf(
           await sendSupplement(admin, market.id, { title: `${market.title} 둘째` }),
@@ -349,61 +332,59 @@ test.describe('규칙 버전', () => {
         `${copy.ruleVersionsCurrent} ${versionName(1)}`,
       );
 
-      // --- admin 2 finds it in 규칙 보충 대기, under 검수 대기: the question to its detail, who
+      // --- found in 운영 대기열's 규칙 보충 승인 대기, linked from 시장: the question to its detail, who
       // asked, and the items it changes.
-      const secondPage = await secondContext.newPage();
-      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
-      expect(await waitingSupplementIds(secondAdmin)).toContain(requestId);
-      await secondPage.goto('/admin/markets/reviews');
-      const row = secondPage.getByTestId(`admin-market-supplement-${requestId}`);
-      await showInSupplements(secondPage, row);
+      expect(await waitingSupplementIds(admin)).toContain(requestId);
+      await adminPage.goto('/admin/markets');
+      await adminPage.getByTestId('admin-markets-supplements').click();
+      await expect(adminPage).toHaveURL('/admin/operations?list=supplements');
+      const row = adminPage.getByTestId(`admin-market-supplement-${requestId}`);
+      await showInSupplements(adminPage, row);
       await expect(row).toHaveAttribute('data-market', market.id);
       await expect(
-        secondPage.getByTestId(`admin-market-supplement-requested-by-${requestId}`),
-      ).toHaveText(firstName);
-      await expect(secondPage.getByTestId(`admin-market-supplement-items-${requestId}`)).toHaveText(
+        adminPage.getByTestId(`admin-market-supplement-requested-by-${requestId}`),
+      ).toHaveText(operatorName);
+      await expect(adminPage.getByTestId(`admin-market-supplement-items-${requestId}`)).toHaveText(
         `${copy.openItemDescription} · ${copy.openItemCloseAt}`,
       );
-      await secondPage.getByTestId(`admin-market-supplement-link-${requestId}`).click();
-      await expect(secondPage).toHaveURL(`/admin/markets/${market.id}`);
+      await adminPage.getByTestId(`admin-market-supplement-link-${requestId}`).click();
+      await expect(adminPage).toHaveURL(`/admin/markets/${market.id}#market-supplement`);
 
       // --- 승인 with a reason: the market takes the new text as v2 at once.
-      await expect(secondPage.getByTestId('market-supplement-requester-note')).toHaveCount(0);
-      await expect(secondPage.getByTestId('market-supplement-retract')).toHaveCount(0);
-      await expect(secondPage.getByTestId('market-supplement-reject')).toBeEnabled();
-      await letToastsGo(secondPage);
-      await secondPage.getByTestId('market-supplement-approve').click();
-      const dialog = secondPage.getByTestId('market-supplement-approve-dialog');
+      await letToastsGo(adminPage);
+      await adminPage.getByTestId('market-supplement-approve').click();
+      const dialog = adminPage.getByTestId('market-supplement-approve-dialog');
       const confirm = dialog.getByTestId('market-supplement-approve-dialog-confirm');
       await expect(confirm).toBeDisabled();
       await dialog.getByTestId('market-supplement-approve-reason').fill(decision);
       await expect(confirm).toBeEnabled();
-      const approved = nextSupplementWrite(secondPage, market.id, `/${requestId}/approve`);
+      const approved = nextSupplementWrite(adminPage, market.id, `/${requestId}/approve`);
       await confirm.click();
       expect((await approved).postDataJSON()).toEqual({
         reason: decision,
-        expectedAccountId: second.id,
+        expectedAccountId: operator.id,
       });
-      await expect(secondPage.getByText(copy.adminMarketSupplementApproved)).toBeVisible();
+      await expect(adminPage.getByText(copy.adminMarketSupplementApproved)).toBeVisible();
       await expect(dialog).toHaveCount(0);
-      await expect(secondPage.getByTestId('market-supplement-version')).toHaveText(
+      await expect(adminPage.getByTestId('market-supplement-version')).toHaveText(
         `${copy.adminMarketSupplementVersion} ${versionName(2)}`,
       );
-      await expect(secondPage.getByTestId('market-supplement-pending')).toHaveCount(0);
-      await expect(secondPage.getByTestId('market-supplement-log-0')).toHaveAttribute(
+      await expect(adminPage.getByTestId('market-supplement-pending')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-supplement-log-0')).toHaveAttribute(
         'data-status',
         'approved',
       );
-      // The admin's list of versions names who asked and who approved, and the review.
-      const v2Rows = secondPage.getByTestId('market-supplement-version-2-rows');
-      await expect(v2Rows).toContainText(`${copy.adminMarketSupplementRequestedBy} ${firstName}`);
-      await expect(v2Rows).toContainText(`${copy.adminRuleVersionApprovedBy} ${secondName}`);
+      // The admin's list of versions names who asked and approved — one line, the same admin — and
+      // the review.
+      const v2Rows = adminPage.getByTestId('market-supplement-version-2-rows');
+      await expect(v2Rows).toContainText(
+        `${copy.adminRuleVersionRequestedAndApprovedBy} ${operatorName}`,
+      );
       await expect(v2Rows).toContainText(`${copy.adminMarketSupplementImpact} ${impact}`);
-      expect(await waitingSupplementIds(secondAdmin)).not.toContain(requestId);
+      expect(await waitingSupplementIds(admin)).not.toContain(requestId);
     } finally {
       await leaveNoSupplement(admin, market.id);
-      await firstContext.close();
-      await secondContext.close();
+      await adminContext.close();
     }
 
     // --- the visitor's detail, never reloaded: 현재 v2, its reason and each changed item's text
@@ -427,9 +408,9 @@ test.describe('규칙 버전', () => {
     await expect(page.getByTestId(`${v2}-change-closeAt-after-viewer-zone`)).toHaveText(
       formatKst(closeAt),
     );
-    const backgroundId = detailCopyTestId(page, 'market-background');
+    const backgroundId = 'market-background';
     await expect(page.getByTestId(`${backgroundId}-text`)).toHaveText(rewritten);
-    const rules = detailCopyTestId(page, 'market-rules');
+    const rules = 'market-rules';
     await expect(page.getByTestId(`${rules}-close-at-viewer-zone`)).toHaveText(formatKst(closeAt));
     // The current version's text is the rules area; v1's is a disclosure that opens it whole.
     await expect(page.getByTestId(`${v2}-full`)).toHaveCount(0);
@@ -442,7 +423,7 @@ test.describe('규칙 버전', () => {
     );
     expect(await documentSurvived(page)).toBe(true);
     // No admin and no 정산 영향 검토 on it (#172 item 15, #173 item 13's analogue).
-    for (const hidden of [firstName, secondName, impact, decision]) {
+    for (const hidden of [operatorName, impact, decision]) {
       await expect(page.getByTestId(card)).not.toContainText(hidden);
     }
 
@@ -466,7 +447,7 @@ test.describe('규칙 버전', () => {
       ]);
     }
     const publicBody = await (await request.get(`/api/v1/markets/${market.id}`)).text();
-    for (const hidden of [impact, decision, first.id, second.id]) {
+    for (const hidden of [impact, decision, operator.id]) {
       expect(publicBody).not.toContain(hidden);
     }
     const html = await (await request.get(`/markets/${market.slug}`)).text();
@@ -476,22 +457,21 @@ test.describe('규칙 버전', () => {
     expect(html).not.toContain(impact);
   });
 
-  test('다른 관리자가 의미가 바뀌는 보충을 의미 변경으로 반려하면 규칙은 그대로이고, 기다리는 보충은 요청한 관리자만 철회한다', async ({
+  test('의미가 바뀌는 보충을 의미 변경으로 반려하면 규칙은 그대로이고, 기다리는 보충은 요청한 관리자만 철회한다', async ({
     admin,
-    secondAdmin,
+    otherAdmin,
     browser,
     request,
   }) => {
-    const [first, second] = await Promise.all([meOf(admin), meOf(secondAdmin)]);
+    const operator = await meOf(admin);
     const market = await createOpenMarket(admin);
     const reworded = `사건 기한까지 확인 코드가 두 번 발표되면 YES입니다. 확인 코드 ${market.tag}.`;
     const reason = `YES 조건을 더 분명하게 고칩니다 ${market.tag}`;
     const rejection = `두 번 발표를 요구하면 질문의 뜻이 바뀝니다 ${market.tag}`;
 
-    const firstContext = await browser.newContext();
-    const secondContext = await browser.newContext();
+    const adminContext = await browser.newContext();
     try {
-      // --- admin 1 asks for a YES 조건 that changes what YES means.
+      // --- a request for a YES 조건 that changes what YES means.
       const asked = await requestSupplement(
         admin,
         market.id,
@@ -500,49 +480,49 @@ test.describe('규칙 버전', () => {
       );
       const rejectedId = asked.supplement.pending?.requestId ?? '';
 
-      // --- admin 2 reads it and rejects it as 의미 변경: the dialog says a 반려 keeps the rules and
+      // --- read on the detail and rejected as 의미 변경: the dialog says a 반려 keeps the rules and
       // does not pause the market — stopping trading to review is the 거래 일시 중단 after it, which
       // the detail then offers (#114, pause.spec.ts; AC 8 is the request form's boundary note); its
       // confirm waits for a reason from the list and a 설명.
-      const secondPage = await secondContext.newPage();
-      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
-      await secondPage.goto(`/admin/markets/${market.id}`);
+      const adminPage = await adminContext.newPage();
+      await signIn(adminPage, adminAccount.email, adminAccount.password);
+      await adminPage.goto(`/admin/markets/${market.id}`);
       const row = 'market-supplement-pending-change-yesCondition';
-      await expect(secondPage.getByTestId(`${row}-before`)).toHaveText(market.yesCondition);
-      await expect(secondPage.getByTestId(`${row}-after`)).toHaveText(reworded);
-      await expect(secondPage.getByTestId('market-supplement-approve')).toBeEnabled();
-      await letToastsGo(secondPage);
-      await secondPage.getByTestId('market-supplement-reject').click();
-      const dialog = secondPage.getByTestId('market-supplement-reject-dialog');
+      await expect(adminPage.getByTestId(`${row}-before`)).toHaveText(market.yesCondition);
+      await expect(adminPage.getByTestId(`${row}-after`)).toHaveText(reworded);
+      await expect(adminPage.getByTestId('market-supplement-approve')).toBeEnabled();
+      await letToastsGo(adminPage);
+      await adminPage.getByTestId('market-supplement-reject').click();
+      const dialog = adminPage.getByTestId('market-supplement-reject-dialog');
       await expect(dialog).toContainText(copy.adminMarketSupplementRejectBody);
       const confirm = dialog.getByTestId('market-supplement-reject-dialog-confirm');
       await expect(confirm).toBeDisabled();
       await dialog.getByTestId('market-supplement-reject-reason').selectOption('meaning_change');
       await dialog.getByTestId('market-supplement-reject-description').fill(rejection);
       await expect(confirm).toBeEnabled();
-      const rejected = nextSupplementWrite(secondPage, market.id, `/${rejectedId}/reject`);
+      const rejected = nextSupplementWrite(adminPage, market.id, `/${rejectedId}/reject`);
       await confirm.click();
       expect((await rejected).postDataJSON()).toEqual({
         rejectReason: 'meaning_change',
         reason: rejection,
-        expectedAccountId: second.id,
+        expectedAccountId: operator.id,
       });
-      await expect(secondPage.getByText(copy.adminMarketSupplementRejected)).toBeVisible();
+      await expect(adminPage.getByText(copy.adminMarketSupplementRejected)).toBeVisible();
       await expect(dialog).toHaveCount(0);
-      await expect(secondPage.getByTestId('market-supplement-pending')).toHaveCount(0);
-      await expect(secondPage.getByTestId('market-supplement-log-0')).toHaveAttribute(
+      await expect(adminPage.getByTestId('market-supplement-pending')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-supplement-log-0')).toHaveAttribute(
         'data-status',
         'rejected',
       );
-      await expect(secondPage.getByTestId('market-supplement-log-0-status')).toHaveText(
+      await expect(adminPage.getByTestId('market-supplement-log-0-status')).toHaveText(
         copy.supplementStatusRejected,
       );
-      const logRows = secondPage.getByTestId('market-supplement-log-0-rows');
+      const logRows = adminPage.getByTestId('market-supplement-log-0-rows');
       await expect(logRows).toContainText(
         `${copy.supplementLogRejectReason} ${copy.supplementRejectMeaningChange}`,
       );
       await expect(logRows).toContainText(`${copy.supplementLogDecisionReason} ${rejection}`);
-      await expect(secondPage.getByTestId('market-supplement-version')).toHaveText(
+      await expect(adminPage.getByTestId('market-supplement-version')).toHaveText(
         `${copy.adminMarketSupplementVersion} ${versionName(1)}`,
       );
 
@@ -555,41 +535,39 @@ test.describe('규칙 버전', () => {
         (await adminMarketOf(admin, market.id)).events.map((event) => event.type),
       ).not.toContain('rules_supplemented');
 
-      // --- another request, for the title; admin 2 may not retract it, admin 1 does on screen.
+      // --- another request, for the title; the other admin may not retract it, the one who asked
+      // does on screen.
       const retitled = await requestSupplement(admin, market.id, {
         title: `${market.title} (고친 제목)`,
       });
       const retractedId = retitled.supplement.pending?.requestId ?? '';
       expect(
         await refusalOf(
-          await sendSupplementDecision(secondAdmin, market.id, retractedId, 'retract'),
+          await sendSupplementDecision(otherAdmin, market.id, retractedId, 'retract'),
           409,
           'APPROVAL_NOT_ALLOWED',
         ),
       ).toEqual([{ path: ['request'], message: 'not_requester' }]);
-      const firstPage = await firstContext.newPage();
-      await signIn(firstPage, adminAccount.email, adminAccount.password);
-      await firstPage.goto(`/admin/markets/${market.id}`);
-      await expect(firstPage.getByTestId('market-supplement-approve')).toBeDisabled();
-      await expect(firstPage.getByTestId('market-supplement-reject')).toBeDisabled();
-      await letToastsGo(firstPage);
-      await firstPage.getByTestId('market-supplement-retract').click();
-      const retracted = nextSupplementWrite(firstPage, market.id, `/${retractedId}/retract`);
-      await firstPage.getByTestId('market-supplement-retract-dialog-confirm').click();
-      expect((await retracted).postDataJSON()).toEqual({ expectedAccountId: first.id });
-      await expect(firstPage.getByText(copy.adminMarketSupplementRetracted)).toBeVisible();
-      await expect(firstPage.getByTestId('market-supplement-pending')).toHaveCount(0);
-      await expect(firstPage.getByTestId('market-supplement-log-0-status')).toHaveText(
+      await adminPage.reload();
+      await expect(adminPage.getByTestId('market-supplement-retract')).toBeEnabled();
+      await letToastsGo(adminPage);
+      await adminPage.getByTestId('market-supplement-retract').click();
+      const retracted = nextSupplementWrite(adminPage, market.id, `/${retractedId}/retract`);
+      await adminPage.getByTestId('market-supplement-retract-dialog-confirm').click();
+      expect((await retracted).postDataJSON()).toEqual({ expectedAccountId: operator.id });
+      await expect(adminPage.getByText(copy.adminMarketSupplementRetracted)).toBeVisible();
+      await expect(adminPage.getByTestId('market-supplement-pending')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-supplement-log-0-status')).toHaveText(
         copy.supplementStatusRetracted,
       );
-      await expect(firstPage.getByTestId('market-supplement-log-1-status')).toHaveText(
+      await expect(adminPage.getByTestId('market-supplement-log-1-status')).toHaveText(
         copy.supplementStatusRejected,
       );
-      await expect(firstPage.getByTestId('market-supplement-request')).toBeEnabled();
+      await expect(adminPage.getByTestId('market-supplement-request')).toBeEnabled();
       // Retracted, it is decided by no one.
       expect(
         await refusalOf(
-          await sendSupplementDecision(secondAdmin, market.id, retractedId, 'approve', {
+          await sendSupplementDecision(admin, market.id, retractedId, 'approve', {
             reason: rejection,
           }),
           409,
@@ -599,14 +577,12 @@ test.describe('규칙 버전', () => {
       expect((await publicMarketOf(request, market.id)).title).toBe(market.title);
     } finally {
       await leaveNoSupplement(admin, market.id);
-      await firstContext.close();
-      await secondContext.close();
+      await adminContext.close();
     }
   });
 
   test('거래를 마감한 시장은 보충을 받지도 승인하지도 않고, 기다리던 보충은 철회나 반려로만 끝나며, 규칙 버전 이력은 그대로 공개된다 @ac189-7', async ({
     admin,
-    secondAdmin,
     browser,
     page,
   }) => {
@@ -616,20 +592,20 @@ test.describe('규칙 버전', () => {
     const adminContext = await browser.newContext();
     try {
       await requestSupplement(admin, market.id, { title }, { reason });
-      expect((await approveSupplementAsReviewer(admin, market.id)).ruleVersion).toBe(2);
+      expect((await approveSupplement(admin, market.id)).ruleVersion).toBe(2);
       const waiting = await requestSupplement(admin, market.id, {
         description: `마감 전에 고치려던 배경입니다. 확인 코드 ${market.tag}.`,
       });
       const requestId = waiting.supplement.pending?.requestId ?? '';
 
-      // --- closed early (#172 item 15: no supplement after the close; a pause and another admin's
-      // approved 조기 마감, #114 — the supplement still waits through both): neither a new request
+      // --- closed early (#172 item 15: no supplement after the close; a pause and its 조기 마감,
+      // #114 — the supplement still waits through both): neither a new request
       // nor the waiting one's approval is taken.
       expect((await closeMarket(admin, market.id)).status).toBe('closed');
       const notOpen = [{ path: ['status'], message: 'not open or paused' }];
       expect(
         await refusalOf(
-          await sendSupplementDecision(secondAdmin, market.id, requestId, 'approve', { reason }),
+          await sendSupplementDecision(admin, market.id, requestId, 'approve', { reason }),
           400,
           'VALIDATION_ERROR',
         ),
@@ -646,7 +622,7 @@ test.describe('규칙 버전', () => {
       // question before and after, and v1's full text.
       await page.goto(`/markets/${market.slug}`);
       await expect(page.getByTestId('watch-button')).toBeVisible();
-      const card = detailCopyTestId(page, 'market-rule-versions');
+      const card = 'market-rule-versions';
       await expect(page.getByTestId(`${card}-current`)).toHaveText(
         `${copy.ruleVersionsCurrent} ${versionName(2)}`,
       );
@@ -657,8 +633,8 @@ test.describe('규칙 버전', () => {
       await expect(page.getByTestId(`${card}-version-2-change-title-after`)).toHaveText(title);
       await expect(page.getByTestId(`${card}-version-1-full-title`)).toHaveText(market.title);
 
-      // --- admin 1's detail: no 보충 요청 for a closed market, and the waiting request offers its
-      // 철회 alone — no 승인, the note says why — which still ends it.
+      // --- the admin's detail: no 보충 요청 for a closed market, and the waiting request may no
+      // longer be approved — the note says why — while its 철회 still ends it.
       const adminPage = await adminContext.newPage();
       await signIn(adminPage, adminAccount.email, adminAccount.password);
       await adminPage.goto(`/admin/markets/${market.id}`);
@@ -715,15 +691,14 @@ test.describe('규칙 버전 · 375px', () => {
         title: `${market.title} — 발표 일정이 바뀐 시장의 질문을 다듬었습니다`,
         description: rewritten,
       });
-      await approveSupplementAsReviewer(admin, market.id);
+      await approveSupplement(admin, market.id);
     } finally {
       await leaveNoSupplement(admin, market.id);
     }
 
     await page.goto(`/markets/${market.slug}`);
     await expect(page.getByTestId('watch-button')).toBeVisible();
-    const card = detailCopyTestId(page, 'market-rule-versions');
-    expect(card).toBe('market-rule-versions');
+    const card = 'market-rule-versions';
     await expect(page.getByTestId(card)).toHaveCount(1);
     await expect(page.getByTestId(`${card}-version-2-change-description-after`)).toHaveText(
       rewritten,

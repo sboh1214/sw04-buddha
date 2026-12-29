@@ -8,7 +8,6 @@ import {
 } from '../src/lib/service-guide';
 import {
   createOpenMarket,
-  detailCopyTestId,
   expect,
   expectNoSideScroll,
   freshEmail,
@@ -167,7 +166,7 @@ test.describe('서비스 안내 (#136)', () => {
     // The timeline has the guide link beside the judging principle.
     await page.goto(`/markets/${market.slug}`);
     await selectDetailTab(page, 'timeline');
-    const record = detailCopyTestId(page, 'market-judging-record');
+    const record = 'market-judging-record';
     await expect(page.getByTestId(`${record}-principle`)).toHaveText(copy.judgingPrinciple);
     const judgingLink = page.getByTestId(`${record}-guide-link`);
     await expect(judgingLink).toHaveText(copy.guideLinkJudgement);

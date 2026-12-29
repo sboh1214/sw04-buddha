@@ -1,10 +1,10 @@
 import type { APIRequestContext, APIResponse } from '@playwright/test';
 import type { PlaceOrderResult, ReleaseSetting, TradingAnomalyReport } from '@buddha/shared';
-import { isReleaseSettingUnchanged } from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
   accountIdOf,
   adminAccount,
+  changeReleaseSettingAs,
   createOpenMarket,
   expect,
   freshEmail,
@@ -60,27 +60,16 @@ test.describe('거래 패턴 검토 (#98)', () => {
       (row) => row.key in VALUES,
     );
     expect(originals).toHaveLength(6);
-    const expectedAccountId = await accountIdOf(admin);
     const change = async (
       key: string,
       status: ReleaseSetting['status'],
       value: ReleaseSetting['value'],
     ) => {
-      const current = (await dataOf<ReleaseSetting[]>(await admin.get(SETTINGS))).find(
-        (row) => row.key === key,
-      );
-      expect(current, `Expected registered setting ${key}`).toBeDefined();
-      if (current && isReleaseSettingUnchanged(current, { status, value })) return;
-      await dataOf(
-        await admin.patch(`${SETTINGS}/${key}`, {
-          data: {
-            status,
-            ...(status === 'undecided' ? {} : { value }),
-            expectedAccountId,
-            reason: 'e2e: 전용 DB 거래 패턴 조회 시험과 원래 설정 복원',
-          },
-        }),
-      );
+      await changeReleaseSettingAs(admin, key, {
+        status,
+        value,
+        reason: 'e2e: 전용 DB 거래 패턴 조회 시험과 원래 설정 복원',
+      });
     };
     const otherContext = await browser.newContext();
     const operatorContext = await browser.newContext();

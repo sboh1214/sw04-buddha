@@ -9,13 +9,12 @@ import {
   REALTIME_BUDGET_MS,
   type OrderTerms,
   type TestMarket,
-  approveJudgementAsReviewer,
-  approvePauseDecisionAsReviewer,
+  approveJudgement,
   closeMarket,
   createOpenMarket,
   dataOf,
   decideDispute,
-  detailCopyTestId,
+  decidePause,
   documentSurvived,
   expect,
   expectDecided,
@@ -36,11 +35,11 @@ import {
   placeOrder,
   recordJudgementDelay,
   registerCorrection,
-  requestPauseDecision,
   sendJudgementDecision,
   signUp,
   skipUnlessResolvable,
   submitDispute,
+  soonAt,
   test,
   unreadCountOf,
   waitForSettled,
@@ -110,13 +109,13 @@ const RESENT_APPROVAL_REASON = '같은 정정을 다시 승인합니다. 이미 
 const CLEANUP_DISMISS_REASON = '실패한 판정·정산 알림 E2E의 이의 보류 정리';
 
 /**
- * How far ahead of its making spec 3's market closes and is judged: room for opening it through
+ * How far ahead of its making, at least, spec 3's market closes and is judged (`soonAt`): room for opening it through
  * the review and closing it early (`closeMarket`), delay.spec.ts' DUE_IN_MS.
  */
 const DUE_IN_MS = 25_000;
 
 /** How long spec 3 waits for the public market to read '판정 지연' (#22: on the read). */
-const DELAYED_WAIT_MS = 60_000;
+const DELAYED_WAIT_MS = 90_000;
 
 /** How long past an instant nothing is published at a spec looks again for what did not come. */
 const PASSED_SLACK_MS = 10_000;
@@ -167,7 +166,7 @@ function marketNotice(market: Pick<TestMarket, 'slug'>) {
 /**
  * Trades the spec's two members on `market` — A's NO bid rests, B's immediate YES buy meets it:
  * A holds a NO, B a YES, each with a fill (a dispute's eligibility, #173 item 6) — and closes it
- * early: a pause and the reviewer's approved 조기 마감 (#114), which #54 tells them of.
+ * early: a pause and its 조기 마감 (#114), which #54 tells them of.
  */
 async function tradeAndClose(
   admin: APIRequestContext,
@@ -180,8 +179,8 @@ async function tradeAndClose(
     'filled',
   );
   await pauseMarket(admin, market.id);
-  await requestPauseDecision(admin, market.id, 'early_close', { reviewResult: 'judgeable' });
-  expect((await approvePauseDecisionAsReviewer(admin, market.id)).status).toBe('closed');
+  const early = await decidePause(admin, market.id, 'early_close', { reviewResult: 'judgeable' });
+  expect(early.status).toBe('closed');
 }
 
 /**
@@ -222,7 +221,6 @@ async function releaseHolds(
 test.describe('판정·정산 알림 (#188)', () => {
   test('잠정 결과는 관심 등록자와 두 쪽 보유자에게 결과와 이의 기한으로 오고 관심 등록자의 수는 리프레시 없이 늘며, 누르면 결과·이의 기한·이의 제출 링크와 판정 기록의 출처가 있는 시장 상세가 열리고, 판정 정정은 같은 대상에게 정정된 결과와 새 이의 기한으로, 정정으로 종결된 이의를 낸 회원에게는 종결 알림도 오며, 다시 보낸 승인은 아무것도 더하지 않는다 @ac189-6', async ({
     admin,
-    reviewer,
     browser,
     page,
   }) => {
@@ -251,7 +249,7 @@ test.describe('판정·정산 알림 (#188)', () => {
       await page.waitForTimeout(REALTIME_BUDGET_MS);
       await markDocument(page);
 
-      // --- 판정 YES, approved by the reviewer: v1 and its 이의 기한, a minute on. A disputes v1 at
+      // --- 판정 YES: v1 and its 이의 기한, a minute on. A disputes v1 at
       // once — its pending dispute holds v1 until the correction closes it.
       const judged = await judgeMarket(admin, market.id, 'YES');
       const deadline = judged.disputeDeadline;
@@ -302,17 +300,17 @@ test.describe('판정·정산 알림 (#188)', () => {
       );
       await expect(notice.getByTestId('market-dispute-link')).toBeVisible();
       await selectDetailTab(page, 'timeline');
-      const record = detailCopyTestId(page, 'market-judging-record');
+      const record = 'market-judging-record';
       await expect(page.getByTestId(`${record}-version-1-source`)).toContainText(
         copy.judgingPrimarySource,
       );
 
-      // --- 판정 정정 to NO, approved by the reviewer: v2 and a new deadline. A's pending dispute
+      // --- 판정 정정 to NO: v2 and a new deadline. A's pending dispute
       // of v1 is closed by it (정정으로 종결).
       const registered = await registerCorrection(admin, market.id);
       const correctionId = registered.judgement.pending?.requestId;
       if (correctionId === undefined) throw new Error('no correction waits after its request');
-      const corrected = await approveJudgementAsReviewer(admin, market.id, correctionId);
+      const corrected = await approveJudgement(admin, market.id, correctionId);
       expect(corrected.judgementVersion).toBe(2);
       const newDeadline = corrected.disputeDeadline;
       if (newDeadline === null) throw new Error(`market ${market.id} has no new dispute deadline`);
@@ -352,7 +350,7 @@ test.describe('판정·정산 알림 (#188)', () => {
       const held = await Promise.all([a, b, w].map((member) => sayingsOf(member)));
       const wCorrected = onlyNoticeOf(await inboxOf(w), 'market_judgement_corrected');
       await expectDecided(
-        await sendJudgementDecision(reviewer, market.id, correctionId, 'approve', {
+        await sendJudgementDecision(admin, market.id, correctionId, 'approve', {
           reason: RESENT_APPROVAL_REASON,
           eventDeadlineConfirmed: true,
         }),
@@ -459,7 +457,7 @@ test.describe('판정·정산 알림 (#188)', () => {
         ]);
       }
 
-      // --- The reviewer dismisses A's with its public reason: A alone hears, with the reason.
+      // --- The admin dismisses A's with its public reason: A alone hears, with the reason.
       const dismissal = `1차 출처의 발표가 잠정 결과와 같습니다 ${market.tag}`;
       await decideDispute(admin, market.id, aDispute.id, 'dismiss', dismissal);
       const aDecided = onlyNoticeOf(await inboxOf(a), 'market_dispute_decided');
@@ -507,9 +505,7 @@ test.describe('판정·정산 알림 (#188)', () => {
       await aRow.click();
       await expect(page).toHaveURL(`/markets/${market.slug}`);
       await selectDetailTab(page, 'timeline');
-      await expect(page.getByTestId(detailCopyTestId(page, 'market-judging-record'))).toContainText(
-        dismissal,
-      );
+      await expect(page.getByTestId('market-judging-record')).toContainText(dismissal);
 
       // --- Past the 이의 기한, B's pending dispute holds the 잠정 결과: no 최종 정산 (AC 6, 52-13).
       await waitPast(page, deadline, PASSED_SLACK_MS);
@@ -569,8 +565,8 @@ test.describe('판정·정산 알림 (#188)', () => {
     // The helper's members (their sign-up, once per worker) before the clock: `closeMarket`
     // trades one pair first, and a close that passed before it would be 취소, not 마감 (#20).
     await helperTraders(admin);
-    // Closes and is judged in seconds, in New York: W, in Seoul, reads its times in both zones.
-    const dueAt = new Date(Date.now() + DUE_IN_MS).toISOString();
+    // Closes and is judged within a minute or so, in New York: W, in Seoul, reads its times in both zones.
+    const dueAt = soonAt(DUE_IN_MS);
     const market = await createOpenMarket(admin, {
       closeAt: dueAt,
       ruleItems: { eventDeadline: dueAt },

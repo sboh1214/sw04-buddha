@@ -40,7 +40,7 @@ import {
  * (52-2). 2: an admin's 일시 중단 cancels A's two resting bids — one notice to the market's ended
  * orders (52-4). 3: the worker's close expires the rest of a partly filled bid — a notice of its
  * own beside the fill's (53-4) that opens the order, 만료 with its filled and ended quantities
- * (AC 7) — and, since #54 (ADR-0159), tells both members, who hold a contract each, of the 거래
+ * (AC 7) — and tells both members, who hold a contract each, of the 거래
  * 마감 itself (52-1·52-8). A sends two orders in the first two tests and one in the last; B five
  * in the first (and one sent again) and one in the last — all well under the 20 a minute
  * (global-setup.ts).

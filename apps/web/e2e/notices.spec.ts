@@ -447,9 +447,8 @@ test.describe('운영 공지 (#138)', () => {
         await page.goto('/admin/notices');
         await expect(visitor.getByTestId('notice-screen')).not.toContainText(nickname);
         // Not indexed: a robots meta that says `noindex` and none that says otherwise — counted, as
-        // posts.spec.ts does, since the move from the community list (itself `noindex` since #46's
-        // follow-up) can leave that page's tag beside this one's — and the page's own tag in its
-        // server HTML.
+        // posts.spec.ts does, since the move from the community list (itself `noindex`) can leave
+        // that page's tag beside this one's — and the page's own tag in its server HTML.
         await expect(
           visitor.locator('meta[name="robots"][content*="noindex"]').first(),
         ).toBeAttached();
@@ -691,7 +690,8 @@ test.describe('운영 공지 (#138)', () => {
 
   test('다른 운영자가 먼저 고친 공지의 저장은 막히고 쓰던 내용은 남으며, 최신 내용을 불러와 다시 저장한다', async ({
     admin,
-    secondAdmin,
+    // Saves first, while this screen holds an older version.
+    otherAdmin,
     page,
   }) => {
     // Owner decisions 2026-10-21: «동시 수정 → 연 뒤 다른 운영자가 고쳤으면 저장을 막고 … 쓰던 내용은
@@ -709,7 +709,7 @@ test.describe('운영 공지 (#138)', () => {
     });
     const id = await noticeThroughApi(admin, `동시 수정 공지 ${tag}`);
     const mine = (await meOf(admin)).profile.nickname;
-    const theirs = (await meOf(secondAdmin)).profile.nickname;
+    const theirs = (await meOf(otherAdmin)).profile.nickname;
 
     await signIn(page, adminAccount.email, adminAccount.password);
     await page.goto(`/admin/notices/${id}`);
@@ -728,9 +728,9 @@ test.describe('운영 공지 (#138)', () => {
     const theirTitle = `다른 운영자가 고친 제목 ${tag}`;
     const theirHeading = `다른 운영자의 소제목 ${tag}`;
     await dataOf(
-      await secondAdmin.put(`${NOTICES}/${id}`, {
+      await otherAdmin.put(`${NOTICES}/${id}`, {
         data: {
-          expectedAccountId: await accountIdOf(secondAdmin),
+          expectedAccountId: await accountIdOf(otherAdmin),
           title: theirTitle,
           body: {
             type: 'doc',
@@ -874,7 +874,8 @@ test.describe('운영 공지 (#138)', () => {
 
   test('다른 운영자가 저장한 뒤 다시 연 수정 화면은 그 판으로 열리고, 저장은 막히지 않는다', async ({
     admin,
-    secondAdmin,
+    // Saves while this screen is closed.
+    otherAdmin,
     page,
   }) => {
     // The owner's rule blocks a save made after the screen opened (2026-10-21 7, «연 뒤»). The
@@ -895,9 +896,9 @@ test.describe('운영 공지 (#138)', () => {
     // The other admin saves while this screen is closed.
     const theirTitle = `다른 운영자가 고친 제목 ${tag}`;
     await dataOf(
-      await secondAdmin.put(`${NOTICES}/${id}`, {
+      await otherAdmin.put(`${NOTICES}/${id}`, {
         data: {
-          expectedAccountId: await accountIdOf(secondAdmin),
+          expectedAccountId: await accountIdOf(otherAdmin),
           title: theirTitle,
           body: {
             type: 'doc',
@@ -1168,7 +1169,8 @@ test.describe('운영 공지 (#138)', () => {
 
   test('수정 화면의 쓰던 공지도 게이트를 지나 되살려 연 판으로 저장하고, 저장한 뒤 고친 것도 저장 없이 게이트가 옮길 때 다시 두며, 그사이 다른 운영자가 저장했으면 되살린 공지는 다시 둘 때도 그 판이고 그 저장은 막힌다', async ({
     admin,
-    secondAdmin,
+    // Saves the notice while the draft waits behind the onboarding gate.
+    otherAdmin,
     page,
   }) => {
     // 오너 결정 2026-10-21 (3차) (ADR-0077 decision 8-20) on the edit screen, which stays on the form after
@@ -1264,16 +1266,16 @@ test.describe('운영 공지 (#138)', () => {
     // saved, it is kept with that version — not the other admin's — and saved against it once
     // back: refused, whoever saved first, and what was typed stays; 최신 내용 불러오기 opens the
     // other admin's version, and nothing taken back is left — in the form or the tab.
-    const theirs = `둘째 관리자의 제목 ${tag}`;
+    const theirs = `다른 관리자의 제목 ${tag}`;
     const theirSave = await dataOf<{ notice: { editedAt: string | null } }>(
-      await secondAdmin.put(`${NOTICES}/${id}`, {
+      await otherAdmin.put(`${NOTICES}/${id}`, {
         data: {
-          expectedAccountId: await accountIdOf(secondAdmin),
+          expectedAccountId: await accountIdOf(otherAdmin),
           title: theirs,
           body: {
             type: 'doc',
             content: [
-              { type: 'paragraph', content: [{ type: 'text', text: '둘째 관리자의 본문' }] },
+              { type: 'paragraph', content: [{ type: 'text', text: '다른 관리자의 본문' }] },
             ],
           },
           expectedEditedAt: saved.editedAt,
@@ -1320,7 +1322,7 @@ test.describe('운영 공지 (#138)', () => {
     );
     await page.getByTestId('admin-notice-reload').click();
     await expect(titleInput).toHaveValue(theirs);
-    await expect(editor).toContainText('둘째 관리자의 본문');
+    await expect(editor).toContainText('다른 관리자의 본문');
     await expect(restored).toHaveCount(0);
     await expect(page.getByTestId('post-form-error')).toHaveCount(0);
     expect(await draftsInTab(page)).toEqual([]);
@@ -1332,15 +1334,15 @@ test.describe('운영 공지 (#138)', () => {
 
   test('최신 내용을 불러오는 동안 잠긴 수정 양식에도 올라온 이미지는 들어가고 기다리던 파일도 올라가며, 불러오지 못하면 그 이미지와 함께 남는다', async ({
     admin,
-    secondAdmin,
+    // Saves first, so that this save is refused.
+    otherAdmin,
     page,
   }) => {
     // The edit form locks its editor while 최신 내용 불러오기 reads the notice (`reloading`, passed
     // as `pending`): a lock of the moment, not a form held read-only. The editor knows a held form
     // by the `readOnly` the form passes (ADR-0073 9-52·9-53), which a notice's form never does — a
     // notice is not deleted — so an upload landing during the read goes in as it would, and the
-    // file waiting its turn is sent. (On #46's earlier reading of the editor's lock — Codex's
-    // sixth review of #219 — the image was dropped and the next file never sent.) The read is held
+    // file waiting its turn is sent. The read is held
     // until both are in, then fails: the form stays, with them.
     const tag = freshTag();
     const id = await noticeThroughApi(admin, `불러오는 사이 올린 공지 ${tag}`);
@@ -1352,9 +1354,9 @@ test.describe('운영 공지 (#138)', () => {
     await expect(editor).toContainText(`불러오는 사이 올린 공지 ${tag} 본문`);
     // Another admin saves meanwhile: this save is refused, 최신 내용 불러오기 beside the refusal.
     await dataOf(
-      await secondAdmin.put(`${NOTICES}/${id}`, {
+      await otherAdmin.put(`${NOTICES}/${id}`, {
         data: {
-          expectedAccountId: await accountIdOf(secondAdmin),
+          expectedAccountId: await accountIdOf(otherAdmin),
           title: `다른 운영자가 고친 제목 ${tag}`,
           body: {
             type: 'doc',

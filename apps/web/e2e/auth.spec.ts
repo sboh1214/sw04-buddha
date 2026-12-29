@@ -24,9 +24,9 @@ import {
 
 /**
  * M1 flow (PLAN 13 M1 AC 1): email signup -> logout -> login -> /my/settings shows the profile
- * that `GET /api/v1/me` returned. Each run uses a fresh email (and, since ADR-0070, a fresh
- * number for the 본인확인 step of the onboarding `signUp` goes through, #58), so it is re-runnable
- * against a persistent local database. Skeleton: enabled in CI in M4 (PLAN 14).
+ * that `GET /api/v1/me` returned. Each run uses a fresh email and a fresh
+ * number for the 본인확인 step of the onboarding `signUp` goes through (#58, ADR-0070), so it is
+ * re-runnable against a persistent local database.
  */
 const password = 'passw0rd-e2e';
 
@@ -36,9 +36,8 @@ test.describe('signup -> login -> settings', () => {
     await signUp(page, email);
     // Nav shows the balance chip once `GET /me` resolves: the start Coin alone, since creating an
     // account grants nothing and the onboarding's nickname step pays the start Coin (#70, ADR-0071)
-    // from the value this database holds (global-setup.ts, #116) — the sign-up trigger's 10,000
-    // Coin is gone. The whole chip is matched, label and amount: a shorter figure could be inside
-    // a longer one.
+    // from the value this database holds (global-setup.ts). The whole chip is matched, label and
+    // amount: a shorter figure could be inside a longer one.
     const me = await meOf(page.request);
     expect(me.startGrant?.status).toBe('granted');
     const startCoin = coinText(me.startGrant?.amountCoin ?? '0');
@@ -68,7 +67,7 @@ test.describe('signup -> login -> settings', () => {
 
   test('duplicate nickname -> field error (AC 4)', async ({ page }) => {
     // Two accounts; the second one tries to take the first one's nickname — in another case, which
-    // is the same nickname since #58 (ADR-0069 decision 1 #57-6). The first sets one of its own at
+    // is the same nickname (ADR-0069 decision 1 #57-6). The first sets one of its own at
     // the onboarding's nickname step: an auto nickname (`user_…`) is not one anybody may type.
     const taken = `Dup${freshTag().slice(-8)}`;
     await signUp(page, freshEmail(), undefined, { nickname: taken });

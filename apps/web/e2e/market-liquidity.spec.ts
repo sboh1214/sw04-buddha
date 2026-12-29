@@ -16,7 +16,6 @@ import {
   adminAccount,
   createDraftMarket,
   expect,
-  secondAdminAccount,
   setMarketLiquidity,
   signIn,
   submitRefusedItems,
@@ -147,15 +146,12 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     }
   });
 
-  test('명시적 두 버전과 검수 잠금, 승인 뒤 개장 버전을 보존하고 공개 API·SSR에는 싣지 않는다', async ({
+  test('유동성 설정이 없으면 검수에 넘길 수 없고, 명시적 두 버전과 승인 뒤 개장 버전을 보존하며 공개 API·SSR에는 싣지 않는다 @acM15-4', async ({
     page,
     admin,
-    browser,
-    baseURL,
     request,
   }) => {
-    // #404 (M15-D11): the approval below opens on 즉시, which the worker's open job carries out —
-    // not the approval's own write — so the suite waits on a worker.
+    // #404 (M15-D11): the approval below opens on 즉시, which the worker's open job carries out.
     test.skip(workerProbeDisabled(), 'WORKER_HEALTH_PORT=0: no worker probe to wait on');
     const market = await createDraftMarket(admin, { liquidity: false });
     expect(await submitRefusedItems(admin, market.id)).toEqual(['liquidity']);
@@ -184,8 +180,6 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     expect(first.request().postDataJSON()).toEqual({
       settings: TEST_MARKET_LIQUIDITY,
       preset: { id: standard.id, version: standard.version },
-      // Unchecked unless the admin checks it (#410, ADR-0232).
-      m15Rules: false,
       baseVersion: null,
       reason: reason1,
       expectedAccountId: await accountIdOf(admin),
@@ -223,9 +217,8 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     // #404 (M15-D10): in review the settings stay editable, each save a new version.
     await expect(page.getByTestId('market-liquidity-edit')).toBeEnabled();
     await expect(page.getByTestId('market-liquidity-locked')).toHaveCount(0);
-    // The review is one admin's (ADR-0219, superseding ADR-0122 decision 3): the admin who saved
-    // the settings and submitted may approve too, on the 질문 검토 화면 (#403, ADR-0225), whose
-    // 운영 설정 says the version and budget A saved. Another admin approves below all the same.
+    // The review is one admin's (ADR-0219): the admin who saved the settings and submitted approves
+    // on the 질문 검토 화면 (#403, ADR-0225), whose 운영 설정 says the version and budget saved.
     await page.getByTestId('market-review-screen-link').click();
     await expect(page).toHaveURL(`/admin/markets/reviews/${market.id}`);
     await expect(page.getByTestId('market-operations-bot-version')).toContainText('v2');
@@ -233,49 +226,38 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
       formatCoin(BigInt(secondSettings.budgetCoin)),
     );
     await expect(page.getByTestId('market-review-approve')).toBeEnabled();
-
-    const reviewer = await browser.newContext({ baseURL, viewport: page.viewportSize() });
-    try {
-      const reviewPage = await reviewer.newPage();
-      await signIn(reviewPage, secondAdminAccount.email, secondAdminAccount.password);
-      await reviewPage.goto(`/admin/markets/reviews/${market.id}`);
-      await reviewPage.getByTestId('market-review-approve').click();
-      const approval = reviewPage.getByTestId('market-review-approve-dialog');
-      for (const item of REVIEW_CHECKLIST)
-        await approval.getByTestId(`market-review-check-${item}`).click();
-      await approval
-        .getByTestId('market-review-approve-reason')
-        .fill(`유동성과 규칙을 확인했습니다 ${market.tag}`);
-      // Its scheduled open has passed: the 공개 방식 opens on 즉시 (#404, M15-D11), which the
-      // worker's open job carries out at once — no longer the approval's own write.
-      await expect(approval.getByTestId('market-review-open-immediate')).toHaveAttribute(
-        'data-state',
-        'checked',
-      );
-      await approval.getByTestId('market-review-approve-dialog-confirm').click();
-      await expect(reviewPage.getByTestId('market-review-screen-status')).toHaveText(
-        copy.marketStatusOpen,
-        { timeout: 30_000 },
-      );
-      expect(
-        await reviewPage.evaluate(
-          () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-        ),
-      ).toBe(true);
-      await reviewPage.getByTestId('market-review-screen-detail-link').click();
-      await expect(reviewPage.getByTestId('market-detail-status')).toHaveText(
-        copy.marketStatusOpen,
-      );
-      await expect(reviewPage.getByTestId('market-liquidity-edit')).toHaveCount(0);
-      await expect(reviewPage.getByTestId('market-liquidity-opened-version')).toContainText('2');
-      expect(
-        await reviewPage.evaluate(
-          () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-        ),
-      ).toBe(true);
-    } finally {
-      await reviewer.close();
-    }
+    await page.getByTestId('market-review-approve').click();
+    const approval = page.getByTestId('market-review-approve-dialog');
+    for (const item of REVIEW_CHECKLIST)
+      await approval.getByTestId(`market-review-check-${item}`).click();
+    await approval
+      .getByTestId('market-review-approve-reason')
+      .fill(`유동성과 규칙을 확인했습니다 ${market.tag}`);
+    // Its scheduled open has passed: the 공개 방식 opens on 즉시 (#404, M15-D11), which the
+    // worker's open job carries out at once.
+    await expect(approval.getByTestId('market-review-open-immediate')).toHaveAttribute(
+      'data-state',
+      'checked',
+    );
+    await approval.getByTestId('market-review-approve-dialog-confirm').click();
+    await expect(page.getByTestId('market-review-screen-status')).toHaveText(
+      copy.marketStatusOpen,
+      { timeout: 30_000 },
+    );
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
+    await page.getByTestId('market-review-screen-detail-link').click();
+    await expect(page.getByTestId('market-detail-status')).toHaveText(copy.marketStatusOpen);
+    await expect(page.getByTestId('market-liquidity-edit')).toHaveCount(0);
+    await expect(page.getByTestId('market-liquidity-opened-version')).toContainText('2');
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
 
     const current = await read(admin, market.id);
     expect(current.liquidity.openedVersion).toBe(2);
@@ -297,7 +279,6 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
       'budgetCoin',
       'maxLossCoin',
       'safetyTicks',
-      'm15Rules',
       'supplyCaps',
       'trialCap',
       reason1,
@@ -308,122 +289,65 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     }
   });
 
-  test("새 설정 버전에서 'M15 운영 규칙'을 고르면 그 버전에 기록되고 상세·검수 화면에서 읽기로만 보인다 (#410)", async ({
+  test('설정 버전마다 고른 프리셋의 공급 상한과 시험 공급 상한이 적히고 상세·검수 화면에서 보인다 (#411)', async ({
     page,
     admin,
   }) => {
     const market = await createDraftMarket(admin, { liquidity: false });
+    // The global setup gave the standard preset its caps (market-maker-setup.ts).
+    const caps = { supplyCaps: { increaseQty: 20, decreaseQty: 100 }, trialCap: 5 };
     await signIn(page, adminAccount.email, adminAccount.password);
     await page.goto(`/admin/markets/${market.id}`);
-    // No version yet: the card says so rather than guess the 표시.
-    await expect(page.getByTestId('market-operations-m15-rules')).toContainText(
-      copy.adminMarketOperationsNone,
-    );
     await page.getByTestId('market-liquidity-edit').click();
     const dialog = page.getByTestId('market-liquidity-dialog');
-    await expect(dialog).toBeVisible();
-    const box = dialog.getByTestId('market-liquidity-m15-rules');
-    await expect(box).toHaveAttribute('data-state', 'unchecked');
-    await expect(dialog).toContainText(copy.marketLiquidityM15RulesHint);
-    const reason1 = `M15운영규칙을고릅니다${market.tag}`;
-    await fillSettings(page, TEST_MARKET_LIQUIDITY, reason1);
-    await expect(dialog.getByTestId('market-liquidity-supply-caps-hint')).toHaveCount(0);
-    await box.click();
-    await expect(box).toHaveAttribute('data-state', 'checked');
-    // #411 (ADR-0235): a marked version records the supply caps' standard values when saved.
+    const hint = dialog.getByTestId('market-liquidity-preset-caps');
+    await expect(hint).toContainText('100계약');
+    await expect(hint).toContainText('5계약');
     await expect(dialog.getByTestId('market-liquidity-supply-caps-hint')).toHaveText(
       copy.marketLiquiditySupplyCapsHint,
     );
     await expect(dialog.getByTestId('market-liquidity-trial-cap-hint')).toHaveText(
       copy.marketLiquidityTrialCapHint,
     );
+    await fillSettings(page, TEST_MARKET_LIQUIDITY, `첫 설정의 상한 ${market.tag}`);
     const firstSave = saveResponse(page, market.id);
     await page.getByTestId('market-liquidity-dialog-confirm').click();
-    const first = await firstSave;
-    expect(first.status()).toBe(200);
-    expect(first.request().postDataJSON()).toMatchObject({ m15Rules: true, baseVersion: null });
-    await expect(page.getByTestId('market-liquidity-current-version')).toContainText('1');
-    await expect(page.getByTestId('liquidity-current-m15Rules')).toContainText(
-      copy.marketLiquidityM15RulesOn,
-    );
-    // The suite leaves both standard values 미정 (release-settings.spec.ts): no caps, today's plan.
-    await expect(page.getByTestId('liquidity-current-trialCap')).toContainText(
-      copy.marketLiquidityTrialCapNone,
-    );
-    await expect(page.getByTestId('liquidity-current-supplyCaps')).toContainText(
-      copy.marketLiquiditySupplyCapsNone,
-    );
-    await expect(page.getByTestId('market-operations-m15-rules')).toContainText(
-      copy.marketLiquidityM15RulesOn,
-    );
+    expect((await firstSave).status()).toBe(200);
+    // The bot adds risk up to the 기본 물량, 10, below the recorded cap.
+    const supplyCaps = page.getByTestId('liquidity-current-supplyCaps');
+    await expect(supplyCaps).toContainText('위험 증가 10계약 · 위험 감소 100계약');
+    await expect(supplyCaps).toContainText('적힌 상한 20계약');
+    await expect(page.getByTestId('liquidity-current-trialCap')).toContainText('5계약');
 
-    // The 표시 alone is a new version: the dialog starts from the current one's, and the same
-    // settings with it unchanged are refused before anything is sent.
+    // The same settings are refused before anything is sent; a changed one keeps the caps.
     await page.getByTestId('market-liquidity-edit').click();
-    await expect(box).toHaveAttribute('data-state', 'checked');
-    const reason2 = `M15운영규칙을뺍니다${market.tag}`;
-    await page.getByTestId('market-liquidity-reason').fill(reason2);
+    await page.getByTestId('market-liquidity-reason').fill(`둘째 설정의 상한 ${market.tag}`);
     await expect(dialog).toContainText(copy.marketLiquidityUnchanged);
     await expect(page.getByTestId('market-liquidity-dialog-confirm')).toBeDisabled();
-    await box.click();
-    await expect(box).toHaveAttribute('data-state', 'unchecked');
+    await page.getByTestId('market-liquidity-input-maxLossCoin').fill('4000');
     const secondSave = saveResponse(page, market.id);
     await page.getByTestId('market-liquidity-dialog-confirm').click();
-    const second = await secondSave;
-    expect(second.status()).toBe(200);
-    expect(second.request().postDataJSON()).toMatchObject({
-      settings: TEST_MARKET_LIQUIDITY,
-      m15Rules: false,
-      baseVersion: 1,
-    });
+    expect((await secondSave).status()).toBe(200);
     await expect(page.getByTestId('market-liquidity-current-version')).toContainText('2');
-    await expect(page.getByTestId('liquidity-history-2-m15Rules')).toContainText(
-      copy.marketLiquidityM15RulesOff,
-    );
-    await expect(page.getByTestId('liquidity-history-1-m15Rules')).toContainText(
-      copy.marketLiquidityM15RulesOn,
-    );
-    // An unmarked version has no 공급 상한 row; the marked one keeps its own.
-    await expect(page.getByTestId('liquidity-history-2-supplyCaps')).toHaveCount(0);
-    await expect(page.getByTestId('liquidity-history-2-trialCap')).toHaveCount(0);
-    await expect(page.getByTestId('liquidity-history-1-trialCap')).toContainText(
-      copy.marketLiquidityTrialCapNone,
-    );
-    await expect(page.getByTestId('liquidity-history-1-supplyCaps')).toContainText(
-      copy.marketLiquiditySupplyCapsNone,
-    );
-    // The 표시 is chosen in the dialog only: nowhere else on the page.
-    await expect(page.getByTestId('market-liquidity-m15-rules')).toHaveCount(0);
+    await expect(page.getByTestId('liquidity-history-1-trialCap')).toContainText('5계약');
+    await expect(page.getByTestId('liquidity-history-2-supplyCaps')).toContainText('100계약');
 
-    // Chosen again, then submitted: the 질문 검토 화면's 운영 설정 reads it.
-    await page.getByTestId('market-liquidity-edit').click();
-    await box.click();
-    await page.getByTestId('market-liquidity-reason').fill(`다시고릅니다${market.tag}`);
-    const thirdSave = saveResponse(page, market.id);
-    await page.getByTestId('market-liquidity-dialog-confirm').click();
-    expect((await thirdSave).status()).toBe(200);
-    await expect(page.getByTestId('market-liquidity-current-version')).toContainText('3');
+    // Submitted: the 질문 검토 화면's 운영 설정 reads the current version.
     await page.getByTestId('market-review-submit').click();
     await expect(page.getByTestId('market-detail-status')).toHaveText(copy.marketStatusReview);
     await page.getByTestId('market-review-screen-link').click();
     await expect(page).toHaveURL(`/admin/markets/reviews/${market.id}`);
-    await expect(page.getByTestId('market-operations-bot-version')).toContainText('v3');
-    await expect(page.getByTestId('market-operations-trial-cap')).toContainText(
-      copy.marketLiquidityTrialCapNone,
-    );
-    await expect(page.getByTestId('market-operations-m15-rules')).toContainText(
-      copy.marketLiquidityM15RulesOn,
-    );
+    await expect(page.getByTestId('market-operations-bot-version')).toContainText('v2');
+    await expect(page.getByTestId('market-operations-trial-cap')).toContainText('5계약');
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
       ),
     ).toBe(true);
-    const stored = await read(admin, market.id);
-    expect(stored.liquidity.history.map((row) => [row.version, row.m15Rules])).toEqual([
-      [3, true],
-      [2, false],
-      [1, true],
+    const { history } = (await read(admin, market.id)).liquidity;
+    expect(history).toMatchObject([
+      { version: 2, ...caps },
+      { version: 1, ...caps },
     ]);
   });
 
@@ -535,13 +459,10 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     await page.getByTestId('market-liquidity-edit').click();
     const picker = page.getByTestId('market-liquidity-preset');
     await picker.selectOption(id);
-    const rules = page.getByTestId('market-liquidity-m15-rules');
-    await expect(rules).toHaveAttribute('data-state', 'unchecked');
     for (const [field, value] of Object.entries(TEST_MARKET_LIQUIDITY)) {
       await expect(page.getByTestId(`market-liquidity-input-${field}`)).toHaveValue(String(value));
     }
     await expect(page.getByTestId('market-liquidity-preset-warning')).toHaveCount(0);
-    await rules.click();
     await expect(page.getByTestId('market-liquidity-preset-caps')).toContainText('5계약');
     await page.getByTestId('market-liquidity-input-maxLossCoin').fill('4000');
     await expect(page.getByTestId('market-liquidity-preset-warning')).toContainText(
@@ -558,7 +479,6 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     expect(saved.request().postDataJSON()).toEqual({
       settings: { ...TEST_MARKET_LIQUIDITY, maxLossCoin: '4000' },
       preset: { id, version: 1 },
-      m15Rules: true,
       reason,
       baseVersion: null,
       expectedAccountId: operator,
@@ -645,7 +565,8 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
   test('다른 관리자의 최신 버전을 덮지 않고 계정이 바뀐 탭의 저장을 거절한다', async ({
     page,
     admin,
-    secondAdmin,
+    // Two admins at once: one saves over the other's open form, then the tab changes accounts.
+    otherAdmin,
   }) => {
     const market = await createDraftMarket(admin);
     await signIn(page, adminAccount.email, adminAccount.password);
@@ -653,7 +574,7 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     await page.getByTestId('market-liquidity-edit').click();
     const settings = { ...TEST_MARKET_LIQUIDITY, maxLossCoin: '3000' };
     await fillSettings(page, settings, `먼저 열어 둔 창 ${market.tag}`);
-    const changed = await setMarketLiquidity(secondAdmin, market.id, {
+    const changed = await setMarketLiquidity(otherAdmin, market.id, {
       ...TEST_MARKET_LIQUIDITY,
       quantity: 12,
     });
@@ -670,8 +591,8 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     await page.reload();
     await page.getByTestId('market-liquidity-edit').click();
     await fillSettings(page, settings, `다른 계정에 넘기지 않을 사유 ${market.tag}`);
-    // Change only the cookie: the still-visible form belongs to the first admin.
-    await page.context().addCookies((await secondAdmin.storageState()).cookies);
+    // Change only the cookie: the still-visible form belongs to the admin who opened it.
+    await page.context().addCookies((await otherAdmin.storageState()).cookies);
     const mismatched = saveResponse(page, market.id);
     await page.getByTestId('market-liquidity-dialog-confirm').click();
     const answer = await mismatched;

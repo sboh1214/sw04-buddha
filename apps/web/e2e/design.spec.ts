@@ -7,7 +7,7 @@ import {
   freshEmail,
   logOut,
   meOf,
-  secondAdminAccount,
+  otherAdminAccount,
   signIn,
   signUp,
   test,
@@ -110,11 +110,12 @@ test.describe('디자인 층 (#396)', () => {
   test('관리자만 이 탭에서 후보 디자인을 미리 보고, 라이트·다크는 MY의 스위치로 따로 바뀐다', async ({
     page,
     admin,
-    secondAdmin,
+    // One admin's pick is not drawn for another who signs in on the same tab.
+    otherAdmin,
   }) => {
-    // The fixtures verify the seed admins' phones, so the onboarding gate lets them through.
+    // The fixtures onboard both admins, so the onboarding gate lets them through.
     void admin;
-    void secondAdmin;
+    void otherAdmin;
     const html = page.locator('html');
     await signIn(page, adminAccount.email, adminAccount.password);
     await page.goto('/admin/design');
@@ -159,7 +160,7 @@ test.describe('디자인 층 (#396)', () => {
     await expect(html).toHaveAttribute('data-design', 'dolmaeng');
     await expect.poll(() => pageBackground(page)).toBe(PAGE.dolmaengDark);
 
-    // 기존 디자인 is the look before #396: its dark page and Pretendard first.
+    // 기존 디자인 (#396): its dark page and Pretendard first.
     await page.goto('/admin/design');
     await page.getByTestId('design-option-current').click();
     await expect(html).toHaveAttribute('data-design', 'current');
@@ -189,7 +190,7 @@ test.describe('디자인 층 (#396)', () => {
       DESIGN_PREVIEW_KEY,
       pickFor('dolmaeng', first.id),
     ] as const);
-    await signIn(page, secondAdminAccount.email, secondAdminAccount.password);
+    await signIn(page, otherAdminAccount.email, otherAdminAccount.password);
     await profileRead(page);
     expect(await keptPreview(page)).toBe(pickFor('dolmaeng', first.id));
     await expect(page.getByTestId('design-preview-mark')).toHaveCount(0);

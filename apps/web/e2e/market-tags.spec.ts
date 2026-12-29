@@ -27,15 +27,14 @@ import {
  * search): an operator gives a market its tags on the market form — typed and added with Enter or
  * 넣기, a comma-separated list at once, a second name of one tag refused on the spot — and a name
  * some tag already has in another case is linked to that tag in its first spelling. A draft may be
- * made without everything 검수 제출 needs: its detail says what is missing (the open-items check:
- * 질문, the rule items of #23, the times of #22, 카테고리, 태그 1~5개), 검수 제출 is off and the API
- * refuses it naming the same (#78), and once it is filled the notice goes and the review opens it
- * (submitted, then approved by the second admin past its scheduled open — #21, ADR-0100). An open
- * market cannot be edited down to no tags. A reader then sees the tags on the detail as '#이름'
- * chips in the order entered, each opening that tag's search — which lists the market although its
- * title holds no such word, and which, opened by its address, is not recorded in the reader's
- * recent searches (ADR-0066). The public search matches a tag's whole name in any case, never a
- * part of it.
+ * made without everything 검수 제출 needs: its detail says what is missing (the open-items check: 질문,
+ * the rule items of #23, the times of #22, 카테고리, 태그 1~5개), 검수 제출 is off and the API refuses it
+ * naming the same (#78), and once it is filled the notice goes and the review opens it (submitted,
+ * then approved past its scheduled open — #21, ADR-0100). An open market cannot be edited down to
+ * no tags. A reader then sees the tags on the detail as '#이름' chips in the order entered, each
+ * opening that tag's search — which lists the market although its title holds no such word, and
+ * which, opened by its address, is not recorded in the reader's recent searches (ADR-0066). The
+ * public search matches a tag's whole name in any case, never a part of it.
  *
  * The rules themselves (the name pattern, the count, the order kept, the first spelling winning)
  * are unit-tested on both sides (lib/market-form.test.ts, admin-markets.controller.test.ts); this
@@ -65,7 +64,7 @@ async function letToastsGo(page: Page): Promise<void> {
  * and close and no rule item (#23): every rule item but the fallbacks — none is fine, '없음' — and
  * their switch condition, asked for only with one (#400's too: the form is a new path, ADR-0221);
  * then the scheduled judgement (#22) — the 판정 기준 시간대 is pre-filled, and the scheduled open is
- * a draft's choice since #404 (ADR-0226), so neither is — and the 담당 관리자 (#401's, with the 배경
+ * a draft's choice (#404, ADR-0226), so neither is — and the 담당 관리자 (#401's, with the 배경
  * 근거 링크: ADR-0222). In OPEN_ITEMS order, joined as the notice joins them.
  */
 const MISSING_ITEMS = [
@@ -120,9 +119,7 @@ test.describe('태그', () => {
       await adminPage.goto('/admin/markets');
       await expect(adminPage.getByTestId('market-create')).toBeEnabled();
       await adminPage.getByTestId('market-title').fill(title);
-      // An ASCII address, as every e2e market has (helpers.ts): `/markets/[slug]` does not reach a
-      // slug with Hangul in it yet — the page hands the API its still-encoded segment, encoded
-      // again (a defect older than #17, reported apart from it).
+      // An ASCII address, as every e2e market has (helpers.ts).
       await adminPage.getByTestId('market-slug').fill(`e2e-${own}`);
       const category = adminPage.getByTestId('market-category');
       // A leaf: a top-level category with sub-categories is a group label, not an option.
@@ -186,8 +183,8 @@ test.describe('태그', () => {
       );
 
       // --- the rule items and the times filled in (market-rules.spec.ts and market-times.spec.ts
-      // take each through the form): the notice goes, and the review opens it — its scheduled open
-      // has passed, so the approval does at once (#21).
+      // take each through the form): the notice goes, and the review opens it, its scheduled open
+      // having passed (#21).
       const items = ruleItemsFor(own);
       await fillRuleItemInputs(adminPage, items);
       await pickAssignedAdmin(adminPage, admin);

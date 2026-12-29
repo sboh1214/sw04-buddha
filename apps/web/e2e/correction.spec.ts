@@ -3,11 +3,11 @@ import type {
   AdminMarket,
   Market,
   MarketJudgementCorrectedPayload,
-  MarketResolvedByDeadlinePayload,
+  MarketResolvedPayload,
   MyMarketDispute,
 } from '@buddha/shared';
 import { copy } from '../src/copy';
-import { formatKst } from '../src/lib/datetime';
+import { formatKst, minutesText } from '../src/lib/datetime';
 import {
   HELPER_CORRECTION_REASON,
   HELPER_JUDGEMENT_DESCRIPTION,
@@ -25,10 +25,9 @@ import {
   leaveNoJudgement,
   markDocument,
   meOf,
+  otherAdminAccount,
   recordJudgementDelay,
   registerCorrection,
-  secondAdminAccount,
-  sendJudgementDecision,
   sendJudgementRegistration,
   signIn,
   signUp,
@@ -40,47 +39,46 @@ import {
 } from './helpers';
 
 /**
- * 판정 정정 (#176, ADR-0105; ADR-0093 decision 1 #173 items 1·2·5·7·8·13, decision 3 '#176 정정
- * 대기'): while a market is 잠정 결과, its 판정 panel offers 판정 정정 — the registration form
- * prefilled with the current judgement, a 정정 사유 beside it, refused on screen and by the API
- * while it changes neither the result nor its grounds. One admin registers it and nothing changes:
- * the version, its result and its 이의 기한 stand, and its registrant may not decide it. Another
- * admin finds it in 판정 승인 대기, marked as a correction, and approves it: the judgement version
- * goes up by one, the new result is the 잠정 결과 at once and a new 이의 기한 of the first one's
- * length runs from the approval (#173 item 5) — a visitor's open detail follows without a reload,
- * the replaced version stays in the 판정 버전 이력, a member's dispute must name the new version, and
- * the worker confirms the new result at the new deadline. A correction left waiting holds the
- * market past its deadline — 판정 지연 on the public detail, the admin detail saying why — so any
- * admin may leave it a 판정 지연 기록 (#142, ADR-0106), whose reason the public detail then shows
- * under the result, and its 반려 carries on with the version as it was: the worker confirms it
- * within seconds, and the record stays as v1's history (delay.spec.ts walks the record on a
- * 거래 마감 market, its 갱신 대기 and a second record). A confirmed market takes no correction
- * (#173 item 8). No correction is made to 무효 here, nor a 무효 approved: a confirmed 무효 stays
- * 지급 중 until #126 pays it (ADR-0103), on a database kept between runs.
+ * 판정 정정 (#176, ADR-0105; ADR-0093 decision 1 #173 items 1·2·5·7·8·13, decision 3 '#176 정정 대기'):
+ * while a market is 잠정 결과, its 판정 panel offers 판정 정정 — the registration form prefilled with the
+ * current judgement, a 정정 사유 beside it, refused on screen and by the API while it changes neither
+ * the result nor its grounds. One admin registers it and nothing changes: the version, its result
+ * and its 이의 기한 stand. Any admin, its registrant included, may approve it: found in 판정 승인 대기,
+ * marked as a correction, and approved, the judgement version goes up by one, the new result is the
+ * 잠정 결과 at once and a new 이의 기한 of the first one's length runs from the approval (#173 item 5) — a
+ * visitor's open detail follows without a reload, the replaced version stays in the 판정 버전 이력, a
+ * member's dispute must name the new version, and the worker confirms the new result at the new
+ * deadline. A correction left waiting holds the market past its deadline — 판정 지연 on the public
+ * detail, the admin detail saying why — so any admin may leave it a 판정 지연 기록 (#142, ADR-0106),
+ * whose reason the public detail then shows under the result, and its 반려 carries on with the
+ * version as it was: the worker confirms it within seconds, and the record stays as v1's history
+ * (delay.spec.ts walks the record on a 거래 마감 market, its 갱신 대기 and a second record). A confirmed
+ * market takes no correction (#173 item 8). No correction is made to 무효 here:
+ * judging-record.spec.ts's is.
  *
- * Admin 1 (`admin`) judges the market and registers the correction, admin 2 — `secondAdmin`, the
- * reviewer `admin` is paired with — approves the judgement (`judgeMarket`) and decides the
- * correction, on any database with the two seed admins. The dispute window is the 1분 the suite's
- * global setup enters (global-setup.ts): every screen is opened once before the judgement, and the
- * correction is registered within that minute — at its deadline the worker confirms a market
- * nothing holds, and a confirmed one takes no correction. Both tests wait for the worker, so they
- * skip on a database with a longer window or with no worker probe (`skipUnlessResolvable`).
+ * One admin (`admin`) judges the market (`judgeMarket`), registers the correction and approves it;
+ * in the second test the other (`otherAdmin`) rejects it, as a registrant has 철회 in place of 반려.
+ * The dispute window is the 1분 the suite's global setup enters (global-setup.ts): every screen is
+ * opened once before the judgement, and the correction is registered within that minute — at its
+ * deadline the worker confirms a market nothing holds, and a confirmed one takes no correction.
+ * Both tests wait for the worker, so they skip on a database with a longer window or with no worker
+ * probe (`skipUnlessResolvable`).
  *
- * No member submits a 판정 이의 here (only the helper's own members trade on a market this spec
- * judges, and they never dispute — dispute.spec.ts). Real disputes are other specs' (#189,
- * ADR-0178): the pending disputes a correction closes as 정정으로 종결 and an accepted one a retracted
- * correction sends back to 검토 중 are judgement-notifications.spec.ts's and conflicts.spec.ts's, a
- * correction to 무효 after an accepted dispute judging-record.spec.ts's. A second dispute on the
- * corrected version, a rejected correction's return of an accepted one, the refusals' order and
- * the records (the `market_judgements` row with its reason, the `judgement_corrected` event, the
- * admin actions, the hold and the old deadline's job) are the API's, the database's and the
- * worker's integration tests (admin-market-judgements.controller
- * .test.ts, private-data.test.ts, packages/db market-judgement.test.ts and
- * market-dispute.test.ts, worker market-resolve.test.ts); the panel, its form and dialogs, the
- * queue's marker and the MY notes are unit-tested (market-judgement-panel.test.tsx,
- * market-dispute-panel.test.tsx, admin-market-judgements.test.tsx, my-disputes.test.tsx). Every
- * market is created per run, every correction left waiting is retracted in a `finally`
- * (`leaveNoCorrection`) and every browser context a test opens is closed there.
+ * No member submits a 판정 이의 here (only the helper's own members trade on a market this spec judges,
+ * and they never dispute — dispute.spec.ts). Real disputes are other specs' (#189, ADR-0178): the
+ * pending disputes a correction closes as 정정으로 종결 and an accepted one a retracted correction sends
+ * back to 검토 중 are judgement-notifications.spec.ts's and conflicts.spec.ts's, a correction to 무효
+ * after an accepted dispute judging-record.spec.ts's. A second dispute on the corrected version, a
+ * rejected correction's return of an accepted one, the refusals' order and the records (the
+ * `market_judgements` row with its reason, the `judgement_corrected` event, the admin actions, the
+ * hold and the old deadline's job) are the API's, the database's and the worker's integration tests
+ * (admin-market-judgements.controller.test.ts, private-data.test.ts, packages/db
+ * market-judgement.test.ts and market-dispute.test.ts, worker market-resolve.test.ts); the panel,
+ * its form and dialogs, the queue's marker and the MY notes are unit-tested
+ * (market-judgement-panel.test.tsx, market-dispute-panel.test.tsx,
+ * operations-judgement-approvals.test.tsx, my-disputes.test.tsx). Every market is created per run,
+ * every correction left waiting is retracted in a `finally` (`leaveNoCorrection`) and every browser
+ * context a test opens is closed there.
  */
 
 const MINUTE_MS = 60 * 1_000;
@@ -239,9 +237,8 @@ function judgementWrites(page: Page, marketId: string): string[] {
 }
 
 test.describe('판정 정정', () => {
-  test('잠정 결과인 시장에서 한 관리자가 지금 판정으로 채운 판정 정정 양식에 결과와 근거, 정정 사유를 적어 등록하면 아무것도 바뀌지 않고 그 관리자는 승인하지 못하며, 다른 관리자가 판정 승인 대기에서 찾아 승인하면 판정 v2와 새 결과가 공개되고 첫 이의 기한과 같은 길이의 새 이의 기한이 승인한 때부터 흐르며, 방문자의 상세가 리프레시 없이 따르고 회원의 이의는 v2를 대야 하며, 새 기한이 지나면 워커가 v2로 확정하고 확정한 시장은 정정하지 못한다', async ({
+  test('잠정 결과인 시장에서 한 관리자가 지금 판정으로 채운 판정 정정 양식에 결과와 근거, 정정 사유를 적어 등록하면 아무것도 바뀌지 않고, 판정 승인 대기에서 찾아 승인하면 판정 v2와 새 결과가 공개되고 첫 이의 기한과 같은 길이의 새 이의 기한이 승인한 때부터 흐르며, 방문자의 상세가 리프레시 없이 따르고 회원의 이의는 v2를 대야 하며, 새 기한이 지나면 워커가 v2로 확정하고 확정한 시장은 정정하지 못한다', async ({
     admin,
-    secondAdmin,
     browser,
     page,
     request,
@@ -249,25 +246,21 @@ test.describe('판정 정정', () => {
     // A dispute window waited out after the correction's approval, then the worker's confirmation.
     test.slow();
     await skipUnlessResolvable(admin);
-    const [first, second] = await Promise.all([meOf(admin), meOf(secondAdmin)]);
-    const firstName = first.profile.nickname;
-    const secondName = second.profile.nickname;
+    const operator = await meOf(admin);
+    const operatorName = operator.profile.nickname;
     const memberContext = await browser.newContext();
-    const firstContext = await browser.newContext();
-    const secondContext = await browser.newContext();
+    const adminContext = await browser.newContext();
     let marketId: string | null = null;
     try {
       // --- before the judgement, everything that takes time: a member signed up (no fill on
-      // this market), both admins' browsers signed in, the market closed, and every
-      // screen the minute needs opened once.
+      // this market), the admin's browser signed in, the market closed, and every screen the minute
+      // needs opened once.
       const memberPage = await memberContext.newPage();
       await signUp(memberPage, freshEmail());
       // Read once now, so no submission in the minute below waits for `GET /me`.
       const memberId = await accountIdOf(memberPage.request);
-      const firstPage = await firstContext.newPage();
-      await signIn(firstPage, adminAccount.email, adminAccount.password);
-      const secondPage = await secondContext.newPage();
-      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
+      const adminPage = await adminContext.newPage();
+      await signIn(adminPage, adminAccount.email, adminAccount.password);
       const market = await createOpenMarket(admin);
       marketId = market.id;
       await closeMarket(admin, market.id);
@@ -293,11 +286,11 @@ test.describe('판정 정정', () => {
           'VALIDATION_ERROR',
         ),
       ).toEqual([{ path: ['status'], message: 'not provisional' }]);
-      await firstPage.goto(`/admin/markets/${market.id}`);
-      await expect(firstPage.getByTestId('market-judgement-register')).toBeVisible();
-      await expect(firstPage.getByTestId('market-judgement-correct')).toHaveCount(0);
-      await secondPage.goto('/admin/markets/reviews');
-      await expect(secondPage.getByTestId('admin-market-judgements')).toBeVisible();
+      await adminPage.goto('/admin/operations?list=approvals');
+      await expect(adminPage.getByTestId('admin-market-judgements')).toBeVisible();
+      await adminPage.goto(`/admin/markets/${market.id}`);
+      await expect(adminPage.getByTestId('market-judgement-register')).toBeVisible();
+      await expect(adminPage.getByTestId('market-judgement-correct')).toHaveCount(0);
       await memberPage.goto(screenPath);
       await expect(memberPage.getByTestId('dispute-closed')).toHaveAttribute(
         'data-reason',
@@ -348,23 +341,23 @@ test.describe('판정 정정', () => {
         ),
       ).toEqual([{ path: ['correction'], message: 'unchanged' }]);
 
-      // --- admin 1's detail, read again: 잠정 결과, 판정 정정 in 판정 등록's place, no history yet.
-      await firstPage.reload();
-      await expect(firstPage.getByTestId('market-judgement')).toHaveAttribute(
+      // --- the admin's detail, read again: 잠정 결과, 판정 정정 in 판정 등록's place, no history yet.
+      await adminPage.reload();
+      await expect(adminPage.getByTestId('market-judgement')).toHaveAttribute(
         'data-status',
         'provisional',
       );
-      await expect(firstPage.getByTestId('market-judgement-register')).toHaveCount(0);
-      await expect(firstPage.getByTestId('market-judgement-history')).toHaveCount(0);
-      const correct = firstPage.getByTestId('market-judgement-correct');
+      await expect(adminPage.getByTestId('market-judgement-register')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-judgement-history')).toHaveCount(0);
+      const correct = adminPage.getByTestId('market-judgement-correct');
       await expect(correct).toHaveText(copy.adminMarketJudgementCorrect);
 
       // --- 판정 정정: the form says the move and is filled with v1 — its result, source, link,
       // collection minute and description — the 정정 사유 empty; before the scheduled judgement it
       // warns as a first judgement's does (decision 3 '등록 시점').
-      await letToastsGo(firstPage);
+      await letToastsGo(adminPage);
       await correct.click();
-      const form = firstPage.getByTestId('market-judgement-form');
+      const form = adminPage.getByTestId('market-judgement-form');
       await expect(form).toHaveAttribute('data-correction', 'true');
       await expect(form.getByTestId('market-judgement-form-title')).toHaveText(
         copy.adminMarketJudgementCorrectionFormTitle,
@@ -395,7 +388,7 @@ test.describe('판정 정정', () => {
 
       // Sent as it opened, nothing goes: the reason is missing, and nothing was changed (#173 item
       // 7) — which still holds once the reason is there.
-      const writes = judgementWrites(firstPage, market.id);
+      const writes = judgementWrites(adminPage, market.id);
       const submit = form.getByTestId('market-judgement-submit');
       await expect(submit).toHaveText(copy.adminMarketJudgementCorrectionRegister);
       await expect(form.getByTestId('market-judgement-confirm-conflict')).toHaveAttribute(
@@ -422,7 +415,7 @@ test.describe('판정 정정', () => {
       await form.getByTestId('market-judgement-link-1').fill(secondLink);
       await form.getByTestId('market-judgement-description').fill(description);
       await expect(unchanged).toHaveCount(0);
-      const registered = nextWrite(firstPage, market.id, '/judgements');
+      const registered = nextWrite(adminPage, market.id, '/judgements');
       await submit.click();
       expect((await registered).postDataJSON()).toEqual({
         result: 'NO',
@@ -433,45 +426,43 @@ test.describe('판정 정정', () => {
         description,
         correction: { baseVersion: 1, reason },
         noConflictConfirmed: true,
-        expectedAccountId: first.id,
+        expectedAccountId: operator.id,
       });
       await expect(
-        firstPage.getByText(copy.adminMarketJudgementCorrectionRegistered),
+        adminPage.getByText(copy.adminMarketJudgementCorrectionRegistered),
       ).toBeVisible();
       await expect(form).toHaveCount(0);
 
       // --- waiting: a correction, its move and reason, what it says, who registered it; its
-      // registrant may not decide it and alone may retract it; nothing else is offered meanwhile.
-      const pending = firstPage.getByTestId('market-judgement-pending');
+      // registrant may approve it, or retract it in place of a 반려; nothing else is offered
+      // meanwhile.
+      const pending = adminPage.getByTestId('market-judgement-pending');
       await expect(pending).toHaveAttribute('data-correction', 'true');
-      await expect(firstPage.getByTestId('market-judgement-pending-title')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-pending-title')).toHaveText(
         copy.adminMarketJudgementPendingCorrection,
       );
-      await expect(firstPage.getByTestId('market-judgement-pending-correction')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-pending-correction')).toHaveText(
         versionMove(1),
       );
-      await expect(firstPage.getByTestId('market-judgement-pending-correction-reason')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-pending-correction-reason')).toHaveText(
         reason,
       );
-      await expect(firstPage.getByTestId('market-judgement-pending-disputes')).toHaveCount(0);
-      await expect(firstPage.getByTestId('market-judgement-pending-by')).toHaveText(firstName);
-      await expect(firstPage.getByTestId('market-judgement-pending-result')).toHaveText(copy.no);
+      await expect(adminPage.getByTestId('market-judgement-pending-disputes')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-judgement-pending-by')).toHaveText(operatorName);
+      await expect(adminPage.getByTestId('market-judgement-pending-result')).toHaveText(copy.no);
       await expect(
-        firstPage.getByTestId('market-judgement-pending-links').getByRole('link'),
+        adminPage.getByTestId('market-judgement-pending-links').getByRole('link'),
       ).toHaveText([link, secondLink]);
-      await expect(firstPage.getByTestId('market-judgement-pending-early-at')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-pending-early-at')).toHaveText(
         formatKst(scheduledJudgementAt),
       );
-      await expect(firstPage.getByTestId('market-judgement-requester-note')).toHaveText(
-        copy.adminMarketJudgementExcludedRequester,
-      );
-      await expect(firstPage.getByTestId('market-judgement-approve')).toBeDisabled();
-      await expect(firstPage.getByTestId('market-judgement-reject')).toBeDisabled();
-      await expect(firstPage.getByTestId('market-judgement-retract')).toBeEnabled();
-      await expect(firstPage.getByTestId('market-judgement-correct')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-judgement-approve')).toBeEnabled();
+      await expect(adminPage.getByTestId('market-judgement-reject')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-judgement-retract')).toBeEnabled();
+      await expect(adminPage.getByTestId('market-judgement-correct')).toHaveCount(0);
       // v1 stands: its result, its deadline, and the market 잠정 결과.
-      await expect(firstPage.getByTestId('market-judgement-current-badge')).toHaveText(copy.yes);
-      await expect(firstPage.getByTestId('market-judgement-current-deadline')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-current-badge')).toHaveText(copy.yes);
+      await expect(adminPage.getByTestId('market-judgement-current-deadline')).toHaveText(
         formatKst(deadline),
       );
       const waiting = await adminMarketOf(admin, market.id);
@@ -488,19 +479,6 @@ test.describe('판정 정정', () => {
         reason,
         disputeIds: [],
       });
-      for (const decision of ['approve', 'reject'] as const) {
-        expect(
-          await refusalOf(
-            await sendJudgementDecision(admin, market.id, requestId, decision, {
-              reason: approval,
-              ...(decision === 'approve' ? { eventDeadlineConfirmed: true } : {}),
-            }),
-            409,
-            'APPROVAL_NOT_ALLOWED',
-          ),
-          decision,
-        ).toEqual([{ path: ['request'], message: 'requester' }]);
-      }
       // One waits at a time, a first judgement and a correction alike.
       expect(
         await refusalOf(
@@ -521,43 +499,34 @@ test.describe('판정 정정', () => {
       expect(unpublished.judgingRecord.versions.map((version) => version.version)).toEqual([1]);
       const unpublishedBody = JSON.stringify(unpublished);
       const unpublishedHtml = await (await request.get(`/markets/${market.slug}`)).text();
-      for (const hidden of [
-        reason,
-        secondLink,
-        description,
-        approval,
-        requestId,
-        first.id,
-        second.id,
-      ]) {
+      for (const hidden of [reason, secondLink, description, approval, requestId, operator.id]) {
         expect(unpublishedBody).not.toContain(hidden);
         expect(unpublishedHtml).not.toContain(hidden);
       }
 
-      // --- admin 2 finds it in 판정 승인 대기, marked as a correction 'v1 → v2', with its result
+      // --- the admin finds it in 판정 승인 대기, marked as a correction 'v1 → v2', with its result
       // and registrant.
-      await secondPage.reload();
-      const row = secondPage.getByTestId(`admin-market-judgement-${requestId}`);
-      await showInJudgements(secondPage, row);
+      await adminPage.goto('/admin/operations?list=approvals');
+      const row = adminPage.getByTestId(`admin-market-judgement-${requestId}`);
+      await showInJudgements(adminPage, row);
       await expect(row).toHaveAttribute('data-market', market.id);
       await expect(
-        secondPage.getByTestId(`admin-market-judgement-correction-${requestId}`),
+        adminPage.getByTestId(`admin-market-judgement-correction-${requestId}`),
       ).toHaveText(`${copy.adminMarketJudgementsCorrection} ${versionMove(1)}`);
-      await expect(secondPage.getByTestId(`admin-market-judgement-result-${requestId}`)).toHaveText(
+      await expect(adminPage.getByTestId(`admin-market-judgement-result-${requestId}`)).toHaveText(
         copy.no,
       );
       await expect(
-        secondPage.getByTestId(`admin-market-judgement-requested-by-${requestId}`),
-      ).toHaveText(firstName);
-      await secondPage.getByTestId(`admin-market-judgement-link-${requestId}`).click();
-      await expect(secondPage).toHaveURL(`/admin/markets/${market.id}`);
+        adminPage.getByTestId(`admin-market-judgement-requested-by-${requestId}`),
+      ).toHaveText(operatorName);
+      await adminPage.getByTestId(`admin-market-judgement-link-${requestId}`).click();
+      await expect(adminPage).toHaveURL(`/admin/markets/${market.id}#market-judgement`);
 
       // --- 승인: the dialog says the move, the result and the new window's length — v1's, from
       // the approval (#173 item 5) — and asks the event deadline's confirmation, then a reason.
-      await expect(secondPage.getByTestId('market-judgement-requester-note')).toHaveCount(0);
-      await letToastsGo(secondPage);
-      await secondPage.getByTestId('market-judgement-approve').click();
-      const dialog = secondPage.getByTestId('market-judgement-approve-dialog');
+      await letToastsGo(adminPage);
+      await adminPage.getByTestId('market-judgement-approve').click();
+      const dialog = adminPage.getByTestId('market-judgement-approve-dialog');
       const confirm = dialog.getByTestId('market-judgement-approve-dialog-confirm');
       await expect(dialog).toContainText(copy.adminMarketJudgementCorrectionApproveTitle);
       await expect(dialog).toContainText(copy.adminMarketJudgementCorrectionApproveBody);
@@ -567,10 +536,8 @@ test.describe('판정 정정', () => {
       await expect(dialog.getByTestId('market-judgement-approve-request')).toContainText(
         `${copy.adminMarketJudgementResult} ${copy.no}`,
       );
-      const minutes = v1.disputeWindowMinutes.toLocaleString('ko-KR');
-      const unit = copy.adminMarketJudgementWindowMinutes;
       await expect(dialog.getByTestId('market-judgement-approve-window')).toHaveText(
-        `${copy.adminMarketJudgementCorrectionWindow} ${minutes}${unit}`,
+        `${copy.adminMarketJudgementCorrectionWindow} ${minutesText(v1.disputeWindowMinutes)}`,
       );
       await dialog.getByTestId('market-judgement-approve-reason').fill(approval);
       await expect(confirm).toBeDisabled();
@@ -578,15 +545,15 @@ test.describe('판정 정정', () => {
       await expect(confirm).toBeDisabled();
       await dialog.getByTestId('market-judgement-approve-confirm-conflict').click();
       await expect(confirm).toBeEnabled();
-      const approved = nextWrite(secondPage, market.id, `/judgements/${requestId}/approve`);
+      const approved = nextWrite(adminPage, market.id, `/judgements/${requestId}/approve`);
       await confirm.click();
       expect((await approved).postDataJSON()).toEqual({
         reason: approval,
         eventDeadlineConfirmed: true,
         noConflictConfirmed: true,
-        expectedAccountId: second.id,
+        expectedAccountId: operator.id,
       });
-      await expect(secondPage.getByText(copy.adminMarketJudgementCorrectionApproved)).toBeVisible();
+      await expect(adminPage.getByText(copy.adminMarketJudgementCorrectionApproved)).toBeVisible();
       await expect(dialog).toHaveCount(0);
 
       // --- judgement v2 at once (AC 1·3): NO, its grounds and reason, v1's window from the
@@ -613,8 +580,8 @@ test.describe('판정 정정', () => {
         eventDeadlineConfirmed: true,
         disputeWindowMinutes: v1.disputeWindowMinutes,
         approvalId: requestId,
-        registeredBy: { id: first.id },
-        approvedBy: { id: second.id },
+        registeredBy: { id: operator.id },
+        approvedBy: { id: operator.id },
       });
       expect(Date.parse(newDeadline) - Date.parse(v2.publishedAt)).toBe(
         v1.disputeWindowMinutes * MINUTE_MS,
@@ -634,12 +601,12 @@ test.describe('판정 정정', () => {
         result: 'NO',
         previousResult: 'YES',
         approvalId: requestId,
-        requestedBy: first.id,
+        requestedBy: operator.id,
         disputeDeadline: newDeadline,
         closedDisputes: 0,
       };
       expect(correctedEvent).toMatchObject({
-        actorId: second.id,
+        actorId: operator.id,
         fromStatus: null,
         toStatus: null,
         payload: correctedPayload,
@@ -701,7 +668,7 @@ test.describe('판정 정정', () => {
         expect(publicBody).toContain(visible);
         expect(html).toContain(visible);
       }
-      for (const hidden of [approval, requestId, v1.approvalId, first.id, second.id]) {
+      for (const hidden of [approval, requestId, v1.approvalId, operator.id]) {
         expect(publicBody).not.toContain(hidden);
         expect(html).not.toContain(hidden);
       }
@@ -722,22 +689,22 @@ test.describe('판정 정정', () => {
         dispute: null,
       });
 
-      // --- admin 2's detail: v2 with its reason and deadline, v1 in the 판정 버전 이력 with who
+      // --- the admin's detail: v2 with its reason and deadline, v1 in the 판정 버전 이력 with who
       // registered and approved it, the event log's 판정 정정, and 판정 정정 offered again.
-      await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
+      await expect(adminPage.getByTestId('market-detail-status')).toHaveText(
         copy.marketStatusProvisional,
       );
-      await expect(secondPage.getByTestId('market-detail-judgement-version')).toContainText(
+      await expect(adminPage.getByTestId('market-detail-judgement-version')).toContainText(
         `${copy.ruleVersionName}2`,
       );
-      await expect(secondPage.getByTestId('market-judgement-current-badge')).toHaveText(copy.no);
-      await expect(secondPage.getByTestId('market-judgement-current-deadline')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-current-badge')).toHaveText(copy.no);
+      await expect(adminPage.getByTestId('market-judgement-current-deadline')).toHaveText(
         formatKst(newDeadline),
       );
-      await expect(secondPage.getByTestId('market-judgement-current-rows')).toContainText(
+      await expect(adminPage.getByTestId('market-judgement-current-rows')).toContainText(
         `${copy.adminMarketJudgementCorrectionReason} ${reason}`,
       );
-      const history = secondPage.getByTestId('market-judgement-history');
+      const history = adminPage.getByTestId('market-judgement-history');
       await expect(history.getByTestId('market-judgement-history-title')).toHaveText(
         copy.adminMarketJudgementHistory,
       );
@@ -750,16 +717,16 @@ test.describe('판정 정정', () => {
       ).toHaveText([link]);
       const replacedRows = replaced.getByTestId('market-judgement-history-0-rows');
       await expect(replacedRows).toContainText(
-        `${copy.adminMarketJudgementRegisteredBy} ${firstName}`,
+        `${copy.adminMarketJudgementRegisteredBy} ${operatorName}`,
       );
       await expect(replacedRows).toContainText(
-        `${copy.adminMarketJudgementApprovedBy} ${secondName}`,
+        `${copy.adminMarketJudgementApprovedBy} ${operatorName}`,
       );
       await expect(replacedRows).toContainText(
         `${copy.adminMarketJudgementDeadline} ${formatKst(deadline)}`,
       );
       await expect(replacedRows).not.toContainText(copy.adminMarketJudgementCorrectionReason);
-      const eventRow = secondPage.getByTestId(`market-event-${correctedEvent.id}`);
+      const eventRow = adminPage.getByTestId(`market-event-${correctedEvent.id}`);
       await expect(eventRow).toContainText(copy.eventJudgementCorrected);
       await expect(eventRow).toContainText(`${copy.eventJudgementVersion} ${versionMove(1)}`);
       await expect(eventRow).toContainText(`${copy.marketResolvedResult} ${copy.yes} → ${copy.no}`);
@@ -769,7 +736,7 @@ test.describe('판정 정정', () => {
       await expect(eventRow).toContainText(
         `${copy.eventClosedDisputes} 0${copy.adminMarketDisputesHoldingUnit}`,
       );
-      await expect(secondPage.getByTestId('market-judgement-correct')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-correct')).toHaveText(
         copy.adminMarketJudgementCorrect,
       );
 
@@ -789,7 +756,7 @@ test.describe('판정 정정', () => {
       expect(resolved.resolvedResult).toBe('NO');
       expect(resolved.judgementVersion).toBe(2);
       expect(Date.parse(resolved.resolvedAt ?? '')).toBeGreaterThanOrEqual(Date.parse(newDeadline));
-      const confirmed: MarketResolvedByDeadlinePayload = {
+      const confirmed: MarketResolvedPayload = {
         version: 2,
         result: 'NO',
         source: 'deadline',
@@ -806,27 +773,27 @@ test.describe('판정 정정', () => {
           'VALIDATION_ERROR',
         ),
       ).toEqual([{ path: ['status'], message: 'not provisional' }]);
-      await secondPage.reload();
-      await expect(secondPage.getByTestId('market-judgement-current-badge')).toHaveText(copy.no);
-      await expect(secondPage.getByTestId('market-judgement-history-0')).toHaveAttribute(
+      await adminPage.reload();
+      await expect(adminPage.getByTestId('market-judgement-current-badge')).toHaveText(copy.no);
+      await expect(adminPage.getByTestId('market-judgement-history-0')).toHaveAttribute(
         'data-version',
         '1',
       );
-      await expect(secondPage.getByTestId('market-judgement-correct')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-judgement-correct')).toHaveCount(0);
     } finally {
       if (marketId !== null) {
         await leaveNoCorrection(admin, marketId);
         await leaveNoJudgement(admin, marketId);
       }
       await memberContext.close();
-      await firstContext.close();
-      await secondContext.close();
+      await adminContext.close();
     }
   });
 
   test('판정 정정이 승인을 기다리는 동안 이의 기한이 지나면 워커가 확정하지 않고, 공개 상세는 판정 지연과 판정을 다시 검토한다는 줄을, 관리자 상세는 기다리는 정정을 말하며, 그때 한 관리자가 남긴 판정 지연 기록은 공개 상세에 그 사유로 보이고, 다른 관리자가 그 정정을 반려하면 원래 판정 v1과 그 결과대로 워커가 몇 초 안에 확정하며 그 기록은 이력으로 남는다', async ({
     admin,
-    secondAdmin,
+    // 반려 is offered on another admin's correction: a registrant has 철회.
+    otherAdmin,
     browser,
     page,
     request,
@@ -834,24 +801,24 @@ test.describe('판정 정정', () => {
     // v1's dispute window waited out with the correction waiting, then the confirmation.
     test.slow();
     await skipUnlessResolvable(admin);
-    const [first, second] = await Promise.all([meOf(admin), meOf(secondAdmin)]);
-    const secondContext = await browser.newContext();
+    const [me, other] = await Promise.all([meOf(admin), meOf(otherAdmin)]);
+    const otherContext = await browser.newContext();
     let marketId: string | null = null;
     try {
-      // --- before the judgement: admin 2's browser on the closed market's detail.
-      const secondPage = await secondContext.newPage();
-      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
+      // --- before the judgement: the other admin's browser on the closed market's detail.
+      const otherPage = await otherContext.newPage();
+      await signIn(otherPage, otherAdminAccount.email, otherAdminAccount.password);
       const market = await createOpenMarket(admin);
       marketId = market.id;
       await closeMarket(admin, market.id);
-      await secondPage.goto(`/admin/markets/${market.id}`);
-      await expect(secondPage.getByTestId('market-judgement')).toHaveAttribute(
+      await otherPage.goto(`/admin/markets/${market.id}`);
+      await expect(otherPage.getByTestId('market-judgement')).toHaveAttribute(
         'data-status',
         'closed',
       );
       const rejection = `정정 공지가 1차 출처의 것이 아닙니다 ${market.tag}`;
 
-      // --- judgement v1, YES, and at once admin 1's correction to NO (`registerCorrection`).
+      // --- judgement v1, YES, and at once `admin`'s correction to NO (`registerCorrection`).
       const judged = await judgeMarket(admin, market.id);
       const v1 = currentOf(judged);
       const deadline = v1.disputeDeadline;
@@ -869,17 +836,17 @@ test.describe('판정 정정', () => {
         disputeUnderReview: false,
         judgementDelayed: false,
       });
-      await secondPage.reload();
-      await expect(secondPage.getByTestId('market-judgement-pending')).toHaveAttribute(
+      await otherPage.reload();
+      await expect(otherPage.getByTestId('market-judgement-pending')).toHaveAttribute(
         'data-correction',
         'true',
       );
-      await expect(secondPage.getByTestId('market-judgement-approve')).toBeEnabled();
-      await expect(secondPage.getByTestId('market-detail-judgement-delayed')).toHaveCount(0);
+      await expect(otherPage.getByTestId('market-judgement-approve')).toBeEnabled();
+      await expect(otherPage.getByTestId('market-detail-judgement-delayed')).toHaveCount(0);
 
       // --- v1's deadline passes with the correction waiting (decision 3 '#176 정정 대기'): the
       // worker's job at the deadline finds the market held and leaves it 잠정 결과.
-      await waitPast(secondPage, deadline, HELD_SLACK_MS);
+      await waitPast(otherPage, deadline, HELD_SLACK_MS);
       const held = await adminMarketOf(admin, market.id);
       expect(held).toMatchObject({
         status: 'provisional',
@@ -916,19 +883,19 @@ test.describe('판정 정정', () => {
       await expect(notice.getByTestId('market-dispute-link')).toHaveCount(0);
       await expect(notice.getByTestId('market-detail-delay-reason')).toHaveCount(0);
       await markDocument(page);
-      // Admin 2's detail, read again: 판정 지연 because a correction waits for its approval, and the
-      // 판정 지연 기록 open to any admin (#173 items 7·11 — a held 잠정 결과 past its deadline).
-      await secondPage.reload();
-      await expect(secondPage.getByTestId('market-detail-judgement-delayed')).toContainText(
+      // The other admin's detail, read again: 판정 지연 because a correction waits for its approval,
+      // and the 판정 지연 기록 open to any admin (#173 items 7·11 — a held 잠정 결과 past its deadline).
+      await otherPage.reload();
+      await expect(otherPage.getByTestId('market-detail-judgement-delayed')).toContainText(
         copy.adminMarketCorrectionDelayedNote,
       );
-      await expect(secondPage.getByTestId('market-judgement-delays')).toHaveAttribute(
+      await expect(otherPage.getByTestId('market-judgement-delays')).toHaveAttribute(
         'data-delayed',
         'true',
       );
-      await expect(secondPage.getByTestId('market-judgement-delay-record')).toBeEnabled();
+      await expect(otherPage.getByTestId('market-judgement-delay-record')).toBeEnabled();
 
-      // --- a 판정 지연 기록 on the held 잠정 결과 (#142, ADR-0106; #173 items 2·7·11): admin 1 — the
+      // --- a 판정 지연 기록 on the held 잠정 결과 (#142, ADR-0106; #173 items 2·7·11): `admin` — the
       // correction's registrant, who may — records why it is late, alone and at once. Its reason
       // says no 정정: a waiting correction is not public (ADR-0105). Nothing of the market changes
       // — its version, result, deadline and the waiting correction stand — and the visitor's
@@ -950,7 +917,7 @@ test.describe('판정 정정', () => {
           reason: delayReason,
           marketStatus: 'provisional',
           judgementVersion: 1,
-          recordedBy: { id: first.id },
+          recordedBy: { id: me.id },
           current: true,
         },
       ]);
@@ -961,23 +928,23 @@ test.describe('판정 정정', () => {
       );
       await expect(notice.getByTestId('market-detail-result')).toHaveText(copy.yes);
       expect(await documentSurvived(page)).toBe(true);
-      // Admin 2's 판정 panel: the record, current, as made on 잠정 결과 v1.
-      await secondPage.reload();
-      const delayEntry = secondPage.getByTestId('market-judgement-delay-history-0');
+      // The other admin's 판정 panel: the record, current, as made on 잠정 결과 v1.
+      await otherPage.reload();
+      const delayEntry = otherPage.getByTestId('market-judgement-delay-history-0');
       await expect(delayEntry).toHaveAttribute('data-current', 'true');
       await expect(delayEntry.getByTestId('market-judgement-delay-history-0-episode')).toHaveText(
         `${copy.marketStatusProvisional} ${copy.ruleVersionName}1`,
       );
-      await expect(secondPage.getByTestId('market-judgement-delay-current-reason')).toHaveText(
+      await expect(otherPage.getByTestId('market-judgement-delay-current-reason')).toHaveText(
         delayReason,
       );
 
-      // --- 반려 by admin 2: the dialog says the move and what a 반려 leaves — read past the
+      // --- 반려 by the other admin: the dialog says the move and what a 반려 leaves — read past the
       // deadline, that v1 is then confirmed within seconds; no dispute rode on it, so none goes
       // back to 검토 중 — then a reason.
-      await letToastsGo(secondPage);
-      await secondPage.getByTestId('market-judgement-reject').click();
-      const dialog = secondPage.getByTestId('market-judgement-reject-dialog');
+      await letToastsGo(otherPage);
+      await otherPage.getByTestId('market-judgement-reject').click();
+      const dialog = otherPage.getByTestId('market-judgement-reject-dialog');
       const confirm = dialog.getByTestId('market-judgement-reject-dialog-confirm');
       await expect(dialog).toContainText(copy.adminMarketJudgementCorrectionRejectTitle);
       await expect(dialog).toContainText(copy.adminMarketJudgementCorrectionRejectBody);
@@ -989,13 +956,13 @@ test.describe('판정 정정', () => {
       await expect(confirm).toBeDisabled();
       await dialog.getByTestId('market-judgement-reject-reason').fill(rejection);
       await expect(confirm).toBeEnabled();
-      const rejected = nextWrite(secondPage, market.id, `/judgements/${requestId}/reject`);
+      const rejected = nextWrite(otherPage, market.id, `/judgements/${requestId}/reject`);
       await confirm.click();
       expect((await rejected).postDataJSON()).toEqual({
         reason: rejection,
-        expectedAccountId: second.id,
+        expectedAccountId: other.id,
       });
-      await expect(secondPage.getByText(copy.adminMarketJudgementCorrectionRejected)).toBeVisible();
+      await expect(otherPage.getByText(copy.adminMarketJudgementCorrectionRejected)).toBeVisible();
 
       // --- v1 carries on, its deadline long past and nothing holding it: the API queues the
       // confirmation at once (its integration test pins the job) and the worker confirms v1's YES
@@ -1026,7 +993,7 @@ test.describe('판정 정정', () => {
       expect(last).toMatchObject({
         requestId,
         status: 'rejected',
-        decidedBy: { id: second.id },
+        decidedBy: { id: other.id },
         decisionReason: rejection,
         version: null,
         correction: { baseVersion: 1 },
@@ -1034,7 +1001,7 @@ test.describe('판정 정정', () => {
       expect(Date.parse(confirmed.resolvedAt ?? '')).toBeGreaterThanOrEqual(
         Date.parse(last?.decidedAt ?? ''),
       );
-      const resolvedPayload: MarketResolvedByDeadlinePayload = {
+      const resolvedPayload: MarketResolvedPayload = {
         version: 1,
         result: 'YES',
         source: 'deadline',
@@ -1046,14 +1013,14 @@ test.describe('판정 정정', () => {
       expect(confirmed.judgementDelay).toBeNull();
       expect(confirmed.judgementDelays).toMatchObject([{ reason: delayReason, current: false }]);
       expect((await publicMarketOf(request, market.id)).judgementDelay).toBeNull();
-      // Admin 2's detail, left open, reads again past the deadline now nothing waits.
-      await expect(secondPage.getByTestId('market-detail-status')).not.toHaveText(
+      // The other admin's detail, left open, reads again past the deadline now nothing waits.
+      await expect(otherPage.getByTestId('market-detail-status')).not.toHaveText(
         copy.marketStatusProvisional,
         { timeout: CONFIRM_AFTER_REJECTION_MS },
       );
     } finally {
       if (marketId !== null) await leaveNoCorrection(admin, marketId);
-      await secondContext.close();
+      await otherContext.close();
     }
   });
 });

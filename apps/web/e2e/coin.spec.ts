@@ -4,26 +4,24 @@ import { createOpenMarket, expect, freshEmail, signUp, startCoinText, test } fro
 
 /**
  * 금액 표기 (#13, ADR-0051): `formatCoin` writes '12,345 Coin' with an ORDINARY space before the
- * unit, four characters longer than the '12,345P' it replaced. On a narrow screen that could
+ * unit. On a narrow screen that could
  * leave 'Coin' on a line of its own or push the amount past the edge, so the spots the issue
  * names are measured at 375px: the header's balance chip (and the row it shares with the wordmark
  * and the search), a market's 거래량 and the wallet's balance.
  *
- * The balance is the new account's start Coin (#116: no admin adjusts a balance any more, and the
- * e2e database pays the start Coin, global-setup.ts): 1,000,000 Coin — seven digits, the largest
- * the setting takes — as the global setup enters it, so the chip is measured with a long amount.
- * The amount is read rather than assumed (`startCoinText`), since a database may hold another
- * value. The account is a fresh one: the seed admin's balance is read by other specs running
- * alongside this one.
+ * The balance is the new account's start Coin (#116, global-setup.ts): 1,000,000 Coin — seven
+ * digits, the largest the setting takes — as the global setup enters it, so the chip is measured
+ * with a long amount. The amount is read rather than assumed (`startCoinText`), since a database
+ * may hold another value. The account is a fresh one: the seed admin's balance is read by other
+ * specs running alongside this one.
  *
- * The 거래량 is the detail header's. #13 named the card's, but the card shows none since ADR-0062
- * (ADR-0061 decision 1, item 4: volume on the detail only), so the measurement moved to the one
- * screen a visitor still reads it on. A new market has no fill, so it renders '0 Coin'. Fills do
- * raise it (#121, ADR-0116: each filling intake adds its amount to `markets.volume_coin`, which
- * orders.spec.ts '시장 통계 (#121)' shows), but a nine-digit volume through real fills is not a
- * practical fixture, and the detail renders on the server, so `page.route` cannot rewrite the
- * figure either. It is measured as it renders ('0 Coin') and then with a nine-digit figure
- * written into the same element, which keeps the header's own styles.
+ * The 거래량 is the detail header's, the one screen a visitor reads it on (ADR-0061 decision 1, item
+ * 4). A new market has no fill, so it renders '0 Coin'. Fills do raise it (#121, ADR-0116: each
+ * filling intake adds its amount to `markets.volume_coin`, which orders.spec.ts '시장 통계 (#121)'
+ * shows), but a nine-digit volume through real fills is not a practical fixture, and the detail
+ * renders on the server, so `page.route` cannot rewrite the figure either. It is measured as it
+ * renders ('0 Coin') and then with a nine-digit figure written into the same element, which keeps
+ * the header's own styles.
  */
 
 /**
@@ -56,9 +54,8 @@ function textLayout(locator: Locator) {
 /**
  * The left and right edges of what the header's first row paints, in order: the wordmark, the
  * search icon (below md the search is a 36px button around a 16px glyph) and the balance chip,
- * which ends the row now that there is no profile menu (#16). The glyph rather than its button,
- * because a long balance may push the button's empty padding up to the wordmark without covering
- * a single letter of it.
+ * which ends the row (#16). The glyph rather than its button, because a long balance may push the
+ * button's empty padding up to the wordmark without covering a single letter of it.
  */
 function headerRow(page: Page) {
   return page.evaluate(() => {
@@ -110,7 +107,7 @@ test.describe('금액 표기 · 375px', () => {
       expect(row[i]!.left, `header item ${String(i)}`).toBeGreaterThanOrEqual(row[i - 1]!.right);
     }
 
-    // The card carries no amount any more (ADR-0062): its footer is the 참여자 count.
+    // The card carries no amount (ADR-0062): its footer is the 참여자 count.
     const card = page.getByTestId(`market-card-${market.id}`);
     await expect(card.getByTestId('market-card-traders')).toHaveText(`${copy.marketTraders} 0`);
     await expect(card).not.toContainText(copy.marketVolume);

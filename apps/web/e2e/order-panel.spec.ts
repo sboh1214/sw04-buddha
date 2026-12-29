@@ -123,6 +123,13 @@ async function expectSaleProceedsFirst(review: Locator, label: string, amount: s
   await expect(proceeds.getByText(amount, { exact: true })).toBeVisible();
 }
 
+/** The amount in the bar with the buttons, on screen as 확인 opens (plan 02 §4.2). */
+async function expectTotalInSight(review: Locator, total: string) {
+  const line = review.getByTestId('order-review-actions').getByTestId('order-review-total');
+  await expect(line).toHaveText(total);
+  await expect(line).toBeInViewport({ ratio: 0.95 });
+}
+
 async function widthOf(admin: Parameters<typeof createOpenMarket>[0], marketId: string) {
   const market = await dataOf<AdminMarket>(await admin.get(`/api/v1/admin/markets/${marketId}`));
   if (market.priceProtectionTicks === null) throw new Error('no 가격 보호 폭: global-setup.ts');
@@ -309,6 +316,16 @@ test.describe('주문 패널 (#66)', () => {
         'href',
         /^\/my\/orders\/[0-9a-f-]{36}$/,
       );
+      // What the filled contract pays, and the ways to the holding and its ledger rows.
+      await expect(panel.getByTestId('order-result-payout-win')).toContainText('100 Coin');
+      await expect(panel.getByTestId('order-result-holding')).toHaveAttribute(
+        'href',
+        '/my/positions',
+      );
+      await expect(panel.getByTestId('order-result-ledger')).toHaveAttribute(
+        'href',
+        /^\/my\/wallet\?/,
+      );
       expect(sent.bodies).toHaveLength(1);
       expect(sent.bodies[0]).toMatchObject({
         outcome: 'YES',
@@ -365,9 +382,11 @@ test.describe('주문 패널 (#66)', () => {
       await expect(panel.getByTestId('order-side-sell')).toBeFocused();
       await expect(panel.getByTestId('order-side-sell')).toHaveAttribute('aria-pressed', 'true');
       await expect(panel.getByTestId('order-contract-yes')).toHaveAttribute('aria-pressed', 'true');
-      await expect(panel.getByTestId('order-qty')).toHaveValue('1');
+      // The quantity typed for the buy does not become the sale's.
+      await expect(panel.getByTestId('order-qty')).toHaveValue('');
       await expect(panel.getByTestId('order-review')).toHaveCount(0);
       expect(sent.bodies).toHaveLength(2);
+      await fillOrder(panel, { side: 'sell', qty: 1 });
       await expect(panel.getByTestId('order-sellable')).toContainText('매도 가능 1계약');
       review = await openReview(panel);
       const sellLimit = Math.max(1, 40 - width);
@@ -378,6 +397,7 @@ test.describe('주문 패널 (#66)', () => {
         copy.orderReviewProtectionSell.replace('{price}', `${sellLimit.toFixed(2)} Coin`),
       );
       await expectSaleProceedsFirst(review, copy.orderReceive, '40 Coin');
+      await expectTotalInSight(review, `${copy.orderReceive} 40 Coin`);
       // No 최소 수령, no payout or VOID on a sell.
       for (const row of ['min-receive', 'payout-win', 'net', 'payout-void', 'payout-note']) {
         await expect(review.getByTestId(`order-review-${row}`), row).toHaveCount(0);
@@ -566,6 +586,7 @@ test.describe('주문 패널 (#66)', () => {
       await fillOrder(panel, { side: 'sell', kind: 'gtc', qty: 1, limit: 90 });
       review = await openReview(panel);
       await expectSaleProceedsFirst(review, copy.orderReceiveImmediate, '0 Coin');
+      await expectTotalInSight(review, `${copy.orderMinReceive} 90 Coin`);
       await expect(review.getByTestId('order-review-min-receive')).toContainText('90 Coin');
       await expect(review.getByTestId('order-review-waiting')).toHaveText(copy.orderReviewWaiting);
       await expect(review.getByTestId('order-review-partial')).toHaveCount(0);
@@ -844,7 +865,7 @@ test.describe('주문 패널 (#66)', () => {
     }
   });
 
-  test('닫힌 접수와 폭 없음은 문장으로, 답을 잃은 주문은 같은 요청 ID로 다시 읽고 다시 보내 한 건만 남기며, 응답 전에는 체결 소식이 와도 접수 중이다 @ac189-3', async ({
+  test('닫힌 접수는 문장으로, 답을 잃은 주문은 같은 요청 ID로 다시 읽고 다시 보내 한 건만 남기며, 응답 전에는 체결 소식이 와도 접수 중이다 @ac189-3', async ({
     admin,
     browser,
     page,
@@ -888,37 +909,11 @@ test.describe('주문 패널 (#66)', () => {
       await expect(panel.getByTestId('order-qty')).toHaveValue('1');
       await page.unroute(intake);
 
-      // --- (b) A market with no 가격 보호 폭: its immediate quote refused — that only is off.
-      const quotePath = `**/api/v1/markets/${market.id}/quote`;
-      await page.route(quotePath, async (route) => {
-        const body = route.request().postDataJSON() as { timeInForce?: string };
-        if (body.timeInForce !== 'ioc') return route.continue();
-        return route.fulfill({
-          status: 409,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            error: {
-              code: 'ORDER_INTAKE_CLOSED',
-              message: 'no width',
-              details: [{ path: ['priceProtection'], message: 'undecided' }],
-            },
-          }),
-        });
-      });
-      await panel.getByTestId('order-qty').fill('2');
-      await expect(panel.getByTestId('order-block')).toHaveAttribute('data-reason', 'no_width');
-      await panel.getByTestId('order-switch-gtc').click();
-      await panel.getByTestId('order-limit').fill('40');
-      await expect(panel.getByTestId('order-block')).toHaveCount(0);
-      await expect(panel.getByTestId('order-confirm-open')).toBeEnabled();
-      await page.unroute(quotePath);
-
-      // --- (c) The answer lost after the server took it: read back by the same id, one order.
+      // --- (b) The answer lost after the server took it: read back by the same id, one order.
       await page.route(intake, async (route) => {
         await route.fetch();
         await route.abort('connectionreset');
       });
-      await panel.getByTestId('order-kind-ioc').click();
       await panel.getByTestId('order-qty').fill('1');
       review = await openReview(panel);
       const readBack = page.waitForRequest((request) =>
@@ -928,13 +923,13 @@ test.describe('주문 패널 (#66)', () => {
       // '다시 확인하는 중' may last no longer than the first read: the result is what counts.
       await expect(panel.getByTestId('order-result')).toHaveAttribute('data-status', 'filled');
       await page.unroute(intake);
-      // Read back by the id it was sent with, and never sent again: one POST each for (a) and (c).
+      // Read back by the id it was sent with, and never sent again: one POST each for (a) and (b).
       expect((await readBack).url()).toContain(`/api/v1/me/orders/request/${sent.keys.at(-1)}`);
       expect(sent.bodies).toHaveLength(2);
       expect(new Set(sent.keys).size).toBe(2);
       expect((await ordersOn(page, market.id)).length).toBe(1);
 
-      // --- (d) Lost again, and the page reloaded while the read-back waits: it reads, never sends.
+      // --- (c) Lost again, and the page reloaded while the read-back waits: it reads, never sends.
       await panel.getByTestId('order-new').click();
       let release: () => void = () => undefined;
       const gate = new Promise<void>((resolve) => {
@@ -995,7 +990,7 @@ test.describe('주문 패널 (#66)', () => {
       await page.unroute('**/api/v1/me/orders/request/*');
       expect((await ordersOn(page, market.id)).length).toBe(2);
 
-      // --- (e) Never reached the server: three NOT_FOUNDs, the card with what was sent, then the
+      // --- (d) Never reached the server: three NOT_FOUNDs, the card with what was sent, then the
       // original arrives late and 같은 요청 다시 보내기 answers it — one order, replayed.
       await panel.getByTestId('order-new').click();
       let held: { key: string; body: unknown } | null = null;
@@ -1033,7 +1028,7 @@ test.describe('주문 패널 (#66)', () => {
       expect((await ordersOn(page, market.id)).length).toBe(3);
       expect(sent.keys.at(-1)).toBe(original.key);
 
-      // --- (f) 접수 중 until the answer: the server took the order and its fill reaches the page
+      // --- (e) 접수 중 until the answer: the server took the order and its fill reaches the page
       // (`market:trade`) before the answer does; the card then shows the server's row.
       await panel.getByTestId('order-new').click();
       const fillRows = page.getByTestId('market-fills').locator('[data-testid^="market-fill-"]');

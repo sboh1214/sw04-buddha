@@ -1,7 +1,16 @@
 import type { APIResponse } from '@playwright/test';
 import type { ReleaseSetting, ReleaseSettingStatus } from '@buddha/shared';
 import { copy } from '../src/copy';
-import { accountIdOf, adminAccount, expect, freshEmail, signIn, signUp, test } from './helpers';
+import {
+  accountIdOf,
+  adminAccount,
+  expect,
+  freshEmail,
+  releaseSettingItem,
+  signIn,
+  signUp,
+  test,
+} from './helpers';
 
 /**
  * 출시 설정 (#170, ADR-0055) as the shipped build has it, including — 시작 지급액
@@ -12,26 +21,30 @@ import { accountIdOf, adminAccount, expect, freshEmail, signIn, signUp, test } f
  * concentration N (#182), six anomaly inputs (#98), and the nine retention periods (`retention.*`
  * — #184's five, ADR-0087, #77's market proposals, ADR-0089, #53's notifications, ADR-0157,
  * #151's visit records, ADR-0170, and #339's expired sessions, ADR-0181) —
- * which the screen and the API list alike, in the registry's order. Changing and recording an item
- * are fixed by the API suite with injected test items (`createTestApp({ releaseSettings })`),
+ * which the screen and the API list alike, in the registry's order. Every rule of a change is
+ * fixed by the API suite with injected test items (`createTestApp({ releaseSettings })`),
  * paying the start Coin once a value is entered by the API and worker suites, deleting what a
  * retention period has kept by the worker's suite, the lead-close gap's use by the API suite
  * (admin-markets-times.controller.test.ts) and the dispute window's by the API and worker suites
  * (admin-market-judgements.controller.test.ts, market-resolve.test.ts); a browser cannot register
  * one.
  *
- * Nothing here changes an item. A value entered in a run would be paid by the worker to every
+ * The list test changes no item. A value entered in a run would be paid by the worker to every
  * waiting grant — or, for an approved retention period, delete the records older than it at the
  * worker's next daily run; for the lead-close gap, decide which markets with an announcement time
- * may open — and stay for the runs after it, so the spec reads the status the database holds —
- * 미정 on a fresh one, as no migration or seed writes a value (docs/SETTINGS.md) — and checks the
- * screen against it. The suite writes fourteen values, by its global setup before any test
- * (global-setup.ts, 시험값 while each is 미정): the dispute window's 1분, the start Coin's 1,000,000
- * (since #116, the e2e accounts' only Coin), the re-grant's six (#74, `ensureRegrantSettings`) and
- * the three order items — intake open, 20 orders a minute and a width of 5 ticks (#119,
- * `ensureOrderSettings`), plus the three explicit MM test stage settings (#129). None of the
- * fourteen is 미정 here, none changes while this spec reads the list, and the 미정 count comes from
- * the other items alone. The change dialogs are opened and cancelled only.
+ * may open — and stay for the runs after it, so the spec reads the status the database holds — 미정
+ * on a fresh one, as no migration or seed writes a value (docs/SETTINGS.md), save the five Claude
+ * items in force without a stored value — and checks the screen against it. The suite writes 34
+ * values, by its global setup before any test (global-setup.ts): `claude.enabled` off
+ * (`ensureGenerationOff`), and as 시험값 while each is 미정 the dispute window's 1분, the start Coin's
+ * 1,000,000 (the e2e accounts' only Coin), the re-grant's six (#74,
+ * `ensureRegrantSettings`) and the three order items — intake open, 20 orders a minute and a width
+ * of 5 ticks (#119, `ensureOrderSettings`), the admins' alerts on (`ensureAdminAlertsOn`), plus the
+ * 21 bot settings no market opens without (market-maker-setup.ts). None of the 34 is 미정 here, none
+ * changes while this spec reads the list, and the 미정 count comes from the other items alone. Its
+ * change dialogs are opened and cancelled only. Another test changes Claude's daily cap on the
+ * screen, which nothing here reads, and puts it back; the launch action is confirmed against an
+ * answer of the test's own, since the real one would decide every 미정 item of the shared database.
  */
 
 const LIST = '/api/v1/admin/release-settings';
@@ -83,23 +96,18 @@ const MARKET_MAKER_ITEMS = [
   ['market_maker.reduce_ratio_bp', '마켓메이커 축소 수량 비율'],
 ] as const;
 
-/**
- * The retention periods (`RETENTION_PERIOD_SETTINGS`, #184, #77, #53, #151 and #339) with their
- * names, restated: these specs import only types from `@buddha/shared` (helpers.ts). Whole days
- * each.
- */
+/** The five values of the standard liquidity preset (#72). */
 const LIQUIDITY_ITEMS = [
   ['market_maker.default_budget_coin', '시장 유동성 예산 표준값', 'Coin', 'string'],
   ['market_maker.default_max_loss_coin', '시장 최대 손실 표준값', 'Coin', 'string'],
   ['market_maker.default_b', '시장 곡선 계수 b 표준값', '계약', 'number'],
-  ['market_maker.default_levels', '시장 호가 단계 수 표준값', '단계', 'integer'],
-  ['market_maker.default_quantity', '시장 단계별 호가 수량 표준값', '계약', 'integer'],
+  ['market_maker.default_quantity', '시장 기본 물량 표준값', '계약', 'integer'],
   ['market_maker.default_safety_ticks', '시장 안전 간격 표준값', '틱', 'integer'],
 ] as const;
 
 /**
- * #411 and #420: the two directional caps and the independent trial cap, whole contracts.
- * Undecided leaves a marked version without directional caps or trial approval.
+ * #411 and #420: the standard preset's two directional caps and trial cap, whole contracts. No
+ * liquidity version is saved without them, so the global setup enters all three.
  */
 const SUPPLY_CAP_ITEMS = [
   ['market_maker.default_supply_increase_cap', '위험 증가 공급 상한 표준값'],
@@ -107,7 +115,7 @@ const SUPPLY_CAP_ITEMS = [
   ['market_maker.default_trial_cap', '시험 공급 상한 표준값'],
 ] as const;
 const AUTO_PAUSE_KEY = 'reconciliation.auto_pause';
-const PLANNED_RISK_KEY = 'market_maker.use_planned_risk';
+const ALERT_OUTBOUND_KEY = 'admin_alert.outbound';
 const GLOBAL_LIMIT_ITEMS = [
   ['market_maker.max_funded_markets', '동시 봇 지원 시장 수 한도', '개', 3],
   ['market_maker.max_allocated_coin', '동시 시장 배정 총액 한도', 'Coin', 120_000],
@@ -115,20 +123,19 @@ const GLOBAL_LIMIT_ITEMS = [
   ['market_maker.loss_budget_coin', '베타 누적 운영 손실 예산', 'Coin', Number.MAX_SAFE_INTEGER],
 ] as const;
 const PROTECTION_AND_TRIAL_ITEMS = [
-  ['market_maker.protection_window_seconds', '단기 쏠림 관측 시간', '초', 2_147_483_647, 'higher'],
-  ['market_maker.protection_min_qty', '단기 쏠림 최소 체결 수량', '계약', 2_147_483_647, 'lower'],
-  ['market_maker.protection_bias_bp', '단기 쏠림 방향 편향 기준', 'bp', 10_000, 'lower'],
+  ['market_maker.protection_window_seconds', '단기 쏠림 관측 시간', '초', 2_147_483_647],
+  ['market_maker.protection_min_qty', '단기 쏠림 최소 체결 수량', '계약', 2_147_483_647],
+  ['market_maker.protection_bias_bp', '단기 쏠림 방향 편향 기준', 'bp', 10_000],
   [
     'market_maker.protection_loss_coin',
     '누적 위험 최악 손실 기준',
     'Coin',
     Number.MAX_SAFE_INTEGER,
-    'lower',
   ],
-  ['market_maker.protection_hold_seconds', '누적 위험 지속 시간', '초', 2_147_483_647, 'lower'],
-  ['market_maker.trial_window_seconds', '시험 공급 관측 시간', '초', 2_147_483_647, 'lower'],
-  ['market_maker.trial_min_qty', '시험 공급 최소 체결 수량', '계약', 2_147_483_647, 'higher'],
-  ['market_maker.trial_bias_bp', '시험 공급 방향 편향 상한', 'bp', 10_000, 'lower', 0],
+  ['market_maker.protection_hold_seconds', '누적 위험 지속 시간', '초', 2_147_483_647],
+  ['market_maker.trial_window_seconds', '시험 공급 관측 시간', '초', 2_147_483_647],
+  ['market_maker.trial_min_qty', '시험 공급 최소 체결 수량', '계약', 2_147_483_647],
+  ['market_maker.trial_bias_bp', '시험 공급 방향 편향 상한', 'bp', 10_000, 0],
 ] as const;
 const CONCENTRATION_ITEM = [
   'market_maker.concentration_top_n',
@@ -136,6 +143,11 @@ const CONCENTRATION_ITEM = [
   '명',
 ] as const;
 const BOT_ORDER_TTL_KEY = 'realtime.bot_order_ttl_seconds';
+const BOT_TIMING_KEYS = [
+  BOT_ORDER_TTL_KEY,
+  'realtime.bot_order_renew_seconds',
+  'realtime.recalc_batch_ms',
+] as const;
 const CLAUDE_KEYS = ['claude.enabled', 'claude.model', 'claude.daily_usd', 'claude.monthly_usd'];
 const DRAFT_LIMIT_KEY = 'claude.daily_draft_limit';
 
@@ -149,9 +161,9 @@ const TRADING_ANOMALY_KEYS = [
 ] as const;
 
 /**
- * #146 (ADR-0183; 146-4, 146-14): the 가격 변동 알림's two, in the economic group after the
- * trading-pattern six — key, label, unit and bounds. Their status is not asserted: 미정 on a fresh
- * database (146-13), 시험값 once price-alerts.spec.ts has stepped its '승인됨' down (I-20).
+ * #146 (ADR-0183; 146-4): the 가격 변동 알림's two, after the trading-pattern six — key, label, unit and
+ * bounds. Their status is not asserted: 미정 on a fresh database (146-13), 시험값 once
+ * price-alerts.spec.ts has stepped its '승인됨' down (I-20).
  */
 const PRICE_ALERT_ITEMS = [
   ['price_alert.threshold_pp', '가격 변동 알림 임계값', '%p', 1, 98],
@@ -191,17 +203,15 @@ const SHIPPED_KEYS = [
   DISPUTE_WINDOW_KEY,
   ORDER_ITEMS[0][0],
   AUTO_PAUSE_KEY,
+  ALERT_OUTBOUND_KEY,
   ...ORDER_ITEMS.slice(1).map(([key]) => key),
   ...LIQUIDITY_ITEMS.map(([key]) => key),
   ...SUPPLY_CAP_ITEMS.map(([key]) => key),
-  PLANNED_RISK_KEY,
   ...GLOBAL_LIMIT_ITEMS.map(([key]) => key),
   ...PROTECTION_AND_TRIAL_ITEMS.map(([key]) => key),
   ...MARKET_MAKER_ITEMS.map(([key]) => key),
   CONCENTRATION_ITEM[0],
-  BOT_ORDER_TTL_KEY,
-  'realtime.bot_order_renew_seconds',
-  'realtime.recalc_batch_ms',
+  ...BOT_TIMING_KEYS,
   ...TRADING_ANOMALY_KEYS,
   ...PRICE_ALERT_ITEMS.map(([key]) => key),
   ...CLAUDE_KEYS,
@@ -235,28 +245,29 @@ async function expectForbidden(response: APIResponse): Promise<void> {
 }
 
 test.describe('출시 설정 (#170)', () => {
-  test('관리자 메뉴에서 열면 시작 지급액·재지급 여섯 항목·선행 마감 최소 간격·이의 기간, 주문·MM 각 세 항목·유동성 표준값 여섯·공급 상한 표준값 둘·전역 배정 한도 둘·전체 예약 위험 한도·누적 운영 손실 예산·보호 신호 다섯 항목·집중도 인원·봇 주문 유효기간·거래 패턴 여섯 항목·가격 변동 알림 두 항목·아홉 보존기간이 보이고, 미정만 보기는 그 상태대로 거른다', async ({
+  test('관리자 메뉴에서 열면 시작 지급액·재지급 여섯 항목·선행 마감 최소 간격·이의 기간, 주문·MM 각 세 항목·유동성 표준값 다섯·공급 상한 표준값 셋·전역 배정 한도 둘·전체 예약 위험 한도·누적 운영 손실 예산·보호 신호 다섯 항목·시험 공급 세 항목·집중도 인원·봇 주문 유효기간·거래 패턴 여섯 항목·가격 변동 알림 두 항목·아홉 보존기간이 보이고, 미정만 보기는 그 상태대로 거른다', async ({
     page,
     admin,
   }) => {
     // The API: every registered item, including liquidity defaults and basis-point risk stages.
     const items = await dataOf<ReleaseSetting[]>(await admin.get(LIST));
     expect(items.map((item) => item.key)).toEqual(SHIPPED_KEYS);
-    expect(SHIPPED_KEYS).toHaveLength(64);
+    expect(SHIPPED_KEYS).toHaveLength(63);
     const autoPause = items.find((item) => item.key === AUTO_PAUSE_KEY);
     expect(autoPause).toMatchObject({
       label: '즉시 중단 자동화',
       unit: null,
       valueSchema: { type: 'boolean' },
-      approval: { group: 'reconciliation' },
+      launchValue: true,
     });
-    const plannedRisk = items.find((item) => item.key === PLANNED_RISK_KEY);
-    expect(plannedRisk).toMatchObject({
-      label: '예약 위험 단계의 기준',
+    const alertOutbound = items.find((item) => item.key === ALERT_OUTBOUND_KEY);
+    expect(alertOutbound).toMatchObject({
+      label: '관리자 알림 발송',
       unit: null,
       valueSchema: { type: 'boolean' },
-      approval: { group: 'bot_operation', reduce: 'higher' },
+      launchValue: true,
     });
+    expect(alertOutbound?.status).not.toBe('undecided');
     for (const [key, label, unit, maximum] of GLOBAL_LIMIT_ITEMS) {
       expect(
         items.find((item) => item.key === key),
@@ -265,10 +276,9 @@ test.describe('출시 설정 (#170)', () => {
         label,
         unit,
         valueSchema: { type: 'integer', minimum: 1, maximum },
-        approval: { group: 'bot_operation', reduce: 'lower' },
       });
     }
-    for (const [key, label, unit, maximum, reduce, minimum = 1] of PROTECTION_AND_TRIAL_ITEMS) {
+    for (const [key, label, unit, maximum, minimum = 1] of PROTECTION_AND_TRIAL_ITEMS) {
       expect(
         items.find((item) => item.key === key),
         key,
@@ -276,20 +286,16 @@ test.describe('출시 설정 (#170)', () => {
         label,
         unit,
         valueSchema: { type: 'integer', minimum, maximum },
-        approval: { group: 'bot_operation', reduce },
       });
     }
     for (const key of CLAUDE_KEYS) {
       expect(items.find((item) => item.key === key)).toMatchObject({
-        approval: { group: 'claude' },
-        pendingRequest: null,
         unit: key.endsWith('_usd') ? 'USD' : null,
       });
     }
     expect(items.find((entry) => entry.key === DRAFT_LIMIT_KEY)).toMatchObject({
       label: '일반 이슈 하루 초안 상한',
       unit: '개',
-      approval: { group: 'claude' },
       valueSchema: { type: 'integer', minimum: 1, maximum: 2_147_483_647 },
     });
     const ttl = items.find((entry) => entry.key === BOT_ORDER_TTL_KEY);
@@ -297,7 +303,6 @@ test.describe('출시 설정 (#170)', () => {
       label: '봇 주문 유효기간',
       unit: '초',
       valueSchema: { type: 'integer', minimum: 1, maximum: 2_147_483_647 },
-      approval: { group: 'bot_operation', reduce: 'lower' },
     });
     for (const [key, unit] of [
       ['realtime.bot_order_renew_seconds', '초'],
@@ -305,25 +310,22 @@ test.describe('출시 설정 (#170)', () => {
     ] as const) {
       expect(items.find((entry) => entry.key === key)).toMatchObject({
         unit,
-        approval: { group: 'bot_operation', reduce: null },
         valueSchema: { type: 'integer', minimum: 1, maximum: 2_147_483_647 },
       });
     }
-    expect(ttl?.description).toContain('승인됨일 때만');
+    expect(ttl?.description).toContain('상태와 상관없이 적용한다');
     for (const [key, label] of SUPPLY_CAP_ITEMS) {
       const item = items.find((entry) => entry.key === key);
       expect(item, key).toMatchObject({ key, label, unit: '계약' });
       expect(item?.valueSchema).toMatchObject({ type: 'integer', minimum: 1, maximum: 1_000_000 });
-      expect(item?.approval.group, key).toBe('bot_operation');
     }
-    // #146's two: whole numbers in their bounds, in the economic group with no direction (146-14).
+    // #146's two: whole numbers in their bounds.
     for (const [key, label, unit, minimum, maximum] of PRICE_ALERT_ITEMS) {
       const item = items.find((entry) => entry.key === key);
       expect(item, key).toMatchObject({ key, label, unit });
       expect(item?.valueSchema.type, key).toBe('integer');
       expect(item?.valueSchema.minimum, key).toBe(minimum);
       expect(item?.valueSchema.maximum, key).toBe(maximum);
-      expect(item?.approval.group, key).toBe('economic');
     }
     const startCoin = items.find((item) => item.key === START_COIN_KEY);
     if (startCoin === undefined) throw new Error('unreachable');
@@ -352,9 +354,17 @@ test.describe('출시 설정 (#170)', () => {
       expect(item, key).toMatchObject({ key, label, unit });
       expect(item?.valueSchema.type, key).toBe(type);
     }
-    // Only the three order settings are entered by ensureOrderSettings. Liquidity defaults
+    // The setup enters the three order settings and what a bot needs. The five liquidity defaults
     // stay unseeded: their actual state/value is checked against the screen below.
-    for (const [key] of ORDER_ITEMS) {
+    for (const key of [
+      ...[
+        ...ORDER_ITEMS,
+        ...SUPPLY_CAP_ITEMS,
+        ...GLOBAL_LIMIT_ITEMS,
+        ...PROTECTION_AND_TRIAL_ITEMS,
+      ].map(([key]) => key),
+      ...BOT_TIMING_KEYS,
+    ]) {
       expect(items.find((item) => item.key === key)?.status, key).not.toBe('undecided');
     }
     for (const [key, label] of RETENTION_ITEMS) {
@@ -378,14 +388,6 @@ test.describe('출시 설정 (#170)', () => {
     // There is no seeded N or fallback 5: the screen follows this registry reading.
     for (const item of items)
       expect(item.status === 'undecided', item.key).toBe(item.value === null);
-    // Each item names who changes it (#331, ADR-0175; 봇 운영 #411), and none has a request
-    // waiting: the global setup's requests were all approved.
-    for (const item of items) {
-      expect(item.approval.group, item.key).toMatch(
-        /^(economic|observation|retention|order_intake|reconciliation|bot_operation|claude)$/,
-      );
-      expect(item.pendingRequest, item.key).toBeNull();
-    }
     const undecidedKeys = items
       .filter((item) => item.status === 'undecided')
       .map((item) => item.key);
@@ -395,7 +397,12 @@ test.describe('출시 설정 (#170)', () => {
       ),
     ).toEqual(undecidedKeys);
     const unknown = await admin.patch(`${LIST}/e2e.unregistered`, {
-      data: { status: 'undecided', reason: 'e2e', expectedAccountId: await accountIdOf(admin) },
+      data: {
+        status: 'undecided',
+        reason: 'e2e',
+        expectedAccountId: await accountIdOf(admin),
+        expectedUpdatedAt: null,
+      },
     });
     expect(unknown.status()).toBe(404);
 
@@ -431,14 +438,21 @@ test.describe('출시 설정 (#170)', () => {
       if (item.status === 'undecided') {
         await expect(row.getByTestId('release-setting-value')).toHaveText('—');
       }
-      await expect(row).toContainText(`${copy.adminReleaseSettingUnit}${item.unit ?? '—'}`);
-      await expect(row.getByTestId('release-setting-approval')).toContainText(
-        copy.adminReleaseSettingApprovalLabel,
+      // 출시 값 적용 중: decided, though no admin changed it.
+      await expect(row.getByTestId('release-setting-launch')).toHaveCount(
+        item.status !== 'undecided' && item.updatedAt === null ? 1 : 0,
       );
+      await expect(row).toContainText(`${copy.adminReleaseSettingUnit}${item.unit ?? '—'}`);
+      if (item.launchValue === null) {
+        await expect(row.getByTestId('release-setting-launch-value')).toHaveText(
+          copy.adminReleaseSettingNoLaunchValue,
+        );
+      } else {
+        await expect(row.getByTestId('release-setting-launch-value')).not.toHaveText(
+          copy.adminReleaseSettingNoLaunchValue,
+        );
+      }
     }
-    await expect(page.getByTestId('release-settings-approved-rule')).toHaveText(
-      copy.adminReleaseSettingsApprovedRule,
-    );
     // The legend names all four statuses, so 설계 제안 and 시험값 never pass for 승인됨.
     const legend = page.getByTestId('release-settings-legend');
     for (const hint of [
@@ -488,47 +502,22 @@ test.describe('출시 설정 (#170)', () => {
       await dialog.getByTestId('release-setting-cancel').click();
       await expect(dialog).toHaveCount(0);
     }
-    // The first flag (#119 주문 접수): one line of JSON too ('true' or 'false'), and no unit.
+    // The first flag (#119 주문 접수): 참 or 거짓 to pick, nothing to type, and no unit.
     await page.getByTestId(`release-setting-edit-${ORDER_ITEMS[0][0]}`).click();
     const flagDialog = page.getByTestId('release-setting-dialog');
     await expect(flagDialog).toContainText(ORDER_ITEMS[0][1]);
     await flagDialog.getByTestId('release-setting-status-test').click();
-    const flagInput = flagDialog.getByTestId('release-setting-value-input');
-    await expect(flagInput).toBeVisible();
-    expect(await flagInput.evaluate((element) => element.tagName)).toBe('INPUT');
+    await expect(flagDialog.getByTestId('release-setting-value-true')).toHaveText(
+      copy.adminReleaseSettingTrue,
+    );
+    await expect(flagDialog.getByTestId('release-setting-value-false')).toHaveText(
+      copy.adminReleaseSettingFalse,
+    );
+    await expect(flagDialog.getByTestId('release-setting-value-input')).toHaveCount(0);
+    await expect(flagDialog).not.toContainText(copy.adminReleaseSettingValueFormat);
     await expect(
       flagDialog.getByText(copy.adminReleaseSettingValue, { exact: true }),
     ).toBeVisible();
-    await flagDialog.getByTestId('release-setting-cancel').click();
-    await expect(flagDialog).toHaveCount(0);
-    // #423. Preview a change without writing even a temporary value to this shared profile.
-    await page.getByTestId(`release-setting-edit-${AUTO_PAUSE_KEY}`).click();
-    await expect(flagDialog).toContainText('즉시 중단 자동화');
-    await flagDialog.getByTestId('release-setting-status-test').click();
-    for (const value of [true, false]) {
-      if (autoPause?.value === value) continue;
-      await flagInput.fill(String(value));
-      await expect(flagDialog.getByTestId('release-setting-path')).toHaveAttribute(
-        'data-path',
-        value ? 'one_admin' : 'two_admin',
-      );
-    }
-    await flagDialog.getByTestId('release-setting-cancel').click();
-    await expect(flagDialog).toHaveCount(0);
-    // #412: try the other basis, preview both paths, and leave the setting untouched.
-    await page.getByTestId(`release-setting-edit-${PLANNED_RISK_KEY}`).click();
-    await expect(flagDialog).toContainText('예약 위험 단계의 기준');
-    await flagDialog.getByTestId('release-setting-status-test').click();
-    await flagInput.fill(String(plannedRisk?.value !== true));
-    await expect(flagDialog.getByTestId('release-setting-path')).toHaveAttribute(
-      'data-path',
-      'one_admin',
-    );
-    await flagDialog.getByTestId('release-setting-status-approved').click();
-    await expect(flagDialog.getByTestId('release-setting-path')).toHaveAttribute(
-      'data-path',
-      'two_admin',
-    );
     await flagDialog.getByTestId('release-setting-cancel').click();
     await expect(flagDialog).toHaveCount(0);
     expect(await dataOf<ReleaseSetting[]>(await admin.get(LIST))).toEqual(items);
@@ -561,6 +550,153 @@ test.describe('출시 설정 (#170)', () => {
     ).toBeVisible();
   });
 
+  test('관리자 한 명이 값과 사유를 적고 바뀔 내용을 확인하면 바로 적용되고, 창을 연 뒤 바뀐 항목은 적용하지 않는다', async ({
+    page,
+    admin,
+  }) => {
+    const key = 'claude.daily_usd';
+    // In force without a stored value on a fresh database, or what a run before this one left.
+    const original = await releaseSettingItem(admin, key);
+    const change = async (target: { status: ReleaseSettingStatus; value?: unknown }) => {
+      const { updatedAt } = await releaseSettingItem(admin, key);
+      return dataOf<ReleaseSetting>(
+        await admin.patch(`${LIST}/${key}`, {
+          data: {
+            ...target,
+            reason: 'e2e: 하루 상한 시험',
+            expectedAccountId: await accountIdOf(admin),
+            expectedUpdatedAt: updatedAt,
+          },
+        }),
+      );
+    };
+    await signIn(page, adminAccount.email, adminAccount.password);
+    await page.goto('/admin/settings');
+    const row = page.getByTestId(`release-setting-${key}`);
+    await expect(row.getByTestId('release-setting-launch')).toHaveCount(
+      original.updatedAt === null ? 1 : 0,
+    );
+    const dialog = page.getByTestId('release-setting-dialog');
+    try {
+      // A raise and 미정 alike: one admin's, at once.
+      for (const [status, value, reason] of [
+        ['approved', 1.25, 'e2e: 하루 상한 승인'],
+        ['approved', 2.5, 'e2e: 하루 상한 인상'],
+        ['undecided', null, 'e2e: 하루 상한 미정'],
+      ] as const) {
+        await page.getByTestId(`release-setting-edit-${key}`).click();
+        await dialog.getByTestId(`release-setting-status-${status}`).click();
+        if (value !== null) {
+          await dialog.getByTestId('release-setting-value-input').fill(String(value));
+        }
+        await dialog.getByTestId('release-setting-reason').fill(reason);
+        await dialog.getByTestId('release-setting-next').click();
+        // Nothing is written before the change has been read and confirmed.
+        await expect(dialog.getByTestId('release-setting-review')).toContainText(reason);
+        await expect(dialog.getByTestId('release-setting-review-diff')).toContainText(
+          value === null ? '미정' : String(value),
+        );
+        expect((await releaseSettingItem(admin, key)).value).not.toBe(value);
+        await dialog.getByTestId('release-setting-submit').click();
+        await expect(dialog).toHaveCount(0);
+        await expect(row.getByTestId('release-setting-status')).toHaveText(STATUS_LABEL[status]);
+        await expect(row.getByTestId('release-setting-launch')).toHaveCount(0);
+        expect(await releaseSettingItem(admin, key)).toMatchObject({ status, value });
+        const latest = page
+          .locator('[data-testid^="release-setting-change-"]')
+          .filter({ hasText: reason });
+        await expect(latest.first()).toContainText(key);
+      }
+
+      // Another change while the dialog is open: refused as stale, and the later one stands.
+      await page.getByTestId(`release-setting-edit-${key}`).click();
+      await dialog.getByTestId('release-setting-status-approved').click();
+      await dialog.getByTestId('release-setting-value-input').fill('4');
+      await dialog.getByTestId('release-setting-reason').fill('e2e: 오래된 창');
+      await dialog.getByTestId('release-setting-next').click();
+      await change({ status: 'approved', value: 3 });
+      await dialog.getByTestId('release-setting-submit').click();
+      await expect(
+        page.locator('[data-scope="toast"]').getByText(copy.errReleaseSettingStale),
+      ).toBeVisible();
+      await expect(dialog).toHaveCount(0);
+      await expect(row.getByTestId('release-setting-value')).toHaveText('3');
+      expect(await releaseSettingItem(admin, key)).toMatchObject({ status: 'approved', value: 3 });
+    } finally {
+      const { status, value } = await releaseSettingItem(admin, key);
+      if (status !== original.status || value !== original.value) {
+        await change(
+          original.status === 'undecided'
+            ? { status: 'undecided' }
+            : { status: original.status, value: original.value },
+        );
+      }
+    }
+  });
+
+  test('출시 값 한 번에 적용은 적용할 항목과 미정으로 남는 항목을 모두 보이고, 확인한 그 목록만 보낸다', async ({
+    page,
+    admin,
+  }) => {
+    const items = await dataOf<ReleaseSetting[]>(await admin.get(LIST));
+    const undecided = items.filter((item) => item.status === 'undecided');
+    const applied = undecided.filter((item) => item.launchValue !== null);
+    const left = undecided.filter((item) => item.launchValue === null);
+    test.skip(applied.length === 0, 'this database holds no 미정 item with a launch value');
+
+    await signIn(page, adminAccount.email, adminAccount.password);
+    // The answer is this test's own: a real one would decide the shared database's settings.
+    const sent: unknown[] = [];
+    await page.route(
+      (url) => url.pathname === `${LIST}/launch-values`,
+      async (route) => {
+        sent.push(route.request().postDataJSON());
+        await route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: 'RELEASE_SETTING_NOT_ALLOWED',
+              message: 'stale',
+              details: { reason: 'stale' },
+            },
+          },
+        });
+      },
+    );
+    await page.goto('/admin/settings');
+    await expect(page.getByTestId('launch-values-hint')).toHaveText(
+      copy.adminLaunchValuesHint.replace('{count}', String(applied.length)),
+    );
+    await page.getByTestId('launch-values-open').click();
+    const dialog = page.getByTestId('launch-values-dialog');
+    await expect(dialog.getByTestId('launch-values-applied').locator('li')).toHaveCount(
+      applied.length,
+    );
+    for (const item of applied) {
+      await expect(dialog.getByTestId('launch-values-applied')).toContainText(item.label);
+    }
+    // The order intake is among what stays: opening it is an action of its own.
+    expect(items.find((item) => item.key === ORDER_ITEMS[0][0])?.launchValue).toBeNull();
+    await expect(dialog.getByTestId('launch-values-left').locator('li')).toHaveCount(left.length);
+    const confirm = dialog.getByTestId('launch-values-dialog-confirm');
+    await expect(confirm).toBeDisabled();
+    const reason = 'e2e: 출시 값 확인';
+    await dialog.getByTestId('launch-values-reason').fill(reason);
+    await confirm.click();
+    await expect(
+      page.locator('[data-scope="toast"]').getByText(copy.errReleaseSettingStale),
+    ).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    expect(sent).toEqual([
+      {
+        reason,
+        expectedAccountId: await accountIdOf(admin),
+        settings: applied.map(({ key, updatedAt }) => ({ key, expectedUpdatedAt: updatedAt })),
+      },
+    ]);
+    expect(await dataOf<ReleaseSetting[]>(await admin.get(LIST))).toEqual(items);
+  });
+
   test('관리자가 아닌 계정은 /admin/settings를 열 수 없고, API는 목록·변경·기록을 거절한다', async ({
     page,
   }) => {
@@ -579,6 +715,9 @@ test.describe('출시 설정 (#170)', () => {
     await expectForbidden(await page.request.get(LIST));
     await expectForbidden(await page.request.get(`${LIST}?status=undecided`));
     await expectForbidden(await page.request.get(CHANGES));
+    await expectForbidden(
+      await page.request.post(`${LIST}/launch-values`, { data: { reason: 'e2e', settings: [] } }),
+    );
     await expectForbidden(
       await page.request.patch(`${LIST}/e2e.unregistered`, {
         data: { status: 'undecided', reason: 'e2e' },

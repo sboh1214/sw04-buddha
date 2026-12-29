@@ -1,4 +1,4 @@
-import type { APIRequestContext, APIResponse, Locator, Page, Request } from '@playwright/test';
+import type { APIRequestContext, APIResponse, Page, Request } from '@playwright/test';
 import type { AdminMarket, Market, Order, PlaceOrderResult } from '@buddha/shared';
 import { copy } from '../src/copy';
 import { formatKst } from '../src/lib/datetime';
@@ -12,8 +12,9 @@ import {
   freshEmail,
   helperTraders,
   meOf,
-  secondAdminAccount,
   sendJudgementRegistration,
+  sendMarketCancel,
+  showActivity,
   signIn,
   signUp,
   test,
@@ -32,12 +33,9 @@ import {
  *   to register — while its twin, where the helper's two members traded one pair, closes as 거래
  *   마감 (the judgement is the fills', not the orders'). A worker to wait on, as pause.spec.ts's
  *   close: skipped when its probe is off;
- * - the operator's: admin 1 asks on a 개장 예정 market's admin detail to cancel it, with a reason
- *   (the cancel's public one), and may not approve it — 승인·반려 off under a note, and the API
- *   refuses it — and admin 2 finds the request in 시장 취소 대기, under 검수 대기, follows it to
- *   the detail and approves it there: the market is 취소 at once, never opened;
- * - the request's other two ends, on screen: its requester's 철회 and another admin's 반려, after
- *   which the market is still 개장 예정 and takes a new request.
+ * - the operator's: an admin cancels a 개장 예정 market on its admin detail, alone and at once,
+ *   with a reason (the public one): the market is 취소, never opened, and the panel shows the reason
+ *   and when. A cancel that comes second is refused.
  *
  * The early close that finds no fill is pause.spec.ts's. Every refusal's details and order, the
  * records, the races with the intake and the open, the held markets of a ledger failure and the
@@ -45,11 +43,9 @@ import {
  * API's and the worker's integration tests (packages/db market-cancel.test.ts,
  * market-close.test.ts, market-pause.test.ts, orders.test.ts,
  * admin-market-cancels.controller.test.ts, admin-market-pauses.controller.test.ts, worker
- * market-close.test.ts, market-cancelled.test.ts); the panel, the queue and what a refusal says
- * are unit-tested too (market-cancel-panel.test.tsx, admin-market-cancel-requests.test.tsx,
- * lib/market-cancel.test.ts). The queue is oldest first, and earlier runs may have left requests
- * waiting (`showInCancelRequests`). Every market is created per run, every request a test leaves
- * waiting is retracted and every browser context it opens is closed in its `finally`.
+ * market-close.test.ts, market-cancelled.test.ts); the panel, its dialog and what a refusal says
+ * are unit-tested too (market-cancel-panel.test.tsx, lib/market-cancel.test.ts). Every market is
+ * created per run, and every browser context a test opens is closed in its `finally`.
  */
 
 /**
@@ -98,30 +94,6 @@ async function publicMarketOf(request: APIRequestContext, id: string): Promise<M
 async function letToastsGo(page: Page): Promise<void> {
   await page.mouse.move(0, 0);
   await expect(page.locator('[data-scope="toast"][data-part="root"]')).toHaveCount(0);
-}
-
-/**
- * Presses 더 보기 on the 시장 취소 대기 list until `row` shows (pause.spec.ts's
- * `showInPauseDecisions`): the list is oldest first, and earlier runs may have left requests
- * waiting.
- */
-async function showInCancelRequests(page: Page, row: Locator): Promise<void> {
-  const more = page.getByTestId('admin-market-cancel-requests-more');
-  for (let pages = 0; pages < 50; pages += 1) {
-    await expect(more.or(row).first()).toBeVisible();
-    if (await row.isVisible()) return;
-    const next = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'GET' &&
-        new URL(response.url()).pathname === '/api/v1/admin/market-cancel-requests',
-    );
-    await more.click();
-    await next;
-    await expect(
-      page.locator('[data-testid="admin-market-cancel-requests-more"][data-loading]'),
-    ).toHaveCount(0);
-  }
-  await expect(row).toBeVisible();
 }
 
 /** The `POST /admin/markets/:id<suffix>` this page sends next. */
@@ -225,7 +197,7 @@ test.describe('거래 없는 시장의 취소 (#20)', () => {
       copy.marketMyPositionEmptyEnded,
     );
     await expect(page.locator('[data-testid^="market-settled-"]')).toHaveCount(0);
-    await expect(page.getByTestId('market-activity-history')).toBeVisible();
+    await showActivity(page, 'history');
     const trades = page.getByTestId('market-my-trades');
     await expect(trades.getByTestId('market-my-trades-empty')).toHaveText(copy.marketMyTradesEmpty);
     await expect(page.getByTestId('market-history-fills')).toHaveCount(0);
@@ -244,17 +216,16 @@ test.describe('거래 없는 시장의 취소 (#20)', () => {
     expect(closed.resolvedResult).toBeNull();
   });
 
-  test('개장 예정 시장은 한 관리자가 사유와 함께 취소를 요청하고 그 관리자는 승인하지 못하며, 다른 관리자가 승인하면 열리지 않고 바로 취소된다 @ac189-6', async ({
+  test('개장 예정 시장은 관리자 한 명이 사유와 함께 취소하면 열리지 않고 바로 취소되고, 뒤에 온 취소는 거절된다 @ac189-6', async ({
     admin,
-    secondAdmin,
+    otherAdmin,
     browser,
     page,
     request,
   }) => {
-    const [first, second] = await Promise.all([meOf(admin), meOf(secondAdmin)]);
+    const operator = await meOf(admin);
     const market = await createScheduledMarket(admin);
     const reason = `판정 출처가 운영을 멈춰 열지 않고 끝냅니다 ${market.tag}`;
-    const approval = `출처가 멈춘 것을 확인했습니다 ${market.tag}`;
 
     // --- A visitor's card first (#61, ADR-0136; ADR-0135 A3), on the search screen holding
     // exactly it: the 개장 예정 badge, and '예정 개장 <절대 시각>' before the countdown.
@@ -269,253 +240,86 @@ test.describe('거래 없는 시장의 취소 (#20)', () => {
     await expect(card.getByTestId('market-countdown')).toContainText(copy.marketCloseAt);
     await expect(card.getByTestId('market-countdown')).not.toHaveText(copy.marketClosed);
 
-    const firstContext = await browser.newContext();
-    const secondContext = await browser.newContext();
-    let requestId: string | undefined;
+    const { statusEventId } = await adminMarketOf(admin, market.id);
+    const adminContext = await browser.newContext();
     try {
-      // --- admin 1 asks on the detail, with the reason the public record will carry.
-      const firstPage = await firstContext.newPage();
-      await signIn(firstPage, adminAccount.email, adminAccount.password);
-      await firstPage.goto(`/admin/markets/${market.id}`);
-      const panel = firstPage.getByTestId('market-cancel');
+      // --- 시장 취소 on the detail, with the reason the public record will carry.
+      const adminPage = await adminContext.newPage();
+      await signIn(adminPage, adminAccount.email, adminAccount.password);
+      await adminPage.goto(`/admin/markets/${market.id}`);
+      const panel = adminPage.getByTestId('market-cancel');
       await expect(panel).toHaveAttribute('data-status', 'scheduled');
-      await firstPage.getByTestId('market-cancel-request').click();
-      const dialog = firstPage.getByTestId('market-cancel-request-dialog');
-      await expect(dialog).toContainText(copy.adminMarketCancelRequestBody);
+      await letToastsGo(adminPage);
+      await adminPage.getByTestId('market-cancel-start').click();
+      const dialog = adminPage.getByTestId('market-cancel-dialog');
+      await expect(dialog).toContainText(copy.adminMarketCancelBody);
       await expect(dialog).toContainText(copy.adminMarketCancelReasonHint);
-      const confirm = dialog.getByTestId('market-cancel-request-dialog-confirm');
+      const confirm = dialog.getByTestId('market-cancel-dialog-confirm');
       await expect(confirm).toBeDisabled();
-      await dialog.getByTestId('market-cancel-request-reason').fill(reason);
-      const requested = nextWrite(firstPage, market.id, '/cancel-requests');
+      await dialog.getByTestId('market-cancel-reason').fill(reason);
+      const sent = nextWrite(adminPage, market.id, '/cancel');
       await confirm.click();
-      expect((await requested).postDataJSON()).toEqual({ reason, expectedAccountId: first.id });
-      await expect(firstPage.getByText(copy.adminMarketCancelRequested)).toBeVisible();
-      await expect(firstPage.getByTestId('market-cancel-pending-reason')).toHaveText(reason);
-      // Its requester decides nothing: 승인·반려 off under the note, 철회 its own.
-      await expect(firstPage.getByTestId('market-cancel-requester-note')).toHaveText(
-        copy.adminMarketPauseExcludedRequester,
-      );
-      await expect(firstPage.getByTestId('market-cancel-approve')).toBeDisabled();
-      await expect(firstPage.getByTestId('market-cancel-reject')).toBeDisabled();
-      await expect(firstPage.getByTestId('market-cancel-retract')).toBeEnabled();
-      requestId = (await adminMarketOf(admin, market.id)).cancel.pending?.requestId;
-      if (requestId === undefined) throw new Error('no cancel request waits after the request');
-      // … and the API refuses it as the panel does; nothing changed.
-      expect(
-        await refusalOf(
-          await admin.post(
-            `/api/v1/admin/markets/${market.id}/cancel-requests/${requestId}/approve`,
-            {
-              data: { reason: approval, expectedAccountId: first.id },
-            },
-          ),
-          409,
-          'APPROVAL_NOT_ALLOWED',
-        ),
-      ).toEqual([{ path: ['request'], message: 'requester' }]);
-      expect((await adminMarketOf(admin, market.id)).status).toBe('scheduled');
-
-      // --- admin 2 finds it in 시장 취소 대기, under 검수 대기: the question to its detail, the
-      // market 개장 예정, the request's reason, who asked.
-      const secondPage = await secondContext.newPage();
-      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
-      await secondPage.goto('/admin/markets/reviews');
-      const row = secondPage.getByTestId(`admin-market-cancel-request-${requestId}`);
-      await showInCancelRequests(secondPage, row);
-      await expect(row).toHaveAttribute('data-market', market.id);
-      await expect(row).toContainText(copy.marketStatusScheduled);
-      await expect(
-        secondPage.getByTestId(`admin-market-cancel-request-reason-${requestId}`),
-      ).toHaveText(reason);
-      await expect(
-        secondPage.getByTestId(`admin-market-cancel-request-requested-by-${requestId}`),
-      ).toHaveText(first.profile.nickname);
-      await secondPage.getByTestId(`admin-market-cancel-request-link-${requestId}`).click();
-      await expect(secondPage).toHaveURL(`/admin/markets/${market.id}`);
-
-      // --- and approves it there: 취소 at once.
-      await letToastsGo(secondPage);
-      await expect(secondPage.getByTestId('market-cancel-pending-reason')).toHaveText(reason);
-      await secondPage.getByTestId('market-cancel-approve').click();
-      const approveDialog = secondPage.getByTestId('market-cancel-approve-dialog');
-      await expect(approveDialog).toContainText(copy.adminMarketCancelApproveBody);
-      await approveDialog.getByTestId('market-cancel-approve-reason').fill(approval);
-      const approved = nextWrite(secondPage, market.id, `/cancel-requests/${requestId}/approve`);
-      await approveDialog.getByTestId('market-cancel-approve-dialog-confirm').click();
-      expect((await approved).postDataJSON()).toEqual({
-        reason: approval,
-        expectedAccountId: second.id,
+      // Naming the 개장 예정 state the dialog opened on.
+      expect((await sent).postDataJSON()).toEqual({
+        statusEventId,
+        reason,
+        expectedAccountId: operator.id,
       });
-      await expect(secondPage.getByText(copy.adminMarketCancelled)).toBeVisible();
-      await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
+
+      // --- 취소 at once: the panel keeps the reason and when, and nothing is left to press.
+      await expect(adminPage.getByText(copy.adminMarketCancelled)).toBeVisible();
+      await expect(dialog).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-detail-status')).toHaveText(
         copy.marketStatusCancelled,
       );
-      await expect(secondPage.getByTestId('market-cancel-log-0')).toHaveAttribute(
-        'data-status',
-        'approved',
+      await expect(panel).toHaveAttribute('data-status', 'cancelled');
+      await expect(adminPage.getByTestId('market-cancel-start')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-cancel-record-reason')).toHaveText(reason);
+      const { judgingRecord, events } = await adminMarketOf(admin, market.id);
+      const cancelledAt = judgingRecord.cancellation?.cancelledAt;
+      if (cancelledAt === undefined) throw new Error('no cancellation in the judging record');
+      await expect(adminPage.getByTestId('market-cancel-record-at')).toHaveText(
+        formatKst(cancelledAt),
       );
-      await expect(secondPage.getByTestId('market-cancel-request')).toHaveCount(0);
-      // The 이벤트 로그: 취소 by the operator, with the request's reason.
-      const cancelledEvent = (await adminMarketOf(admin, market.id)).events[0];
-      const cancelledRow = secondPage.getByTestId(`market-event-${String(cancelledEvent?.id)}`);
+      // The 이벤트 로그: 취소 by the operator, with the reason.
+      const cancelledRow = adminPage.getByTestId(`market-event-${String(events[0]?.id)}`);
       await expect(cancelledRow).toContainText(copy.eventCancelled);
       await expect(cancelledRow).toContainText(
         `${copy.eventCancelSource} ${copy.eventCancelSourceOperator}`,
       );
       await expect(cancelledRow).toContainText(reason);
+      // The other admin's cancel, meant for the same 개장 예정 state, comes second: refused.
+      expect(
+        await refusalOf(
+          await sendMarketCancel(otherAdmin, market.id, reason, statusEventId),
+          400,
+          'VALIDATION_ERROR',
+        ),
+      ).toEqual([{ path: ['status'], message: 'not scheduled' }]);
     } finally {
-      // A failure before the approval leaves the request waiting; once approved, nothing waits.
-      if (requestId !== undefined) {
-        await admin
-          .post(`/api/v1/admin/markets/${market.id}/cancel-requests/${requestId}/retract`, {
-            data: { expectedAccountId: first.id },
-          })
-          .catch(() => undefined);
-      }
-      await firstContext.close();
-      await secondContext.close();
+      await adminContext.close();
     }
 
-    // --- the records: SCHEDULED → CANCELLED by admin 2, never opened, the result type empty.
+    // --- the records: SCHEDULED → CANCELLED by the admin, never opened, the result type empty.
     const cancelled = await adminMarketOf(admin, market.id);
     expect(cancelled).toMatchObject({ status: 'cancelled', openAt: null, resolvedResult: null });
     expect(cancelled.events[0]).toMatchObject({
       type: 'cancelled',
-      actorId: second.id,
+      actorId: operator.id,
       fromStatus: 'scheduled',
       toStatus: 'cancelled',
-      payload: { source: 'operator', reason, requestedBy: first.id },
+      payload: { source: 'operator', reason },
     });
     // Its public detail stays (ADR-0107 결정 5 '#20 CANCELLED의 라벨·공개·필터').
     const shown = await publicMarketOf(request, market.id);
     expect(shown.status).toBe('cancelled');
     expect(shown.resolvedResult).toBeNull();
     // … and so does its card, 취소 with the close line left empty: it never opened, so there was
-    // no trading to close (#61, ADR-0135 결과 4), and no scheduled open is drawn any more.
+    // no trading to close (#61, ADR-0135 결과 4), and no scheduled open is drawn.
     await page.goto(`/search?q=${market.tag}`);
     await expect(card.getByText(copy.marketStatusCancelled, { exact: true })).toBeVisible();
     await expect(card).not.toContainText(copy.marketClosed);
     await expect(card.getByTestId('market-countdown')).toHaveCount(0);
     await expect(card.getByTestId('market-card-opens-at')).toHaveCount(0);
-  });
-
-  test('기다리는 취소 요청은 요청한 관리자만 화면에서 철회하고 다른 관리자는 반려하며, 그 뒤에도 시장은 개장 예정이다', async ({
-    admin,
-    secondAdmin,
-    browser,
-  }) => {
-    const [first, second] = await Promise.all([meOf(admin), meOf(secondAdmin)]);
-    const market = await createScheduledMarket(admin);
-    /** Admin 1's cancel request, sent to the API: the waiting request's id. */
-    const ask = async (reason: string): Promise<string> => {
-      const asked = await dataOf<AdminMarket>(
-        await admin.post(`/api/v1/admin/markets/${market.id}/cancel-requests`, {
-          data: { reason, expectedAccountId: first.id },
-        }),
-      );
-      const requestId = asked.cancel.pending?.requestId;
-      if (requestId === undefined) throw new Error('no cancel request waits after the request');
-      return requestId;
-    };
-
-    const firstContext = await browser.newContext();
-    const secondContext = await browser.newContext();
-    let waiting: string | undefined;
-    try {
-      // --- 철회: admin 2 may not retract admin 1's request; admin 1 does, on screen.
-      const retractedReason = `출처 확인 전에 낸 요청입니다 ${market.tag}`;
-      const retractedId = await ask(retractedReason);
-      waiting = retractedId;
-      expect(
-        await refusalOf(
-          await secondAdmin.post(
-            `/api/v1/admin/markets/${market.id}/cancel-requests/${retractedId}/retract`,
-            { data: { expectedAccountId: second.id } },
-          ),
-          409,
-          'APPROVAL_NOT_ALLOWED',
-        ),
-      ).toEqual([{ path: ['request'], message: 'not_requester' }]);
-      const firstPage = await firstContext.newPage();
-      await signIn(firstPage, adminAccount.email, adminAccount.password);
-      await firstPage.goto(`/admin/markets/${market.id}`);
-      await letToastsGo(firstPage);
-      await firstPage.getByTestId('market-cancel-retract').click();
-      const retractDialog = firstPage.getByTestId('market-cancel-retract-dialog');
-      await expect(retractDialog.getByTestId('market-cancel-retract-request')).toHaveText(
-        `${copy.adminMarketCancelReason} ${retractedReason}`,
-      );
-      const retracted = nextWrite(firstPage, market.id, `/cancel-requests/${retractedId}/retract`);
-      await retractDialog.getByTestId('market-cancel-retract-dialog-confirm').click();
-      expect((await retracted).postDataJSON()).toEqual({ expectedAccountId: first.id });
-      waiting = undefined;
-      await expect(firstPage.getByText(copy.adminMarketPauseRetracted)).toBeVisible();
-      await expect(firstPage.getByTestId('market-cancel-pending')).toHaveCount(0);
-      await expect(firstPage.getByTestId('market-cancel-request')).toBeEnabled();
-      await expect(firstPage.getByTestId('market-cancel-log-0')).toHaveAttribute(
-        'data-status',
-        'retracted',
-      );
-
-      // --- 반려: admin 1 asks again, and admin 2 rejects it on its detail with a reason.
-      const rejectedReason = `판정 출처가 멈췄습니다 ${market.tag}`;
-      const rejection = `출처가 다시 열려 그대로 엽니다 ${market.tag}`;
-      const rejectedId = await ask(rejectedReason);
-      waiting = rejectedId;
-      const secondPage = await secondContext.newPage();
-      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
-      await secondPage.goto(`/admin/markets/${market.id}`);
-      await letToastsGo(secondPage);
-      await expect(secondPage.getByTestId('market-cancel-retract')).toHaveCount(0);
-      await secondPage.getByTestId('market-cancel-reject').click();
-      const rejectDialog = secondPage.getByTestId('market-cancel-reject-dialog');
-      await expect(rejectDialog).toContainText(copy.adminMarketCancelRejectTitle);
-      await expect(rejectDialog.getByTestId('market-cancel-reject-request')).toHaveText(
-        `${copy.adminMarketCancelReason} ${rejectedReason}`,
-      );
-      const confirm = rejectDialog.getByTestId('market-cancel-reject-dialog-confirm');
-      await expect(confirm).toBeDisabled();
-      await rejectDialog.getByTestId('market-cancel-reject-reason').fill(rejection);
-      const rejected = nextWrite(secondPage, market.id, `/cancel-requests/${rejectedId}/reject`);
-      await confirm.click();
-      expect((await rejected).postDataJSON()).toEqual({
-        reason: rejection,
-        expectedAccountId: second.id,
-      });
-      waiting = undefined;
-      await expect(secondPage.getByText(copy.adminMarketPauseRejected)).toBeVisible();
-      await expect(secondPage.getByTestId('market-cancel-pending')).toHaveCount(0);
-      await expect(secondPage.getByTestId('market-cancel-log-0')).toHaveAttribute(
-        'data-status',
-        'rejected',
-      );
-      await expect(secondPage.getByTestId('market-cancel-log-1')).toHaveAttribute(
-        'data-status',
-        'retracted',
-      );
-      // Nothing cancelled: still 개장 예정, and a new request may be made.
-      await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
-        copy.marketStatusScheduled,
-      );
-      await expect(secondPage.getByTestId('market-cancel-request')).toBeEnabled();
-    } finally {
-      if (waiting !== undefined) {
-        await admin
-          .post(`/api/v1/admin/markets/${market.id}/cancel-requests/${waiting}/retract`, {
-            data: { expectedAccountId: first.id },
-          })
-          .catch(() => undefined);
-      }
-      await firstContext.close();
-      await secondContext.close();
-    }
-
-    const after = await adminMarketOf(admin, market.id);
-    expect(after).toMatchObject({ status: 'scheduled', resolvedResult: null });
-    expect(after.cancel).toMatchObject({
-      pending: null,
-      log: [{ status: 'rejected' }, { status: 'retracted' }],
-    });
-    expect(after.events.some((event) => event.type === 'cancelled')).toBe(false);
   });
 });

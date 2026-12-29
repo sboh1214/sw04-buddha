@@ -45,6 +45,12 @@ test.describe('운영 캘린더 (#435, ADR-0239)', () => {
     await input('title').fill(title);
     await input('startsAt').fill('2027-11-17T23:30');
     await input('endsAt').fill('2027-11-18T00:30');
+    await expect(input('respondFrom')).toHaveValue('2027-11-03T23:30');
+    await input('respondFrom').fill('2027-11-10T09:00');
+    // It is the admin's now: a new start no longer moves it.
+    await input('startsAt').fill('2027-11-17T23:20');
+    await input('startsAt').fill('2027-11-17T23:30');
+    await expect(input('respondFrom')).toHaveValue('2027-11-10T09:00');
     const categories = input('categoryId').locator('option:not([value=""])');
     await expect(categories.first()).toBeAttached();
     const category = await categories.first().getAttribute('value');
@@ -64,6 +70,7 @@ test.describe('운영 캘린더 (#435, ADR-0239)', () => {
     expect((await created).status()).toBe(201);
     const saved = (await events()).find((row) => row.title === title)!;
     expect(saved).toMatchObject({
+      respondFrom: '2027-11-10T00:00:00.000Z',
       startsAt: '2027-11-17T14:30:00.000Z',
       endsAt: '2027-11-17T15:30:00.000Z',
       category: { id: Number(category) },
@@ -118,6 +125,7 @@ test.describe('운영 캘린더 (#435, ADR-0239)', () => {
       memo: '',
       keywords: [],
       sourceIds: [],
+      respondFrom: '2026-12-23T03:04:05.006Z',
       startsAt: '2027-01-06T03:04:05.006Z',
       endsAt: '2027-01-06T03:04:05.007Z',
       adminIds: [expectedAccountId],

@@ -24,7 +24,7 @@ import {
  *
  * Other specs run at the same time on the same database and read the seed's categories — by
  * position among the top-level ones (helpers.ts `topLevelCategory`), the first with a
- * sub-category (the global setup's E2E_TREE: the seed's five have none since ADR-0231) — so this
+ * sub-category (the global setup's E2E_TREE: the seed's five have none, ADR-0231) — so this
  * spec never hides, renames or reorders a seed category, E2E_TREE or the top-level group: it
  * changes only what it made, and its top-level category goes last
  * (a new category goes last among its siblings), behind every position the others read. Its
@@ -281,15 +281,15 @@ test.describe('카테고리 관리 (#17)', () => {
   });
 
   /**
-   * 자동 생성 허용 and 범위 설명 (#407, ADR-0229; N07 §2.1, M15-D1·D6·Q6): the seed's five (#408,
-   * ADR-0231) start on, each with the plan's 주요 대상 as its 범위 설명, and a new category starts off
-   * with none (AC1). Sports is left out, with no 켜기 (M15-D1): the seed has no sports category any
-   * more, so this run makes the slug `sports` a sub-category of its own top-level one — never in
-   * the header's row, and hidden at once — unless an earlier run left it under its own.
-   * On this run's own top-level category the admin turns 자동 생성
-   * on after a confirmation and off again, and writes a 범위 설명: the row shows each (AC3), and each
-   * change is a 변경 기록 row with the admin and the values before and after (AC2). Members' lists
-   * carry neither. Only this run's categories are changed, and they are hidden at the end.
+   * 자동 생성 허용 and 범위 설명 (#407, ADR-0229; N07 §2.1, M15-D1·D6·Q6): the seed's five (#408, ADR-0231)
+   * start on, each with the plan's 주요 대상 as its 범위 설명, and a new category starts off with none
+   * (AC1). Sports is left out, with no 켜기 (M15-D1): the seed has no sports category, so this run
+   * makes the slug `sports` a sub-category of its own top-level one — never in the header's row,
+   * and hidden at once — unless an earlier run left it under its own. On this run's own top-level
+   * category the admin turns 자동 생성 on after a confirmation and off again, and writes a 범위 설명: the
+   * row shows each (AC3), and each change is a 변경 기록 row with the admin and the values before and
+   * after (AC2). Members' lists carry neither. Only this run's categories are changed, and they are
+   * hidden at the end.
    */
   test('시드 카테고리는 자동 생성 허용이 켜진 채로, 새 카테고리는 꺼진 채로 시작하고, 관리자가 켜고 끄고 범위 설명을 쓰면 화면과 변경 기록에 남는다', async ({
     admin,

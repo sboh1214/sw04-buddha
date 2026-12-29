@@ -6,7 +6,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { test as base } from './helpers';
 
 /**
- * Admin count is global: the two-admin floor must not overlap a conflict test's temporary grant.
+ * Admin roles are global: a role change must not overlap a conflict test's temporary grant.
  * Browser projects and Playwright workers share this local lock for the same test stack. A dead
  * worker's lock is recoverable; a live worker always releases it after its role cleanup finishes.
  */

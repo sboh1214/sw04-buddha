@@ -7,16 +7,7 @@ import type {
 } from '@buddha/shared';
 import { formatCoin, userBalanceEventSchema, type UserBalanceEvent } from '@buddha/shared';
 import { copy } from '../src/copy';
-import {
-  adminAccount,
-  secondAdminAccount,
-  freshEmail,
-  signIn,
-  signUp,
-  meOf,
-  switchSessionTo,
-  expect,
-} from './helpers';
+import { adminAccount, freshEmail, signIn, signUp, meOf, switchSessionTo, expect } from './helpers';
 import { test } from './treasury-fixture';
 import { correctionBooks } from './reconciliation-correction-fixture';
 
@@ -138,12 +129,13 @@ async function decision(
 }
 
 test.describe('감사 근거에 고정한 Coin 보정 (#93)', () => {
-  test('두 관리자의 부족 잔고 복원은 정확히 차이만 더하고 원장을 보존하며 본인에게만 사유를 보인다', async ({
+  test('부족 잔고 복원은 정확히 차이만 더하고 원장을 보존하며 본인에게만 사유를 보인다', async ({
     browser,
     baseURL,
     page,
     admin,
-    secondAdmin,
+    // The session the tab turns to while a decision is typed.
+    otherAdmin,
   }) => {
     test.slow();
     const books = await correctionBooks();
@@ -151,14 +143,11 @@ test.describe('감사 근거에 고정한 Coin 보정 (#93)', () => {
       baseURL,
       viewport: page.viewportSize() ?? undefined,
     });
-    const otherContext = await browser.newContext({
-      baseURL,
-      viewport: page.viewportSize() ?? undefined,
-    });
     let userId: string | undefined;
     let original: Awaited<ReturnType<typeof books.account>> | undefined;
     let pending: ReconciliationCorrectionRequest | undefined;
     const first = await meOf(admin);
+    const other = await meOf(otherAdmin);
     const internal = `관리자 전용 복원 근거 ${Date.now()}`;
     const visible = '누락된 Coin 잔고를 확인해 복원했습니다.';
     try {
@@ -176,23 +165,15 @@ test.describe('감사 근거에 고정한 Coin 보정 (#93)', () => {
       );
       expect(run.result.passed).toBe(false);
       await signIn(page, adminAccount.email, adminAccount.password);
+      await page.clock.install();
       await page.goto('/admin/audit-failures');
-      const other = await otherContext.newPage();
-      await other.clock.install();
-      await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
-      await other.goto('/admin/audit-failures');
       pending = await requestOnScreen(page, run.result.id, internal, visible);
       const own = await showRequest(page, pending.id);
-      await expect(own.getByTestId(`correction-approve-${pending.id}`)).toBeDisabled();
-      const self = await admin.post(
-        `${ROOT}/results/${run.result.id}/correction-requests/${pending.id}/approve`,
-        { data: { expectedAccountId: first.id, reason: '본인 승인 금지' } },
-      );
-      expect(self.status()).toBe(409);
+      await expect(own.getByTestId(`correction-approve-${pending.id}`)).toBeEnabled();
+      await expect(own.getByTestId(`correction-reject-${pending.id}`)).toBeEnabled();
       await dataOf((await decision(page, pending, 'retract')).response);
       pending = await requestOnScreen(page, run.result.id, internal, visible);
-      await other.reload();
-      await dataOf((await decision(other, pending, 'reject', '다시 확인해 주세요.')).response);
+      await dataOf((await decision(page, pending, 'reject', '다시 확인해 주세요.')).response);
       expect((await books.account(userId)).available).toBe(
         String(BigInt(original.available) - 10n),
       );
@@ -203,29 +184,29 @@ test.describe('감사 근거에 고정한 Coin 보정 (#93)', () => {
       ).toEqual([]);
       await page.reload();
       pending = await requestOnScreen(page, run.result.id, internal, visible);
-      // A second incident makes the fixed request stale, even though the operator list is open.
+      // A second incident makes the fixed request stale.
       await books.damage(original.id, -1n);
       run = await dataOf<ReconciliationRun>(
         await admin.post(`${ROOT}/run`, {
           data: { expectedAccountId: first.id, target: { scope: 'account', userId } },
         }),
       );
-      await other.reload();
+      await page.reload();
       await (
-        await showRequest(other, pending.id)
+        await showRequest(page, pending.id)
       )
         .getByTestId(`correction-approve-${pending.id}`)
         .click();
-      const stale = other.getByTestId('correction-approve-dialog');
+      const stale = page.getByTestId('correction-approve-dialog');
       await expect(stale.getByTestId('correction-approve-dialog-refusal')).toContainText(
         copy.reconciliationCorrectionStale,
       );
       await expect(stale.getByTestId('correction-approve-dialog-confirm')).toBeDisabled();
-      const refusedStale = await secondAdmin.post(
+      const refusedStale = await admin.post(
         `${ROOT}/results/${pending.resultId}/correction-requests/${pending.id}/approve`,
         {
           data: {
-            expectedAccountId: (await meOf(secondAdmin)).id,
+            expectedAccountId: first.id,
             reason: '변경 전 요청 거절 확인',
           },
         },
@@ -242,20 +223,22 @@ test.describe('감사 근거에 고정한 Coin 보정 (#93)', () => {
       await page.reload();
       pending = await requestOnScreen(page, run.result.id, internal, visible);
       // Typed decision state belongs to the displayed operator and is discarded on a real session switch.
-      await other.reload();
       await (
-        await showRequest(other, pending.id)
+        await showRequest(page, pending.id)
       )
         .getByTestId(`correction-approve-${pending.id}`)
         .click();
-      const abandoned = other.getByTestId('correction-approve-dialog');
+      const abandoned = page.getByTestId('correction-approve-dialog');
       await abandoned
         .getByTestId('correction-decision-reason')
         .fill('계정 전환 때 폐기할 내부 초안');
-      const secondCookies = await otherContext.cookies();
-      await switchSessionTo(other, { id: first.id, cookies: await page.context().cookies() });
+      const adminCookies = await page.context().cookies();
+      await switchSessionTo(page, {
+        id: other.id,
+        cookies: (await otherAdmin.storageState()).cookies,
+      });
       await expect(abandoned).toHaveCount(0);
-      await switchSessionTo(other, { id: (await meOf(secondAdmin)).id, cookies: secondCookies });
+      await switchSessionTo(page, { id: first.id, cookies: adminCookies });
       const balanceSocket = watchBalanceSocket(holder);
       await holder.goto('/my/wallet');
       await expect.poll(() => balanceSocket.ready).toBe(true);
@@ -269,15 +252,15 @@ test.describe('감사 근거에 고정한 Coin 보정 (#93)', () => {
       await holder.evaluate(() => {
         (window as unknown as { correctionDocument: boolean }).correctionDocument = true;
       });
-      await other.reload();
+      await page.reload();
       const decided = await decision(
-        other,
+        page,
         pending,
         'approve',
-        '다른 관리자가 원장과 부족액을 재확인했습니다.',
+        '원장과 부족액을 다시 확인했습니다.',
         async () => {
           // The committed POST must remove the pending row even if all following correction GETs fail.
-          await other.route(
+          await page.route(
             (url) =>
               url.pathname === `${ROOT}/correction-requests` ||
               (url.pathname.endsWith('/corrections') &&
@@ -297,8 +280,8 @@ test.describe('감사 근거에 고정한 Coin 보정 (#93)', () => {
       const detail = await dataOf<ReconciliationCorrectionDetail>(decided.response);
       expect(detail.requests.find((row) => row.id === pending!.id)?.status).toBe('approved');
       await expect(decided.dialog).toHaveCount(0);
-      await expect(other.getByTestId(`correction-request-${pending.id}`)).toHaveCount(0);
-      await expect(other.getByTestId('admin-reconciliation-corrections')).toContainText(
+      await expect(page.getByTestId(`correction-request-${pending.id}`)).toHaveCount(0);
+      await expect(page.getByTestId('admin-reconciliation-corrections')).toContainText(
         copy.adminMarketRefreshFailed,
       );
       await expect(holder.getByTestId('member-correction-history')).toContainText(visible);
@@ -341,14 +324,14 @@ test.describe('감사 근거에 고정한 Coin 보정 (#93)', () => {
           'createdAt',
         ].sort(),
       );
-      for (const secret of [internal, first.id, (await meOf(secondAdmin)).id, pending.id]) {
+      for (const secret of [internal, first.id, pending.id]) {
         expect(JSON.stringify(history)).not.toContain(secret);
         await expect(holder.getByTestId('member-correction-history')).not.toContainText(secret);
       }
-      const ownOther = await dataOf<MemberReconciliationCorrection[]>(
-        await secondAdmin.get('/api/v1/me/reconciliation-corrections'),
+      const adminOwn = await dataOf<MemberReconciliationCorrection[]>(
+        await admin.get('/api/v1/me/reconciliation-corrections'),
       );
-      expect(ownOther.some((row) => row.id === history[0]!.id)).toBe(false);
+      expect(adminOwn.some((row) => row.id === history[0]!.id)).toBe(false);
       const anonymous = await browser.newContext({ baseURL });
       try {
         expect(
@@ -382,7 +365,6 @@ test.describe('감사 근거에 고정한 Coin 보정 (#93)', () => {
           await books.damage(original.id, BigInt(original.available) - BigInt(now.available));
       }
       await holderContext.close();
-      await otherContext.close();
       await books.close();
     }
   });
@@ -396,10 +378,6 @@ test.describe('감사 근거에 고정한 Coin 보정 (#93)', () => {
     test.slow();
     const books = await correctionBooks();
     const holderContext = await browser.newContext({
-      baseURL,
-      viewport: page.viewportSize() ?? undefined,
-    });
-    const otherContext = await browser.newContext({
       baseURL,
       viewport: page.viewportSize() ?? undefined,
     });
@@ -424,10 +402,7 @@ test.describe('감사 근거에 고정한 Coin 보정 (#93)', () => {
       await page.goto('/admin/audit-failures');
       const userReason = '보관된 잔고와 장부의 차이를 확인해 기록을 보충했습니다.';
       pending = await requestOnScreen(page, run.result.id, '내부 원장 보충 근거', userReason);
-      const other = await otherContext.newPage();
-      await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
-      await other.goto('/admin/audit-failures');
-      const refused = await decision(other, pending, 'approve', '금고 재원을 확인해 승인합니다.');
+      const refused = await decision(page, pending, 'approve', '금고 재원을 확인해 승인합니다.');
       expect(refused.response.status()).toBe(400);
       await expect(refused.dialog.getByTestId('correction-approve-dialog-refusal')).toContainText(
         copy.reconciliationCorrectionTreasuryWait,
@@ -439,7 +414,7 @@ test.describe('감사 근거에 고정한 Coin 보정 (#93)', () => {
       expect(await books.treasury()).toBe(gap - 10n);
       await books.fund(10n);
       const accepted = post(
-        other,
+        page,
         `/results/${run.result.id}/correction-requests/${pending.id}/approve`,
       );
       await refused.dialog.getByTestId('correction-approve-dialog-confirm').click();
@@ -494,7 +469,6 @@ test.describe('감사 근거에 고정한 Coin 보정 (#93)', () => {
           await books.damage(original.id, -gap);
       }
       await holderContext.close();
-      await otherContext.close();
       await books.close();
     }
   });

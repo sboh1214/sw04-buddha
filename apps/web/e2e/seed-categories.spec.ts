@@ -11,14 +11,10 @@ import { createOpenMarket, E2E_TREE, e2eTreePosition, expect, freshTag, test } f
  * row say so, at both widths. The seed's weather markets are drafts under 사회·교육 with the tag
  * 날씨 first (AC2: one found through the admin list and read in its admin detail, which carries
  * the tags; seed.test.ts holds every one). A market under 사회·교육 shows that name as its
- * detail's 경로 표시, which opens the category (AC4), and a link to a slug the seed no longer
- * makes — the legacy tree's 날씨, 스포츠, 엔터테인먼트 and a sub-category of its — opens the home
- * with no error, its list empty (AC4, the fresh database's side). The deployed site keeps its
- * tree until its reset, every market under a sub-category: a market under the run's own
- * sub-category (E2E_TREE) stands for it — its 경로 표시 is '상위 › 하위' and opens the
- * sub-category, and the parent's list holds it too (AC4, the deployed site's side). AC3 — the
- * deploy's seed changes nothing on the deployed site's data — is the seed's integration tests'
- * (seed.test.ts).
+ * detail's 경로 표시, which opens the category (AC4), and a link to a slug no category has opens
+ * the home with no error, its list empty. A market under a sub-category (E2E_TREE, the run's own)
+ * shows '상위 › 하위' as its 경로 표시, which opens the sub-category, and the parent's list holds
+ * it too.
  *
  * Other specs add top-level categories of their own (they go last, and are hidden at their end)
  * and the global setup adds E2E_TREE last too, so the checks read the first five of the tree.
@@ -32,9 +28,6 @@ const SEED_FIVE = [
   { slug: 'tech', nameKo: '과학·IT' },
   { slug: 'culture', nameKo: '문화·엔터' },
 ] as const;
-
-/** Slugs the legacy tree had and the seed no longer makes (LEGACY_CATEGORY_SLUGS, a leaf). */
-const OLD_SLUGS = ['weather', 'sports', 'entertainment', 'temperature'] as const;
 
 /** `{ data }` out of the success envelope, with the body in the message on a failure. */
 async function dataOf<T>(response: APIResponse): Promise<T> {
@@ -120,22 +113,17 @@ test.describe('시드 카테고리 (#408)', () => {
     await expect(page.getByRole('heading', { level: 2, name: '사회·교육' })).toBeVisible();
   });
 
-  test('시드가 더는 만들지 않는 옛 카테고리 주소(?category=)도 오류 없이 홈을 열고, 그 목록은 비어 있다', async ({
+  test('없는 카테고리 주소(?category=)도 오류 없이 홈을 열고, 그 목록은 비어 있다', async ({
     page,
   }) => {
-    for (const slug of OLD_SLUGS) {
-      const response = await page.goto(`/?category=${slug}`);
-      expect(response?.status(), slug).toBe(200);
-      // The home itself: its heading, the screen's own title (no category of that slug), and the
-      // open list empty — not an error.
-      await expect(
-        page.getByRole('heading', { level: 2, name: copy.homeTitle }),
-        slug,
-      ).toBeVisible();
-      await expect(page.getByTestId('markets-empty'), slug).toBeVisible();
-      await expect(page.getByTestId('markets-error'), slug).toHaveCount(0);
-    }
-    // A slug the seed kept (경제 → 경제·기업) opens its category by the same address.
+    const response = await page.goto('/?category=no-such-category');
+    expect(response?.status()).toBe(200);
+    // The home itself: its heading, the screen's own title (no category of that slug), and the
+    // open list empty — not an error.
+    await expect(page.getByRole('heading', { level: 2, name: copy.homeTitle })).toBeVisible();
+    await expect(page.getByTestId('markets-empty')).toBeVisible();
+    await expect(page.getByTestId('markets-error')).toHaveCount(0);
+    // A category's slug opens it by the same address.
     await page.goto('/?category=economy');
     await expect(page.getByRole('heading', { level: 2, name: '경제·기업' })).toBeVisible();
   });
@@ -144,8 +132,7 @@ test.describe('시드 카테고리 (#408)', () => {
     admin,
     page,
   }) => {
-    // --- AC4 on the deployed site's shape (its legacy tree files every market under a
-    // sub-category until its reset, M15-Q6), through the run's own tree.
+    // --- Through the run's own tree, the only one with a sub-category.
     const market = await createOpenMarket(admin, {
       topLevelCategory: await e2eTreePosition(admin),
     });

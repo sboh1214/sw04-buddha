@@ -1,4 +1,5 @@
 import type { AdminAllowedSource, AdminCalendarEvent, SeriesDetail } from '@buddha/shared';
+import { copy } from '../src/copy';
 import {
   accountIdOf,
   adminAccount,
@@ -45,7 +46,6 @@ test.describe('시리즈 (#447)', () => {
           domain,
           name: '월별 공시 ' + tag,
           kind: 'official',
-          method: 'rss',
           feedUrl: null,
           categoryId: leaf.id,
           nightCollection: false,
@@ -62,6 +62,7 @@ test.describe('시리즈 (#447)', () => {
           categoryId: leaf.id,
           title: '월별 물가 발표 ' + tag,
           sourceIds: [source.id],
+          respondFrom: at(0),
           startsAt: at(72),
           endsAt: at(73),
           adminIds: [expectedAccountId],
@@ -90,11 +91,24 @@ test.describe('시리즈 (#447)', () => {
     await field('themeId').selectOption(theme.id);
     await field('sourceId').selectOption(String(source.id));
     await field('title').fill('물가 지표 ' + tag + ' {end}까지 전월보다 올랐을까?');
+    const items = ruleItemsFor(tag);
+    await field('description').fill(items.description!);
+    await field('backgroundLinks').fill(items.backgroundLinks.join('\n'));
+    await field('yesExplanation').fill(items.yesExplanation);
+    await field('noExplanation').fill(items.noExplanation);
     await field('yesCondition').fill('{end}까지 전월보다 높으면 YES');
     await field('noCondition').fill('{end}까지 전월보다 같거나 낮으면 NO');
     await field('sourceName').fill('월별 공시');
     await field('sourceUrl').fill('https://' + domain + '/monthly');
+    await field('judgementAsOf').fill(items.judgementAsOf);
+    await field('longDelayDays').fill(String(items.longDelayDays));
     await field('tags').fill('물가');
+    // An item left blank is named, and nothing is sent.
+    await field('create').click();
+    await expect(
+      page.getByRole('alert').filter({ hasText: copy.adminMarketDelayHandling }),
+    ).toBeVisible();
+    await field('delayHandling').fill(items.delayHandling);
     await expectNoSideScroll(page);
     const { series } = await write('', 'create');
     const base = '/' + series.id;
@@ -148,20 +162,9 @@ test.describe('시리즈 (#447)', () => {
     await field('end').click();
     expect((await write(base + '/state', 'confirm-confirm')).series.state).toBe('ended');
 
-    // Complete the remaining market-specific fields and use the normal local test approval.
-    const items = ruleItemsFor(tag);
+    // The template carries every rule item. Only the assigned admin and the liquidity are left.
     const edit = await admin.patch('/api/v1/admin/markets/' + marketId, {
-      data: {
-        expectedAccountId,
-        assignedAdminId: expectedAccountId,
-        description: items.description,
-        backgroundLinks: items.backgroundLinks,
-        yesExplanation: items.yesExplanation,
-        noExplanation: items.noExplanation,
-        judgementAsOf: items.judgementAsOf,
-        longDelayDays: items.longDelayDays,
-        delayHandling: items.delayHandling,
-      },
+      data: { expectedAccountId, assignedAdminId: expectedAccountId },
     });
     expect(edit.ok(), await edit.text()).toBe(true);
     await setMarketLiquidity(admin, marketId);

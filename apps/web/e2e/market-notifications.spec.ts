@@ -1,24 +1,20 @@
-import type { AdminMarket } from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
   ONE_READ_MS,
   REALTIME_BUDGET_MS,
   type OrderTerms,
-  approvePauseDecisionAsReviewer,
-  approveSupplementAsReviewer,
+  approveSupplement,
+  cancelMarket,
   createOpenMarket,
   createScheduledMarket,
-  dataOf,
-  detailCopyTestId,
+  currentPauseIdOf,
+  decidePause,
   documentSurvived,
   expect,
-  expectDecided,
   freshEmail,
   inboxOf,
-  leaveNoPauseDecision,
   leaveNoSupplement,
   markDocument,
-  meOf,
   myUnread,
   notificationRow,
   notificationRowIds,
@@ -28,7 +24,6 @@ import {
   openCounted,
   pauseMarket,
   placeOrder,
-  requestPauseDecision,
   requestSupplement,
   sendPauseDecision,
   signUp,
@@ -44,11 +39,11 @@ import { expectDetailTab } from './detail-tabs';
  * `market_resumed`, `market_closed`, `market_rules_supplemented` and `market_cancelled`, in the
  * sentences the owner approved (54-1), each under 시장 and leading to the market's detail (54-4).
  *
- * 1: an admin's 일시 중단 and the approved 재개 reach a watcher without a reload, each with the
+ * 1: an admin's 일시 중단 and 재개 reach a watcher without a reload, each with the
  * public reason label (52-9; the resume the ended pause's, 54-2), while a member who unwatched
- * before them hears nothing (AC 5), and the approval sent again adds nothing (AC 6). 2: the
+ * before them hears nothing (AC 5), and the 재개 sent again adds nothing (AC 6). 2: the
  * audience is the watchers and the holders of a contract (52-1): a 사건 선공개 pause and its
- * approved 조기 마감 tell the holders of either side and a watcher, while a member with only a
+ * 조기 마감 tell the holders of either side and a watcher, while a member with only a
  * resting order hears of its cancel alone (#134) — the close's params exactly the title and
  * `early` (AC 8), its row opening the closed market (AC 7). 3: a supplement of the title alone
  * tells nobody, one of the YES 조건 tells the watcher its version and reason, which the detail's
@@ -89,19 +84,14 @@ const YES_LOW_BID: OrderTerms = {
   qty: 1,
 };
 
-/** The reason a re-sent approval gives (1..500 characters): it is refused before it is read. */
-const RESENT_APPROVAL_REASON = '같은 요청을 다시 승인합니다. 이미 결정된 요청입니다.';
-
 test.describe('시장 상태 알림 (#54)', () => {
-  test('일시 중단과 재개는 관심 등록자에게 공개 사유와 함께 새로 고침 없이 오고 누르면 시장 상세가 열리며, 그 전에 관심을 해제한 회원은 받지 않고 다시 보낸 승인은 아무것도 더하지 않는다 @ac189-8', async ({
+  test('일시 중단과 재개는 관심 등록자에게 공개 사유와 함께 새로 고침 없이 오고 누르면 시장 상세가 열리며, 그 전에 관심을 해제한 회원은 받지 않고 다시 보낸 재개는 아무것도 더하지 않는다 @ac189-8', async ({
     admin,
-    secondAdmin,
     browser,
     page,
   }) => {
-    test.slow(); // two members, a market through the review, a pause and its approved resume
+    test.slow(); // two members, a market through the review, a pause and its resume
     const uContext = await browser.newContext();
-    let marketId: string | undefined;
     try {
       const uPage = await uContext.newPage();
       await signUp(page, freshEmail());
@@ -109,7 +99,6 @@ test.describe('시장 상태 알림 (#54)', () => {
       const w = page.request;
       const u = uPage.request;
       const market = await createOpenMarket(admin);
-      marketId = market.id;
 
       // --- W watches; U watches and unwatches before any event (AC 5).
       await watchThroughApi(page, market.id);
@@ -156,16 +145,14 @@ test.describe('시장 상태 알림 (#54)', () => {
       await page.waitForTimeout(REALTIME_BUDGET_MS);
       await markDocument(page);
 
-      // --- The 재개, reviewed 판정 가능 and approved by the second admin: W's count turns 2
-      // without a reload, the resume on top with the ended pause's reason (52-9, 54-2).
-      const requested = await requestPauseDecision(admin, market.id, 'resume', {
+      // --- The 재개, reviewed 판정 가능: W's count turns 2 without a reload, the resume on top with
+      // the ended pause's reason (52-9, 54-2).
+      const pauseId = await currentPauseIdOf(admin, market.id);
+      const reopened = await decidePause(admin, market.id, 'resume', {
+        pauseId,
         reviewResult: 'judgeable',
       });
-      const requestId = requested.pause.pending?.requestId;
-      if (requestId === undefined) throw new Error('no 재개 waits after its request');
-      expect((await approvePauseDecisionAsReviewer(admin, market.id, requestId)).status).toBe(
-        'open',
-      );
+      expect(reopened.status).toBe('open');
       await expect(myUnread(page)).toHaveText('2', { timeout: REALTIME_BUDGET_MS + ONE_READ_MS });
       await expect(notificationRows(page)).toHaveCount(2);
       expect(await documentSurvived(page)).toBe(true);
@@ -185,15 +172,21 @@ test.describe('시장 상태 알림 (#54)', () => {
         notificationRow(page, resumed.id).getByTestId('notification-row-title'),
       ).toHaveText(`${market.title} 거래 재개 · 중단 사유: 실질 기준 변경`);
 
-      // --- The approval sent again: refused as decided, and nothing new for W (AC 6); U still
-      // has nothing.
+      // --- The 재개 sent again: refused, the market no longer paused, and nothing new for W (AC 6);
+      // U still has nothing.
       const before = { inbox: await inboxOf(w), unread: await unreadCountOf(w) };
       expect(before.unread).toBe(2);
-      await expectDecided(
-        await sendPauseDecision(secondAdmin, market.id, requestId, 'approve', {
-          reason: RESENT_APPROVAL_REASON,
-        }),
-      );
+      const resent = await sendPauseDecision(admin, market.id, 'resume', {
+        pauseId,
+        reviewResult: 'judgeable',
+      });
+      expect(resent.status(), await resent.text()).toBe(400);
+      expect(await resent.json()).toMatchObject({
+        error: {
+          code: 'VALIDATION_ERROR',
+          details: [{ path: ['status'], message: 'not paused' }],
+        },
+      });
       expect({ inbox: await inboxOf(w), unread: await unreadCountOf(w) }).toEqual(before);
       expect(await inboxOf(u)).toEqual([]);
 
@@ -206,7 +199,6 @@ test.describe('시장 상태 알림 (#54)', () => {
       await expect(notificationRow(page, resumed.id)).toHaveAttribute('data-read', 'true');
       await expect(notificationRow(page, paused.id)).toHaveAttribute('data-read', 'false');
     } finally {
-      if (marketId !== undefined) await leaveNoPauseDecision(admin, marketId);
       await uContext.close();
     }
   });
@@ -216,13 +208,12 @@ test.describe('시장 상태 알림 (#54)', () => {
     browser,
     page,
   }) => {
-    test.slow(); // four members, a market through the review, a pause and its approved 조기 마감
+    test.slow(); // four members, a market through the review, a pause and its 조기 마감
     const contexts = await Promise.all([
       browser.newContext(),
       browser.newContext(),
       browser.newContext(),
     ]);
-    let marketId: string | undefined;
     try {
       const [bPage, cPage, wPage] = await Promise.all([
         contexts[0].newPage(),
@@ -232,7 +223,6 @@ test.describe('시장 상태 알림 (#54)', () => {
       for (const each of [page, bPage, cPage, wPage]) await signUp(each, freshEmail());
       const [a, b, c, w] = [page.request, bPage.request, cPage.request, wPage.request];
       const market = await createOpenMarket(admin);
-      marketId = market.id;
 
       // --- A's NO bid of two at 40 rests; B's immediate YES buy fills one of it: A holds a NO
       // (one still resting), B a YES (52-1 counts both sides — one may pay nothing). C's YES bid
@@ -263,14 +253,9 @@ test.describe('시장 상태 알림 (#54)', () => {
         reason: 'early_result',
       });
 
-      // --- The 조기 마감, approved by the second admin: a person's fill is on it, so CLOSED — a
-      // 거래 조기 마감 to each holder and the watcher, nothing new to C (52-8).
-      const requested = await requestPauseDecision(admin, market.id, 'early_close');
-      const requestId = requested.pause.pending?.requestId;
-      if (requestId === undefined) throw new Error('no 조기 마감 waits after its request');
-      expect((await approvePauseDecisionAsReviewer(admin, market.id, requestId)).status).toBe(
-        'closed',
-      );
+      // --- The 조기 마감: a person's fill is on it, so CLOSED — a 거래 조기 마감 to each holder and
+      // the watcher, nothing new to C (52-8).
+      expect((await decidePause(admin, market.id, 'early_close')).status).toBe('closed');
       expect(await noticeTypesOf(a)).toEqual([
         'market_closed',
         'market_paused',
@@ -314,7 +299,6 @@ test.describe('시장 상태 알림 (#54)', () => {
       await expect(page).toHaveURL(`/markets/${market.slug}`);
       await expect(page.getByTestId('market-status-notice')).toContainText(copy.marketClosedNotice);
     } finally {
-      if (marketId !== undefined) await leaveNoPauseDecision(admin, marketId);
       for (const each of contexts) await each.close();
     }
   });
@@ -337,7 +321,7 @@ test.describe('시장 상태 알림 (#54)', () => {
       // 알리지 않는다): past the realtime budget and a read, still nothing.
       const newTitle = `${market.title} (보충한 제목)`;
       await requestSupplement(admin, market.id, { title: newTitle });
-      expect((await approveSupplementAsReviewer(admin, market.id)).ruleVersion).toBe(2);
+      expect((await approveSupplement(admin, market.id)).ruleVersion).toBe(2);
       await page.waitForTimeout(REALTIME_BUDGET_MS + ONE_READ_MS);
       await expect(page.getByTestId('my-notifications-empty')).toHaveText(copy.notificationsEmpty);
       await expect(myUnread(page)).toHaveCount(0);
@@ -355,7 +339,7 @@ test.describe('시장 상태 알림 (#54)', () => {
         },
         { reason },
       );
-      expect((await approveSupplementAsReviewer(admin, market.id)).ruleVersion).toBe(3);
+      expect((await approveSupplement(admin, market.id)).ruleVersion).toBe(3);
       await expect(myUnread(page)).toHaveText('1', { timeout: REALTIME_BUDGET_MS + ONE_READ_MS });
       await expect(notificationRows(page)).toHaveCount(1);
       expect(await documentSurvived(page)).toBe(true);
@@ -378,7 +362,7 @@ test.describe('시장 상태 알림 (#54)', () => {
       await row.click();
       await expect(page).toHaveURL(`/markets/${market.slug}`);
       await expectDetailTab(page, 'rules');
-      const card = detailCopyTestId(page, 'market-rule-versions');
+      const card = 'market-rule-versions';
       await expect(page.getByTestId(`${card}-version-3-reason`)).toHaveText(reason);
     } finally {
       await leaveNoSupplement(admin, market.id);
@@ -387,50 +371,19 @@ test.describe('시장 상태 알림 (#54)', () => {
 
   test('개장 예정 시장의 취소는 관심 등록자에게 시장 취소 알림으로 오고, 누르면 취소된 시장 상세가 열린다', async ({
     admin,
-    secondAdmin,
     page,
   }) => {
     await signUp(page, freshEmail());
     const w = page.request;
-    const [first, second] = await Promise.all([meOf(admin), meOf(secondAdmin)]);
     const market = await createScheduledMarket(admin);
     await watchThroughApi(page, market.id);
 
-    // --- Admin 1 asks to cancel it, admin 2 approves (#20, ADR-0117): never opened, 취소.
-    let requestId: string | undefined;
-    try {
-      const asked = await dataOf<AdminMarket>(
-        await admin.post(`/api/v1/admin/markets/${market.id}/cancel-requests`, {
-          data: {
-            reason: `판정 출처가 운영을 멈춰 열지 않고 끝냅니다 ${market.tag}`,
-            expectedAccountId: first.id,
-          },
-        }),
-      );
-      requestId = asked.cancel.pending?.requestId;
-      if (requestId === undefined) throw new Error('no cancel request waits after the request');
-      const cancelled = await dataOf<AdminMarket>(
-        await secondAdmin.post(
-          `/api/v1/admin/markets/${market.id}/cancel-requests/${requestId}/approve`,
-          {
-            data: {
-              reason: `출처가 멈춘 것을 확인했습니다 ${market.tag}`,
-              expectedAccountId: second.id,
-            },
-          },
-        ),
-      );
-      expect(cancelled.status).toBe('cancelled');
-    } finally {
-      // A failure before the approval leaves the request waiting; once approved, nothing waits.
-      if (requestId !== undefined) {
-        await admin
-          .post(`/api/v1/admin/markets/${market.id}/cancel-requests/${requestId}/retract`, {
-            data: { expectedAccountId: first.id },
-          })
-          .catch(() => undefined);
-      }
-    }
+    // --- An admin cancels it (#20, ADR-0117): never opened, 취소.
+    await cancelMarket(
+      admin,
+      market.id,
+      `판정 출처가 운영을 멈춰 열지 않고 끝냅니다 ${market.tag}`,
+    );
 
     // --- The watcher's notice: 시장 취소 (52-5) — no holder exists before the open.
     const [notice, ...more] = await inboxOf(w);

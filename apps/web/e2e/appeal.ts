@@ -15,7 +15,7 @@ import { expect } from './helpers';
  * (`2026. 10. 22. 오후 3:00`, ADR-0063) — `days` later. Seoul keeps no daylight saving, so the clock
  * part reads the same; reading the screen's own text keeps the ICU that wrote it out of the check.
  */
-export function seoulDaysLater(text: string, days: number): string {
+function seoulDaysLater(text: string, days: number): string {
   const match = /^(\d{4})\. (\d{1,2})\. (\d{1,2})\. (.+)$/.exec(text.trim());
   if (match === null) throw new Error(`not a member screen's time: ${text}`);
   const [, year, month, day, clock] = match;

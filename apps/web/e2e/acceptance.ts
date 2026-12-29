@@ -14,9 +14,9 @@ import { dataOf, expect } from './helpers';
  * share, kept here instead of a copy in each spec.
  *
  * Every test #189 counts carries `@ac189-<n>` in its title, `n` the issue's acceptance criterion
- * (1..13). The tag is a title tag, so Playwright's JSON report lists it under the test's `tags`
+ * (1..12; the 13th is the results themselves). The tag is a title tag, so Playwright's JSON report lists it under the test's `tags`
  * and `scripts/e2e-summary.mjs` tables it; the default config's `grepInvert` never matches it, so
- * the tagged tests run in the six ordinary shards like any other. A test may carry several.
+ * the tagged tests run in the general shards like any other. A test may carry several.
  */
 
 // ---- 다른 회원의 화면 -------------------------------------------------------------------------
@@ -48,7 +48,7 @@ export async function asMember(
  * `EXCLUDED_FEATURES`). The other rows (paid Coin, rewards, transfers, the replaced terms) have
  * their own static checks and are not this criterion's.
  */
-export const CRITERION_11_FEATURES: readonly ExcludedFeatureId[] = ['probability-input', 'scoring'];
+const CRITERION_11_FEATURES: readonly ExcludedFeatureId[] = ['probability-input', 'scoring'];
 
 /**
  * The screen as rendered names no excluded feature of criterion 11: the text a reader sees

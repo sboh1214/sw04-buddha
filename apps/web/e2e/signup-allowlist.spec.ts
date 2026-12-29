@@ -1,12 +1,9 @@
 import type { APIRequestContext, APIResponse, Browser, Page } from '@playwright/test';
-import {
-  SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION,
-  type SignupAllowlist,
-  type SignupAllowlistClearWrite,
-} from '@buddha/shared';
+import { SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION, type SignupAllowlist } from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
   E2E_REAL_NAME,
+  accountIdOf,
   adminAccount,
   agreeOnScreen,
   expect,
@@ -15,7 +12,6 @@ import {
   freshPhone,
   meOf,
   openSetPassword,
-  secondAdminAccount,
   signIn,
   smsCode,
   smsMessageIds,
@@ -31,8 +27,8 @@ import {
  *   with the owner's sentence (330-5) — back to the number, still held by the onboarding gate; one
  *   on a listed number goes on to the nickname step;
  * - one number is taken off with a reason; the last one is not (I2);
- * - the clear of public launch: one admin asks with a reason and the typed confirmation, the
- *   other approves it on the same screen (330-2), and the list is empty — everyone signs up again.
+ * - the clear of public launch: one admin, with a reason and the typed confirmation, and the list
+ *   is empty at once — everyone signs up again.
  *
  * A social sign-up has no route here (the providers' callbacks need their consoles); it meets the
  * same confirmation, which `apps/api/src/signup-allowlist/signup-allowlist.controller.test.ts`
@@ -40,7 +36,7 @@ import {
  *
  * The list is global: while it holds a number, every other spec's sign-up on a fresh number would
  * be refused. A shard runs its tests one after another (`workers: 1`, one database per shard), so
- * the test empties the list — by the two seed admins' own clear, through the API — before it
+ * the test empties the list — by the seed admin's own clear, through the API — before it
  * starts (a failed earlier run) and whatever happens (`finally`), and no other spec sees it full.
  */
 
@@ -55,38 +51,19 @@ async function dataOf<T>(response: APIResponse): Promise<T> {
   return (JSON.parse(body) as { data: T }).data;
 }
 
-/**
- * Empties the list as the two seed admins would: a waiting clear decided by the admin who did not
- * ask for it, or a new one asked by `admin` and approved by `secondAdmin`.
- */
-async function emptyList(admin: APIRequestContext, secondAdmin: APIRequestContext) {
-  const ids = new Map([
-    [(await meOf(admin)).id, admin],
-    [(await meOf(secondAdmin)).id, secondAdmin],
-  ]);
-  let list = await dataOf<SignupAllowlist>(await admin.get(LIST));
-  if (list.pendingClear === null && list.summary.entryCount === 0) return;
-  const request =
-    list.pendingClear ??
-    (
-      await dataOf<SignupAllowlistClearWrite>(
-        await admin.post(`${LIST}/clear-requests`, {
-          data: {
-            reason: 'e2e 정리',
-            confirmation: SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION,
-            expectedAccountId: (await meOf(admin)).id,
-          },
-        }),
-      )
-    ).request;
-  const [deciderId, decider] = [...ids].find(([id]) => id !== request.requestedBy.id)!;
-  list = (
-    await dataOf<SignupAllowlistClearWrite>(
-      await decider.post(`${LIST}/clear-requests/${request.id}/approve`, {
-        data: { reason: 'e2e 정리', expectedAccountId: deciderId },
-      }),
-    )
-  ).allowlist;
+/** Empties the list as an admin does on the screen: at once, with a reason and the typed phrase. */
+async function emptyList(admin: APIRequestContext) {
+  const { summary } = await dataOf<SignupAllowlist>(await admin.get(LIST));
+  if (summary.entryCount === 0) return;
+  const list = await dataOf<SignupAllowlist>(
+    await admin.post(`${LIST}/clear`, {
+      data: {
+        reason: 'e2e 정리',
+        confirmation: SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION,
+        expectedAccountId: await accountIdOf(admin),
+      },
+    }),
+  );
   expect(list.summary.entryCount).toBe(0);
 }
 
@@ -125,14 +102,13 @@ async function openList(page: Page): Promise<void> {
 }
 
 test.describe('가입 허용 목록 (#330)', () => {
-  test('관리자가 번호를 넣고 빼고, 다른 관리자의 승인으로 비우며, 목록 밖 번호는 확인 단계에서 거절된다', async ({
+  test('관리자가 번호를 넣고 빼고, 사유와 확인 문구로 비우며, 목록 밖 번호는 확인 단계에서 거절된다', async ({
     page,
     browser,
     baseURL,
     admin,
-    secondAdmin,
   }) => {
-    await emptyList(admin, secondAdmin);
+    await emptyList(admin);
     const listed = freshPhone();
     const other = freshPhone();
     const unlisted = freshPhone();
@@ -215,7 +191,7 @@ test.describe('가입 허용 목록 (#330)', () => {
       );
       await expect(page.getByTestId('signup-allowlist-count')).toHaveText('1');
 
-      // --- the clear: asked by one admin, with the typed confirmation…
+      // --- the clear: one admin, once the confirmation is typed as it stands; every entry goes.
       await page.getByTestId('signup-allowlist-clear-reason').fill('공개 출시');
       await page.getByTestId('signup-allowlist-clear-confirmation').fill('비우기');
       await page.getByTestId('signup-allowlist-clear-submit').click();
@@ -224,30 +200,14 @@ test.describe('가입 허용 목록 (#330)', () => {
         .getByTestId('signup-allowlist-clear-confirmation')
         .fill(SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION);
       await page.getByTestId('signup-allowlist-clear-submit').click();
-      const pending = page.getByTestId('signup-allowlist-pending');
-      await expect(pending).toContainText('공개 출시');
-      await expect(pending).toContainText(copy.adminSignupAllowlistClearOwn);
-      await expect(page.getByTestId('signup-allowlist-approve')).toHaveCount(0);
-      await expect(page.getByTestId('signup-allowlist-count')).toHaveText('1');
-
-      // …approved by the other on the same screen (330-2): every entry goes (330-4).
-      const second = await browser.newContext({ baseURL });
-      members.push(second);
-      const secondPage = await second.newPage();
-      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
-      await openList(secondPage);
-      await expect(secondPage.getByTestId('signup-allowlist-retract')).toHaveCount(0);
-      await secondPage.getByTestId('signup-allowlist-decision-reason').fill('공개 출시 승인');
-      await secondPage.getByTestId('signup-allowlist-approve').click();
-      await expect(secondPage.getByText(copy.adminSignupAllowlistApproved)).toBeVisible();
-      await expect(secondPage.getByTestId('signup-allowlist-count')).toHaveText('0');
-      await expect(secondPage.getByTestId('signup-allowlist-status')).toHaveText(
+      await expect(page.getByText(copy.adminSignupAllowlistCleared)).toBeVisible();
+      await expect(page.getByTestId('signup-allowlist-count')).toHaveText('0');
+      await expect(page.getByTestId('signup-allowlist-status')).toHaveText(
         copy.adminSignupAllowlistOff,
       );
-      await expect(secondPage.getByTestId('signup-allowlist-entries-empty')).toBeVisible();
-      await expect(secondPage.getByTestId('signup-allowlist-pending')).toHaveCount(0);
+      await expect(page.getByTestId('signup-allowlist-entries-empty')).toBeVisible();
       const list = await dataOf<SignupAllowlist>(await admin.get(LIST));
-      expect(list).toMatchObject({ summary: { entryCount: 0 }, pendingClear: null });
+      expect(list).toMatchObject({ summary: { entryCount: 0 } });
 
       // --- the list empty, a number off it passes again (330-3).
       const open = await memberAtVerification(browser, baseURL);
@@ -256,7 +216,7 @@ test.describe('가입 허용 목록 (#330)', () => {
       await expect(open.page.getByTestId('nickname-step')).toBeVisible();
     } finally {
       for (const member of members) await member.close();
-      await emptyList(admin, secondAdmin);
+      await emptyList(admin);
     }
   });
 });

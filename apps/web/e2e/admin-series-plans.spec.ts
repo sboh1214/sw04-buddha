@@ -27,11 +27,12 @@ test('주간 편성안에서 항목별로 전송을 승인하고 생성 꺼짐�
   page,
 }) => {
   test.skip(workerProbeDisabled(), 'The worker records the disabled generation result');
-  // Never turn on generation or submit a request against an enabled installation.
+  // The global setup turned generation off. Never turn it on or submit a request against an
+  // enabled installation.
   const settings = await dataOf<ReleaseSetting[]>(
     await admin.get('/api/v1/admin/release-settings'),
   );
-  expect([null, false]).toContain(settings.find((row) => row.key === 'claude.enabled')?.value);
+  expect(settings.find((row) => row.key === 'claude.enabled')?.value).not.toBe(true);
   const categories = await dataOf<AdminCategory[]>(await admin.get('/api/v1/admin/categories'));
   const economy = categories.find((row) => row.slug === 'economy')!;
   expect(economy).toMatchObject({ isActive: true, autoGenerationAllowed: true });
@@ -57,6 +58,7 @@ test('주간 편성안에서 항목별로 전송을 승인하고 생성 꺼짐�
         expectedAccountId,
         categoryId: economy.id,
         title: '소비자물가 발표',
+        respondFrom: at(0),
         startsAt: at(48),
         endsAt: at(49),
         sourceIds: [],

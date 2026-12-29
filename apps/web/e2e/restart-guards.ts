@@ -75,38 +75,13 @@ export interface Stack {
   stopApiAndWorker: () => Promise<void>;
   startApi: () => Promise<void>;
   startWorker: () => Promise<void>;
-  ensureApiForCleanup: () => Promise<void>;
-}
-
-// A test timeout can overlap a port probe, shutdown or readiness check.
-// Wait through the entire operation, including disposal of a failed launch.
-// Preserve the original failure for the caller and let cleanup retry safely.
-export function restartLifecycle(actions: Stack): Stack {
-  let pending = Promise.resolve();
-  let cleaning = false;
-  const enqueue = (action: () => Promise<void>) => {
-    const running = pending.then(action);
-    pending = running.catch(() => undefined);
-    return running;
-  };
-  const duringTest = (action: () => Promise<void>) => () =>
-    cleaning ? Promise.reject(new Error('Restart E2E cleanup already started')) : enqueue(action);
-  return {
-    stopApiAndWorker: duringTest(actions.stopApiAndWorker),
-    startApi: duringTest(actions.startApi),
-    startWorker: duringTest(actions.startWorker),
-    ensureApiForCleanup() {
-      cleaning = true;
-      return enqueue(actions.ensureApiForCleanup);
-    },
-  };
 }
 
 export async function restartOrigins(config: FullConfig) {
   if (
     config.configFile !== path.join(webDir, 'playwright.restart.config.ts') ||
     config.workers !== 1 ||
-    config.metadata.marketMakerProfile !== 'quotes'
+    config.metadata.marketMakerProfile !== 'restart'
   )
     throw new Error('Use only the dedicated, serial restart profile');
   guardStores();

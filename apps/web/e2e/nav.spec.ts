@@ -19,7 +19,7 @@ import {
  * Both projects run every test, so each one asserts the two lists and then walks whichever of them
  * the viewport shows.
  *
- * The MY addresses' login redirect and the 404 of the old personal addresses are my.spec.ts's.
+ * The MY addresses' login redirect is my.spec.ts's.
  */
 
 const PUBLIC_AREAS = [copy.navExplore, copy.navCommunity];
@@ -150,5 +150,19 @@ test.describe('최상위 메뉴', () => {
     // And the way out of it: 시장 탐색 is the home, where row 2 comes back.
     await goToArea(page, copy.navExplore, '/');
     await expect(page.getByTestId('nav-categories')).toBeVisible();
+  });
+
+  test('없는 주소는 어느 영역에서나 같은 한국어 안내와 404이고, 시장 탐색으로 간다', async ({
+    page,
+  }) => {
+    // The last one is a route whose page calls `notFound()`; the others match no route.
+    for (const path of ['/no-such-page', '/admin/no-such-page', '/markets/no-such-market']) {
+      expect((await page.goto(path))?.status(), path).toBe(404);
+      const shown = page.getByTestId('not-found');
+      await expect(shown.getByRole('heading'), path).toHaveText(copy.notFoundTitle);
+      await expect(shown, path).toContainText(copy.notFoundBody);
+    }
+    await page.getByTestId('not-found').getByRole('link', { name: copy.navExplore }).click();
+    await expect(page).toHaveURL('/');
   });
 });

@@ -18,8 +18,8 @@ import {
   freshEmail,
   freshTag,
   meOf,
-  secondAdminAccount,
   nextMeRead,
+  otherAdminAccount,
   signIn,
   signUp,
   swapCookieUnderScreen,
@@ -55,9 +55,9 @@ import { expectDetailTab, selectDetailTab } from './detail-tabs';
  *   ends '이의 기한이 지났습니다.' with the same deadline (답 2, owner decision 2026-10-23 답 5);
  *   never who reported nor who acted; the reporter sees 조치함 and 기각;
  * - a profile reported, its 소개 emptied by the operator from the member's page (kept for operators,
- *   not restored by a cancellation), and an operator's own post offering no action — its report
- *   read without the reporter and the description, and the hiding another operator gives it read
- *   without who gave it (owner decision 2026-10-21);
+ *   not restored by a cancellation), and an operator's own post offering only its hiding and the
+ *   dismissal of its reports — its report read without the reporter and the description, and the
+ *   hiding another operator gives it read without who gave it (owner decision 2026-10-21);
  * - 신고 on the cards of the community list, of a market detail's 토론 (#47's cards, at the restack)
  *   and of a profile's 글·댓글 tabs, named by its item, which reports without opening the post and
  *   sits outside the card's link, none on one's own (the list, the 토론 and both tabs) and a
@@ -85,7 +85,7 @@ import { expectDetailTab, selectDetailTab } from './detail-tabs';
  *   it failed — the way to 조치·신고 내역 is under it, nothing of the appeal, and it leads there
  *   (owner decision 2026-10-25 «링크를 둠», #186); the post page draws the hidden post's
  *   placeholder at once and holds a typed 댓글 with why, no 404 waiting;
- * - a tab whose account switched to the other seed admin while it showed a member's page takes no
+ * - a tab whose account switched to another admin while it showed a member's page takes no
  *   action for either: a warning names the operator the page was drawn for and is refused, said
  *   in a toast that outlasts the page drawn again for the other admin; and a warning being written
  *   when `['me']` turned to the other admin before the session did is dropped (ADR-0091).
@@ -204,8 +204,7 @@ async function showInQueue(page: Page, entry: Locator): Promise<void> {
  * What each page's banners are drawn from, each read in the browser once the session is known: the
  * MY summary's warning banner from the first page of the member's actions (`GET
  * /me/moderation/actions`), and the sanction banner — on the MY summary and the write page — from
- * the member's writing restriction (`GET /me/moderation/restriction`, #185, ADR-0082: no longer
- * from the actions).
+ * the member's writing restriction (`GET /me/moderation/restriction`, #185, ADR-0082).
  */
 const BANNER_READS = {
   mySummary: ['/api/v1/me/moderation/actions', '/api/v1/me/moderation/restriction'],
@@ -814,9 +813,10 @@ test.describe('신고와 운영 처리', () => {
     }
   });
 
-  test('회원의 프로필을 신고하면 운영자가 회원 화면에서 소개를 비우고 그 소개는 운영자만 보며, 조치를 취소해도 되살리지 않고, 운영자 자신의 글에는 처리 단추 없이 다른 운영자가 처리한다고 보이며, 다른 운영자가 처리하면 그 조치를 누가 했는지 없이 본다', async ({
+  test('회원의 프로필을 신고하면 운영자가 회원 화면에서 소개를 비우고 그 소개는 운영자만 보며, 조치를 취소해도 되살리지 않고, 운영자 자신의 글에서는 신고 기각과 숨기기만 할 수 있고 경고·제한 단추가 없으며, 다른 운영자가 처리하면 그 조치를 누가 했는지 없이 본다', async ({
     admin,
-    secondAdmin,
+    // Hides the first operator's own post, which its author reads without who did it.
+    otherAdmin,
     page,
     browser,
   }) => {
@@ -918,7 +918,8 @@ test.describe('신고와 운영 처리', () => {
       await expect(action.getByTestId('my-action-cancelled')).toHaveText(copy.moderationCancelled);
       await expect(action.getByTestId('my-action-appeal')).toHaveCount(0);
 
-      // An operator's own post: its page offers no action — another operator processes it.
+      // An operator's own post: its page offers its hiding and the dismissal of its reports, and
+      // no warning or restriction — nobody acts on themselves.
       const operatorMarket = await createOpenMarket(admin);
       const ownPost = await postThroughApi(
         admin,
@@ -941,7 +942,16 @@ test.describe('신고와 운영 처리', () => {
       await expect(adminPage.getByTestId('moderation-own')).toHaveText(
         copy.adminModerationOwnNotice,
       );
-      await expect(adminPage.getByTestId('moderation-action-bar')).toHaveCount(0);
+      const ownBar = adminPage.getByTestId('moderation-action-bar');
+      await expect(ownBar.getByTestId('moderation-hide')).toBeVisible();
+      await expect(ownBar.getByTestId('moderation-dismiss')).toBeVisible();
+      for (const button of [
+        'moderation-warn',
+        'moderation-restrict',
+        'moderation-account-restrict',
+      ]) {
+        await expect(ownBar.getByTestId(button)).toHaveCount(0);
+      }
       const ownReports = adminPage.getByTestId('moderation-reports-block');
       await expect(ownReports.getByTestId('moderation-report-withheld')).toHaveText(
         copy.adminModerationWithheldReport,
@@ -954,14 +964,21 @@ test.describe('신고와 운영 처리', () => {
         `${copy.adminReporterCount} 1${copy.adminCountUnitPeople}`,
       );
 
-      // Another operator processes it — hides the post, which closes that report (and leaves no
-      // report waiting in a persistent database). The operator reads the action on their own post
-      // with its reason and time and without who took it (owner decision 2026-10-21): the line
+      // The operator dismisses the report themselves.
+      await adminPage.getByTestId('moderation-dismiss').click();
+      await adminPage.getByTestId('moderation-record').fill(`내 글의 신고 기각 ${tag}`);
+      await adminPage.getByTestId('moderation-submit').click();
+      await expect(ownReports.getByTestId('moderation-report-status')).toHaveText(
+        copy.reportStatusDismissed,
+      );
+
+      // Another operator hides the post all the same. The operator reads the action on their own
+      // post with its reason and time and without who took it (owner decision 2026-10-21): the line
       // that says so, and no operator's name — not even '삭제된 계정'.
-      const second = await meOf(secondAdmin);
-      const secondNote = `다른 운영자의 숨김 ${tag}`;
-      const hidden = await secondAdmin.post(`/api/v1/admin/moderation/posts/${ownPost}/hide`, {
-        data: { reason: 'other', note: secondNote, expectedAccountId: second.id },
+      const other = await meOf(otherAdmin);
+      const otherNote = `다른 운영자의 숨김 ${tag}`;
+      const hidden = await otherAdmin.post(`/api/v1/admin/moderation/posts/${ownPost}/hide`, {
+        data: { reason: 'other', note: otherNote, expectedAccountId: other.id },
       });
       expect(hidden.status(), await hidden.text()).toBe(200);
       await adminPage.reload();
@@ -972,15 +989,12 @@ test.describe('신고와 운영 처리', () => {
       await expect(ownActions.getByTestId('moderation-action-withheld')).toHaveText(
         copy.adminModerationWithheldAction,
       );
-      await expect(ownActions).toContainText(secondNote);
+      await expect(ownActions).toContainText(otherNote);
       await expect(ownActions).toContainText(copy.moderationTakenAt);
       await expect(ownActions).not.toContainText(copy.adminModerationCreatedBy);
       await expect(ownActions).not.toContainText(copy.adminAccountsTargetGone);
       await expect(adminPage.getByTestId('admin-post-moderation')).not.toContainText(
-        second.profile.nickname,
-      );
-      await expect(ownReports.getByTestId('moderation-report-status')).toHaveText(
-        copy.reportStatusActioned,
+        other.profile.nickname,
       );
     } finally {
       await reporterContext.close();
@@ -1628,7 +1642,8 @@ test.describe('신고와 운영 처리', () => {
     browser,
     page,
     admin,
-    secondAdmin,
+    // The admin the tab's account turns to.
+    otherAdmin,
   }) => {
     // ADR-0091 (ADR-0090 결과 5's remaining writes): in the render between the session naming B
     // and SessionCacheGuard's reset the member's page is still A's while the session already says
@@ -1644,10 +1659,10 @@ test.describe('신고와 운영 처리', () => {
       const memberPage = await memberContext.newPage();
       await signUp(memberPage, freshEmail());
       const member = await meOf(memberPage.request);
-      // B: the second seed admin (onboarded by its fixture), signed in in another browser.
-      const b = await meOf(secondAdmin);
+      // B, signed in in another browser.
+      const b = await meOf(otherAdmin);
       const other = await otherContext.newPage();
-      await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
+      await signIn(other, otherAdminAccount.email, otherAdminAccount.password);
       await signIn(page, adminAccount.email, adminAccount.password);
       const a = await meOf(page.request);
       await page.goto(`/admin/moderation/users/${member.id}`);
@@ -1700,7 +1715,8 @@ test.describe('신고와 운영 처리', () => {
     browser,
     page,
     admin,
-    secondAdmin,
+    // The admin the tab's account turns to.
+    otherAdmin,
   }) => {
     // ADR-0091 (ADR-0090 결정 4-2's order): `['me']` turns from A to B in place, before the
     // session does, so SessionCacheGuard resets nothing — a window-focus refetch of `GET /me`
@@ -1715,9 +1731,9 @@ test.describe('신고와 운영 처리', () => {
       const memberPage = await memberContext.newPage();
       await signUp(memberPage, freshEmail());
       const member = await meOf(memberPage.request);
-      const b = await meOf(secondAdmin);
+      const b = await meOf(otherAdmin);
       const other = await otherContext.newPage();
-      await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
+      await signIn(other, otherAdminAccount.email, otherAdminAccount.password);
       await signIn(page, adminAccount.email, adminAccount.password);
       await page.clock.install();
       const writes = moderationWrites(page);
@@ -1748,7 +1764,8 @@ test.describe('신고와 운영 처리', () => {
     browser,
     page,
     admin,
-    secondAdmin,
+    // The admin the tab's account turns to.
+    otherAdmin,
   }) => {
     // ADR-0091, the order two windows side by side take (SessionCacheGuard's header: no
     // `visibilitychange`, so nothing in this tab reads the session again): B's cookie is in the tab
@@ -1762,9 +1779,9 @@ test.describe('신고와 운영 처리', () => {
       const memberPage = await memberContext.newPage();
       await signUp(memberPage, freshEmail());
       const member = await meOf(memberPage.request);
-      const b = await meOf(secondAdmin);
+      const b = await meOf(otherAdmin);
       const other = await otherContext.newPage();
-      await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
+      await signIn(other, otherAdminAccount.email, otherAdminAccount.password);
       await signIn(page, adminAccount.email, adminAccount.password);
       const a = await meOf(page.request);
       await page.goto(`/admin/moderation/users/${member.id}`);
@@ -1810,7 +1827,8 @@ test.describe('신고와 운영 처리', () => {
     browser,
     page,
     admin,
-    secondAdmin,
+    // The admin the tab's account turns to.
+    otherAdmin,
   }) => {
     // ADR-0091: the member's page's render above, on a post's page — the 숨기기 A picked, its
     // reason, would be done as B with B's cookie if it named the session's account. It names the
@@ -1829,9 +1847,9 @@ test.describe('신고와 운영 처리', () => {
         `탭이 바뀌는 운영의 글 ${tag}`,
         `본문 ${tag}`,
       );
-      const b = await meOf(secondAdmin);
+      const b = await meOf(otherAdmin);
       const other = await otherContext.newPage();
-      await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
+      await signIn(other, otherAdminAccount.email, otherAdminAccount.password);
       await signIn(page, adminAccount.email, adminAccount.password);
       const a = await meOf(page.request);
       await page.goto(`/admin/moderation/posts/${postId}`);

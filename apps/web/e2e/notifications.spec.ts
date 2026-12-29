@@ -4,13 +4,12 @@ import { expectNoExcludedText } from './acceptance';
 import {
   REALTIME_BUDGET_MS,
   accountIdOf,
-  approvePauseDecisionAsReviewer,
   closeMarket,
   createOpenMarket,
+  decidePause,
   expect,
   freshEmail,
   pauseMarket,
-  requestPauseDecision,
   signUp,
   test,
 } from './helpers';
@@ -159,8 +158,10 @@ test.describe('앱 내 알림함 (#53)', () => {
     ]);
     expect((await closeMarket(admin, closed.id)).status).toBe('closed');
     await pauseMarket(admin, cancelled.id);
-    await requestPauseDecision(admin, cancelled.id, 'early_close', { reviewResult: 'judgeable' });
-    expect((await approvePauseDecisionAsReviewer(admin, cancelled.id)).status).toBe('cancelled');
+    const early = await decidePause(admin, cancelled.id, 'early_close', {
+      reviewResult: 'judgeable',
+    });
+    expect(early.status).toBe('cancelled');
 
     const fixture = await notificationFixture();
     try {

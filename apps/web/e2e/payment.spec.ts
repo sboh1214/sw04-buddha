@@ -72,6 +72,7 @@ test.describe('유료 충전 닫힘 (ADR-0049)', () => {
 
     const guide = await page.goto('/charge');
     expect(guide?.status()).toBe(404);
+    await expect(page.getByTestId('not-found')).toBeVisible();
     await expect(page.locator('[data-testid^="charge-guide-"]')).toHaveCount(0);
     // Not even its name: the 404 must not say what it hides.
     expect(await page.title()).not.toContain(copy.chargeGuideTitle);

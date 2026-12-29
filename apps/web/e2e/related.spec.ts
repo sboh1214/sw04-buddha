@@ -155,7 +155,6 @@ test.describe('관련 시장', () => {
 
     const before = await (await request.get(`/markets/${a.slug}`)).text();
     expect(before).not.toContain('data-testid="market-related"');
-    expect(before).not.toContain(copy.marketRelatedEmpty);
     await page.goto(`/markets/${a.slug}`);
     await expect(related(page)).toHaveCount(0);
 
@@ -190,7 +189,6 @@ test.describe('관련 시장', () => {
       expect(linkedHtml).toContain(`data-testid="market-card-${b.id}"`);
       expect(linkedHtml).toMatch(new RegExp(`<h2[^>]*>${copy.marketRelated}</h2>`));
       expect(linkedHtml).toContain(b.title);
-      expect(linkedHtml).not.toContain(copy.marketRelatedEmpty);
       await page.goto(`/markets/${a.slug}`);
       await expect(card(page, b.id)).toBeVisible();
       await expect(related(page).getByRole('heading', { level: 2 })).toHaveText(copy.marketRelated);

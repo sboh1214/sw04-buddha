@@ -12,16 +12,15 @@ import {
 } from './helpers';
 
 /**
- * 주제 (#409, ADR-0230; owner decision M15-D3): the 테마 screens widened, under their old addresses.
- * An admin opens 주제 from the menu and makes 'AI' with no period — a start alone is refused on the
- * form, asking for the end — and its detail says 기간 없음; in public it is 진행 중 with no period
- * line, at its slug (AC1). A market in that theme and a dated
- * one shows 주제 2개에 들어 있음 with no representative; 이 주제를 대표로 sets this theme, and both
- * themes' rows then name it with the admin and the time it was set (AC2 — the record itself, with
- * the theme before and after, is the API's integration tests'). On the list, 추천에 넣기 puts each
- * theme last in the recommended order and 위로 moves one up; the public read
- * (`GET /featured-themes`) answers our two in that order, and after 추천에서 빼기 without the one
- * taken out (AC3). The visitor sees the same order on the home page (#445).
+ * 주제 (#409, ADR-0230; owner decision M15-D3): the 주제 screens, at `/themes` and `/admin/themes`. An
+ * admin opens 주제 from the menu and makes 'AI' with no period — a start alone is refused on the
+ * form, asking for the end — and its detail says 기간 없음; in public it is 진행 중 with no period line,
+ * at its slug (AC1). A market in that theme and a dated one shows 주제 2개에 들어 있음 with no
+ * representative; 이 주제를 대표로 sets this theme, and both themes' rows then name it with the admin and
+ * the time it was set (AC2 — the record itself, with the theme before and after, is the API's
+ * integration tests'). On the list, 추천에 넣기 puts each theme last in the recommended order and 위로
+ * moves one up; the public read (`GET /featured-themes`) answers our two in that order, and after
+ * 추천에서 빼기 without the one taken out (AC3). The visitor sees the same order on the home page (#445).
  *
  * The recommended order is one for the whole service, and the e2e database is shared by both
  * viewports' runs: the checks read our two themes out of the order and leave whatever else is in
@@ -95,7 +94,7 @@ test.describe('주제', () => {
       const adminPage = await adminContext.newPage();
       await signIn(adminPage, adminAccount.email, adminAccount.password);
 
-      // --- 주제, from the menu, at its old address: 주제 만들기 with no period.
+      // --- 주제, from the menu: 주제 만들기 with no period.
       await adminPage.goto('/admin/markets');
       await adminPage
         .getByTestId('admin-nav')

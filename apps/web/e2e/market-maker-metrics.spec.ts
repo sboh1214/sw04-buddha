@@ -8,8 +8,8 @@ import type {
 import { copy } from '../src/copy';
 import { correctionFixtureUrls } from './reconciliation-correction-worker.mjs';
 import {
-  accountIdOf,
   adminAccount,
+  changeReleaseSettingAs,
   createOpenMarket,
   expect,
   freshEmail,
@@ -27,26 +27,17 @@ async function dataOf<T>(response: APIResponse): Promise<T> {
   return ((await response.json()) as { data: T }).data;
 }
 
-async function setN(
-  admin: APIRequestContext,
-  expectedAccountId: string,
-  state: 'test' | 'undecided',
-) {
-  await dataOf(
-    await admin.patch(`${SETTINGS}/${N_KEY}`, {
-      data: {
-        status: state,
-        ...(state === 'test' ? { value: 2 } : {}),
-        reason: 'e2e: 전용 MM 지표 시험의 빈 보유 확인 및 미정 복원 (출시값 아님)',
-        expectedAccountId,
-      },
-    }),
-  );
+async function setN(admin: APIRequestContext, status: 'test' | 'undecided') {
+  await changeReleaseSettingAs(admin, N_KEY, {
+    status,
+    ...(status === 'test' ? { value: 2 } : {}),
+    reason: 'e2e: 전용 MM 지표 시험의 빈 보유 확인 및 미정 복원 (출시값 아님)',
+  });
 }
 
 /**
  * Required quotes-profile coverage, excluded by the default regression grep. The existing
- * global setup uses the real two-admin mint and explicit test stages; createOpenMarket uses
+ * global setup uses the real mint and explicit test stages; createOpenMarket uses
  * real review/allocation. No direct balances, orders, fills or production defaults are written.
  * The only extra fixture write is N=2, on this owned test DB, restored to undecided in finally.
  */
@@ -63,7 +54,6 @@ test.describe('현재 관리자 MM 지표 @market-maker-quotes', () => {
       (item) => item.key === N_KEY,
     );
     expect(original).toMatchObject({ status: 'undecided', value: null });
-    const expectedAccountId = await accountIdOf(admin);
     const market = await createOpenMarket(admin, { group: 'MM 현재지표' });
     const path = `/api/v1/admin/markets/${market.id}/market-maker/metrics`;
     await expect
@@ -147,7 +137,7 @@ test.describe('현재 관리자 MM 지표 @market-maker-quotes', () => {
         body: JSON.stringify({ error: { code: 'INTERNAL', message: 'unavailable' } }),
       }),
     );
-    await panel.getByRole('button', { name: copy.retry, exact: true }).click();
+    await panel.getByRole('button', { name: copy.refresh, exact: true }).click();
     await expect(panel).toContainText(copy.adminMarketRefreshFailed);
     await expect(panel.getByTestId('maker-metrics-scenario-pnl')).toContainText('VOID');
     await expect(period).toContainText(copy.makerPeriodFillRate);
@@ -156,12 +146,12 @@ test.describe('현재 관리자 MM 지표 @market-maker-quotes', () => {
     // An explicit, reversible test-only setting exercises denominator-zero presentation.
     // APIRequestContext fixture writes are outside the read-only browser path above.
     try {
-      await setN(admin, expectedAccountId, 'test');
+      await setN(admin, 'test');
       const withN = await dataOf<AdminMarketMakerMetrics>(await admin.get(path));
       expect(withN.concentration.setting).toMatchObject({ status: 'test', value: 2 });
       for (const side of [withN.concentration.YES, withN.concentration.NO])
         expect(side).toEqual({ totalQty: '0', topQty: '0', topShareBp: null, holders: [] });
-      await panel.getByRole('button', { name: copy.retry, exact: true }).click();
+      await panel.getByRole('button', { name: copy.refresh, exact: true }).click();
       await expect(panel).not.toContainText(copy.adminMarketRefreshFailed);
       for (const outcome of ['YES', 'NO']) {
         const side = panel.getByTestId(`maker-concentration-${outcome}`);
@@ -171,10 +161,7 @@ test.describe('현재 관리자 MM 지표 @market-maker-quotes', () => {
         await expect(side).not.toContainText('0.00%');
       }
     } finally {
-      const current = (await dataOf<ReleaseSetting[]>(await admin.get(SETTINGS))).find(
-        (item) => item.key === N_KEY,
-      );
-      if (current?.status !== 'undecided') await setN(admin, expectedAccountId, 'undecided');
+      await setN(admin, 'undecided');
     }
     expect(writes).toEqual([]);
     await expect
