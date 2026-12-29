@@ -2,7 +2,7 @@ import { and, desc, eq, gt, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { CLAUDE_ATTEMPTS_MAX, countedAttempt } from './claude-outages.js';
 import type { Db } from './client.js';
 import { readCollectionSources } from './collection-targets.js';
-import { calendarMatchFields, lockIssue } from './issue-queue.js';
+import { calendarMatchFields, calendarRunning, lockIssue } from './issue-queue.js';
 import {
   calendarMatchKey,
   matchesCalendar,
@@ -116,7 +116,7 @@ export const ARTICLE_WAIT_HOURS = 72;
 
 /**
  * The article's latest classification run, which decides what becomes of it. `retry` says that
- * another run may follow, and `waits` that the article is still young enough to wait for one.
+ * another run may follow, so the article waits for it. Without one it is grouped as it is.
  */
 export async function readArticleReceipt(db: Db | Tx, itemId: string) {
   const receipts = await db
@@ -139,10 +139,11 @@ export async function readArticleReceipt(db: Db | Tx, itemId: string) {
   const [latest] = receipts;
   if (!latest) return;
   const retry =
-    latest.status === 'budget_blocked' ||
-    (latest.status === 'provider_error' &&
-      receipts.filter((run) => run.counted).length < CLAUDE_ATTEMPTS_MAX);
-  return { ...latest, retry, waits: retry && latest.young };
+    latest.young &&
+    (latest.status === 'budget_blocked' ||
+      (latest.status === 'provider_error' &&
+        receipts.filter((run) => run.counted).length < CLAUDE_ATTEMPTS_MAX));
+  return { ...latest, retry };
 }
 
 export async function existingIssue(db: Db | Tx, itemId: string) {
@@ -155,6 +156,7 @@ export async function existingIssue(db: Db | Tx, itemId: string) {
 
 // Calendar metadata stays in the database. Match the publication time, never
 // a crawler's arrival time, including for reports that arrived after an event.
+// Of two matches take the one still running: only that has an admin on duty.
 async function calendarFor(tx: Tx, item: Article, categoryId: number | null, body?: string) {
   const events = await tx
     .select(calendarMatchFields)
@@ -167,7 +169,7 @@ async function calendarFor(tx: Tx, item: Article, categoryId: number | null, bod
         categoryId === null ? undefined : eq(calendarEvents.categoryId, categoryId),
       ),
     )
-    .orderBy(calendarEvents.endsAt, calendarEvents.id);
+    .orderBy(desc(calendarRunning), calendarEvents.endsAt, calendarEvents.id);
   return events.find((event) => matchesCalendar(item, categoryId, event, body));
 }
 
@@ -254,7 +256,7 @@ export function attachIssue(
     const own = decision.runId !== undefined && decision.runId === receipt?.id;
     if (receipt?.recent && (!own || receipt.status === 'running')) return;
     // Any other decision means the article is not going to be sent again.
-    if (receipt?.waits && (own || decision.classification === 'pending')) return;
+    if (receipt?.retry && (own || decision.classification === 'pending')) return;
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('buddha:issue-intake'),0)`);
     const prior = await existingIssue(tx, item.id);
     if (prior) return prior;

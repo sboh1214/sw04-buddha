@@ -34,7 +34,7 @@ import {
   LEAD_CLOSE_GAP_SETTING,
   type IssueDraftCandidate,
 } from '@buddha/shared';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claudeCostUsdE7, claudePeriods, runIssueDraft } from './claude-generation.js';
 import { recordOperationsDigest } from './operations-digest.js';
@@ -868,6 +868,32 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
       { priority: 1, name: '국가데이터처', url: 'https://kostat.go.kr/' },
     ]);
     expect(await openChecks()).not.toContain('sourceUrl');
+  });
+
+  it('cites no source that was turned off while Claude answered', async () => {
+    const { observation } = await observe();
+    const [bank, statistics, weather] = [
+      await official('bok.or.kr', '한국은행'),
+      await official('kostat.go.kr', '국가데이터처'),
+      await official('kma.go.kr', '기상청'),
+    ];
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      await t.db
+        .update(schema.allowedSources)
+        .set({ enabled: false })
+        .where(inArray(schema.allowedSources.id, [bank, statistics]));
+      return reply({
+        ...candidate(categoryId),
+        primarySourceId: bank,
+        fallbackSourceIds: [statistics, weather],
+        fallbackCondition: '한국은행 누리집을 볼 수 없을 때 확인한다.',
+      });
+    });
+    expect((await run(observation)).status).toBe('succeeded');
+    expect(await t.db.select().from(schema.marketSources)).toMatchObject([
+      { priority: 1, name: '기상청', url: 'https://kma.go.kr/' },
+    ]);
+    expect(await openChecks()).toContain('sourceUrl');
   });
 
   it('leaves the judgement source open when no official source fits', async () => {

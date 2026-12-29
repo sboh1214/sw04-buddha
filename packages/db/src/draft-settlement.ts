@@ -45,15 +45,21 @@ import {
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
-// The answer names official sources by id. One that stopped being official
-// since the request is left out, as if the answer had named none.
+// The answer names official sources by id. One that stopped being official or was
+// turned off since the request is left out, as if the answer had named none.
 async function citedSources(tx: Tx, { primarySourceId, fallbackSourceIds }: IssueDraftCandidate) {
   const wanted = [...new Set([primarySourceId, ...fallbackSourceIds].filter((id) => id !== null))];
   const rows = wanted.length
     ? await tx
         .select({ id: allowedSources.id, name: allowedSources.name, domain: allowedSources.domain })
         .from(allowedSources)
-        .where(and(inArray(allowedSources.id, wanted), eq(allowedSources.kind, 'official')))
+        .where(
+          and(
+            inArray(allowedSources.id, wanted),
+            eq(allowedSources.kind, 'official'),
+            eq(allowedSources.enabled, true),
+          ),
+        )
     : [];
   const byId = new Map(rows.map((row) => [row.id, judgementSource(row)]));
   const primary = primarySourceId === null ? undefined : byId.get(primarySourceId);
@@ -326,7 +332,7 @@ export async function enqueueGenerationFailure(
       const again =
         status === 'provider_error' &&
         (itemId
-          ? (await readArticleReceipt(savepoint, itemId))?.waits
+          ? (await readArticleReceipt(savepoint, itemId))?.retry
           : kind === 'draft' && (await draftTriedAgain(savepoint, runId)));
       if (again && !urgent) return;
       const reason = status === 'invalid_response' ? (failureReason ?? status) : status;

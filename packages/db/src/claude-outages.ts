@@ -74,7 +74,10 @@ export async function claudeCallsStopped(tx: Tx, at: Date, fake: boolean) {
   return open !== undefined && at < open.retryAt;
 }
 
-/** The call being admitted tries for everybody. The others wait for its answer. */
+/**
+ * The scheduled call being admitted tries for everybody. The others wait for its answer. A call an
+ * admin asked for claims nothing: its failure would only put off the next scheduled try.
+ */
 export async function claimClaudeRetry(tx: Tx, at: Date, fake: boolean) {
   const open = await openOutage(tx, fake);
   if (open && open.retryAt <= at)

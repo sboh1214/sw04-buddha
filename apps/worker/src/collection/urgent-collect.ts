@@ -346,16 +346,13 @@ async function fromFeeds(
         reasons.set(id, 'not_approved');
       }
     }
-    await drafts.finish(
-      (id, attempt) => {
-        if (attempt.status === 'succeeded') reasons.delete(id);
-        else if (attempt.status === 'budget_blocked') reasons.set(id, 'budget_blocked');
-        else if (attempt.status === 'deferred') {
-          if (attempt.scope === 'scan') reasons.set(id, 'unavailable');
-        } else reasons.set(id, 'draft_failed');
-      },
-      duty && (await readDutyEvents(db, new Date())),
-    );
+    await drafts.finish((id, attempt) => {
+      if (attempt.status === 'succeeded') reasons.delete(id);
+      else if (attempt.status === 'budget_blocked') reasons.set(id, 'budget_blocked');
+      else if (attempt.status === 'deferred') {
+        if (attempt.scope === 'scan') reasons.set(id, 'unavailable');
+      } else reasons.set(id, 'draft_failed');
+    }, duty !== undefined);
   } catch {
     // Attachments and draft settlements commit independently. Keep earlier
     // matches and receipts, and never retry a possibly dispatched provider call.

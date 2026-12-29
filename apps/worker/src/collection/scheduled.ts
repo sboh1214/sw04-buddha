@@ -13,7 +13,6 @@ import {
   type CollectionKeyword,
   type CollectionSource,
   type Db,
-  type DutyEvents,
 } from '@buddha/db';
 import { CLAUDE_DAILY_DRAFT_LIMIT, RELEASE_SETTINGS } from '@buddha/shared';
 import { runIssueDraft } from '../jobs/claude-generation.js';
@@ -86,11 +85,13 @@ export function draftingPool(
     waiting.sort((a, b) => a.round - b.round || a.rank - b.rank);
     waiting.splice(MAX_WAITING);
   }
-  // At night only the issues of the events with an admin on duty get a draft.
+  // A draft can take minutes, so each admission checks the time again, and at night
+  // whether an admin is still on duty for the event of its issue.
   async function finish(
     report?: (issueId: string, result: Awaited<ReturnType<typeof runIssueDraft>>) => void,
-    duty?: DutyEvents,
+    night = false,
   ) {
+    const startable = () => active() && fits();
     if (!waiting.length || !active()) return;
     const { collectedItems: items, issueEvidence: links } = schema;
     const rows = await db
@@ -126,11 +127,10 @@ export function draftingPool(
     }
     const issues = await readDraftQueue(db, [...candidates.keys()]);
     for (const issue of issues) {
-      if (duty && !duty.some((event) => event.id === issue.calendarEventId)) continue;
       const entries = candidates.get(issue.id)!;
       entries.sort((a, b) => b.observed.publishedAt.getTime() - a.observed.publishedAt.getTime());
       for (const input of entries) {
-        if (!active() || !fits()) return;
+        if (!startable()) return;
         const { observed, review, body } = input;
         const result = await runIssueDraft(
           db,
@@ -144,8 +144,9 @@ export function draftingPool(
             title: observed.title,
             body,
             observedAt: observed.collectedAt,
+            night,
           },
-          active,
+          startable,
           input.urgentRequest,
         );
         report?.(issue.id, result);
@@ -430,8 +431,7 @@ export async function runScheduledCollection(
     counts.matchedItems = matchingIds.size;
     if (next < targets.length) return { mode, status: 'incomplete' as const, ...counts };
     if (day) await triageArchived(db, refreshed, scheduledAt, active, currentRunIds);
-    // An event can end, or lose its admin, while the feeds are read.
-    await drafts.finish(undefined, day ? undefined : await readDutyEvents(db, new Date()));
+    await drafts.finish(undefined, !day);
     const status = counts.failed ? 'failed' : counts.succeeded ? 'succeeded' : 'disabled';
     return { mode, status, ...counts };
   } catch {

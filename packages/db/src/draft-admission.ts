@@ -12,6 +12,7 @@ import { clockTimestamp } from './tx-helpers.js';
 import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { automationAccountId } from './account-types.js';
+import { readDutyAdmins } from './calendar-duty.js';
 import { readAutoGenerationCategories } from './category-auto-generation.js';
 import { CLAUDE_ATTEMPTS_MAX, countedAttempt } from './claude-outages.js';
 import type { Db } from './client.js';
@@ -228,6 +229,8 @@ export type DraftObservation = DraftSource & {
   body: string;
   feedUrl: string;
   observedAt: Date;
+  /** At night a draft has a reviewer only while an admin is on duty for the issue's event. */
+  night?: boolean;
 };
 
 export async function planIssueDraft(tx: Tx, observation: DraftObservation, fake: boolean) {
@@ -276,6 +279,11 @@ export async function planIssueDraft(tx: Tx, observation: DraftObservation, fake
   // A market or calendar link can expire even while we own the issue lock.
   const [issue] = await readIssueQueue(tx, issueId);
   if (!issue?.eligible) return 'issue' as const;
+  if (
+    observation.night &&
+    !(await readDutyAdmins(tx, issue.calendarEventId, await clockTimestamp(tx))).length
+  )
+    return 'issue' as const;
   if (await rememberMatchingQuestions(tx, issueId, item)) return 'issue' as const;
   const gap = await getReleaseSetting(tx, RELEASE_SETTINGS, LEAD_CLOSE_GAP_SETTING);
   return {

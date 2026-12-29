@@ -151,6 +151,7 @@ describe('queues', () => {
       'collection-scan-night',
       'series-scan-daily',
       'series-weekly-plan',
+      'series-weekly-retry',
       'operations-sources',
       'operations-digest',
     ]);
@@ -164,6 +165,11 @@ describe('queues', () => {
       queue: 'stats',
       name: JOB_NAMES.weeklyPlan,
       repeat: { pattern: '0 9 * * 1', tz: 'Asia/Seoul' },
+    });
+    expect(byId['series-weekly-retry']).toMatchObject({
+      queue: 'stats',
+      name: JOB_NAMES.weeklyPlan,
+      repeat: { pattern: '0 9 * * 0,2-6', tz: 'Asia/Seoul' },
     });
     expect(byId['operations-sources']).toMatchObject({
       queue: 'stats',

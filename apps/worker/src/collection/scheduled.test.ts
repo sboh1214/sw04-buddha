@@ -6,6 +6,7 @@ import {
   createUser,
   hasTestDb,
   setReleaseSetting,
+  waitForLockWaiter,
   type TestDb,
 } from '@buddha/db/test';
 import { CLAUDE_DAILY_DRAFT_LIMIT, CLAUDE_GENERATION_SETTINGS as keys } from '@buddha/shared';
@@ -14,7 +15,7 @@ import {
   fetchKeyedDocument,
   fetchPublicDocument,
 } from '@buddha/shared/public-http';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as generation from '../jobs/claude-generation.js';
 import { rssOf } from '../test/rss.js';
@@ -628,6 +629,20 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
       const evidence = await t.db.select().from(issueEvidence);
       expect(evidence.map((row) => row.classification)).toEqual(Array(3).fill('classified'));
     });
+
+    it('groups an article still in its feed after 72 hours without another call', async () => {
+      await approvedFeeds(1);
+      refuse(500);
+      await scan('12:00');
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(await t.db.select().from(issueEvidence)).toEqual([]);
+      await t.asOwner(
+        `UPDATE collected_items SET collected_at = collected_at - interval '73 hours'`,
+      );
+      await scan('12:15');
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(await t.db.select().from(issueEvidence)).toMatchObject([{ classification: 'failed' }]);
+    });
   });
 
   it.each([
@@ -662,6 +677,22 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
     });
     await draftScan('12:00');
     expect(attempt).toHaveBeenCalledOnce();
+  });
+
+  it('starts no draft that waited for a lock until its time was over', async () => {
+    await prepareDrafts(1);
+    const slot = at('12:00');
+    vi.spyOn(Date, 'now').mockReturnValue(at('12:10:59').getTime());
+    let scan!: ReturnType<typeof runScheduledCollection>;
+    await t.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:claude-spend'), 0)`);
+      scan = runScheduledCollection(t.db, slot, undefined, { fake: true });
+      await waitForLockWaiter(t.db.$client, 'the draft waits for the spend lock');
+      vi.spyOn(Date, 'now').mockReturnValue(at('12:11:01').getTime());
+    });
+    expect(await scan).toMatchObject({ status: 'succeeded' });
+    expect(await t.db.select().from(schema.claudeRuns)).toEqual([]);
+    expect(await t.db.select().from(schema.issueDraftRuns)).toEqual([]);
   });
 
   describe('overnight', () => {
@@ -759,6 +790,34 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
       expect(await t.db.select().from(issueEvidence)).toHaveLength(2);
       expect(await t.db.select().from(issueDraftRuns)).toEqual([]);
     });
+
+    it.each(['ends', 'loses its admin'] as const)(
+      'makes no further draft once the event %s during the first one',
+      async (change) => {
+        await setUp(['HBM'], true);
+        plain.mockImplementation((url) =>
+          Promise.resolve(batch(url, 2, 'The HBM event is public')),
+        );
+        const original = generation.runIssueDraft;
+        const attempt = vi
+          .spyOn(generation, 'runIssueDraft')
+          .mockImplementation(async (...args) => {
+            const result = await original(...args);
+            const hoursAgo = (hours: number) => new Date(new Date().getTime() - hours * 3_600_000);
+            if (change === 'ends')
+              await t.db
+                .update(schema.calendarEvents)
+                .set({ startsAt: hoursAgo(2), endsAt: hoursAgo(1) });
+            else await t.db.update(schema.profiles).set({ role: 'user' });
+            return result;
+          });
+        await draftScan('02:00');
+        const issues = await t.db.select().from(schema.issueGroups);
+        expect(issues.length).toBeGreaterThan(1);
+        expect(attempt).toHaveBeenCalled();
+        expect(await t.db.select().from(issueDraftRuns)).toHaveLength(1);
+      },
+    );
   });
 
   it('records all 61 general scans, including 23:00 but never 23:15, even with no feeds', async () => {

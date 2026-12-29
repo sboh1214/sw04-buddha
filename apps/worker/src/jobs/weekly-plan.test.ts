@@ -289,7 +289,7 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
     expect(await t.db.select().from(rounds)).toEqual([]);
     expect(await t.db.select().from(schema.markets)).toEqual([]);
   });
-  it('rejects a forged run, mismatched trigger, expired slot and a non-Monday timer', async () => {
+  it('rejects a forged run, mismatched trigger, expired slot and a timer off the hour', async () => {
     await configure();
     const input = await manual();
     for (const data of [
@@ -300,7 +300,7 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
     }
     await runWeeklyPlan(t.db, at(-14), fake);
     await runWeeklyPlan(t.db, at(7), fake);
-    await expect(runWeeklyPlan(t.db, at(1), fake)).rejects.toThrow();
+    await expect(runWeeklyPlan(t.db, at(1 / 24), fake)).rejects.toThrow();
     expect(await t.db.select().from(plans)).toHaveLength(1);
     expect(await t.db.select().from(ideas)).toEqual([]);
   });
@@ -367,6 +367,92 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
       expect(await t.db.select().from(runs)).toMatchObject([{ reservedUsdE7: 0n }]);
     },
   );
+  describe('while Claude gives no answers', () => {
+    const live = { fake: false, apiKey: 'stub' };
+    const { claudeOutages } = schema;
+    /** An outage of the last two hours whose next try is due in that many minutes. */
+    async function outage(minutes: number) {
+      const since = new Date(Date.now() - 2 * 3_600_000);
+      const [row] = await t.db
+        .insert(claudeOutages)
+        .values({
+          fake: false,
+          cause: 'auth',
+          startedAt: since,
+          failedAt: since,
+          waitMinutes: 60,
+          retryAt: new Date(Date.now() + minutes * 60_000),
+        })
+        .returning();
+      return row!;
+    }
+    const refuse = () => vi.mocked(fetch).mockResolvedValueOnce(new Response('', { status: 401 }));
+
+    it('keeps the plan of a week that began in an outage for a later morning', async () => {
+      await configure();
+      await outage(30);
+      await runWeeklyPlan(t.db, monday, live);
+      expect(fetch).not.toHaveBeenCalled();
+      await runWeeklyPlan(t.db, at(1), live);
+      expect(fetch).not.toHaveBeenCalled();
+      const [plan] = await t.db.select().from(plans);
+      expect(plan).toMatchObject({ scheduledAt: monday });
+      // No receipt: the plan still waits for its one call.
+      expect(await t.db.select().from(runs)).toEqual([]);
+
+      await t.db.update(claudeOutages).set({ endedAt: new Date() });
+      const date = koreanDateAt(at(13));
+      vi.mocked(fetch).mockResolvedValue(
+        response({ ideas: [{ ...idea, categoryId, targetStart: date, targetEnd: date }] }),
+      );
+      for (const day of [2, 3]) await runWeeklyPlan(t.db, at(day), live);
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(await t.db.select().from(plans)).toEqual([plan]);
+      expect(await t.db.select().from(runs)).toMatchObject([
+        { id: plan!.id, trigger: 'scheduled', status: 'succeeded' },
+      ]);
+      expect(await t.db.select().from(ideas)).toMatchObject([{ planId: plan!.id }]);
+    });
+
+    it('takes the next try of the outage and says when the week got no answer', async () => {
+      await configure();
+      const { id } = await outage(-1);
+      refuse();
+      await runWeeklyPlan(t.db, monday, live);
+      expect(await t.db.select().from(runs)).toMatchObject([
+        { status: 'provider_error', failure: 'auth' },
+      ]);
+      expect(await t.db.select().from(claudeOutages)).toMatchObject([
+        { id, waitMinutes: 120, endedAt: null },
+      ]);
+      // Unlike an article or a draft, this plan is not tried again.
+      expect(await t.db.select().from(schema.adminAlerts)).toMatchObject([
+        { type: 'generation_failed', params: { kind: 'weekly', reason: 'provider_error' } },
+      ]);
+    });
+
+    it.each([30, -1])(
+      'sends what an admin asks for and leaves the next try, due in %i minutes, alone',
+      async (minutes) => {
+        await configure();
+        const open = await outage(minutes);
+        refuse();
+        expect((await runClaudeGeneration(t.db, await manual(), live)).status).toBe(
+          'provider_error',
+        );
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(await t.db.select().from(claudeOutages)).toEqual([open]);
+      },
+    );
+  });
+
+  it('writes no plan on another day of the week', async () => {
+    await configure();
+    await runWeeklyPlan(t.db, at(1), fake);
+    expect(await t.db.select().from(plans)).toEqual([]);
+    expect(await t.db.select().from(runs)).toEqual([]);
+  });
+
   it.each(['scheduled', 'manual'] as const)(
     'projects only exact approved inputs for %s and records invalid billed output',
     async (trigger) => {

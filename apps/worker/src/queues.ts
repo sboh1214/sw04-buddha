@@ -219,6 +219,13 @@ export const JOB_SCHEDULES = [
     repeat: { pattern: '0 9 * * 1', tz: 'Asia/Seoul' },
   },
   {
+    // The plan of a week that began while Claude gave no answers still waits for its call.
+    id: 'series-weekly-retry',
+    queue: 'stats',
+    name: JOB_NAMES.weeklyPlan,
+    repeat: { pattern: '0 9 * * 0,2-6', tz: 'Asia/Seoul' },
+  },
+  {
     id: 'operations-sources',
     queue: 'stats',
     name: JOB_NAMES.sourceAlerts,

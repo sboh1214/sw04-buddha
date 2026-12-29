@@ -690,6 +690,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
       });
       const last = failedRun(old, status, 1);
       await t.db.insert(claudeRuns).values(last);
+      expect(await readArticleReceipt(t.db, old.id)).toMatchObject({ id: last.id, retry: false });
       await attachIssue(t.db, old, { classification, runId: last.id });
     },
   );
@@ -709,13 +710,12 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
     for (const hours of [7, 6, 5, 4, 3]) {
       await t.db.insert(claudeRuns).values(failedRun(item, 'provider_error', hours));
     }
-    expect(await readArticleReceipt(t.db, item.id)).toMatchObject({ retry: true, waits: true });
+    expect(await readArticleReceipt(t.db, item.id)).toMatchObject({ retry: true });
     const last = failedRun(item, 'provider_error', 1);
     await t.db.insert(claudeRuns).values(last);
     expect(await readArticleReceipt(t.db, item.id)).toMatchObject({
       id: last.id,
       retry: false,
-      waits: false,
     });
     await attachIssue(t.db, item, { classification: 'pending' });
     expect(await t.db.select().from(issueEvidence)).toMatchObject([
@@ -943,6 +943,36 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
       ]);
     },
   );
+
+  it('takes the event that still runs when an earlier one has ended', async () => {
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    const item = await article('학생 선발 요강');
+    const ended = await eventFor(item);
+    const running = await eventFor(item, { endsAt: tomorrow, keywords: ['원서 접수'] });
+    // Only the discarded body names the events, so intake has to choose the right one.
+    const id = await attachIssue(t.db, item, skipped, '정시 모집과 원서 접수 안내');
+    expect(await t.db.select().from(issueEvidence)).toMatchObject([
+      { calendarEventId: running.id },
+    ]);
+    expect(await readIssueQueue(t.db, id)).toMatchObject([{ calendarEventId: running.id }]);
+
+    // An event can also end after intake, in the same report or in another one of the issue.
+    const title = '정시 모집 마감 안내';
+    const first = await article(title, 1, { wire: 'yonhap' });
+    const other = await attachIssue(t.db, first, skipped);
+    expect(await readIssueQueue(t.db, other)).toMatchObject([{ calendarEventId: ended.id }]);
+    const extended = await eventFor(first, { endsAt: tomorrow, keywords: ['추가 접수'] });
+    await attachIssue(t.db, await article(title, 0), skipped, '추가 접수 안내');
+    expect(await readIssueQueue(t.db, other)).toMatchObject([
+      { reports: 2, calendarEventId: extended.id },
+    ]);
+    const late = await eventFor(first, { endsAt: tomorrow, title: '모집 마감', keywords: [] });
+    await t.db
+      .update(calendarEvents)
+      .set({ cancelledAt: new Date() })
+      .where(eq(calendarEvents.id, extended.id));
+    expect(await readIssueQueue(t.db, other)).toMatchObject([{ calendarEventId: late.id }]);
+  });
 
   it('gives an article grade 2 before the event starts, whoever published it', async () => {
     const ministry = await article('기관 일반 공지');

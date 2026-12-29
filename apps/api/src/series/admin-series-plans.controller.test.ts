@@ -266,6 +266,21 @@ describe.skipIf(!hasTestInfra)('admin series plans (#449)', () => {
     expect(enqueue).toHaveBeenCalledTimes(1);
   });
 
+  it('shows a weekly plan as waiting for its call only until the next one replaces it', async () => {
+    const weekly = (daysAgo: number) => {
+      const scheduledAt = new Date(Date.now() - daysAgo * 86_400_000);
+      return {
+        scheduledAt,
+        until: new Date(scheduledAt.getTime() + duration),
+        schedule: { calendar: [], occurrences: [] },
+      };
+    };
+    await t.db.insert(seriesPlans).values([weekly(6), weekly(10)]);
+    const plans = await list();
+    expect(plans.weekly?.status).toBe('queued');
+    expect(plans.previous.map((row) => row.status)).toEqual(['unavailable']);
+  });
+
   it('guards every route and checks the account on screen before every write', async () => {
     const other = await signUpTestUser(t);
     expect((await t.app.inject({ method: 'GET', url: path })).statusCode).toBe(401);

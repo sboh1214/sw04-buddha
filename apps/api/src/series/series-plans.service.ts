@@ -39,6 +39,11 @@ function minimumUntil(now: Date) {
   return new Date(koreanDateAt(now.getTime() + 86_400_000) + 'T00:00:00+09:00');
 }
 
+// A weekly plan can wait for its one call until the next one takes its place.
+function replaced(scheduledAt: Date | null, now: Date) {
+  return scheduledAt !== null && now.getTime() - scheduledAt.getTime() >= 7 * 86_400_000;
+}
+
 // Select plans before grouping their suggestions. The history limit applies to plans
 // and the presence of one undecided suggestion keeps every sibling visible.
 async function readPlans(tx: Tx, viewer: string, where: SQL) {
@@ -93,7 +98,7 @@ async function readPlans(tx: Tx, viewer: string, where: SQL) {
           (status === 'running' &&
             startedAt &&
             now.getTime() - startedAt.getTime() >= RUN_WINDOW_MS) ||
-          (status === null && plan.until < minimumUntil(now))
+          (status === null && (plan.until < minimumUntil(now) || replaced(plan.scheduledAt, now)))
             ? 'unavailable'
             : (status ?? (plan.themeId && !approvedTheme ? 'invalid_input' : 'queued')),
         ideas: [],

@@ -352,9 +352,10 @@ async function admit(
     daily: centsToUnits(day.value),
     monthly: centsToUnits(month.value),
   };
-  // During an outage no scheduled call starts. An admin's own check and the weekly plan still
-  // may, so a repaired key can be tried at once.
-  if ((task || plan) && (await claudeCallsStopped(tx, budget.at, options.fake))) return stopScan;
+  // During an outage no scheduled call starts. A check or a plan that an admin asks for still
+  // may, so a repaired key can be tried at once. The weekly plan stays unclaimed for a later day.
+  const scheduled = input.trigger === 'scheduled';
+  if (scheduled && (await claudeCallsStopped(tx, budget.at, options.fake))) return stopScan;
   // The tokenizer is the provider's, so reserve the most this request can be charged.
   let reservedUsdE7 = claudeCostUsdE7(chosen, request.maxInputTokens, request.maxOutputTokens);
   if (classify && chosen === 'claude-opus-5-5') {
@@ -377,7 +378,7 @@ async function admit(
     return skip('budget_blocked');
   }
   if (inactive()) return deferred;
-  await claimClaudeRetry(tx, budget.at, options.fake);
+  if (scheduled) await claimClaudeRetry(tx, budget.at, options.fake);
   await tx.insert(runs).values({
     ...base,
     model: chosen,
@@ -396,7 +397,7 @@ export async function runClaudeGeneration(
   db: Db,
   input: ClaudeGenerationJobData,
   options: Options,
-): Promise<{ runId: string; status: Status }> {
+): Promise<{ runId: string; status: ArticleResult['status'] }> {
   const { runId, status } = await run(db, input, options);
   return { runId, status };
 }
@@ -442,15 +443,6 @@ export function runIssueDraft(
   return run(db, { runId, kind: 'draft', trigger: 'scheduled' }, options, undefined, drafting);
 }
 
-function run(db: Db, input: RunInput, options: Options): Promise<RunResult>;
-function run(
-  db: Db,
-  input: RunInput,
-  options: Options,
-  task: undefined,
-  drafting: DraftTask,
-): Promise<ArticleResult>;
-function run(db: Db, input: RunInput, options: Options, task: ArticleTask): Promise<ArticleResult>;
 async function run(
   db: Db,
   input: RunInput,
@@ -524,7 +516,7 @@ async function run(
         finishedAt,
       })
       .where(eq(runs.id, runId));
-    const scheduled = task !== undefined || drafting !== undefined;
+    const scheduled = trigger === 'scheduled';
     const outage = await settleClaudeOutage(tx, {
       fake: budget.fake,
       startedAt: budget.at,
@@ -547,7 +539,8 @@ async function run(
       0n,
     );
     // The one alert of an outage stands for all the articles and drafts that wait for its end.
-    const covered = outage && scheduled && status === 'provider_error';
+    // A weekly plan has had its only call.
+    const covered = outage && scheduled && kind !== 'weekly' && status === 'provider_error';
     if (
       !budget.fake &&
       !covered &&

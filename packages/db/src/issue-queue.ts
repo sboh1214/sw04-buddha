@@ -36,6 +36,9 @@ export const calendarMatchFields = {
     where ${calendarEventSources.eventId} = ${calendarEvents.id})`,
 };
 
+/** Whether an event has not ended yet. An article can still match one that has. */
+export const calendarRunning = sql<boolean>`${calendarEvents.endsAt} > statement_timestamp()`;
+
 /** Serialize each promotion with concurrent evidence. No UPDATE privilege on issues. */
 export async function lockIssue(tx: Tx, id: string) {
   await tx.execute(
@@ -100,6 +103,7 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
       wire: issueEvidence.wire,
       marketId: markets.id,
       calendar: calendarMatchFields,
+      running: calendarRunning,
       originalEventId: issueEvidence.calendarEventId,
       categoryId: issueEvidence.categoryId,
       calendarMatchKey: issueEvidence.calendarMatchKey,
@@ -167,9 +171,9 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
     const reports = items.map((options) => options[0]!);
     const first = reports[0]!;
     const marketId = reports.find((row) => row.marketId)?.marketId ?? null;
-    let calendarEventId: string | null = null;
-    for (const options of items) {
-      const match = options.find(
+    const matches = items
+      .flat()
+      .filter(
         ({ calendar, item, categoryId, originalEventId, calendarMatchKey }) =>
           calendar &&
           matchesCalendar(
@@ -180,11 +184,9 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
             calendar.id === originalEventId ? calendarMatchKey : null,
           ),
       );
-      if (match?.calendar) {
-        calendarEventId = match.calendar.id;
-        break;
-      }
-    }
+    // Only an event still running has an admin on duty, so any such match goes first.
+    const match = matches.find((row) => row.running) ?? matches[0];
+    const calendarEventId = match?.calendar?.id ?? null;
     const independent = independentSources(reports.map(({ item, wire }) => ({ ...item, wire })));
     const grade = issueGrade(!!marketId, !!calendarEventId, independent);
     const promoted = first.promotion !== null;

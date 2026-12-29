@@ -4,17 +4,21 @@ import { runClaudeGeneration } from './claude-generation.js';
 
 const { seriesPlans, calendarEvents: events, series, seriesOccurrences: rounds } = schema;
 
+const DAY = 86_400_000;
+
 // One immutable local snapshot per Monday slot. Redis retries can recover an
 // interruption between the snapshot and admission. The run id stays the same.
+// The other mornings only send the week's plan if it still waits for its call,
+// as one does that an outage of Claude held back.
 export async function runWeeklyPlan(
   db: Db,
-  scheduledAt: Date,
+  at: Date,
   options: Parameters<typeof runClaudeGeneration>[2],
 ) {
-  if (scheduledAt.getUTCDay() !== 1 || scheduledAt.getTime() % 86_400_000 !== 0) {
-    throw new Error('Invalid weekly slot');
-  }
-  const until = new Date(scheduledAt.getTime() + 14 * 86_400_000);
+  if (at.getTime() % DAY !== 0) throw new Error('Invalid weekly slot');
+  const daysLate = (at.getUTCDay() + 6) % 7;
+  const scheduledAt = new Date(at.getTime() - daysLate * DAY);
+  const until = new Date(scheduledAt.getTime() + 14 * DAY);
   const find = async () =>
     (
       await db
@@ -23,6 +27,7 @@ export async function runWeeklyPlan(
         .where(eq(seriesPlans.scheduledAt, scheduledAt))
     )[0];
   let plan = await find();
+  if (!plan && daysLate) return;
   if (!plan) {
     // Both lists describe the same instant. Insert outside REPEATABLE READ so
     // a concurrent winner can be read without a serialization failure.
