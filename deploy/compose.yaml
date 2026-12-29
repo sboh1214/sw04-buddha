@@ -208,21 +208,21 @@ services:
       resources:
         limits:
           memory: 256m
-    # The 45 s watchdog includes in-flight generation and usage settlement (#432).
+    # Longer than the worker's own 45 s watchdog (apps/worker/src/shutdown.ts): a running generation
+    # call gets 30 s to answer, then it is aborted and settled.
     stop_grace_period: 50s
 
   # One-shot: `docker compose run --rm migrate` (the profile keeps `up` from starting it). Runs the
   # committed drizzle migrations as buddha_migrate, then the idempotent seed as buddha_app
   # (categories, off-sale charge packages, the suggested allowed sources — 41 rows turned off with
-  # no address, only into an empty table no admin wrote (ADR-0233), so on the first deploy after
-  # migration 0098, not on later ones —, the 운영 마켓메이커 account when it is missing (#115),
-  # the two bootstrap admins while no admin exists, and the seed's markets — SEED_MARKETS and
+  # no address, only into an empty table no admin wrote (ADR-0233), so on the first deploy, not on
+  # later ones —, the 운영 마켓메이커 account when it is missing (#115),
+  # the bootstrap admin while no admin exists, and the seed's markets — SEED_MARKETS and
   # SEED_DISPLAY_MARKETS — as drafts nobody sees, only into a database whose markets are all seed
   # drafts (`seedMarketsInsertable`, ADR-0227: a fresh database or a reset). On a database in use,
-  # the deployed site's, it inserts no market and changes none but a seed draft's blank items, and
-  # makes nothing 개장 예정 (docs/OPERATIONS.md '시드 초안') — safe on every deploy). The second
-  # admin is optional (`:-`): a host .env rendered before #171 has no such line.
-  # reset-db.sh also runs it as `migrate node packages/db/dist/wipe-cli.js --yes` (docs/RESET.md).
+  # the deployed site's, it inserts no market, changes none and makes nothing 개장 예정
+  # (docs/OPERATIONS.md '시드 초안') — safe on every deploy).
+  # reset-db.sh runs it too, right after it recreates the database (docs/RESET.md).
   migrate:
     image: ${ECR_REGISTRY}/tf-buddha-api:${IMAGE_TAG}
     profiles: ['tools']
@@ -232,8 +232,6 @@ services:
       DATABASE_URL: ${DATABASE_URL}
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD}
-      SEED_SECOND_ADMIN_EMAIL: ${SEED_SECOND_ADMIN_EMAIL:-}
-      SEED_SECOND_ADMIN_PASSWORD: ${SEED_SECOND_ADMIN_PASSWORD:-}
     command: ['sh', '-c', 'node packages/db/dist/migrate.js && node packages/db/dist/seed.js']
     depends_on:
       postgres:

@@ -1,31 +1,30 @@
 #!/usr/bin/env bash
-# Wipe the deployed database, Redis and the media bucket, then refill the database with the seed,
-# by the procedure in docs/RESET.md. Run as root on the host, from an SSM session:
-# `sudo bash /data/buddha/reset-db.sh --yes`. Every account, session, market, order, fill, ledger
-# entry, payment row and post goes — the scope the owner chose for #125 (ADR-0048) — and with them
-# every image in the media bucket (owner decision 2026-10-19, ADR-0073). The only way back for the
-# database is the dump this script takes first; the images have none. #149's pre-launch reset uses
-# this procedure in the scope #133 decides; if that keeps any data, narrow the wipe before running
-# it.
+# Replace the deployed database with a new, empty one, empty Redis and the media bucket, then run the
+# migrations and the seed, by the procedure in docs/RESET.md. Run as root on the host, from an SSM
+# session: `sudo bash /data/buddha/reset-db.sh --yes`. Every account, session, market, order, fill,
+# ledger entry, release setting and post goes (owner decision, ADR-0048), and with them every image
+# in the media bucket (owner decision 2026-10-19, ADR-0073). The only way back for the database is
+# the dump this script takes first; the images have none.
 #
-#   reset-db.sh --yes     # dump, stop api + worker, wipe Postgres, Redis and the bucket,
-#                         # migrate + seed, start
+#   reset-db.sh --yes     # dump, stop api + worker, recreate the database, empty Redis and the
+#                         # bucket, migrate + seed, start
 #
-# The wipe is WIPE_PUBLIC_TABLES_SQL (packages/db/src/wipe.ts), the very statement migrations
-# 0017, 0048 and 0060 ran once each when #125, #174 and #116 deployed, run by
-# packages/db/dist/wipe-cli.js as buddha_migrate inside the deployed api image. Redis is flushed
-# whole: the delayed open/close/resolve jobs and the finalize jobs of the deleted markets would
-# otherwise fail as "not found" (resolve waits out a dispute window, #152), and the worker
-# re-installs its repeatable jobs when it starts. The media bucket is emptied by
-# packages/storage/dist/empty-cli.js in a one-off api container — the api's own MEDIA_S3_* key and
-# bucket, nothing on the host — after the database wipe (never before it: a run that failed earlier
-# leaves rows pointing at their images) and while api and worker are stopped (no upload lands
-# meanwhile). A deployment with no bucket named yet (MEDIA_S3_BUCKET empty) skips it.
+# The database is dropped and created, not emptied: the migrations then run from the first file, so
+# this works whatever schema and migration history the old one had. A database that does not hold
+# this repository's migrations from 0000 on cannot be migrated: its deploy stops at the `migrate`
+# step, and this script is the way on. The roles and their passwords belong to the server and stay;
+# the grants come from 01-roles.sql, as on a first boot. Redis is flushed whole: the delayed
+# open/close/resolve jobs and the finalize jobs of the deleted markets would otherwise fail as "not
+# found", and the worker re-installs its repeatable jobs when it starts. The media bucket is emptied
+# by packages/storage/dist/empty-cli.js in a one-off api container — the api's own MEDIA_S3_* key
+# and bucket, nothing on the host — after the database is replaced (never before it: a run that
+# failed earlier leaves rows pointing at their images) and while api and worker are stopped (no
+# upload lands meanwhile). A deployment with no bucket named yet (MEDIA_S3_BUCKET empty) skips it.
 #
 # The dump lives exactly as long as it can be needed (owner decision, ADR-0048): deleted once every
 # step has succeeded, kept — and its path printed — when any step fails or the run is interrupted,
-# for the restore in docs/RESET.md. Safe to re-run after a failure: a second run dumps, wipes and
-# seeds again, and deletes only its own dump; the failed run's stays until it is removed by hand.
+# for the restore in docs/RESET.md. Safe to re-run after a failure: a second run dumps, recreates
+# and seeds again, and deletes only its own dump; the failed run's stays until it is removed by hand.
 set -euo pipefail
 
 ROOT=/data/buddha
@@ -48,10 +47,10 @@ flock -w 600 9
 
 docker compose up -d --wait postgres redis
 
-# The deployed image must carry the wipe CLI (every image built since #125 does) and the bucket's
-# (since #46). Checked before anything is stopped, so an old tag leaves the site serving.
-if ! docker compose run --rm --no-deps migrate sh -c 'test -f packages/db/dist/wipe-cli.js && test -f packages/storage/dist/empty-cli.js'; then
-  echo "reset-db.sh: the deployed api image has no packages/db/dist/wipe-cli.js or packages/storage/dist/empty-cli.js; deploy a newer tag first" >&2
+# The api image .env names must run here and carry the migrations and the bucket's CLI. Checked
+# before anything is stopped, so a tag that cannot finish this leaves the site serving.
+if ! docker compose run --rm --no-deps migrate sh -c 'test -f packages/db/dist/migrate.js && test -f packages/storage/dist/empty-cli.js'; then
+  echo "reset-db.sh: the api image of IMAGE_TAG in $ROOT/.env does not run, or has no packages/db/dist/migrate.js or packages/storage/dist/empty-cli.js; deploy a tag that has them first" >&2
   exit 1
 fi
 
@@ -70,14 +69,17 @@ echo "reset-db.sh: dump written to $DUMP"
 
 # From here on the dump is the way back. EXIT rather than ERR: an interrupted run (Ctrl-C, a
 # dropped SSM session) keeps it too.
-trap 'echo "reset-db.sh: failed; the pre-reset dump is kept at $DUMP for the restore in docs/RESET.md. api and worker may be stopped: fix the cause and re-run, or start them with: docker compose -f $ROOT/compose.yaml up -d" >&2' EXIT
+trap 'echo "reset-db.sh: failed; the pre-reset dump is kept at $DUMP for the restore in docs/RESET.md. api and worker may be stopped: fix the cause and re-run. Do not start them by hand: $ROOT/.env may already name a release this database cannot run" >&2' EXIT
 
 docker compose stop api worker
-docker compose run --rm --no-deps migrate node packages/db/dist/wipe-cli.js --yes
+docker compose exec -T postgres psql -q -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -c 'DROP DATABASE IF EXISTS buddha WITH (FORCE)' -c 'CREATE DATABASE buddha'
+# The owner and the grants of a first boot; the roles exist already.
+docker compose exec -T postgres sh -c "set -o pipefail; sed '/^CREATE ROLE /d' /docker-entrypoint-initdb.d/01-roles.sql | psql -q -U postgres -d buddha -v ON_ERROR_STOP=1"
 docker compose exec -T redis redis-cli FLUSHALL
-# The images the wiped rows pointed at (skipped when no bucket is named).
+# The images the deleted rows pointed at (skipped when no bucket is named).
 docker compose run --rm --no-deps api node packages/storage/dist/empty-cli.js --yes
-# The service's own command: pending migrations (normally none), then the seed.
+# The service's own command: every migration, then the seed.
 docker compose run --rm migrate
 docker compose up -d --wait --wait-timeout 300
 

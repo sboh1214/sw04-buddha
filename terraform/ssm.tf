@@ -80,8 +80,6 @@ locals {
     postgres_password          = random_password.postgres_superuser.result
     seed_admin_email           = var.seed_admin_email
     seed_admin_password        = var.seed_admin_password
-    seed_second_admin_email    = var.seed_second_admin_email
-    seed_second_admin_password = var.seed_second_admin_password
   })
   # The unpadded Base64 length gives the UTF-8 byte count even for non-ASCII values.
   production_env_bytes = floor(length(replace(base64encode(local.production_env), "=", "")) * 3 / 4)

@@ -68,7 +68,7 @@ flowchart LR
 | `versions.tf`                  | Terraform / provider 버전 (`aws ~> 6.0`, `random ~> 3.6`)                                                                                                                                                                                                                                                                                  |
 | `providers.tf`                 | `aws`(`var.profile`, `default_tags`); us-east-1 alias 없음                                                                                                                                                                                                                                                                                 |
 | `locals.tf`                    | `name_prefix = "tf-buddha"`, `common_tags`, `images`, `ecr_registry`, `app_url`, `ssm_env_parameter`, `github_oidc_subject`                                                                                                                                                                                                                |
-| `variables.tf`                 | 모든 입력 변수 (영문 description). `seed_admin_*`는 validation이 빈 값을 거절한다 — 비어 있으면 seed가 관리자 생성을 조용히 건너뛴다. 둘째 관리자 `seed_second_admin_*`(선택, #171)는 둘 다 채우거나 둘 다 비운다. 공백만 있는 값은 빈 값으로 본다. 알리고 `aligo_*`(#183)는 셋 다 채우거나 다 비우고, `aligo_sender`는 숫자 8–11자리다.   |
+| `variables.tf`                 | 모든 입력 변수 (영문 description). `seed_admin_*`는 validation이 빈 값을 거절한다 — 비어 있으면 seed가 관리자 생성을 조용히 건너뛴다. 공백만 있는 값은 빈 값으로 본다. 알리고 `aligo_*`(#183)는 셋 다 채우거나 다 비우고, `aligo_sender`는 숫자 8–11자리다.                                                                                |
 | `outputs.tf`                   | `instance_id`, `public_ip`, `app_url`, `ecr_*`, `github_actions_deploy_role_arn`, `github_oidc_subject`, `ssm_env_parameter_name`, `data_volume_id`, `media_bucket_name`, `ses_identity_arn`, `ssm_session_command`. sensitive 출력 없음 + `dns_records`(Cloudflare에 손으로 넣을 A · DKIM CNAME ×3 · MX · SPF · DMARC)                    |
 | `vpc.tf`                       | `aws_vpc.main`, IGW, 퍼블릭 서브넷 1개, 라우트 테이블. NAT·프라이빗 서브넷·VPC endpoint 없음                                                                                                                                                                                                                                               |
 | `security-groups.tf`           | `aws_security_group.app` + 분리형 ingress 80/443, egress all. **22번 포트 없음**                                                                                                                                                                                                                                                           |
@@ -105,7 +105,7 @@ flowchart LR
 
 한 번만 한다. 순서가 중요하다 — DNS 레코드와 SSM 파라미터가 첫 배포 **전에** 있어야 Caddy가 인증서를 받고 `deploy.sh`가 `.env`를 렌더한다. DNS는 Terraform이 만들지 않는다(사용자 결정): apply가 끝나면 `terraform output dns_records`가 등록할 레코드를 그대로 찍어 주고, 그것을 Cloudflare에 손으로 넣는다.
 
-1. **사용자 준비.** `brew install --cask session-manager-plugin`. Cloudflare 대시보드에서 `sboh.dev` 존에 기존 `buddha` 레코드나 proxied 와일드카드(`*.sboh.dev`)가 없는지 확인한다 — 있으면 ACME HTTP-01이 Cloudflare 엣지에 막힌다. `acme_email`, `seed_admin_email`, `seed_admin_password`(영숫자 8–128자)를 정한다. 2인 통제(#171)에는 서로 다른 관리자 둘이 필요하므로 둘째 관리자 `seed_second_admin_email`·`seed_second_admin_password`도 정해 둔다(시드는 관리자가 한 명도 없을 때만 관리자를 만든다). (선택) OAuth 콘솔에 콜백 `https://buddha.sboh.dev/api/auth/callback/{google,kakao,naver}`를 등록한다. 본인확인 SMS(#183, ADR-0070)를 위해 알리고(smartsms.aligo.in)에 가입하고 발신번호를 등록한 뒤 API 키를 발급받는다 — 발송 서버 IP는 4단계의 apply가 Elastic IP를 만든 뒤에 등록한다. 알리고 키가 없으면 배포 환경에서는 **시드 관리자를 포함해 아무도 본인확인(`/onboarding`)을 지나지 못한다**(관리자 화면도 게이트 예외가 아니다).
+1. **사용자 준비.** `brew install --cask session-manager-plugin`. Cloudflare 대시보드에서 `sboh.dev` 존에 기존 `buddha` 레코드나 proxied 와일드카드(`*.sboh.dev`)가 없는지 확인한다 — 있으면 ACME HTTP-01이 Cloudflare 엣지에 막힌다. `acme_email`, `seed_admin_email`, `seed_admin_password`(영숫자 8–128자)를 정한다(시드는 관리자가 한 명도 없을 때만 관리자를 만든다). (선택) OAuth 콘솔에 콜백 `https://buddha.sboh.dev/api/auth/callback/{google,kakao,naver}`를 등록한다. 본인확인 SMS(#183, ADR-0070)를 위해 알리고(smartsms.aligo.in)에 가입하고 발신번호를 등록한 뒤 API 키를 발급받는다 — 발송 서버 IP는 4단계의 apply가 Elastic IP를 만든 뒤에 등록한다. 알리고 키가 없으면 배포 환경에서는 **시드 관리자를 포함해 아무도 본인확인(`/onboarding`)을 지나지 못한다**(관리자 화면도 게이트 예외가 아니다).
 
 2. **코드.** 브랜치 `feat/deploy-aws`에서 `terraform/`, `Dockerfile`, `deploy/`, `.github/workflows/deploy.yml`, 문서를 작성하고 `pnpm format`을 돌린다(CI의 `format:check`가 YAML/MD를 검사한다).
 
@@ -199,7 +199,7 @@ aws sesv2 get-email-identity --email-identity buddha.sboh.dev --profile inno-fra
 
 `SUCCESS / SUCCESS / true`가 되기 전에는 **테스터를 초대하지 않는다**. better-auth는 발송 오류를 삼키므로 가입 인증 메일이 조용히 사라진다(ADR-0023). 계정은 이미 production 모드(리전 단위)라 샌드박스 해제 요청은 필요 없다.
 
-11. **브라우저 기능 확인**(`.dev`는 HSTS preload 도메인이라 https만 열린다). seed 관리자로 로그인 → `/admin/markets`에서 시장 생성. 테스터 계정으로 가입 → 인증 메일 수신(헤더에서 SPF/DKIM/DMARC `PASS`) → 링크 클릭 → `/set-password`.
+11. **브라우저 기능 확인**(`.dev`는 HSTS preload 도메인이라 https만 열린다). seed 관리자로 로그인 → 약관 동의·본인확인·닉네임을 마친다(마치기 전에는 관리자 화면이 열리지 않는다) → `/admin/markets`가 보인다. 테스터 계정으로 가입 → 인증 메일 수신(헤더에서 SPF/DKIM/DMARC `PASS`) → 링크 클릭 → `/set-password`.
 
 12. **tfstate 백업.** `terraform/terraform.tfstate`에는 모든 시크릿이 들어 있다. 아래 [상태 파일](#상태-파일)의 절차대로 `gpg -c`로 암호화해 이 머신 밖에 둔다.
 
@@ -213,9 +213,9 @@ aws sesv2 get-email-identity --email-identity buddha.sboh.dev --profile inno-fra
 
 `main`에 push하면 `.github/workflows/deploy.yml`이 끝까지 한다(`docs/**`, `**.md`, `terraform/**`만 바뀐 push는 건너뛴다). `:latest` 태그는 밀지 않는다 — 이미지 태그는 언제나 git sha다.
 
-**#183(마이그레이션 0028)을 처음 배포할 때 한 번.** 이미 돌고 있는 배포에서는 그 배포 전에(또는 함께) 기존 `terraform.tfvars`에 `aligo_*`를 넣고 apply한다 — 그 전에는 시드 관리자를 포함해 아무도 `/onboarding`의 본인확인을 지나지 못한다. 0028은 확인하지 않은 연락처 `user_contacts`를 행째 지우므로 모든 계정이 다음 로그인에서 본인확인을 다시 거치고, `migrate`가 도는 몇 초 동안은 아직 그 표를 읽는 옛 API의 `GET /api/v1/me`·`GET /api/v1/admin/admins`가 500으로 답한다(새 컨테이너가 뜨면 풀린다, ADR-0070 결과 3).
+**배포 전에 `terraform apply`가 필요한 때.** `terraform.tfvars`나 `terraform/`의 파일을 바꿨으면 먼저 apply한다. 호스트의 `.env`는 배포할 때마다 SSM에서 다시 만들어지므로, apply하지 않은 값은 배포에도 들어가지 않는다. `aligo_*`가 비어 있으면 시드 관리자를 포함해 아무도 본인확인을 지나지 못한다. `PHONE_HASH_KEY`가 없거나 32자보다 짧으면 API가 뜨지 않는다(`apps/api/src/config/env.ts`).
 
-**#70(마이그레이션 0031)을 처음 배포할 때 한 번.** 그 배포 **전에** `terraform apply`로 `random_password.phone_hash_key`를 만들어 SSM의 env에 `PHONE_HASH_KEY`를 넣는다. 운영 API는 이 값이 없거나 32자보다 짧으면 뜨지 않는다(`apps/api/src/config/env.ts`). 0031은 가입 트리거의 10,000 Coin 지급을 없애고 `start_grants`·`start_grant_numbers` 표를 만들 뿐 기존 계정의 잔고·원장은 건드리지 않는다(D4, ADR-0071).
+**다음 배포는 DB를 새로 만든다.** 지금 운영 DB는 기준 마이그레이션 전에 만든 것이라 새 릴리스의 `migrate`가 실패한다. 배포 앞뒤로 할 일의 차례는 [docs/RESET.md](../docs/RESET.md#기준-마이그레이션-전에-만든-db)에 있다.
 
 ### 롤백 / 같은 태그 재배포
 
@@ -223,7 +223,7 @@ aws sesv2 get-email-identity --email-identity buddha.sboh.dev --profile inno-fra
 gh workflow run deploy.yml --ref main -f image_tag=<sha>
 ```
 
-ECR에 이미 있는 태그를 주면 빌드를 건너뛰고(`aws ecr describe-images`로 존재만 확인) SSM 배포 단계만 돈다. 태그된 이미지는 저장소당 최근 10개가 남으므로 배포 10회 전까지 돌아갈 수 있다. 마이그레이션은 앞으로만 간다 — 스키마를 바꾼 배포를 되돌릴 때는 이전 코드가 새 스키마와 호환되는지 먼저 본다.
+ECR에 이미 있는 태그를 주면 빌드를 건너뛰고(`aws ecr describe-images`로 존재만 확인) SSM 배포 단계만 돈다. 태그된 이미지는 저장소당 최근 10개가 남으므로 배포 10회 전까지 돌아갈 수 있다. 마이그레이션은 앞으로만 간다 — 스키마를 바꾼 배포를 되돌릴 때는 이전 코드가 새 스키마와 호환되는지 먼저 본다. 기준 마이그레이션 전의 이미지는 새로 만든 DB에서 동작하지 않는다.
 
 ### 셸
 
@@ -293,13 +293,25 @@ sudo docker compose -f /data/buddha/compose.yaml exec -T postgres \
 # 확인이 끝나면: sudo docker compose -f /data/buddha/compose.yaml exec -T postgres dropdb -U postgres buddha_restore
 ```
 
-실제 복구(운영 DB를 덤프 시점으로 되돌리기)는 리허설과 다른 절차다: `api`·`worker`를 먼저 세우고(`sudo docker compose -f /data/buddha/compose.yaml stop api worker`) `pg_restore -U postgres -d buddha --clean --if-exists < …`를 돌린 뒤 `up -d`한다. `--clean`은 현재 데이터를 지우므로 되돌릴 수 없다 — 그 직전에 한 번 더 `pg_dump`를 떠 둔다.
+실제 복구(운영 DB를 덤프 시점으로 되돌리기)는 DB를 새로 만들고 거기에 덤프를 넣는다. 지금 데이터는 사라지므로 직전에 한 번 더 `pg_dump`를 떠 둔다.
+
+```bash
+sudo -i          # /data/buddha는 root만 들어간다
+cd /data/buddha
+docker compose stop api worker
+docker compose exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -c 'DROP DATABASE IF EXISTS buddha WITH (FORCE)' -c 'CREATE DATABASE buddha OWNER buddha_migrate'
+docker compose exec -T postgres pg_restore -U postgres --exit-on-error -d buddha < /data/<덤프 파일>.dump
+docker compose up -d
+```
+
+덤프는 그것을 만든 릴리스와 짝이다. 호스트의 릴리스가 다르면 `up -d` 대신 그 릴리스를 다시 배포한다([롤백](#롤백--같은-태그-재배포)).
 
 `/data`에 두면 다음 스냅샷에 함께 들어간다. 이 머신 밖으로 꺼내는 길은 일부러 좁다 — 인스턴스 역할에 S3 권한이 없다. 필요하면 `iam.tf`에 버킷 하나짜리 `s3:PutObject`를 잠깐 더하거나, 작은 덤프는 세션에서 `base64 -w0`로 찍어 복사한다.
 
 ### 운영 DB 초기화
 
-계정까지 모든 데이터와 Redis를 비우고 시드로 다시 채운다(ADR-0048). #149의 출시 전 재초기화도 이 절차를 그대로 쓴다 — #133에서 오너가 첫 개장 전에 모두 지우고 다시 넣기로 했다(오너 답 133-12, ADR-0171). 세션 안에서 `sudo bash /data/buddha/reset-db.sh --yes` — 덤프를 뜨고 api·worker를 멈춘 뒤 비우고(글 이미지 버킷의 객체도, 오너 결정 2026-10-19) 시드해 다시 띄운다. 끝까지 성공하면 덤프를 지우고, 실패하면 복구용으로 남긴다. 무엇이 지워지고 남는지, 확인과 실패 시 처리는 [docs/RESET.md](../docs/RESET.md). #70(마이그레이션 0031)을 배포한 뒤 오너가 정한 때 한 번 한다(오너 결정 2026-10-18, [docs/RESET.md](../docs/RESET.md#70-배포-때-오너-결정-2026-10-18)).
+DB를 버리고 새로 만들고, Redis와 이미지 버킷을 비운 뒤 시드로 다시 채운다(ADR-0048). 세션 안에서 `sudo bash /data/buddha/reset-db.sh --yes` 하나다. 다음 배포에서 한 번, 그리고 첫 시장을 열기 전에 쓴다. 무엇이 지워지고 남는지, 차례와 확인, 실패했을 때는 [docs/RESET.md](../docs/RESET.md)에 있다.
 
 ### 운영자의 손 작업
 
@@ -376,7 +388,7 @@ aws ssm send-command --profile inno-frame --document-name AWS-RunShellScript \
 
 ### 스냅샷 확인
 
-DLM이 실패해도 아무 알림이 없다(이 stack에는 SNS 같은 알림 대상이 없다). 2026-09-11부터 3주 동안 정책이 `Duplicate tag key 'Name' specified.`로 `ERROR`였고 `/data`의 스냅샷은 0개였는데 아무도 몰랐다(ADR-0040 추기). DLM은 정책 내용을 apply 때가 아니라 실행 때 검증하므로 apply가 성공해도 돈다는 보장이 없다. 그래서 사람이 본다 — DLM 정책을 바꾼 apply의 다음 날, 그리고 매달 커널 업데이트 때 함께:
+DLM이 실패해도 아무 알림이 없다(이 stack에는 SNS 같은 알림 대상이 없다). DLM은 정책 내용을 apply 때가 아니라 실행 때 검증하므로 apply가 성공해도 돈다는 보장이 없다. 그래서 사람이 본다 — DLM 정책을 바꾼 apply의 다음 날, 그리고 매달 커널 업데이트 때 함께:
 
 ```bash
 aws dlm get-lifecycle-policies --profile inno-frame --query 'Policies[].{id:PolicyId,state:State}'    # ENABLED여야 한다
