@@ -239,6 +239,8 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
     plain.mockImplementation((url) => Promise.resolve(batch(url, 100, 'Public release')));
     const items = await prepareDrafts(2);
     expect(items).toHaveLength(200);
+    // Feeds that Claude may not read supply no draft, so they take no part of the window.
+    for (let i = 0; i < 2; i++) await add({ feedUrl: feed + '/unapproved/' + String(i) });
     const attempt = vi
       .spyOn(generation, 'runIssueDraft')
       .mockImplementation((_db, runId) => Promise.resolve({ runId, status: 'deferred' as const }));
@@ -321,20 +323,26 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  // Newest first. Quotes take the most room in a request, so the longer article costs less.
+  const articles = {
+    quoted: ' "text"'.repeat(1_500),
+    longer: ' text'.repeat(2_400),
+    longest: ' text'.repeat(12_000),
+    shortest: '',
+  };
   it.each([
-    [0.01, ['newest', 'smallest']],
+    [0.01, Object.keys(articles), ['longer', 'shortest']],
     // Nothing is left for a draft of any size.
-    [0.45, ['newest']],
-  ] as const)('drafts what still fits once %s of 0.45 USD is spent', async (spent, tried) => {
-    const words = { newest: 10_000, larger: 12_000, smallest: 1 };
+    [0.45, ['quoted'], []],
+  ] as const)('drafts what still fits once %s of 0.45 USD is spent', async (spent, tried, made) => {
     plain.mockImplementation((url) =>
       Promise.resolve({
         ...response(url),
         ...rssOf(
-          Object.entries(words).map(([name, count], i) => ({
+          Object.entries(articles).map(([name, text], i) => ({
             url: url + '/' + name,
             title: '공식 발표 ' + name,
-            body: 'Public release ' + name + ' text'.repeat(count),
+            body: 'Public release ' + name + text,
             publishedAt: '2026-12-15T02:0' + String(9 - i) + ':00Z',
           })),
         ),
@@ -373,13 +381,11 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
     const names = new Map(items.map(({ id, url }) => [id, url.split('/').at(-1)]));
     expect(attempt.mock.calls.map(([, , , input]) => names.get(input.itemId))).toEqual(tried);
     const drafts = await t.db.select().from(schema.issueDraftRuns);
-    expect(drafts.map(({ itemId }) => names.get(itemId))).toEqual(
-      tried.filter((name) => name === 'smallest'),
-    );
-    // Later scans try again with one more record at most, after that draft, and no other alert.
+    expect(drafts.map(({ itemId }) => names.get(itemId)).sort()).toEqual(made);
+    // Later scans try again with one more record at most, after those drafts, and no other alert.
     for (const time of ['12:15', '12:30', '12:45']) await draftScan(time);
     const held = eq(schema.claudeRuns.status, 'budget_blocked');
-    expect(await t.db.select().from(schema.claudeRuns).where(held)).toHaveLength(1 + drafts.length);
+    expect(await t.db.select().from(schema.claudeRuns).where(held)).toHaveLength(1 + made.length);
     expect(await t.db.select().from(adminAlerts)).toMatchObject([
       { type: 'claude_budget_limit', params: { period: 'daily' } },
     ]);
@@ -649,6 +655,65 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
       ]);
     });
 
+    it('leaves the call that tries again to the first article held back', async () => {
+      await approvedFeeds(1);
+      plain.mockImplementation((url) => Promise.resolve(batch(url, 1)));
+      refuse(400);
+      await scan('12:00');
+      expect(fetch).toHaveBeenCalledOnce();
+      plain.mockImplementation((url) => Promise.resolve(batch(url, 3)));
+      const original = generation.runArticleClassification;
+      const classify = vi.spyOn(generation, 'runArticleClassification');
+      // The wait is over just after the first new article met the outage.
+      classify.mockImplementationOnce(async (...args) => {
+        const result = await original(...args);
+        await passWait();
+        return result;
+      });
+      await scan('12:15');
+      expect(classify).toHaveBeenCalledTimes(3);
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(await t.db.select().from(claudeOutages)).toMatchObject([
+        { cause: 'request', waitMinutes: 30, endedAt: null },
+      ]);
+
+      const sent: string[] = [];
+      vi.mocked(fetch).mockImplementation((_url, init) => {
+        sent.push(/item (\d)/.exec(init!.body as string)![1]!);
+        return Promise.resolve(classified());
+      });
+      await scan('12:30');
+      // The refused article still goes last.
+      expect(sent).toHaveLength(3);
+      expect(sent.at(-1)).toBe('0');
+      expect(await t.db.select().from(issueEvidence)).toHaveLength(3);
+    });
+
+    it('leaves that call to a waiting article rather than to a draft', async () => {
+      plain.mockImplementation((url) => Promise.resolve(batch(url, 1, 'Public release')));
+      await prepareDrafts(1);
+      plain.mockImplementation((url) => Promise.resolve(batch(url, 2, 'Public release')));
+      refuse(401);
+      await scan('12:00');
+      expect(fetch).toHaveBeenCalledOnce();
+      const original = generation.runArticleClassification;
+      vi.spyOn(generation, 'runArticleClassification').mockImplementationOnce(async (...args) => {
+        const result = await original(...args);
+        await passWait();
+        return result;
+      });
+      const draft = vi.spyOn(generation, 'runIssueDraft');
+      await scan('12:15');
+      expect(draft).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledOnce();
+      await scan('12:30');
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(await t.db.select().from(claudeRuns)).toMatchObject([
+        { kind: 'classification' },
+        { kind: 'classification' },
+      ]);
+    });
+
     it('stops after three provider errors in a row', async () => {
       await approvedFeeds(1);
       plain.mockImplementation((url) => Promise.resolve(batch(url, 20)));
@@ -873,6 +938,8 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
       const items = await prepareDrafts(2);
       const [approval] = await t.db.select().from(schema.sourceArticleApprovals);
       await addEvent(approval!.approvedBy, ['HBM'], true);
+      for (let i = 0; i < 2; i++)
+        await add({ feedUrl: feed + '/archive/' + String(i), nightCollection: true });
       const attempt = vi
         .spyOn(generation, 'runIssueDraft')
         .mockImplementation((_db, runId) =>

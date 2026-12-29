@@ -61,6 +61,8 @@ type Options = {
   fake: boolean;
   /** Aborts an unanswered call and refuses new ones once the worker can wait no longer. */
   signal?: AbortSignal | undefined;
+  /** Whether an outage already keeps others waiting, whose turn to try again comes first. */
+  behind?: () => boolean;
 };
 // One approval for the article and one per candidate, even when a feed occurs twice.
 const articleTaskSchema = z
@@ -379,7 +381,8 @@ async function admit(
   // During an outage no scheduled call starts. A check or a plan that an admin asks for still
   // may, so a repaired key can be tried at once. The weekly plan stays unclaimed for a later day.
   const scheduled = input.trigger === 'scheduled';
-  if (scheduled && (await claudeCallsStopped(tx, budget.at, options.fake))) return stopScan;
+  if (scheduled && (await claudeCallsStopped(tx, budget.at, options.fake, options.behind?.())))
+    return stopScan;
   // The tokenizer is the provider's, so reserve the most this request can be charged.
   let reservedUsdE7 = claudeCostUsdE7(chosen, request.maxInputTokens, request.maxOutputTokens);
   if (classify && chosen === 'claude-opus-5-5') {

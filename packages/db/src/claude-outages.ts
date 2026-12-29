@@ -68,10 +68,13 @@ async function openOutage(tx: Tx, fake: boolean) {
 // Every function below runs under the caller's spend lock, so admissions and
 // settlements see one outage at a time.
 
-/** Whether an outage keeps scheduled calls from starting at `at`. */
-export async function claudeCallsStopped(tx: Tx, at: Date, fake: boolean) {
+/**
+ * Whether an outage keeps scheduled calls from starting at `at`. After its wait one call may try
+ * again, but none that is `behind` others kept waiting by it.
+ */
+export async function claudeCallsStopped(tx: Tx, at: Date, fake: boolean, behind = false) {
   const open = await openOutage(tx, fake);
-  return open !== undefined && at < open.retryAt;
+  return open !== undefined && (behind || at < open.retryAt);
 }
 
 /**

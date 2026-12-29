@@ -52,8 +52,8 @@ describe.skipIf(!hasTestDb())('Claude outages', () => {
       return settleClaudeOutage(tx, { ...call, scheduled });
     });
   }
-  const stopped = (minute: number, fake = false) =>
-    t.db.transaction((tx) => claudeCallsStopped(tx, at(minute), fake));
+  const stopped = (minute: number, fake = false, behind = false) =>
+    t.db.transaction((tx) => claudeCallsStopped(tx, at(minute), fake, behind));
   const outages = () => t.db.select().from(claudeOutages).orderBy(claudeOutages.startedAt);
 
   it.each(['auth', 'billing', 'request'] as const)(
@@ -116,10 +116,14 @@ describe.skipIf(!hasTestDb())('Claude outages', () => {
       t.db.transaction((tx) => claimClaudeRetry(tx, at(minute), false));
     await claim(10);
     expect(await outages()).toMatchObject([{ retryAt: at(30) }]);
+    // Not one behind others that wait as well.
+    expect(await stopped(30, false, true)).toBe(true);
+    expect(await stopped(30)).toBe(false);
     await claim(30);
     expect(await stopped(31)).toBe(true);
     expect(await settle(32, null, { startedMinute: 30 })).toBe(false);
     expect(await stopped(33)).toBe(false);
+    expect(await stopped(33, false, true)).toBe(false);
   });
 
   it('ignores calls that were already under way and keeps the wait of a manual failure', async () => {

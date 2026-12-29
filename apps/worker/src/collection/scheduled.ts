@@ -39,6 +39,7 @@ export function draftingPool(
   enabled: boolean,
   active: () => boolean,
   slot: number,
+  /** How many feeds can supply a draft. Any other would leave part of each window unused. */
   feedCount: number,
   /** Whether one more draft may still begin. */
   fits: () => boolean = () => true,
@@ -126,18 +127,12 @@ export function draftingPool(
       candidates.set(row.issueId, group);
     }
     const issues = await readDraftQueue(db, [...candidates.keys()]);
-    // Size of the last article whose draft was too dear for what is left of a cap.
-    let refusedSize = Infinity;
     for (const issue of issues) {
       const entries = candidates.get(issue.id)!;
       entries.sort((a, b) => b.observed.publishedAt.getTime() - a.observed.publishedAt.getTime());
       for (const input of entries) {
         if (!startable()) return;
         const { observed, review, body } = input;
-        const size = Buffer.byteLength(body) + Buffer.byteLength(observed.title);
-        // Drafts differ almost only by their article, so one as large would hardly fit either.
-        // An urgent request tries it all the same: its issue may be held back by something else.
-        if (!report && size >= refusedSize) continue;
         const result = await runIssueDraft(
           db,
           randomUUID(),
@@ -156,9 +151,9 @@ export function draftingPool(
           input.urgentRequest,
         );
         report?.(issue.id, result);
+        // The draft of another article may still fit in what is left of the cap.
         if (result.status === 'budget_blocked') {
           if (result.exhausted) return;
-          refusedSize = size;
           continue;
         }
         if (result.status === 'deferred') {
@@ -293,7 +288,7 @@ function classificationPool(db: Db, active: () => boolean) {
     while (running.size) await Promise.all(running.values());
     if (failed) throw new Error('evidence_consumer_failed');
   }
-  return { submit, finish };
+  return { submit, finish, stopped: () => stopped };
 }
 
 export const fold = (value: string) =>
@@ -382,10 +377,13 @@ export async function runScheduledCollection(
     const allowed = (source: CollectionSource) =>
       activeSlot(scheduledAt, Date.now()) === mode && eligible(source);
     const pool = classificationPool(db, active);
-    const enabled =
-      (day || duty.length > 0) && reviews.length > 0 && (await draftsEnabled(db, options));
+    // Once an outage holds an article back, the call that tries again is not left to a later
+    // article or a draft of this scan. The next scan starts over with the first in order.
+    const queued: ClassifierConfig = { ...options, behind: pool.stopped };
+    const drafting = targets.filter((source) => consumed(source) && reviewOf(source) !== undefined);
+    const enabled = drafting.length > 0 && (await draftsEnabled(db, options));
     const slot = slotIndex(scheduledAt, mode);
-    const drafts = draftingPool(db, enabled, active, slot, targets.length, () =>
+    const drafts = draftingPool(db, enabled, active, slot, drafting.length, () =>
       draftFits(scheduledAt, mode),
     );
     const first = slot % targets.length;
@@ -398,8 +396,7 @@ export async function runScheduledCollection(
       while (next < targets.length) {
         if (!active()) return;
         const rank = next++;
-        const feedIndex = (first + rank) % targets.length;
-        const target = targets[feedIndex]!;
+        const target = targets[(first + rank) % targets.length]!;
         const batch = new Map<string, Evidence>();
         const review = reviewOf(target);
         try {
@@ -416,7 +413,7 @@ export async function runScheduledCollection(
                       body,
                       source: target,
                       redirected,
-                      options,
+                      options: queued,
                       review,
                       active,
                     });
@@ -433,7 +430,7 @@ export async function runScheduledCollection(
           if (consumed(target) && result.status === 'succeeded') {
             refreshed.push(target);
             currentRunIds.push(result.id);
-            drafts.collect(batch, feedIndex);
+            drafts.collect(batch, drafting.indexOf(target));
             await pool.submit(batch, rank);
           }
         } catch {

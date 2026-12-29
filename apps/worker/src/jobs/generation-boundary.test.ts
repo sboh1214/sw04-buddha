@@ -251,7 +251,7 @@ function forbiddenHelperUse(node: ts.Identifier): boolean {
         finishIssueDraft: ['tx', 'runId', 'candidate'],
         // An article's own latest run, and whether the provider answers. No content.
         readArticleReceipt: ['tx', 'task.itemId'],
-        claudeCallsStopped: ['tx', 'budget.at', 'options.fake'],
+        claudeCallsStopped: ['tx', 'budget.at', 'options.fake', 'options.behind?.()'],
         claimClaudeRetry: ['tx', 'budget.at', 'options.fake'],
       }[node.text];
       return (
