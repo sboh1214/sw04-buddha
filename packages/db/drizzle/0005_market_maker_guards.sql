@@ -1584,6 +1584,9 @@ BEGIN
     RAISE EXCEPTION 'trial maker fills must follow intake order' USING ERRCODE='check_violation';
   END IF;
   IF w.trial_id IS NULL THEN
+    -- With an open incident the bot only reduces its position, and those quotes start no
+    -- observation. A member may still fill them.
+    IF market_maker_trial_incident(mid) IS NOT NULL THEN RETURN false; END IF;
     RAISE EXCEPTION 'a trial fill needs an observed first quote' USING ERRCODE='check_violation';
   END IF;
   SELECT arrival_seq INTO STRICT first_seq FROM orders WHERE id=w.first_order_id;

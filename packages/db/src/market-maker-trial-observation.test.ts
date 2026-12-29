@@ -22,7 +22,13 @@ import {
   marketMakerProtectionEvents as events,
   marketMakerTrialObservations as windows,
 } from './schema/index.js';
-import { createOpenedMarket, createUser, setReleaseSetting } from './test/factories.js';
+import {
+  createMarketPause,
+  createOpenedMarket,
+  createUser,
+  resumeMarket,
+  setReleaseSetting,
+} from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import {
   applyTestControl,
@@ -164,6 +170,23 @@ describe.skipIf(!hasTestDb())(
         protection: null,
         trial: null,
       });
+      expect(await checkOrderInvariants(t.db)).toEqual([]);
+    });
+    it('lets a member fill a reducing quote after a recovered ledger failure, although the trial never quoted', async () => {
+      await trade('NO', 7);
+      await approve();
+      await createMarketPause(t.db, { marketId, reason: 'ledger_failure' });
+      await resumeMarket(t.db, marketId);
+      expect((await metrics())?.operation).toMatchObject({ trialRequired: true });
+      expect(await readMarketMakerRiskSnapshot(t.db, marketId)).toMatchObject({
+        kind: 'ready',
+        decreaseOnly: true,
+      });
+
+      const { fills } = await trade('YES', 2);
+
+      expect(fills).toMatchObject([{ qty: 2 }]);
+      expect(await t.db.select().from(windows)).toEqual([]);
       expect(await checkOrderInvariants(t.db)).toEqual([]);
     });
     it('does not start on approval, rejected orders or human fills, and uses a strict deadline even before a tick', async () => {
