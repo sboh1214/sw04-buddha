@@ -1,19 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   MarketConflictError,
-  currentMarketJudgement,
-  hasUnconflictedMarketAdmin,
   lockAdminRoles,
   readMarketJudgementIncident,
   recordMarketJudgementIncident,
   schema,
   type Db,
-  type MarketJudgementRow,
 } from '@buddha/db';
 import {
   MARKET_JUDGEMENT_INCIDENT_APPROVAL_KIND,
   MARKET_JUDGEMENT_INCIDENT_REFUSALS,
-  judgementIncidentDecisionRefusal,
   judgementIncidentStatusRefusal,
   type AdminMarket,
   type AdminMarketJudgementIncidentQueueItem,
@@ -64,7 +60,6 @@ const REFUSAL_MESSAGES: {
       'A judgement incident is registered and dismissed once the market’s result is confirmed',
     notSettled: 'A judgement incident is confirmed once the market is settled',
   },
-  judgement: { legacy: 'The market has no judgement version to correct' },
   correctedResult: { sameResult: 'The corrected result is the paid result' },
   evidence: {
     duplicateLink: 'An evidence link is given twice',
@@ -73,9 +68,6 @@ const REFUSAL_MESSAGES: {
   incident: {
     confirmed: 'A judgement incident of the market is confirmed already',
     pending: 'Another judgement incident of the market is waiting for its review',
-  },
-  decider: {
-    registrant: 'The registrant of the paid judgement does not review its incidents',
   },
   requestId: { unknown: 'Not a judgement incident registration of this market' },
 };
@@ -121,12 +113,11 @@ function conflictRefused(): AppError {
   });
 }
 
-/** What a decision's paths read: the locked market, the waiting request and the paid version. */
+/** What a decision's paths read: the locked market and the waiting request. */
 interface Decision {
   current: MarketRow;
   request: JudgementIncidentRequest;
   registration: MarketJudgementIncidentRequestPayload;
-  paid: MarketJudgementRow;
 }
 
 /**
@@ -138,13 +129,12 @@ interface Decision {
  *   market (#143) writes the correct result, 오류 내용 (the request's reason) and the evidence. It
  *   opens the request — its payload frozen: the conflict confirmation, the paid judgement version
  *   and result as the market holds them, the corrected result and the evidence (the instant as ISO
- *   milliseconds, as migration 0080 compares it) — and writes `market_judgement_incident_register`.
- *   Nothing else moves and nothing is published: a waiting incident is not public.
+ *   milliseconds, as `market_judgement_incidents_check` compares it) — and writes
+ *   `market_judgement_incident_register`. Nothing else moves and nothing is published: a waiting
+ *   incident is not public.
  * - 오류 확인 (SETTLED alone, 144-13) and 기각 (from RESOLVED on), both with a reason, by an admin
- *   who is neither the registrant (#171, ApprovalService `requester`), nor the paid version's
- *   registrant (144-4, `decider` 'registrant' — `judgementIncidentDecisionRefusal`, which the admin
- *   buttons share), nor conflicted, the registrant re-checked too (#143, ADR-0120 decision 5). A
- *   confirmation writes the permanent `market_judgement_incidents` row
+ *   without a conflict, the registrant included — whose own conflict is checked again (#143,
+ *   ADR-0120 decision 5). A confirmation writes the permanent `market_judgement_incidents` row
  *   (`recordMarketJudgementIncident`, @buddha/db) at the decision's instant and, after COMMIT,
  *   republishes the market's unchanged `market:status` (the settled status, the paid result, the
  *   same key — ADR-0165 decision 2), so open pages refetch the 판정 정정. The market row, its
@@ -156,9 +146,9 @@ interface Decision {
  * order: the market lock (`lockMarket`), the market row FOR UPDATE, then the shared admin-roles
  * lock and the request row (ApprovalService); every instant recorded is the database clock's after
  * every lock — ApprovalService's for the request, the decision and the retraction, which the
- * incident row and the admin action take as they are (migration 0080 requires `confirmed_at` =
- * `decided_at`). The service refuses everything migration 0080's triggers would refuse first, so
- * none surfaces as INTERNAL.
+ * incident row and the admin action take as they are (`market_judgement_incidents_check` requires
+ * `confirmed_at` = `decided_at`). The service refuses everything the incident's triggers would
+ * refuse first, so none surfaces as INTERNAL.
  */
 @Injectable()
 export class MarketJudgementIncidentService {
@@ -171,11 +161,9 @@ export class MarketJudgementIncidentService {
   /**
    * 등록 (144-3, 144-8): the body's own rules first (`registerJudgementIncidentBodySchema`). Then
    * the registrant's eligibility (#143: FORBIDDEN `market_conflict`, VALIDATION
-   * `noConflictConfirmed`) and, in this order: `status` 'not result confirmed', `judgement`
-   * 'legacy' (no judgement version, D4), `correctedResult` 'same result', `evidence.collectedAt`
-   * 'after now' (the database clock's, read after every lock), `incident` 'confirmed' (144-14) and
-   * 'pending', then APPROVAL_NOT_ALLOWED `no_decider` — no admin but the registrant and the paid
-   * version's registrant without a conflict could decide it.
+   * `noConflictConfirmed`) and, in this order: `status` 'not result confirmed', `correctedResult`
+   * 'same result', `evidence.collectedAt` 'after now' (the database clock's, read after every
+   * lock), `incident` 'confirmed' (144-14) and 'pending'.
    */
   async register(
     adminId: string,
@@ -190,11 +178,9 @@ export class MarketJudgementIncidentService {
       const now = await clockTimestamp(tx);
       const status = statusRefused(current.status, 'register');
       if (status !== null) throw status;
-      // The paid version (`market_judgements` at `markets.judgement_version`): a market judged by
-      // the interim route before #152 has none (D4), nor one a factory left without its row.
-      const paid = await currentMarketJudgement(tx, id);
-      if (current.judgementVersion === null || current.resolvedResult === null || paid === null) {
-        throw refused('judgement', 'legacy');
+      // markets_judged_check holds both on a confirmed market.
+      if (current.judgementVersion === null || current.resolvedResult === null) {
+        throw new AppError('INTERNAL', { message: `Market ${id} is confirmed with no judgement` });
       }
       if (body.correctedResult === current.resolvedResult) {
         throw refused('correctedResult', 'sameResult');
@@ -208,15 +194,13 @@ export class MarketJudgementIncidentService {
         throw refused('incident', 'confirmed');
       }
       if (await hasPendingJudgementIncident(tx, id)) throw refused('incident', 'pending');
-      if (!(await hasUnconflictedMarketAdmin(tx, id, [adminId, paid.registeredBy]))) {
-        throw approvalNotAllowed('no_decider');
-      }
       const payload: MarketJudgementIncidentRequestPayload = {
         noConflictConfirmed: true,
         judgementVersion: current.judgementVersion,
         originalResult: current.resolvedResult,
         correctedResult: body.correctedResult,
-        // Milliseconds, as migration 0080 compares the instant (timestamptz(3)).
+        // Milliseconds, as `market_judgement_incidents_check` compares the instant
+        // (timestamptz(3)).
         evidence: { links: body.evidence.links, collectedAt: collectedAt.toISOString() },
       };
       const request = await this.approvals.request(
@@ -251,8 +235,8 @@ export class MarketJudgementIncidentService {
 
   /**
    * 오류 확인 (144-3, 144-13): refused, in this order, `requestId` 'unknown', APPROVAL_NOT_ALLOWED
-   * `retracted`, `decided` or `requester`, `decider` 'registrant' (144-4), the decider's
-   * eligibility and the registrant's conflict (#143), `status` (SETTLED alone) and `incident`
+   * `retracted` or `decided`, the decider's eligibility and the registrant's conflict (#143) —
+   * the registrant and the paid version's may decide — `status` (SETTLED alone) and `incident`
    * 'confirmed' (144-14). Then the decision at its instant, the incident row at that instant and
    * `market_judgement_incident_confirm`; after COMMIT the unchanged `market:status`.
    */
@@ -263,7 +247,7 @@ export class MarketJudgementIncidentService {
     body: WithoutExpectedAccount<ConfirmJudgementIncidentBody>,
   ): Promise<AdminMarket> {
     const market = await this.db.transaction(async (tx) => {
-      const { current, request, registration, paid } = await this.reviewable(
+      const { current, request, registration } = await this.reviewable(
         tx,
         adminId,
         id,
@@ -279,11 +263,7 @@ export class MarketJudgementIncidentService {
       const at = decisionInstant(decided);
       let incident;
       try {
-        incident = await recordMarketJudgementIncident(tx, {
-          marketId: id,
-          request: decided,
-          paidRegisteredBy: paid.registeredBy,
-        });
+        incident = await recordMarketJudgementIncident(tx, { marketId: id, request: decided });
       } catch (error) {
         // Both were asked above under the same locks; kept as the judgement's approval maps it.
         if (error instanceof MarketConflictError) throw conflictRefused();
@@ -312,8 +292,8 @@ export class MarketJudgementIncidentService {
   }
 
   /**
-   * 기각 (144-3 "기각도 그 검토자가 사유와 함께 한다"): a review decision as a confirmation is (144-4
-   * names both), so the same refusals up to the conflict checks, then `status` — from RESOLVED on,
+   * 기각 (144-3 "기각도 그 검토자가 사유와 함께 한다"): a review decision as a confirmation is, so the
+   * same refusals up to the conflict checks, then `status` — from RESOLVED on,
    * so one waiting while the payout runs ends too. Writes `market_judgement_incident_dismiss` at
    * the decision's instant; nothing public moves, nothing is published, and another may be
    * registered.
@@ -405,9 +385,12 @@ export class MarketJudgementIncidentService {
     return pending.map((request) => request.id);
   }
 
-  /** `GET /admin/market-judgement-incidents` (판정 오류 사건 검토 대기): the oldest first. */
-  list(query: CursorQuery): Promise<Page<AdminMarketJudgementIncidentQueueItem>> {
-    return listMarketJudgementIncidents(this.db, query);
+  /**
+   * `GET /admin/market-judgement-incidents` (판정 오류 사건 검토 대기) as `adminId` reads it: the
+   * oldest first.
+   */
+  list(adminId: string, query: CursorQuery): Promise<Page<AdminMarketJudgementIncidentQueueItem>> {
+    return listMarketJudgementIncidents(this.db, adminId, query);
   }
 
   /** The retraction (ApprovalService) and its admin action, at the retraction's instant. */
@@ -441,9 +424,8 @@ export class MarketJudgementIncidentService {
   /**
    * What a review decision (오류 확인 or 기각) asks before its own checks, in the class's lock
    * order: the market lock and row, the request (`requestId` 'unknown'), the shared admin-roles
-   * lock and APPROVAL_NOT_ALLOWED `retracted`, `decided`, `requester`; then `decider` 'registrant'
-   * (144-4 — the paid version's registrant, `market_judgements.registered_by` at the market's
-   * version), the decider's eligibility (#143) and the registrant's conflict (ADR-0120 decision 5).
+   * lock and APPROVAL_NOT_ALLOWED `retracted` or `decided`; then the decider's eligibility (#143)
+   * and the registrant's conflict (ADR-0120 decision 5).
    */
   private async reviewable(
     tx: Tx,
@@ -458,19 +440,10 @@ export class MarketJudgementIncidentService {
     await lockAdminRoles(tx, 'shared');
     if (request.status === 'retracted') throw approvalNotAllowed('retracted');
     if (request.status !== 'pending') throw approvalNotAllowed('decided');
-    if (request.requestedBy === adminId) throw approvalNotAllowed('requester');
     const registration = incidentPayloadOf(request);
-    const paid = await currentMarketJudgement(tx, id);
-    if (paid === null) {
-      // A registration needs the paid version (`legacy`), and nothing moves it after RESOLVED.
-      throw new AppError('INTERNAL', { message: `Market ${id} has no current judgement` });
-    }
-    if (judgementIncidentDecisionRefusal(adminId, paid.registeredBy) !== null) {
-      throw refused('decider', 'registrant');
-    }
     await assertMarketDecisionEligibility(tx, id, adminId, noConflictConfirmed);
     await assertNoMarketConflict(tx, id, request.requestedBy);
-    return { current, request, registration, paid };
+    return { current, request, registration };
   }
 
   /**

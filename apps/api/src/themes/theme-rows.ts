@@ -55,11 +55,11 @@ export function themeStatusWhere(status: ThemeStatus, today: string): SQL | unde
 }
 
 /**
- * The public order of themes on `today` (owner decision 2026-10-19, `THEME_LIST_STATUS_ORDER`):
- * 진행 중 first, the soonest to end first; then 예정, the soonest to start first; then 종료, the most
- * recently ended first; the id last, so the order is total. One ascending row `(rank, key, id)`:
- * the rank is the status's place, the key the date that orders it, negated for 종료 so a later
- * end comes first. `GET /themes` pages on it and a market detail's links take it whole.
+ * The public order of themes on `today` (owner decision 2026-10-19): 진행 중 first, the soonest to end
+ * first; then 예정, the soonest to start first; then 종료, the most recently ended first; the id last,
+ * so the order is total. One ascending row `(rank, key, id)`: the rank is the status's place, the
+ * key the date that orders it, negated for 종료 so a later end comes first. `GET /themes` pages on it
+ * and a market detail's links take it whole.
  */
 export function themeListOrder(today: string) {
   const { themes } = schema;

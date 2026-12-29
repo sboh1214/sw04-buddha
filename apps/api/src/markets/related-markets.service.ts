@@ -7,18 +7,15 @@ import {
   relatedMarketPair,
   type AdminRelatedMarket,
   type MarketSuggestions,
-  type MarketSummary,
 } from '@buddha/shared';
 import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
 import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
-import { type Page } from '../wallet/wallet.service.js';
 import { marketOrder } from './market-order.js';
 import { publicRepresentativeTheme, representedBy } from './market-theme.js';
 import {
   isPublicMarket,
-  MarketService,
   marketWithCategory,
   toMarketSummary,
   withCardAsks,
@@ -66,12 +63,11 @@ function linkedTo(db: Executor, marketId: string) {
 /**
  * 관련 시장 (#65, ADR-0068): the links between markets, read on a detail and kept by an admin.
  *
- * Owner decisions (ADR-0061 decision 1, item 19; decision 3, the #65 rows): two-way and with no
- * cap; a detail lists the linked markets in RELATED_MARKET_STATUSES — every public status but
- * CANCELLED — whose result is not VOID (ADR-0093 decision 3, the #174 row), in the home's 추천
- * order (`marketOrder`, the one place every market order lives), as the home's cards; only an
- * admin links and unlinks, in any status of either market, and each change records its actor
- * and time alone. A link is read by nothing but these routes: no rule, order, judgement
+ * A link is two-way and an admin may make any number (ADR-0061 decision 1, item 19; decision 3,
+ * the #65 rows); a detail shows at most MARKET_SUGGESTIONS_LIMIT markets (`suggestions`, M15-D4),
+ * the linked ones only when it has no public representative theme. Only an admin links and
+ * unlinks, in any status of either market, and each change records its actor and time alone. A
+ * link is read by nothing but these routes: no rule, order, judgement
  * or settlement path looks at `market_links`, so a link cannot change either market's.
  *
  * A link or an unlink that changes the state writes one `admin_actions` row in the same
@@ -86,98 +82,63 @@ export class RelatedMarketsService {
   constructor(
     private readonly rankingCursors: MarketRankingCursors,
     @Inject(DB) private readonly db: Db,
-    private readonly markets: MarketService,
   ) {}
 
   /**
-   * `GET /markets/:id/related`: a public market's related markets, ordered by 추천 — the 24-hour
-   * volume, then the actual open time, then the id — and keyset-paginated on 추천's own cursor,
-   * whose first page fixes the window as the home's does (market-order.ts). NOT_FOUND for an
-   * unknown market and for a DRAFT or REVIEW one, as the detail and its other sub-resources
-   * answer. A cursor that does not decode serves the first page.
+   * `GET /markets/:id/suggestions` (#445, M15-D4): the other markets of this one's public
+   * representative theme, or the operator's two-way links when it has none — a short themed list
+   * stays short. NOT_FOUND for an unknown market and for a DRAFT or REVIEW one, as the detail.
    *
-   * The linked markets shown are `isRelatedMarketShown`'s: a status in RELATED_MARKET_STATUSES and
-   * an effective result other than VOID — the corrected one once a 판정 오류 사건 is confirmed, else
-   * the market's (#144, 144-5, `effectiveResultSql`) — in whatever status it holds that result —
-   * a PROVISIONAL VOID too, since the result is not a status. `IS DISTINCT FROM`, so a market with
-   * no result yet stays.
-   *
-   * `marketOrder`'s status is `undefined`, "every public status", for what it says about the list
-   * — it can hold ended markets — which only 마감 임박 reads; 추천 does not.
+   * The markets shown: a status in RELATED_MARKET_STATUSES and an effective result other than VOID
+   * — the corrected one once a 판정 오류 사건 is confirmed, else the market's (#144, 144-5,
+   * `effectiveResultSql`) — in whatever status it holds that result — a PROVISIONAL VOID too, since
+   * the result is not a status. `IS DISTINCT FROM`, so a market with no result yet stays. Open ones
+   * first, then the home's 추천 order (`marketOrder`), at most MARKET_SUGGESTIONS_LIMIT, as the
+   * home's cards.
    */
-  async listPublic(
-    marketId: string,
-    cursor: string | undefined,
-    limit: number,
-  ): Promise<Page<MarketSummary>> {
-    await this.markets.requirePublic(marketId);
-    return this.relatedRows(this.db, marketId, { cursor, limit });
-  }
-
-  /** #445. A short themed list stays short. Only a missing public
-   * representative falls back to the operator's two-way links. */
   suggestions(marketId: string): Promise<MarketSuggestions> {
     return this.db.transaction(
       async (tx) => {
-        const { markets } = schema;
+        const { markets, categories, marketJudgementIncidents: incidents } = schema;
         const [source] = await tx
           .select({ theme: publicRepresentativeTheme(sql`${marketId}::uuid`) })
           .from(markets)
           .where(and(eq(markets.id, marketId), isPublicMarket()));
         if (!source) throw new AppError('NOT_FOUND', { message: 'Market not found' });
-        // A change to publication or membership between these two reads
-        // must not expose peers of an unpublished theme.
-        const { items } = await this.relatedRows(tx, marketId, {
-          themeId: source.theme?.id ?? null,
-        });
-        return { items };
+        // One snapshot: a change to publication or membership between these two reads must not
+        // expose peers of an unpublished theme.
+        const order = marketOrder(
+          tx,
+          'recommended',
+          undefined,
+          undefined,
+          this.rankingCursors.codec,
+        );
+        let select = tx
+          .select(marketWithCategory)
+          .from(markets)
+          .innerJoin(categories, eq(categories.id, markets.categoryId))
+          // #144 (144-5): a confirmed 판정 오류 사건's corrected result; UNIQUE `market_id`, so the
+          // join never multiplies a market's row.
+          .leftJoin(incidents, eq(incidents.marketId, markets.id))
+          .$dynamic();
+        if (order.lateral) select = select.crossJoinLateral(order.lateral);
+        const rows = await select
+          .where(
+            and(
+              source.theme ? representedBy(source.theme.id) : linkedTo(tx, marketId),
+              ne(markets.id, marketId),
+              inArray(markets.status, [...RELATED_MARKET_STATUSES]),
+              sql`${effectiveResultSql(markets, incidents)} IS DISTINCT FROM 'VOID'`,
+            ),
+          )
+          .orderBy(desc(eq(markets.status, 'open')), ...order.orderBy)
+          .limit(MARKET_SUGGESTIONS_LIMIT);
+        const items = rows.map((row) => toMarketSummary(row.market, row.category));
+        return { items: await withCardAsks(tx, items) };
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
-  }
-
-  private async relatedRows(
-    db: Executor,
-    marketId: string,
-    mode: { cursor: string | undefined; limit: number } | { themeId: string | null },
-  ): Promise<Page<MarketSummary>> {
-    const { markets, categories, marketJudgementIncidents: incidents } = schema;
-    const suggestions = 'themeId' in mode;
-    const limit = suggestions ? MARKET_SUGGESTIONS_LIMIT : mode.limit;
-    const cursor = suggestions ? undefined : mode.cursor;
-    const order = marketOrder(db, 'recommended', cursor, undefined, this.rankingCursors.codec);
-    let select = db
-      .select({ ...marketWithCategory, order: order.fields })
-      .from(markets)
-      .innerJoin(categories, eq(categories.id, markets.categoryId))
-      // #144 (144-5): a confirmed 판정 오류 사건's corrected result; UNIQUE `market_id`, so the join
-      // never multiplies a market's row.
-      .leftJoin(incidents, eq(incidents.marketId, markets.id))
-      .$dynamic();
-    if (order.lateral) select = select.crossJoinLateral(order.lateral);
-    const rows = await select
-      .where(
-        and(
-          suggestions && mode.themeId ? representedBy(mode.themeId) : linkedTo(db, marketId),
-          ne(markets.id, marketId),
-          inArray(markets.status, [...RELATED_MARKET_STATUSES]),
-          sql`${effectiveResultSql(markets, incidents)} IS DISTINCT FROM 'VOID'`,
-          order.after,
-        ),
-      )
-      .orderBy(...(suggestions ? [desc(eq(markets.status, 'open'))] : []), ...order.orderBy)
-      .limit(suggestions ? limit : limit + 1);
-
-    const hasMore = rows.length > limit;
-    const kept = hasMore ? rows.slice(0, limit) : rows;
-    const last = kept.at(-1);
-    return {
-      items: await withCardAsks(
-        db,
-        kept.map((row) => toMarketSummary(row.market, row.category)),
-      ),
-      nextCursor: hasMore && last ? order.cursorOf(last) : null,
-    };
   }
 
   /**
@@ -312,9 +273,9 @@ export class RelatedMarketsService {
    *
    * Who linked it is the admin's id and current nickname (owner decision 2026-10-17: the screen
    * names the admin by nickname), read from `profiles` here — the link stores the id alone, as
-   * every admin record does. Every account has a profile (trigger 0002) and the linking admin's
-   * account cannot be deleted under a link (RESTRICT); the join is LEFT only so that a missing
-   * profile could never hide a link from the one screen that unlinks it.
+   * every admin record does. Every account has a profile (`create_profile_for_user`) and the
+   * linking admin's account cannot be deleted under a link (RESTRICT); the join is LEFT only so
+   * that a missing profile could never hide a link from the one screen that unlinks it.
    */
   private async adminRows(executor: Executor, marketId: string): Promise<AdminRelatedMarket[]> {
     const { marketLinks, markets, categories, profiles } = schema;

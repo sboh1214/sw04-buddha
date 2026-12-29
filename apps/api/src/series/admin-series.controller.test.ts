@@ -7,10 +7,12 @@ import {
   createScheduledMarket,
   createTheme,
   setReleaseSetting,
+  setSupplyCapStandards,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
 import {
   PRICE_PROTECTION_TICKS_SETTING,
+  draftReviewsSchema,
   seriesDetailSchema,
   seriesListSchema,
   type AdminMarket,
@@ -32,16 +34,34 @@ const origin = 'http://localhost:3000';
 const { adminActions, allowedSources, calendarEvents, markets, profiles } = schema;
 const rule: SeriesRule = {
   title: '한국은행이 {start}부터 {end}까지 기준금리를 내릴까?',
+  description: '{start}부터 {end}까지 열리는 금융통화위원회의 기준금리 결정을 다룹니다.',
+  backgroundLinks: ['https://www.bok.or.kr/portal/history'],
+  yesExplanation: '기준금리를 한 번 이상 내립니다.',
+  noExplanation: '기준금리를 유지하거나 올립니다.',
   yesCondition: '{start}부터 {end}까지 한국은행이 기준금리를 내렸으면 YES',
   noCondition: '{start}부터 {end}까지 한국은행이 기준금리를 내리지 않았으면 NO',
   primarySource: { name: '한국은행', url: 'https://www.bok.or.kr/portal/main/main.do' },
+  fallbackSources: [],
+  fallbackCondition: '',
+  judgementAsOf: '한국은행의 발표 시각을 기준으로 합니다.',
+  longDelayDays: 14,
+  delayHandling: '결정이 {end} 이후로 미뤄지면 무효입니다.',
   tags: ['금리'],
 };
 const revised: SeriesRule = {
   title: '한국은행의 {start}~{end} 기준금리 인하가 있을까?',
+  description: '{start}부터 {end}까지의 기준금리 결정문을 확인합니다.',
+  backgroundLinks: ['https://www.bok.or.kr/portal/history', 'https://www.bok.or.kr/portal/minutes'],
+  yesExplanation: '인하 결정이 한 건 이상입니다.',
+  noExplanation: '인하 결정이 없습니다.',
   yesCondition: '{start}부터 {end}까지 인하 결정이 한 건 이상이면 YES',
   noCondition: '{start}부터 {end}까지 인하 결정이 없으면 NO',
   primarySource: { name: '기준금리 공시', url: 'https://www.bok.or.kr/portal/rates' },
+  fallbackSources: [{ name: '한국은행 보도자료', url: 'https://www.bok.or.kr/portal/press' }],
+  fallbackCondition: '공시가 {end}까지 열리지 않으면 보도자료로 판정합니다.',
+  judgementAsOf: '결정문에 적힌 의결 시각을 기준으로 합니다.',
+  longDelayDays: 30,
+  delayHandling: '{end}까지 결정이 없으면 무효입니다.',
   tags: ['기준금리'],
 };
 const activation = {
@@ -87,6 +107,7 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
         .values({
           title: '기준금리 변동 내역 발표',
           categoryId: fields.categoryId,
+          respondFrom: new Date('2030-06-18T00:00:00Z'),
           startsAt: new Date('2030-07-02T00:00:00Z'),
           endsAt: new Date('2030-07-02T02:00:00Z'),
           updatedBy: actor.id,
@@ -106,6 +127,7 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
     actor = await signUpTestUser(t);
     await grant(actor);
     await completeOnboarding(t.db, { userId: actor.id });
+    await setSupplyCapStandards(t.db, { adminId: actor.id, increase: 20, decrease: 100 });
     const category = await createCategory(t.db, {
       slug: 'economy',
       nameKo: '경제',
@@ -118,7 +140,6 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
         name: '한국은행',
         domain: 'bok.or.kr',
         kind: 'official',
-        method: 'rss',
         expectedIntervalMinutes: 60,
         enabled: false,
         categoryId: category.id,
@@ -279,7 +300,6 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
         name: '내부 공지',
         domain: 'stats.internal',
         kind: 'official',
-        method: 'rss',
         expectedIntervalMinutes: 60,
         enabled: false,
       })
@@ -500,9 +520,17 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
     });
     await conflict(edit(reviewed, path, ack));
     await runSeriesSchedule(t.db, slot);
-    expect(await read(active)).toEqual(reviewed);
+    // Only the time of the last attempt moves. The round waits for a confirmed schedule.
+    const waiting = await read(active);
+    const { draftFailedAt } = waiting.occurrences[0]!;
+    expect(waiting.occurrences[0]).toMatchObject({ draftFailure: 'calendar_changed' });
+    expect(waiting).toEqual({
+      ...reviewed,
+      occurrences: [{ ...reviewed.occurrences[0]!, draftFailedAt }],
+    });
     await conflict(edit(reviewed, draftPath(reviewed)));
-    await detail(confirm(reviewed), 200);
+    const confirmed = await detail(confirm(reviewed), 200);
+    expect(confirmed.occurrences[0]).toMatchObject({ draftFailure: null, draftFailedAt: null });
     await runSeriesSchedule(t.db, slot);
     expect((await read(active)).occurrences[0]).toMatchObject({
       autoCreated: true,
@@ -638,7 +666,6 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
         budgetCoin: '10000',
         maxLossCoin: '5000',
         b: 100,
-        levels: 3,
         quantity: 10,
         safetyTicks: 1,
       },
@@ -659,6 +686,57 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
     expect(await t.db.select().from(schema.themeMarkets)).toEqual([]);
   });
 
+  it('puts the automatic draft in the general review queue, where an admin takes and returns it', async () => {
+    await ensureAutomationAccount(t.db);
+    const active = await activate();
+    const reviews = '/api/v1/admin/draft-reviews';
+    const queue = async () => {
+      const res = await t.app.inject({
+        method: 'GET',
+        url: reviews + '?queue=general',
+        headers: { cookie: actor.cookie },
+      });
+      return draftReviewsSchema.parse(res.json<{ data: unknown }>().data).reviews;
+    };
+    // A draft an admin makes by hand is that admin's own work.
+    expect(await queue()).toEqual([]);
+    await runSeriesSchedule(t.db, slot);
+    const id = (await read(active)).occurrences[0]!.marketId!;
+    const queued = {
+      marketId: id,
+      origin: { kind: 'series', id: active.series.id, title: fields.name },
+      status: 'draft',
+      urgent: false,
+      targetAt: null,
+      overdue: false,
+      reviewer: null,
+      revision: 0,
+    };
+    expect(await queue()).toMatchObject([queued]);
+    // The question's own screen names the series and offers the same review controls.
+    const market = await t.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/markets/' + id,
+      headers: { cookie: actor.cookie },
+    });
+    expect(market.json<{ data: AdminMarket }>().data.seriesDraft).toEqual({
+      seriesId: active.series.id,
+      name: fields.name,
+    });
+    const change = (body: object) =>
+      t.app.inject({
+        method: 'PUT',
+        url: reviews + '/' + id,
+        headers: { origin, cookie: actor.cookie },
+        payload: { expectedAccountId: actor.id, ...body },
+      });
+    expect((await change({ action: 'start', expectedRevision: 0 })).statusCode).toBe(200);
+    expect(await queue()).toMatchObject([{ ...queued, reviewer: { id: actor.id }, revision: 1 }]);
+    const released = await change({ action: 'release', expectedRevision: 1, reason });
+    expect(released.statusCode, released.body).toBe(200);
+    expect(await queue()).toMatchObject([{ ...queued, revision: 2 }]);
+  });
+
   it('warns on every unverified source at creation and on a title-only revision without probing', async () => {
     const original = await draft();
     const id = original.occurrences[0]!.marketId!;
@@ -674,7 +752,10 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
         .from(schema.marketValidationRuns)
         .where(eq(schema.marketValidationRuns.marketId, id))
         .orderBy(asc(schema.marketValidationRuns.contentVersion));
-    expect((await runs())[0]!.checks).toContainEqual(warning);
+    expect((await runs())[0]!.checks).toContainEqual({
+      ...warning,
+      details: ['primarySource', 'backgroundLinks.0'],
+    });
     expect(sourceProbe).not.toHaveBeenCalled();
 
     // Only the ordinary PATCH probes. Its failed primary must stay flagged and the
@@ -751,13 +832,31 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
           noCondition: apply
             ? '2030-06-01부터 2030-06-30까지 인하 결정이 없으면 NO'
             : market.noCondition,
+          description: apply
+            ? '2030-06-01부터 2030-06-30까지의 기준금리 결정문을 확인합니다.'
+            : market.description,
+          yesExplanation: apply ? revised.yesExplanation : market.yesExplanation,
+          noExplanation: apply ? revised.noExplanation : market.noExplanation,
+          fallbackCondition: apply
+            ? '공시가 2030-06-30까지 열리지 않으면 보도자료로 판정합니다.'
+            : '',
+          judgementAsOf: apply ? revised.judgementAsOf : market.judgementAsOf,
+          delayHandling: apply ? '2030-06-30까지 결정이 없으면 무효입니다.' : market.delayHandling,
           contentVersion: market.contentVersion + (apply ? 1 : 0),
         },
       ]);
       const kept = apply ? revised : rule;
-      expect(await t.db.select().from(schema.marketSources)).toMatchObject([
-        { marketId: market.id, priority: 0, ...kept.primarySource },
-      ]);
+      expect(
+        await t.db.select().from(schema.marketSources).orderBy(asc(schema.marketSources.priority)),
+      ).toMatchObject(
+        [kept.primarySource, ...kept.fallbackSources].map((source, priority) => ({
+          marketId: market.id,
+          priority,
+          ...source,
+        })),
+      );
+      expect((await stored()).longDelayDays).toBe(kept.longDelayDays);
+      expect((await stored()).backgroundLinks).toEqual(kept.backgroundLinks);
       expect(await tagNames(market.id)).toEqual(kept.tags);
       const decisions = (await logs()).filter(({ type }) => type === 'series_change_review');
       expect(decisions).toMatchObject([
@@ -786,6 +885,61 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
     const rejected = await detail(review(changed, 'reject'));
     expect(rejected.occurrences).toMatchObject([{ ruleVersion: 1, pendingRuleVersion: null }]);
     expect(await stored()).toEqual(edited);
+  });
+
+  it('lacks only the settings that belong to one market, whoever makes the draft', async () => {
+    await draft();
+    const market = await stored();
+    expect(market).toMatchObject({
+      description:
+        '2030-06-01부터 2030-06-30까지 열리는 금융통화위원회의 기준금리 결정을 다룹니다.',
+      backgroundLinks: rule.backgroundLinks,
+      yesExplanation: rule.yesExplanation,
+      noExplanation: rule.noExplanation,
+      fallbackCondition: '',
+      judgementAsOf: rule.judgementAsOf,
+      longDelayDays: rule.longDelayDays,
+      delayHandling: '결정이 2030-06-30 이후로 미뤄지면 무효입니다.',
+    });
+    const [run] = await t.db.select().from(schema.marketValidationRuns);
+    expect(run!.checks.find(({ check }) => check === 'requiredItems')?.details).toEqual([
+      'priceProtection',
+      'liquidity',
+      'assignedAdmin',
+    ]);
+  });
+
+  it('blocks a rule that would replace manually edited sources', async () => {
+    const original = await draft();
+    const primarySource = { name: '한국은행 공보', url: 'https://www.bok.or.kr/portal/notice' };
+    const edited = await patchDraft(original, { primarySource });
+    const changed = await detail(edit(original, '/rule', { rule: revised }), 200);
+    await conflict(review(changed, 'apply'));
+    expect(await stored()).toEqual(edited);
+  });
+
+  it('shows why the daily run made no draft until a draft or a new rule answers it', async () => {
+    await ensureAutomationAccount(t.db);
+    const failed = async (active: SeriesDetail) => {
+      await runSeriesSchedule(t.db, slot);
+      const row = (await read(active)).occurrences[0]!;
+      expect(row).toMatchObject({ marketId: null, draftFailure: 'category_not_allowed' });
+      expect(Date.parse(row.draftFailedAt!)).toBeLessThanOrEqual(Date.now());
+    };
+    const active = await activate();
+    await t.db.update(schema.categories).set({ autoGenerationAllowed: false });
+    await failed(active);
+    const changed = await detail(edit(active, '/rule', { rule: revised }), 200);
+    expect(changed.occurrences[0]).toMatchObject({ draftFailure: null, draftFailedAt: null });
+    await failed(active);
+    // An admin may still make it by hand.
+    const made = await detail(edit(changed, draftPath(changed)));
+    expect(made.occurrences[0]).toMatchObject({
+      marketStatus: 'draft',
+      autoCreated: false,
+      draftFailure: null,
+      draftFailedAt: null,
+    });
   });
 
   it('blocks a rule that would replace manually edited tags despite an unchanged content version', async () => {

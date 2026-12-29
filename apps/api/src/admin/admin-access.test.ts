@@ -53,13 +53,10 @@ const adminRoutes = routes.filter((route) => isAdminPath(route.path));
  */
 const OPERATION_RECORDS = [
   'GET /admin/trading-anomalies',
-  'GET /admin/fill-classifications/requests',
+  'GET /admin/fill-classifications',
   'GET /admin/treasury/history',
-  'GET /admin/treasury/issue-requests',
   'GET /admin/audit-failures',
   'GET /admin/release-settings/changes',
-  // #331: the release setting change requests, with who asked and who decided (ADR-0175).
-  'GET /admin/release-settings/change-requests',
   'GET /admin/admins/changes',
   'GET /admin/notices/:noticeId/actions',
   'GET /admin/notices/:noticeId/revisions',

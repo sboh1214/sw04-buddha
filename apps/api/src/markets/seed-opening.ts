@@ -3,10 +3,8 @@ import {
   liquidityPresetPinKey,
   readSemanticReviews,
   schema,
-  seedDraftContentEditedSql,
   seedDraftEventSql,
   seedDraftOpenMovedSql,
-  seedScheduledEventSql,
   type Db,
 } from '@buddha/db';
 import {
@@ -35,21 +33,7 @@ import {
   type OpenItemsInput,
   type SeedOpeningState,
 } from '@buddha/shared';
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  inArray,
-  isNull,
-  max,
-  min,
-  ne,
-  or,
-  sql,
-  type SQL,
-} from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, max, min, ne, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { keysetPredicate } from '../common/keyset.js';
 import { type Page } from '../wallet/wallet.service.js';
@@ -60,17 +44,14 @@ import { blockedSources, datedEvidence, undated } from './review-evidence.js';
 
 /**
  * 시드 시장 일괄 개장 (ADR-0213; ADR-0227) as the admin screen and the prepare read it: which seed
- * markets — the seed's drafts as it inserted them (ADR-0227, `seedDraftEventSql`, 내용 버전 1, no
- * liquidity version, no content edit an admin record shows, `seedDraftContentEditedSql`, and no
- * scheduled open an admin moved, `seedDraftOpenMovedSql`) and the 개장 예정 markets a seed
- * before it made (ADR-0210, `seedScheduledEventSql`) — the prepare would take and why not the
- * others (`SeedOpeningState`), the batches the prepare left — told by `bulkBatchId` in their
+ * markets — the seed's drafts as it inserted them (ADR-0227, `seedDraftEventSql`, 내용 버전 1 and
+ * no scheduled open an admin moved, `seedDraftOpenMovedSql`) — the prepare would take and why not
+ * the others (`SeedOpeningState`), the batches the prepare left — told by `bulkBatchId` in their
  * `market_review` requests' immutable payload — and a batch's pending reviews for the approving
  * admin. MarketAdminService's prepare asks the same questions of one market under its lock
- * (`isSeedDraftMarket`, `hasPendingMarketRequest`, `seedOpeningMissingItems`,
- * `seedOpeningValidation`), so what the screen counts is what the prepare refuses. No state is the
- * reader's: the tool is one admin's since ADR-0227 (ADR-0219, M15-D40), so who reads it, who
- * created and who edited a market change nothing.
+ * (`isSeedDraftMarket`, `seedOpeningMissingItems`, `seedOpeningValidation`), so what the screen
+ * counts is what the prepare refuses. No state is the reader's: the tool is one admin's (ADR-0227,
+ * M15-D40), so who reads it, who created and who edited a market change nothing.
  *
  * The states are computed here in memory over the seed's markets — at most the ~550 the seed
  * inserts — from one read of each table they need, never one statement per market.
@@ -93,16 +74,11 @@ const {
 } = schema;
 
 function seedCandidate() {
-  return or(
-    and(
-      eq(markets.status, 'draft'),
-      eq(markets.contentVersion, 1),
-      isNull(markets.currentLiquidityVersion),
-      seedDraftEventSql(marketEvents),
-      sql`NOT ${seedDraftOpenMovedSql(markets.id)}`,
-      sql`NOT ${seedDraftContentEditedSql(markets.id)}`,
-    ),
-    and(eq(markets.status, 'scheduled'), seedScheduledEventSql(marketEvents)),
+  return and(
+    eq(markets.status, 'draft'),
+    eq(markets.contentVersion, 1),
+    seedDraftEventSql(marketEvents),
+    sql`NOT ${seedDraftOpenMovedSql(markets.id)}`,
   );
 }
 
@@ -230,31 +206,7 @@ export async function pendingBatchPin(
   return { liquidityVersion: row.liquidityVersion };
 }
 
-/**
- * Whether an approval request of any kind targets the market and waits (`touched`, ADR-0213 결정
- * 3): a `market_cancel` above all, which a prepare would otherwise leave to refuse later on a
- * market that left the SCHEDULED state it was asked on. News, links and conflict declarations are
- * no request and change nothing the review reads, so they do not count.
- */
-export async function hasPendingMarketRequest(
-  executor: Executor,
-  marketId: string,
-): Promise<boolean> {
-  const [row] = await executor
-    .select({ id: approvalRequests.id })
-    .from(approvalRequests)
-    .where(
-      and(
-        eq(approvalRequests.targetType, 'market'),
-        eq(approvalRequests.targetId, marketId),
-        eq(approvalRequests.status, 'pending'),
-      ),
-    )
-    .limit(1);
-  return row !== undefined;
-}
-
-/** What `seedOpeningMissingItems` reads of a seed market the tool takes (a draft or 개장 예정). */
+/** What `seedOpeningMissingItems` reads of a seed draft the tool takes. */
 export interface SeedOpeningMarketFacts {
   row: MarketRow;
   sources: MarketSources;
@@ -278,7 +230,7 @@ function seedOpeningOpenItemsInput(
   const { row } = facts;
   return {
     title: row.title,
-    legacyOpenItems: row.legacyOpenItems,
+    seedDraftExempt: row.seedDraftExempt,
     ...ruleItemsOf(row, facts.sources),
     ...timesOf(row),
     scheduledOpenAt: scheduledOpenAt.toISOString(),
@@ -329,11 +281,7 @@ export function seedOpeningValidation(
   };
 }
 
-/**
- * The first `SeedOpeningState` that holds (`SEED_OPENING_STATES` order). Never `no_approver`: the
- * tool's two-admin turn is gone (ADR-0227, ADR-0219 I-5), and the value stays in the contract
- * alone.
- */
+/** The first `SeedOpeningState` that holds (`SEED_OPENING_STATES` order). */
 export function seedOpeningStateOf(input: {
   touched: boolean;
   closeAt: Date;
@@ -357,15 +305,13 @@ export interface SeedOpeningMarket extends AdminSeedOpeningCandidate {
 
 /**
  * Every seed market the tool takes under the category (`underCategory`), the earliest close first:
- * a seed draft whose content is still the seed's (its status event the seed's insert, 내용 버전 1,
- * no liquidity version or record of a content edit — one before migration 0089 moved no version —
+ * a seed draft whose content is still the seed's (its status event the seed's insert, 내용 버전 1
  * and no scheduled open an admin moved — ADR-0227 I-2: a draft changed since goes through the
- * single review, `isSeedDraftMarket` under the prepare's lock), and a seed 개장 예정 market
- * of a seed before ADR-0227 (ADR-0210). Each with its state: `touched`, then the close within the
- * margin of `now` (the scheduled open the screen will enter is unknown here, so now stands for it),
- * then the open items at that scheduled open (`gap`, `ticks`), then the 자동 검증's date error and
- * its warnings there (`seedOpeningValidation`). A later scheduled open may still find a date at or
- * before it: the prepare checks again with the one it takes.
+ * single review, `isSeedDraftMarket` under the prepare's lock). Each with its state: `touched`,
+ * then the close within the margin of `now` (the scheduled open the screen will enter is unknown
+ * here, so now stands for it), then the open items at that scheduled open (`gap`, `ticks`), then
+ * the 자동 검증's date error and its warnings there (`seedOpeningValidation`). A later scheduled open
+ * may still find a date at or before it: the prepare checks again with the one it takes.
  */
 export async function readSeedOpeningMarkets(
   executor: Executor,
@@ -436,20 +382,6 @@ export async function readSeedOpeningMarkets(
     else held.fallbackSources.push(source);
     sources.set(row.marketId, held);
   }
-  const touched = new Set(
-    (
-      await executor
-        .selectDistinct({ marketId: approvalRequests.targetId })
-        .from(approvalRequests)
-        .where(
-          and(
-            eq(approvalRequests.targetType, 'market'),
-            inArray(approvalRequests.targetId, ids),
-            eq(approvalRequests.status, 'pending'),
-          ),
-        )
-    ).map((row) => row.marketId),
-  );
 
   return rows.map((row) => {
     const market = row.market;
@@ -475,7 +407,7 @@ export async function readSeedOpeningMarkets(
       ...semanticFindings(reviews.get(market.id)),
     });
     const state = seedOpeningStateOf({
-      touched: touched.has(market.id) || reviews.get(market.id)?.status === 'pending',
+      touched: reviews.get(market.id)?.status === 'pending',
       closeAt: market.closeAt,
       now: input.now,
       scheduledOpenAt: null,
@@ -653,7 +585,7 @@ export async function otherBatchPreparer(
 
 /**
  * A `market_review` request as the approve checks it against the batch and the market, with the
- * payload whose 내용 버전 the approval names (`recordedContentVersion`, #399).
+ * payload whose 내용 버전 the approval names (`recordedContentVersionSchema`, #399).
  */
 export interface SeedOpeningRequest {
   kind: string;
@@ -749,12 +681,11 @@ function liquidityOf<
   T extends {
     budgetCoin: bigint;
     maxLossCoin: bigint;
-    supplyIncreaseCap: number | null;
-    supplyDecreaseCap: number | null;
-    trialCap: number | null;
+    supplyIncreaseCap: number;
+    supplyDecreaseCap: number;
+    trialCap: number;
   },
->(liquidity: T | null) {
-  if (liquidity === null) return null;
+>(liquidity: T) {
   const { supplyIncreaseCap, supplyDecreaseCap, ...rest } = liquidity;
   return {
     ...rest,
@@ -770,7 +701,7 @@ function liquidityOf<
  * pages (`listMarketReviews`), each with the liquidity version its request pins — the payload's
  * `liquidityVersion`, the one the approval's allocation checks; in REVIEW the market's current one,
  * as a market in REVIEW whose request a batch opened takes no new liquidity version (#404, ADR-0226
- * I-9: `pendingBatchPin`) — with the six values and the reason it was recorded with, and its 중복
+ * I-9: `pendingBatchPin`) — with its values and the reason it was recorded with, and its 중복
  * count — the other unfinished markets with the same YES condition (trimmed) and event deadline,
  * none while either is blank (`sameConditionMarkets` in market-review.ts).
  */
@@ -813,10 +744,8 @@ export async function listSeedOpeningReviews(
         budgetCoin: marketLiquidityVersions.budgetCoin,
         maxLossCoin: marketLiquidityVersions.maxLossCoin,
         b: marketLiquidityVersions.b,
-        levels: marketLiquidityVersions.levels,
         quantity: marketLiquidityVersions.quantity,
         safetyTicks: marketLiquidityVersions.safetyTicks,
-        m15Rules: marketLiquidityVersions.m15Rules,
         supplyIncreaseCap: marketLiquidityVersions.supplyIncreaseCap,
         supplyDecreaseCap: marketLiquidityVersions.supplyDecreaseCap,
         trialCap: marketLiquidityVersions.trialCap,
@@ -832,7 +761,7 @@ export async function listSeedOpeningReviews(
     .innerJoin(categories, eq(categories.id, markets.categoryId))
     .leftJoin(requesterProfile, eq(requesterProfile.userId, approvalRequests.requestedBy))
     .leftJoin(creatorProfile, eq(creatorProfile.userId, markets.createdBy))
-    .leftJoin(
+    .innerJoin(
       marketLiquidityVersions,
       and(
         eq(marketLiquidityVersions.marketId, markets.id),
@@ -864,9 +793,7 @@ export async function listSeedOpeningReviews(
   const last = kept.at(-1);
   const pins = await readLiquidityPresetPins(
     db,
-    kept.flatMap((row) =>
-      row.liquidity ? [{ marketId: row.marketId, version: row.liquidity.version }] : [],
-    ),
+    kept.map((row) => ({ marketId: row.marketId, version: row.liquidity.version })),
   );
   return {
     items: kept.map((row) => ({
@@ -881,14 +808,12 @@ export async function listSeedOpeningReviews(
       createdBy: actor(row.createdBy, row.creatorNickname),
       requestedBy: actor(row.requestedBy, row.requesterNickname),
       requestedAt: row.requestedAt.toISOString(),
-      liquidity: row.liquidity
-        ? {
-            ...liquidityOf(row.liquidity)!,
-            preset: pins.get(
-              liquidityPresetPinKey({ marketId: row.marketId, version: row.liquidity.version }),
-            ),
-          }
-        : null,
+      liquidity: {
+        ...liquidityOf(row.liquidity),
+        preset: pins.get(
+          liquidityPresetPinKey({ marketId: row.marketId, version: row.liquidity.version }),
+        )!,
+      },
       sameConditionCount: row.sameConditionCount,
     })),
     nextCursor:

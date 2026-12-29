@@ -56,8 +56,7 @@ export function toPosition(row: PositionRow, market: MarketRef): Position {
 
 /**
  * The caller's own positions (M3 design 3.5), which the portfolio reads, and its settlement
- * records (#124). The orders and fills are OrderService's (#119): the direct AMM trade and its
- * one-fill order read are gone (#125).
+ * records (#124). The orders and fills are OrderService's (#119).
  */
 @Injectable()
 export class TradeService {

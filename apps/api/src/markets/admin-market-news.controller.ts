@@ -36,7 +36,7 @@ import { MarketNewsService } from './market-news.service.js';
  * 관련 소식 (#82, ADR-0184; owner answers 82-2, 82-3, 82-5, 82-6, 82-7, 82-10): one admin adds,
  * edits and deletes a market's news items by hand — no outside collection (82-2), one market per
  * item, the market from the path alone (82-3: a body's `marketId` is stripped), the actor and the
- * time recorded and nothing else (82-6: no reason, no second admin's approval — `admin_actions`
+ * time recorded and nothing else (82-6: no reason — `admin_actions`
  * `market_news_create`·`market_news_update`·`market_news_delete`, admin-audit.test), and only while
  * the market is scheduled, open or paused and before its close by the database clock (82-7; a
  * delete too — after the close the items are shown only). Every write answers the market's items

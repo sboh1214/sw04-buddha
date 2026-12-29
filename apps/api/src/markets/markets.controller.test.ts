@@ -5,7 +5,7 @@
  * with its fills (#121: 시장가격 and its time, the price a day ago, volume, participants; the
  * recent fills and the chart read the fills themselves). Skips when TEST_* are unset.
  */
-import { clockTimestamp, type FillRow, schema, withdrawSeedScheduledMarket } from '@buddha/db';
+import { clockTimestamp, type FillRow, schema } from '@buddha/db';
 import {
   closeMarketEarly,
   createCategory,
@@ -16,12 +16,10 @@ import {
   TEST_MM_TRADING_LIQUIDITY,
   createMarket,
   createOpenedMarket,
-  createSeedScheduledMarket,
   createSupplementedMarket,
   createUser,
   fundMarketMakerFunds,
   openOrderIntake,
-  passMarketClose,
   placeTestOrder,
   type CreateFillRecordInput,
   type PlaceTestOrderInput,
@@ -41,6 +39,7 @@ import {
   PUBLIC_MARKET_STATUSES,
   RULE_ITEMS,
   homeMarketsSchema,
+  type HomeMarkets,
   marketSummarySchema,
   type PriceSeries,
   floorToMinute,
@@ -70,7 +69,6 @@ const chartPoint = (fill: FillRow) => ({
   quantity: fill.qty,
   ts: fill.createdAt.toISOString(),
   pYesBp: fill.yesPriceCoin * 100,
-  trigger: 'trade',
 });
 
 describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
@@ -174,10 +172,8 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
       traderCount: 0,
       resolvedResult: null,
     });
-    // Nothing of the direct AMM (#125), and nothing the public must not see (PLAN 7.1).
-    for (const field of ['pYesBp', 'qYes', 'liquidityB', 'reserveCoin', 'createdBy']) {
-      expect(page.data[0]).not.toHaveProperty(field);
-    }
+    // Nothing the public must not see (PLAN 7.1).
+    expect(page.data[0]).not.toHaveProperty('createdBy');
 
     const closedPage = (await get('/api/v1/markets?status=closed')).json<ListPage>();
     expect(closedPage.data.map((row) => row.id)).toEqual([closed.id]);
@@ -202,6 +198,8 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     const b = await market();
     const regular = await market();
     const stale = await market();
+    // The home has its sections only past six tradable markets, `a` paused below too.
+    for (let i = 0; i < 4; i += 1) await market();
     const now = (await clockTimestamp(t.db)).getTime();
     const expiresAt = new Date(now + HOUR_MS);
     const place = (row: typeof a, slot: number | null) => ({
@@ -221,9 +219,9 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
         { ...place(stale, 2), expiresAt: new Date(now) },
       ]);
     const featured = async () => {
-      const result = await get('/api/v1/featured-markets');
+      const result = await get('/api/v1/home-markets');
       expect(result.statusCode).toBe(200);
-      return result.json<{ data: { items: MarketSummary[] } }>().data.items;
+      return result.json<{ data: HomeMarkets }>().data.featured;
     };
     const leads = await featured();
     expect(leads.map((item) => item.id)).toEqual([b.id, a.id]);
@@ -322,8 +320,7 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
       const live = near.map((row) => row.id);
       expect(ids(sections.featured)).toEqual([live[2], live[0]]);
       expect(sections.featured[1]?.bestAsks).toEqual({ yes: 63, no: null });
-      const leads = await get('/api/v1/featured-markets');
-      expect(leads.json()).toEqual({ data: { items: sections.featured } });
+      expect(sections.featured.map((row) => row.operatorRecommendation?.slot)).toEqual([1, 3]);
       expect(ids(sections.closing)).toEqual([live[1], ...live.slice(3, 8)]);
       expect(sections.closing[0]).not.toHaveProperty('operatorRecommendation');
       expect(sections.closing[1]?.operatorRecommendation?.slot).toBeNull();
@@ -552,8 +549,7 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
   it('lists a market past its close time until someone closes it (A-M3-31)', async () => {
     // The list filters on status alone, so a market whose close time has passed keeps its
     // `open` status until the worker's close job (or its per-minute scan) closes it — no admin
-    // can since #114 — and it stays listed, first under `closing`. If a later milestone hides it
-    // here, this is the assertion that says so out loud.
+    // can — and it stays listed, first under `closing`.
     const expired = await market({
       title: '마감 시각이 지난 시장',
       closeAt: new Date(Date.now() - 60_000),
@@ -616,9 +612,9 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     expect(tooLong.statusCode).toBe(400);
   });
 
-  it('lists the seed 개장 예정 markets under status=scheduled by category and soonest close, page by page (ADR-0210)', async () => {
+  it('lists the 개장 예정 markets under status=scheduled by category and soonest close, page by page (ADR-0210)', async () => {
     // The home's 개장 예정 list: SCHEDULED, `sort=closing`, a top-level or a leaf category or
-    // none. A seed market (no scheduled open, either seed shape) lists as an approved one does.
+    // none.
     const now = floorToMinute(Date.now());
     const weather = await createCategory(t.db, { slug: 'weather', nameKo: '날씨' });
     const temperature = await createCategory(t.db, {
@@ -631,24 +627,19 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
       nameKo: '태풍',
       parentId: weather.id,
     });
-    const seed = (categoryId: number, days: number, shape: 'created' | 'promoted' = 'created') =>
-      createSeedScheduledMarket(t.db, {
-        createdBy: creatorId,
+    const opensAt = new Date(now + HOUR_MS);
+    const scheduled = (categoryId: number, days: number) =>
+      market({
+        status: 'scheduled',
         categoryId,
-        shape,
+        scheduledOpenAt: opensAt,
         closeAt: new Date(now + days * DAY_MS),
       });
-    const cold = await seed(temperature.id, 3);
-    const colder = await seed(temperature.id, 3, 'promoted');
-    const storm = await seed(typhoons.id, 2, 'promoted');
-    const topLevel = await seed(weather.id, 5);
-    const rate = await seed(category.id, 1);
-    const approved = await market({
-      status: 'scheduled',
-      categoryId: temperature.id,
-      scheduledOpenAt: new Date(now + DAY_MS),
-      closeAt: new Date(now + 4 * DAY_MS),
-    });
+    const cold = await scheduled(temperature.id, 3);
+    const colder = await scheduled(temperature.id, 3);
+    const storm = await scheduled(typhoons.id, 2);
+    const topLevel = await scheduled(weather.id, 5);
+    const rate = await scheduled(category.id, 1);
     await market({ categoryId: temperature.id, closeAt: new Date(now + 2 * DAY_MS) });
     await market({ status: 'draft', categoryId: temperature.id });
     // Soonest close first, the id breaking the tie (the two closing on day 3).
@@ -659,9 +650,9 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
         return res.json<ListPage>().data.map((row) => row.id);
       });
 
-    expect(await ids('')).toEqual([rate.id, storm.id, ...tie, approved.id, topLevel.id]);
-    expect(await ids('&category=weather')).toEqual([storm.id, ...tie, approved.id, topLevel.id]);
-    expect(await ids('&category=temperature')).toEqual([...tie, approved.id]);
+    expect(await ids('')).toEqual([rate.id, storm.id, ...tie, topLevel.id]);
+    expect(await ids('&category=weather')).toEqual([storm.id, ...tie, topLevel.id]);
+    expect(await ids('&category=temperature')).toEqual(tie);
     expect(await ids('&category=typhoons')).toEqual([storm.id]);
     expect(await ids('&category=economy')).toEqual([rate.id]);
     for (const query of ['', '&category=weather', '&category=temperature']) {
@@ -669,25 +660,16 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
         await ids(query),
       );
     }
-    // The card: SCHEDULED with no scheduled open — nothing to show as 예정 개장.
     const card = (await get('/api/v1/markets?status=scheduled&sort=closing&category=typhoons'))
       .json<ListPage>()
       .data.at(0);
     expect(card).toMatchObject({
       id: storm.id,
       status: 'scheduled',
-      scheduledOpenAt: null,
+      scheduledOpenAt: opensAt.toISOString(),
       lastPrice: null,
       category: { slug: 'typhoons', nameKo: '태풍' },
     });
-
-    // Withdrawn at its close by the worker: a draft, out of the list and its detail gone.
-    expect((await get(`/api/v1/markets/${storm.id}`)).statusCode).toBe(200);
-    await passMarketClose(t.db, storm.id);
-    const withdrawn = await t.db.transaction((tx) => withdrawSeedScheduledMarket(tx, storm.id));
-    expect(withdrawn.withdrawn).toBe(true);
-    expect((await get(`/api/v1/markets/${storm.id}`)).statusCode).toBe(404);
-    expect(await ids('&category=typhoons')).toEqual([]);
   });
 
   it('searches a tag by its exact name, case and spaces aside, beside the title partial match (#17)', async () => {
@@ -965,13 +947,10 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     return opened(a) === opened(b) ? byId(b, a) : opened(b) > opened(a) ? 1 : -1;
   };
 
-  it('paginates every sort without gaps or repeats across 27 markets with ties', async () => {
+  it('paginates every sort without gaps or repeats across 26 markets with ties', async () => {
     // Ties on every key — the 24-hour volume, the open time and the close time — so a page
     // boundary falls inside a tie for each order: the id half of the keyset is what keeps it
-    // from skipping or repeating a row. One public market has no open time and no fill: 신규 puts
-    // it last, and so does 추천 here only because it is untraded — the open time is 추천's
-    // tie-break, so it is last among the markets of its own 24-hour volume (the next test has a
-    // traded one ahead of untraded ones). Pages of 7 over 27 rows end inside a tie on each key.
+    // from skipping or repeating a row. Pages of 7 over 26 rows end inside a tie on each key.
     const now = await clockTimestamp(t.db);
     const base = now.getTime();
     const taker = (await createUser(t.db)).user.id;
@@ -1000,11 +979,9 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
         });
       }
     }
-    const unopened = await market({ openAt: null, closeAt: new Date(base + 2 * DAY_MS) });
-    volume.set(unopened.id, 0n);
     await market({ status: 'draft' }); // never listed, whatever the sort
     const open = (await t.db.select().from(schema.markets)).filter((row) => row.status === 'open');
-    expect(open).toHaveLength(27);
+    expect(open).toHaveLength(26);
 
     const expected = {
       recommended: [...open]
@@ -1026,13 +1003,10 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
         .sort((a, b) => a.closeAt.getTime() - b.closeAt.getTime() || byId(a, b))
         .map((row) => row.id),
     };
-    expect(expected.recommended.at(-1)).toBe(unopened.id);
-    expect(expected.newest.at(-1)).toBe(unopened.id);
-
     for (const sort of MARKET_SORTS) {
       const ids = await walk(`/api/v1/markets?sort=${sort}&limit=7`);
-      expect({ sort, count: ids.length }).toEqual({ sort, count: 27 });
-      expect({ sort, unique: new Set(ids).size }).toEqual({ sort, unique: 27 });
+      expect({ sort, count: ids.length }).toEqual({ sort, count: 26 });
+      expect({ sort, unique: new Set(ids).size }).toEqual({ sort, unique: 26 });
       expect({ sort, ids }).toEqual({ sort, ids: expected[sort] });
       // Every public status, where 마감 임박 pages on its group and the signed close time
       // (ADR-0066): with nothing ended, the same order through the same ties.
@@ -1058,50 +1032,39 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     await fill(old.id, 1_000_000n, 2 * DAY_MS);
     const fresh = await market({ openAt: new Date(now - 3 * DAY_MS) });
     await fill(fresh.id, 300n, 60_000);
-    // No fill at all: 0, ordered among themselves by the actual open time, latest first, and the
-    // one with none last.
+    // No fill at all: 0, ordered among themselves by the actual open time, latest first.
     const openedLater = await market({ openAt: new Date(now - HOUR_MS) });
     const openedEarlier = await market({ openAt: new Date(now - 2 * HOUR_MS) });
-    // No open time: after every market of its volume that has one, then by the id. Three of them,
-    // so a page of one ends on an unopened market with another still to come and its cursor says
-    // `null` for the open time (`CURSOR_NULL`); one of them traded, so such a cursor also falls
-    // between two volumes. No public market lacks an open time on today's paths (market-order.ts),
-    // so this is the one place the NULL cursor reaches the database.
-    const unopenedTraded = await market({ openAt: null });
-    await fill(unopenedTraded.id, 300n, 60_000);
-    const unopened = [await market({ openAt: null }), await market({ openAt: null })]
+    // A fill of another status's market changes nothing here.
+    const closed = await market({ status: 'closed', openAt: new Date(now - 3 * DAY_MS) });
+    await fill(closed.id, 9_000n, 60_000);
+
+    const expected = [recent.id, fresh.id, openedLater.id, openedEarlier.id, old.id];
+    const page = (await get('/api/v1/markets?sort=recommended')).json<ListPage>();
+    expect(page.data.map((row) => row.id)).toEqual(expected);
+    expect(await walk('/api/v1/markets?sort=recommended&limit=1')).toEqual(expected);
+    // No open time (개장 예정): after every market of its volume that has one, then by the id.
+    // Three of them, so a page of one ends on an unopened market with another still to come and
+    // its cursor says `null` for the open time (`CURSOR_NULL`). Page by page each is there exactly
+    // once, the walk carrying on past every one of them — a NULL cursor read as any time at all
+    // would repeat or loop.
+    const unopened = [
+      await market({ status: 'scheduled' }),
+      await market({ status: 'scheduled' }),
+      await market({ status: 'scheduled' }),
+    ]
       .map((row) => row.id)
       .sort()
       .reverse();
-    // A fill of another status's market changes nothing here.
-    const closed = await market({ status: 'closed' });
-    await fill(closed.id, 9_000n, 60_000);
-
-    const expected = [
-      recent.id,
-      fresh.id,
-      unopenedTraded.id,
-      openedLater.id,
-      openedEarlier.id,
-      old.id,
-      ...unopened,
-    ];
-    const page = (await get('/api/v1/markets?sort=recommended')).json<ListPage>();
-    expect(page.data.map((row) => row.id)).toEqual(expected);
-    // Page by page, the same order: each unopened market exactly once, the walk carrying on past
-    // every one of them — a NULL cursor read as any time at all would repeat or loop.
-    const paged = await walkPages('/api/v1/markets?sort=recommended&limit=1');
-    expect(paged.ids).toEqual(expected);
+    const paged = await walkPages('/api/v1/markets?status=all&sort=recommended&limit=1');
+    expect(paged.ids).toEqual([closed.id, ...expected, ...unopened]);
     const unopenedCursors = paged.cursors
       .map((cursor) =>
         t.app.get(MarketRankingCursors).codec.open('recommended', cursor)!.split('_'),
       )
       .filter((parts) => parts[4] === CURSOR_NULL)
       .map((parts) => ({ volume: parts[3], id: parts[5] }));
-    expect(unopenedCursors).toEqual([
-      { volume: '300', id: unopenedTraded.id },
-      { volume: '0', id: unopened[0] },
-    ]);
+    expect(unopenedCursors).toEqual(unopened.slice(0, 2).map((id) => ({ volume: '0', id })));
     // The card still carries the lifetime volume the detail shows; 추천 only orders by the day's.
     expect(page.data.find((row) => row.id === old.id)?.volumeCoin).toBe('1000000');
     // The status filter applies as before.
@@ -1224,26 +1187,26 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     // Made first, opened last: an admin who opens a draft a week after writing it.
     const madeFirst = await market({ openAt: new Date(now - HOUR_MS) });
     const madeSecond = await market({ openAt: new Date(now - 2 * HOUR_MS) });
-    const unopened = [await market({ openAt: null })];
+    const unopened = [await market({ status: 'scheduled' })];
     const madeLast = await market({ openAt: new Date(now - 3 * HOUR_MS) });
     expect(madeLast.createdAt.getTime()).toBeGreaterThanOrEqual(madeFirst.createdAt.getTime());
-    // No open time: after every market that has one, by the id. Three, so pages of one end on an
-    // unopened market with more to come, and the cursor says `null` for its open time
+    // No open time (개장 예정): after every market that has one, by the id. Three, so pages of one
+    // end on an unopened market with more to come, and the cursor says `null` for its open time
     // (`CURSOR_NULL`, '-infinity' in the predicate): the walk must carry on past each one, once.
-    unopened.push(await market({ openAt: null }), await market({ openAt: null }));
+    unopened.push(await market({ status: 'scheduled' }), await market({ status: 'scheduled' }));
     const unopenedIds = unopened
       .map((row) => row.id)
       .sort()
       .reverse();
 
-    const { ids, cursors } = await walkPages('/api/v1/markets?sort=newest&limit=1');
+    const { ids, cursors } = await walkPages('/api/v1/markets?status=all&sort=newest&limit=1');
     expect(ids).toEqual([madeFirst.id, madeSecond.id, madeLast.id, ...unopenedIds]);
     expect(cursors.filter((cursor) => cursor.startsWith(`${CURSOR_NULL}_`))).toEqual(
       unopenedIds.slice(0, 2).map((id) => `${CURSOR_NULL}_${id}`),
     );
   });
 
-  it('reads 신규 off markets_status_open_at_id_idx, its cursor an Index Cond (migration 0024)', async () => {
+  it('reads 신규 off markets_status_open_at_id_idx, its cursor an Index Cond', async () => {
     // The index holds `coalesce(open_at, '-infinity')` and market-order.ts spells the same
     // expression in another package; if the two drifted apart the planner could no longer use
     // the index, and a deep page would scan every open market before it. A handful of rows
@@ -1431,46 +1394,38 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
       longDelayDays: 30,
       delayHandling: '취소·연기·자료 미발표 처리',
     });
-    expect(detail).not.toHaveProperty('rules');
-    // A market from before #400 (ADR-0221) answers its three new items blank, never absent.
-    const before400 = await market({
-      slug: 'before-400-market',
-      legacyOpenItems: true,
+    // A seed market (ADR-0221) answers its three added items blank, never absent.
+    const seeded = await market({
+      slug: 'seeded-market',
+      seedDraftExempt: true,
       yesExplanation: '',
       noExplanation: '',
       judgementAsOf: '',
     });
     expect(
-      (await get(`/api/v1/markets/${before400.slug}`)).json<{ data: Market }>().data,
+      (await get(`/api/v1/markets/${seeded.slug}`)).json<{ data: Market }>().data,
     ).toMatchObject({ yesExplanation: '', noExplanation: '', judgementAsOf: '' });
     // #401 (ADR-0222): a market without 근거 링크 answers an empty list, never absent.
     const unlinked = await market({ slug: 'no-links-market', backgroundLinks: [] });
     expect(
       (await get(`/api/v1/markets/${unlinked.slug}`)).json<{ data: Market }>().data.backgroundLinks,
     ).toEqual([]);
-    expect(detail).not.toHaveProperty('resolutionSource');
     // A card carries none of them (the detail does).
     const [card] = (await get(`/api/v1/markets?q=${encodeURIComponent('한글 시장')}`)).json<{
       data: MarketSummary[];
     }>().data;
     expect(card!.id).toBe(open.id);
     for (const item of RULE_ITEMS) expect(card).not.toHaveProperty(item);
-    // A market with no source row and no fallback reads null and '없음' (an empty list).
-    const bare = await market({ primarySource: null, longDelayDays: null, eventDeadline: null });
+    // A market with no fallback reads '없음' (an empty list).
+    const bare = await market();
     expect((await get(`/api/v1/markets/${bare.id}`)).json<{ data: Market }>().data).toMatchObject({
-      primarySource: null,
       fallbackSources: [],
       fallbackCondition: '',
-      longDelayDays: null,
-      eventDeadline: null,
     });
-    expect(detail).not.toHaveProperty('voidedAt');
     // Nothing of the admin detail's open-items check.
     expect(detail).not.toHaveProperty('missingOpenItems');
-    // PLAN 7.1: no author on the public detail; and nothing of the direct AMM (#125).
-    for (const field of ['createdBy', 'pYesBp', 'qYes', 'qNo', 'liquidityB', 'reserveCoin']) {
-      expect(detail).not.toHaveProperty(field);
-    }
+    // PLAN 7.1: no author on the public detail.
+    expect(detail).not.toHaveProperty('createdBy');
     expect(detail).toMatchObject({ lastPrice: null, lastFillAt: null, lastPrice24hAgo: null });
 
     const bySlug = await get(`/api/v1/markets/${encodeURIComponent('한글-시장-2026')}`);
@@ -1569,30 +1524,19 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     });
     // Nothing of the admin's: the gap its lead close was checked against is AdminMarket's.
     expect(detail).not.toHaveProperty('leadCloseGapMinutes');
-    // '없음' and a market from before #22 read null; nothing is converted (D4).
+    // An announcement of '없음' reads null.
     const none = await market({ scheduledAnnouncementAt: null });
-    const legacy = await market({ blankTimes: true });
     expect((await get(`/api/v1/markets/${none.id}`)).json<{ data: Market }>().data).toMatchObject({
       scheduledAnnouncementAt: null,
       judgementTimeZone: 'Asia/Seoul',
     });
-    expect((await get(`/api/v1/markets/${legacy.id}`)).json<{ data: Market }>().data).toMatchObject(
-      {
-        scheduledOpenAt: null,
-        scheduledAnnouncementAt: null,
-        scheduledJudgementAt: null,
-        judgementTimeZone: null,
-        judgementDelayed: false,
-      },
-    );
     // The card carries the detail's 예정 개장 시각 (#61, ADR-0136; ADR-0135 decision 2 A3): the
-    // same instant, null before #22, and on a SCHEDULED market — the one status it draws it in.
+    // same instant, and on a SCHEDULED market — the one status it draws it in.
     const upcoming = await market({ status: 'scheduled', scheduledOpenAt: minute(at(2)) });
     const listed = (await get('/api/v1/markets?status=all&limit=100')).json<ListPage>().data;
     const opensOf = (id: string) => listed.find((row) => row.id === id)?.scheduledOpenAt;
     expect(opensOf(live.id)).toBe(detail.scheduledOpenAt);
     expect(opensOf(live.id)).toBe(times.scheduledOpenAt.toISOString());
-    expect(opensOf(legacy.id)).toBeNull();
     expect(listed.find((row) => row.id === upcoming.id)).toMatchObject({
       status: 'scheduled',
       openAt: null,
@@ -1602,7 +1546,7 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     // '판정 지연' (#173 item 11, ADR-0098): CLOSED with the scheduled judgement passed, on the
     // server's clock at the read — no operator record needed. A display, not a status: the card
     // carries it so it needs no time of its own; an open market past its close (A-M3-31), a
-    // closed one before its judgement, a judged one and one with no judgement never read it.
+    // closed one before its judgement and a judged one never read it.
     const late = await market({ status: 'closed', closeAt: at(-3), scheduledJudgementAt: at(-1) });
     const due = await market({ status: 'closed', closeAt: at(-1), scheduledJudgementAt: at(1) });
     const lingering = await market({
@@ -1617,13 +1561,11 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
       closeAt: at(-3),
       scheduledJudgementAt: at(-2),
     });
-    const undated = await market({ status: 'closed', closeAt: at(-3), blankTimes: true });
     const expected = new Map([
       [late.id, true],
       [due.id, false],
       [lingering.id, false],
       [judged.id, false],
-      [undated.id, false],
     ]);
     const cards = (await get('/api/v1/markets?status=all&limit=100')).json<ListPage>().data;
     for (const [id, delayed] of expected) {
@@ -1636,11 +1578,11 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     // No list filters by it (ADR-0095 8-6): the closed list holds a delayed market and one that
     // is not, under the one status.
     const closed = (await get('/api/v1/markets?status=closed')).json<ListPage>().data;
-    expect(closed.map((row) => row.id).sort()).toEqual([late.id, due.id, undated.id].sort());
+    expect(closed.map((row) => row.id).sort()).toEqual([late.id, due.id].sort());
     expect(closed.every((row) => row.status === 'closed')).toBe(true);
   });
 
-  it('shows the current rule version and every version, the newest first, naming nobody; none before the open or for a market opened before #80', async () => {
+  it('shows the current rule version and every version, the newest first, naming nobody; none before the open', async () => {
     // #80, ADR-0101 (ADR-0093 decision 3 '#80 보충의 형태'): v1 from the open, one more per
     // approved supplement; each with its full text, the items it changed, the reason and the time.
     const detailOf = async (idOrSlug: string) => {
@@ -1648,12 +1590,12 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
       expect(res.statusCode).toBe(200);
       return { body: res.body, market: res.json<{ data: Market }>().data };
     };
-    // Never opened, or opened before #80 (D4): no version, an empty history.
+    // Not opened yet: no version, an empty history.
     const scheduled = await market({ status: 'scheduled' });
-    const legacy = await market({ status: 'open' });
-    for (const id of [scheduled.id, legacy.id]) {
-      expect((await detailOf(id)).market).toMatchObject({ ruleVersion: null, ruleVersions: [] });
-    }
+    expect((await detailOf(scheduled.id)).market).toMatchObject({
+      ruleVersion: null,
+      ruleVersions: [],
+    });
     // v1 at the open: the text the review locked, no reason, nothing changed.
     const { market: opened } = await createOpenedMarket(t.db, {
       createdBy: creatorId,
@@ -1924,8 +1866,8 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     // The chart is the fills: each one's YES value at its time, a trade point, nothing for the
     // open.
     expect((await series(`/api/v1/markets/${m.id}/ticks?resolution=raw`)).points).toEqual([
-      { fillId: rows[1]!.id, quantity: 1, ts: firstAt, pYesBp: 6_000, trigger: 'trade' },
-      { fillId: rows[0]!.id, quantity: 1, ts: secondAt, pYesBp: 5_500, trigger: 'trade' },
+      { fillId: rows[1]!.id, quantity: 1, ts: firstAt, pYesBp: 6_000 },
+      { fillId: rows[0]!.id, quantity: 1, ts: secondAt, pYesBp: 5_500 },
     ]);
     const latest = await series(`/api/v1/markets/${m.id}/ticks`);
     expect(latest.tradeCount).toBe(2);
@@ -2117,7 +2059,7 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     }
 
     // Twice the cap exactly: the stride is 2 and the newest tick is off a grid anchored at
-    // the oldest row, which is where the answer used to come back one point over the maximum.
+    // the oldest row: the answer must still not be one point over the maximum.
     const dense = await market();
     const denseTotal = TICKS_MAX_POINTS * 2;
     await writeHistory(
@@ -2406,10 +2348,10 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     const [actual] = await writeHistory(open.id, [{ at: tickAt, yes: 40 }]);
 
     // A client paging backwards asks for history older than the market itself. Both
-    // resolutions must answer the window that was asked for, and answer it empty: `to` used
-    // to be pulled UP to the defaulted `from`, so the grid pinned a boundary at the market's
-    // opening and served a point NEWER than the requested `to` while `raw` — which filters on
-    // the untouched `query.to` — served nothing for the very same request.
+    // resolutions must answer the window that was asked for, and answer it empty: with `to`
+    // pulled UP to the defaulted `from`, the grid would pin a boundary at the market's opening
+    // and serve a point NEWER than the requested `to` while `raw` — which filters on the
+    // untouched `query.to` — serves nothing for the very same request.
     const before = iso(open.openAt!.getTime() - DAY_MS);
     for (const resolution of ['1h', 'raw'] as const) {
       const older = await series(

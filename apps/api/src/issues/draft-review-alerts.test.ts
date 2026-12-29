@@ -65,7 +65,8 @@ describe.skipIf(!hasTestDb())('urgent draft review notifications (#444)', () => 
           title: '자료 발표 일정',
           keywords: ['자료 발표'],
           categoryId,
-          startsAt: new Date('2026-08-31T14:05:00Z'),
+          respondFrom: new Date('2026-08-31T14:05:00Z'),
+          startsAt: new Date(endsAt.getTime() - 60_000),
           endsAt,
           updatedBy: first,
         })
@@ -81,7 +82,7 @@ describe.skipIf(!hasTestDb())('urgent draft review notifications (#444)', () => 
   const recipients = async () =>
     (await t.db.select().from(adminAlertDeliveries)).map((row) => row.recipientId).sort();
   const delayed = (id: string, at: Date) =>
-    t.db.transaction((tx) => nextAllowedReviewDelivery(tx, draft.runId, id, at));
+    t.db.transaction((tx) => nextAllowedReviewDelivery(tx, draft.id, id, at));
 
   it('keeps one durable initial fanout and one reminder, even across concurrent scans and restarts', async () => {
     await urgent();
@@ -91,11 +92,11 @@ describe.skipIf(!hasTestDb())('urgent draft review notifications (#444)', () => 
       {
         type: 'draft_review_ready',
         urgency: 'urgent',
-        params: { marketId: draft.id, runId: draft.runId, issueId: draft.issueId },
+        params: { marketId: draft.id, issueId: draft.issueId },
       },
     ]);
     expect(await recipients()).toEqual([first, second].sort());
-    expect(await readDraftReview(t.db, draft.runId)).toMatchObject({
+    expect(await readDraftReview(t.db, draft.id)).toMatchObject({
       urgent: true,
       targetAt: kst(11, '08:15').toISOString(),
     });
@@ -117,7 +118,7 @@ describe.skipIf(!hasTestDb())('urgent draft review notifications (#444)', () => 
     await tick(kst(11, '23:00'));
     await tick(kst(12, '07:59'));
     expect(await alerts()).toEqual([]);
-    expect(await readDraftReview(t.db, draft.runId)).toMatchObject({
+    expect(await readDraftReview(t.db, draft.id)).toMatchObject({
       urgent: true,
       targetAt: kst(12, '08:15').toISOString(),
     });
@@ -147,7 +148,7 @@ describe.skipIf(!hasTestDb())('urgent draft review notifications (#444)', () => 
   it('does not page a past event’s admins at night for a historical article', async () => {
     await duty(new Date('2026-09-02T00:00:00Z'));
     await tick(kst(11, '23:11'));
-    expect(await readDraftReview(t.db, draft.runId)).toMatchObject({ urgent: true });
+    expect(await readDraftReview(t.db, draft.id)).toMatchObject({ urgent: true });
     expect(await alerts()).toEqual([]);
     expect(await delayed(first, kst(12, '01:00'))).toEqual(kst(12, '08:00'));
     await tick(kst(12, '08:00'));
@@ -202,7 +203,7 @@ describe.skipIf(!hasTestDb())('urgent draft review notifications (#444)', () => 
   it('carries only the remaining operating minutes across a night', async () => {
     await urgent();
     await tick(kst(11, '22:55'));
-    expect(await readDraftReview(t.db, draft.runId)).toMatchObject({
+    expect(await readDraftReview(t.db, draft.id)).toMatchObject({
       targetAt: kst(12, '08:10').toISOString(),
     });
     await tick(kst(11, '23:05'));
@@ -220,7 +221,7 @@ describe.skipIf(!hasTestDb())('urgent draft review notifications (#444)', () => 
         await t.db
           .update(draftReviews)
           .set({ reviewerId: first, startedAt: kst(11, '10:05'), revision: 1 })
-          .where(eq(draftReviews.runId, draft.runId));
+          .where(eq(draftReviews.marketId, draft.id));
       else
         await t.db
           .update(issueDraftRuns)
@@ -235,7 +236,7 @@ describe.skipIf(!hasTestDb())('urgent draft review notifications (#444)', () => 
   it('lists an ordinary validated draft without alerts and escalates on admin intake once', async () => {
     await tick(kst(11, '08:00'));
     expect(await alerts()).toEqual([]);
-    expect(await readDraftReview(t.db, draft.runId)).toMatchObject({
+    expect(await readDraftReview(t.db, draft.id)).toMatchObject({
       urgent: false,
       targetAt: null,
     });
@@ -243,7 +244,7 @@ describe.skipIf(!hasTestDb())('urgent draft review notifications (#444)', () => 
     const promote = () =>
       t.db.transaction((tx) => promoteUrgentReviews(tx, [draft.issueId], kst(11, '08:05')));
     await Promise.all([promote(), promote()]);
-    expect(await readDraftReview(t.db, draft.runId)).toMatchObject({ urgent: true });
+    expect(await readDraftReview(t.db, draft.id)).toMatchObject({ urgent: true });
     expect(await t.db.select().from(draftReviews)).toHaveLength(1);
     expect(await alerts()).toHaveLength(1);
     expect(await recipients()).toEqual([first, second].sort());
@@ -251,10 +252,10 @@ describe.skipIf(!hasTestDb())('urgent draft review notifications (#444)', () => 
 
   it('rechecks ordinary drafts when a calendar match becomes available after validation', async () => {
     await tick(kst(11, '20:00'));
-    expect(await readDraftReview(t.db, draft.runId)).toMatchObject({ urgent: false });
+    expect(await readDraftReview(t.db, draft.id)).toMatchObject({ urgent: false });
     await duty();
     await tick(kst(11, '23:05'));
-    expect(await readDraftReview(t.db, draft.runId)).toMatchObject({
+    expect(await readDraftReview(t.db, draft.id)).toMatchObject({
       urgent: true,
       targetAt: kst(12, '08:15').toISOString(),
     });

@@ -10,7 +10,7 @@ import { CollectionAdminService } from './collection-admin.service.js';
 
 /**
  * 허용 출처와 관심 키워드 (#434, ADR-0233): the admins' lists the collector (#438) and the
- * classifier (#441) are to read through @buddha/db's readers. DbModule and RedisModule are imported
+ * classifier (#441) read through @buddha/db's readers. DbModule and RedisModule are imported
  * for AdminGuard, which reads the role through the Redis cache and is instantiated in the module
  * that declares the controller.
  */

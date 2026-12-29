@@ -49,7 +49,7 @@ const TARGET_TYPE = 'user';
 
 /**
  * Both role-change types, written as the literal predicate of the partial index
- * `admin_actions_role_change_created_at_id_idx` (migration 0021) so the planner can prove the
+ * `admin_actions_role_change_created_at_id_idx` so the planner can prove the
  * history query is inside it.
  */
 const IS_ROLE_CHANGE: SQL = sql`${schema.adminActions.type} IN ('admin_grant', 'admin_revoke')`;
@@ -64,7 +64,7 @@ export function roleChangeNotAllowed(reason: AdminRoleChangeRefusal): AppError {
     email_not_verified: 'Only an account with a verified email can become an admin',
     phone_not_verified: 'Only an account that has verified its mobile number can become an admin',
     not_admin: 'The account is not an admin',
-    min_admins: `A revoke may not leave fewer than ${String(MIN_ADMINS)} admins`,
+    min_admins: 'The last admin cannot be revoked',
   };
   return new AppError('ROLE_CHANGE_NOT_ALLOWED', {
     message: messages[reason],
@@ -180,15 +180,14 @@ export class AdminAccountsService {
   }
 
   /**
-   * Makes `userId` an admin: refused (ROLE_CHANGE_NOT_ALLOWED) for an admin, an unverified email
-   * or an account that has not completed the SMS verification (ADR-0069 decision 4 #58,
-   * ADR-0070; owner decision 2026-10-13 for the rest). No other admin's approval: the two-person
-   * rule does not cover role changes. An account its member closed (#140) is refused first as
-   * ACCOUNT_CLOSED — its address is unverified then, and `email_not_verified` would tell the
+   * Makes `userId` an admin: refused (ROLE_CHANGE_NOT_ALLOWED) for an admin, an unverified email or
+   * an account that has not completed the SMS verification (ADR-0069 decision 4 #58, ADR-0070;
+   * owner decision 2026-10-13 for the rest). An account its member closed (#140) is refused first
+   * as ACCOUNT_CLOSED — its address is unverified then, and `email_not_verified` would tell the
    * operator to wait for a verification that never comes. A closure takes the admin-roles lock
    * (shared) before it closes, so under this exclusive one the read sees a closure committed. An
-   * operating account (the 운영 마켓메이커, #115) is never an admin: it answers NOT_FOUND, as an id
-   * that is no account does, before any other reason.
+   * operating account (the 운영 마켓메이커, #115) is never an admin: it answers NOT_FOUND, as an id that
+   * is no account does, before any other reason.
    *
    * The grant cancels the account's resting orders as 취소 완료(관리자 권한) at its instant (#143,
    * ADR-0120; a held market's wait for its recovery) and, last in the transaction, writes the
@@ -215,8 +214,8 @@ export class AdminAccountsService {
         .from(schema.user)
         .innerJoin(schema.profiles, eq(schema.profiles.userId, schema.user.id))
         // Admin rights are apart from the account's type (ADR-0107 결정 4 #115), but only a
-        // person's account takes them: the role lives on the profile an operating account never
-        // has (migration 0059), and the one rule says so here too.
+        // person's account takes them: the role lives on the profile an operating account never has
+        // (`profiles_human_account`), and the one rule says so here too.
         .where(and(eq(schema.user.id, userId), isHumanAccountTypeSql(schema.user.accountType)))
         .limit(1)
         .for('update', { of: schema.profiles, noWait: true });
@@ -268,8 +267,8 @@ export class AdminAccountsService {
   }
 
   /**
-   * Takes the admin role from `userId` — the actor's own included — unless fewer than MIN_ADMINS
-   * admins would remain (ROLE_CHANGE_NOT_ALLOWED `min_admins`), and deletes every session of the
+   * Takes the admin role from `userId` — the actor's own included — unless no admin would remain
+   * (MIN_ADMINS, ROLE_CHANGE_NOT_ALLOWED `min_admins`), and deletes every session of the
    * account in the same transaction: every session that exists when the revoke commits is ended.
    * A self-revoke answers before the actor's cookie stops working: its session is gone once this
    * commits.

@@ -48,8 +48,8 @@ const REFUSAL_MESSAGES: Readonly<
   [STATUS.notAwaitingJudgement]:
     'A judgement delay is recorded on a market awaiting its judgement: closed or provisional',
   [STATUS.notDelayed]:
-    'The market’s judgement is not delayed: a closed market before its scheduled judgement ' +
-    '(or with none), or a provisional one before its dispute deadline or held by nothing',
+    'The market’s judgement is not delayed: a closed market before its scheduled judgement, or a ' +
+    'provisional one before its dispute deadline or held by nothing',
   [NEXT_REVIEW.notAfterNow]: 'The next review time must be after now',
   [NEXT_REVIEW.tooFarAhead]: `The next review time must be at most ${String(MAX_DAYS)} days after now`,
 };
@@ -87,7 +87,7 @@ function isNotifiedDelay(
  * 판정 지연 기록 (#142, ADR-0106; ADR-0093 decision 1 #173 items 2·7·11·13, decision 2 #172 item
  * 14, decision 3 '#142 지연 사유', decision 4, the owner's answers of 2026-11-03 (1)–(4);
  * market-judgement-delay.ts in @buddha/shared and @buddha/db): one admin, at once and alone — no
- * approval request, no role re-read and no registrant exclusion, as a pause (#173 item 2) — records
+ * approval request, and no role re-read, as a pause (#173 item 2) — records
  * why a market's judgement is late and when it is next reviewed. Each record is a new one: the
  * earlier ones stay as its history, none is edited or withdrawn (owner answer (4)), and the public
  * detail shows the current one (`Market.judgementDelay`). Nothing of the market changes — no

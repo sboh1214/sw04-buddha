@@ -9,6 +9,7 @@ import {
   createMarketPause,
   createOpenedMarket,
   createUser,
+  decideMarketMakerSettings,
   openOrderIntake,
   placeTestOrder,
   setReleaseSetting,
@@ -16,8 +17,9 @@ import {
 } from '@buddha/db/test';
 import {
   MARKET_MAKER_HALT_AT_BP_SETTING,
+  MARKET_MAKER_REQUIRED_SETTINGS,
+  resumeAllMarketMakersResultSchema,
   stopAllMarketMakersResultSchema,
-  type ReleaseSettingChangeResult,
 } from '@buddha/shared';
 import { and, eq } from 'drizzle-orm';
 import {
@@ -40,11 +42,11 @@ import { MarketMakerStopAllService } from './market-maker-stop-all.service.js';
 
 const origin = 'http://localhost:3000';
 const url = '/api/v1/admin/market-makers/stop-all';
-const settings = '/api/v1/admin/release-settings';
+const resumeUrl = '/api/v1/admin/market-makers/resume-all';
 const { key } = MARKET_MAKER_HALT_AT_BP_SETTING;
 const reason = 'PRIVATE_BOT_STOP';
 
-describe.skipIf(!hasTestInfra)('global market maker stop (#422)', () => {
+describe.skipIf(!hasTestInfra)('global market maker stop and restart (#422)', () => {
   let t: TestApp;
   let admin: TestUser;
   let book: MockInstance<MarketPublisher['publishBook']>;
@@ -86,11 +88,9 @@ describe.skipIf(!hasTestInfra)('global market maker stop (#422)', () => {
     expect(response.statusCode, response.body).toBe(200);
     return stopAllMarketMakersResultSchema.parse(response.json<{ data: unknown }>().data);
   }
-  const actions = () =>
-    t.db
-      .select()
-      .from(schema.adminActions)
-      .where(eq(schema.adminActions.type, 'market_maker_stop_all'));
+  const actions = (
+    type: 'market_maker_stop_all' | 'market_maker_resume_all' = 'market_maker_stop_all',
+  ) => t.db.select().from(schema.adminActions).where(eq(schema.adminActions.type, type));
   const changes = () =>
     t.db
       .select()
@@ -115,24 +115,27 @@ describe.skipIf(!hasTestInfra)('global market maker stop (#422)', () => {
     return posted.order.id;
   }
 
-  async function requestHaltValue(value: number) {
-    const response = await t.app.inject({
-      method: 'PATCH',
-      url: `${settings}/${key}`,
-      headers: { origin, cookie: admin.cookie },
-      payload: { expectedAccountId: admin.id, reason: '재검토', status: 'test', value },
+  /** `전체 봇 다시 켜기` from the revision on screen, unless named. */
+  const resume = async (overrides: Record<string, unknown> = {}, who = admin) =>
+    t.app.inject({
+      method: 'POST',
+      url: resumeUrl,
+      headers: { origin, cookie: who.cookie },
+      payload: {
+        expectedAccountId: who.id,
+        reason: '  원인 해결  ',
+        expectedUpdatedAt: (await halt())?.updatedAt.toISOString() ?? null,
+        ...overrides,
+      },
     });
+  async function resumed() {
+    const response = await resume();
     expect(response.statusCode, response.body).toBe(200);
-    const change = response.json<{ data: ReleaseSettingChangeResult }>().data;
-    expect(change.outcome).toBe('requested');
-    return (who: TestUser) =>
-      t.app.inject({
-        method: 'POST',
-        url: `${settings}/change-requests/${change.request!.id}/approve`,
-        headers: { origin, cookie: who.cookie },
-        payload: { expectedAccountId: who.id, reason: '확인했습니다' },
-      });
+    return resumeAllMarketMakersResultSchema.parse(response.json<{ data: unknown }>().data);
   }
+  const others = Object.values(MARKET_MAKER_REQUIRED_SETTINGS)
+    .map((setting) => setting.key)
+    .filter((other) => other !== key);
 
   it('requires the signed-in, onboarded administrator, account match and only a storable reason', async () => {
     const payload = { expectedAccountId: admin.id, reason };
@@ -195,7 +198,7 @@ describe.skipIf(!hasTestInfra)('global market maker stop (#422)', () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it('stops with one admin, audits once per setting change and keeps restoration under review', async () => {
+  it('stops with one admin, and audits once per setting change', async () => {
     await setReleaseSetting(t.db, { key, status: 'approved', value: 9000, adminId: admin.id });
     expect(await stopped()).toEqual({ stoppedMarkets: 0, cancelledOrders: 0, heldMarkets: 0 });
     expect(await halt()).toMatchObject({ status: 'undecided', value: null, updatedBy: admin.id });
@@ -207,8 +210,6 @@ describe.skipIf(!hasTestInfra)('global market maker stop (#422)', () => {
       payload: {
         key,
         reason,
-        path: 'one_admin',
-        basis: 'undecided_stop',
         before: { status: 'approved', value: 9000 },
         after: { status: 'undecided', value: null },
       },
@@ -219,31 +220,11 @@ describe.skipIf(!hasTestInfra)('global market maker stop (#422)', () => {
     ]);
     expect(book).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
-    const second = await makeAdmin();
-    const approve = await requestHaltValue(9000);
-    expect((await approve(admin)).statusCode).toBe(409);
-    expect(await halt()).toMatchObject({ status: 'undecided', value: null });
-    const approved = await approve(second);
-    expect(approved.statusCode, approved.body).toBe(200);
-    expect(await halt()).toMatchObject({ status: 'test', value: 9000, updatedBy: second.id });
-  });
-
-  it('invalidates an earlier request to loosen the halt stage', async () => {
-    const second = await makeAdmin();
-    await setReleaseSetting(t.db, { key, status: 'test', value: 9000, adminId: admin.id });
-    const approve = await requestHaltValue(9500);
-    await stopped();
-    const stale = await approve(second);
-    expect(stale.statusCode, stale.body).toBe(409);
-    expect(stale.json()).toMatchObject({
-      error: { code: 'RELEASE_SETTING_NOT_ALLOWED', details: { reason: 'stale' } },
-    });
-    expect(await halt()).toMatchObject({ status: 'undecided', value: null });
   });
 
   it('reports an asset refusal and rolls back the setting when aggregate bid locks disagree', async () => {
     await openOrderIntake(t.db, { adminId: admin.id });
-    const { market } = await createOpenedMarket(t.db, { m15Rules: true });
+    const { market } = await createOpenedMarket(t.db);
     const id = await postOrder(market.id, (await marketMakerAccountId(t.db))!);
     await withLedgerGuardsOff(async (client) => {
       await client.query(
@@ -266,8 +247,8 @@ describe.skipIf(!hasTestInfra)('global market maker stop (#422)', () => {
 
   it('commits cancellation before publishing, retaining member and held orders', async () => {
     await openOrderIntake(t.db, { adminId: admin.id });
-    const marketId = (await createOpenedMarket(t.db, { m15Rules: true })).market.id;
-    const held = (await createOpenedMarket(t.db, { m15Rules: false })).market.id;
+    const marketId = (await createOpenedMarket(t.db)).market.id;
+    const held = (await createOpenedMarket(t.db)).market.id;
     const bot = (await marketMakerAccountId(t.db))!;
     const member = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
     const first = await postOrder(marketId, bot);
@@ -289,9 +270,9 @@ describe.skipIf(!hasTestInfra)('global market maker stop (#422)', () => {
     expect(refresh).toHaveBeenCalledExactlyOnceWith(marketId, runtime!.generation);
   });
 
-  it('cleans up legacy quotes even if the halt stage was already withdrawn', async () => {
+  it('cancels the quotes left even if the halt ratio was already undecided', async () => {
     await openOrderIntake(t.db, { adminId: admin.id });
-    const marketId = (await createOpenedMarket(t.db, { m15Rules: false })).market.id;
+    const marketId = (await createOpenedMarket(t.db)).market.id;
     const id = await postOrder(marketId, (await marketMakerAccountId(t.db))!);
     await setReleaseSetting(t.db, { key, status: 'undecided', value: null, adminId: admin.id });
     const before = await changes();
@@ -316,5 +297,98 @@ describe.skipIf(!hasTestInfra)('global market maker stop (#422)', () => {
     expect(await actions()).toEqual([]);
     expect(book).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { status: 'approved', value: 9_700 },
+    { status: 'test', value: 8_000 },
+  ] as const)('puts back the $status ratio the stop replaced', async ({ status, value }) => {
+    await decideMarketMakerSettings(t.db, admin.id);
+    await setReleaseSetting(t.db, { key, status: 'approved', value: 9_000, adminId: admin.id });
+    await setReleaseSetting(t.db, { key, status, value, adminId: admin.id });
+    await stopped();
+    expect(await resumed()).toEqual({
+      haltAtBp: value,
+      status,
+      settings: { status: 'ready', keys: [] },
+    });
+    expect(await halt()).toMatchObject({ status, value, updatedBy: admin.id });
+    expect((await changes()).at(-1)).toMatchObject({
+      adminId: admin.id,
+      payload: {
+        key,
+        reason: '원인 해결',
+        before: { status: 'undecided', value: null },
+        after: { status, value },
+      },
+    });
+    expect(await actions('market_maker_resume_all')).toMatchObject([
+      {
+        adminId: admin.id,
+        targetType: 'release_setting',
+        targetId: key,
+        payload: { reason: '원인 해결', haltAtBp: value, status },
+      },
+    ]);
+  });
+
+  it('starts from the launch ratio when none was decided, naming the settings that still stop every bot', async () => {
+    const launch = MARKET_MAKER_HALT_AT_BP_SETTING.launch;
+    expect(await stopped()).toMatchObject({ stoppedMarkets: 0 });
+    expect(await resumed()).toEqual({
+      haltAtBp: launch,
+      status: 'approved',
+      settings: { status: 'undecided', keys: others },
+    });
+    expect(await halt()).toMatchObject({ status: 'approved', value: launch });
+  });
+
+  it('refuses a restart with nothing stopped, and one of a stop the screen has not shown', async () => {
+    await setReleaseSetting(t.db, { key, status: 'approved', value: 9_000, adminId: admin.id });
+    const refusedWith = (response: Awaited<ReturnType<typeof resume>>, why: string) => {
+      expect(response.statusCode, response.body).toBe(409);
+      expect(response.json()).toMatchObject({
+        error: { code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED', details: { reason: why } },
+      });
+    };
+    refusedWith(await resume(), 'not_stopped');
+    await stopped();
+    const seen = (await halt())!.updatedAt.toISOString();
+    expect((await resume()).statusCode).toBe(200);
+    // The second click finds the bots on.
+    refusedWith(await resume({ expectedUpdatedAt: seen }), 'not_stopped');
+    // Another stop since: an old screen does not undo it.
+    await stopped();
+    const before = { halt: await halt(), changes: await changes() };
+    refusedWith(await resume({ expectedUpdatedAt: seen }), 'stale');
+    refusedWith(await resume({ expectedUpdatedAt: null }), 'stale');
+    expect({ halt: await halt(), changes: await changes() }).toEqual(before);
+    expect(await actions('market_maker_resume_all')).toHaveLength(1);
+  });
+
+  it('restarts once when two admins do it together', async () => {
+    const second = await makeAdmin();
+    await setReleaseSetting(t.db, { key, status: 'approved', value: 9_000, adminId: admin.id });
+    await stopped();
+    const answers = await Promise.all([resume(), resume({}, second)]);
+    expect(answers.map((response) => response.statusCode).sort()).toEqual([200, 409]);
+    expect(await actions('market_maker_resume_all')).toHaveLength(1);
+    expect(await halt()).toMatchObject({ status: 'approved', value: 9_000 });
+  });
+
+  it('takes a restart from an admin only, with a reason and a revision', async () => {
+    await stopped();
+    expect((await resume({}, await signUpTestUser(t))).statusCode).toBe(403);
+    expect((await resume({ expectedAccountId: 'another' })).statusCode).toBe(403);
+    for (const overrides of [
+      { expectedAccountId: undefined },
+      { reason: undefined },
+      { reason: '  ' },
+      { expectedUpdatedAt: undefined },
+      { value: 9_000 },
+    ])
+      expect((await resume(overrides)).statusCode).toBe(400);
+    expect(await halt()).toBeUndefined();
+    expect(await actions('market_maker_resume_all')).toEqual([]);
   });
 });

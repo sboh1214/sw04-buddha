@@ -4,24 +4,17 @@ import {
   adminMarketMakerSchema,
   approveMarketMakerTrialBodySchema,
   cursorQuerySchema,
-  decideMarketMakerControlBodySchema,
   expandMarketMakerTrialBodySchema,
-  expectedAccountBodySchema,
+  increaseMarketMakerBudgetBodySchema,
   marketMakerControlExecutionSchema,
-  marketMakerControlRequestSchema,
-  marketMakerControlRequestsQuerySchema,
   marketMakerControlWriteSchema,
-  requestMarketMakerControlBodySchema,
   applyMarketMakerSettingsBodySchema,
   switchMarketMakerBodySchema,
   uuidParamSchema,
   type ApproveMarketMakerTrialBody,
   type CursorQuery,
-  type DecideMarketMakerControlBody,
   type ExpandMarketMakerTrialBody,
-  type ExpectedAccountBody,
-  type MarketMakerControlRequestsQuery,
-  type RequestMarketMakerControlBody,
+  type IncreaseMarketMakerBudgetBody,
   type ApplyMarketMakerSettingsBody,
   type SwitchMarketMakerBody,
 } from '@buddha/shared';
@@ -43,35 +36,6 @@ import { MarketMakerControlService } from './market-maker-control.service.js';
 @UseGuards(SessionGuard, AdminGuard, OnboardedGuard)
 export class MarketMakerControlController {
   constructor(private readonly controls: MarketMakerControlService) {}
-  @Get('control-requests')
-  @ApiOperation({
-    operationId: 'adminListMarketMakerControls',
-    summary: 'Read fixed market maker control requests',
-  })
-  @ApiPageOf(marketMakerControlRequestSchema)
-  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
-  async list(
-    @Param('marketId', { schema: uuidParamSchema }) marketId: string,
-    @Query({ schema: marketMakerControlRequestsQuerySchema })
-    query: MarketMakerControlRequestsQuery,
-  ) {
-    const page = await this.controls.list(query, marketId);
-    return new ApiPage(page.items, { nextCursor: page.nextCursor });
-  }
-  @Get('control-requests/:requestId')
-  @ApiOperation({
-    operationId: 'adminGetMarketMakerControl',
-    summary: 'Read a request and current private market maker snapshot',
-  })
-  @ApiData(marketMakerControlWriteSchema)
-  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
-  get(
-    @Param('marketId', { schema: uuidParamSchema }) marketId: string,
-    @Param('requestId', { schema: uuidParamSchema }) requestId: string,
-  ) {
-    return this.controls.get(marketId, requestId);
-  }
-
   @Get('control-history')
   @ApiOperation({
     operationId: 'adminListMarketMakerControlHistory',
@@ -148,7 +112,6 @@ export class MarketMakerControlController {
     'FORBIDDEN',
     'ONBOARDING_REQUIRED',
     'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
     'MARKET_MAKER_CONTROL_NOT_ALLOWED',
     'TRANSACTION_BUSY',
   )
@@ -158,7 +121,7 @@ export class MarketMakerControlController {
     @Body({ schema: switchMarketMakerBodySchema }) body: SwitchMarketMakerBody,
   ) {
     assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.controls.applyImmediate(admin.id, marketId, body);
+    return this.controls.apply(admin.id, marketId, body);
   }
   @Post('settings')
   @HttpCode(200)
@@ -166,7 +129,7 @@ export class MarketMakerControlController {
     operationId: 'adminApplyMarketMakerSettings',
     summary: 'Apply one group of market maker settings with a recorded reason',
     description:
-      'Cancels existing maker orders and requires a passing market reconciliation before saving a new liquidity version. Change b alone on a paused market. Omitted limits are retained. Funding and protection settings use separate actions.',
+      'Cancels existing maker orders and requires a passing market reconciliation before saving a new liquidity version. Change b alone on a paused market. The body holds the whole set. Funding and protection settings use separate actions.',
   })
   @ApiData(marketMakerControlWriteSchema)
   @ApiErrors(
@@ -174,7 +137,6 @@ export class MarketMakerControlController {
     'FORBIDDEN',
     'ONBOARDING_REQUIRED',
     'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
     'MARKET_MAKER_CONTROL_NOT_ALLOWED',
     'TRANSACTION_BUSY',
   )
@@ -184,13 +146,15 @@ export class MarketMakerControlController {
     @Body({ schema: applyMarketMakerSettingsBodySchema }) body: ApplyMarketMakerSettingsBody,
   ) {
     assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.controls.applyImmediate(admin.id, marketId, body);
+    return this.controls.apply(admin.id, marketId, body);
   }
-  @Post('control-requests')
+  @Post('increase')
   @HttpCode(200)
   @ApiOperation({
-    operationId: 'adminRequestMarketMakerControl',
-    summary: 'Request a fixed two-person market maker control',
+    operationId: 'adminIncreaseMarketMakerBudget',
+    summary: 'Add Coin from the treasury to one market maker with evidence of its demand',
+    description:
+      'Cancels existing maker orders, requires a passing market reconciliation, transfers the Coin from the treasury and saves a new liquidity version in one transaction. The loss limit, the realized loss and the total already invested stay as they are.',
   })
   @ApiData(marketMakerControlWriteSchema)
   @ApiErrors(
@@ -198,116 +162,15 @@ export class MarketMakerControlController {
     'FORBIDDEN',
     'ONBOARDING_REQUIRED',
     'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
     'MARKET_MAKER_CONTROL_NOT_ALLOWED',
     'TRANSACTION_BUSY',
   )
-  request(
+  increase(
     @CurrentUser() admin: SessionUser,
     @Param('marketId', { schema: uuidParamSchema }) marketId: string,
-    @Body({ schema: requestMarketMakerControlBodySchema }) body: RequestMarketMakerControlBody,
+    @Body({ schema: increaseMarketMakerBudgetBodySchema }) body: IncreaseMarketMakerBudgetBody,
   ) {
     assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.controls.request(admin.id, marketId, body);
-  }
-  @Post('control-requests/:requestId/approve')
-  @HttpCode(200)
-  @ApiOperation({
-    operationId: 'adminApproveMarketMakerControl',
-    summary: 'Approve and atomically execute the fixed control',
-  })
-  @ApiData(marketMakerControlWriteSchema)
-  @ApiErrors(
-    'UNAUTHENTICATED',
-    'FORBIDDEN',
-    'ONBOARDING_REQUIRED',
-    'NOT_FOUND',
-    'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
-    'MARKET_MAKER_CONTROL_NOT_ALLOWED',
-    'TRANSACTION_BUSY',
-  )
-  approve(
-    @CurrentUser() admin: SessionUser,
-    @Param('marketId', { schema: uuidParamSchema }) marketId: string,
-    @Param('requestId', { schema: uuidParamSchema }) requestId: string,
-    @Body({ schema: decideMarketMakerControlBodySchema }) body: DecideMarketMakerControlBody,
-  ) {
-    assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.controls.approve(admin.id, marketId, requestId, body.reason);
-  }
-  @Post('control-requests/:requestId/reject')
-  @HttpCode(200)
-  @ApiOperation({
-    operationId: 'adminRejectMarketMakerControl',
-    summary: 'Reject a pending control without touching assets',
-  })
-  @ApiData(marketMakerControlWriteSchema)
-  @ApiErrors(
-    'UNAUTHENTICATED',
-    'FORBIDDEN',
-    'ONBOARDING_REQUIRED',
-    'NOT_FOUND',
-    'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
-    'MARKET_MAKER_CONTROL_NOT_ALLOWED',
-    'TRANSACTION_BUSY',
-  )
-  reject(
-    @CurrentUser() admin: SessionUser,
-    @Param('marketId', { schema: uuidParamSchema }) marketId: string,
-    @Param('requestId', { schema: uuidParamSchema }) requestId: string,
-    @Body({ schema: decideMarketMakerControlBodySchema }) body: DecideMarketMakerControlBody,
-  ) {
-    assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.controls.reject(admin.id, marketId, requestId, body.reason);
-  }
-  @Post('control-requests/:requestId/retract')
-  @HttpCode(200)
-  @ApiOperation({
-    operationId: 'adminRetractMarketMakerControl',
-    summary: 'Retract the current administrator’s pending control',
-  })
-  @ApiData(marketMakerControlWriteSchema)
-  @ApiErrors(
-    'UNAUTHENTICATED',
-    'FORBIDDEN',
-    'ONBOARDING_REQUIRED',
-    'NOT_FOUND',
-    'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
-    'MARKET_MAKER_CONTROL_NOT_ALLOWED',
-    'TRANSACTION_BUSY',
-  )
-  retract(
-    @CurrentUser() admin: SessionUser,
-    @Param('marketId', { schema: uuidParamSchema }) marketId: string,
-    @Param('requestId', { schema: uuidParamSchema }) requestId: string,
-    @Body({ schema: expectedAccountBodySchema }) body: ExpectedAccountBody,
-  ) {
-    assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.controls.retract(admin.id, marketId, requestId);
-  }
-}
-
-@ApiTags('admin')
-@ApiCookieAuth(SESSION_SECURITY_SCHEME)
-@Controller('admin/market-maker/control-requests')
-@UseGuards(SessionGuard, AdminGuard, OnboardedGuard)
-export class AllMarketMakerControlsController {
-  constructor(private readonly controls: MarketMakerControlService) {}
-  @Get()
-  @ApiOperation({
-    operationId: 'adminListAllMarketMakerControls',
-    summary: 'Read pending or completed control requests across markets',
-  })
-  @ApiPageOf(marketMakerControlRequestSchema)
-  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
-  async list(
-    @Query({ schema: marketMakerControlRequestsQuerySchema })
-    query: MarketMakerControlRequestsQuery,
-  ) {
-    const page = await this.controls.list(query);
-    return new ApiPage(page.items, { nextCursor: page.nextCursor });
+    return this.controls.apply(admin.id, marketId, body);
   }
 }

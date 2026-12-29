@@ -94,8 +94,8 @@ export class MeTradesController {
     summary:
       "The account's holding of a market, YES then NO, with what it may sell now: the " +
       'contracts held, the part in its resting sells (shown apart, never quoted) and the rest ' +
-      'quoted as an immediate sell with price protection (null when nothing is free or the ' +
-      'market has no width; fewer filled than free means only part can sell now). Zeros when ' +
+      'quoted as an immediate sell with price protection (null when nothing is free; ' +
+      'fewer filled than free means only part can sell now). Zeros when ' +
       'nothing is held; a market not open, or past its trading close, answers a rejected quote ' +
       'with its reason',
   })

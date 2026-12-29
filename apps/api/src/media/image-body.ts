@@ -481,8 +481,7 @@ export interface ImageBodySenders {
  * keeps the parser to the upload routes and to the accounts that may upload, so no one else can
  * make the API hold up to 10MiB per request:
  *
- * - a body of these types on any other route is refused unread, 415 — what it was before this
- *   parser existed (no other route takes one);
+ * - a body of these types on any other route is refused unread, 415 (no other route takes one);
  * - every request to an upload route (IMAGE_UPLOAD_ROUTES: a post's image and the profile image),
  *   whatever its Content-Type (one of the route's, JSON or text that Fastify's own parsers read,
  *   another or none), goes through the rest before any parser reads its body: a request from a foreign page is refused unread (403, SessionGuard's Origin

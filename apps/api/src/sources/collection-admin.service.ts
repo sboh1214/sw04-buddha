@@ -13,13 +13,12 @@ import {
   type AdminAllowedSource,
   type AdminInterestKeyword,
   type AllowedSourceKind,
-  type AllowedSourceMethod,
   type CreateAllowedSourceBody,
   type CreateInterestKeywordBody,
   type UpdateAllowedSourceBody,
   type WithoutExpectedAccount,
 } from '@buddha/shared';
-import { asc, eq } from 'drizzle-orm';
+import { asc, desc, eq, sql } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
 import { PG_UNIQUE_VIOLATION, isPgError } from '../common/errors/pg-error.js';
 import { clockTimestamp } from '../infra/db/clock.js';
@@ -33,20 +32,19 @@ type Executor = Db | Tx;
 type SourceRow = typeof schema.allowedSources.$inferSelect;
 type KeywordRow = typeof schema.interestKeywords.$inferSelect;
 
-/** The unique index on feed_url (migration 0098): one source per 수집 주소 (ADR-0233 I-4). */
+/** The unique index on feed_url: one source per 수집 주소 (ADR-0233 I-4). */
 export const ALLOWED_SOURCE_FEED_URL_UNIQUE = 'allowed_sources_feed_url_key';
-/** The partial unique index on domain (migration 0098): per host one source with no address. */
+/** The partial unique index on domain: per host one source with no address. */
 export const ALLOWED_SOURCE_DOMAIN_NO_FEED_UNIQUE = 'allowed_sources_domain_no_feed_key';
-/** The unique index on lower(keyword) (migration 0098): one keyword per text, case ignored. */
+/** The unique index on lower(keyword): one keyword per text, case ignored. */
 export const INTEREST_KEYWORD_UNIQUE = 'interest_keywords_keyword_key';
-/** The partial unique index on kind (migration 0098): one wire service on (M15-Q3, I-16). */
+/** The partial unique index on kind: one wire service on (M15-Q3, I-16). */
 export const ALLOWED_SOURCE_ONE_WIRE_ON = 'allowed_sources_one_wire_on';
 
 /** The fields of a source an edit may change and its record names: all but the domain. */
 const SOURCE_FIELDS = [
   'name',
   'kind',
-  'method',
   'feedUrl',
   'categoryId',
   'nightCollection',
@@ -57,7 +55,7 @@ type SourceField = (typeof SOURCE_FIELDS)[number];
 /**
  * 허용 출처와 관심 키워드 (#434, ADR-0233; N07 §1·§9, M15-Q3·D36) for admins, on `/admin/sources`
  * and `/admin/interest-keywords`: add, edit, turn off and on again — never delete (buddha_app has
- * no DELETE on either table, migration 0098). One admin and no reason, as the categories' writes
+ * no DELETE on either table). One admin and no reason, as the categories' writes
  * (ADR-0229 I-2): each write runs in one transaction that locks the row it changes (FOR NO KEY
  * UPDATE: the id never changes), reads the database clock (`clockTimestamp`) and, when something
  * changed, updates the row with the admin and that time and writes one `admin_actions` row
@@ -402,35 +400,56 @@ export class CollectionAdminService {
 
   /**
    * Sources as the admin sees them, in id order, each with its category by current name, its
-   * collection state and the admin of its last write by id and current nickname (null for a row
+   * collection state, the last time the collector read it and the admin of its last write by id and current nickname (null for a row
    * the seed put in; a nickname null for a former admin who closed the account, #140).
    */
   private async sources(executor: Executor, sourceId?: number): Promise<AdminAllowedSource[]> {
-    const { allowedSources, categories, profiles } = schema;
+    const { allowedSources, categories, collectionRuns, profiles } = schema;
     const usable = await readCollectionCategories(executor);
+    const lastRun = executor
+      .select({
+        at: collectionRuns.createdAt,
+        status: collectionRuns.status,
+        failure: collectionRuns.failure,
+        itemCount: collectionRuns.itemCount,
+        skippedCount: collectionRuns.skippedCount,
+      })
+      .from(collectionRuns)
+      .where(eq(collectionRuns.sourceId, allowedSources.id))
+      .orderBy(desc(collectionRuns.createdAt), desc(collectionRuns.id))
+      .limit(1)
+      .as('last_run');
     const rows = await executor
       .select({
         source: allowedSources,
         categoryName: categories.nameKo,
         nickname: profiles.nickname,
+        run: {
+          at: lastRun.at,
+          status: lastRun.status,
+          failure: lastRun.failure,
+          itemCount: lastRun.itemCount,
+          skippedCount: lastRun.skippedCount,
+        },
       })
       .from(allowedSources)
       .leftJoin(categories, eq(categories.id, allowedSources.categoryId))
       .leftJoin(profiles, eq(profiles.userId, allowedSources.updatedBy))
+      .leftJoinLateral(lastRun, sql`true`)
       .where(sourceId === undefined ? undefined : eq(allowedSources.id, sourceId))
       .orderBy(asc(allowedSources.id));
-    return rows.map(({ source, categoryName, nickname }) => ({
+    return rows.map(({ source, categoryName, nickname, run }) => ({
       id: source.id,
       name: source.name,
       kind: source.kind as AllowedSourceKind,
       domain: source.domain,
-      method: source.method as AllowedSourceMethod,
       feedUrl: source.feedUrl,
       category: categoryOf(source.categoryId, categoryName),
       nightCollection: source.nightCollection,
       expectedIntervalMinutes: source.expectedIntervalMinutes,
       enabled: source.enabled,
       suggested: source.suggested,
+      lastRun: run && { ...run, at: run.at.toISOString() },
       collection: collectionStateOf(source, usable),
       updatedAt: source.updatedAt.toISOString(),
       updatedBy: source.updatedBy === null ? null : { id: source.updatedBy, nickname },

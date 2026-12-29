@@ -144,7 +144,7 @@ import { WatchlistModule } from './watchlist/watchlist.module.js';
     // 관측 지표 (#96, ADR-0169): the admins' weekly /admin/observation-metrics. After the modules
     // above, so the document keeps their routes where they were.
     ObservationMetricsModule,
-    // 가입 허용 목록 (#330, ADR-0174): the admins' /admin/signup-allowlist and its clear's approval.
+    // 가입 허용 목록 (#330, ADR-0174): the admins' /admin/signup-allowlist.
     // After the modules above, so the document keeps their routes where they were.
     SignupAllowlistModule,
     // 관리자 알림 (#397, ADR-0218): the admin alert dispatcher and the admins' /admin/alerts. After

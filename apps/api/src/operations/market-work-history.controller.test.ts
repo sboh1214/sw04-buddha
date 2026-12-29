@@ -8,7 +8,7 @@
  *   (바뀐 항목 with 항목: 이전 → 새, 담당자와 시각만), the twins' events never read twice; and a 관련
  *   소식 added, edited and deleted (#82, ADR-0184: 그 밖, 담당자와 시각만, its payload never read as
  *   a market snapshot);
- * - 중단: a pause with its note, a 재개 asked and approved by another admin, and the system's
+ * - 중단: a pause with its note, an admin's 재개, and the system's
  *   pause on a ledger mismatch found by a manual reconciliation run (actor null, '시스템');
  * - 판정: a 판정 지연 기록, an 이해충돌 신고, a registration (its 설명) and approval, and the
  *   system's 결과 확정;
@@ -37,13 +37,13 @@ import {
   prepareMarketMakerOpening,
   resolveMarketNow,
   setReleaseSetting,
+  setSupplyCapStandards,
   withLedgerGuardsOff,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
 import {
   DISPUTE_WINDOW_SETTING,
   LEAD_CLOSE_GAP_SETTING,
-  MARKET_PAUSE_DECISION_APPROVAL_KIND,
   MARKET_REVIEW_CHECKLIST,
   MARKET_SNAPSHOT_CHANGE_FIELDS,
   MARKET_SNAPSHOT_IGNORED_FIELDS,
@@ -64,7 +64,9 @@ import { clockTimestamp } from '../infra/db/clock.js';
 import { MarketJobs } from '../jobs/market-jobs.service.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
+import { reviewedOpen } from '../test/review-open.js';
 import { hasTestInfra } from '../test/setup-env.js';
+import { openAsWorker } from '../test/worker-open.js';
 
 const jsonHeaders = { origin: 'http://localhost:3000', 'content-type': 'application/json' };
 const MINUTE_MS = 60_000;
@@ -78,8 +80,7 @@ const LIQUIDITY_REASON = '작업 이력 시험의 유동성 설정 사유';
 const APPROVE_REASON = '작업 이력 시험의 검수 통과 사유';
 const PROTECTION_REASON = '작업 이력 시험의 가격 보호 폭 사유';
 const PAUSE_NOTE = '작업 이력 시험의 일시 중단 공개 안내';
-const RESUME_REASON = '작업 이력 시험의 재개 요청 사유';
-const RESUME_APPROVAL = '작업 이력 시험의 재개 승인 사유';
+const RESUME_REASON = '작업 이력 시험의 재개 사유';
 const DELAY_REASON = '작업 이력 시험의 판정 지연 사유';
 const CONFLICT_REASON = '작업 이력 시험의 이해충돌 신고 사유';
 const DESCRIPTION = '작업 이력 시험의 판정 설명: 한국은행 보도자료에서 확인했다.';
@@ -88,7 +89,6 @@ const CORRECTION_REASON = '작업 이력 시험의 판정 정정 사유';
 const CORRECTION_APPROVAL = '작업 이력 시험의 판정 정정 승인 사유';
 const RETRY_REASON = '작업 이력 시험의 정산 다시 시도 사유';
 const RECOVERY_REASON = '작업 이력 시험의 대사 보류 복구 사유';
-const RECOVERY_APPROVAL = '작업 이력 시험의 대사 보류 복구 승인 사유';
 
 type Res = { statusCode: number; json: <U>() => U; body: string };
 
@@ -144,6 +144,7 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
     ] as const) {
       await setReleaseSetting(t.db, { adminId: creator.id, key, status: 'test', value });
     }
+    await setSupplyCapStandards(t.db, { adminId: creator.id, increase: 20, decrease: 100 });
     // Publishes and jobs are the other suites'; here they only must not reach Redis consumers.
     vi.spyOn(t.app.get(MarketJobs), 'recallMarketMaker').mockResolvedValue(undefined);
   });
@@ -285,8 +286,8 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
     };
   };
   /**
-   * A market made through the routes by `creator` and opened at once by `third`'s approval (its
-   * scheduled open already passed, #21): 초안 만들기, 유동성 설정, 검수 제출, 승인.
+   * A market made through the routes by `creator`, approved '즉시' by `third` and opened by the
+   * worker: 초안 만들기, 유동성 설정, 검수 제출, 승인, 개장.
    */
   async function openedThroughRoutes(): Promise<{ id: string; title: string }> {
     const close = week();
@@ -310,7 +311,6 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
         budgetCoin: '10000',
         maxLossCoin: '5000',
         b: 100,
-        levels: 3,
         quantity: 10,
         safetyTicks: 1,
       },
@@ -327,7 +327,10 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
         ),
       );
     const [market] = await t.db
-      .select({ contentVersion: schema.markets.contentVersion })
+      .select({
+        contentVersion: schema.markets.contentVersion,
+        scheduledOpenAt: schema.markets.scheduledOpenAt,
+      })
       .from(schema.markets)
       .where(eq(schema.markets.id, id));
     const approved = await post(`${marketUrl(id)}/approve`, third, {
@@ -335,8 +338,10 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
       version: market!.contentVersion,
       checklist: [...MARKET_REVIEW_CHECKLIST],
       reason: APPROVE_REASON,
+      ...reviewedOpen(market!.scheduledOpenAt),
     });
-    expect(approved.json<{ data: { status: string } }>().data.status).toBe('open');
+    expect(approved.json<{ data: { status: string } }>().data.status).toBe('scheduled');
+    await openAsWorker(t.db, id);
     return { id, title };
   }
 
@@ -359,31 +364,18 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
       reason: 'basis_change',
       note: PAUSE_NOTE,
     });
-  /** 재개 asked by `creator` and approved by `second`. */
+  /** 재개 by `second`. */
   async function resume(id: string) {
     const [newest] = await t.db
       .select()
       .from(schema.marketPauses)
       .where(eq(schema.marketPauses.marketId, id))
       .orderBy(asc(schema.marketPauses.pausedAt));
-    await post(`${marketUrl(id)}/pause-decisions`, creator, {
+    await post(`${marketUrl(id)}/pause-decisions`, second, {
       pauseId: newest!.id,
       reason: RESUME_REASON,
       path: 'resume',
       reviewResult: 'judgeable',
-    });
-    const [request] = await t.db
-      .select()
-      .from(schema.approvalRequests)
-      .where(
-        and(
-          eq(schema.approvalRequests.kind, MARKET_PAUSE_DECISION_APPROVAL_KIND),
-          eq(schema.approvalRequests.targetId, id),
-          eq(schema.approvalRequests.status, 'pending'),
-        ),
-      );
-    await post(`${marketUrl(id)}/pause-decisions/${request!.id}/approve`, second, {
-      reason: RESUME_APPROVAL,
     });
   }
 
@@ -465,21 +457,12 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
       return { holdId: hold!.id, failureId: failure!.id };
     });
   }
-  /** 대사 보류 복구: asked by `creator` after a clean run, approved by `second`. */
-  async function recover(holdId: string, failureId: number) {
-    const requested = await post(
-      `/admin/reconciliation/holds/${holdId}/recovery-requests`,
-      creator,
-      { failureResultId: String(failureId), reason: RECOVERY_REASON },
-    );
-    const requestId = requested.json<{ data: { requests: { id: string }[] } }>().data.requests[0]!
-      .id;
-    await post(
-      `/admin/reconciliation/holds/${holdId}/recovery-requests/${requestId}/approve`,
-      second,
-      { reason: RECOVERY_APPROVAL },
-    );
-  }
+  /** 대사 보류 복구 by `creator`, whose fresh check passes. */
+  const recover = (holdId: string, failureId: number) =>
+    post(`/admin/reconciliation/holds/${holdId}/recover`, creator, {
+      failureResultId: String(failureId),
+      reason: RECOVERY_REASON,
+    });
   /** 정산 다시 시도 by `creator`. */
   const retry = (id: string) =>
     post(`${marketUrl(id)}/settlement-retries`, creator, { reason: RETRY_REASON });
@@ -569,11 +552,13 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
         after: TEST_PRICE_PROTECTION_TICKS + 2,
       },
     });
-    // 개설 검수: the submission (바뀐 항목) and the approval with its reason.
+    // 개설 검수: the submission — the gap it stored and none of what the draft already held — and
+    // the approval with its reason.
     expect(ofType(all, 'market_submit')[0]).toMatchObject({
       kind: 'other',
       actor: by.creator,
       reasonBasis: 'changed_items',
+      changes: [{ field: 'leadCloseGapMinutes', before: null, after: 30 }],
     });
     expect(ofType(all, 'market_approve')[0]).toMatchObject({
       kind: 'other',
@@ -581,15 +566,15 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
       reason: APPROVE_REASON,
       reasonBasis: 'recorded',
     });
-    // The open at once is the approver's own event (no admin action of its own, 'always').
+    // The worker's open: a system event.
     const [open] = ofType(all, 'opened');
     expect(open).toMatchObject({
       kind: 'other',
       source: 'market_event',
-      actor: approver,
+      actor: null,
       reason: null,
       reasonBasis: 'system',
-      details: { source: 'approval' },
+      details: { source: 'job' },
     });
     expect(open!.id).toMatch(/^e:\d+$/);
     // 관련 시장: 담당자와 시각만, the other end named.
@@ -720,7 +705,7 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
   });
 
   // --- 중단 ----------------------------------------------------------------------------------
-  it('중단: a pause with its note, a 재개 asked and approved, and the system’s pause on a ledger mismatch', async () => {
+  it('중단: a pause with its note, its 재개, and the system’s pause on a ledger mismatch', async () => {
     const market = await opened();
     await pause(market.id);
     await resume(market.id);
@@ -735,13 +720,12 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
       pauses.map((entry) => [entry.type, entry.actor?.id ?? null, entry.reason, entry.reasonBasis]),
     ).toEqual([
       ['market_pause', creator.id, PAUSE_NOTE, 'recorded'],
-      ['market_pause_decision_request', creator.id, RESUME_REASON, 'recorded'],
-      ['market_pause_decision_approve', second.id, RESUME_APPROVAL, 'recorded'],
+      ['market_pause_decision', second.id, RESUME_REASON, 'recorded'],
       // 원장 불일치 자동 중단 (145-6, 145-12): '시스템', the rule its reason.
       ['paused', null, null, 'system'],
     ]);
     expect(pauses[0]!.details).toMatchObject({ reason: 'basis_change' });
-    expect(pauses[3]).toMatchObject({
+    expect(pauses[2]).toMatchObject({
       source: 'market_event',
       actor: null,
       details: { reason: 'ledger_failure' },
@@ -918,7 +902,6 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
       categoryId: category.id,
       status: 'settling',
       resolvedResult: 'YES',
-      judgementVersion: null,
     });
     await holders(market.id);
     const { holdId, failureId } = await holdLedger(market.id);
@@ -935,13 +918,12 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
     // The settled retry's row is written before the payout's `finalized` event in one
     // transaction (ADR-0163): at the same millisecond the event sorts first (one source per fact).
     const shown = all.filter((entry) => entry.kind === 'settlement');
-    const [last, end] = [shown[3]!, shown[4]!];
+    const [last, end] = [shown[2]!, shown[3]!];
     const tied = last.type === 'finalized' && last.at === end.at;
-    const payout = tied ? [...shown.slice(0, 3), end, last, ...shown.slice(5)] : shown;
+    const payout = tied ? [...shown.slice(0, 2), end, last, ...shown.slice(4)] : shown;
     expect(payout.map((entry) => [entry.type, entry.actor?.id ?? null])).toEqual([
       ['market_settlement_retry', creator.id],
-      ['reconciliation_recovery_request', creator.id],
-      ['reconciliation_recovery_approve', second.id],
+      ['reconciliation_recovery', creator.id],
       ['market_settlement_retry', creator.id],
       // 지급 완료 (시스템): the payout's own transition, the operator being the retry row.
       ['finalized', null],
@@ -957,20 +939,19 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
     });
     expect(payout[0]!.details.outcome).toBe('failed');
     expect(payout[0]!.details.error).toMatch(/\S/);
-    expect(payout[3]).toMatchObject({
+    expect(payout[2]).toMatchObject({
       actor: by,
       reason: RETRY_REASON,
       reasonBasis: 'recorded',
       retryOutcome: 'settled',
     });
     expect(payout[1]).toMatchObject({ reason: RECOVERY_REASON, reasonBasis: 'recorded' });
-    expect(payout[2]).toMatchObject({ reason: RECOVERY_APPROVAL, reasonBasis: 'recorded' });
-    expect(payout[4]).toMatchObject({ source: 'market_event', reasonBasis: 'system' });
+    expect(payout[3]).toMatchObject({ source: 'market_event', reasonBasis: 'system' });
     const [step] = await t.db
       .select()
       .from(schema.marketSettlementSteps)
       .where(eq(schema.marketSettlementSteps.marketId, market.id));
-    expect(payout[5]).toEqual({
+    expect(payout[4]).toEqual({
       id: 's:coin',
       source: 'settlement_step',
       type: 'settlement_step',
@@ -1028,7 +1009,7 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
       .from(schema.marketMakerRuntime)
       .where(eq(schema.marketMakerRuntime.marketId, a.id));
     const [row] = await t.db.select().from(schema.markets).where(eq(schema.markets.id, a.id));
-    await post(`${marketUrl(a.id)}/market-maker/control-requests`, creator, {
+    await post(`${marketUrl(a.id)}/market-maker/switch`, creator, {
       reason: '작업 이력 밖의 봇 통제',
       baseVersion: row!.currentLiquidityVersion,
       baseControlGeneration: runtime!.controlGeneration.toString(),
@@ -1041,7 +1022,7 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
       .from(schema.adminActions)
       .where(
         and(
-          eq(schema.adminActions.type, 'market_maker_control_request'),
+          eq(schema.adminActions.type, 'market_maker_control'),
           eq(schema.adminActions.targetId, a.id),
         ),
       );
@@ -1054,7 +1035,7 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
     for (const entries of [historyA, historyB]) {
       expect(new Set(entries.map((entry) => entry.kind))).toEqual(new Set(MARKET_WORK_KINDS));
       for (const entry of entries) {
-        expect(entry.type).not.toMatch(/^(market_maker_control_|theme_)/);
+        expect(entry.type).not.toMatch(/^(market_maker_|theme_)/);
       }
     }
     const idsA = new Set(historyA.map((entry) => entry.id));
@@ -1075,7 +1056,7 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
     );
     const rows = await t.db.select().from(schema.adminActions);
     const boundTo = (row: (typeof rows)[number]): unknown[] => {
-      if (/^(market_maker_control_|theme_)/.test(row.type)) return [];
+      if (/^(market_maker_|theme_)/.test(row.type)) return [];
       if (row.targetType === 'reconciliation_hold') return [holdMarket.get(row.targetId!)];
       if (row.targetType !== 'market') return [];
       if (row.targetId!.startsWith('market:')) return [row.targetId!.slice('market:'.length)];
@@ -1121,7 +1102,7 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
     for (const path of [
       `/markets/${market.id}`,
       `/markets/${market.slug}`,
-      `/markets/${market.id}/related`,
+      `/markets/${market.id}/suggestions`,
       `/markets?limit=100`,
     ]) {
       for (const cookie of [undefined, member.cookie]) {

@@ -9,7 +9,7 @@ import {
   SEED_OPENING_OTHER_ADMIN_BATCH,
   MARKET_REVIEW_APPROVAL_KIND,
   OPEN_ITEMS,
-  recordedContentVersion,
+  recordedContentVersionSchema,
   type AdminSeedOpening,
   type AdminSeedOpeningCandidate,
   type AdminSeedOpeningReview,
@@ -90,16 +90,15 @@ function isOpenItem(value: unknown): value is OpenItem {
 
 /**
  * 시드 시장 일괄 개장 (ADR-0213; ADR-0227): the screen's reads and the two bulk writes, over the
- * seed's drafts (ADR-0227) and the 개장 예정 markets a seed before it made (ADR-0210). The writes
- * take a chunk of at most SEED_OPENING_CHUNK_MAX markets (the body schema) one market after
- * another, each in its own transaction — the prepare through
+ * seed's drafts (ADR-0227). The writes take a chunk of at most SEED_OPENING_CHUNK_MAX markets (the
+ * body schema) one market after another, each in its own transaction — the prepare through
  * `MarketAdminService.prepareSeedMarket`, the approval through the unchanged single approval
  * (`MarketAdminService.approve`) — so a refusal for one market is that market's result and the rest
  * go on, and the answer lists every market in the order sent. Nothing here bypasses a rule of the
  * single routes: the review's approval, the open-items check and the open's own gates all hold per
- * market. One admin may prepare and approve (ADR-0219, M15-D40; ADR-0227 dropped the tool's own
- * two-admin turn, `no_approver`): every market keeps its own request, decision and record, and the
- * approval names the approving admin the 담당 관리자 of a market that stores none.
+ * market. One admin may prepare and approve (ADR-0219, M15-D40): every market keeps its own
+ * request, decision and record, and the approval names the approving admin the 담당 관리자 of a
+ * market that stores none.
  */
 @Injectable()
 export class SeedOpeningService {
@@ -130,11 +129,7 @@ export class SeedOpeningService {
     return { markets, now };
   }
 
-  /**
-   * `GET /admin/seed-opening`: the counts, what is missing, the creators and the batches.
-   * `noApprover` is always 0 (ADR-0227: the value stays in the contract, as ADR-0219 I-2 kept its
-   * refusals).
-   */
+  /** `GET /admin/seed-opening`: the counts, what is missing and the batches. */
   async summary(query: SeedOpeningQuery): Promise<AdminSeedOpening> {
     return this.db.transaction(
       async (tx) => {
@@ -142,34 +137,19 @@ export class SeedOpeningService {
         const counts = {
           eligible: 0,
           touched: 0,
-          noApprover: 0,
           closeSoon: 0,
           openItemsMissing: 0,
           knownResult: 0,
           validationWarnings: 0,
         };
         const missing = new Map<OpenItem, number>();
-        const creators = new Map<
-          string,
-          { actor: SeedOpeningMarket['createdBy']; count: number }
-        >();
         for (const market of markets) {
           switch (market.state) {
-            case 'eligible': {
+            case 'eligible':
               counts.eligible += 1;
-              const held = creators.get(market.createdBy.id);
-              creators.set(market.createdBy.id, {
-                actor: market.createdBy,
-                count: (held?.count ?? 0) + 1,
-              });
               break;
-            }
             case 'touched':
               counts.touched += 1;
-              break;
-            case 'no_approver':
-              // Never computed since ADR-0227 (`seedOpeningStateOf`).
-              counts.noApprover += 1;
               break;
             case 'close_soon':
               counts.closeSoon += 1;
@@ -192,9 +172,6 @@ export class SeedOpeningService {
           chunkMax: SEED_OPENING_CHUNK_MAX,
           counts,
           missingItems: [...missing.entries()].map(([item, count]) => ({ item, count })),
-          creators: [...creators.values()].sort(
-            (a, b) => b.count - a.count || a.actor.id.localeCompare(b.actor.id),
-          ),
           batches: await readSeedOpeningBatches(tx, now),
         };
       },
@@ -247,7 +224,6 @@ export class SeedOpeningService {
             scheduledOpenAt: body.scheduledOpenAt,
             settings: body.settings,
             ...(body.preset && { preset: body.preset }),
-            m15Rules: body.m15Rules ?? false,
             reason: body.reason,
           },
           probed,
@@ -294,14 +270,14 @@ export class SeedOpeningService {
    * batch — else `refused`, VALIDATION_ERROR on `requestId`, `not_in_batch`, and nothing is
    * decided; one already approved is `already_approved` — also when an overlapping approve
    * decided it after that read and the single approval refused it on `status`; anything else goes
-   * to the single approval, unchanged, whose refusals (`retracted`, `decided`, `status`,
-   * OPEN_ITEMS_MISSING, `closeAt`, …) are the market's `refused`. That approval is one admin's
-   * (ADR-0219): it takes the preparer, the creator and the editors too, and nothing here or on the
-   * screen refuses them (ADR-0227, M15-D40). It names the approving admin the 담당 관리자 of a
-   * market that stores none (#401, ADR-0222), a seed draft above all. An approval that opened the
-   * market is `opened`; one that left it SCHEDULED is `scheduled` with why
-   * (`seedOpeningWaitReason`). The approval names the 내용 버전 the request records (#399, ADR-0220;
-   * version 1 for a request prepared before it, `recordedContentVersion`).
+   * to the single approval, with the scheduled open the prepare stored (`openTiming` null), whose
+   * refusals (`retracted`, `decided`, `status`, OPEN_ITEMS_MISSING, `closeAt`, …) are the market's
+   * `refused`. That approval is one admin's (ADR-0219): it takes the preparer, the creator and the
+   * editors too, and nothing here or on the screen refuses them (ADR-0227, M15-D40). It names the
+   * approving admin the 담당 관리자 of a market that stores none (#401, ADR-0222), as a seed draft does.
+   * An approval that opened the market is `opened`; one that left it SCHEDULED is `scheduled` with
+   * why (`seedOpeningWaitReason`). The approval names the 내용 버전 the request records (#399,
+   * ADR-0220).
    */
   async approve(
     adminId: string,
@@ -347,9 +323,10 @@ export class SeedOpeningService {
             requestId,
             // The 내용 버전 the prepare submitted (#399, ADR-0220): a market changed since is refused
             // on `version` as the single approval refuses it.
-            version: recordedContentVersion(request.payload),
+            version: recordedContentVersionSchema.parse(request.payload).version,
             checklist: body.checklist,
             reason: body.reason,
+            openTiming: null,
           },
           probed,
         );

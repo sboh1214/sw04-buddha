@@ -20,8 +20,7 @@ import { MeTradesController } from './trades.controller.js';
  * the `user:balance` and `user:position` events an order's fills cause and the `market:book`
  * signal of a changed book. The public book and quote (`GET /markets/:id/book`,
  * `POST /markets/:id/quote`, MarketBookController) and a holding's sellable figure
- * (`GET /me/markets/:id/sellable`) are OrderBookService's (#179, ADR-0114). The direct AMM
- * `POST /trades` is gone (#125).
+ * (`GET /me/markets/:id/sellable`) are OrderBookService's (#179, ADR-0114).
  */
 @Module({
   imports: [DbModule, AuthModule, ReleaseSettingsModule, RealtimeModule, JobsModule],

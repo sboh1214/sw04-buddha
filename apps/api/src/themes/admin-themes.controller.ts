@@ -54,13 +54,12 @@ import { SESSION_SECURITY_SCHEME } from '../openapi/document.js';
 import { ThemeAdminService } from './theme-admin.service.js';
 
 /**
- * 테마 (#81) for admins — 주제 on their screens since #409 (ADR-0230), which adds the
- * recommended order (`featured`) and a market's representative theme. Guards run in order, as
- * on every admin route: SessionGuard (401 without a session, 403 for a foreign Origin on a
- * mutation), AdminGuard (403 for a member), then OnboardedGuard (409 for an admin that has not
- * finished the onboarding, ADR-0072). Every
+ * 테마 (#81) for admins — 주제 on their screens (ADR-0230) — with the recommended order (`featured`)
+ * and a market's representative theme. Guards run in order, as on every admin route: SessionGuard
+ * (401 without a session, 403 for a foreign Origin on a mutation), AdminGuard (403 for a member),
+ * then OnboardedGuard (409 for an admin that has not finished the onboarding, ADR-0072). Every
  * write records the admin and the time in `admin_actions` when it changes something
- * (admin-audit.test.ts's AUDITED); none asks a reason or a second admin (ADR-0069 decision 4).
+ * (admin-audit.test.ts's AUDITED); none asks a reason (ADR-0069 decision 4).
  * There is no DELETE of a theme or a notice: a theme is unpublished, a notice hidden.
  *
  * Every write names the admin the screen shows (`expectedAccountId` — in the body, or the query

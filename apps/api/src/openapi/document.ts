@@ -54,9 +54,7 @@ export function createOpenApiDocument(app: INestApplication): OpenAPIObject {
      * charge, redeemCoupon, recordMySearch, requestPhoneVerificationCode): the address bucket is
      * a Fastify hook ahead of parsing that counts every request (address-limit.ts, PLAN 7.5's
      * default row), so `GET /markets` can be refused exactly as `POST /payments/charge` can.
-     * The first document listed 429 only where a handler wrote `@ApiErrors('RATE_LIMITED')`,
-     * and a generated client had no such response for 37 of 42 operations (PR #8 review). The
-     * explicit entries stay — on those five, where `RATE_LIMITED` reads next to the
+     * The explicit entries stay — on those five, where `RATE_LIMITED` reads next to the
      * `@RateLimit` that makes it likely — and a method-level response of the same status
      * replaces this one with the same envelope schema (`ApiErrors` emits the same shape; on
      * requestPhoneVerificationCode its description also names PHONE_VERIFICATION_LIMITED, the

@@ -1,24 +1,16 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
-import { ApiCookieAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, Post, Query, UseGuards } from '@nestjs/common';
+import { ApiCookieAuth, ApiHeader, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import {
+  IDEMPOTENCY_KEY_HEADER,
   adminTreasurySchema,
   cursorQuerySchema,
-  decideTreasuryIssueBodySchema,
-  expectedAccountBodySchema,
-  requestTreasuryIssueBodySchema,
+  issueTreasuryBodySchema,
   treasuryIssuanceSchema,
-  treasuryIssueRequestSchema,
-  treasuryIssueRequestsQuerySchema,
   treasuryIssueWriteSchema,
-  uuidParamSchema,
   type AdminTreasury,
   type CursorQuery,
-  type DecideTreasuryIssueBody,
-  type ExpectedAccountBody,
-  type RequestTreasuryIssueBody,
+  type IssueTreasuryBody,
   type TreasuryIssuance,
-  type TreasuryIssueRequest,
-  type TreasuryIssueRequestsQuery,
   type TreasuryIssueWrite,
 } from '@buddha/shared';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -26,6 +18,10 @@ import type { SessionUser } from '../auth/auth.js';
 import { CurrentUser } from '../auth/current-user.decorator.js';
 import { assertExpectedAccount } from '../auth/expected-account.js';
 import { SessionGuard } from '../auth/session.guard.js';
+import {
+  IDEMPOTENCY_KEY_SCHEMA,
+  IdempotencyKey,
+} from '../common/decorators/idempotency-key.decorator.js';
 import { ApiPage } from '../common/interceptors/response-envelope.interceptor.js';
 import { ApiData, ApiErrors, ApiPageOf } from '../common/openapi/api-response.decorators.js';
 import { CURSOR_QUERY_PARAMS } from '../common/openapi/cursor-query.js';
@@ -51,37 +47,12 @@ export class TreasuryController {
     return this.treasury.getTreasury();
   }
 
-  @Get('issue-requests')
-  @ApiOperation({
-    operationId: 'adminListTreasuryIssueRequests',
-    summary: 'List fixed-amount treasury issuance requests',
-  })
-  @ApiPageOf(treasuryIssueRequestSchema)
-  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
-  async list(
-    @Query({ schema: treasuryIssueRequestsQuerySchema }) query: TreasuryIssueRequestsQuery,
-  ): Promise<ApiPage<TreasuryIssueRequest>> {
-    const { items, nextCursor } = await this.treasury.listRequests(query);
-    return new ApiPage(items, { nextCursor });
-  }
-
-  @Get('issue-requests/:id')
-  @ApiOperation({
-    operationId: 'adminGetTreasuryIssueRequest',
-    summary: 'Read an issuance request and its immutable amount',
-  })
-  @ApiData(treasuryIssueRequestSchema)
-  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
-  detail(@Param('id', { schema: uuidParamSchema }) id: string): Promise<TreasuryIssueRequest> {
-    return this.treasury.getRequest(id);
-  }
-
   @Get('history')
   @ApiQuery(CURSOR_QUERY_PARAMS[0])
   @ApiQuery(CURSOR_QUERY_PARAMS[1])
   @ApiOperation({
     operationId: 'adminListTreasuryIssuances',
-    summary: 'List completed approval-bound treasury issuances',
+    summary: 'List treasury issuances, newest first',
   })
   @ApiPageOf(treasuryIssuanceSchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
@@ -92,11 +63,20 @@ export class TreasuryController {
     return new ApiPage(items, { nextCursor });
   }
 
-  @Post('issue-requests')
+  @Post('issuances')
   @HttpCode(200)
   @ApiOperation({
-    operationId: 'adminRequestTreasuryIssue',
-    summary: 'Request a fixed Coin issuance for another administrator to decide',
+    operationId: 'adminIssueTreasury',
+    summary: 'Issue a fixed Coin amount to the treasury at once; one Idempotency-Key issues once',
+  })
+  @ApiHeader({
+    name: IDEMPOTENCY_KEY_HEADER,
+    required: true,
+    description:
+      'The request id: client-generated, unique per administrator. Re-sending one answers its ' +
+      'issuance and issues nothing more; with another amount or reason it is DUPLICATE_REQUEST. ' +
+      'A refusal records nothing, so its id may be sent again.',
+    schema: IDEMPOTENCY_KEY_SCHEMA,
   })
   @ApiData(treasuryIssueWriteSchema)
   @ApiErrors(
@@ -104,85 +84,14 @@ export class TreasuryController {
     'FORBIDDEN',
     'ONBOARDING_REQUIRED',
     'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
+    'DUPLICATE_REQUEST',
   )
-  request(
+  issue(
     @CurrentUser() admin: SessionUser,
-    @Body({ schema: requestTreasuryIssueBodySchema }) body: RequestTreasuryIssueBody,
+    @IdempotencyKey() requestId: string,
+    @Body({ schema: issueTreasuryBodySchema }) body: IssueTreasuryBody,
   ): Promise<TreasuryIssueWrite> {
     assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.treasury.request(admin.id, body);
-  }
-
-  @Post('issue-requests/:id/approve')
-  @HttpCode(200)
-  @ApiOperation({
-    operationId: 'adminApproveTreasuryIssue',
-    summary: 'Approve and mint the requested amount atomically',
-  })
-  @ApiData(treasuryIssueWriteSchema)
-  @ApiErrors(
-    'UNAUTHENTICATED',
-    'FORBIDDEN',
-    'ONBOARDING_REQUIRED',
-    'NOT_FOUND',
-    'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
-  )
-  approve(
-    @CurrentUser() admin: SessionUser,
-    @Param('id', { schema: uuidParamSchema }) id: string,
-    @Body({ schema: decideTreasuryIssueBodySchema }) body: DecideTreasuryIssueBody,
-  ): Promise<TreasuryIssueWrite> {
-    assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.treasury.approve(admin.id, id, body.reason);
-  }
-
-  @Post('issue-requests/:id/reject')
-  @HttpCode(200)
-  @ApiOperation({
-    operationId: 'adminRejectTreasuryIssue',
-    summary: 'Reject another administrator’s issuance request without changing Coin',
-  })
-  @ApiData(treasuryIssueWriteSchema)
-  @ApiErrors(
-    'UNAUTHENTICATED',
-    'FORBIDDEN',
-    'ONBOARDING_REQUIRED',
-    'NOT_FOUND',
-    'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
-  )
-  reject(
-    @CurrentUser() admin: SessionUser,
-    @Param('id', { schema: uuidParamSchema }) id: string,
-    @Body({ schema: decideTreasuryIssueBodySchema }) body: DecideTreasuryIssueBody,
-  ): Promise<TreasuryIssueWrite> {
-    assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.treasury.reject(admin.id, id, body.reason);
-  }
-
-  @Post('issue-requests/:id/retract')
-  @HttpCode(200)
-  @ApiOperation({
-    operationId: 'adminRetractTreasuryIssue',
-    summary: 'Retract the acting administrator’s pending issuance request',
-  })
-  @ApiData(treasuryIssueWriteSchema)
-  @ApiErrors(
-    'UNAUTHENTICATED',
-    'FORBIDDEN',
-    'ONBOARDING_REQUIRED',
-    'NOT_FOUND',
-    'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
-  )
-  retract(
-    @CurrentUser() admin: SessionUser,
-    @Param('id', { schema: uuidParamSchema }) id: string,
-    @Body({ schema: expectedAccountBodySchema }) body: ExpectedAccountBody,
-  ): Promise<TreasuryIssueWrite> {
-    assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.treasury.retract(admin.id, id);
+    return this.treasury.issue(admin.id, requestId, body);
   }
 }

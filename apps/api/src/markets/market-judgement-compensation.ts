@@ -206,8 +206,7 @@ interface ListedAccount {
 /**
  * Where each of `userIds` stands before an approval, read now: its nickname, whether it is closed
  * (or has no profile) and whether, open, its balance record left its ledger — the predicate of
- * `judgementCompensationTargets` and of the approval's 144-16 check (migration 0060's
- * `ledger_account_last_after`).
+ * `judgementCompensationTargets` and of the approval's 144-16 check (`ledger_account_last_after`).
  */
 async function accountStates(
   executor: Executor,

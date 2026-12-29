@@ -52,20 +52,18 @@ export function addressBucketOf(
  * and before anything is parsed, which is the ONE place that sees every request the lifecycle
  * sees.
  *
- * It used to be split: a `@nestjs/throttler` throttler for `/api/v1/*` and this hook for
- * `/api/auth/*` alone, the latter because better-auth is `@fastify/middie` middleware that runs
- * BEFORE Nest routing (auth.module.ts), so no Nest guard — global or otherwise — ever sees it.
- * But a guard runs inside the route handler, which is the LAST stage of Fastify's lifecycle: a
- * body Fastify cannot parse (400), one over `bodyLimit` (413) or a path no route matches (404)
- * is answered before any handler, so none of them were counted either, on the half of the API
- * whose contract says "every route" (PR #8 review). One hook, after routing and ahead of
- * parsing, counts everything a peer sends that enters the lifecycle — the guard keeps only the
- * named buckets (rate-limit.guard.ts), so nothing is counted twice. It is also what makes a
- * refusal cheap: an exhausted peer's body is no longer read, parsed or validated before the 429.
- * Two answers stay uncounted, because Fastify's router writes them to the socket before any
- * hook exists: a path it cannot decode (FST_ERR_BAD_URL, 400) and a parameter over
- * `maxParamLength` (FST_ERR_MAX_PARAM_LENGTH, 414). Neither touches a parser, a handler or a
- * store, and each costs less than the Redis round trip counting it would.
+ * A guard could not do this. better-auth is `@fastify/middie` middleware that runs BEFORE Nest
+ * routing (auth.module.ts), so no Nest guard — global or otherwise — ever sees `/api/auth/*`; and a
+ * guard runs inside the route handler, which is the LAST stage of Fastify's lifecycle: a body
+ * Fastify cannot parse (400), one over `bodyLimit` (413) or a path no route matches (404) is
+ * answered before any handler. One hook, after routing and ahead of parsing, counts everything a
+ * peer sends that enters the lifecycle — the guard keeps only the named buckets
+ * (rate-limit.guard.ts), so nothing is counted twice. It is also what makes a refusal cheap: an
+ * exhausted peer's body is no longer read, parsed or validated before the 429. Two answers stay
+ * uncounted, because Fastify's router writes them to the socket before any hook exists: a path it
+ * cannot decode (FST_ERR_BAD_URL, 400) and a parameter over `maxParamLength`
+ * (FST_ERR_MAX_PARAM_LENGTH, 414). Neither touches a parser, a handler or a store, and each costs
+ * less than the Redis round trip counting it would.
  *
  * Keyed on the address, whatever the path (`rateLimitKey(null, …)`: `rl:default:any:<digest>`),
  * because PLAN 7.5's default is stated per address, not per surface — a caller's hundred covers

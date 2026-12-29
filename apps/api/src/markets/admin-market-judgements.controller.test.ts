@@ -1,30 +1,30 @@
 /**
- * 판정 등록과 별도 검토자 승인 (#152, ADR-0103; ADR-0093 decision 1 #173 items 1·4·5·9·13, decision
+ * 판정 등록과 승인 (#152, ADR-0103; ADR-0093 decision 1 #173 items 1·4·5·9·13, decision
  * 3 the #152 rows '역할'·'판정 출처'·'증거'·'등록 시점') through the admin routes against the docker
  * `test` profile: a registration by one admin — the request with its frozen payload (the source's
  * name and address copied from the rules, the rule version), the record, nothing else: no event,
  * nothing published, nothing public — refused for its body (the result, the source and the
- * reasons together, the links, the description) and, in order, for the status, one waiting, no
- * decider, the undecided dispute window, an unknown source, a YES or NO on a market closed early
+ * reasons together, the links, the description) and, in order, for the status, one waiting,
+ * the undecided dispute window, an unknown source, a YES or NO on a market closed early
  * as 판정 불가 and evidence collected after now; a VOID with no source and its reason; an approval
- * by another admin — PROVISIONAL with the result, the version and the dispute deadline fixed from
- * the window read then, the append-only judgement, the record, the status published, the resolve
- * job at the deadline, nothing settled, approved grounds public without identity/approval — the event deadline confirmed
- * before the scheduled judgement, and refused for an unknown request, one no longer waiting, its
- * registrant, a market no longer CLOSED and the undecided window; a 반려 and a 철회 writing the
- * record alone, the market registered again by any admin; 판정 정정 (#176, ADR-0105; #173 items
- * 2·5·7·8, decision 3 '#176 정정 대기', owner answer 2026-11-02) by the same routes — a
- * registration against the current version listing its accepted disputes, the mirror set and the
- * status republished, refused for its body and, in order, off PROVISIONAL, against another
- * version, while one waits, with no decider, changing nothing, an unknown source, after 판정 불가
+ * by any admin, the registrant included — PROVISIONAL with the result, the version and the dispute
+ * deadline fixed from the window read then, the append-only judgement, the record, the status
+ * published, the resolve job at the deadline, nothing settled, approved grounds public without
+ * identity/approval — the event deadline confirmed before the scheduled judgement, and refused for
+ * an unknown request, one no longer waiting, a market no longer CLOSED and the undecided window; a
+ * 반려 and a 철회 writing the record alone, the market registered again by any admin; 판정 정정 (#176,
+ * ADR-0105; #173 items 2·5·7·8, decision 3 '#176 정정 대기', owner answer 2026-11-02) by the same
+ * routes — a registration against the current version listing its accepted disputes, the mirror set
+ * and the status republished, refused for its body and, in order, off PROVISIONAL, against another
+ * version, while one waits, changing nothing, an unknown source, after 판정 불가
  * and evidence after now, reading no setting; its approval — the next version with a deadline of
  * v1's length from it (the window undecided too), v1's pending disputes 정정으로 종결 and its
  * accepted one answered, the record, the status under the new key, a new resolve job beside v1's,
  * a second correction's history — and its refusals; its 반려 and 철회 sending the accepted
  * disputes it answered back to pending, retractable and decided again; the member disputing v2,
- * decided by any admin but v2's registrant; the hold and '판정 지연' past the deadline, and the
+ * decided by v2's registrant; the hold and '판정 지연' past the deadline, and the
  * resolve job registered at once once nothing holds; two writes at once; the 판정 승인 대기 queue;
- * the admin on screen; and the interim one-admin `POST …/resolve`, gone. And the notices (#188,
+ * and the admin on screen. And the notices (#188,
  * ADR-0160): an approval's 잠정 결과 to the market's watchers and holders, a correction's 판정 정정
  * to them and 정정으로 종결 to its closed disputes' submitters, nothing for a registration, a 반려
  * or a 철회 — and none to a member whose 시장 is off (#56, ADR-0162). The worker's confirmation at
@@ -64,7 +64,7 @@ import {
   type MyDispute,
 } from '@buddha/shared';
 import { Queue } from 'bullmq';
-import { and, asc, count, eq, inArray, ne } from 'drizzle-orm';
+import { and, asc, count, eq } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -72,7 +72,6 @@ import { MARKETS_QUEUE } from '../jobs/market-jobs.service.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { setNotificationSetting } from '../test/notification-settings.js';
-import { discoverRoutes } from '../test/routes.js';
 import { hasTestInfra } from '../test/setup-env.js';
 import { sleep, waitForLockWaiter, waitForMessages } from '../test/wait.js';
 
@@ -171,8 +170,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
 
   /**
    * The release setting `market.dispute_window` — a test value in minutes — or back to undecided
-   * (`null`), written with its change record by the DB factory (the API's two-admin path for it is
-   * the release-settings suites', #331).
+   * (`null`), written with its change record by the DB factory.
    */
   async function setWindow(value: number | null) {
     await setReleaseSetting(t.db, {
@@ -230,7 +228,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
   /**
    * A market the worker closed at its close three days ago, with a fallback source (priority 1):
    * its scheduled judgement has passed (the factory's, a day after the event deadline a day after
-   * the close), so an approval needs no confirmation. Opened before #80: no rule version.
+   * the close), so an approval needs no confirmation.
    */
   function closed(input: Parameters<typeof createMarket>[1] = {}) {
     return createMarket(t.db, {
@@ -244,7 +242,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     });
   }
   /**
-   * A market opened with rule v1 and closed early by another admin's approval (#114), its review
+   * A market opened with rule v1 and closed early by an approval (#114), its review
    * `judgeable` unless told: its close and scheduled judgement still ahead, so an approval before
    * then confirms the event deadline.
    */
@@ -376,7 +374,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
   }
 
   // --- 판정 등록 ----------------------------------------------------------------------------------
-  it('registers a closed market’s judgement for another admin’s approval, changing nothing yet', async () => {
+  it('registers a closed market’s judgement for an approval, changing nothing yet', async () => {
     const market = await closedEarly();
     const before = await marketRow(market.id);
     const eventsBefore = await eventsFor(market.id);
@@ -549,7 +547,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     expect(await judgementActionsFor(market.id)).toEqual([]);
   });
 
-  it('refuses a registration in order: status, one waiting, no decider, the undecided window, an unknown source, YES or NO after 판정 불가, evidence after now', async () => {
+  it('refuses a registration in order: status, one waiting, the undecided window, an unknown source, YES or NO after 판정 불가, evidence after now', async () => {
     // Not CLOSED, every other status — before anything else, the undecided window included.
     await setWindow(null);
     for (const status of [
@@ -570,8 +568,9 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
         status,
         ...(['resolved', 'settling', 'settled'].includes(status) ? { resolvedResult: 'NO' } : {}),
       });
+      const before = await requestsFor(other.id);
       expectRefused(await register(other.id), 'status', 'not closed');
-      expect(await requestsFor(other.id)).toEqual([]);
+      expect(await requestsFor(other.id)).toEqual(before);
     }
     // The admin detail says the window is undecided, so the screen turns the form off.
     const market = await closed();
@@ -599,24 +598,14 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     );
     await setWindow(1_440);
 
-    // No admin but the registrant to approve it: not taken at all — before the window.
     const lone = await closed();
-    await t.db
-      .update(schema.profiles)
-      .set({ role: 'user' })
-      .where(ne(schema.profiles.userId, registrant.id));
     await setWindow(null);
-    expectNotAllowed(await register(lone.id), 'no_decider');
-    await t.db
-      .update(schema.profiles)
-      .set({ role: 'admin' })
-      .where(eq(schema.profiles.userId, reviewer.id));
     expectRefused(await register(lone.id), 'disputeWindow', 'undecided');
     expect(await requestsFor(lone.id)).toEqual([]);
     await setWindow(1_440);
 
-    // A priority the rules have no source of: the market has a fallback at 1 alone, and one
-    // opened before #23 none at all — before the 판정 불가 rule.
+    // A priority the rules have no source of: the market has a fallback at 1 alone — before the
+    // 판정 불가 rule.
     const voidOnly = await closedEarly('not_judgeable');
     expectRefused(
       await register(voidOnly.id, registrant, {
@@ -626,8 +615,6 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
       'source',
       'unknown',
     );
-    const bare = await closed({ blankRuleItems: true, fallbackSources: [] });
-    expectRefused(await register(bare.id), 'source', 'unknown');
     // A market closed early as 판정 불가 (ADR-0102: "판정이 VOID 규칙을 따른다") takes a VOID alone —
     // before the evidence's instant.
     for (const result of ['YES', 'NO'] as const) {
@@ -669,7 +656,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
   });
 
   // --- 승인 ------------------------------------------------------------------------------------
-  it('approves by another admin: PROVISIONAL with the result, version, deadline, public grounds, record, status and resolve job; no settlement or public identity/approval', async () => {
+  it('approves: PROVISIONAL with the result, version, deadline, public grounds, record, status and resolve job; no settlement or public identity/approval', async () => {
     const market = await closedEarly();
     const primary = await primaryOf(market.id);
     await setWindow(90);
@@ -960,13 +947,9 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     expect((await judgementActionsFor(late.id)).at(-1)?.payload).toMatchObject({
       eventDeadlineConfirmed: false,
     });
-    // A market opened before #22 has no scheduled judgement: never before it.
-    const old = await closed({ blankTimes: true });
-    expect((await register(old.id)).statusCode).toBe(200);
-    expect((await approve(old.id, await pendingId(old.id))).statusCode).toBe(200);
   });
 
-  it('refuses an approval of an unknown registration, one no longer waiting, by its registrant; then on a market no longer closed and while the window is undecided', async () => {
+  it('refuses an approval of an unknown registration and one no longer waiting; then on a market no longer closed and while the window is undecided', async () => {
     const market = await closed();
     expect((await register(market.id)).statusCode).toBe(200);
     const requestId = await pendingId(market.id);
@@ -978,9 +961,6 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
       expectRefused(await reject(market.id, id), 'requestId', 'unknown');
       expectRefused(await retract(market.id, id), 'requestId', 'unknown');
     }
-    // The registrant decides nothing of that judgement (decision 3 '역할').
-    expectNotAllowed(await approve(market.id, requestId, registrant), 'requester');
-    expectNotAllowed(await reject(market.id, requestId, registrant), 'requester');
     // The window undecided since the registration: no deadline can be fixed.
     await setWindow(null);
     expectRefused(await approve(market.id, requestId), 'disputeWindow', 'undecided');
@@ -1026,7 +1006,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
   });
 
   // --- 반려 and 철회 -----------------------------------------------------------------------------
-  it('rejects by another admin and retracts by the registrant, writing the record alone; the market stays CLOSED and is registered again by any admin', async () => {
+  it('rejects and retracts, writing the record alone; the market stays CLOSED and is registered again by any admin', async () => {
     const market = await closed();
     expect((await register(market.id)).statusCode).toBe(200);
     const requestId = await pendingId(market.id);
@@ -1075,8 +1055,8 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     });
     expectNotAllowed(await approve(market.id, requestId, third), 'decided');
 
-    // Registered again (#173 item 1) — by the admin who rejected it (Q11: only a judgement's
-    // registrant is barred, from that judgement) — and retracted by them before anyone decides.
+    // Registered again (#173 item 1) by the admin who rejected it, and retracted by them before
+    // anyone decides.
     expect((await register(market.id, reviewer, { result: 'NO' })).statusCode).toBe(200);
     const second = await pendingId(market.id);
     expectNotAllowed(await retract(market.id, second, registrant), 'not_requester');
@@ -1107,20 +1087,26 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     );
     expectNotAllowed(await retract(market.id, second, reviewer), 'retracted');
 
-    // A third registration, by the reviewer again: the first one's registrant may approve it.
+    // A registrant may reject their own registration too, with a reason.
     expect((await register(market.id, reviewer)).statusCode).toBe(200);
-    const approved = await approve(market.id, await pendingId(market.id), registrant);
+    expect((await reject(market.id, await pendingId(market.id), reviewer)).statusCode).toBe(200);
+
+    // One admin alone registers the judgement and approves it.
+    expect((await register(market.id, reviewer)).statusCode).toBe(200);
+    const approved = await approve(market.id, await pendingId(market.id), reviewer);
     expect(approved.statusCode, approved.body).toBe(200);
     expect(detail(approved).judgement.current).toMatchObject({
       version: 1,
       registeredBy: await actorOf(reviewer),
-      approvedBy: await actorOf(registrant),
+      approvedBy: await actorOf(reviewer),
     });
     expect((await judgementActionsFor(market.id)).map((action) => action.type)).toEqual([
       'market_judgement_request',
       'market_judgement_reject',
       'market_judgement_request',
       'market_judgement_retract',
+      'market_judgement_request',
+      'market_judgement_reject',
       'market_judgement_request',
       'market_judgement_approve',
     ]);
@@ -1178,7 +1164,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
       .orderBy(asc(schema.marketDisputes.submittedAt), asc(schema.marketDisputes.id));
   }
   /** The three display flags of a public read. */
-  const flagsOf = (market: Market) => ({
+  const flagsOf = (market: Market | AdminMarket) => ({
     disputeOpen: market.disputeOpen,
     disputeUnderReview: market.disputeUnderReview,
     judgementDelayed: market.judgementDelayed,
@@ -1187,7 +1173,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
   it('registers a provisional market’s correction against its current version: the accepted disputes it answers listed by the server, the mirror set, the status republished unchanged — nothing else moves', async () => {
     const { market } = await provisional();
     const primary = await primaryOf(market.id);
-    // v1's disputes: two accepted by an admin who did not register v1, one pending, one dismissed.
+    // v1's disputes: two accepted, one pending, one dismissed.
     const { dispute: older } = await createDispute(t.db, {
       marketId: market.id,
       status: 'accepted',
@@ -1301,7 +1287,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     }
   });
 
-  it('refuses a correction for its body and, in order, off PROVISIONAL, against another version, while one waits, with no decider, changing nothing, an unknown source, YES or NO after 판정 불가 and evidence after now — reading no setting', async () => {
+  it('refuses a correction for its body and, in order, off PROVISIONAL, against another version, while one waits, changing nothing, an unknown source, YES or NO after 판정 불가 and evidence after now — reading no setting', async () => {
     const { market, judgement: v1 } = await provisional();
     // The body's own: a version and a reason of 1..500 characters.
     for (const [correction, path] of [
@@ -1346,22 +1332,6 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
       evidence: { links: v1.evidenceLinks, collectedAt: v1.collectedAt.toISOString() },
       description: v1.evidenceDescription,
     };
-    // No admin but the registrant to approve it — before anything about the correction itself.
-    const demoted = await t.db
-      .update(schema.profiles)
-      .set({ role: 'user' })
-      .where(and(ne(schema.profiles.userId, third.id), eq(schema.profiles.role, 'admin')))
-      .returning({ userId: schema.profiles.userId });
-    expectNotAllowed(await correct(market.id, third, unchanged), 'no_decider');
-    await t.db
-      .update(schema.profiles)
-      .set({ role: 'admin' })
-      .where(
-        inArray(
-          schema.profiles.userId,
-          demoted.map((row) => row.userId),
-        ),
-      );
     // No setting is read: a correction's deadline takes v1's length (#173 item 5).
     await setWindow(null);
     // Nothing to change — a dismissal's, not a correction's (#173 item 7): the texts compared
@@ -1435,7 +1405,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     expect(await requestsFor(confirmed.id)).toHaveLength(1);
   });
 
-  it('approves a correction by another admin: the next version with the new result and a deadline of v1’s length from the approval, v1’s pending disputes closed and its accepted one answered, the record, the status under the new key, a new resolve job beside v1’s; a second correction’s v3 with the history the newest first', async () => {
+  it('approves a correction: the next version with the new result and a deadline of v1’s length from the approval, v1’s pending disputes closed and its accepted one answered, the record, the status under the new key, a new resolve job beside v1’s; a second correction’s v3 with the history the newest first', async () => {
     // v1 through the routes, so its resolve job waits for its deadline.
     const market = await closed();
     await setWindow(90);
@@ -1458,8 +1428,6 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     const grounds = '정정된 발표 원문을 확인했다.';
     expect((await correct(market.id, third, { description: grounds })).statusCode).toBe(200);
     const requestId = await pendingId(market.id);
-    // Its registrant decides nothing of it; v1's registrant may (#173 item 2).
-    expectNotAllowed(await approve(market.id, requestId, third), 'requester');
     const eventsBefore = await eventsFor(market.id);
     let answer!: AdminMarket;
     await listening(market.id, async (received) => {
@@ -1668,10 +1636,9 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     expect(detail(v3).judgement.history.map((entry) => entry.version)).toEqual([2, 1]);
   });
 
-  it('refuses a correction’s approval by its registrant, off PROVISIONAL, against another version (before the confirmation is asked) and before the scheduled judgement without the confirmation; approves one confirmed with the window undecided, at the base version’s length', async () => {
+  it('refuses a correction’s approval off PROVISIONAL, against another version (before the confirmation is asked) and before the scheduled judgement without the confirmation; approves one confirmed with the window undecided, at the base version’s length', async () => {
     const { market } = await provisional();
     expect((await correct(market.id)).statusCode).toBe(200);
-    expectNotAllowed(await approve(market.id, await pendingId(market.id), third), 'requester');
     // Requests the routes leave none of, so the factory writes them: one waiting on a CLOSED
     // market, and one against a version the market is not at — each refused, and a 반려 ends it.
     const unjudged = await closed();
@@ -1817,7 +1784,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     });
     // The deadline ahead: nothing registered (v1's own job confirms it then).
     expect(await jobIds()).toEqual([]);
-    // Pending again, it is decided again by an admin who did not register v1 — dismissed here.
+    // Pending again, it is decided again — dismissed here.
     const dismissed = await post(`${marketUrl(market.id)}/disputes/${answered.id}/dismiss`, third, {
       reason: '정정 반려 뒤 다시 보니 판정과 같다.',
     });
@@ -1877,7 +1844,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     expect((await marketRow(market.id)).disputeHoldCount).toBe(0);
   });
 
-  it('closes the replaced version’s pending disputes as 정정으로 종결, no longer retractable: their submitters dispute the new version under its new deadline, decided by an admin who did not register it, and MY and 이의 접수 read the closure', async () => {
+  it('closes the replaced version’s pending disputes as 정정으로 종결, no longer retractable: their submitters dispute the new version under its new deadline, and MY and 이의 접수 read the closure', async () => {
     const { market } = await provisional();
     const member = await memberWithFill(market.id);
     const first = data<MyDispute>(await dispute(market.id, member));
@@ -1930,14 +1897,12 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
       await post(`/api/v1/me/disputes/${first.id}/retract`, member),
       'decided',
     );
-    // v2's dispute is decided by an admin who did not register v2 (#175): not the correction's
-    // registrant, and v1's may (decision 10-4).
-    const dismissV2 = (who: TestUser) =>
-      post(`${marketUrl(market.id)}/disputes/${data<MyDispute>(again).id}/dismiss`, who, {
-        reason: '정정한 판정의 근거와 같다.',
-      });
-    expectDisputeNotAllowed(await dismissV2(third), 'registrant');
-    const dismissed = await dismissV2(registrant);
+    // v2's dispute may be decided by the admin who registered v2 (#175).
+    const dismissed = await post(
+      `${marketUrl(market.id)}/disputes/${data<MyDispute>(again).id}/dismiss`,
+      third,
+      { reason: '정정한 판정의 근거와 같다.' },
+    );
     expect(dismissed.statusCode, dismissed.body).toBe(200);
     expect((await marketRow(market.id)).disputeHoldCount).toBe(0);
   });
@@ -2090,6 +2055,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
         correction: null,
         requestedBy: await actorOf(registrant),
         requestedAt: (await requestsFor(first.id))[0]!.requestedAt.toISOString(),
+        conflicted: false,
       },
       expect.objectContaining({
         marketId: second.id,
@@ -2120,7 +2086,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     expect((await queue('', member)).statusCode).toBe(403);
   });
 
-  // --- the admin on screen, the guards and the interim route ---------------------------------
+  // --- the admin on screen and the guards ---------------------------------
   it('asks every judgement write for the admin on screen, before anything is read or written', async () => {
     const market = await closed();
     const held = await closed();
@@ -2192,25 +2158,6 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     expect(await requestsFor(market.id)).toEqual([]);
   });
 
-  it('serves no route that judges a market at once: the one-admin resolve is gone (#152)', async () => {
-    // ADR-0093 decision 1 #173 items 1·9 (ADR-0103): a CLOSED market's judgement is registered
-    // and approved by another admin (PROVISIONAL), and the worker confirms it at its deadline —
-    // never one admin's closed → resolved.
-    expect(discoverRoutes().map((route) => route.key)).not.toContain(
-      'POST /admin/markets/:id/resolve',
-    );
-    const market = await closed();
-    const res = await post(`${marketUrl(market.id)}/resolve`, registrant, { result: 'YES' });
-    expect({ status: res.statusCode, code: errorOf(res).code }).toEqual({
-      status: 404,
-      code: 'NOT_FOUND',
-    });
-    expect(await marketRow(market.id)).toMatchObject({ status: 'closed', resolvedResult: null });
-    expect(await eventsFor(market.id)).toEqual([]);
-    expect(await jobIds()).toEqual([]);
-  });
-
-  // --- the notices (#188) -----------------------------------------------------------------------
   describe('judgement notifications (#188, ADR-0160)', () => {
     beforeEach(async () => {
       await openOrderIntake(t.db, { adminId: registrant.id });
@@ -2372,7 +2319,6 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
         userId: r.id,
         createdBy: third.id,
         type: 'account_restriction',
-        approvedBy: reviewer.id,
       });
 
       const before = await t.db.select().from(schema.notifications);
@@ -2476,9 +2422,8 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
       expect(sent()).toEqual(await signalled([b], event.createdAt));
     });
 
-    it('tells a VOID the same way, and a market with no 판정 기준 시간대 (opened before #22) null (#173 item 9)', async () => {
-      const market = await closed({ blankTimes: true });
-      expect(market.judgementTimeZone).toBeNull();
+    it('tells a VOID the same way (#173 item 9)', async () => {
+      const market = await closed();
       const w = await trader();
       await createWatch(t.db, { userId: w.id, marketId: market.id });
       const sent = signals();
@@ -2502,7 +2447,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
             marketTitle: market.title,
             result: 'VOID',
             disputeDeadline: v1!.disputeDeadline.toISOString(),
-            judgementTimeZone: null,
+            judgementTimeZone: market.judgementTimeZone,
           },
           event.createdAt,
         ),

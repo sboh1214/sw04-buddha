@@ -6,9 +6,8 @@
  * its jobs cancelled and no ledger row — while its category, tags and image, its scheduled open
  * (moved with a reason) and its 담당 관리자 keep it; nothing releases an OPEN market; a draft with no
  * scheduled open is approved '즉시' (opened by the worker's next open) or '예약' (opened at the instant
- * chosen), each refused where its open would break a rule; a request from before #404 approves
- * as before. The worker's open is run as its job runs it (`openScheduledMarket`, source `job`).
- * Skips when TEST_* are unset.
+ * chosen), each refused where its open would break a rule. The worker's open is run as its job runs
+ * it (`openScheduledMarket`, source `job`). Skips when TEST_* are unset.
  */
 import { datedArticle } from '../test/evidence.js';
 import {
@@ -21,11 +20,10 @@ import {
 import {
   createCategory,
   completeOnboarding,
-  createMarketInReview,
   createOpenedMarket,
-  createSeedScheduledMarket,
   prepareMarketMakerOpening,
   setReleaseSetting,
+  setSupplyCapStandards,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
 import {
@@ -34,7 +32,6 @@ import {
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_RELEASE_REASON,
   OPEN_AFTER_KNOWN_RESULT,
-  OPEN_TIMING_REQUIRED,
   PRICE_PROTECTION_TICKS_SETTING,
   RELEASE_REASON_REQUIRED,
   REVIEW_CHANGE_REASON_REQUIRED,
@@ -128,6 +125,7 @@ describe.skipIf(!hasTestInfra)(
         status: 'test',
         value: TEST_PRICE_PROTECTION_TICKS,
       });
+      await setSupplyCapStandards(t.db, { adminId: creator.id, increase: 20, decrease: 100 });
     });
 
     const post = (url: string, who: TestUser, payload: Record<string, unknown> = {}) =>
@@ -190,15 +188,22 @@ describe.skipIf(!hasTestInfra)(
     const pendingId = async (marketId: string) =>
       (await requestsFor(marketId)).find((row) => row.status === 'pending')?.id;
 
-    /** The approval as the 질문 검토 화면 sends it: the version and the request on screen. */
-    const approve = async (id: string, who: TestUser, payload: Record<string, unknown> = {}) =>
-      post(`${marketUrl(id)}/approve`, who, {
+    /**
+     * The approval as the 질문 검토 화면 sends it: the version, the request and the scheduled open
+     * on screen, '즉시' unless the payload names another open timing.
+     */
+    const approve = async (id: string, who: TestUser, payload: Record<string, unknown> = {}) => {
+      const row = await marketRow(id);
+      return post(`${marketUrl(id)}/approve`, who, {
         requestId: await pendingId(id),
-        version: (await marketRow(id)).contentVersion,
+        version: row.contentVersion,
         checklist: [...MARKET_REVIEW_CHECKLIST],
         reason: '검수 통과',
+        openTiming: 'immediate',
+        expectedScheduledOpenAt: row.scheduledOpenAt?.toISOString() ?? null,
         ...payload,
       });
+    };
 
     /**
      * The worker's open of one market as its `market.open` job and its per-minute scan run it
@@ -255,7 +260,6 @@ describe.skipIf(!hasTestInfra)(
       budgetCoin,
       maxLossCoin: '5000',
       b: 100,
-      levels: 3,
       quantity: 10,
       safetyTicks: 1,
     });
@@ -493,7 +497,8 @@ describe.skipIf(!hasTestInfra)(
       expect(await jobIds()).toEqual([]);
 
       // Approved again, '즉시': the worker opens it on the new budget, the allocation bound to
-      // the new approval (packages/db market-maker-allocation.ts; migration 0088's trigger).
+      // the new approval (packages/db market-maker-allocation.ts;
+      // `market_maker_allocations_check_insert`).
       const releasedApprovalId = (await requestsFor(market.id))[0]!.id;
       const again = await approve(market.id, third, { openTiming: 'immediate' });
       expect(again.statusCode).toBe(200);
@@ -665,11 +670,11 @@ describe.skipIf(!hasTestInfra)(
         expect.objectContaining({ occasion: 'draft', ranBy: second.id }),
       ]);
       // A screen that read the earlier version is told; the latest is approved.
-      const stale = await approve(review.id, third, { version, openTiming: 'immediate' });
+      const stale = await approve(review.id, third, { version });
       expect(errorOf(stale).details).toEqual([
         { path: ['version'], message: REVIEW_VERSION_NOT_LATEST },
       ]);
-      const ok = await approve(review.id, third, { openTiming: 'immediate' });
+      const ok = await approve(review.id, third);
       expect(ok.statusCode).toBe(200);
     });
 
@@ -701,7 +706,7 @@ describe.skipIf(!hasTestInfra)(
         scheduledOpenAt: new Date(later),
       });
       expect((await requestsFor(review.id)).map((row) => row.status)).toEqual(['pending']);
-      // The one it reads now — however spelt — is approved; none is compared when none is sent.
+      // The one it reads now — however spelt — is approved.
       const fresh = await approve(review.id, third, {
         openTiming: 'scheduled',
         scheduledOpenAt: later,
@@ -712,17 +717,9 @@ describe.skipIf(!hasTestInfra)(
       // None stored: null is what the screen read.
       const none = await submitted({ scheduledOpenAt: null });
       expect(
-        errorOf(
-          await approve(none.id, third, {
-            openTiming: 'immediate',
-            expectedScheduledOpenAt: read,
-          }),
-        ).details,
+        errorOf(await approve(none.id, third, { expectedScheduledOpenAt: read })).details,
       ).toEqual([{ path: ['expectedScheduledOpenAt'], message: SCHEDULED_OPEN_MOVED }]);
-      const immediate = await approve(none.id, third, {
-        openTiming: 'immediate',
-        expectedScheduledOpenAt: null,
-      });
+      const immediate = await approve(none.id, third, { expectedScheduledOpenAt: null });
       expect(immediate.statusCode).toBe(200);
     });
 
@@ -730,15 +727,15 @@ describe.skipIf(!hasTestInfra)(
     it("opens a draft with no scheduled open approved '즉시' at the worker's next open", async () => {
       const review = await submitted({ scheduledOpenAt: null });
       expect(review.missingOpenItems).toEqual([]);
-      // No open timing and none stored: refused before anything is decided.
-      const missing = await approve(review.id, third);
-      expect(missing.statusCode).toBe(400);
-      expect(errorOf(missing).details).toEqual([
-        { path: ['openTiming'], message: OPEN_TIMING_REQUIRED },
-      ]);
+      // An approval names how the market opens and the scheduled open it read.
+      for (const field of ['openTiming', 'expectedScheduledOpenAt']) {
+        const missing = await approve(review.id, third, { [field]: undefined });
+        expect(missing.statusCode).toBe(400);
+        expect(errorOf(missing).details?.[0]?.path).toEqual([field]);
+      }
       expect((await requestsFor(review.id)).map((row) => row.status)).toEqual(['pending']);
 
-      const res = await approve(review.id, third, { openTiming: 'immediate' });
+      const res = await approve(review.id, third);
       expect(res.statusCode).toBe(200);
       const event = (await eventsFor(review.id)).at(-1)!;
       expect(event.type).toBe('approved');
@@ -807,37 +804,8 @@ describe.skipIf(!hasTestInfra)(
       expect(await workerOpen(review.id)).toBe('opened');
     }, 60_000);
 
-    it('approves a request from before #404 as before, with or without an open timing', async () => {
-      // The factory's request names its title alone, as one submitted before #399 and #404.
-      const { market: old } = await createMarketInReview(t.db, {
-        backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
-        createdBy: creator.id,
-        categoryId: category.id,
-        scheduledOpenAt: new Date(week() - 2 * DAY_MS),
-        assignedAdminId: creator.id,
-      });
-      const kept = await approve(old.id, third);
-      expect(kept.statusCode).toBe(200);
-      expect(detail(kept)).toMatchObject({
-        status: 'scheduled',
-        scheduledOpenAt: iso(week() - 2 * DAY_MS),
-      });
-      const { market: chosen } = await createMarketInReview(t.db, {
-        backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
-        createdBy: creator.id,
-        categoryId: category.id,
-        assignedAdminId: creator.id,
-      });
-      const res = await approve(chosen.id, third, {
-        openTiming: 'scheduled',
-        scheduledOpenAt: iso(week() - DAY_MS),
-      });
-      expect(res.statusCode).toBe(200);
-      expect(detail(res).scheduledOpenAt).toBe(iso(week() - DAY_MS));
-    });
-
     // --- what nothing releases -------------------------------------------------------------------
-    it('never releases an open market, nor edits a seed 개장 예정 one', async () => {
+    it('never releases an open market', async () => {
       const { market: opened } = await createOpenedMarket(t.db, {
         createdBy: creator.id,
         categoryId: category.id,
@@ -853,16 +821,6 @@ describe.skipIf(!hasTestInfra)(
         'approval_released',
       );
       expect((await requestsFor(opened.id)).map((row) => row.status)).toEqual(['approved']);
-
-      const seed = await createSeedScheduledMarket(t.db, { createdBy: creator.id });
-      for (const res of [
-        await patch(marketUrl(seed.id), second, { title: '바꾼 질문' }),
-        await setLiquidity(seed.id, second, null),
-      ]) {
-        expect(res.statusCode).toBe(400);
-        expect(errorOf(res).details).toEqual([{ path: ['status'], message: 'seed scheduled' }]);
-      }
-      expect(await marketRow(seed.id)).toMatchObject({ status: 'scheduled', title: seed.title });
     });
   },
 );

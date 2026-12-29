@@ -417,15 +417,13 @@ export class MarketGateway
     // never restore executable depth after a pause or a close.
     if (event.type === 'market:status') this.discardBookRead(channel);
     // `.local`: see the invariant at the top of this file. Every event goes out reliably, the
-    // tick included (#121, ADR-0116 10-6; A-M4-7 sent it volatile). Socket.IO drops a volatile
-    // packet whenever the transport is not writable: over websocket while the packet before it is
-    // still being written, over polling from the moment a packet answers the waiting GET until
-    // the client's next one. An intake that fills publishes its tick beside its reliable
-    // `market:book` and `market:trade`s, and Redis hands this subscriber a whole read in one
-    // loop, so a volatile tick that followed another event of the read was lost on both
-    // transports (on polling every time once it was deferred behind the book signal) — and the
-    // tick is the one event that refreshes the statistics.
-    // It is absolute and keyed by `tradeCount`, so a late or repeated one changes nothing.
+    // tick included (#121, ADR-0116 10-6). Socket.IO drops a volatile packet whenever the transport
+    // is not writable: over websocket while the packet before it is still being written, over
+    // polling from the moment a packet answers the waiting GET until the client's next one. An
+    // intake that fills publishes its tick beside its `market:book` and `market:trade`s, and Redis
+    // hands this subscriber a whole read in one loop, so a volatile tick that follows another event
+    // of the read would be lost — and the tick is the one event that refreshes the statistics. It
+    // is absolute and keyed by `tradeCount`, so a late or repeated one changes nothing.
     this.emitRoom(namespace, channel, event);
   };
 
@@ -488,7 +486,7 @@ export class MarketGateway
           const snapshot = await this.books.book(signal.marketId);
           event = marketBookEventSchema.parse({ ...signal, snapshot });
         } catch {
-          // Legacy signal-only fallback asks clients to resync. Never forward
+          // The signal alone asks clients to read the book again. Never forward
           // database errors or internal order data through a public room.
           this.logger.warn(`book snapshot unavailable on ${channel}`);
         }
@@ -513,9 +511,9 @@ export class MarketGateway
    * every level), so 4 KB of nesting from an anonymous socket costs ~30 ms of blocked event loop
    * against ~0.02 ms for a legitimate 100-uuid body. Validating first bounds what the sweep can
    * ever see to those 100 ids; the pre-validation walk the pipe still does (`stripProtoKeys`) is
-   * linear, and is what every REST body already pays. The refusal is unchanged: the pipe's
-   * `exceptionFactory` (createValidationPipe) builds the same AppError with the PLAN 7.4 code
-   * and the same `details` shape this handler used to build itself.
+   * linear, and is what every REST body already pays. The pipe's `exceptionFactory`
+   * (createValidationPipe) builds the AppError with the PLAN 7.4 code and the `details` shape of a
+   * REST refusal.
    *
    * `subscribeBodySchema` lower-cases the ids — A-M3-17's third boundary: an upper-case uuid
    * would join a room no publisher ever writes to, and the socket would sit silent rather than
@@ -533,10 +531,9 @@ export class MarketGateway
       const room = marketChannel(marketId);
       if (rooms.has(room)) continue;
       if (rooms.size >= REALTIME_ROOMS_MAX) {
-        // VALIDATION_ERROR, still not RATE_LIMITED now that M6 has brought that code to the
-        // socket: this is a bound on WHAT one connection may hold, not on how fast it asks.
-        // Waiting does not help — the caller has to unsubscribe — and `details` naming the
-        // field is what tells it so.
+        // VALIDATION_ERROR, not RATE_LIMITED: this is a bound on WHAT one connection may hold, not
+        // on how fast it asks. Waiting does not help — the caller has to unsubscribe — and
+        // `details` naming the field is what tells it so.
         throw new AppError('VALIDATION_ERROR', {
           message: `At most ${String(REALTIME_ROOMS_MAX)} markets per socket`,
           details: [{ path: ['marketIds'], message: 'subscription limit reached' }],

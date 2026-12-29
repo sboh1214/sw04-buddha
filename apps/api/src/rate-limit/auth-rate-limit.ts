@@ -8,9 +8,8 @@ import { RedisThrottlerStorage } from './redis-throttler.storage.js';
  *
  * `/api/auth/*` is served by @fastify/middie middleware that runs BEFORE Nest routing, so no
  * Nest guard — global or otherwise — ever sees those requests, and the throttler cannot cover
- * them the way the `TODO(M6)` in auth.ts assumed. What can is better-auth's own hooks, which
- * already exist there, already run on exactly these paths, and — unlike a Fastify hook — have
- * the PARSED BODY, which is what makes the useful key available.
+ * them. What can is better-auth's own hooks, which already run on exactly these paths and —
+ * unlike a Fastify hook — have the PARSED BODY, which is what makes the useful key available.
  *
  * And the key is the address, not the caller. better-auth's built-in limiter counts by IP,
  * which is the one thing this deployment cannot see (rate-limit.tracker.ts): behind the Next
@@ -41,15 +40,14 @@ export interface AuthRateLimiter {
    *
    * A sign-in with the right password is not an attack and must not leave a mark — otherwise a
    * shared account (this repo's seeded admin, a demo login, a team mailbox) locks itself out by
-   * being used, which is exactly what happened the first time this limit shipped, counting
-   * every attempt: the e2e lost thirteen specs to 429.
+   * being used.
    *
-   * Clearing on success rather than not counting at all is what makes the count ATOMIC. The
-   * first shape of this — read the bucket in the before-hook, add to it in the after-hook —
-   * left a read-then-write gap the width of a scrypt (~150 ms), so N concurrent guesses all
-   * read a bucket under the limit and all got through. With INCR first, the eleventh concurrent
-   * guess is refused before better-auth spends anything on it. It is also what every real
-   * account lockout does: a correct password resets the failure counter.
+   * Clearing on success rather than not counting at all is what makes the count ATOMIC. Reading
+   * the bucket in the before-hook and adding to it in the after-hook would leave a
+   * read-then-write gap the width of a scrypt (~150 ms), in which N concurrent guesses all read a
+   * bucket under the limit and all get through. With INCR first, the eleventh concurrent guess is
+   * refused before better-auth spends anything on it. It is also what every real account lockout
+   * does: a correct password resets the failure counter.
    */
   reset(path: string, tracker: string): Promise<void>;
 }

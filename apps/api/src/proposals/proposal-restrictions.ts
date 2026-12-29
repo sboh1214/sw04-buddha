@@ -14,7 +14,7 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
  * profile item's new value and the closure (#140):
  *
  * 1. The proposer's profile row, held FOR KEY SHARE until the submission commits — the lock
- *    `assertWriter` and `assertCanTrade` take: an operator's restriction (and its approval, #139)
+ *    `assertWriter` and `assertCanTrade` take: an operator's restriction
  *    locks that row FOR UPDATE before it is written, so a submission in flight commits before the
  *    restriction and one that comes after reads it. Taken before anything else of the submission
  *    is locked (the 본인확인 record, the number's lock, the category), so every lock order is the

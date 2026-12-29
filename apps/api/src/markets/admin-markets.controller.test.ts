@@ -1,8 +1,8 @@
 /**
  * Admin market CRUD and transitions (PLAN 5.2, 5.5, 12; M3 design 3.4) against the docker `test`
  * profile: create/update per status, a transition's instant and lock (the pause's, #114), the
- * one-admin close gone (#114, ADR-0102: admin-market-pauses.controller.test.ts has the pause and
- * its approved early close), list/detail, and the guard surface (401/403/CSRF). The rule items
+ * direct close absent (#114, ADR-0102: admin-market-pauses.controller.test.ts has the pause and
+ * its early close), list/detail, and the guard surface (401/403/CSRF). The rule items
  * (#23, ADR-0097): every one written trimmed and read back, the sources replaced in order, the
  * entry refusals with their paths, the open-items check naming each at the submission and the
  * `rules_edited` record; an open market's version items refused as a supplement's (#80, ADR-0101:
@@ -20,9 +20,10 @@ import {
   createMarket,
   createOpenedMarket,
   createPosition,
-  createSeedScheduledMarket,
+  createSeedDraftMarket,
   createUser,
   setReleaseSetting,
+  setSupplyCapStandards,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
 import {
@@ -63,8 +64,6 @@ const PAUSE_BODY = {
   reason: 'basis_change',
   note: '판정 기준을 검토한다.',
 };
-/** What the direct AMM kept on a market and the admin detail showed (#125 removed them). */
-const AMM_FIELDS = ['liquidityB', 'qYes', 'qNo', 'initialProbBp', 'reserveCoin', 'pYesBp'] as const;
 
 type ListPage = { data: MarketSummary[]; meta: { nextCursor: string | null } };
 type ErrorBody = {
@@ -105,6 +104,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       status: 'test',
       value: TEST_PRICE_PROTECTION_TICKS,
     });
+    await setSupplyCapStandards(t.db, { adminId: admin.id, increase: 20, decrease: 100 });
   });
 
   const future = () => new Date(Date.now() + 7 * DAY_MS).toISOString();
@@ -191,7 +191,6 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
         budgetCoin: '10000',
         maxLossCoin: '5000',
         b: 100,
-        levels: 3,
         quantity: 10,
         safetyTicks: 1,
       },
@@ -206,7 +205,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
 
   /**
    * A market row written by the factory (no events, no tick) owned by the test admin, with one
-   * tag (#17). It intentionally has no liquidity configuration, as a legacy row (#72).
+   * tag (#17). A draft has no liquidity configuration.
    */
   const market = (input: Parameters<typeof createMarket>[1] = {}) =>
     createMarket(t.db, {
@@ -260,7 +259,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       .orderBy(asc(schema.marketSources.priority));
   }
   /** The rule items of a DTO, in RULE_ITEMS order. */
-  const itemsOf = (market: Market) =>
+  const itemsOf = (market: Market | AdminMarket) =>
     Object.fromEntries(RULE_ITEMS.map((item) => [item, market[item]]));
   /** The payload of the newest `rules_edited` event the detail shows. */
   const lastRulesEdit = (market: AdminMarket) =>
@@ -292,7 +291,6 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       tags: ['금리', '한국은행'],
       missingOpenItems: ['liquidity'],
     });
-    for (const field of AMM_FIELDS) expect(created).not.toHaveProperty(field);
     expect(created.events.map((event) => event.type)).toEqual(['created']);
     // The row's birth names the status it starts in and no status it left (#174); the payload
     // is the body as sent, tags included.
@@ -325,9 +323,6 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       // The rule items as stored (#23), the sources with them.
       ...itemsOf(created),
     });
-    for (const field of [...AMM_FIELDS, 'rules', 'resolutionSource']) {
-      expect(after).not.toHaveProperty(field);
-    }
     expect(typeof after.volumeCoin).toBe('string');
 
     // Drafts are the admin's alone.
@@ -783,8 +778,8 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
     const collision = await patch(`/api/v1/admin/markets/${draft.id}`, { slug: 'other-slug' });
     expect(collision.statusCode).toBe(400);
     expect(detailPath(collision)).toEqual(['slug']);
-    // A body of nothing but the removed AMM inputs is a body of nothing: they are not fields.
-    for (const empty of [{}, { initialProbBp: 7_000, liquidityB: 2_000 }]) {
+    // A body of nothing but keys that are no field is a body of nothing.
+    for (const empty of [{}, { unknown: 7_000 }]) {
       const res = await patch(`/api/v1/admin/markets/${draft.id}`, empty);
       expect({ empty, status: res.statusCode }).toEqual({ empty, status: 400 });
     }
@@ -815,11 +810,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       status: 'open',
     });
 
-    // Each version item changed is refused naming it, set or cleared, whatever else is sent. This
-    // market opened before rule versions (`createMarket`: `rule_version` null, D4) and takes no
-    // supplement, so the message says the item cannot change until the close; the detail is the
-    // one a versioned market's refusal carries (below).
-    expect(row.ruleVersion).toBeNull();
+    // Each version item changed is refused naming it, set or cleared, whatever else is sent.
     const later = (ms: number) => new Date(row.closeAt.getTime() + ms).toISOString();
     for (const [item, value] of [
       ['title', '제목 수정'],
@@ -845,7 +836,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       expect({ item, status: res.statusCode }).toEqual({ item, status: 400 });
       expect(errorOf(res)).toEqual({
         code: 'VALIDATION_ERROR',
-        message: `${item} cannot change until the close: the market opened before rule versions`,
+        message: `${item} change by a supplement alone while the market is open`,
         details: [{ path: [item], message: 'supplement only while open' }],
       });
     }
@@ -902,7 +893,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
     expect(await eventsFor(row.id)).toEqual([]);
     expect((await marketRow(row.id)).slug).toBe(row.slug);
 
-    // A market opened through the review (rule v1, migration 0053's guard on its rules): the
+    // A market opened through the review (rule v1, `markets_keep_rule_version` on its rules): the
     // refusal is the API's, never the database's, and says a supplement changes the item; its tags
     // still change.
     const { market: versioned } = await createOpenedMarket(t.db, {
@@ -993,13 +984,12 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
   });
 
   it('stamps every transition row with the instant the transition happened (ADR-0027)', async () => {
-    // market_events.created_at used to fall back to the column default `now()`, which is the
-    // transaction START — fixed before the transaction waits on the market lock. The event
-    // log then sorted a transition below an edit that committed while it queued. Every row a
-    // transition writes now carries the post-lock database clock, so the row, its payload and
-    // the market column all name one instant. (The open's instant — `open_at`, the `opened` event,
-    // the row — is the approval's, in admin-markets-review.controller.test.ts, #21; an approved
-    // next path's is the decision's, in admin-market-pauses.controller.test.ts, #114.)
+    // The column default `now()` is the transaction START — fixed before the transaction waits on
+    // the market lock — and would sort a transition below an edit that committed while it queued.
+    // Every row a transition writes carries the post-lock database clock, so the row, its payload
+    // and the market column all name one instant. (The open's instant — `open_at`, the `opened`
+    // event, the row — is the approval's, in admin-markets-review.controller.test.ts, #21; an
+    // approved next path's is the decision's, in admin-market-pauses.controller.test.ts, #114.)
     const row = await market({ status: 'open' });
     const paused = detail(await pause(row.id));
     const pauseEvent = (await eventsFor(row.id)).find((event) => event.type === 'paused')!;
@@ -1017,7 +1007,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
     // lock; a tag PATCH, which takes only the market row, commits meanwhile. The pause then
     // commits with the later instant and must be recorded as the later write: its event and its
     // record carry the post-lock clock, after the edit's record. (An open market's rule items
-    // change by a supplement alone since #80, which queues on the market lock itself.)
+    // change by a supplement alone, which queues on the market lock itself.)
     const row = await market({ status: 'open' });
     const holder = await t.db.$client.connect();
     let pending: ReturnType<typeof pause> | undefined;
@@ -1237,8 +1227,8 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       [{ longDelayDays: '14' }, ['longDelayDays'], undefined],
       [{ eventDeadline: '2026-12-31' }, ['eventDeadline'], undefined],
       [{ eventDeadline: '2026-12-31T09:00:00+09:00' }, ['eventDeadline'], undefined],
-      // 0001-01-01 00:00 KST from the form: year 0000, which Postgres refuses (22008, a 500 before
-      // ADR-0097); a year below 100 Postgres keeps but drizzle reads back as 19xx or 20xx.
+      // 0001-01-01 00:00 KST from the form: year 0000, which Postgres refuses (22008); a
+      // year below 100 Postgres keeps but drizzle reads back as 19xx or 20xx.
       [{ eventDeadline: '0000-12-31T15:00:00Z' }, ['eventDeadline'], STORABLE_INSTANT_TOO_EARLY],
       [
         { eventDeadline: '0099-12-31T23:59:59.999Z' },
@@ -1450,7 +1440,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       'judgementAsOf',
       'longDelayDays',
       'delayHandling',
-      // No scheduled open since #404 (M15-D11: the approval chooses it).
+      // No scheduled open (M15-D11: the approval chooses it).
       'scheduledJudgementAt',
       'judgementTimeZone',
     ];
@@ -1615,28 +1605,12 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       'tags',
       'liquidity',
     ]);
-    // An open market whose category was hidden after it was filed reports it too, as does one
-    // written before tags existed, and one opened before the rule items (#23) every item of them
-    // but the fallbacks ('없음' is none missing); the public detail carries neither.
-    const live = await market({ status: 'open', tags: [] });
-    expect(detail(await get(`/api/v1/admin/markets/${live.id}`)).missingOpenItems).toEqual([
-      'tags',
-      'liquidity',
-    ]);
-    // Opened before #23, so before #400 too: 0090 left it legacy_open_items (ADR-0221).
-    const legacy = await market({ status: 'open', blankRuleItems: true, legacyOpenItems: true });
-    expect(detail(await get(`/api/v1/admin/markets/${legacy.id}`)).missingOpenItems).toEqual([
-      'description',
-      'yesCondition',
-      'noCondition',
-      'eventDeadline',
-      'primarySource',
-      'longDelayDays',
-      'delayHandling',
-      'liquidity',
-    ]);
+    // An open market whose category was hidden after it was filed reports it too (below); the
+    // public detail carries none of it.
+    const live = await market({ status: 'open' });
+    expect(detail(await get(`/api/v1/admin/markets/${live.id}`)).missingOpenItems).toEqual([]);
     // #400's items (ADR-0221, M15-D40): a draft made here — a new path — is asked for them, in
-    // RULE_ITEMS order; one from before them (as 0090 left every market) or the seed's is not.
+    // RULE_ITEMS order; the seed's is not.
     const plain = detail(
       await create({ yesExplanation: '', noExplanation: ' ', judgementAsOf: '\n' }),
     );
@@ -1646,23 +1620,16 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       'judgementAsOf',
       'liquidity',
     ]);
-    expect((await marketRow(plain.id)).legacyOpenItems).toBe(false);
-    for (const older of [
-      await market({
-        status: 'draft',
-        legacyOpenItems: true,
-        yesExplanation: '',
-        noExplanation: '',
-        judgementAsOf: '',
-      }),
-      await createSeedScheduledMarket(t.db, { createdBy: admin.id, categoryId: category.id }),
-    ]) {
-      const missing = detail(await get(`/api/v1/admin/markets/${older.id}`)).missingOpenItems;
-      for (const item of ADDED_RULE_ITEMS) expect(missing, older.slug).not.toContain(item);
-    }
+    expect((await marketRow(plain.id)).seedDraftExempt).toBe(false);
+    const seeded = await createSeedDraftMarket(t.db, {
+      createdBy: admin.id,
+      categoryId: category.id,
+    });
+    const missing = detail(await get(`/api/v1/admin/markets/${seeded.id}`)).missingOpenItems;
+    for (const item of ADDED_RULE_ITEMS) expect(missing).not.toContain(item);
     // A blank title, which no route stores, is named first (the check is N03 §2's list).
-    await t.db.update(schema.markets).set({ title: '   ' }).where(eq(schema.markets.id, legacy.id));
-    expect(detail(await get(`/api/v1/admin/markets/${legacy.id}`)).missingOpenItems[0]).toBe(
+    await t.db.update(schema.markets).set({ title: '   ' }).where(eq(schema.markets.id, seeded.id));
+    expect(detail(await get(`/api/v1/admin/markets/${seeded.id}`)).missingOpenItems[0]).toBe(
       'title',
     );
     await t.db
@@ -1671,8 +1638,6 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       .where(eq(schema.categories.id, category.id));
     expect(detail(await get(`/api/v1/admin/markets/${live.id}`)).missingOpenItems).toEqual([
       'category',
-      'tags',
-      'liquidity',
     ]);
     expect(detail(await get(`/api/v1/admin/markets/${draft.id}`)).missingOpenItems).toEqual([
       'yesCondition',
@@ -1695,16 +1660,13 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       parentId: category.id,
       isActive: false,
     });
-    expect(detail(await get(`/api/v1/admin/markets/${live.id}`)).missingOpenItems).toEqual([
-      'tags',
-      'liquidity',
-    ]);
+    expect(detail(await get(`/api/v1/admin/markets/${live.id}`)).missingOpenItems).toEqual([]);
   });
 
-  it('serves no route that closes a market at once: the one-admin close is gone (#114)', async () => {
+  it('serves no route that closes an open market at once (#114)', async () => {
     // ADR-0093 decision 1 #173 items 2·4, #172 item 14 (ADR-0102): a market closes at its close
-    // (the worker's job, OPEN or PAUSED), or early from PAUSED by another admin's approval of a
-    // next path (admin-market-pauses.controller.test.ts) — never by one admin at once.
+    // (the worker's job, OPEN or PAUSED), or early from PAUSED by an admin's 조기 마감
+    // (admin-market-pauses.controller.test.ts) — never straight from OPEN.
     expect(discoverRoutes().map((route) => route.key)).not.toContain(
       'POST /admin/markets/:id/close',
     );
@@ -1807,7 +1769,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
     expect((await get('/api/v1/admin/markets?status=nope')).statusCode).toBe(400);
   });
 
-  it('shows open interest, the 시장가격 a day ago and the event log on the detail, and no AMM collection (#121)', async () => {
+  it('shows open interest, the 시장가격 a day ago and the event log on the detail (#121)', async () => {
     const row = await market({ status: 'open', lastPrice: 55, tradeCount: 2 });
     const trader = (await createUser(t.db)).user.id;
     await createPosition(t.db, {
@@ -1886,10 +1848,6 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       openInterest: { yes: 12, no: 5 },
       settlementSteps: [],
     });
-    // Σ incoming buys − Σ incoming sells was the AMM's collection; a CLOB market collects nothing
-    // of its own (#121, ADR-0116: the collateral is #93's reconciliation).
-    expect(shown).not.toHaveProperty('netCollectedCoin');
-    for (const field of AMM_FIELDS) expect(shown).not.toHaveProperty(field);
     expect(
       shown.events.map((event) => [event.type, event.actorId, event.fromStatus, event.toStatus]),
     ).toEqual([

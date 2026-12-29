@@ -36,10 +36,11 @@ export function recentSearchesQuery(db: SelectSource, userId: string) {
  *
  * One `market_searches` row per submitted search (the term and the database clock); the recent
  * list is the newest row of each distinct term, the newest RECENT_SEARCHES_LIMIT terms first
- * (ADR-0061 decision 3, the #15 rows), read from `market_search_terms`, which the database keeps
- * at each term's newest search (migration 0026). Deleting an entry deletes every row of its term,
- * so the term leaves the list and no older search of it surfaces in its place; clearing deletes
- * them all. The writes answer the list as it is afterwards, the way the watch answers its state.
+ * (ADR-0061 decision 3, the #15 rows), read from `market_search_terms`, which the database keeps at
+ * each term's newest search (`market_searches_keep_term`, `market_searches_restore_terms`).
+ * Deleting an entry deletes every row of its term, so the term leaves the list and no older search
+ * of it surfaces in its place; clearing deletes them all. The writes answer the list as it is
+ * afterwards, the way the watch answers its state.
  */
 @Injectable()
 export class SearchHistoryService {
@@ -57,9 +58,10 @@ export class SearchHistoryService {
 
   /**
    * Records one search of the caller's, at the database clock, and answers the list after it. The
-   * term row follows by the insert trigger (migration 0026). A search of an account closed since
-   * the request passed SessionGuard is refused by the database (migration 0043, #140) and answered
-   * as the session that ended (`closedAccountRefusal`).
+   * term row follows by the insert trigger (`market_searches_keep_term`). A search of an account
+   * closed since the request passed SessionGuard is refused by the database
+   * (`refuse_closed_account_rows`, #140) and answered as the session that ended
+   * (`closedAccountRefusal`).
    */
   async record(userId: string, query: string): Promise<RecentSearch[]> {
     try {

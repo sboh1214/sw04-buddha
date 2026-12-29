@@ -4,15 +4,14 @@
  * renaming, ordering a group, hiding and showing again. Owner decisions under test (ADR-0093
  * decision 2 #172 item 1 and decision 3's #17 rows): two levels; never deleted, hidden, and a
  * hidden category's markets keep it; operators set the order, a new one last; every add, rename,
- * reorder and hide recorded with the actor, the time and the value before and after, no reason
- * and no second admin; sports and politics may be added (D10). And #17's choices: the slug fixed
- * at creation, a sub-category only under an active top-level one, siblings never sharing a name,
- * a reorder naming every sibling, hiding a parent hiding its sub-categories without touching their
- * own state, and a write that changes nothing recording nothing. The public `GET /categories`
- * answers every write. And #407 (ADR-0229): 자동 생성 허용 off for every category until one admin
- * turns it on — never for sports (M15-D1) — and the 범위 설명 written and cleared, each change
- * recorded the same way, neither shown to members.
- * Skips when TEST_* are unset.
+ * reorder and hide recorded with the actor, the time and the value before and after, no reason;
+ * sports and politics may be added (D10). And #17's choices: the slug fixed at creation, a
+ * sub-category only under an active top-level one, siblings never sharing a name, a reorder naming
+ * every sibling, hiding a parent hiding its sub-categories without touching their own state, and a
+ * write that changes nothing recording nothing. The public `GET /categories` answers every write.
+ * And #407 (ADR-0229): 자동 생성 허용 off for every category until one admin turns it on — never for
+ * sports (M15-D1) — and the 범위 설명 written and cleared, each change recorded the same way, neither
+ * shown to members. Skips when TEST_* are unset.
  */
 import { clockTimestamp, schema } from '@buddha/db';
 import { completeOnboarding, createCategory, createMarket } from '@buddha/db/test';

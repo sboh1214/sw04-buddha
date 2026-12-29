@@ -1,6 +1,6 @@
 /**
  * 탈퇴 (#140, ADR-0086; ADR-0069 decision 1 #57-15…#57-18, decision 3 #37-15…#37-17, decision 4
- * #140 rows, decision 7; owner decision 2026-10-23 on ADR-0085 결과 5) against the docker `test`
+ * #140 rows, decision 7) against the docker `test`
  * profile. Pinned: the member closes their own account at once on the typed '탈퇴' — the Coin left
  * forfeited by one '탈퇴 소멸' entry (the ledger still sums to the balance, now 0), the identifying
  * data deleted (real name and number, address, sign-in methods, sessions, public items, profile
@@ -9,12 +9,12 @@
  * comments, likes, reports, market-detail visits — #151), the public face anonymised on every
  * surface ('탈퇴한 사용자' with no profile link, the profile and its lists 404 — N04 §7's third deletion
  * check, #37-19), the nickname held unlinked for 30 days, a start grant still waiting cancelled and
- * its number freed, the account restriction requests about the member closed as rejected '탈퇴'; the
+ * its number freed; the
  * closed account signs in no more, and the same address and number sign up again at once without a
  * second start Coin. The waiting orders are cancelled first as 취소 완료(탈퇴) at the closure's instant,
  * their locks forfeited with the rest (#178, ADR-0113). Refused while an admin, restricted, holding
  * an unsettled contract, paying or with an order waiting for a ledger failure's recovery — nothing
- * changes then, no order cancelled; another member's rows, requests, contracts, payments and orders
+ * changes then, no order cancelled; another member's rows, contracts, payments and orders
  * are neither touched nor counted. Asked twice at once,
  * it runs once. A request that passed SessionGuard before the closure committed writes nothing
  * (UNAUTHENTICATED), and operators can neither adjust nor grant the closed account; a former admin
@@ -26,7 +26,6 @@ import { createNotifications, lockMarket, schema } from '@buddha/db';
 import {
   checkOrderInvariants,
   completeOnboarding,
-  createApprovalRequest,
   createCategory,
   createComment,
   createConsents,
@@ -63,7 +62,6 @@ import {
   START_COIN_SETTING,
   accountClosureCheckSchema,
   accountClosureResultSchema,
-  accountRestrictionRequestSchema,
   adminLinkFlagGroupSchema,
   adminNoticeActionSchema,
   adminNoticeRevisionSchema,
@@ -73,7 +71,6 @@ import {
   orphanMediaRetryHours,
   type AccountClosureCheck,
   type AccountClosureResult,
-  type AccountRestrictionRequest,
   type AdminLinkFlagGroup,
   type AdminNoticeAction,
   type AdminNoticeRevisionSummary,
@@ -311,28 +308,6 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
         reportedUserId: other.id,
         postId: others.id,
       });
-      // Account restriction requests about the member: one waiting, one rejected, one retracted —
-      // each with the payload AccountRestrictionService writes.
-      const apply = {
-        kind: 'account_restriction',
-        targetType: 'user',
-        targetId: member.id,
-        requestedBy: admin.id,
-        payload: {
-          userId: member.id,
-          reason: 'multi_account',
-          note: '설명',
-          days: 7,
-          subject: null,
-          memo: null,
-        },
-      };
-      const waiting = await createApprovalRequest(t.db, apply);
-      const rejected = await createApprovalRequest(t.db, {
-        ...apply,
-        decision: { status: 'rejected', by: second.id },
-      });
-      const retracted = await createApprovalRequest(t.db, { ...apply, retracted: {} });
       const consentsBefore = await t.db
         .select()
         .from(schema.consentRecords)
@@ -340,8 +315,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
         .orderBy(asc(schema.consentRecords.id));
       // Another member's rows of every kind the closure deletes, unlinks or closes — none of them
       // the member's, so every one stays as it is: a watch, a search, an interest category, a
-      // nickname hold naming them, a password-reset token, an account restriction request about
-      // them still waiting, and their sessions and sign-in methods.
+      // nickname hold naming them, a password-reset token, and their sessions and sign-in methods.
       await createWatch(t.db, { userId: other.id, marketId: market.id });
       await createSearch(t.db, { userId: other.id, query: '환율' });
       await t.db
@@ -353,11 +327,6 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
         identifier: `reset-password:${randomUUID()}`,
         value: other.id,
         expiresAt: new Date(Date.now() + 3_600_000),
-      });
-      const aboutOther = await createApprovalRequest(t.db, {
-        ...apply,
-        targetId: other.id,
-        payload: { ...apply.payload, userId: other.id },
       });
       const othersRows = async () => {
         const { marketWatches, marketSearches, profileInterestCategories, nicknameHolds } = schema;
@@ -570,42 +539,6 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
       // Nothing of the other member's was deleted, unlinked or closed, and they are signed in.
       expect(await othersRows()).toEqual(othersBefore);
       expect(dataOf<Me>(await read('/me', other)).id).toBe(other.id);
-
-      // The request waiting was closed as rejected by no admin, '탈퇴', at the closure; the two
-      // closed before stay as they were.
-      const requests = await t.db
-        .select()
-        .from(schema.approvalRequests)
-        .orderBy(asc(schema.approvalRequests.requestedAt));
-      expect(requests.find((r) => r.id === waiting.id)).toMatchObject({
-        status: 'rejected',
-        decidedBy: null,
-        decisionReason: '탈퇴',
-        decidedAt: closedAt,
-      });
-      expect(requests.find((r) => r.id === rejected.id)).toEqual(rejected);
-      expect(requests.find((r) => r.id === retracted.id)).toEqual(retracted);
-      // The request about the other member still waits for an operator.
-      expect(requests.find((r) => r.id === aboutOther.id)).toEqual(aboutOther);
-      const stillPending = dataOf<AccountRestrictionRequest[]>(
-        await read('/admin/moderation/account-restriction-requests?status=pending', second),
-      ).map((request) => accountRestrictionRequestSchema.parse(request));
-      expect(stillPending.map((request) => request.id)).toEqual([aboutOther.id]);
-      // Operators read it among the decided ones, closed by the closure, decided by nobody.
-      const decided = dataOf<AccountRestrictionRequest[]>(
-        await read('/admin/moderation/account-restriction-requests?status=decided', admin),
-      ).map((request) => accountRestrictionRequestSchema.parse(request));
-      expect(decided.find((r) => r.id === waiting.id)).toMatchObject({
-        status: 'rejected',
-        decidedBy: null,
-        decisionReason: '탈퇴',
-        closedByAccountClosure: true,
-        user: { id: member.id, nickname: null },
-      });
-      expect(decided.find((r) => r.id === rejected.id)).toMatchObject({
-        closedByAccountClosure: false,
-        decidedBy: { id: second.id },
-      });
 
       // Every public surface: '탈퇴한 사용자' with no link, the body and the like kept; the
       // profile, its lists and a report on it answer as for no account (#37-16, N04 §7).
@@ -873,80 +806,13 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
       ).toEqual([]);
     });
 
-    it('closes the member’s waiting requests to change a restriction of theirs, and none of another member’s (owner decision 2026-10-23)', async () => {
-      // Ended account restrictions refuse no closure. A cancellation is still asked of one ended
-      // (ADR-0085), and a lift asked while one stood may wait past its end.
-      const ended = (userId: string) =>
-        createModerationAction(t.db, {
-          userId,
-          createdBy: admin.id,
-          type: 'account_restriction',
-          reason: 'multi_account',
-          approvedBy: second.id,
-          createdAt: new Date(Date.now() - 3 * DAY_MS),
-          endsAt: new Date(Date.now() - DAY_MS),
-        });
-      const first = await ended(member.id);
-      const earlier = await ended(member.id);
-      const others = await ended(other.id);
-      const cancel = accountRestrictionRequestSchema.parse(
-        dataOf(
-          await post(
-            `/admin/moderation/actions/${first.id}/account-restriction/cancel`,
-            { reason: '취소 사유' },
-            admin,
-          ),
-        ),
-      );
-      const lift = (action: { id: string; userId: string }) =>
-        createApprovalRequest(t.db, {
-          kind: 'account_restriction_lift',
-          targetType: 'moderation_action',
-          targetId: action.id,
-          requestedBy: admin.id,
-          payload: { userId: action.userId, actionId: action.id },
-        });
-      const members = await lift(earlier);
-      const othersLift = await lift(others);
-
-      expect(await checkOf(member)).toMatchObject({ refusals: [], restriction: null });
-      const closedAt = new Date((await closed(member)).closedAt);
-      const rows = new Map(
-        (await t.db.select().from(schema.approvalRequests)).map((row) => [row.id, row]),
-      );
-      for (const id of [cancel.id, members.id]) {
-        expect(rows.get(id), id).toMatchObject({
-          status: 'rejected',
-          decidedBy: null,
-          decisionReason: '탈퇴',
-          decidedAt: closedAt,
-        });
-      }
-      expect(rows.get(othersLift.id)).toEqual(othersLift);
-      // The operators read the member's two among the decided ones, closed by the closure, and
-      // the other member's still waiting. (The factory's approvals of the restrictions carry no
-      // payload of the service's, so only the closure's are parsed.)
-      const queue = async (status: 'pending' | 'decided') =>
-        dataOf<AccountRestrictionRequest[]>(
-          await read(`/admin/moderation/account-restriction-requests?status=${status}`, second),
-        );
-      expect(
-        (await queue('decided'))
-          .filter((request) => request.closedByAccountClosure)
-          .map((request) => accountRestrictionRequestSchema.parse(request).id)
-          .sort(),
-      ).toEqual([cancel.id, members.id].sort());
-      expect((await queue('pending')).map((request) => request.id)).toEqual([othersLift.id]);
-    });
-
-    it('takes a request about the member made while the closure runs after its commit, never between its look for the requests it closes and that commit', async () => {
-      // An ended account restriction, which a cancellation may still be asked of (ADR-0085).
+    it('holds an account restriction asked while the closure runs until its commit and refuses it (`closed`), and still takes the cancel of an earlier one', async () => {
+      // An ended account restriction, which refuses no closure.
       const action = await createModerationAction(t.db, {
         userId: member.id,
         createdBy: admin.id,
         type: 'account_restriction',
         reason: 'multi_account',
-        approvedBy: second.id,
         createdAt: new Date(Date.now() - 3 * DAY_MS),
         endsAt: new Date(Date.now() - DAY_MS),
       });
@@ -960,7 +826,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
         held = resolve;
       });
       // The member's balance held, so the closure stops on it: past the profile it holds FOR
-      // UPDATE from its start, before it looks for the requests it closes.
+      // UPDATE from its start.
       const balanceHeld = t.db.transaction(async (tx) => {
         await tx
           .select({ one: sql`1` })
@@ -977,13 +843,11 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
         const closing = close(member);
         await waitForLockWaiter(observer, 'the closure behind the held balance');
         const asking = post(
-          `/admin/moderation/actions/${action.id}/account-restriction/cancel`,
-          { reason: '취소 사유' },
+          `/admin/moderation/users/${member.id}/account-restriction`,
+          { reason: 'multi_account', note: '설명', days: 7, subject: null, memo: null },
           admin,
         );
-        // The request waits on the member's profile the closure holds; one that did not would
-        // commit before the closure's commit and have it refused there (a request waiting).
-        await waitForLockWaiter(observer, 'the request behind the closure’s profile lock', 2);
+        await waitForLockWaiter(observer, 'the restriction behind the closure’s profile lock', 2);
         release();
         await balanceHeld;
         closedAt = new Date(dataOf<AccountClosureResult>(await closing).closedAt);
@@ -992,17 +856,17 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
         release();
         observer.release();
       }
-      // The closure committed, and the request came after it: about the closed member, waiting —
-      // a cancellation of an earlier restriction is still taken about a closed member; only a new
-      // action is refused (`closed`, owner decision 2026-10-23 (2차) 1, ADR-0086 7-28).
-      const request = accountRestrictionRequestSchema.parse(dataOf(asked));
-      expect(request.status).toBe('pending');
-      const [row] = await t.db
-        .select()
-        .from(schema.approvalRequests)
-        .where(eq(schema.approvalRequests.id, request.id));
-      expect(row!.requestedAt.getTime()).toBeGreaterThanOrEqual(closedAt.getTime());
+      expect(errorOf(asked, 409, 'MODERATION_NOT_ALLOWED')).toEqual({ reason: 'closed' });
       expect((await profileOf(member.id)).closedAt).toEqual(closedAt);
+      // Correcting an earlier action is no new one against the closed account.
+      dataOf(
+        await post(`/admin/moderation/actions/${action.id}/cancel`, { reason: '취소 사유' }, admin),
+      );
+      const rows = await t.db
+        .select({ id: schema.moderationActions.id, by: schema.moderationActions.cancelledBy })
+        .from(schema.moderationActions)
+        .where(eq(schema.moderationActions.userId, member.id));
+      expect(rows).toEqual([{ id: action.id, by: admin.id }]);
     });
 
     it('cancels a start grant still waiting and frees its number for the next account (owner decision 2026-10-18 on #70)', async () => {
@@ -1695,23 +1559,11 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
         createdBy: admin.id,
         type: 'account_restriction',
         reason: 'multi_account',
-        approvedBy: second.id,
       });
       const restriction = { kind: 'account', endsAt: null };
       expect(await checkOf(member)).toMatchObject({ restriction });
       expect(errorOf(await close(member), 403, 'RESTRICTED')).toEqual(restriction);
       await expectOpen(member);
-    });
-
-    it('is not refused by an account restriction request still waiting (owner decision 2026-10-23)', async () => {
-      await createApprovalRequest(t.db, {
-        kind: 'account_restriction',
-        targetType: 'user',
-        targetId: member.id,
-        requestedBy: admin.id,
-      });
-      expect(await checkOf(member)).toMatchObject({ refusals: [], restriction: null });
-      await closed(member);
     });
 
     it('refuses an unsettled contract, a payment in progress and an order awaiting a ledger failure’s recovery, in that order, cancelling nothing (#178)', async () => {
@@ -1764,8 +1616,8 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
       // A refused closure rolled its cancels back: nothing published (#179).
       expect(publish).not.toHaveBeenCalled();
 
-      // The 재개 approval — the recovery — cancels it 일시 중단; then the closure goes through.
-      await resumeMarket(t.db, held.id, { requestedBy: admin.id, approvedBy: second.id });
+      // The 재개 — the recovery — cancels it 일시 중단; then the closure goes through.
+      await resumeMarket(t.db, held.id, { by: admin.id });
       expect(await checkOf(member)).toMatchObject({ lockedCoin: '30', refusals: [] });
       const result = await closed(member);
       expect(result.forfeitedCoin).toBe('1000');
@@ -1909,10 +1761,11 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
 
     it('refuses an account whose balance left its ledger until the gap is closed (ADR-0109 12-8)', async () => {
       // Only an owner-level write makes one (the ledger audit reports it). A forfeiture moves the
-      // buckets and the ledger total by one amount and cannot take both to 0 (migration 0060), so
-      // the closure waits for #93's 대사 정정 — refused before anything is written. Without the
-      // service's own check the forfeiture or the COMMIT would still refuse it with a 500, so the
-      // service is also asked directly for its reason, in both directions of the gap.
+      // buckets and the ledger total by one amount and cannot take both to 0
+      // (`balances_keep_ledger_gap`), so the closure waits for #93's 대사 정정 — refused before
+      // anything is written. Without the service's own check the forfeiture or the COMMIT would
+      // still refuse it with a 500, so the service is also asked directly for its reason, in both
+      // directions of the gap.
       const service = t.app.get(AccountClosureService);
       const gapped = (set: string) =>
         withLedgerGuardsOff((client) =>
@@ -1962,7 +1815,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
       ).toEqual([]);
     });
 
-    it('takes no new warning, writing restriction or account restriction request, nor approves one, while a hiding stays open (owner decision 2026-10-23 (2차) 1)', async () => {
+    it('takes no new warning, writing restriction or account restriction, while a hiding stays open (owner decision 2026-10-23 (2차) 1)', async () => {
       const own = await createPost(t.db, {
         marketId: market.id,
         authorId: member.id,
@@ -1974,11 +1827,6 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
           .select({ type: schema.moderationActions.type })
           .from(schema.moderationActions)
           .where(eq(schema.moderationActions.userId, member.id));
-      const requestsAbout = () =>
-        t.db
-          .select({ id: schema.approvalRequests.id })
-          .from(schema.approvalRequests)
-          .where(eq(schema.approvalRequests.targetId, member.id));
       // Each new action against the closed account, with a subject of theirs or none.
       for (const [url, body] of [
         ['warn', { reason: 'spam', note: null, subject: null }],
@@ -2005,48 +1853,6 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
         ).toEqual({ reason: 'closed' });
       }
       expect(await actionsOf()).toEqual([]);
-      expect(await requestsAbout()).toEqual([]);
-
-      // A request about the member left waiting past the closure (none is, the closure closes
-      // them all — written here by hand) is not approved either, and stays to be rejected.
-      const waiting = await createApprovalRequest(t.db, {
-        kind: 'account_restriction',
-        targetType: 'user',
-        targetId: member.id,
-        requestedBy: admin.id,
-        payload: {
-          userId: member.id,
-          reason: 'multi_account',
-          note: '설명',
-          days: 7,
-          subject: null,
-          memo: null,
-        },
-      });
-      expect(
-        errorOf(
-          await post(
-            `/admin/moderation/account-restriction-requests/${waiting.id}/approve`,
-            { reason: '승인' },
-            second,
-          ),
-          409,
-          'MODERATION_NOT_ALLOWED',
-        ),
-      ).toEqual({ reason: 'closed' });
-      const [still] = await t.db
-        .select({ status: schema.approvalRequests.status })
-        .from(schema.approvalRequests)
-        .where(eq(schema.approvalRequests.id, waiting.id));
-      expect(still).toEqual({ status: 'pending' });
-      expect(await actionsOf()).toEqual([]);
-      dataOf(
-        await post(
-          `/admin/moderation/account-restriction-requests/${waiting.id}/reject`,
-          { reason: '탈퇴한 회원' },
-          second,
-        ),
-      );
 
       // The post stays public, so it is still hidden as any: not a new action against the account.
       dataOf(
@@ -2274,7 +2080,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
       expect(report.status).toBe('pending');
     });
 
-    it('takes no watch, search, visit, code send or 본인확인 of a request that passed SessionGuard before the closure committed (migrations 0043, 0082)', async () => {
+    it('takes no watch, search, visit, code send or 본인확인 of a request that passed SessionGuard before the closure committed', async () => {
       // An account that had a code texted before it closed (the closure is sign-in only).
       const fresh = await signUpTestUser(t);
       await createConsents(t.db, { userId: fresh.id });
@@ -2332,7 +2138,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
       expect(await phones.confirm(again.id, t.sms.lastCodeTo(phone))).toMatchObject({ phone });
     });
 
-    it('refuses a session or a sign-in method for the closed account in the database (migration 0043)', async () => {
+    it('refuses a session or a sign-in method for the closed account in the database', async () => {
       await closed(member);
       await expect(
         t.db.insert(schema.session).values({

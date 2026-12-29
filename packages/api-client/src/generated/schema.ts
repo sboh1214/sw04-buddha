@@ -47,7 +47,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Take the admin role from an account (one's own included) with a reason (recorded) and sign it out everywhere; refused when fewer than two admins would remain */
+        /** Take the admin role from an account (one's own included) with a reason (recorded) and sign it out everywhere; the last admin's is refused */
         post: operations["adminRevokeAdmin"];
         delete?: never;
         options?: never;
@@ -119,7 +119,7 @@ export type paths = {
         /** List uncancelled operations calendar events in start time and id order, including disabled sources and former admins still named on the event */
         get: operations["adminListCalendarEvents"];
         put?: never;
-        /** Create a calendar event with one or more current admins. Linking a source leaves its collection settings unchanged. Unknown categories and sources return NOT_FOUND */
+        /** Create a calendar event with one or more current admins. News that matches a keyword is handled as urgent from respondFrom until endsAt. Without keywords, news that names the title or comes from a linked source is. Linking a source leaves its collection settings unchanged. Unknown categories and sources return NOT_FOUND */
         post: operations["adminCreateCalendarEvent"];
         delete?: never;
         options?: never;
@@ -360,7 +360,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** List the urgent or general review queue in order of entry, oldest first */
+        /** List the urgent or general review queue of automatic drafts, of issues and of series, in order of entry, oldest first */
         get: operations["adminListDraftReviews"];
         put?: never;
         post?: never;
@@ -377,7 +377,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** Read the current reviewer and target time for a queued generation run */
+        /** Read the current reviewer and target time of a queued draft by its market id */
         get: operations["adminGetDraftReview"];
         /** Start, release or transfer a draft review at its current revision without locking edits or changing publication settings */
         put: operations["adminChangeDraftReviewer"];
@@ -388,14 +388,14 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/fill-classifications/requests": {
+    "/api/v1/admin/fill-classifications": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Read pending or completed classification requests across markets */
+        /** List the immutable classifications across markets, latest first */
         get: operations["adminListAllFillClassifications"];
         put?: never;
         post?: never;
@@ -422,103 +422,18 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/fills/{fillId}/classification-history": {
+    "/api/v1/admin/fills/{fillId}/classifications": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Read actual immutable classifications */
-        get: operations["adminListFillClassificationHistory"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/fills/{fillId}/classification-requests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read fixed fill classification requests */
+        /** List the immutable classifications of one fill, latest first */
         get: operations["adminListFillClassifications"];
         put?: never;
-        /** Request a fixed two-person fill classification */
-        post: operations["adminRequestFillClassification"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/fills/{fillId}/classification-requests/{requestId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read a request and current internal classification snapshot */
-        get: operations["adminGetFillClassification"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/fills/{fillId}/classification-requests/{requestId}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Approve and atomically execute the fixed classification */
-        post: operations["adminApproveFillClassification"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/fills/{fillId}/classification-requests/{requestId}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reject a pending classification without touching assets */
-        post: operations["adminRejectFillClassification"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/fills/{fillId}/classification-requests/{requestId}/retract": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Retract the current administrator’s pending classification */
-        post: operations["adminRetractFillClassification"];
+        /** Mark or clear a fill as artificial volume at once, from the classification revision the screen showed */
+        post: operations["adminClassifyFill"];
         delete?: never;
         options?: never;
         head?: never;
@@ -601,7 +516,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** Issue evidence, stage review, active same-question markets and recent collection outcomes */
+        /** Issue evidence, stage review, active same-question markets, recent collection outcomes and a failed last draft attempt */
         get: operations["adminGetIssue"];
         put?: never;
         post?: never;
@@ -622,6 +537,23 @@ export type paths = {
         put?: never;
         /** Dismiss one current same-question candidate with a reason after reviewing the evidence */
         post: operations["adminDismissIssueCandidate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/issues/{id}/draft-retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Allow one more draft attempt after the failed run shown on the issue. The next collection of an approved article makes it, within the daily limit and the Claude budget */
+        post: operations["adminRetryIssueDraft"];
         delete?: never;
         options?: never;
         head?: never;
@@ -766,23 +698,6 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/market-cancel-requests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The cancel requests of scheduled markets waiting for a decision, the oldest first, with their market (its status, scheduled open and close too: one still waiting after the open is shown for its 반려 or 철회), the reason, and who asked and when */
-        get: operations["adminListMarketCancelRequests"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/admin/market-disputes": {
         parameters: {
             query?: never;
@@ -807,7 +722,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The judgement incidents waiting for review, the oldest first, with their market (its status: a confirmation waits for settled), the paid and the corrected result, and who registered it and when */
+        /** The judgement incidents waiting for review, the oldest first, with their market (its status: a confirmation waits for settled), the paid and the corrected result, and who registered it and when, and whether the reading admin has an interest in the market (`conflicted`) and may not decide it */
         get: operations["adminListMarketJudgementIncidents"];
         put?: never;
         post?: never;
@@ -824,25 +739,8 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The judgement registrations waiting for approval, the oldest first, with their market (its status, close and scheduled judgement time too: one still waiting once the market left the status it needs is shown for its 반려 or 철회), the result registered, whether it is a correction (its base version, reason and the accepted disputes it answers), and who registered it and when */
+        /** The judgement registrations waiting for approval, the oldest first, with their market (its status, close and scheduled judgement time too: one still waiting once the market left the status it needs is shown for its 반려 or 철회), the result registered, whether it is a correction (its base version, reason and the accepted disputes it answers), and who registered it and when, and whether the reading admin has an interest in the market (`conflicted`) and may not judge it */
         get: operations["adminListMarketJudgements"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/market-maker/control-requests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read pending or completed control requests across markets */
-        get: operations["adminListAllMarketMakerControls"];
         put?: never;
         post?: never;
         delete?: never;
@@ -885,6 +783,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/market-makers/resume-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a stop of all market makers: put back the halt ratio in force before it was set to undecided, or its launch value. Refused as `not_stopped` when the ratio is decided and as `stale` when it changed since `expectedUpdatedAt` */
+        post: operations["adminResumeAllMarketMakers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/market-makers/stop-all": {
         parameters: {
             query?: never;
@@ -911,23 +826,6 @@ export type paths = {
         };
         /** Scheduled openings and public holds in time order. Each funding check is independent and reserves no Coin. */
         get: operations["adminMarketOpenings"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/market-pause-decisions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The next-path requests of paused markets waiting for a decision, the oldest first, with their market (its status and close too: one still waiting at the close is shown for its 반려 or 철회), the pause’s reason, the path and review result asked for, and who asked and when */
-        get: operations["adminListMarketPauseDecisions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1049,7 +947,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — of the content version the screen read, which must be the current one, every checklist item confirmed, with a reason; the open-items check and the close are checked again, then the automatic validation of that version: an error refuses it whatever is sent, warnings require a warningReason and changing findings need acknowledgement. A potentially known result also requires resultUnconfirmed and resultUnconfirmedReason. For pending generated tags include the exact ordered tag list in generatedTags. openTiming chooses the open: immediate (the decision instant; the worker opens it next) or scheduled with a scheduledOpenAt ahead of the decision, before the close and before the event deadline and the announcement; the market becomes public as scheduled and the worker opens it. Without openTiming the stored scheduled open is kept (a market with none is refused), and one already passed opens the market at once (status open). expectedScheduledOpenAt, sent, must still be the stored scheduled open */
+        /** review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — of the content version the screen read, which must be the current one, every checklist item confirmed, with a reason; the open-items check and the close are checked again, then the automatic validation of that version: an error refuses it whatever is sent, warnings require a warningReason and changing findings need acknowledgement. A potentially known result also requires resultUnconfirmed and resultUnconfirmedReason. For pending generated tags include the exact ordered tag list in generatedTags. openTiming chooses the open: immediate (the decision instant; the worker opens it next) or scheduled with a scheduledOpenAt ahead of the decision, before the close and before the event deadline and the announcement; the market becomes public as scheduled and the worker opens it. expectedScheduledOpenAt must still be the stored scheduled open */
         post: operations["adminApproveMarket"];
         delete?: never;
         options?: never;
@@ -1074,7 +972,7 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/markets/{id}/cancel-requests": {
+    "/api/v1/admin/markets/{id}/cancel": {
         parameters: {
             query?: never;
             header?: never;
@@ -1083,59 +981,8 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Ask to cancel a scheduled market (시장 취소 요청) with a reason — the cancel’s public reason. Another admin decides it; nothing changes until then, the scheduled open is not held, and one request waits per market at a time */
-        post: operations["adminRequestMarketCancel"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/markets/{id}/cancel-requests/{requestId}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Approve a waiting cancel request (승인) by an admin other than its requester, with a reason: the scheduled market is cancelled without opening (cancelled; no result, judgement or payout), its open and close jobs are removed, and the status is published */
-        post: operations["adminApproveMarketCancel"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/markets/{id}/cancel-requests/{requestId}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reject a waiting cancel request (반려) by an admin other than its requester, in any status, with a reason; nothing changes and the market stays as it is */
-        post: operations["adminRejectMarketCancel"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/markets/{id}/cancel-requests/{requestId}/retract": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Retract a waiting cancel request the acting admin made (철회), in any status, before anyone decides it; nothing changes */
-        post: operations["adminRetractMarketCancel"];
+        /** Cancel a scheduled market (시장 취소) with a reason — the cancel’s public reason: it ends without opening (cancelled; no result, judgement or payout), its open and close jobs are removed, and the status is published */
+        post: operations["adminCancelMarket"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1169,7 +1016,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Accept a pending judgement dispute (수용) by an admin who did not register its judgement version, with a reason the submitter reads: accepting is a correction, and the market stays provisional — the accepted dispute holding it — until a correction is registered and approved; if another admin rejects that correction or its registrant retracts it, the dispute goes back to pending */
+        /** Accept a pending judgement dispute (수용) by an admin with no interest in the market, with a reason the submitter reads: accepting is a correction, and the market stays provisional — the accepted dispute holding it — until a correction is registered and approved; if that correction is rejected or its registrant retracts it, the dispute goes back to pending */
         post: operations["adminAcceptMarketDispute"];
         delete?: never;
         options?: never;
@@ -1186,7 +1033,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Dismiss a pending judgement dispute (기각) by an admin who did not register its judgement version, with a reason the submitter reads; once no dispute holds the market and its dispute deadline has passed, the worker confirms the result within seconds */
+        /** Dismiss a pending judgement dispute (기각) by an admin with no interest in the market, with a reason the submitter reads; once no dispute holds the market and its dispute deadline has passed, the worker confirms the result within seconds */
         post: operations["adminDismissMarketDispute"];
         delete?: never;
         options?: never;
@@ -1220,7 +1067,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Request the compensation of a market’s confirmed judgement incident (보상 요청) for another admin’s approval, with an internal reason and the reason the compensated members read: the server computes the accounts owed and their amounts from the settlement records and freezes them in the request. One request waits at a time, and none is taken once one is approved */
+        /** Request the compensation of a market’s confirmed judgement incident (보상 요청) for an approval, with an internal reason and the reason the compensated members read: the server computes the accounts owed and their amounts from the settlement records and freezes them in the request. One request waits at a time, and none is taken once one is approved */
         post: operations["adminRequestMarketJudgementCompensation"];
         delete?: never;
         options?: never;
@@ -1237,7 +1084,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Approve a waiting judgement compensation request (보상 승인), with a reason, by an admin who is neither its requester nor the registrant of the paid judgement and has no interest in the market: every listed account is paid its amount once in the same transaction (a closed account is recorded unpaid), each paid member is notified, and nothing is taken back from anyone. Refused whole while the market is held by the ledger reconciliation or any listed account’s balance record left its ledger */
+        /** Approve a waiting judgement compensation request (보상 승인), with a reason, by an admin with no interest in the market, its requester included: every listed account is paid its amount once in the same transaction (a closed account is recorded unpaid), each paid member is notified, and nothing is taken back from anyone. Refused whole while the market is held by the ledger reconciliation or any listed account’s balance record left its ledger */
         post: operations["adminApproveMarketJudgementCompensation"];
         delete?: never;
         options?: never;
@@ -1254,7 +1101,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Reject a waiting judgement compensation request (보상 반려), with a reason, by any admin but its requester: nothing is paid, and another request may follow */
+        /** Reject a waiting judgement compensation request (보상 반려), with a reason: nothing is paid, and another request may follow */
         post: operations["adminRejectMarketJudgementCompensation"];
         delete?: never;
         options?: never;
@@ -1322,7 +1169,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Register a judgement incident (판정 오류 사건 등록) on a market whose result is confirmed (resolved, settling or settled; no deadline) for another admin’s review: the correct result (not the paid one), what went wrong, 1–5 evidence links and when the evidence was collected (not after now). Nothing else changes and nothing is public until another admin confirms it; one registration waits per market at a time, and none is taken once one is confirmed */
+        /** Register a judgement incident (판정 오류 사건 등록) on a market whose result is confirmed (resolved, settling or settled; no deadline) for a review: the correct result (not the paid one), what went wrong, 1–5 evidence links and when the evidence was collected (not after now). Nothing else changes and nothing is public until an admin confirms it; one registration waits per market at a time, and none is taken once one is confirmed */
         post: operations["adminRegisterMarketJudgementIncident"];
         delete?: never;
         options?: never;
@@ -1339,7 +1186,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Confirm a waiting judgement incident (오류 확인) on a settled market, with a reason, by an admin who is neither its registrant nor the registrant of the paid judgement and has no interest in the market: the market’s one permanent incident is written and the public judging record shows the correction; the paid result, the judgement versions and the settlement records stay as they are, and no Coin moves */
+        /** Confirm a waiting judgement incident (오류 확인) on a settled market, with a reason, by an admin with no interest in the market, its registrant included: the market’s one permanent incident is written and the public judging record shows the correction; the paid result, the judgement versions and the settlement records stay as they are, and no Coin moves */
         post: operations["adminConfirmMarketJudgementIncident"];
         delete?: never;
         options?: never;
@@ -1390,7 +1237,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Register a closed market’s judgement (판정 등록) for another admin’s approval: the result (YES, NO or VOID), the rules’ source by its priority (0 the primary, 1–3 a fallback with the reason the primary could not be used; none for a VOID alone, with its reason), 1–5 evidence links, when the evidence was collected (not after now) and what was confirmed. With `correction` — the current judgement version and the correction reason — it registers a provisional market’s correction (판정 정정) the same way, the whole new judgement in the body: refused when it changes neither the result nor its grounds, and while it waits the result is not confirmed. Nothing else changes until the approval; one registration waits per market at a time */
+        /** Register a closed market’s judgement (판정 등록) for an approval: the result (YES, NO or VOID), the rules’ source by its priority (0 the primary, 1–3 a fallback with the reason the primary could not be used; none for a VOID alone, with its reason), 1–5 evidence links, when the evidence was collected (not after now) and what was confirmed. With `correction` — the current judgement version and the correction reason — it registers a provisional market’s correction (판정 정정) the same way, the whole new judgement in the body: refused when it changes neither the result nor its grounds, and while it waits the result is not confirmed. Nothing else changes until the approval; one registration waits per market at a time */
         post: operations["adminRegisterMarketJudgement"];
         delete?: never;
         options?: never;
@@ -1407,7 +1254,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Approve a waiting judgement (승인) by an admin other than its registrant, with a reason — before the scheduled judgement time also confirming the NO condition’s event deadline: the provisional result is published (closed → provisional) and the dispute deadline fixed (now plus the dispute window); the worker confirms the result once it has passed with no judgement dispute pending or accepted and no correction waiting for its approval. A correction’s approval makes the next judgement version instead — the market stays provisional with the new result, a new dispute deadline of the first one’s length from now, and the replaced version’s pending disputes closed */
+        /** Approve a waiting judgement (승인) by an admin with no interest in the market, its registrant included, with a reason — before the scheduled judgement time also confirming the NO condition’s event deadline: the provisional result is published (closed → provisional) and the dispute deadline fixed (now plus the dispute window); the worker confirms the result once it has passed with no judgement dispute pending or accepted and no correction waiting for its approval. A correction’s approval makes the next judgement version instead — the market stays provisional with the new result, a new dispute deadline of the first one’s length from now, and the replaced version’s pending disputes closed */
         post: operations["adminApproveMarketJudgement"];
         delete?: never;
         options?: never;
@@ -1424,7 +1271,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Reject a waiting judgement (반려) by an admin other than its registrant, in any status, with a reason; the market stays as it is — a closed one is registered again, by any admin. A rejected correction leaves the judgement version, its dispute deadline and its disputes’ results as they were, sends the accepted disputes it answered back to pending, and once that deadline has passed with nothing holding the market the worker confirms the original result within seconds */
+        /** Reject a waiting judgement (반려), in any status, with a reason; the market stays as it is — a closed one is registered again, by any admin. A rejected correction leaves the judgement version, its dispute deadline and its disputes’ results as they were, sends the accepted disputes it answered back to pending, and once that deadline has passed with nothing holding the market the worker confirms the original result within seconds */
         post: operations["adminRejectMarketJudgement"];
         delete?: never;
         options?: never;
@@ -1579,7 +1426,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Pause an open market’s trading (거래 일시 중단) by one admin, at once: one of the three reasons, a public note with explicit publicNoticeConfirmed=true, a future nextNoticeAt and, for an early result, when the result was published — not after the pause. The close still comes on schedule; resuming or closing early is another admin’s approval of a next-path request */
+        /** Pause an open market’s trading (거래 일시 중단) by one admin, at once: one of the three reasons, a public note with explicit publicNoticeConfirmed=true, a future nextNoticeAt and, for an early result, when the result was published — not after the pause. The close still comes on schedule */
         post: operations["adminPauseMarket"];
         delete?: never;
         options?: never;
@@ -1596,59 +1443,8 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Ask for a paused market’s next path (재개·조기 마감 요청): the pause the admin saw (refused once it is no longer the current one), resume or close early (a pause for an early result: close early only), the review result for a pause on a basis change (not judgeable: close early only) and the reason. Another admin decides it; nothing changes until then, and one request waits per market at a time */
-        post: operations["adminRequestMarketPauseDecision"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/markets/{id}/pause-decisions/{requestId}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Approve a waiting next path (승인) by an admin other than its requester, with a reason: the market resumes trading (open) or closes early (closed; the scheduled close is kept and the judgement follows — or cancelled, with no result and no judgement, when no person filled), the pause ends, and the status is published. A resume of a pause for an early result is refused (close early only), however long it has waited */
-        post: operations["adminApproveMarketPauseDecision"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/markets/{id}/pause-decisions/{requestId}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reject a waiting next path (반려) by an admin other than its requester, in any status, with a reason; nothing changes and the market stays as it is */
-        post: operations["adminRejectMarketPauseDecision"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/markets/{id}/pause-decisions/{requestId}/retract": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Retract a waiting next path the acting admin requested (철회), in any status, before anyone decides it; nothing changes */
-        post: operations["adminRetractMarketPauseDecision"];
+        /** Take a paused market’s next path (재개·조기 마감) by one admin, at once: the pause the admin saw (refused once it is no longer the current one), resume or close early (a pause for an early result: close early only), the review result for a pause on a basis change (not judgeable: close early only) and the reason. The market resumes trading (open) or closes early (closed; the scheduled close is kept and the judgement follows — or cancelled, with no result and no judgement, when no person filled), the pause ends, and the status is published. A market held for its ledger ends its pause only when a fresh reconciliation passes */
+        post: operations["adminDecideMarketPause"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1664,7 +1460,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Append a confirmed public note and a future nextNoticeAt to the current pause. One admin names the pause and its latest notice revision (0 if none). Trading and pending decisions are unchanged */
+        /** Append a confirmed public note and a future nextNoticeAt to the current pause. One admin names the pause and its latest notice revision (0 if none). Trading is unchanged */
         post: operations["adminAppendPauseNotice"];
         delete?: never;
         options?: never;
@@ -1750,7 +1546,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Move a scheduled market’s scheduled open without a new review, with a reason; it stays before the close in whole minutes, and an instant already passed opens the market at once (status open: there is no early open, move the scheduled open earlier instead); once the close has passed it is refused (closeAt) — send the market back to a draft (revert) to fix its times, and so is an open the event deadline or the announcement comes at or before, or one asked for after either passed (scheduledOpenAt, a result known by date); a seed-scheduled market (ADR-0210) is refused naming status — revert it and review it */
+        /** Move a scheduled market’s scheduled open without a new review, with a reason; it stays before the close in whole minutes, and an instant already passed opens the market at once (status open: there is no early open, move the scheduled open earlier instead); once the close has passed it is refused (closeAt) — send the market back to a draft (revert) to fix its times, and so is an open the event deadline or the announcement comes at or before, or one asked for after either passed (scheduledOpenAt, a result known by date) */
         post: operations["adminRescheduleMarketOpen"];
         delete?: never;
         options?: never;
@@ -1835,7 +1631,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Request a supplement of an open or paused market’s rules (보충 요청), against its current rule version: the new value of each item to change (the title, a rule item, the close — later only and never while paused —, the announcement or the zone; the scheduled open and judgement are fixed), the reason and the settlement impact review. Another admin decides it; nothing changes until then, and one request waits per market at a time */
+        /** Request a supplement of an open or paused market’s rules (보충 요청), against its current rule version: the new value of each item to change (the title, a rule item, the close — later only and never while paused —, the announcement or the zone; the scheduled open and judgement are fixed), the reason and the settlement impact review. Nothing changes until its approval, and one request waits per market at a time */
         post: operations["adminRequestMarketSupplement"];
         delete?: never;
         options?: never;
@@ -1852,7 +1648,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Approve a waiting supplement (승인) by an admin other than its requester, with a reason: everything it was checked against is checked again, then the market takes the new text and the next rule version — the full text, the changed items and the reason, public in the detail’s history — and its status is republished unchanged for viewers to refetch */
+        /** Approve a waiting supplement (승인) by any admin, its requester included, with a reason: everything it was checked against is checked again, then the market takes the new text and the next rule version — the full text, the changed items and the reason, public in the detail’s history — and its status is republished unchanged for viewers to refetch */
         post: operations["adminApproveMarketSupplement"];
         delete?: never;
         options?: never;
@@ -1869,7 +1665,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Reject a waiting supplement (반려) by an admin other than its requester, in any status, with a reason from the list — meaning_change when it would change the market’s meaning, which goes to the pause procedure — and a description; nothing changes */
+        /** Reject a waiting supplement (반려) by any admin, its requester included, in any status, with a reason from the list — meaning_change when it would change the market’s meaning, which goes to the pause procedure — and a description; nothing changes */
         post: operations["adminRejectMarketSupplement"];
         delete?: never;
         options?: never;
@@ -1928,42 +1724,7 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/markets/{marketId}/market-maker/control-requests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read fixed market maker control requests */
-        get: operations["adminListMarketMakerControls"];
-        put?: never;
-        /** Request a fixed two-person market maker control */
-        post: operations["adminRequestMarketMakerControl"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/markets/{marketId}/market-maker/control-requests/{requestId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read a request and current private market maker snapshot */
-        get: operations["adminGetMarketMakerControl"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/markets/{marketId}/market-maker/control-requests/{requestId}/approve": {
+    "/api/v1/admin/markets/{marketId}/market-maker/increase": {
         parameters: {
             query?: never;
             header?: never;
@@ -1972,42 +1733,11 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Approve and atomically execute the fixed control */
-        post: operations["adminApproveMarketMakerControl"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/markets/{marketId}/market-maker/control-requests/{requestId}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reject a pending control without touching assets */
-        post: operations["adminRejectMarketMakerControl"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/markets/{marketId}/market-maker/control-requests/{requestId}/retract": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Retract the current administrator’s pending control */
-        post: operations["adminRetractMarketMakerControl"];
+        /**
+         * Add Coin from the treasury to one market maker with evidence of its demand
+         * @description Cancels existing maker orders, requires a passing market reconciliation, transfers the Coin from the treasury and saves a new liquidity version in one transaction. The loss limit, the realized loss and the total already invested stay as they are.
+         */
+        post: operations["adminIncreaseMarketMakerBudget"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2025,7 +1755,7 @@ export type paths = {
         put?: never;
         /**
          * Apply one group of market maker settings with a recorded reason
-         * @description Cancels existing maker orders and requires a passing market reconciliation before saving a new liquidity version. Change b alone on a paused market. Omitted limits are retained. Funding and protection settings use separate actions.
+         * @description Cancels existing maker orders and requires a passing market reconciliation before saving a new liquidity version. Change b alone on a paused market. The body holds the whole set. Funding and protection settings use separate actions.
          */
         post: operations["adminApplyMarketMakerSettings"];
         delete?: never;
@@ -2105,74 +1835,6 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/moderation/account-restriction-requests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The account restriction requests: `pending` (default) — those waiting for another admin’s decision, the one waiting longest first, each with what approving it would be refused for now (`moot`) — `decided` — approved or rejected, the latest decision first — or `retracted` — retracted by the admin who asked, the latest first. No asking or deciding admin and no operators’ memo on a request about the admin reading it (`aboutViewer`) */
-        get: operations["adminListAccountRestrictionRequests"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/moderation/account-restriction-requests/{requestId}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Approve an account restriction request, with a reason, and do what it asks in the same transaction: restrict the account from now (its term counted from now), bring its end forward, lift it or cancel it. The admin who asked cannot (`APPROVAL_NOT_ALLOWED` `requester`), nor the member (`own`); a decided request is `decided`, a retracted one `retracted`; what the restriction outgrew since the request is refused (`cancelled`, `ended`, `not_earlier`, `end_passed`) — reject it instead — and so is a restriction of an account its member closed (`closed`). Answers the request and the restriction as it stands */
-        post: operations["adminApproveAccountRestrictionRequest"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/moderation/account-restriction-requests/{requestId}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reject an account restriction request, with a reason: nothing is done. Requests do not expire. The admin who asked cannot (`requester`) — they retract it instead — nor the member (`own`); a decided request is `decided`, a retracted one `retracted` */
-        post: operations["adminRejectAccountRestrictionRequest"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/moderation/account-restriction-requests/{requestId}/retract": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Retract an account restriction request the acting admin made, before anyone decides it: nothing is done, and it closes as `retracted` with when — decided by no one after. Anyone else is refused (`APPROVAL_NOT_ALLOWED` `not_requester`), and so is one decided (`decided`) or retracted (`retracted`) already. Answers the request */
-        post: operations["adminRetractAccountRestrictionRequest"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/admin/moderation/actions": {
         parameters: {
             query?: never;
@@ -2190,57 +1852,6 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/moderation/actions/{actionId}/account-restriction/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Ask for an account restriction to be cancelled (취소), with a reason (operators only): once another admin approves, it ends at once and the member reads it cancelled — an ended one too. Not an account restriction is `not_account_restriction`, a cancelled one `cancelled`, one on the acting admin `own`, and with no admin but the acting one and the member to decide it `no_decider` */
-        post: operations["adminRequestAccountRestrictionCancel"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/moderation/actions/{actionId}/account-restriction/lift": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Ask for a standing account restriction to be lifted early (조기 해제), with a reason (operators only): once another admin approves, it ends then and stays on the record as given. Refused as a shortening is (`not_account_restriction`, `cancelled`, `ended`, `own`, `no_decider`) */
-        post: operations["adminRequestAccountRestrictionLift"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/moderation/actions/{actionId}/account-restriction/shorten": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Ask for a standing account restriction’s end to be brought forward (감경) to `endsAt`, with a reason (operators only), done once another admin approves: still to come (`end_passed`) and earlier than its end now (`not_earlier`; any is, for one with no end). Not an account restriction is `not_account_restriction`, a cancelled one `cancelled`, one ended `ended`, one on the acting admin `own` — each asked again on approval — and with no admin but the acting one and the member to decide it, `no_decider` */
-        post: operations["adminRequestAccountRestrictionShorten"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/admin/moderation/actions/{actionId}/cancel": {
         parameters: {
             query?: never;
@@ -2250,7 +1861,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Cancel an action with a reason (recorded): a hidden item shows again; a profile item is not restored. A nickname reset’s cancellation restores no nickname but hands the hold of the nickname taken away to the member: other accounts stay held for the rest of the 30 days from the reset, and while that hold stands the member picks that nickname, exactly as it was taken away, with no change interval, even after a pick since the reset, once (taken back and given up again, it keeps the interval, as any other nickname does). One cancelled already is `cancelled`; one on the acting admin is `own`; an account restriction is cancelled only by an approved request (`approval_required`) */
+        /** Cancel an action with a reason (recorded): a hidden item shows again; a restriction ends at once; a profile item is not restored. A nickname reset’s cancellation restores no nickname but hands the hold of the nickname taken away to the member: other accounts stay held for the rest of the 30 days from the reset, and while that hold stands the member picks that nickname, exactly as it was taken away, with no change interval, even after a pick since the reset, once (taken back and given up again, it keeps the interval, as any other nickname does). One cancelled already is `cancelled`; one on the acting admin is `own`, but for a hiding */
         post: operations["adminCancelModerationAction"];
         delete?: never;
         options?: never;
@@ -2267,7 +1878,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Lift a standing writing restriction early (조기 해제), with a reason (recorded, operators only): it ends now and stays on the record as given. Refused as a shortening is (`not_restriction`, `approval_required`, `cancelled`, `ended`, `own`) */
+        /** Lift a standing writing or account restriction early (조기 해제), with a reason (recorded, operators only): it ends now and stays on the record as given. Refused as a shortening is (`not_restriction`, `cancelled`, `ended`, `own`) */
         post: operations["adminLiftRestriction"];
         delete?: never;
         options?: never;
@@ -2284,7 +1895,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Bring a standing writing restriction’s end forward (감경) to `endsAt`, with a reason (recorded, operators only): still to come (`end_passed` otherwise — a lift ends it now) and earlier than its end now (`not_earlier`; any is, for one with no end). Not a writing restriction is `not_restriction` — an account restriction `approval_required`, its end moving only by an approved request — a cancelled one `cancelled`, one ended `ended`, one on the acting admin `own`. The member reads the new end */
+        /** Bring a standing writing or account restriction’s end forward (감경) to `endsAt`, with a reason (recorded, operators only): still to come (`end_passed` otherwise — a lift ends it now) and earlier than its end now (`not_earlier`; any is, for one with no end). Not a restriction is `not_restriction`, a cancelled one `cancelled`, one ended `ended`, one on the acting admin `own`. The member reads the new end */
         post: operations["adminShortenRestriction"];
         delete?: never;
         options?: never;
@@ -2352,7 +1963,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Hide a post with a reason: out of every list, its placeholder on its page, no new comment, no edit by its author. Resolves the pending reports on it (조치함). A deleted post is `deleted`, a hidden one `hidden`, the acting admin’s own `own` */
+        /** Hide a post with a reason: out of every list, its placeholder on its page, no new comment, no edit by its author. Resolves the pending reports on it (조치함). A deleted post is `deleted`, a hidden one `hidden` */
         post: operations["adminHidePost"];
         delete?: never;
         options?: never;
@@ -2403,8 +2014,8 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Ask for a member’s account to be restricted (계정 제한) for `days` (1, 3, 7 or 30) or with no end (`null`), with a reason and the explanation the member will read (required). Nothing is in force until another admin approves the request: then no new order, market proposal, public profile item’s new value or account closing (RESTRICTED, with the end) — writing, likes, reports and the watchlist stay open, and the term counts from the approval. With a subject (the member’s post, comment or profile) its pending reports are resolved on approval (조치함); one not the member’s is `not_theirs`; the acting admin is `own`; an account its member closed (탈퇴) is `closed`; with no admin but the acting one and the member to decide it, `no_decider`. An optional `memo` is for the operators (not the admin it is about), never the member */
-        post: operations["adminRequestAccountRestriction"];
+        /** Restrict a member’s account (계정 제한) from now for `days` (1, 3, 7 or 30) or with no end (`null`), with a reason and the explanation the member reads (required): no new order, market proposal, public profile item’s new value or account closing (RESTRICTED, with the end) — writing, likes, reports and the watchlist stay open — and the member’s waiting orders are cancelled in every market. A second restriction never shortens one that stands: the latest end governs. With a subject (the member’s post, comment or profile) its pending reports are resolved (조치함); one not the member’s is `not_theirs`; the acting admin is `own`; an account its member closed (탈퇴) is `closed`. An optional `memo` is for the operators (not the admin it is about), never the member */
+        post: operations["adminRestrictAccount"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2709,7 +2320,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** 판정 대기·지연 (145-2): every closed market, and every provisional one a dispute or a correction holds past its dispute deadline, by scheduled judgement (none last), each with its stage, its current 판정 지연 기록, 갱신 대기 and the long-delay deadline; `filter=delayed` keeps the rows that read 판정 지연. Reading changes nothing */
+        /** 판정 대기·지연 (145-2): every closed market, and every provisional one a dispute or a correction holds past its dispute deadline, by scheduled judgement (none last), each with its stage, its current 판정 지연 기록, 갱신 대기, the long-delay deadline and whether the reading admin has an interest in the market (`conflicted`) and may not judge it; `filter=delayed` keeps the rows that read 판정 지연. Reading changes nothing */
         get: operations["adminListOperationsAwaitingJudgements"];
         put?: never;
         post?: never;
@@ -2914,7 +2525,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** List reconciliation holds with their latest evidence and recovery requests; active holds by default */
+        /** List reconciliation holds with their latest evidence and how each ended; active holds by default */
         get: operations["adminListReconciliationHolds"];
         put?: never;
         post?: never;
@@ -2931,7 +2542,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** Read a hold, its latest check, target and recovery history */
+        /** Read a hold, its latest check, its target and how it ended */
         get: operations["adminGetReconciliationHold"];
         put?: never;
         post?: never;
@@ -2941,7 +2552,7 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/reconciliation/holds/{holdId}/recovery-requests": {
+    "/api/v1/admin/reconciliation/holds/{holdId}/recover": {
         parameters: {
             query?: never;
             header?: never;
@@ -2950,59 +2561,8 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Request recovery of a clean, active hold; paused markets use their existing resume or early-close approval */
-        post: operations["adminRequestReconciliationRecovery"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/reconciliation/holds/{holdId}/recovery-requests/{requestId}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Recheck and recover a hold with another administrator’s approval, atomically ending deferred orders */
-        post: operations["adminApproveReconciliationRecovery"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/reconciliation/holds/{holdId}/recovery-requests/{requestId}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reject another administrator’s pending recovery request without releasing the hold */
-        post: operations["adminRejectReconciliationRecovery"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/reconciliation/holds/{holdId}/recovery-requests/{requestId}/retract": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Retract the acting administrator’s pending recovery request */
-        post: operations["adminRetractReconciliationRecovery"];
+        /** Recheck and recover an active hold at once, ending deferred orders; a paused market recovers with its resume or early close */
+        post: operations["adminRecoverReconciliationHold"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3016,7 +2576,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** List immutable reconciliation results, newest first, optionally for one target */
+        /** List immutable reconciliation results, newest first, optionally for one target or one outcome */
         get: operations["adminListReconciliationResults"];
         put?: never;
         post?: never;
@@ -3069,7 +2629,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Reject another administrator’s pending correction without changing Coin */
+        /** Reject a pending correction without changing Coin */
         post: operations["adminRejectReconciliationCorrection"];
         delete?: never;
         options?: never;
@@ -3175,76 +2735,8 @@ export type paths = {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a release setting's status and value with a reason. One admin applies every Claude change immediately, including approval. For all other groups, changes ending at approved require another admin. The item's rule determines other changes, such as one admin editing a bot operation value or closing order intake. Undecided takes no value and all other statuses require a valid value. Unchanged settings are refused. Maker timing changes require expectedUpdatedAt from the displayed setting, null if never set. Order intake changes check the same revision when supplied. A stale revision requires fresh confirmation. */
+        /** Change a release setting's status and value with a reason; one admin's change applies at once. Undecided takes no value and every other status requires a valid one. Unchanged settings are refused. `expectedUpdatedAt` is the `updatedAt` of the displayed setting, null if it was never changed; a stale revision requires fresh confirmation. */
         patch: operations["adminChangeReleaseSetting"];
-        trace?: never;
-    };
-    "/api/v1/admin/release-settings/change-requests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Two-admin release setting change requests, newest first: before and after, why, who asked and the decision (of one status or key when given); a waiting one is `stale` once its item changed since */
-        get: operations["adminListReleaseSettingChangeRequests"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/release-settings/change-requests/{requestId}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Approve another admin's release setting change request, writing the change in the same transaction (refused when the item changed since or the requester is no longer an admin) */
-        post: operations["adminApproveReleaseSettingChange"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/release-settings/change-requests/{requestId}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reject another admin's release setting change request, changing nothing */
-        post: operations["adminRejectReleaseSettingChange"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/release-settings/change-requests/{requestId}/retract": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Retract the acting admin's own waiting release setting change request */
-        post: operations["adminRetractReleaseSettingChange"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/api/v1/admin/release-settings/changes": {
@@ -3258,6 +2750,23 @@ export type paths = {
         get: operations["adminListReleaseSettingChanges"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/release-settings/launch-values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set every undecided release setting that has a launch value to it, as approved, in one transaction with one reason and one change record each. `settings` names exactly those items with the `updatedAt` on screen; a list that no longer matches is refused as `stale`. `order.accepting` has no launch value and is opened on its own. */
+        post: operations["adminApplyReleaseSettingLaunchValues"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3290,7 +2799,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Dismiss (기각) the reports named, each pending, with a reason (recorded): nothing is done to anyone and the reporters read 기각. A report on the acting admin’s own item or profile is another admin’s (own); one processed already is `resolved` */
+        /** Dismiss (기각) the reports named, each pending, with a reason (recorded): nothing is done to anyone and the reporters read 기각. A report on the acting admin’s own item or profile too; one processed already is `resolved` */
         post: operations["adminDismissReports"];
         delete?: never;
         options?: never;
@@ -3322,7 +2831,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The seed's unedited drafts and seed-scheduled markets by bulk-opening state (eligible, touched, closing within the margin, open items missing, a date that shows the result known, validation warnings; the no-approver state is not counted since ADR-0227), what the excluded ones miss, who created the eligible ones and the latest prepare batches; categoryId narrows it to a category and its sub-categories */
+        /** The seed's unedited drafts by bulk-opening state (eligible, touched, closing within the margin, open items missing, a date that shows the result known, validation warnings), what the excluded ones miss and the latest prepare batches; categoryId narrows it to a category and its sub-categories */
         get: operations["adminGetSeedOpening"];
         put?: never;
         post?: never;
@@ -3373,7 +2882,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The seed's unedited drafts and seed-scheduled markets in one bulk-opening state, the earliest close first; categoryId narrows them to a category and its sub-categories */
+        /** The seed's unedited drafts in one bulk-opening state, the earliest close first; categoryId narrows them to a category and its sub-categories */
         get: operations["adminListSeedOpeningCandidates"];
         put?: never;
         post?: never;
@@ -3392,7 +2901,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Prepare up to 25 seed markets of one batch (unedited seed drafts, seed-scheduled markets), each in its own transaction: back to a draft (a seed-scheduled one), the scheduled open, liquidity version 1 and the review submission, or left as it was with why; per-market results in the order sent */
+        /** Prepare up to 25 unedited seed drafts of one batch, each in its own transaction: the scheduled open, liquidity version 1 and the review submission, or left as it was with why; per-market results in the order sent */
         post: operations["adminPrepareSeedOpening"];
         delete?: never;
         options?: never;
@@ -3613,7 +3122,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The signup allowlist: its entries (id and time added, never a number), how many open accounts verified a number off it, and the clear waiting for a decision */
+        /** The signup allowlist: its entries (id and time added, never a number), and how many open accounts verified a number off it */
         get: operations["adminGetSignupAllowlist"];
         put?: never;
         /** Add numbers to the signup allowlist with one reason (recorded); a bad number refuses them all, one already on it is skipped */
@@ -3624,7 +3133,7 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/signup-allowlist/clear-requests": {
+    "/api/v1/admin/signup-allowlist/clear": {
         parameters: {
             query?: never;
             header?: never;
@@ -3633,59 +3142,8 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Ask another admin to approve emptying the signup allowlist (public launch: everyone may then sign up), with a reason and the typed confirmation */
-        post: operations["adminRequestSignupAllowlistClear"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/signup-allowlist/clear-requests/{requestId}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Approve another admin's request and delete every entry of the signup allowlist in the same transaction */
-        post: operations["adminApproveSignupAllowlistClear"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/signup-allowlist/clear-requests/{requestId}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reject another admin's request to empty the signup allowlist, keeping every entry */
-        post: operations["adminRejectSignupAllowlistClear"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/signup-allowlist/clear-requests/{requestId}/retract": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Retract the acting admin's own request to empty the signup allowlist */
-        post: operations["adminRetractSignupAllowlistClear"];
+        /** Delete every entry of the signup allowlist (public launch: everyone may then sign up), with a reason (recorded) and the typed confirmation */
+        post: operations["adminClearSignupAllowlist"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3701,7 +3159,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Take one number off the signup allowlist with a reason (recorded); never its last entry, which only an approved clear removes */
+        /** Take one number off the signup allowlist with a reason (recorded); never its last entry, which only a clear removes */
         post: operations["adminRemoveSignupAllowlist"];
         delete?: never;
         options?: never;
@@ -3733,7 +3191,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** 허용 출처 (#434): every source, turned-off and suggested ones too, in the order added, each with its kind, domain, method, feed address, category, night collection, expected update interval (minutes, M15-D36), whether it is on and its collection state */
+        /** 허용 출처 (#434): every source, turned-off and suggested ones too, in the order added, each with its kind, domain, feed address, category, night collection, expected update interval (minutes, M15-D36), whether it is on, its collection state and the last time the collector read it: the usable entries, the ones left out, or why it failed */
         get: operations["adminListAllowedSources"];
         put?: never;
         /** Add a source, turned on. The domain is kept as its host (lower-case, www. dropped) and fixed from here; a host holds one source per feed address and one with none, so no address on a host that has a source with none is refused naming domain. A feed address another source has, off that host and the hosts under it, or carrying a key or a password (the key written {key}), is refused naming feedUrl; a wire service while another is on, naming kind (M15-Q3). An unknown category is NOT_FOUND naming categoryId */
@@ -4027,7 +3485,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** List completed approval-bound treasury issuances */
+        /** List treasury issuances, newest first */
         get: operations["adminListTreasuryIssuances"];
         put?: never;
         post?: never;
@@ -4037,42 +3495,7 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/treasury/issue-requests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List fixed-amount treasury issuance requests */
-        get: operations["adminListTreasuryIssueRequests"];
-        put?: never;
-        /** Request a fixed Coin issuance for another administrator to decide */
-        post: operations["adminRequestTreasuryIssue"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/treasury/issue-requests/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read an issuance request and its immutable amount */
-        get: operations["adminGetTreasuryIssueRequest"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/treasury/issue-requests/{id}/approve": {
+    "/api/v1/admin/treasury/issuances": {
         parameters: {
             query?: never;
             header?: never;
@@ -4081,42 +3504,8 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Approve and mint the requested amount atomically */
-        post: operations["adminApproveTreasuryIssue"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/treasury/issue-requests/{id}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reject another administrator’s issuance request without changing Coin */
-        post: operations["adminRejectTreasuryIssue"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/treasury/issue-requests/{id}/retract": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Retract the acting administrator’s pending issuance request */
-        post: operations["adminRetractTreasuryIssue"];
+        /** Issue a fixed Coin amount to the treasury at once; one Idempotency-Key issues once */
+        post: operations["adminIssueTreasury"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4293,23 +3682,6 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/featured-markets": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Up to three open, operator-selected markets in assigned slot order */
-        get: operations["listFeaturedMarkets"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/featured-themes": {
         parameters: {
             query?: never;
@@ -4474,23 +3846,6 @@ export type paths = {
         put?: never;
         /** Quote an order on the book as it stands, as the order intake would match it, writing nothing: the limit it would match with (an immediate order’s narrowed to the best opposite quote ± the market’s price-protection width; with none sent, 99 for a buy and 1 for a sell — send it as the order’s limit), the contracts filling at once and their Coin, what is left, a buy’s whole lock, the fee (0), why the walk stopped and the state the order would end in. A market not open, or past its trading close, answers a rejected quote with its reason. Public: no session, and open while order intake is closed */
         post: operations["quoteOrder"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/markets/{id}/related": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Markets linked to this one (links are two-way): every public status but cancelled, never one whose result is VOID, sorted recommended (24-hour volume, then the latest opening); a draft, in-review or unknown market is NOT_FOUND */
-        get: operations["listRelatedMarkets"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4795,7 +4150,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The account's holding of a market, YES then NO, with what it may sell now: the contracts held, the part in its resting sells (shown apart, never quoted) and the rest quoted as an immediate sell with price protection (null when nothing is free or the market has no width; fewer filled than free means only part can sell now). Zeros when nothing is held; a market not open, or past its trading close, answers a rejected quote with its reason */
+        /** The account's holding of a market, YES then NO, with what it may sell now: the contracts held, the part in its resting sells (shown apart, never quoted) and the rest quoted as an immediate sell with price protection (null when nothing is free; fewer filled than free means only part can sell now). Zeros when nothing is held; a market not open, or past its trading close, answers a rejected quote with its reason */
         get: operations["getMySellable"];
         put?: never;
         post?: never;
@@ -4812,7 +4167,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The actions operators took on the account, newest first: the type, the reason (a report reason — or an account restriction’s own — and the operator’s explanation), what it was about (the account’s own item, nothing of it once deleted), its end when it has one — for a writing or an account restriction an operator lifted early or shortened, that kind and the end it was given — and its cancellation. An account restriction is here once another admin approved it. Never the operator, the approving admin, a report, a reporter, nor why an end changed */
+        /** The actions operators took on the account, newest first: the type, the reason (a report reason — or an account restriction’s own — and the operator’s explanation), what it was about (the account’s own item, nothing of it once deleted), its end when it has one — for a writing or an account restriction an operator lifted early or shortened, that kind and the end it was given — and its cancellation. Never the operator, a report, a reporter, nor why an end changed */
         get: operations["listMyModerationActions"];
         put?: never;
         post?: never;
@@ -4829,7 +4184,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The restrictions that govern the account now, each as a refusal names it: the writing restriction (`restriction`, what a refused post, comment or edit names) and the account restriction (`accountRestriction`, what a refused order names) — its kind and its end (null: none, until it is lifted), the latest end of those standing, one with no end over any. Null when none of that kind stands; an account restriction not yet approved is none. Never the operator, the reason nor a report */
+        /** The restrictions that govern the account now, each as a refusal names it: the writing restriction (`restriction`, what a refused post, comment or edit names) and the account restriction (`accountRestriction`, what a refused order names) — its kind and its end (null: none, until it is lifted), the latest end of those standing, one with no end over any. Null when none of that kind stands. Never the operator, the reason nor a report */
         get: operations["getMyRestriction"];
         put?: never;
         post?: never;
@@ -5838,73 +5193,23 @@ export type components = {
             closedAt: string;
             forfeitedCoin: components["schemas"]["CoinAmount"];
         };
-        AccountRestrictionApply: {
-            days: number | null;
-            memo: string | null;
-            reason: components["schemas"]["ActionReason"];
-            subject: components["schemas"]["ModerationTarget"] | null;
-        };
         AccountRestrictionBody: {
             /**
-             * @description The term in days, 24 hours each from the approval that puts it in force; null for 무기한
+             * @description The term in days, 24 hours each from the restriction; null for 무기한 (no end)
              * @enum {number|null}
              */
             days: 1 | 3 | 7 | 30 | null;
             expectedAccountId: string;
-            /** @description The operators’ own memo, read by the admins (not one the request is about), plain text, at most 500 characters after trimming; optional, never shown to the member */
+            /** @description The operators’ own memo, read by the admins (not one the restriction is on), plain text, at most 500 characters after trimming; optional, never shown to the member */
             memo?: string | null;
-            /** @description The explanation the member reads, plain text, at most 500 characters after trimming; required. Also the reason the approving admin reads */
+            /** @description The explanation the member reads, plain text, at most 500 characters after trimming; required */
             note: string;
             reason: components["schemas"]["AccountRestrictionReason"];
             /** @default null */
             subject: components["schemas"]["WarningSubject"] | null;
         };
         /** @enum {string} */
-        AccountRestrictionChange: "apply" | "shorten" | "lift" | "cancel";
-        AccountRestrictionDecision: {
-            action: components["schemas"]["AdminModerationAction"] | null;
-            request: components["schemas"]["AccountRestrictionRequest"];
-        };
-        /** @enum {string} */
-        AccountRestrictionMoot: "cancelled" | "ended" | "not_earlier" | "end_passed";
-        /** @enum {string} */
         AccountRestrictionReason: "spam" | "harassment" | "personal_info" | "impersonation" | "collusion_manipulation" | "abnormal_trading" | "multi_account" | "other";
-        AccountRestrictionRequest: {
-            /** @description True when the record is about the admin reading it: the reporter, the description and the operators are withheld (null) */
-            aboutViewer: boolean;
-            /** Format: uuid */
-            actionId: string | null;
-            apply: components["schemas"]["AccountRestrictionApply"] | null;
-            change: components["schemas"]["AccountRestrictionChange"];
-            closedByAccountClosure: boolean;
-            /** Format: date-time */
-            decidedAt: string | null;
-            decidedBy: components["schemas"]["AdminAccountActor"] | null;
-            decisionReason: string | null;
-            /** Format: date-time */
-            endsAt: string | null;
-            /** Format: uuid */
-            id: string;
-            moot: components["schemas"]["AccountRestrictionMoot"] | null;
-            /** Format: date-time */
-            requestedAt: string;
-            requestedBy: components["schemas"]["AdminAccountActor"] | null;
-            requestReason: string;
-            /** Format: date-time */
-            retractedAt: string | null;
-            status: components["schemas"]["ApprovalStatus"];
-            target: components["schemas"]["AccountRestrictionTarget"] | null;
-            user: components["schemas"]["ModerationUser"];
-        };
-        AccountRestrictionTarget: {
-            /** Format: date-time */
-            cancelledAt: string | null;
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            endsAt: string | null;
-            reason: components["schemas"]["ActionReason"];
-        };
         ActionReason: {
             code: components["schemas"]["ModerationReason"];
             note: string | null;
@@ -5988,8 +5293,7 @@ export type components = {
             id: number;
             /** @enum {string} */
             kind: "official" | "press" | "wire";
-            /** @enum {string} */
-            method: "rss" | "api";
+            lastRun: components["schemas"]["SourceRun"] | null;
             name: string;
             nightCollection: boolean;
             suggested: boolean;
@@ -6000,6 +5304,7 @@ export type components = {
         AdminAwaitingJudgementMarket: {
             /** Format: date-time */
             closeAt: string;
+            conflicted: boolean;
             correctionPending: boolean;
             delay: components["schemas"]["AdminOperationsJudgementDelay"] | null;
             delayed: boolean;
@@ -6011,11 +5316,11 @@ export type components = {
             /** Format: uuid */
             judgementRequestId: string | null;
             /** Format: date-time */
-            longDelayDeadline: string | null;
+            longDelayDeadline: string;
             longDelayReached: boolean;
             reviewOverdue: boolean;
             /** Format: date-time */
-            scheduledJudgementAt: string | null;
+            scheduledJudgementAt: string;
             slug: string;
             /** @enum {string} */
             stage: "unregistered" | "awaiting_approval" | "dispute_or_correction";
@@ -6036,6 +5341,8 @@ export type components = {
             id: string;
             keywords: string[];
             memo: string;
+            /** Format: date-time */
+            respondFrom: string;
             sources: {
                 domain: string;
                 enabled: boolean;
@@ -6201,7 +5508,7 @@ export type components = {
             id: string;
             overdue: boolean;
             /** Format: date-time */
-            scheduledJudgementAt: string | null;
+            scheduledJudgementAt: string;
             slug: string;
             /** @enum {string} */
             status: "open" | "paused";
@@ -6346,6 +5653,16 @@ export type components = {
                 id: string;
                 title: string;
             }[];
+            failedDraft: {
+                /** Format: date-time */
+                failedAt: string;
+                /** @enum {string} */
+                reason: "provider_error" | "invalid_response";
+                /** Format: date-time */
+                retryRequestedAt: string | null;
+                /** Format: uuid */
+                runId: string;
+            } | null;
             issue: components["schemas"]["IssueSummary"];
             requests: components["schemas"]["UrgentIssueRequest"][];
         };
@@ -6445,8 +5762,7 @@ export type components = {
         };
         AdminMarket: {
             assignedAdmin: components["schemas"]["AdminMarketAssignedAdmin"] | null;
-            backgroundLinks?: string[];
-            cancel: components["schemas"]["AdminMarketCancelState"];
+            backgroundLinks: string[];
             category: {
                 nameKo: string;
                 slug: string;
@@ -6463,7 +5779,7 @@ export type components = {
             disputeOpen: boolean;
             disputes: components["schemas"]["AdminMarketDisputes"];
             disputeUnderReview: boolean;
-            disputeWindowMinutes?: number | null;
+            disputeWindowMinutes: number | null;
             /** Format: date-time */
             eventDeadline: string | null;
             events: components["schemas"]["MarketEvent"][];
@@ -6474,7 +5790,7 @@ export type components = {
             id: string;
             imageUrl: string | null;
             judgement: components["schemas"]["AdminMarketJudgementState"];
-            judgementAsOf?: string;
+            judgementAsOf: string;
             judgementDelay: components["schemas"]["MarketJudgementDelay"] | null;
             judgementDelayed: boolean;
             judgementDelays: components["schemas"]["AdminJudgementDelay"][];
@@ -6491,7 +5807,7 @@ export type components = {
             longDelayDays: number | null;
             missingOpenItems: components["schemas"]["OpenItem"][];
             noCondition: string;
-            noExplanation?: string;
+            noExplanation: string;
             /** Format: date-time */
             openAt: string | null;
             openInterest: {
@@ -6516,6 +5832,11 @@ export type components = {
             /** Format: date-time */
             scheduledOpenAt: string | null;
             series: components["schemas"]["PublicSeries"] | null;
+            seriesDraft?: {
+                name: string;
+                /** Format: uuid */
+                seriesId: string;
+            };
             /** Format: date-time */
             settledAt: string | null;
             settlementSteps: components["schemas"]["AdminSettlementStep"][];
@@ -6533,36 +5854,12 @@ export type components = {
             updatedAt: string;
             volumeCoin: components["schemas"]["CoinAmount"];
             yesCondition: string;
-            yesExplanation?: string;
+            yesExplanation: string;
         };
         AdminMarketAssignedAdmin: {
             id: string;
             isAdmin: boolean;
             nickname: string | null;
-            /** @enum {string} */
-            source: "assigned" | "approver";
-        };
-        AdminMarketCancelItem: {
-            /** Format: date-time */
-            closeAt: string;
-            /** Format: uuid */
-            marketId: string;
-            reason: string;
-            /** Format: date-time */
-            requestedAt: string;
-            requestedBy: components["schemas"]["AdminAccountActor"];
-            /** Format: uuid */
-            requestId: string;
-            /** Format: date-time */
-            scheduledOpenAt: string | null;
-            slug: string;
-            /** @enum {string} */
-            status: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled";
-            title: string;
-        };
-        AdminMarketCancelState: {
-            log: components["schemas"]["MarketCancelLogEntry"][];
-            pending: components["schemas"]["MarketCancelRequest"] | null;
         };
         AdminMarketConflicts: {
             declarations: components["schemas"]["MarketConflictDeclaration"][];
@@ -6581,7 +5878,7 @@ export type components = {
         };
         AdminMarketContentVersion: {
             /** Format: date-time */
-            at: string | null;
+            at: string;
             by: components["schemas"]["AdminAccountActor"] | null;
             changedItems: components["schemas"]["ContentVersionItem"][];
             version: number;
@@ -6627,7 +5924,7 @@ export type components = {
             publishedAt: string;
             registeredBy: components["schemas"]["AdminAccountActor"];
             result: components["schemas"]["MarketResult"];
-            ruleVersion: number | null;
+            ruleVersion: number;
             source: components["schemas"]["JudgementSource"] | null;
             version: number;
             voidReason: string | null;
@@ -6649,6 +5946,7 @@ export type components = {
         };
         AdminMarketJudgementIncidentQueueItem: {
             accountCount: number | null;
+            conflicted: boolean;
             correctedResult: components["schemas"]["MarketResult"];
             /** @enum {string} */
             kind: "incident" | "compensation";
@@ -6669,6 +5967,7 @@ export type components = {
         AdminMarketJudgementQueueItem: {
             /** Format: date-time */
             closeAt: string;
+            conflicted: boolean;
             correction: components["schemas"]["MarketJudgementCorrection"] | null;
             /** Format: uuid */
             marketId: string;
@@ -6679,7 +5978,7 @@ export type components = {
             requestId: string;
             result: components["schemas"]["MarketResult"];
             /** Format: date-time */
-            scheduledJudgementAt: string | null;
+            scheduledJudgementAt: string;
             slug: string;
             /** @enum {string} */
             status: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled";
@@ -6708,7 +6007,7 @@ export type components = {
         };
         AdminMarketMaker: {
             config: components["schemas"]["MarketLiquidityVersion"] | null;
-            controlWindowOpen?: boolean;
+            controlWindowOpen: boolean;
             lastOpenAttempt: {
                 availableCoin: components["schemas"]["CoinAmount"] | null;
                 /** Format: date-time */
@@ -6722,11 +6021,11 @@ export type components = {
             /** Format: uuid */
             marketId: string;
             openedVersion: number | null;
-            operation?: components["schemas"]["AdminMarketMakerOperation"];
+            operation: components["schemas"]["AdminMarketMakerOperation"];
             /** Format: date-time */
-            operationAsOf?: string;
+            operationAsOf: string;
             readiness: {
-                blockers: ("market_not_open" | "ledger_hold" | "liquidity_missing" | "risk_settings_missing" | "risk_settings_invalid" | "intake_closed" | "not_allocated" | "disabled")[];
+                blockers: ("market_not_open" | "ledger_hold" | "risk_settings_missing" | "risk_settings_invalid" | "intake_closed" | "not_allocated" | "disabled")[];
             };
             recall: {
                 /** @enum {string} */
@@ -6779,29 +6078,33 @@ export type components = {
                 /** Format: date-time */
                 updatedAt: string;
             } | null;
-            stageSettings: {
-                haltAtBp: {
-                    key: string;
-                    status: components["schemas"]["ReleaseSettingStatus"];
-                    value: number | null;
-                };
-                reduceAtBp: {
-                    key: string;
-                    status: components["schemas"]["ReleaseSettingStatus"];
-                    value: number | null;
-                };
-                reduceRatioBp: {
-                    key: string;
-                    status: components["schemas"]["ReleaseSettingStatus"];
-                    value: number | null;
-                };
-                /** @enum {string} */
-                status: "ready" | "undecided" | "invalid";
-            };
+            settings: components["schemas"]["MarketMakerSettingsStatus"];
         };
         AdminMarketMakerMetrics: {
             /** Format: date-time */
             asOf: string;
+            bestQuotes: {
+                NO: {
+                    ask: {
+                        priceCoin: number;
+                        qty: string;
+                    } | null;
+                    bid: {
+                        priceCoin: number;
+                        qty: string;
+                    } | null;
+                };
+                YES: {
+                    ask: {
+                        priceCoin: number;
+                        qty: string;
+                    } | null;
+                    bid: {
+                        priceCoin: number;
+                        qty: string;
+                    } | null;
+                };
+            };
             concentration: {
                 NO: {
                     holders: {
@@ -6878,11 +6181,16 @@ export type components = {
                     };
                 };
             };
+            lastFill: {
+                /** Format: date-time */
+                at: string;
+                id: string;
+            } | null;
             /** Format: uuid */
             marketId: string;
             openedVersion: number | null;
-            operation?: components["schemas"]["AdminMarketMakerOperation"];
-            operationControlGeneration?: string;
+            operation: components["schemas"]["AdminMarketMakerOperation"];
+            operationControlGeneration: string | null;
             period: components["schemas"]["MarketMakerPeriodMetrics"];
             risk: {
                 assets: {
@@ -6901,7 +6209,8 @@ export type components = {
                 /** @enum {string} */
                 kind: "ready";
                 maxLossCoin: string;
-                plannedWorstLossCoin?: string;
+                pairCollateralCoin: string;
+                plannedWorstLossCoin: string | null;
                 pnl: {
                     holdings: {
                         NO: components["schemas"]["CoinAmount"];
@@ -6924,6 +6233,8 @@ export type components = {
                     reason: "paid" | "cancelled";
                     result: components["schemas"]["MarketResult"] | null;
                 };
+                qDiff: string;
+                referencePriceCoin: number;
                 reservedWorstLossCoin: string;
                 /** @enum {string|null} */
                 stage: "normal" | "reduce" | "halt" | null;
@@ -6936,6 +6247,10 @@ export type components = {
                 kind: "unavailable" | "inconsistent";
                 reason: string;
             };
+            stageLimits: {
+                haltAtBp: number;
+                reduceAtBp: number;
+            } | null;
             /** @enum {string} */
             status: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled";
             title: string;
@@ -6943,17 +6258,44 @@ export type components = {
         AdminMarketMakerMetricsListItem: {
             /** Format: date-time */
             asOf: string;
+            bestQuotes: {
+                NO: {
+                    ask: {
+                        priceCoin: number;
+                        qty: string;
+                    } | null;
+                    bid: {
+                        priceCoin: number;
+                        qty: string;
+                    } | null;
+                };
+                YES: {
+                    ask: {
+                        priceCoin: number;
+                        qty: string;
+                    } | null;
+                    bid: {
+                        priceCoin: number;
+                        qty: string;
+                    } | null;
+                };
+            };
             botOrders: {
                 count: string;
                 remainingQty: string;
             };
             configVersion: number | null;
-            controlWindowOpen?: boolean;
+            controlWindowOpen: boolean;
+            lastFill: {
+                /** Format: date-time */
+                at: string;
+                id: string;
+            } | null;
             /** Format: uuid */
             marketId: string;
             openedVersion: number | null;
-            operation?: components["schemas"]["AdminMarketMakerOperation"];
-            operationControlGeneration?: string;
+            operation: components["schemas"]["AdminMarketMakerOperation"];
+            operationControlGeneration: string | null;
             risk: {
                 assets: {
                     availableCoin: string;
@@ -6971,7 +6313,8 @@ export type components = {
                 /** @enum {string} */
                 kind: "ready";
                 maxLossCoin: string;
-                plannedWorstLossCoin?: string;
+                pairCollateralCoin: string;
+                plannedWorstLossCoin: string | null;
                 pnl: {
                     holdings: {
                         NO: components["schemas"]["CoinAmount"];
@@ -6994,6 +6337,8 @@ export type components = {
                     reason: "paid" | "cancelled";
                     result: components["schemas"]["MarketResult"] | null;
                 };
+                qDiff: string;
+                referencePriceCoin: number;
                 reservedWorstLossCoin: string;
                 /** @enum {string|null} */
                 stage: "normal" | "reduce" | "halt" | null;
@@ -7012,6 +6357,10 @@ export type components = {
                 reason: string | null;
                 /** @enum {string} */
                 state: "ready" | "waiting" | "stopped" | "error";
+            } | null;
+            stageLimits: {
+                haltAtBp: number;
+                reduceAtBp: number;
             } | null;
             /** @enum {string} */
             status: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled";
@@ -7075,14 +6424,20 @@ export type components = {
         AdminMarketMakerOperation: {
             /** @enum {string|null} */
             fault: "retry_exhausted" | "assets" | "ledger_hold" | "ledger_failure" | "execution_failed" | null;
-            incidentKey?: string;
+            incidentKey: string | null;
+            protection: {
+                /** Format: date-time */
+                enteredAt: string;
+                reason: components["schemas"]["MarketMakerProtectionReason"];
+                signal: components["schemas"]["MarketMakerFlowSignal"] | components["schemas"]["MarketMakerLossSignal"] | components["schemas"]["MarketMakerTrialSignal"];
+            } | null;
             /** @enum {string|null} */
             state: "protected" | "trial" | "manual_stop" | "fault" | "ended" | null;
-            trial?: {
+            trial: {
                 filledQty: number;
                 limitQty: number;
                 liveQty: number;
-                observation?: {
+                observation: {
                     biasBp: number;
                     /** Format: date-time */
                     deadline: string | null;
@@ -7094,10 +6449,10 @@ export type components = {
                     status: "waiting" | "observing" | "passed" | "expired";
                     totalQty: string;
                     windowSeconds: number;
-                };
+                } | null;
                 remainingQty: number;
-            };
-            trialCapLocked?: boolean;
+            } | null;
+            trialCapLocked: boolean;
             trialRequired: boolean;
         };
         AdminMarketNewsItem: {
@@ -7121,12 +6476,13 @@ export type components = {
             reasons: components["schemas"]["OpenHoldReason"][];
             recheckVersion: number | null;
             requiredCoin: components["schemas"]["CoinAmount"] | null;
+            settingKeys: string[];
         };
         AdminMarketOpeningBudget: {
             availableCoin: components["schemas"]["CoinAmount"] | null;
             /** @enum {string|null} */
-            reason: "liquidity_missing" | "treasury_missing" | "treasury_inconsistent" | "funds_inconsistent" | "loss_budget" | "market_count_limit" | "allocation_limit" | "treasury_insufficient" | null;
-            requiredCoin: components["schemas"]["CoinAmount"] | null;
+            reason: "treasury_missing" | "treasury_inconsistent" | "funds_inconsistent" | "loss_budget" | "market_count_limit" | "allocation_limit" | "treasury_insufficient" | null;
+            requiredCoin: components["schemas"]["CoinAmount"];
         };
         AdminMarketOpenings: {
             /** Format: date-time */
@@ -7139,7 +6495,7 @@ export type components = {
                 id: string;
                 openReadiness: components["schemas"]["AdminMarketOpenReadiness"];
                 /** Format: date-time */
-                scheduledOpenAt: string | null;
+                scheduledOpenAt: string;
                 title: string;
             }[];
         };
@@ -7153,10 +6509,11 @@ export type components = {
             endedAt: string | null;
             endedBy: components["schemas"]["AdminAccountActor"] | null;
             endKind: components["schemas"]["MarketPauseEndKind"] | null;
+            endReason: string | null;
             /** Format: uuid */
             id: string;
             note: string;
-            notices?: components["schemas"]["MarketPauseNotice"][];
+            notices: components["schemas"]["MarketPauseNotice"][];
             /** Format: date-time */
             pausedAt: string;
             pausedBy: components["schemas"]["AdminAccountActor"] | null;
@@ -7165,32 +6522,8 @@ export type components = {
             resultPublishedAt: string | null;
             reviewResult: components["schemas"]["MarketPauseReviewResult"] | null;
         };
-        AdminMarketPauseDecisionItem: {
-            /** Format: date-time */
-            closeAt: string;
-            /** Format: uuid */
-            marketId: string;
-            path: components["schemas"]["MarketPausePath"];
-            /** Format: uuid */
-            pauseId: string;
-            reason: components["schemas"]["MarketPauseReason"];
-            /** Format: date-time */
-            requestedAt: string;
-            requestedBy: components["schemas"]["AdminAccountActor"];
-            /** Format: uuid */
-            requestId: string;
-            reviewResult: components["schemas"]["MarketPauseReviewResult"] | null;
-            slug: string;
-            /** @enum {string} */
-            status: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled";
-            title: string;
-        };
         AdminMarketPauseState: {
             history: components["schemas"]["AdminMarketPause"][];
-            log: components["schemas"]["MarketPauseDecisionLogEntry"][];
-            /** @enum {boolean} */
-            noticesSupported?: true;
-            pending: components["schemas"]["MarketPauseDecisionPending"] | null;
         };
         AdminMarketRecommendations: {
             /** Format: date-time */
@@ -7336,7 +6669,7 @@ export type components = {
             /** @enum {string} */
             source: "market_event" | "admin_action" | "settlement_step";
             /** @enum {string} */
-            type: "fill_classification_request" | "fill_classification_approve" | "fill_classification_reject" | "fill_classification_retract" | "market_conflict_declare" | "reconciliation_run" | "reconciliation_recovery_request" | "reconciliation_recovery_approve" | "reconciliation_recovery_reject" | "reconciliation_recovery_retract" | "market_create" | "market_update" | "market_submit" | "market_approve" | "market_semantic_review" | "market_draft_discard" | "market_draft_request" | "market_reject" | "market_revert" | "market_reschedule" | "market_supplement_request" | "market_supplement_approve" | "market_supplement_reject" | "market_supplement_retract" | "market_pause" | "market_pause_notice" | "market_pause_decision_request" | "market_pause_decision_approve" | "market_pause_decision_reject" | "market_pause_decision_retract" | "market_judgement_request" | "market_judgement_approve" | "market_judgement_reject" | "market_judgement_retract" | "market_dispute_dismiss" | "market_dispute_accept" | "market_delay_record" | "market_open" | "market_close" | "market_resolve" | "market_link" | "market_unlink" | "market_news_create" | "market_news_update" | "market_news_delete" | "market_recommendation_change" | "proposal_adopt" | "proposal_link" | "market_price_protection_change" | "market_assigned_admin_change" | "market_known_result_hold_set" | "market_known_result_hold_release" | "market_cancel_request" | "market_cancel_approve" | "market_cancel_reject" | "market_cancel_retract" | "market_settlement_retry" | "market_judgement_incident_register" | "market_judgement_incident_confirm" | "market_judgement_incident_dismiss" | "market_judgement_incident_retract" | "market_judgement_compensation_request" | "market_judgement_compensation_approve" | "market_judgement_compensation_reject" | "market_judgement_compensation_retract" | "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "seed_withdrawn" | "seed_scheduled" | "approval_released" | "known_result_hold_set" | "known_result_hold_released" | "settlement_step";
+            type: "fill_classification" | "market_conflict_declare" | "reconciliation_run" | "reconciliation_recovery" | "market_create" | "market_update" | "market_submit" | "market_approve" | "market_semantic_review" | "market_draft_discard" | "market_draft_request" | "market_reject" | "market_revert" | "market_reschedule" | "market_supplement_request" | "market_supplement_approve" | "market_supplement_reject" | "market_supplement_retract" | "market_pause" | "market_pause_notice" | "market_pause_decision" | "market_judgement_request" | "market_judgement_approve" | "market_judgement_reject" | "market_judgement_retract" | "market_dispute_dismiss" | "market_dispute_accept" | "market_delay_record" | "market_link" | "market_unlink" | "market_news_create" | "market_news_update" | "market_news_delete" | "market_recommendation_change" | "proposal_adopt" | "proposal_link" | "market_price_protection_change" | "market_assigned_admin_change" | "market_known_result_hold_set" | "market_known_result_hold_release" | "market_cancel" | "market_settlement_retry" | "market_judgement_incident_register" | "market_judgement_incident_confirm" | "market_judgement_incident_dismiss" | "market_judgement_incident_retract" | "market_judgement_compensation_request" | "market_judgement_compensation_approve" | "market_judgement_compensation_reject" | "market_judgement_compensation_retract" | "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "approval_released" | "known_result_hold_set" | "known_result_hold_released" | "settlement_step";
         };
         AdminMarketWorkRelatedMarket: {
             /** Format: uuid */
@@ -7353,8 +6686,6 @@ export type components = {
         AdminModerationAction: {
             /** @description True when the record is about the admin reading it: the reporter, the description and the operators are withheld (null) */
             aboutViewer: boolean;
-            approval: components["schemas"]["ModerationApproval"] | null;
-            cancelApproval: components["schemas"]["ModerationApproval"] | null;
             /** Format: date-time */
             cancelledAt: string | null;
             cancelledBy: components["schemas"]["AdminAccountActor"] | null;
@@ -7367,6 +6698,7 @@ export type components = {
             endsAt: string | null;
             /** Format: uuid */
             id: string;
+            memo: string | null;
             reason: components["schemas"]["ActionReason"];
             removed: components["schemas"]["RemovedProfileItem"] | null;
             reportCount: number;
@@ -7471,8 +6803,6 @@ export type components = {
             revisit: components["schemas"]["AdminObservationRevisitWeek"][];
             /** Format: date */
             visitsPurgedThrough: string | null;
-            /** Format: date-time */
-            visitsSince: string | null;
         };
         AdminObservationReportHandlingWeek: {
             cases: number;
@@ -7741,7 +7071,7 @@ export type components = {
             representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
-            scheduledOpenAt: string | null;
+            scheduledOpenAt: string;
             series: components["schemas"]["PublicSeries"] | null;
             slug: string;
             statsRevision: string;
@@ -7834,15 +7164,10 @@ export type components = {
                 closeSoon: number;
                 eligible: number;
                 knownResult: number;
-                noApprover: number;
                 openItemsMissing: number;
                 touched: number;
                 validationWarnings: number;
             };
-            creators: {
-                actor: components["schemas"]["AdminAccountActor"];
-                count: number;
-            }[];
             minCloseLeadHours: number;
             missingItems: {
                 count: number;
@@ -7890,18 +7215,16 @@ export type components = {
             liquidity: {
                 b: number;
                 budgetCoin: components["schemas"]["CoinAmount"];
-                levels: number;
-                m15Rules: boolean;
                 maxLossCoin: components["schemas"]["CoinAmount"];
-                preset?: components["schemas"]["LiquidityPresetPin"];
+                preset: components["schemas"]["LiquidityPresetPin"];
                 quantity: number;
                 reason: string;
                 safetyTicks: number;
                 supplyCaps: components["schemas"]["MarketSupplyCaps"];
-                /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 상한을 정하지 않은 버전이면 null. 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426). */
-                trialCap: number | null;
+                /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426). */
+                trialCap: number;
                 version: number;
-            } | null;
+            };
             /** Format: uuid */
             marketId: string;
             /** Format: date-time */
@@ -8024,7 +7347,7 @@ export type components = {
             representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
-            scheduledOpenAt: string | null;
+            scheduledOpenAt: string;
             series: components["schemas"]["PublicSeries"] | null;
             slug: string;
             statsRevision: string;
@@ -8092,7 +7415,6 @@ export type components = {
             role: "user" | "admin";
         };
         AdminUserModeration: {
-            accountRestrictionRequests: components["schemas"]["AccountRestrictionRequest"][];
             actions: components["schemas"]["AdminModerationAction"][];
             bio: string | null;
             imageUrl: string | null;
@@ -8128,6 +7450,15 @@ export type components = {
             /** @enum {boolean} */
             publicNoticeConfirmed: true;
         };
+        ApplyLaunchValuesBody: {
+            expectedAccountId: string;
+            reason: string;
+            settings: {
+                /** Format: date-time */
+                expectedUpdatedAt: string | null;
+                key: string;
+            }[];
+        };
         ApplyMarketMakerSettingsBody: {
             baseControlGeneration: string;
             baseVersion: number;
@@ -8135,14 +7466,13 @@ export type components = {
                 /** @enum {string} */
                 action: "settings";
                 settings: {
-                    b?: number;
-                    levels: number;
+                    b: number;
                     maxLossCoin: string;
                     quantity: number;
                     safetyTicks: number;
-                    supplyDecreaseCap?: number;
-                    supplyIncreaseCap?: number;
-                    trialCap?: number;
+                    supplyDecreaseCap: number;
+                    supplyIncreaseCap: number;
+                    trialCap: number;
                 };
             };
             expectedAccountId: string;
@@ -8151,13 +7481,6 @@ export type components = {
         ApplyRegrantResult: {
             regrant: components["schemas"]["Regrant"];
             replayed: boolean;
-        };
-        ApprovalDecisionBody: {
-            expectedAccountId: string;
-            reason: string;
-        };
-        ApprovalRetractionBody: {
-            expectedAccountId: string;
         };
         /** @enum {string} */
         ApprovalStatus: "pending" | "approved" | "rejected" | "retracted";
@@ -8172,10 +7495,6 @@ export type components = {
             expectedAccountId: string;
             /** @enum {boolean} */
             noConflictConfirmed: true;
-            reason: string;
-        };
-        ApproveMarketCancelBody: {
-            expectedAccountId: string;
             reason: string;
         };
         ApproveMarketMakerTrialBody: {
@@ -8194,9 +7513,9 @@ export type components = {
             checklist: components["schemas"]["MarketReviewChecklistItem"][];
             expectedAccountId: string;
             /** Format: date-time */
-            expectedScheduledOpenAt?: string | null;
+            expectedScheduledOpenAt: string | null;
             generatedTags?: string[];
-            openTiming?: components["schemas"]["OpenTiming"];
+            openTiming: components["schemas"]["OpenTiming"];
             reason: string;
             /** Format: uuid */
             requestId: string;
@@ -8209,10 +7528,6 @@ export type components = {
             warningReason?: string;
         };
         ApproveMarketSupplementBody: {
-            expectedAccountId: string;
-            reason: string;
-        };
-        ApprovePauseDecisionBody: {
             expectedAccountId: string;
             reason: string;
         };
@@ -8256,6 +7571,11 @@ export type components = {
         CancelCalendarEventResult: {
             /** Format: uuid */
             id: string;
+        };
+        CancelMarketBody: {
+            expectedAccountId: string;
+            reason: string;
+            statusEventId: string | null;
         };
         CancelModerationBody: {
             expectedAccountId: string;
@@ -8364,6 +7684,13 @@ export type components = {
             ledgerEntry: components["schemas"]["LedgerEntry"];
             payment: components["schemas"]["Payment"];
         };
+        ClassifyFillBody: {
+            /** @enum {string} */
+            action: "mark" | "clear";
+            baseRevision: string;
+            expectedAccountId: string;
+            reason: string;
+        };
         /** @description Integer amount of Coin as a decimal string (bigint). */
         CoinAmount: string;
         CollectionCategory: {
@@ -8450,8 +7777,6 @@ export type components = {
             feedUrl: string | null;
             /** @enum {string} */
             kind: "official" | "press" | "wire";
-            /** @enum {string} */
-            method: "rss" | "api";
             name: string;
             nightCollection: boolean;
         };
@@ -8609,13 +7934,12 @@ export type components = {
         CustomLiquidityPresetValues: {
             b: number;
             budgetCoin: string;
-            levels: number;
             maxLossCoin: string;
             quantity: number;
             safetyTicks: number;
             supplyCaps: components["schemas"]["MarketSupplyCaps"];
-            /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 상한을 정하지 않은 버전이면 null. 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426). */
-            trialCap: number | null;
+            /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426). */
+            trialCap: number;
         };
         DecideDisputeBody: {
             expectedAccountId: string;
@@ -8623,15 +7947,7 @@ export type components = {
             noConflictConfirmed: true;
             reason: string;
         };
-        DecideFillClassificationBody: {
-            expectedAccountId: string;
-            reason: string;
-        };
-        DecideMarketMakerControlBody: {
-            expectedAccountId: string;
-            reason: string;
-        };
-        DecideReconciliationRecoveryBody: {
+        DecideReconciliationCorrectionBody: {
             expectedAccountId: string;
             reason: string;
         };
@@ -8654,10 +7970,6 @@ export type components = {
             title: string;
             /** Format: date-time */
             updatedAt: string;
-        };
-        DecideTreasuryIssueBody: {
-            expectedAccountId: string;
-            reason: string;
         };
         DeclareMarketConflictBody: {
             expectedAccountId: string;
@@ -8737,9 +8049,14 @@ export type components = {
             /** Format: date-time */
             enteredAt: string;
             /** Format: uuid */
-            issueId: string;
-            /** Format: uuid */
             marketId: string;
+            origin: {
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                kind: "issue" | "series";
+                title: string;
+            };
             overdue: boolean;
             reviewer: {
                 id: string;
@@ -8747,8 +8064,6 @@ export type components = {
                 nickname: string | null;
             } | null;
             revision: number;
-            /** Format: uuid */
-            runId: string;
             /** Format: date-time */
             startedAt: string | null;
             /** @enum {string} */
@@ -8780,9 +8095,6 @@ export type components = {
         ExpectedAccountBody: {
             expectedAccountId: string;
         };
-        FeaturedMarkets: {
-            items: components["schemas"]["MarketSummary"][];
-        };
         FeedReview: {
             /** Format: uuid */
             approvalId: string | null;
@@ -8808,44 +8120,14 @@ export type components = {
             action: "mark" | "clear";
             /** Format: uuid */
             approvalId: string;
-            approvedBy: components["schemas"]["AdminAccountActor"];
-            decisionReason: string;
             fillId: string;
             /** Format: uuid */
             marketId: string;
             /** Format: date-time */
             performedAt: string;
+            performedBy: components["schemas"]["AdminAccountActor"];
             reason: string;
-            requestedBy: components["schemas"]["AdminAccountActor"];
             revision: string;
-        };
-        FillClassificationRequest: {
-            /** Format: date-time */
-            decidedAt: string | null;
-            decidedBy: components["schemas"]["AdminAccountActor"] | null;
-            decisionReason: string | null;
-            execution: components["schemas"]["FillClassification"] | null;
-            /** Format: uuid */
-            id: string;
-            payload: {
-                /** @enum {string} */
-                action: "mark" | "clear";
-                baseRevision: string;
-                fillId: string;
-                /** Format: uuid */
-                marketId: string;
-            };
-            reason: string;
-            /** Format: date-time */
-            requestedAt: string;
-            requestedBy: components["schemas"]["AdminAccountActor"];
-            /** Format: date-time */
-            retractedAt: string | null;
-            status: components["schemas"]["ApprovalStatus"];
-        };
-        FillClassificationWrite: {
-            fill: components["schemas"]["AdminClassifiableFill"];
-            request: components["schemas"]["FillClassificationRequest"];
         };
         GeneratedDraft: {
             draftChecks: components["schemas"]["MarketValidationCheck"][];
@@ -8897,6 +8179,26 @@ export type components = {
             featured: components["schemas"]["MarketSummary"][];
             settled: components["schemas"]["MarketSummary"][];
         };
+        IncreaseMarketMakerBudgetBody: {
+            baseControlGeneration: string;
+            baseVersion: number;
+            change: {
+                /** @enum {string} */
+                action: "increase";
+                additionalCoin: string;
+                demand: {
+                    actualDemand: string;
+                    bidirectionalTrading: string;
+                    /** Format: date-time */
+                    from: string;
+                    independentParticipants: string;
+                    /** Format: date-time */
+                    to: string;
+                };
+            };
+            expectedAccountId: string;
+            reason: string;
+        };
         IssueStageReview: {
             confirmed: boolean;
             /** Format: uuid */
@@ -8937,6 +8239,11 @@ export type components = {
             stageReview: components["schemas"]["IssueStageReview"];
             title: string;
             urgent: boolean;
+        };
+        IssueTreasuryBody: {
+            amountCoin: components["schemas"]["CoinAmount"];
+            expectedAccountId: string;
+            reason: string;
         };
         /** @enum {string} */
         JudgementDelayStatus: "closed" | "provisional";
@@ -9031,12 +8338,11 @@ export type components = {
         LiquidityPresetValues: {
             b: number | null;
             budgetCoin: string | null;
-            levels: number | null;
             maxLossCoin: string | null;
             quantity: number | null;
             safetyTicks: number | null;
-            supplyCaps: components["schemas"]["MarketSupplyCaps"];
-            /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 상한을 정하지 않은 버전이면 null. 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426). */
+            supplyCaps: components["schemas"]["MarketSupplyCaps"] | null;
+            /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426). */
             trialCap: number | null;
         };
         ListMarketMakerMetricsQuery: {
@@ -9045,7 +8351,7 @@ export type components = {
             limit: number;
         };
         Market: {
-            backgroundLinks?: string[];
+            backgroundLinks: string[];
             category: {
                 nameKo: string;
                 slug: string;
@@ -9055,32 +8361,32 @@ export type components = {
             /** Format: date-time */
             createdAt: string;
             delayHandling: string;
-            description: string | null;
+            description: string;
             /** Format: date-time */
             disputeDeadline: string | null;
             disputeOpen: boolean;
             disputeUnderReview: boolean;
-            disputeWindowMinutes?: number | null;
+            disputeWindowMinutes: number | null;
             /** Format: date-time */
-            eventDeadline: string | null;
+            eventDeadline: string;
             fallbackCondition: string;
             fallbackSources: components["schemas"]["MarketSource"][];
             /** Format: uuid */
             id: string;
             imageUrl: string | null;
-            judgementAsOf?: string;
+            judgementAsOf: string;
             judgementDelay: components["schemas"]["MarketJudgementDelay"] | null;
             judgementDelayed: boolean;
-            judgementTimeZone: string | null;
+            judgementTimeZone: string;
             judgementVersion: number | null;
             judgingRecord: components["schemas"]["MarketJudgingRecord"];
             /** Format: date-time */
             lastFillAt: string | null;
             lastPrice: number | null;
             lastPrice24hAgo: number | null;
-            longDelayDays: number | null;
+            longDelayDays: number;
             noCondition: string;
-            noExplanation?: string;
+            noExplanation: string;
             /** Format: date-time */
             openAt: string | null;
             primarySource: components["schemas"]["MarketSource"] | null;
@@ -9093,9 +8399,9 @@ export type components = {
             /** Format: date-time */
             scheduledAnnouncementAt: string | null;
             /** Format: date-time */
-            scheduledJudgementAt: string | null;
+            scheduledJudgementAt: string;
             /** Format: date-time */
-            scheduledOpenAt: string | null;
+            scheduledOpenAt: string;
             series: components["schemas"]["PublicSeries"] | null;
             /** Format: date-time */
             settledAt: string | null;
@@ -9110,30 +8416,7 @@ export type components = {
             traderCount: number;
             volumeCoin: components["schemas"]["CoinAmount"];
             yesCondition: string;
-            yesExplanation?: string;
-        };
-        MarketCancelLogEntry: {
-            /** Format: date-time */
-            decidedAt: string | null;
-            decidedBy: components["schemas"]["AdminAccountActor"] | null;
-            decisionReason: string | null;
-            reason: string;
-            /** Format: date-time */
-            requestedAt: string;
-            requestedBy: components["schemas"]["AdminAccountActor"];
-            /** Format: uuid */
-            requestId: string;
-            /** Format: date-time */
-            retractedAt: string | null;
-            status: components["schemas"]["ApprovalStatus"];
-        };
-        MarketCancelRequest: {
-            reason: string;
-            /** Format: date-time */
-            requestedAt: string;
-            requestedBy: components["schemas"]["AdminAccountActor"];
-            /** Format: uuid */
-            requestId: string;
+            yesExplanation: string;
         };
         MarketConflictDeclaration: {
             /** Format: date-time */
@@ -9147,6 +8430,7 @@ export type components = {
         MarketDisputeStatus: "pending" | "dismissed" | "accepted" | "retracted" | "closed_by_correction";
         MarketEvent: {
             actorId: string | null;
+            actorNickname: string | null;
             /** Format: date-time */
             createdAt: string;
             /** @enum {string|null} */
@@ -9156,7 +8440,7 @@ export type components = {
             /** @enum {string|null} */
             toStatus: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled" | null;
             /** @enum {string} */
-            type: "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "seed_withdrawn" | "seed_scheduled" | "approval_released" | "known_result_hold_set" | "known_result_hold_released";
+            type: "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "approval_released" | "known_result_hold_set" | "known_result_hold_released";
         };
         MarketJudgementCompensationLogEntry: {
             accountCount: number;
@@ -9283,7 +8567,7 @@ export type components = {
             result: components["schemas"]["MarketResult"];
             /** Format: date-time */
             retractedAt: string | null;
-            ruleVersion: number | null;
+            ruleVersion: number;
             source: components["schemas"]["JudgementSource"] | null;
             status: components["schemas"]["ApprovalStatus"];
             version: number | null;
@@ -9300,7 +8584,7 @@ export type components = {
             /** Format: uuid */
             requestId: string;
             result: components["schemas"]["MarketResult"];
-            ruleVersion: number | null;
+            ruleVersion: number;
             source: components["schemas"]["JudgementSource"] | null;
             voidReason: string | null;
         };
@@ -9317,33 +8601,22 @@ export type components = {
             payoutDelayed: boolean;
             versions: components["schemas"]["PublicMarketJudgement"][];
         };
-        MarketLiquiditySettings: {
-            b: number;
-            budgetCoin: components["schemas"]["CoinAmount"];
-            levels: number;
-            maxLossCoin: components["schemas"]["CoinAmount"];
-            quantity: number;
-            safetyTicks: number;
-        };
         MarketLiquidityVersion: {
             b: number;
             budgetCoin: components["schemas"]["CoinAmount"];
             /** Format: date-time */
             createdAt: string;
             createdBy: components["schemas"]["AdminAccountActor"];
-            levels: number;
-            /** @description 'M15 운영 규칙' 표시 (#410, ADR-0232): the version runs M15's per-market and per-quote market maker and realtime rules (`runsM15Rules`). Chosen by an admin with a new version of a draft or a market in review; an OPEN market's control version carries it unchanged. False on every version before migration 0097. */
-            m15Rules: boolean;
             /** Format: uuid */
             marketId: string;
             maxLossCoin: components["schemas"]["CoinAmount"];
-            preset?: components["schemas"]["LiquidityPresetPin"];
+            preset: components["schemas"]["LiquidityPresetPin"];
             quantity: number;
             reason: string;
             safetyTicks: number;
             supplyCaps: components["schemas"]["MarketSupplyCaps"];
-            /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 상한을 정하지 않은 버전이면 null. 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426). */
-            trialCap: number | null;
+            /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426). */
+            trialCap: number;
             version: number;
         };
         MarketMakerControlExecution: {
@@ -9364,88 +8637,40 @@ export type components = {
             /** Format: date-time */
             performedAt: string;
         };
-        MarketMakerControlRequest: {
-            /** Format: date-time */
-            decidedAt: string | null;
-            decidedBy: components["schemas"]["AdminAccountActor"] | null;
-            decisionReason: string | null;
-            execution: components["schemas"]["MarketMakerControlExecution"] | null;
-            /** Format: uuid */
-            id: string;
-            /** Format: uuid */
-            marketId: string;
-            payload: {
-                baseControlGeneration: string;
-                baseVersion: number;
-                beforeConfig: components["schemas"]["MarketLiquiditySettings"];
-                beforeDesiredEnabled: boolean;
-                change: {
-                    /** @enum {string} */
-                    action: "stop";
-                } | {
-                    /** @enum {string} */
-                    action: "resume";
-                } | {
-                    /** @enum {string} */
-                    action: "increase";
-                    additionalCoin: string;
-                    demand: {
-                        actualDemand: string;
-                        bidirectionalTrading: string;
-                        /** Format: date-time */
-                        from: string;
-                        independentParticipants: string;
-                        /** Format: date-time */
-                        to: string;
-                    };
-                } | {
-                    /** @enum {string} */
-                    action: "settings";
-                    settings: {
-                        b?: number;
-                        levels: number;
-                        maxLossCoin: string;
-                        quantity: number;
-                        safetyTicks: number;
-                        supplyDecreaseCap?: number;
-                        supplyIncreaseCap?: number;
-                        trialCap?: number;
-                    };
-                };
-                demandSnapshot: {
-                    /** Format: date-time */
-                    capturedAt: string;
-                    distinctHumanAccounts: string;
-                    fillCount: string;
-                    /** Format: date-time */
-                    firstFillAt: string | null;
-                    /** Format: date-time */
-                    from: string;
-                    humanBuyCoin: string;
-                    humanBuyQty: string;
-                    humanHumanFillCount: string;
-                    humanInvolvedFillCount: string;
-                    humanMakerFillCount: string;
-                    humanSellCoin: string;
-                    humanSellQty: string;
-                    /** Format: date-time */
-                    lastFillAt: string | null;
-                    lastFillId: string;
-                    /** Format: date-time */
-                    to: string;
-                } | null;
-            };
-            reason: string;
-            /** Format: date-time */
-            requestedAt: string;
-            requestedBy: components["schemas"]["AdminAccountActor"];
-            /** Format: date-time */
-            retractedAt: string | null;
-            status: components["schemas"]["ApprovalStatus"];
-        };
         MarketMakerControlWrite: {
+            execution: components["schemas"]["MarketMakerControlExecution"];
             marketMaker: components["schemas"]["AdminMarketMaker"];
-            request: components["schemas"]["MarketMakerControlRequest"];
+        };
+        MarketMakerFlowSignal: {
+            biasBp: number;
+            /** Format: date-time */
+            from: string;
+            /** @enum {string} */
+            kind: "flow";
+            limitBp: number;
+            minQty: number;
+            netQty: string;
+            settings: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            to: string;
+            totalQty: string;
+            windowSeconds: number;
+        };
+        MarketMakerLossSignal: {
+            holdSeconds: number;
+            /** @enum {string} */
+            kind: "loss";
+            limitCoin: string;
+            lossCoin: string;
+            settings: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            since: string;
+            /** Format: date-time */
+            to: string;
         };
         MarketMakerPeriodMetrics: {
             activity: {
@@ -9457,12 +8682,24 @@ export type components = {
                     postedQty: string;
                 } | null;
                 /** @enum {string} */
-                coverage: "complete" | "partial" | "unavailable";
+                coverage: "complete" | "unavailable";
                 humanIoc: {
                     fillBp: string | null;
                     filledOrders: string;
                     orders: string;
                 } | null;
+                humanUnfilled: {
+                    assets: string;
+                    iocRemainder: string;
+                    noQuote: string;
+                    priceLimit: string;
+                } | null;
+            };
+            protection: {
+                entries: components["schemas"]["MarketMakerProtectionCounts"];
+                failedTrials: string;
+                falseAlarms: string;
+                trials: string;
             };
             supply: {
                 /** @enum {string} */
@@ -9484,6 +8721,33 @@ export type components = {
                 to: string;
             };
         };
+        MarketMakerProtectionCounts: {
+            cumulative_risk: string;
+            directional_flow: string;
+            trial_timeout: string;
+        };
+        /** @enum {string} */
+        MarketMakerProtectionReason: "directional_flow" | "cumulative_risk" | "trial_timeout";
+        MarketMakerSettingsStatus: {
+            keys: string[];
+            /** @enum {string} */
+            status: "ready" | "undecided" | "invalid";
+        };
+        MarketMakerTrialSignal: {
+            biasBp: number;
+            capQty: number;
+            /** Format: date-time */
+            from: string;
+            /** @enum {string} */
+            kind: "trial";
+            limitBp: number;
+            minQty: number;
+            netQty: string;
+            /** Format: date-time */
+            to: string;
+            totalQty: string;
+            windowSeconds: number;
+        };
         MarketNewsItem: {
             /** Format: uuid */
             id: string;
@@ -9492,37 +8756,6 @@ export type components = {
             sourceName: string;
             sourceUrl: string;
             title: string;
-        };
-        MarketPauseDecisionLogEntry: {
-            /** Format: date-time */
-            decidedAt: string | null;
-            decidedBy: components["schemas"]["AdminAccountActor"] | null;
-            decisionReason: string | null;
-            path: components["schemas"]["MarketPausePath"];
-            /** Format: uuid */
-            pauseId: string;
-            reason: string;
-            /** Format: date-time */
-            requestedAt: string;
-            requestedBy: components["schemas"]["AdminAccountActor"];
-            /** Format: uuid */
-            requestId: string;
-            /** Format: date-time */
-            retractedAt: string | null;
-            reviewResult: components["schemas"]["MarketPauseReviewResult"] | null;
-            status: components["schemas"]["ApprovalStatus"];
-        };
-        MarketPauseDecisionPending: {
-            path: components["schemas"]["MarketPausePath"];
-            /** Format: uuid */
-            pauseId: string;
-            reason: string;
-            /** Format: date-time */
-            requestedAt: string;
-            requestedBy: components["schemas"]["AdminAccountActor"];
-            /** Format: uuid */
-            requestId: string;
-            reviewResult: components["schemas"]["MarketPauseReviewResult"] | null;
         };
         /** @enum {string} */
         MarketPauseEndKind: "resumed" | "early_closed" | "closed_at_close";
@@ -9554,7 +8787,7 @@ export type components = {
             at: string;
             author: components["schemas"]["AdminAccountActor"] | null;
             changedItems: components["schemas"]["ContentVersionItem"][] | null;
-            checklist: components["schemas"]["MarketReviewRecordedChecklistItem"][] | null;
+            checklist: components["schemas"]["MarketReviewChecklistItem"][] | null;
             editors: components["schemas"]["AdminAccountActor"][] | null;
             /** @enum {string|null} */
             fromStatus: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled" | null;
@@ -9583,8 +8816,6 @@ export type components = {
             /** Format: uuid */
             requestId: string;
         };
-        /** @enum {string} */
-        MarketReviewRecordedChecklistItem: "knownResult" | "ambiguity" | "duplicate" | "requiredItems" | "timeOrder" | "leadClose" | "independence" | "liquidity";
         MarketReviewSameCondition: {
             /** Format: uuid */
             id: string;
@@ -9594,7 +8825,7 @@ export type components = {
             title: string;
         };
         MarketRuleContent: {
-            backgroundLinks?: string[];
+            backgroundLinks: string[];
             /** Format: date-time */
             closeAt: string;
             delayHandling: string;
@@ -9603,11 +8834,11 @@ export type components = {
             eventDeadline: string | null;
             fallbackCondition: string;
             fallbackSources: components["schemas"]["MarketSource"][];
-            judgementAsOf?: string;
+            judgementAsOf: string;
             judgementTimeZone: string | null;
             longDelayDays: number | null;
             noCondition: string;
-            noExplanation?: string;
+            noExplanation: string;
             primarySource: components["schemas"]["MarketSource"] | null;
             /** Format: date-time */
             scheduledAnnouncementAt: string | null;
@@ -9617,7 +8848,7 @@ export type components = {
             scheduledOpenAt: string | null;
             title: string;
             yesCondition: string;
-            yesExplanation?: string;
+            yesExplanation: string;
         };
         MarketRuleVersion: {
             changedItems: components["schemas"]["RuleVersionItem"][];
@@ -9669,7 +8900,7 @@ export type components = {
             representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
-            scheduledOpenAt: string | null;
+            scheduledOpenAt: string;
             series: components["schemas"]["PublicSeries"] | null;
             slug: string;
             statsRevision: string;
@@ -9738,11 +8969,11 @@ export type components = {
         };
         /** @enum {string} */
         MarketSupplementRejectReason: "meaning_change" | "other";
-        /** @description 공급 상한 (#411, ADR-0235): on a version with the 'M15 운영 규칙' 표시, the most risk-decreasing (`decreaseQty`, ending at neutral) and risk-increasing (`increaseQty` — the bot uses at most `quantity` of it, times the ratio at the reduce stage) contracts the bot keeps on each of YES and NO, every price and pending cancel counted, with no 호가 단계 limit. Copied from the two standard values before opening. A subsequent settings version may explicitly replace the pair (#426). Null — today's quote plan — on an unmarked version, one saved while either standard value was 미정, and every version before migration 0099. */
+        /** @description 공급 상한 (#411, ADR-0235): the most risk-decreasing (`decreaseQty`, ending at neutral) and risk-increasing (`increaseQty` — the bot uses at most `quantity` of it, times the ratio at the reduce stage) contracts the bot keeps on each of YES and NO, every price and pending cancel counted. A new version takes them from its preset; a settings change on the open market may replace both (#426). */
         MarketSupplyCaps: {
             decreaseQty: number;
             increaseQty: number;
-        } | null;
+        };
         MarketValidationCheck: {
             check: components["schemas"]["MarketValidationCheckCode"];
             details: string[];
@@ -9751,7 +8982,7 @@ export type components = {
             severity: "error" | "warning";
         };
         /** @enum {string} */
-        MarketValidationCheckCode: "requiredItems" | "timeOrder" | "leadClose" | "sourceUrl" | "knownResultByDate" | "titleComparison" | "exceptionCases" | "backgroundSentences" | "sourceUnreachable" | "evidenceTimeMissing" | "similarMarkets" | "scheduleConflict" | "claudeTitleMismatch" | "claudeAllegationAsFact" | "claudeResultKnown";
+        MarketValidationCheckCode: "requiredItems" | "timeOrder" | "leadClose" | "sourceUrl" | "knownResultByDate" | "titleComparison" | "exceptionCases" | "backgroundSentences" | "sourceIsEvidence" | "sourceUnreachable" | "evidenceTimeMissing" | "similarMarkets" | "scheduleConflict" | "claudeTitleMismatch" | "claudeAllegationAsFact" | "claudeResultKnown";
         MarketValidationRun: {
             checks: components["schemas"]["MarketValidationCheck"][];
             /** Format: date-time */
@@ -9810,14 +9041,6 @@ export type components = {
         };
         /** @enum {string} */
         ModerationActionType: "hide" | "warning" | "nickname_reset" | "bio_clear" | "image_remove" | "writing_restriction" | "account_restriction";
-        ModerationApproval: {
-            /** Format: date-time */
-            decidedAt: string;
-            decidedBy: components["schemas"]["AdminAccountActor"] | null;
-            reason: string;
-            /** Format: uuid */
-            requestId: string;
-        };
         ModerationCommentTarget: {
             /** Format: uuid */
             commentId: string;
@@ -10127,7 +9350,7 @@ export type components = {
         /** @enum {string} */
         OnboardingStep: "consent" | "verification" | "nickname";
         /** @enum {string} */
-        OpenHoldReason: "close_passed" | "not_checked" | "ledger_hold" | "approved_version_mismatch" | "known_result_by_date" | "lead_close_short" | "known_result_hold" | "issue_review_required" | "liquidity_missing" | "risk_settings_missing" | "risk_settings_invalid" | "market_maker_approval_missing" | "missing_market_maker" | "market_maker_funds_inconsistent" | "market_count_limit" | "allocation_limit" | "loss_budget" | "treasury_missing" | "treasury_insufficient" | "treasury_inconsistent" | "execution_failed";
+        OpenHoldReason: "close_passed" | "not_checked" | "ledger_hold" | "approved_version_mismatch" | "known_result_by_date" | "lead_close_short" | "known_result_hold" | "issue_review_required" | "risk_settings_missing" | "risk_settings_invalid" | "market_maker_approval_missing" | "missing_market_maker" | "market_maker_funds_inconsistent" | "market_count_limit" | "allocation_limit" | "loss_budget" | "treasury_missing" | "treasury_insufficient" | "treasury_inconsistent" | "execution_failed";
         /** @enum {string} */
         OpenItem: "title" | "description" | "backgroundLinks" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "scheduledOpenAt" | "closeAt" | "scheduledJudgementAt" | "judgementTimeZone" | "timeOrder" | "leadClose" | "category" | "tags" | "priceProtection" | "liquidity" | "assignedAdmin";
         /** @enum {string} */
@@ -10170,14 +9393,14 @@ export type components = {
         };
         OrderBook: {
             /** Format: date-time */
-            asOf?: string;
+            asOf: string;
             contracts: components["schemas"]["OrderBookContract"][];
             /** Format: uuid */
             marketId: string;
             /** @enum {string|null} */
             marketRejectReason: "not_open_yet" | "paused" | "closed" | null;
             /** Format: date-time */
-            readStartedAt?: string;
+            readStartedAt: string;
         };
         OrderBookContract: {
             asks: components["schemas"]["OrderBookLevel"][];
@@ -10213,6 +9436,14 @@ export type components = {
             nextCursor: string | null;
         };
         Password: string;
+        PauseDecisionBody: {
+            expectedAccountId: string;
+            path: components["schemas"]["MarketPausePath"];
+            /** Format: uuid */
+            pauseId: string;
+            reason: string;
+            reviewResult?: components["schemas"]["MarketPauseReviewResult"] | null;
+        };
         PauseMarketBody: {
             expectedAccountId: string;
             /** Format: date-time */
@@ -10458,7 +9689,6 @@ export type components = {
             /** Format: uuid */
             batchId: string;
             expectedAccountId: string;
-            m15Rules?: boolean;
             marketIds: string[];
             preset?: components["schemas"]["LiquidityPresetRef"];
             reason: string;
@@ -10467,7 +9697,6 @@ export type components = {
             settings: {
                 b: number;
                 budgetCoin: components["schemas"]["CoinAmount"];
-                levels: number;
                 maxLossCoin: components["schemas"]["CoinAmount"];
                 quantity: number;
                 safetyTicks: number;
@@ -10495,8 +9724,6 @@ export type components = {
             fillId: string;
             pYesBp: number;
             quantity: number;
-            /** @enum {string} */
-            trigger: "trade" | "resolve";
             /** Format: date-time */
             ts: string;
         };
@@ -10620,7 +9847,7 @@ export type components = {
             /** Format: date-time */
             publishedAt: string;
             result: components["schemas"]["MarketResult"];
-            ruleVersion: number | null;
+            ruleVersion: number;
             source: components["schemas"]["JudgementSource"] | null;
             version: number;
             voidReason: string | null;
@@ -10645,8 +9872,8 @@ export type components = {
             /** Format: date-time */
             endedAt: string | null;
             endKind: components["schemas"]["MarketPauseEndKind"] | null;
-            note: string | null;
-            notices?: components["schemas"]["MarketPauseNotice"][];
+            note: string;
+            notices: components["schemas"]["MarketPauseNotice"][];
             /** Format: date-time */
             pausedAt: string;
             reason: components["schemas"]["MarketPauseReason"];
@@ -10767,9 +9994,9 @@ export type components = {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
-            legacyPauseId: string | null;
-            /** Format: uuid */
             marketId: string | null;
+            /** Format: uuid */
+            pauseId: string | null;
             /** Format: date-time */
             recoveredAt: string | null;
             /** @enum {string} */
@@ -10789,26 +10016,15 @@ export type components = {
                 status: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled";
                 title: string;
             } | null;
-            requests: components["schemas"]["ReconciliationRecoveryRequest"][];
+            recovery: components["schemas"]["ReconciliationRecovery"] | null;
             user: components["schemas"]["AdminAccountActor"] | null;
         };
-        ReconciliationRecoveryRequest: {
-            /** Format: date-time */
-            decidedAt: string | null;
-            decidedBy: components["schemas"]["AdminAccountActor"] | null;
-            decisionReason: string | null;
-            failureResultId: string | null;
-            /** Format: uuid */
-            holdId: string;
-            /** Format: uuid */
-            id: string;
+        ReconciliationRecovery: {
             reason: string;
             /** Format: date-time */
-            requestedAt: string;
-            requestedBy: components["schemas"]["AdminAccountActor"];
-            /** Format: date-time */
-            retractedAt: string | null;
-            status: components["schemas"]["ApprovalStatus"];
+            recoveredAt: string;
+            recoveredBy: components["schemas"]["AdminAccountActor"];
+            resultId: string;
         };
         ReconciliationResult: {
             accountId: string | null;
@@ -10846,24 +10062,24 @@ export type components = {
                     /** @enum {boolean} */
                     agreed: true;
                     /** @enum {string} */
-                    version: "draft-2026-10-18";
+                    version: "2026-12-23";
                 };
                 marketing?: {
                     agreed: boolean;
                     /** @enum {string} */
-                    version: "draft-2026-10-18";
+                    version: "2026-12-23";
                 };
                 privacy?: {
                     /** @enum {boolean} */
                     agreed: true;
                     /** @enum {string} */
-                    version: "2026-12-02";
+                    version: "2026-12-23";
                 };
                 terms?: {
                     /** @enum {boolean} */
                     agreed: true;
                     /** @enum {string} */
-                    version: "2026-12-02";
+                    version: "2026-12-23";
                 };
             };
             expectedAccountId: string;
@@ -10882,6 +10098,11 @@ export type components = {
         RecordSearchBody: {
             expectedAccountId: string;
             query: string;
+        };
+        RecoverReconciliationHoldBody: {
+            expectedAccountId: string;
+            failureResultId: string | null;
+            reason: string;
         };
         RedeemCouponBody: {
             code: components["schemas"]["CouponCode"];
@@ -10975,10 +10196,6 @@ export type components = {
             expectedAccountId: string;
             reason: string;
         };
-        RejectMarketCancelBody: {
-            expectedAccountId: string;
-            reason: string;
-        };
         RejectMarketReviewBody: {
             expectedAccountId: string;
             reason: string;
@@ -10990,10 +10207,6 @@ export type components = {
             expectedAccountId: string;
             reason: string;
             rejectReason: components["schemas"]["MarketSupplementRejectReason"];
-        };
-        RejectPauseDecisionBody: {
-            expectedAccountId: string;
-            reason: string;
         };
         RejectProposalBody: {
             /** Format: uuid */
@@ -11008,11 +10221,10 @@ export type components = {
             reason: string;
         };
         ReleaseSetting: {
-            approval: components["schemas"]["ReleaseSettingApprovalRule"];
             description: string;
             key: string;
             label: string;
-            pendingRequest: components["schemas"]["ReleaseSettingChangeRequest"] | null;
+            launchValue: unknown;
             status: components["schemas"]["ReleaseSettingStatus"];
             unit: string | null;
             /** Format: date-time */
@@ -11027,49 +10239,9 @@ export type components = {
             id: string;
             nickname: string | null;
         };
-        ReleaseSettingApprovalRule: {
-            /** @enum {string} */
-            group: "observation";
-        } | {
-            /** @enum {string} */
-            group: "order_intake";
-        } | {
-            /** @enum {string} */
-            group: "reconciliation";
-        } | {
-            /** @enum {string} */
-            group: "bot_operation";
-            /** @enum {string|null} */
-            reduce: "lower" | "higher" | null;
-        } | {
-            /** @enum {string} */
-            group: "claude";
-        } | {
-            /** @enum {string} */
-            group: "economic";
-            /** @enum {string|null} */
-            reduce: "lower" | "higher" | null;
-            /** @enum {string} */
-            stage?: "reduceAtBp" | "haltAtBp" | "reduceRatioBp";
-            /** @enum {string} */
-            undecided: "stop" | "loosen" | "block";
-        } | {
-            /** @enum {string} */
-            group: "retention";
-            /** @enum {string|null} */
-            reduce: "lower" | "higher" | null;
-            /** @enum {string} */
-            stage?: "reduceAtBp" | "haltAtBp" | "reduceRatioBp";
-            /** @enum {string} */
-            undecided: "stop" | "loosen" | "block";
-        };
         ReleaseSettingChange: {
             actor: components["schemas"]["ReleaseSettingActor"];
             after: components["schemas"]["ReleaseSettingState"];
-            /** Format: uuid */
-            approvalId: string | null;
-            approvalReason: string | null;
-            basis: components["schemas"]["ReleaseSettingChangeBasis"] | null;
             before: components["schemas"]["ReleaseSettingState"];
             /** Format: date-time */
             createdAt: string;
@@ -11077,56 +10249,15 @@ export type components = {
             id: string;
             key: string;
             label: string | null;
-            path: components["schemas"]["ReleaseSettingChangePath"] | null;
             reason: string;
-            requestedBy: components["schemas"]["ReleaseSettingActor"] | null;
         };
-        /** @enum {string} */
-        ReleaseSettingChangeBasis: "approved_target" | "status_only" | "observation" | "bot_operation" | "claude" | "intake_open" | "intake_close" | "undecided_stop" | "undecided_loosens" | "undecided_blocks" | "enter_value" | "enter_tightens" | "stage_stop" | "stage_resume" | "reduce" | "increase" | "no_direction";
         ReleaseSettingChangeBody: {
             expectedAccountId: string;
             /** Format: date-time */
-            expectedUpdatedAt?: string | null;
+            expectedUpdatedAt: string | null;
             reason: string;
             status: components["schemas"]["ReleaseSettingStatus"];
             value?: unknown;
-        };
-        /** @enum {string} */
-        ReleaseSettingChangePath: "one_admin" | "two_admin";
-        ReleaseSettingChangeRequest: {
-            after: components["schemas"]["ReleaseSettingState"];
-            basis: components["schemas"]["ReleaseSettingChangeBasis"];
-            before: components["schemas"]["ReleaseSettingState"];
-            /** Format: date-time */
-            decidedAt: string | null;
-            decidedBy: components["schemas"]["ReleaseSettingActor"] | null;
-            decisionReason: string | null;
-            /** Format: uuid */
-            id: string;
-            key: string;
-            label: string | null;
-            reason: string;
-            /** Format: date-time */
-            requestedAt: string;
-            requestedBy: components["schemas"]["ReleaseSettingActor"];
-            /** Format: date-time */
-            retractedAt: string | null;
-            stale: boolean;
-            status: components["schemas"]["ApprovalStatus"];
-        };
-        ReleaseSettingChangeRequestWrite: {
-            request: components["schemas"]["ReleaseSettingChangeRequest"];
-            setting: components["schemas"]["ReleaseSetting"] | null;
-        };
-        ReleaseSettingChangeResult: {
-            /** @enum {string} */
-            outcome: "applied" | "requested";
-            request: components["schemas"]["ReleaseSettingChangeRequest"] | null;
-            setting: components["schemas"]["ReleaseSetting"];
-        };
-        ReleaseSettingDecisionBody: {
-            expectedAccountId: string;
-            reason: string;
         };
         ReleaseSettingState: {
             status: components["schemas"]["ReleaseSettingStatus"];
@@ -11208,13 +10339,6 @@ export type components = {
             name: string;
             slug: string;
         };
-        RequestFillClassificationBody: {
-            /** @enum {string} */
-            action: "mark" | "clear";
-            baseRevision: string;
-            expectedAccountId: string;
-            reason: string;
-        };
         RequestJudgementCompensationBody: {
             expectedAccountId: string;
             /** @enum {boolean} */
@@ -11222,59 +10346,12 @@ export type components = {
             reason: string;
             userReason: string;
         };
-        RequestMarketCancelBody: {
-            expectedAccountId: string;
-            reason: string;
-        };
-        RequestMarketMakerControlBody: {
-            baseControlGeneration: string;
-            baseVersion: number;
-            change: {
-                /** @enum {string} */
-                action: "stop";
-            } | {
-                /** @enum {string} */
-                action: "resume";
-            } | {
-                /** @enum {string} */
-                action: "increase";
-                additionalCoin: string;
-                demand: {
-                    actualDemand: string;
-                    bidirectionalTrading: string;
-                    /** Format: date-time */
-                    from: string;
-                    independentParticipants: string;
-                    /** Format: date-time */
-                    to: string;
-                };
-            } | {
-                /** @enum {string} */
-                action: "settings";
-                settings: {
-                    levels: number;
-                    maxLossCoin: string;
-                    quantity: number;
-                    safetyTicks: number;
-                };
-            };
-            expectedAccountId: string;
-            reason: string;
-        };
         RequestMarketSupplementBody: {
             baseVersion: number;
             changes: components["schemas"]["MarketSupplementChanges"];
             expectedAccountId: string;
             reason: string;
             settlementImpact: string;
-        };
-        RequestPauseDecisionBody: {
-            expectedAccountId: string;
-            path: components["schemas"]["MarketPausePath"];
-            /** Format: uuid */
-            pauseId: string;
-            reason: string;
-            reviewResult?: components["schemas"]["MarketPauseReviewResult"] | null;
         };
         RequestPhoneVerificationCodeBody: {
             expectedAccountId: string;
@@ -11290,11 +10367,6 @@ export type components = {
             reason: string;
             snapshotKey: string;
             userReason: string | null;
-        };
-        RequestReconciliationRecoveryBody: {
-            expectedAccountId: string;
-            failureResultId: string | null;
-            reason: string;
         };
         RequestSemanticReviewBody: {
             expectedAccountId: string;
@@ -11316,11 +10388,6 @@ export type components = {
             /** Format: uuid */
             themeId: string;
         };
-        RequestTreasuryIssueBody: {
-            amountCoin: components["schemas"]["CoinAmount"];
-            expectedAccountId: string;
-            reason: string;
-        };
         RescheduleMarketOpenBody: {
             expectedAccountId: string;
             reason: string;
@@ -11333,7 +10400,6 @@ export type components = {
             kind: components["schemas"]["RestrictionKind"];
         };
         RestrictionEndChange: {
-            approval: components["schemas"]["ModerationApproval"] | null;
             /** Format: date-time */
             createdAt: string;
             createdBy: components["schemas"]["AdminAccountActor"] | null;
@@ -11348,6 +10414,17 @@ export type components = {
         RestrictionEndChangeKind: "shorten" | "lift";
         /** @enum {string} */
         RestrictionKind: "writing" | "account";
+        ResumeAllMarketMakersBody: {
+            expectedAccountId: string;
+            /** Format: date-time */
+            expectedUpdatedAt: string | null;
+            reason: string;
+        };
+        ResumeAllMarketMakersResult: {
+            haltAtBp: number;
+            settings: components["schemas"]["MarketMakerSettingsStatus"];
+            status: components["schemas"]["ReleaseSettingStatus"];
+        };
         RetentionPurge: {
             count: number;
             id: string;
@@ -11358,11 +10435,13 @@ export type components = {
             ranAt: string;
         };
         /** @enum {string} */
-        RetentionPurgeKind: "nickname_holds" | "post_revisions" | "comment_revisions" | "deleted_posts" | "deleted_comments" | "reports" | "hidden_posts" | "hidden_comments" | "removed_profile_items" | "moderation_actions" | "approval_requests" | "link_flags" | "market_disputes" | "consent_records" | "phone_verification_records" | "market_proposals" | "notifications" | "market_visits" | "expired_sessions";
+        RetentionPurgeKind: "nickname_holds" | "post_revisions" | "comment_revisions" | "deleted_posts" | "deleted_comments" | "reports" | "hidden_posts" | "hidden_comments" | "removed_profile_items" | "moderation_actions" | "link_flags" | "market_disputes" | "consent_records" | "phone_verification_records" | "market_proposals" | "notifications" | "market_visits" | "expired_sessions";
         /** @enum {string} */
         RetentionPurgeOutcome: "done" | "failed";
-        RetractFillClassificationBody: {
+        RetryIssueDraftBody: {
             expectedAccountId: string;
+            /** Format: uuid */
+            runId: string;
         };
         RevertMarketBody: {
             expectedAccountId: string;
@@ -11413,6 +10492,8 @@ export type components = {
             expectedAccountId: string;
             keywords: string[];
             memo: string;
+            /** Format: date-time */
+            respondFrom: string;
             sourceIds: number[];
             /** Format: date-time */
             startsAt: string;
@@ -11454,13 +10535,13 @@ export type components = {
             /** @enum {string} */
             outcome: "prepared" | "already_prepared" | "skipped" | "failed";
             /** @enum {string|null} */
-            reason: "not_found" | "not_seed_scheduled" | "touched" | "no_approver" | "close_soon" | "open_items_missing" | "known_result" | "validation_warnings" | null;
+            reason: "not_found" | "not_seed_draft" | "touched" | "close_soon" | "open_items_missing" | "known_result" | "validation_warnings" | null;
             /** Format: uuid */
             requestId: string | null;
             warnings?: components["schemas"]["MarketValidationCheck"][];
         };
         /** @enum {string} */
-        SeedOpeningState: "touched" | "no_approver" | "close_soon" | "open_items_missing" | "known_result" | "validation_warnings" | "eligible";
+        SeedOpeningState: "touched" | "close_soon" | "open_items_missing" | "known_result" | "validation_warnings" | "eligible";
         Sellable: {
             accountId: string;
             contracts: components["schemas"]["SellableContract"][];
@@ -11508,6 +10589,8 @@ export type components = {
             series: components["schemas"]["SeriesSummary"];
             versions: components["schemas"]["SeriesRuleVersion"][];
         };
+        /** @enum {string} */
+        SeriesDraftFailure: "calendar_changed" | "source_changed" | "category_not_allowed" | "sports" | "rule_invalid" | "close_passed" | "lead_close" | "no_automation_account" | "error";
         SeriesList: {
             series: components["schemas"]["SeriesSummary"][];
         };
@@ -11522,6 +10605,9 @@ export type components = {
             closeAt: string;
             /** Format: date-time */
             createdAt: string;
+            /** Format: date-time */
+            draftFailedAt: string | null;
+            draftFailure: components["schemas"]["SeriesDraftFailure"] | null;
             /** Format: date-time */
             eventDeadline: string;
             /** Format: uuid */
@@ -11635,7 +10721,18 @@ export type components = {
             weekly: components["schemas"]["SeriesPlan"] | null;
         };
         SeriesRule: {
+            backgroundLinks: string[];
+            delayHandling: string;
+            description: string;
+            fallbackCondition: string;
+            fallbackSources: {
+                name: string;
+                url: string;
+            }[];
+            judgementAsOf: string;
+            longDelayDays: number;
             noCondition: string;
+            noExplanation: string;
             primarySource: {
                 name: string;
                 url: string;
@@ -11643,6 +10740,7 @@ export type components = {
             tags: string[];
             title: string;
             yesCondition: string;
+            yesExplanation: string;
         };
         SeriesRuleVersion: {
             /** Format: date-time */
@@ -11715,14 +10813,12 @@ export type components = {
         SetMarketLiquidityBody: {
             baseVersion: number | null;
             expectedAccountId: string;
-            m15Rules?: boolean;
             preset?: components["schemas"]["LiquidityPresetRef"];
             reason: string;
             releaseApproval?: boolean;
             settings: {
                 b: number;
                 budgetCoin: components["schemas"]["CoinAmount"];
-                levels: number;
                 maxLossCoin: components["schemas"]["CoinAmount"];
                 quantity: number;
                 safetyTicks: number;
@@ -11748,7 +10844,6 @@ export type components = {
         };
         SignupAllowlist: {
             entries: components["schemas"]["SignupAllowlistEntry"][];
-            pendingClear: components["schemas"]["SignupAllowlistClearRequest"] | null;
             summary: components["schemas"]["SignupAllowlistSummary"];
         };
         SignupAllowlistAddBody: {
@@ -11761,33 +10856,10 @@ export type components = {
             allowlist: components["schemas"]["SignupAllowlist"];
             skippedCount: number;
         };
-        SignupAllowlistClearDecisionBody: {
-            expectedAccountId: string;
-            reason: string;
-        };
-        SignupAllowlistClearRequest: {
-            /** Format: date-time */
-            decidedAt: string | null;
-            decidedBy: components["schemas"]["AdminAccountActor"] | null;
-            decisionReason: string | null;
-            /** Format: uuid */
-            id: string;
-            reason: string;
-            /** Format: date-time */
-            requestedAt: string;
-            requestedBy: components["schemas"]["AdminAccountActor"];
-            /** Format: date-time */
-            retractedAt: string | null;
-            status: components["schemas"]["ApprovalStatus"];
-        };
-        SignupAllowlistClearRequestBody: {
+        SignupAllowlistClearBody: {
             confirmation: string;
             expectedAccountId: string;
             reason: string;
-        };
-        SignupAllowlistClearWrite: {
-            allowlist: components["schemas"]["SignupAllowlist"];
-            request: components["schemas"]["SignupAllowlistClearRequest"];
         };
         SignupAllowlistEntry: {
             /** Format: date-time */
@@ -11811,6 +10883,16 @@ export type components = {
             refused: number;
             sent: number;
             unknown: number;
+        };
+        SourceRun: {
+            /** Format: date-time */
+            at: string;
+            /** @enum {string|null} */
+            failure: "unsafe_url" | "unavailable" | "timeout" | "too_large" | "invalid_content" | "missing_key" | "persistence_error" | null;
+            itemCount: number;
+            skippedCount: number;
+            /** @enum {string} */
+            status: "succeeded" | "failed" | "disabled";
         };
         StartGrant: {
             amountCoin: components["schemas"]["CoinAmount"] | null;
@@ -12009,36 +11091,15 @@ export type components = {
         TreasuryIssuance: {
             amountCoin: components["schemas"]["CoinAmount"];
             /** Format: uuid */
-            approvalId: string;
-            approvalReason: string;
-            approvedBy: components["schemas"]["AdminAccountActor"];
-            /** Format: uuid */
             id: string;
             /** Format: date-time */
             issuedAt: string;
+            issuedBy: components["schemas"]["AdminAccountActor"];
             ledgerEntryId: string;
-            requestedBy: components["schemas"]["AdminAccountActor"];
-            requestReason: string;
-        };
-        TreasuryIssueRequest: {
-            amountCoin: components["schemas"]["CoinAmount"];
-            /** Format: date-time */
-            decidedAt: string | null;
-            decidedBy: components["schemas"]["AdminAccountActor"] | null;
-            decisionReason: string | null;
-            /** Format: uuid */
-            id: string;
-            ledgerEntryId: string | null;
             reason: string;
-            /** Format: date-time */
-            requestedAt: string;
-            requestedBy: components["schemas"]["AdminAccountActor"];
-            /** Format: date-time */
-            retractedAt: string | null;
-            status: components["schemas"]["ApprovalStatus"];
         };
         TreasuryIssueWrite: {
-            request: components["schemas"]["TreasuryIssueRequest"];
+            issuance: components["schemas"]["TreasuryIssuance"];
             treasury: components["schemas"]["AdminTreasury"];
         };
         UpdateAllowedSourceBody: {
@@ -12048,8 +11109,6 @@ export type components = {
             feedUrl: string | null;
             /** @enum {string} */
             kind: "official" | "press" | "wire";
-            /** @enum {string} */
-            method: "rss" | "api";
             name: string;
             nightCollection: boolean;
         };
@@ -12068,6 +11127,8 @@ export type components = {
             expectedUpdatedAt: string;
             keywords: string[];
             memo: string;
+            /** Format: date-time */
+            respondFrom: string;
             sourceIds: number[];
             /** Format: date-time */
             startsAt: string;
@@ -12309,7 +11370,7 @@ export type components = {
             representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
-            scheduledOpenAt: string | null;
+            scheduledOpenAt: string;
             series: components["schemas"]["PublicSeries"] | null;
             slug: string;
             statsRevision: string;
@@ -14584,9 +13645,9 @@ export interface operations {
     adminListAllFillClassifications: {
         parameters: {
             query?: {
+                /** @description Opaque; `meta.nextCursor` of the previous page. */
                 cursor?: string;
                 limit?: number;
-                status?: "pending" | "all";
             };
             header?: never;
             path?: never;
@@ -14600,7 +13661,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["FillClassificationRequest"][];
+                        data: components["schemas"]["FillClassification"][];
                         meta: components["schemas"]["PageMeta"];
                     };
                 };
@@ -14729,7 +13790,7 @@ export interface operations {
             };
         };
     };
-    adminListFillClassificationHistory: {
+    adminListFillClassifications: {
         parameters: {
             query?: {
                 /** @description Opaque; `meta.nextCursor` of the previous page. */
@@ -14802,80 +13863,7 @@ export interface operations {
             };
         };
     };
-    adminListFillClassifications: {
-        parameters: {
-            query?: {
-                cursor?: string;
-                limit?: number;
-                status?: "pending" | "all";
-            };
-            header?: never;
-            path: {
-                fillId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["FillClassificationRequest"][];
-                        meta: components["schemas"]["PageMeta"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRequestFillClassification: {
+    adminClassifyFill: {
         parameters: {
             query?: never;
             header?: never;
@@ -14886,7 +13874,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RequestFillClassificationBody"];
+                "application/json": components["schemas"]["ClassifyFillBody"];
             };
         };
         responses: {
@@ -14896,7 +13884,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["FillClassificationWrite"];
+                        data: components["schemas"]["AdminClassifiableFill"];
                     };
                 };
             };
@@ -14936,331 +13924,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | FILL_CLASSIFICATION_NOT_ALLOWED | TRANSACTION_BUSY */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminGetFillClassification: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                fillId: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["FillClassificationWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminApproveFillClassification: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                fillId: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecideFillClassificationBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["FillClassificationWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | FILL_CLASSIFICATION_NOT_ALLOWED | TRANSACTION_BUSY */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRejectFillClassification: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                fillId: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecideFillClassificationBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["FillClassificationWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | FILL_CLASSIFICATION_NOT_ALLOWED | TRANSACTION_BUSY */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRetractFillClassification: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                fillId: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RetractFillClassificationBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["FillClassificationWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | FILL_CLASSIFICATION_NOT_ALLOWED | TRANSACTION_BUSY */
+            /** @description ONBOARDING_REQUIRED | FILL_CLASSIFICATION_NOT_ALLOWED | TRANSACTION_BUSY */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15739,6 +14403,84 @@ export interface operations {
         };
         responses: {
             /** @description Decision recorded */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | ISSUE_TRIAGE_CONFLICT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminRetryIssueDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetryIssueDraftBody"];
+            };
+        };
+        responses: {
+            /** @description Retry allowed */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -16530,77 +15272,6 @@ export interface operations {
             };
         };
     };
-    adminListMarketCancelRequests: {
-        parameters: {
-            query?: {
-                /** @description Opaque; `meta.nextCursor` of the previous page. */
-                cursor?: string;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AdminMarketCancelItem"][];
-                        meta: components["schemas"]["PageMeta"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
     adminListMarketDisputes: {
         parameters: {
             query?: {
@@ -16814,77 +15485,6 @@ export interface operations {
             };
         };
     };
-    adminListAllMarketMakerControls: {
-        parameters: {
-            query?: {
-                cursor?: string;
-                limit?: number;
-                status?: "pending" | "all";
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["MarketMakerControlRequest"][];
-                        meta: components["schemas"]["PageMeta"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
     adminListMarketMakerMetrics: {
         parameters: {
             query?: {
@@ -17013,6 +15613,76 @@ export interface operations {
             };
         };
     };
+    adminResumeAllMarketMakers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResumeAllMarketMakersBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ResumeAllMarketMakersResult"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     adminStopAllMarketMakers: {
         parameters: {
             query?: never;
@@ -17100,77 +15770,6 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["AdminMarketOpenings"];
                     };
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminListMarketPauseDecisions: {
-        parameters: {
-            query?: {
-                /** @description Opaque; `meta.nextCursor` of the previous page. */
-                cursor?: string;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AdminMarketPauseDecisionItem"][];
-                        meta: components["schemas"]["PageMeta"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description UNAUTHENTICATED */
@@ -17881,7 +16480,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
+            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | TRANSACTION_BUSY */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17991,7 +16590,7 @@ export interface operations {
             };
         };
     };
-    adminRequestMarketCancel: {
+    adminCancelMarket: {
         parameters: {
             query?: never;
             header?: never;
@@ -18002,7 +16601,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RequestMarketCancelBody"];
+                "application/json": components["schemas"]["CancelMarketBody"];
             };
         };
         responses: {
@@ -18052,253 +16651,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminApproveMarketCancel: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ApproveMarketCancelBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AdminMarket"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRejectMarketCancel: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RejectMarketCancelBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AdminMarket"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRetractMarketCancel: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExpectedAccountBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AdminMarket"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
+            /** @description ONBOARDING_REQUIRED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18770,7 +17123,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
+            /** @description ONBOARDING_REQUIRED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19251,7 +17604,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
+            /** @description ONBOARDING_REQUIRED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19578,7 +17931,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
+            /** @description ONBOARDING_REQUIRED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20642,7 +18995,7 @@ export interface operations {
             };
         };
     };
-    adminRequestMarketPauseDecision: {
+    adminDecideMarketPause: {
         parameters: {
             query?: never;
             header?: never;
@@ -20653,7 +19006,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RequestPauseDecisionBody"];
+                "application/json": components["schemas"]["PauseDecisionBody"];
             };
         };
         responses: {
@@ -20703,253 +19056,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminApproveMarketPauseDecision: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ApprovePauseDecisionBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AdminMarket"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRejectMarketPauseDecision: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RejectPauseDecisionBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AdminMarket"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRetractMarketPauseDecision: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExpectedAccountBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AdminMarket"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
+            /** @description ONBOARDING_REQUIRED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -21511,17 +19618,8 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED */
+            /** @description ONBOARDING_REQUIRED | TRANSACTION_BUSY */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description OPEN_ITEMS_MISSING */
-            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21931,7 +20029,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
+            /** @description ONBOARDING_REQUIRED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22361,80 +20459,7 @@ export interface operations {
             };
         };
     };
-    adminListMarketMakerControls: {
-        parameters: {
-            query?: {
-                cursor?: string;
-                limit?: number;
-                status?: "pending" | "all";
-            };
-            header?: never;
-            path: {
-                marketId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["MarketMakerControlRequest"][];
-                        meta: components["schemas"]["PageMeta"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRequestMarketMakerControl: {
+    adminIncreaseMarketMakerBudget: {
         parameters: {
             query?: never;
             header?: never;
@@ -22445,7 +20470,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RequestMarketMakerControlBody"];
+                "application/json": components["schemas"]["IncreaseMarketMakerBudgetBody"];
             };
         };
         responses: {
@@ -22486,331 +20511,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminGetMarketMakerControl: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                marketId: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["MarketMakerControlWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminApproveMarketMakerControl: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                marketId: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecideMarketMakerControlBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["MarketMakerControlWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRejectMarketMakerControl: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                marketId: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecideMarketMakerControlBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["MarketMakerControlWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRetractMarketMakerControl: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                marketId: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExpectedAccountBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["MarketMakerControlWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
+            /** @description ONBOARDING_REQUIRED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22882,7 +20583,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
+            /** @description ONBOARDING_REQUIRED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22954,7 +20655,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
+            /** @description ONBOARDING_REQUIRED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -23219,320 +20920,6 @@ export interface operations {
             };
         };
     };
-    adminListAccountRestrictionRequests: {
-        parameters: {
-            query?: {
-                cursor?: string;
-                limit?: number;
-                status?: "pending" | "decided" | "retracted";
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AccountRestrictionRequest"][];
-                        meta: components["schemas"]["PageMeta"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminApproveAccountRestrictionRequest: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ApprovalDecisionBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AccountRestrictionDecision"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | MODERATION_NOT_ALLOWED | APPROVAL_NOT_ALLOWED | TRANSACTION_BUSY */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRejectAccountRestrictionRequest: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ApprovalDecisionBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AccountRestrictionDecision"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | MODERATION_NOT_ALLOWED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRetractAccountRestrictionRequest: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ApprovalRetractionBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AccountRestrictionRequest"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
     adminListModerationActions: {
         parameters: {
             query?: {
@@ -23585,249 +20972,6 @@ export interface operations {
                 };
             };
             /** @description ONBOARDING_REQUIRED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRequestAccountRestrictionCancel: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                actionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CancelModerationBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AccountRestrictionRequest"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | MODERATION_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRequestAccountRestrictionLift: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                actionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LiftRestrictionBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AccountRestrictionRequest"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | MODERATION_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRequestAccountRestrictionShorten: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                actionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ShortenRestrictionBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["AccountRestrictionRequest"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | MODERATION_NOT_ALLOWED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -24560,7 +21704,7 @@ export interface operations {
             };
         };
     };
-    adminRequestAccountRestriction: {
+    adminRestrictAccount: {
         parameters: {
             query?: never;
             header?: never;
@@ -24581,7 +21725,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["AccountRestrictionRequest"];
+                        data: components["schemas"]["AdminModerationAction"];
                     };
                 };
             };
@@ -24621,7 +21765,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | MODERATION_NOT_ALLOWED */
+            /** @description ONBOARDING_REQUIRED | MODERATION_NOT_ALLOWED | TRANSACTION_BUSY */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25963,6 +23107,8 @@ export interface operations {
                                 botQuotes: string;
                                 expandedTrials: string;
                                 expiredWithoutRenewal: string;
+                                failedTrials: string;
+                                falseAlarms: string;
                                 generation: {
                                     attempts: string;
                                     changedItems: string;
@@ -25970,8 +23116,8 @@ export interface operations {
                                     editedDrafts: string;
                                     edits: string;
                                     succeeded: string;
-                                } | null;
-                                protectionEntries: string;
+                                };
+                                protectionEntries: components["schemas"]["MarketMakerProtectionCounts"];
                                 timedQuotes: string;
                                 trialApprovals: string;
                             };
@@ -25980,6 +23126,7 @@ export interface operations {
                                 maxReservedLossCoin: string | null;
                                 missed: string;
                                 observations: string;
+                                slowLossMarkets: string;
                             };
                             /** Format: date-time */
                             to: string;
@@ -27309,7 +24456,7 @@ export interface operations {
             };
         };
     };
-    adminRequestReconciliationRecovery: {
+    adminRecoverReconciliationHold: {
         parameters: {
             query?: never;
             header?: never;
@@ -27320,7 +24467,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RequestReconciliationRecoveryBody"];
+                "application/json": components["schemas"]["RecoverReconciliationHoldBody"];
             };
         };
         responses: {
@@ -27370,253 +24517,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminApproveReconciliationRecovery: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                holdId: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecideReconciliationRecoveryBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["ReconciliationHoldDetail"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRejectReconciliationRecovery: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                holdId: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecideReconciliationRecoveryBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["ReconciliationHoldDetail"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRetractReconciliationRecovery: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                holdId: string;
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExpectedAccountBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["ReconciliationHoldDetail"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
+            /** @description ONBOARDING_REQUIRED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -27641,6 +24542,7 @@ export interface operations {
             query?: {
                 cursor?: string;
                 limit?: number;
+                passed?: "true" | "false";
                 targetKey?: string;
             };
             header?: never;
@@ -27800,7 +24702,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DecideReconciliationRecoveryBody"];
+                "application/json": components["schemas"]["DecideReconciliationCorrectionBody"];
             };
         };
         responses: {
@@ -27882,7 +24784,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DecideReconciliationRecoveryBody"];
+                "application/json": components["schemas"]["DecideReconciliationCorrectionBody"];
             };
         };
         responses: {
@@ -28350,7 +25252,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["ReleaseSettingChangeResult"];
+                        data: components["schemas"]["ReleaseSetting"];
                     };
                 };
             };
@@ -28390,322 +25292,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | RELEASE_SETTING_NOT_ALLOWED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminListReleaseSettingChangeRequests: {
-        parameters: {
-            query?: {
-                cursor?: string;
-                key?: string;
-                limit?: number;
-                status?: components["schemas"]["ApprovalStatus"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["ReleaseSettingChangeRequest"][];
-                        meta: components["schemas"]["PageMeta"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminApproveReleaseSettingChange: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReleaseSettingDecisionBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["ReleaseSettingChangeRequestWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | RELEASE_SETTING_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRejectReleaseSettingChange: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReleaseSettingDecisionBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["ReleaseSettingChangeRequestWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRetractReleaseSettingChange: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExpectedAccountBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["ReleaseSettingChangeRequestWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
+            /** @description ONBOARDING_REQUIRED | RELEASE_SETTING_NOT_ALLOWED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -28777,6 +25364,76 @@ export interface operations {
                 };
             };
             /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminApplyReleaseSettingLaunchValues: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyLaunchValuesBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReleaseSetting"][];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | RELEASE_SETTING_NOT_ALLOWED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -30588,7 +27245,7 @@ export interface operations {
             };
         };
     };
-    adminRequestSignupAllowlistClear: {
+    adminClearSignupAllowlist: {
         parameters: {
             query?: never;
             header?: never;
@@ -30597,7 +27254,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SignupAllowlistClearRequestBody"];
+                "application/json": components["schemas"]["SignupAllowlistClearBody"];
             };
         };
         responses: {
@@ -30607,7 +27264,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["SignupAllowlistClearWrite"];
+                        data: components["schemas"]["SignupAllowlist"];
                     };
                 };
             };
@@ -30638,250 +27295,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | SIGNUP_ALLOWLIST_NOT_ALLOWED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminApproveSignupAllowlistClear: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SignupAllowlistClearDecisionBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["SignupAllowlistClearWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRejectSignupAllowlistClear: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SignupAllowlistClearDecisionBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["SignupAllowlistClearWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRetractSignupAllowlistClear: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                requestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExpectedAccountBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["SignupAllowlistClearWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
+            /** @description ONBOARDING_REQUIRED | SIGNUP_ALLOWLIST_NOT_ALLOWED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -32775,87 +29189,19 @@ export interface operations {
             };
         };
     };
-    adminListTreasuryIssueRequests: {
-        parameters: {
-            query?: {
-                cursor?: string;
-                limit?: number;
-                status?: "pending" | "all";
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["TreasuryIssueRequest"][];
-                        meta: components["schemas"]["PageMeta"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRequestTreasuryIssue: {
+    adminIssueTreasury: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The request id: client-generated, unique per administrator. Re-sending one answers its issuance and issues nothing more; with another amount or reason it is DUPLICATE_REQUEST. A refusal records nothing, so its id may be sent again. */
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RequestTreasuryIssueBody"];
+                "application/json": components["schemas"]["IssueTreasuryBody"];
             };
         };
         responses: {
@@ -32896,327 +29242,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminGetTreasuryIssueRequest: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["TreasuryIssueRequest"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminApproveTreasuryIssue: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecideTreasuryIssueBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["TreasuryIssueWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRejectTreasuryIssue: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecideTreasuryIssueBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["TreasuryIssueWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminRetractTreasuryIssue: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExpectedAccountBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["TreasuryIssueWrite"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description UNAUTHENTICATED */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description FORBIDDEN */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
+            /** @description ONBOARDING_REQUIRED | DUPLICATE_REQUEST */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -33868,36 +29894,6 @@ export interface operations {
             };
         };
     };
-    listFeaturedMarkets: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["FeaturedMarkets"];
-                    };
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
     listFeaturedThemes: {
         parameters: {
             query?: never;
@@ -34410,70 +30406,6 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["OrderQuote"];
-                    };
-                };
-            };
-            /** @description VALIDATION_ERROR */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description NOT_FOUND */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description ORDER_INTAKE_CLOSED */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description RATE_LIMITED */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    listRelatedMarkets: {
-        parameters: {
-            query?: {
-                /** @description Opaque; `meta.nextCursor` of the previous page. */
-                cursor?: string;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["MarketSummary"][];
-                        meta: components["schemas"]["PageMeta"];
                     };
                 };
             };

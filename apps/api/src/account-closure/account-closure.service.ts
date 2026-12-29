@@ -14,8 +14,6 @@ import {
   type Db,
 } from '@buddha/db';
 import {
-  ACCOUNT_CLOSURE_DECISION_REASON,
-  ACCOUNT_RESTRICTION_APPROVAL_KINDS,
   AUTH_USER_NAME,
   PENDING_PROPOSAL_STATUSES,
   closedAccountEmail,
@@ -26,8 +24,7 @@ import {
   type Role,
 } from '@buddha/shared';
 import { type ObjectStorage } from '@buddha/storage';
-import { and, eq, gt, inArray, isNotNull, like, or, sql } from 'drizzle-orm';
-import { ApprovalService } from '../approvals/approval.service.js';
+import { and, eq, gt, inArray, isNotNull, like, sql } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
 import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
@@ -53,13 +50,6 @@ export function closureNotAllowed(reason: AccountClosureRefusal): AppError {
 /** The payment statuses a closure waits for (ADR-0069 decision 7: «진행 중인 결제·환불»). */
 const PAYMENT_IN_PROGRESS_STATUSES = ['pending', 'refunding'] as const;
 
-/** The kinds of #139's requests about a member's account restriction, the one the closure closes. */
-const CHANGE_KINDS = [
-  ACCOUNT_RESTRICTION_APPROVAL_KINDS.shorten,
-  ACCOUNT_RESTRICTION_APPROVAL_KINDS.lift,
-  ACCOUNT_RESTRICTION_APPROVAL_KINDS.cancel,
-];
-
 /** What a closure's transaction leaves for after its commit, and its answer. */
 interface Closed {
   closedAt: Date;
@@ -79,27 +69,24 @@ interface Closed {
  * else closes it and nothing restores it (#57-17), so there is no admin route here.
  *
  * One transaction does it all, under the locks every writer of the same rows takes first — the
- * admin-roles lock shared (a role grant takes it exclusively, then the grantee's profile; the
- * closure closes the account's requests under it too), the profile row FOR UPDATE (an operator's
- * restriction and a request about the member, a public item's write and a nickname's change hold
- * it before they write — so no request it would close commits after it looked for them; an order
- * holds it FOR KEY SHARE, ADR-0112 10-16), then #70's order: the 본인확인 record, the start grant,
- * the markets of the account's waiting orders and its Coin accounts in them (#178), the balance
- * (ADR-0071 7-18) — so whatever was in flight commits first and is seen, and whatever comes later
- * finds the account closed. The writers that take none of these locks — a session or a sign-in
- * method, a nickname hold, a watch, a recorded search, a code send or a 본인확인 record, a
- * password-reset token — meet the same order in migration 0043's insert triggers, which read the
- * profile FOR KEY SHARE and refuse a closed account (the API answers that refusal as
- * UNAUTHENTICATED, `closedAccountRefusal`):
+ * admin-roles lock shared (a role grant takes it exclusively, then the grantee's profile), the
+ * profile row FOR UPDATE (an operator's restriction, a public item's write and a nickname's change
+ * hold it before they write; an order holds it FOR KEY SHARE, ADR-0112 10-16), then #70's order:
+ * the 본인확인 record, the start grant, the markets of the account's waiting orders and its Coin
+ * accounts in them (#178), the balance (ADR-0071 7-18) — so whatever was in flight commits first
+ * and is seen, and whatever comes later finds the account closed. The writers that take none of
+ * these locks — a session or a sign-in method, a nickname hold, a watch, a recorded search, a code
+ * send or a 본인확인 record, a password-reset token — meet the same order in the insert triggers of a
+ * closed account, which read the profile FOR KEY SHARE and refuse a closed account (the API answers
+ * that refusal as UNAUTHENTICATED, `closedAccountRefusal`):
  *
  * 1. Refused while the account holds the admin role (`admin`, #57-17), a writing or an account
- *    restriction stands (RESTRICTED, `assertNotRestricted` — decision 4 #140 «제재 중 탈퇴»; a
- *    request waiting for approval does not refuse it, owner decision 2026-10-23), a contract it
- *    holds is not settled (`unsettled_contracts`, #57-16), a payment is pending or refunding
- *    (`payment_in_progress`, decision 7) or an order waits in a market paused for a ledger failure
- *    (`orders_awaiting_recovery`, #178, owner answer 2026-11-06: its lock stays until that
- *    market's recovery, and a closed account cannot keep locked Coin). Every other waiting order
- *    is cancelled first (N02 §9 «대기 주문을 취소하고 … 계정 폐쇄»; ADR-0107 결정 5 '#178 탈퇴 때 대기
+ *    restriction stands (RESTRICTED, `assertNotRestricted` — decision 4 #140 «제재 중 탈퇴»), a
+ *    contract it holds is not settled (`unsettled_contracts`, #57-16), a payment is pending or
+ *    refunding (`payment_in_progress`, decision 7) or an order waits in a market paused for a
+ *    ledger failure (`orders_awaiting_recovery`, #178, owner answer 2026-11-06: its lock stays
+ *    until that market's recovery, and a closed account cannot keep locked Coin). Every other
+ *    waiting order is cancelled first (N02 §9 «대기 주문을 취소하고 … 계정 폐쇄»; ADR-0107 결정 5 '#178 탈퇴 때 대기
  *    주문'): 취소 완료(탈퇴) at the closure's instant, its lock given back (order-cancel.ts), in
  *    the same transaction — a refusal rolls the cancels back with the rest. After the commit each
  *    market one was cancelled in gets `market:book` (#179, ADR-0114: its public book changed).
@@ -124,20 +111,17 @@ interface Closed {
  *    with every notification and its keys (#53, ADR-0157 53-7 «탈퇴하면 한 번에 지움»).
  * 6. Signing in ends: every session, every sign-in method (password and social links), better-auth's
  *    password-reset tokens for the account; the address is replaced by `closedAccountEmail` (freed
- *    for a new sign-up at once, #57-17), the name and photo emptied (decision 7). Migration 0043
- *    refuses a session or a sign-in method for a closed account from then on.
- * 7. The account restriction requests about the member still waiting are closed as rejected by no
- *    admin, reason '탈퇴' (owner decision 2026-10-23, ADR-0085 결과 5); those decided or retracted
- *    stay as they are. Requests the member made as an operator are left to the other operators:
- *    an admin closes only once the role is revoked, and a request outlives its requester's role.
+ *    for a new sign-up at once, #57-17), the name and photo emptied (decision 7).
+ *    `refuse_closed_account_sign_in` refuses a session or a sign-in method for a closed account
+ *    from then on.
  *
  * What stays (#57-18): the ledger, orders, fills and positions, the watch events, the consent
  * records, posts and comments with their histories, likes, reports filed and received and actions,
  * market proposals (#77) — reports and proposals still waiting are processed as any (decision 4
  * #140 «처리 중인 신고·이의·제안: 그대로 검토»), the member no longer seeing them, which the
- * confirmation says to an account with a proposal waiting (`pendingProposals`). Migration 0043
- * checks at the commit that nothing of the deletions was left (`profiles_closed_completely`, which
- * migration 0078 makes ask for the inbox too).
+ * confirmation says to an account with a proposal waiting (`pendingProposals`).
+ * `profiles_closed_completely` checks at the commit that nothing of the deletions was left, the
+ * inbox included.
  *
  * The notifications (#53, ADR-0157 §5): before any lock the refusals are asked once without one
  * (`refuseEarly`), so a closure refused then never holds the inbox; then the member's inbox is
@@ -157,7 +141,6 @@ export class AccountClosureService {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(OBJECT_STORAGE) private readonly storage: ObjectStorage,
-    private readonly approvals: ApprovalService,
     private readonly publisher: MarketPublisher,
   ) {}
 
@@ -282,7 +265,7 @@ export class AccountClosureService {
     // refused before any market lock: an admin may still hold an order placed before the grant
     // (#143 cancels it), and waiting on its market under this profile lock would cycle with that
     // admin's own decision on the market — `lockMarket`, then the decider's profile FOR SHARE in
-    // `approval_requests_keep_record` (migration 0021) — a 40P01 (ADR-0113 결정 8).
+    // `approval_requests_keep_record` — a 40P01 (ADR-0113 결정 8).
     if (profile.role === 'admin') throw closureNotAllowed('admin');
 
     // #70's lock order (ADR-0071 7-18) before anything is asked: the 본인확인 record, then the
@@ -305,7 +288,7 @@ export class AccountClosureService {
     // owner), the profile held FOR UPDATE above keeping a new order out meanwhile. The refusals are
     // asked under these locks, so a fill on a resting order that got in first is seen.
     const orders = await lockAccountOrders(tx, userId);
-    // The account's user ledger account (`lockLedgerAccounts`, migration 0060).
+    // The account's user ledger account (`lockLedgerAccounts`).
     await lockLedgerAccounts(tx, [{ kind: 'user', userId }]);
 
     await assertNotRestricted(tx, userId);
@@ -331,9 +314,9 @@ export class AccountClosureService {
     if (balance.lockedCoin !== 0n) {
       throw new AppError('INTERNAL', { message: 'Reserved Coin with no order waiting' });
     }
-    // A closed account ends at 0 on both sides of its balance row (migration 0060): one whose
-    // total left its ledger (an owner-level write; the ledger audit reports it) closes only after
-    // #93's 대사 정정 closes the gap — a forfeiture moves both by one amount and keeps the gap.
+    // A closed account ends at 0 on both sides of its balance row (`balances_keep_ledger_gap`): one
+    // whose total left its ledger (an owner-level write; the ledger audit reports it) closes only
+    // after #93's 대사 정정 closes the gap — a forfeiture moves both by one amount and keeps the gap.
     if (balance.availableCoin !== balance.ledgerCoin) {
       throw new AppError('INTERNAL', { message: 'The balance differs from its ledger' });
     }
@@ -348,7 +331,6 @@ export class AccountClosureService {
       .delete(schema.notificationInboxes)
       .where(eq(schema.notificationInboxes.userId, userId));
     await this.endSignIn(tx, userId);
-    await this.closeRequests(tx, userId, closedAt);
     return { closedAt, forfeitedCoin, imageKey, bookMarketIds: cancelledMarketIds(cancelled) };
   }
 
@@ -513,9 +495,9 @@ export class AccountClosureService {
    * closure's instant, so the history kept for metrics (ADR-0064, #95 — the account linked) counts
    * no watch the closed account no longer has. The watch row's primary key orders this with a
    * watch or an unwatch of the same pair in flight, as WatchlistService's own writes are ordered:
-   * one committed first is deleted here with its event, and a later one is refused (migration
-   * 0043's `market_watches_open_account`) or finds nothing to delete. Migration 0043 checks at the
-   * commit that no watch of the account is left without its unwatch.
+   * one committed first is deleted here with its event, and a later one is refused
+   * (`market_watches_open_account`) or finds nothing to delete. `profiles_closed_completely` checks
+   * at the commit that no watch of the account is left without its unwatch.
    */
   private async unwatchAll(tx: Tx, userId: string, closedAt: Date): Promise<void> {
     const { marketWatches, marketWatchEvents } = schema;
@@ -560,48 +542,6 @@ export class AccountClosureService {
         image: null,
       })
       .where(eq(user.id, userId));
-  }
-
-  /**
-   * The account restriction requests about the member still waiting (#139's four kinds — one to
-   * restrict the member, one to shorten, lift or cancel a restriction of theirs) are closed as
-   * rejected by no admin, with the reason '탈퇴' and the closure's instant (owner decision
-   * 2026-10-23, ADR-0085 결과 5) — through ApprovalService, the one writer of requests. The operators
-   * see them among the decided ones; the member never saw any. Not an operator's work, so no
-   * `admin_actions` row: the request itself records how it closed.
-   */
-  private async closeRequests(tx: Tx, userId: string, closedAt: Date): Promise<void> {
-    const { approvalRequests, moderationActions } = schema;
-    const requests = await tx
-      .select({ id: approvalRequests.id })
-      .from(approvalRequests)
-      .where(
-        and(
-          eq(approvalRequests.status, 'pending'),
-          or(
-            and(
-              eq(approvalRequests.kind, ACCOUNT_RESTRICTION_APPROVAL_KINDS.apply),
-              eq(approvalRequests.targetType, 'user'),
-              eq(approvalRequests.targetId, userId),
-            ),
-            and(
-              inArray(approvalRequests.kind, CHANGE_KINDS),
-              eq(approvalRequests.targetType, 'moderation_action'),
-              inArray(
-                approvalRequests.targetId,
-                tx
-                  .select({ id: sql<string>`${moderationActions.id}::text` })
-                  .from(moderationActions)
-                  .where(eq(moderationActions.userId, userId)),
-              ),
-            ),
-          ),
-        ),
-      )
-      .orderBy(approvalRequests.requestedAt, approvalRequests.id);
-    for (const { id } of requests) {
-      await this.approvals.rejectByClosure(id, ACCOUNT_CLOSURE_DECISION_REASON, closedAt, tx);
-    }
   }
 
   /**

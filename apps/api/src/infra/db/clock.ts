@@ -11,9 +11,9 @@ export type { StatementExecutor };
  * ledger's `(created_at, id)` order agrees with its totals-after chain and a client that
  * keeps the newest event by `ts` keeps the newest balance.
  *
- * The statement itself lives in @buddha/db (tx-helpers.ts) since M5, because the worker's
- * close and finalize transactions follow the same rule and PLAN 4.1 forbids it importing this
- * app; this wrapper only turns the plain failure into the API's INTERNAL envelope.
+ * The statement itself lives in @buddha/db (tx-helpers.ts), because the worker's close and finalize
+ * transactions follow the same rule and PLAN 4.1 forbids it importing this app; this wrapper only
+ * turns the plain failure into the API's INTERNAL envelope.
  */
 export async function clockTimestamp(tx: StatementExecutor): Promise<Date> {
   try {

@@ -16,6 +16,7 @@ import {
   AUTO_NICKNAME_ALPHABET,
   AUTO_NICKNAME_PREFIX,
   AUTO_NICKNAME_SUFFIX_LENGTH,
+  RESTRICTION_ACTION_TYPES,
   isAutoNickname,
   notificationEvent,
   type AdminActionType,
@@ -29,6 +30,7 @@ import {
   type ParsedWarningBody,
   type ParsedWritingRestrictionBody,
   type ReportTargetType,
+  type RestrictionActionType,
   type RestrictionEndChangeKind,
   type WarningSubject,
   writingRestrictionEndOf,
@@ -48,19 +50,21 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
  * The reason every action carries: a report reason — an account restriction's own list (#139) —
  * and the explanation the member reads.
  */
-interface ActionReason {
+export interface ActionReason {
   reason: ModerationReason;
   note: string | null;
 }
 
 /** What an action is written with, besides its reason. */
-interface ActionRow {
+export interface ActionRow {
   type: ModerationActionType;
   userId: string;
   postId?: string | null;
   commentId?: string | null;
-  /** A writing restriction's end (null: 무기한); none for the other types. */
+  /** A writing or an account restriction's end (null: 무기한); none for the other types. */
   endsAt?: Date | null;
+  /** An account restriction's operators' memo (null: none); none for the other types. */
+  memo?: string | null;
 }
 
 /** What a warning or a restriction is about, resolved against the member's items. */
@@ -78,23 +82,27 @@ export interface ReportTarget {
 }
 
 /** An action's row as `record` wrote it: its id and its time (`created_at`). */
-interface RecordedAction {
+export interface RecordedAction {
   actionId: string;
   at: Date;
 }
 
 /** What a write's transaction hands on: the action, the time, whom its notice reached (#135). */
-interface Notified {
+export interface Notified {
   id: string;
   at: Date;
   notified: string[];
 }
 
-/** The standing-hiding indexes (migration 0039): a second hiding of one item at once. */
+/** The standing-hiding indexes: a second hiding of one item at once. */
 const STANDING_HIDE_INDEXES = [
   'moderation_actions_standing_post_hide_idx',
   'moderation_actions_standing_comment_hide_idx',
 ];
+
+/** Whether an action is a restriction, whose end moves (`changeEnd`). */
+const isRestriction = (type: string): type is RestrictionActionType =>
+  (RESTRICTION_ACTION_TYPES as readonly string[]).includes(type);
 
 /** How many auto nicknames a reset draws before it gives up (the sign-up trigger's ten). */
 const NICKNAME_DRAWS = 10;
@@ -109,10 +117,11 @@ const ITEM_LOCK = 'no key update';
  * 운영 처리 (#50, ADR-0081; ADR-0069 decision 2 #45-5, #45-11…#45-14, decision 3 #37-10, decision
  * 4 #50 rows): what an operator does on the admin screen — hide a 근거 글 or a comment, warn a
  * member, give a nickname back to an auto nickname, empty a 소개, remove a profile image, restrict a
- * member's writing and bring its end forward or lift it (#185, ADR-0082), cancel an action,
- * dismiss reports (기각). Chosen by the violation's weight, from the report queue or directly
- * without a report (decision 4 #50, #185); never step by step and never by a count of reports
- * (#45-10, #45-11).
+ * member's writing (#185, ADR-0082), bring a writing or an account restriction's end forward or
+ * lift it, cancel an action, dismiss reports (기각). Restricting an account, which also cancels the
+ * member's orders, is AccountRestrictionService's. Chosen by the violation's weight, from the
+ * report queue or directly without a report (decision 4 #50, #185); never step by step and never by
+ * a count of reports (#45-10, #45-11).
  *
  * Every write is one transaction with its records: the effect (the item's `hidden_at`, the
  * profile), the `moderation_actions` row (reason, operator, time — what the member reads, without
@@ -120,19 +129,20 @@ const ITEM_LOCK = 'no key update';
  * reporters read 조치함), and the `admin_actions` audit row (admin-audit.test.ts). Effects are
  * immediate (#45-13).
  *
- * An operator never acts on themselves — their post, comment or profile, or a report on one
- * (decision 4 #50 «다른 운영자만 처리한다»): MODERATION_NOT_ALLOWED `own`, and the CHECKs of migration
- * 0039 hold it whoever writes. The item's row is locked FOR NO KEY UPDATE first (`ITEM_LOCK`): a
- * report on it holds it shared (ReportsService), so every report committed before the action is
- * resolved by it and none lands on a hidden item after; a new comment or like waits likewise
- * (ADR-0074, ADR-0076). Not FOR UPDATE — no action changes the item's key, and the foreign-key
- * check (FOR KEY SHARE) of a write that names the item in the repeated-link records (`link_uses`,
- * `link_flags`, #187) waits for no action: that write holds the post's comment count from its own
- * comment's insert (#48's trigger) when it names the item, and a hiding's `hidden_at` moves that
- * count, so with FOR UPDATE the two waited for each other (ADR-0083 7-13).
+ * An operator may hide their own post or comment, show it again and dismiss reports on themselves,
+ * but never warns or restricts themselves, takes away their own profile items or eases an action on
+ * themselves: MODERATION_NOT_ALLOWED `own`, and the tables' CHECKs hold it whoever writes. The
+ * item's row is locked FOR NO KEY UPDATE first (`ITEM_LOCK`): a report on it
+ * holds it shared (ReportsService), so every report committed before the action is resolved by it
+ * and none lands on a hidden item after; a new comment or like waits likewise (ADR-0074, ADR-0076).
+ * Not FOR UPDATE — no action changes the item's key, and the foreign-key check (FOR KEY SHARE) of a
+ * write that names the item in the repeated-link records (`link_uses`, `link_flags`, #187) waits
+ * for no action: that write holds the post's comment count from its own comment's insert (#48's
+ * trigger) when it names the item, and a hiding's `hidden_at` moves that count, so with FOR UPDATE
+ * the two waited for each other (ADR-0083 7-13).
  *
  * Notices (#135, ADR-0161; 52-16, 52-17, 135-1, 135-2, 135-6): every action on a member, its
- * cancellation and a writing restriction's 감경 and 조기 해제 tell the member acted on, last in the
+ * cancellation and a restriction's 감경 and 조기 해제 tell the member acted on, last in the
  * transaction (`notify`, ADR-0157 결정 4) — the action's kind and, for a restriction, its own end;
  * never the operator, a reporter or a reason — and after COMMIT `user:notification` goes to them.
  * A notice's failure fails the write (500, nothing kept — 188-2). A dismissal tells nobody (135-1),
@@ -167,7 +177,6 @@ export class ModerationService {
         .where(eq(posts.id, postId))
         .for(ITEM_LOCK);
       if (!post) throw notFound('Post');
-      if (post.authorId === adminId) throw refused('own');
       if (post.deletedAt !== null) throw refused('deleted');
       if (post.hiddenAt !== null) throw refused('hidden');
       const now = await clockTimestamp(tx);
@@ -205,7 +214,6 @@ export class ModerationService {
         .where(eq(postComments.id, commentId))
         .for(ITEM_LOCK);
       if (!comment) throw notFound('Comment');
-      if (comment.authorId === adminId) throw refused('own');
       if (comment.deletedAt !== null) throw refused('deleted');
       if (comment.hiddenAt !== null) throw refused('hidden');
       const now = await clockTimestamp(tx);
@@ -297,8 +305,8 @@ export class ModerationService {
 
   /**
    * `POST /admin/moderation/actions/:actionId/shorten` (감경, ADR-0069 decision 2 #45-14: «감경은
-   * 운영자가 사유를 남기고 제한의 끝나는 시각을 앞당기는 기능», 무기한 to a term included; no approval
-   * for a writing restriction): the restriction's end brought forward to `endsAt`, which is still
+   * 운영자가 사유를 남기고 제한의 끝나는 시각을 앞당기는 기능», 무기한 to a term included): a
+   * writing or an account restriction's end brought forward to `endsAt`, which is still
    * to come — a lift ends it now — and earlier than its end now. The change is recorded with the
    * end before, the reason (operators only, as a cancellation's) and who and when
    * (`restriction_end_changes`, `admin_actions`). The member reads the new end.
@@ -446,9 +454,10 @@ export class ModerationService {
   /**
    * `POST /admin/moderation/actions/:actionId/cancel` (decision 4 #50 «사유를 남기고 취소», #45-14:
    * how an accepted appeal is answered): the action no longer stands — a hiding's item shows again
-   * (`hidden_at` cleared); a writing restriction ends at once (#185: only standing ones count,
-   * `writingRestrictionOf` — its end is left as it was, the record of what was given, ended or
-   * not); a profile item is not restored (#37-10: the member sets it again). A
+   * (`hidden_at` cleared); a restriction ends at once (only standing ones count, restrictions.ts —
+   * its end is left as it was, the record of what was given, ended or not; the orders an account
+   * restriction cancelled stay cancelled); a profile item is not restored (#37-10: the member sets
+   * it again). A
    * nickname reset's hold of the nickname it took away becomes the member's (owner decision
    * 2026-10-22: «그 보류가 본인의 것이 됨 … 닉네임을 저절로 되살리지는 않음»): the hold the reset wrote
    * (`action_id`) names the member from then on, so they may pick that nickname again, and every
@@ -462,10 +471,9 @@ export class ModerationService {
    * that nickname's lock (`lockNicknames`), the lock a pick of it takes: a pick in flight is
    * answered before the hold changes hands, and one that comes while this runs waits for it and
    * reads the hold as handed. The reports it resolved stay resolved (조치함 is what was done).
-   * Refused: an action on the acting operator (`own`), one cancelled already (`cancelled`) and an
-   * account restriction, which only an approved request cancels (`approval_required`, #139). The
-   * member is told of the cancellation and the kind (#135, M8; 52-16 '그 취소' — an ended writing
-   * restriction's too), never the reason.
+   * Refused: an action on the acting operator but a hiding (`own`) and one cancelled already
+   * (`cancelled`). The member is told of the cancellation and the kind (#135, M8; 52-16 '그 취소' —
+   * an ended restriction's too), never the reason.
    */
   async cancel(adminId: string, actionId: string, reason: string): Promise<AdminModerationAction> {
     const done = await this.db.transaction(async (tx) => {
@@ -476,11 +484,8 @@ export class ModerationService {
         .where(eq(moderationActions.id, actionId))
         .for('update');
       if (!action) throw notFound('Action');
-      if (action.userId === adminId) throw refused('own');
+      if (action.userId === adminId && action.type !== 'hide') throw refused('own');
       if (action.cancelledAt !== null) throw refused('cancelled');
-      // An account restriction is cancelled only by another admin's approval of a request
-      // (#139, ADR-0056 decision 1-7): AccountRestrictionService.
-      if (action.type === 'account_restriction') throw refused('approval_required');
       if (action.type === 'hide') {
         // The item's row after the action's. A hiding of the same item meanwhile holds the item
         // first and finds it hidden (`hidden`) before it reaches the action: no lock is waited for
@@ -518,8 +523,8 @@ export class ModerationService {
 
   /**
    * `POST /admin/reports/dismiss` (기각: nothing done to anyone, #45-11): the reports named — the
-   * ones the operator's screen showed, so one that arrived since stays pending — each pending and
-   * none on the acting operator's own item or profile. The reporters read 기각; nobody is notified
+   * ones the operator's screen showed, so one that arrived since stays pending — each pending, one
+   * on the acting operator's own item or profile too. The reporters read 기각; nobody is notified
    * (#135: 135-1 — nothing was done to the reported member; 52-17 — nor the reporters). The
    * reports are locked in id order, the order an action takes the ones it resolves
    * (`resolveReports`), so a dismissal and an action on the same reports wait for each other
@@ -536,7 +541,7 @@ export class ModerationService {
     await this.db.transaction(async (tx) => {
       const { reports } = schema;
       const rows = await tx
-        .select({ id: reports.id, status: reports.status, reportedUserId: reports.reportedUserId })
+        .select({ id: reports.id, status: reports.status })
         .from(reports)
         .where(inArray(reports.id, ids))
         .orderBy(reports.id)
@@ -547,7 +552,6 @@ export class ModerationService {
           details: [{ path: ['reportIds'], message: 'no such report' }],
         });
       }
-      if (rows.some((row) => row.reportedUserId === adminId)) throw refused('own');
       if (rows.some((row) => row.status !== 'pending')) throw refused('resolved');
       const now = await clockTimestamp(tx);
       await tx
@@ -563,9 +567,9 @@ export class ModerationService {
    * The records of an action, in its transaction: the action, what a profile action took away, the
    * pending reports on `target` resolved by it, and the audit row. Answers the action's id and
    * time. `at` is the action's time when the caller wrote something at that instant (a nickname
-   * reset's hold); the database clock's now otherwise.
+   * reset's hold); the database clock's now otherwise. Also AccountRestrictionService's.
    */
-  private async record(
+  async record(
     tx: Tx,
     adminId: string,
     row: ActionRow,
@@ -589,6 +593,7 @@ export class ModerationService {
           commentId: row.commentId ?? null,
           reason: body.reason,
           note: body.note,
+          memo: row.memo ?? null,
           createdBy: adminId,
           createdAt: now,
           endsAt: row.endsAt ?? null,
@@ -649,9 +654,10 @@ export class ModerationService {
 
   /**
    * After COMMIT: `user:notification` to whom the write's notice reached (best effort,
-   * MarketPublisher — a failure names no member), then the action as the operator reads it.
+   * MarketPublisher — a failure names no member), then the action as the operator reads it. Also
+   * AccountRestrictionService's.
    */
-  private async answered(done: Notified, adminId: string): Promise<AdminModerationAction> {
+  async answered(done: Notified, adminId: string): Promise<AdminModerationAction> {
     await Promise.all(
       done.notified.map((userId) => this.publisher.publishUser(userId, notificationEvent(done.at))),
     );
@@ -667,7 +673,7 @@ export class ModerationService {
    * (a deadlock, 40P01 — a 500 to one operator). After a wait the lock reads the row again, so a
    * report a dismissal closed meanwhile is no longer pending and is left as it was.
    */
-  async resolveReports(
+  private async resolveReports(
     tx: Tx,
     adminId: string,
     target: ReportTarget,
@@ -753,17 +759,17 @@ export class ModerationService {
   }
 
   /**
-   * A writing restriction's end brought forward (`shortenRestriction`, `liftRestriction`), in one
-   * transaction: the action locked, the rules, the new end, its `restriction_end_changes` row and
-   * the audit row. Refused: an action on the acting operator (`own` — another operator lifts an
-   * operator's, as they cancel it, decision 4 #50), an account restriction (`approval_required` —
-   * #139's approved requests move its end), another type (`not_restriction`), a cancelled
-   * one (`cancelled`), one ended already (`ended` — by the database clock, read after the lock),
+   * A writing or an account restriction's end brought forward (`shortenRestriction`,
+   * `liftRestriction`), in one transaction: the action locked, the rules, the new end, its
+   * `restriction_end_changes` row and the audit row. Refused: an action on the acting operator
+   * (`own` — another operator lifts an operator's, as they cancel it, decision 4 #50), another type
+   * (`not_restriction`), a cancelled one (`cancelled`), one ended already (`ended` — by the
+   * database clock, read after the lock),
    * and for a shortening an end not to come (`end_passed`) or not earlier than the end now
-   * (`not_earlier`; any is, for 무기한). The trigger of migration 0040 holds the same: earlier only,
-   * never 무기한 again, never once ended. No lock on the member's profile: an earlier end only
-   * opens what a write in flight was refused. Last, the member's notice of the change (#135, M9:
-   * the kind, the change and the new end — 52-16, 135-5 (h)).
+   * (`not_earlier`; any is, for 무기한). The trigger `moderation_actions_keep_record` holds the same:
+   * earlier only, never 무기한 again, never once ended. No lock on the member's profile: an earlier
+   * end only opens what a write in flight was refused. Last, the member's notice of the change
+   * (#135, M9: the kind, the change and the new end — 52-16, 135-5 (h)).
    */
   private async changeEnd(
     adminId: string,
@@ -786,9 +792,7 @@ export class ModerationService {
         .for('update');
       if (!action) throw notFound('Action');
       if (action.userId === adminId) throw refused('own');
-      // An account restriction's end moves only by an approved request (#139).
-      if (action.type === 'account_restriction') throw refused('approval_required');
-      if (action.type !== 'writing_restriction') throw refused('not_restriction');
+      if (!isRestriction(action.type)) throw refused('not_restriction');
       if (action.cancelledAt !== null) throw refused('cancelled');
       const now = await clockTimestamp(tx);
       if (action.endsAt !== null && action.endsAt.getTime() <= now.getTime()) {
@@ -837,7 +841,7 @@ export class ModerationService {
   }
 
   /** The `admin_actions` row of a write (admin-audit.test.ts), in its transaction. */
-  async audit(
+  private async audit(
     tx: Tx,
     adminId: string,
     type: AdminActionType,
@@ -851,7 +855,7 @@ export class ModerationService {
   /**
    * A cancelled nickname reset's hold, handed to the member (`cancel`): the hold the reset wrote
    * (`nickname_holds.action_id`) names the member from now on. Taken under that nickname's lock
-   * (`lockNicknames`, migration 0032's `lock_nickname`), as every nickname write and every pick of
+   * (`lockNicknames`, `lock_nickname` in SQL), as every nickname write and every pick of
    * a nickname is, after the action's row: nothing takes a nickname's lock and then an action's.
    * A reset whose hold is gone (#184 removes it past the 30 days) hands nothing.
    */
@@ -861,7 +865,8 @@ export class ModerationService {
     // every hold's link to it (#57-18 «계정과의 연결을 끊은 채»), and this one stays held from
     // everybody for the rest of its 30 days. FOR KEY SHARE waits for a closure in flight (it holds
     // the profile FOR UPDATE), so its commit is seen; taken before the nickname's lock, the order
-    // the closure takes them in. Migration 0043 refuses a hold naming a closed account anyway.
+    // the closure takes them in. `nickname_holds_open_account` refuses a hold naming a closed
+    // account anyway.
     const [member] = await tx
       .select({ closedAt: profiles.closedAt })
       .from(profiles)
@@ -879,11 +884,8 @@ export class ModerationService {
     await tx.update(nicknameHolds).set({ userId }).where(eq(nicknameHolds.id, hold.id));
   }
 
-  /**
-   * The member's profile row, locked for the write (a report on the profile holds it shared).
-   * Also AccountRestrictionService's, before an approved account restriction is written.
-   */
-  async lockProfile(tx: Tx, userId: string) {
+  /** The member's profile row, locked for the write (a report on the profile holds it shared). */
+  private async lockProfile(tx: Tx, userId: string) {
     const { profiles } = schema;
     const [profile] = await tx
       .select({
@@ -902,7 +904,7 @@ export class ModerationService {
 
   /**
    * The member's profile row locked as `lockProfile` does, for a new action against them — a
-   * warning, a writing restriction, an account restriction request and its approval: refused
+   * warning, a writing restriction, an account restriction (AccountRestrictionService): refused
    * (`closed`) once the member closed the account (탈퇴 #140, owner decision 2026-10-23 (2차) 1,
    * ADR-0086). The closure holds the same row FOR UPDATE from its start, so an action in flight
    * commits before it (and the closure, refused by none of them but a standing restriction, sees

@@ -178,7 +178,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/search-history (integration)', () => 
     });
   });
 
-  it('reads the list off its index, the first entries with no sort, however long the history (migration 0026)', async () => {
+  it('reads the list off its index, the first entries with no sort, however long the history', async () => {
     // The list is the newest of each term, which the database keeps in market_search_terms; read
     // as the account's index in order, it costs the same for ten searches or a million (no
     // retention limit). A handful of rows never makes an index the cheapest plan, so sequential

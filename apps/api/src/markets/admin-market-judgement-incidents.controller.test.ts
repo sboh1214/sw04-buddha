@@ -3,15 +3,14 @@
  * ADR-0093 decision 1 #173 items 8·12·13·15; ADR-0120 범위·decisions 5·6) through the admin routes
  * against the docker `test` profile: a registration on a market whose result is confirmed —
  * RESOLVED, SETTLING or SETTLED — the request with its frozen payload and the record, nothing
- * public; its refusals in order (the status, legacy, the paid result itself, evidence after now,
- * a confirmed or a waiting incident, no decider) and the registrant's conflict and the admin on
- * screen; 오류 확인 by another admin on a SETTLED market — the permanent incident at the
- * decision's instant, the record, the unchanged `market:status` republished, the public 판정 정정
- * without identities or the reviewer's reason, the market row, judgements, settlement records,
- * payouts and holdings unchanged (AC 2) — and its refusals: the registrant (`requester`), the paid
- * version's registrant (`registrant`, 144-4), a conflicted decider or registrant, a SETTLING
- * market (144-13), one no longer waiting; 기각 with the same exclusions, taken while SETTLING,
- * after which another registration is taken; 철회 by the registrant alone; a self-declared
+ * public; its refusals in order (the status, the paid result itself, evidence after now,
+ * a confirmed or a waiting incident) and the registrant's conflict and the admin on
+ * screen; 오류 확인 by any admin on a SETTLED market, the registrant included — the permanent incident
+ * at the decision's instant, the record, the unchanged `market:status` republished, the public 판정
+ * 정정 without identities or the reviewer's reason, the market row, judgements, settlement records,
+ * payouts and holdings unchanged (AC 2) — and its refusals: a conflicted decider or registrant, a
+ * SETTLING market (144-13), one no longer waiting; 기각 with the same exclusion, taken while
+ * SETTLING, after which another registration is taken; 철회 by the registrant alone; a self-declared
  * conflict retracting the declarer's waiting incident (ADR-0120 decision 6); the theme results and
  * the related markets following the corrected result (144-5); and the 판정 오류 사건 검토 대기
  * queue. Skips when TEST_* are unset.
@@ -45,7 +44,7 @@ import {
   type MarketSummary,
   type ThemeResult,
 } from '@buddha/shared';
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
@@ -74,9 +73,9 @@ type Page<T> = { data: T[]; meta: { nextCursor: string | null } };
 
 describe.skipIf(!hasTestInfra)('admin market judgement incidents (integration)', () => {
   let t: TestApp;
-  /** Registered the paid judgement (144-4: may register an incident, never review one). */
+  /** Registered the paid judgement; registers the incidents unless a test says otherwise. */
   let registrant: TestUser;
-  /** Reviews the incidents. */
+  /** Reviews the incidents unless a test says otherwise. */
   let reviewer: TestUser;
   /** Approved the paid judgement; registers incidents where a test says so. */
   let third: TestUser;
@@ -390,7 +389,7 @@ describe.skipIf(!hasTestInfra)('admin market judgement incidents (integration)',
     expect(publish).not.toHaveBeenCalled();
   });
 
-  it('refuses a registration in order: status, legacy, the paid result, evidence after now, confirmed, pending, no decider', async () => {
+  it('refuses a registration in order: status, the paid result, evidence after now, confirmed, pending', async () => {
     // Before the result's confirmation, and once cancelled (144-8 counts from RESOLVED).
     for (const status of ['closed', 'provisional', 'cancelled'] as const) {
       const market = await createMarket(t.db, {
@@ -400,14 +399,6 @@ describe.skipIf(!hasTestInfra)('admin market judgement incidents (integration)',
       });
       expectRefused(await register(market.id), 'status', 'not result confirmed');
     }
-    // Judged before #152, with no judgement version (D4).
-    const legacy = await createMarket(t.db, {
-      createdBy: registrant.id,
-      categoryId: category.id,
-      status: 'settled',
-      resolvedResult: 'YES',
-    });
-    expectRefused(await register(legacy.id), 'judgement', 'legacy');
     const market = await paidMarket();
     expectRefused(
       await register(market.id, registrant, { correctedResult: 'YES' }),
@@ -449,30 +440,20 @@ describe.skipIf(!hasTestInfra)('admin market judgement incidents (integration)',
       'incident',
       'confirmed',
     );
-
-    // No admin but the registrant and the paid version's registrant could decide it.
-    const lone = await paidMarket();
-    await t.db
-      .update(schema.profiles)
-      .set({ role: 'user' })
-      .where(
-        and(
-          eq(schema.profiles.role, 'admin'),
-          ne(schema.profiles.userId, registrant.id),
-          ne(schema.profiles.userId, third.id),
-        ),
-      );
-    expectNotAllowed(await register(lone.id, third), 'no_decider');
-    expect(await requestsFor(lone.id)).toEqual([]);
   });
 
-  it('refuses a conflicted registrant (#143) and the reviewer who registered (no_decider when both admins are excluded)', async () => {
+  it('refuses a conflicted registrant (#143), and lets one admin register and confirm alone', async () => {
     const market = await paidMarket();
     expect((await declare(market.id, third)).statusCode).toBe(200);
     expectConflict(await register(market.id, third));
-    // The reviewer registers: the paid registrant and the reviewer are excluded, the third is
-    // conflicted — nobody could decide it.
-    expectNotAllowed(await register(market.id, reviewer), 'no_decider');
+    // The paid judgement's registrant registers the incident and confirms it.
+    const requestId = await registered(market.id, registrant);
+    const confirmed = await confirm(market.id, requestId, registrant);
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+    expect(detail(confirmed).judgementIncident.confirmed).toMatchObject({
+      registeredBy: await actorOf(registrant),
+      confirmedBy: await actorOf(registrant),
+    });
   });
 
   it('confirms on a settled market at the decision’s instant: the incident, its record, the public 판정 정정 and the unchanged status republished — nothing paid moves (AC 2)', async () => {
@@ -502,7 +483,6 @@ describe.skipIf(!hasTestInfra)('admin market judgement incidents (integration)',
       description: DESCRIPTION,
       evidenceLinks: [LINK],
       registeredBy: registrant.id,
-      paidRegisteredBy: registrant.id,
       confirmedBy: reviewer.id,
       registeredAt: request!.requestedAt,
       confirmedAt: request!.decidedAt,
@@ -578,13 +558,9 @@ describe.skipIf(!hasTestInfra)('admin market judgement incidents (integration)',
     expect(await paidRecords(market.id)).toEqual(before);
   });
 
-  it('refuses a confirmation by the registrant, the paid version’s registrant, a conflicted decider or registrant, on a settling market, and once decided', async () => {
-    // The third registers, so the paid version's registrant is free to try.
+  it('refuses a confirmation by a conflicted decider or registrant, on a settling market, and once decided', async () => {
     const market = await paidMarket();
     const requestId = await registered(market.id, third);
-    expectNotAllowed(await confirm(market.id, requestId, third), 'requester');
-    expectRefused(await confirm(market.id, requestId, registrant), 'decider', 'registrant');
-    expectRefused(await dismiss(market.id, requestId, registrant), 'decider', 'registrant');
     expectRefused(await confirm(market.id, NO_REQUEST), 'requestId', 'unknown');
     const noBox = await confirm(market.id, requestId, reviewer, { noConflictConfirmed: false });
     expect(noBox.statusCode).toBe(400);
@@ -659,7 +635,16 @@ describe.skipIf(!hasTestInfra)('admin market judgement incidents (integration)',
     ).toEqual([]);
     expectNotAllowed(await dismiss(settling.id, waiting), 'decided');
     expectNotAllowed(await confirm(settling.id, waiting), 'decided');
-    await registered(settling.id, third, { correctedResult: 'VOID' });
+    // Its own registrant may dismiss one too.
+    const again = await registered(settling.id, third, { correctedResult: 'VOID' });
+    const own = await dismiss(settling.id, again, third);
+    expect(own.statusCode, own.body).toBe(200);
+    expect(detail(own).judgementIncident.log[0]).toMatchObject({
+      requestId: again,
+      status: 'rejected',
+      requestedBy: await actorOf(third),
+      decidedBy: await actorOf(third),
+    });
   });
 
   it('lets the registrant alone retract a waiting incident, in any status', async () => {
@@ -731,19 +716,11 @@ describe.skipIf(!hasTestInfra)('admin market judgement incidents (integration)',
       });
     }
     const related = async () => {
-      const res = await get(`/api/v1/markets/${base.id}/related?limit=50`);
+      const res = await get(`/api/v1/markets/${base.id}/suggestions`);
       expect(res.statusCode, res.body).toBe(200);
-      const ids = data<MarketSummary[]>(res)
-        .map((row) => row.id)
+      return data<{ items: MarketSummary[] }>(res)
+        .items.map((row) => row.id)
         .sort();
-      const suggestions = await get(`/api/v1/markets/${base.id}/suggestions`);
-      expect(suggestions.statusCode, suggestions.body).toBe(200);
-      expect(
-        data<{ items: MarketSummary[] }>(suggestions)
-          .items.map((row) => row.id)
-          .sort(),
-      ).toEqual(ids);
-      return ids;
     };
     const results = async () => {
       const res = await get(`/api/v1/themes/${theme.id}/results?limit=50`);
@@ -797,6 +774,7 @@ describe.skipIf(!hasTestInfra)('admin market judgement incidents (integration)',
         requestedAt: expect.any(String) as string,
         accountCount: null,
         totalCoin: null,
+        conflicted: false,
       },
     ]);
     expect(firstPage.meta.nextCursor).not.toBeNull();
@@ -811,6 +789,17 @@ describe.skipIf(!hasTestInfra)('admin market judgement incidents (integration)',
       [two, 'settling', 'NO'],
     ]);
     expect(secondPage.meta.nextCursor).toBeNull();
+    // Each admin reads whether they may decide it.
+    expect((await declare(first.id, reviewer)).statusCode).toBe(200);
+    const flagged = await get('/api/v1/admin/market-judgement-incidents', reviewer);
+    expect(
+      flagged
+        .json<Page<AdminMarketJudgementIncidentQueueItem>>()
+        .data.map((row) => [row.requestId, row.conflicted]),
+    ).toEqual([
+      [one, true],
+      [two, false],
+    ]);
     // A member is refused, as on every admin route.
     const member = await signUpTestUser(t);
     expect((await get('/api/v1/admin/market-judgement-incidents', member)).statusCode).toBe(403);

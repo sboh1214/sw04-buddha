@@ -3,9 +3,8 @@ import { DbModule } from '../infra/db/db.module.js';
 import { ApprovalService } from './approval.service.js';
 
 /**
- * The two-person rule (#171), for the modules whose work needs another admin's approval to
- * import. No route of its own: each consumer exposes its requests and decisions on its own
- * admin routes.
+ * Approval requests and their decisions, for the modules whose work an admin confirms. No route
+ * of its own: each consumer exposes its requests and decisions on its own admin routes.
  */
 @Module({
   imports: [DbModule],

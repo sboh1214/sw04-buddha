@@ -6,7 +6,6 @@ import {
   createNotifications,
   currentMarketJudgement,
   disputeClosureNotificationInputs,
-  hasUnconflictedMarketAdmin,
   judgementNotificationInputs,
   lockAdminRoles,
   marketAudience,
@@ -205,7 +204,7 @@ interface CorrectionEnd {
 }
 
 /**
- * 판정 등록과 별도 검토자 승인 (#152, ADR-0103; ADR-0093 decision 1 #173 items 1·4·5·9·11–13,
+ * 판정 등록과 승인 (#152, ADR-0103; ADR-0093 decision 1 #173 items 1·4·5·9·11–13,
  * decision 3 the #152 rows '역할'·'판정 출처'·'증거'·'등록 시점'; market-judgement.ts in
  * @buddha/shared and @buddha/db) and 판정 정정 (#176, ADR-0105; #173 items 2·5·7·8, decision 3
  * '#176 정정 대기', owner answer 2026-11-02) — one approval kind, `market_judgement`, the request's
@@ -218,9 +217,9 @@ interface CorrectionEnd {
  *   opens a `market_judgement` approval request (#171, ApprovalService) on the market — its
  *   payload the registration and the market's rule version (ADR-0101 결과 5), its reason the
  *   description — and changes nothing: no event, nothing published (#173 item 1). One waits per
- *   market at a time; refused when no admin but the registrant could decide it (`no_decider`),
- *   while `market.dispute_window` is undecided, and as YES or NO on a market closed early as 판정
- *   불가 (ADR-0102).
+ *   market at a time; refused while `market.dispute_window` is undecided, and as YES or NO on a
+ *   market closed early as 판정 불가 (ADR-0102). An admin with a conflict on the market
+ *   (`marketConflictOf`) neither registers nor approves.
  * - 판정 정정 (PROVISIONAL, before the confirmation — after it, #144's): the same registration of
  *   the market's current version (`correction.baseVersion`) in full, with a 정정 사유, refused when
  *   it changes neither the result nor its grounds (#173 item 7: then the dispute is dismissed) —
@@ -228,8 +227,8 @@ interface CorrectionEnd {
  *   disputes it answers (`correction.disputeIds`, the server's), and the market's
  *   `correction_pending` mirror is set: while it waits the worker confirms nothing (the waiting
  *   request is the hold, `confirmationHold`) and past the deadline the market reads '판정 지연'.
- * - 승인: an admin other than the registrant ('역할', ADR-0056 decision 1-1), before the scheduled
- *   judgement with the event deadline confirmed ('등록 시점'). A first judgement's: the market
+ * - 승인: any admin, the registrant included, with a reason; before the scheduled judgement with the
+ *   event deadline confirmed ('등록 시점'). A first judgement's: the market
  *   still CLOSED and the setting decided — `approveMarketJudgement` (@buddha/db) at the decision's
  *   instant: the `provisional` event, the market PROVISIONAL with its result (VOID too, #173 item
  *   9), version and dispute deadline — the instant plus the setting read in the transaction, fixed
@@ -246,13 +245,12 @@ interface CorrectionEnd {
  *   판정 이의 holds it, when the last dismissal registers the job again (#175,
  *   MarketDisputeService). An earlier deadline's job finds the later deadline and skips
  *   (`not_due`): none is cancelled.
- * - 반려 (an admin other than the registrant, with a reason) and 철회 (the registrant), in any
- *   status. A first judgement's: the record alone, the market as it was — a CLOSED one stays
- *   CLOSED and is registered again (#173 item 1), by any admin, the rejecting one included: only a
- *   judgement's registrant decides nothing of that one. A correction's (decision 3 '#176 정정
+ * - 반려 (any admin, with a reason) and 철회 (the registrant, with none), in any status. A first
+ *   judgement's: the record alone, the market as it was — a CLOSED one stays CLOSED and is
+ *   registered again (#173 item 1), by any admin. A correction's (decision 3 '#176 정정
  *   대기'): the base version, its deadline and its disputes' results carry on; the accepted
  *   disputes it answered that are still accepted go back to pending (owner answer 2026-11-02 — a
- *   철회 alike, this PR's choice: the correction they waited for is gone either way), the mirror is
+ *   철회 alike: the correction they waited for is gone either way), the mirror is
  *   cleared, and after COMMIT `market:status` (unchanged) and — past the deadline with nothing
  *   holding — `market.resolve` with no delay, as the last dismissal's. Nobody is told of a
  *   registration, a 반려 or a 철회, nor of a dispute sent back to pending (#188: 52-13, 188-6).
@@ -264,8 +262,8 @@ interface CorrectionEnd {
  * every other writer of the market — of two approvals at once the second finds the request decided
  * (APPROVAL_NOT_ALLOWED `decided`) — and the instant each records is the database clock's after
  * every lock: a request step's ApprovalService's (the registration's, the decision's, the
- * retraction's). A registrant who loses the admin role while the registration waits, as #80's and
- * #114's requesters: it stays waiting for another admin's decision, and they cannot retract it.
+ * retraction's). A registrant who loses the admin role while the registration waits, as #80's
+ * requester: it stays waiting for an admin's decision, and they cannot retract it.
  */
 @Injectable()
 export class MarketJudgementService {
@@ -284,8 +282,7 @@ export class MarketJudgementService {
    * together, 1..5 distinct links, the description, a correction's base version and 정정 사유).
    * Refused, in this order: `status` 'not closed' (a first judgement) or 'not provisional' (a
    * correction), `correction.baseVersion` 'stale' (not the market's current version), `judgement`
-   * 'pending' (one waits at a time, a first judgement and a correction alike),
-   * APPROVAL_NOT_ALLOWED `no_decider` (no admin but the registrant to approve it), `disputeWindow`
+   * 'pending' (one waits at a time, a first judgement and a correction alike), `disputeWindow`
    * 'undecided' (a first judgement alone: a correction reads no setting), `correction`
    * 'unchanged' (the result and its grounds all the base version's, `sameJudgementGrounds`),
    * `source` 'unknown' (the rules have no source of that priority), `result` 'void only' (YES or
@@ -307,8 +304,7 @@ export class MarketJudgementService {
     const market = await this.db.transaction(async (tx) => {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
-      // The class's lock order: the admin roles after the market's rows. `no_decider` reads the
-      // roles under it, and the request row is written after it.
+      // The class's lock order: the admin roles after the market's rows, the request row after.
       await assertMarketDecisionEligibility(tx, id, adminId, body.noConflictConfirmed);
       const now = await clockTimestamp(tx);
       const status = statusRefused(current.status, correction);
@@ -317,9 +313,6 @@ export class MarketJudgementService {
         throw staleCorrection();
       }
       if (await hasPendingJudgement(tx, id)) throw refused('judgement', 'pending');
-      if (!(await hasUnconflictedMarketAdmin(tx, id, [adminId]))) {
-        throw approvalNotAllowed('no_decider');
-      }
       if (correction === null) {
         // Refused here too, not only at the approval: a registration that no approval could
         // publish would wait for nothing (ADR-0103; the safe side, as `market.lead_close_gap`
@@ -358,8 +351,9 @@ export class MarketJudgementService {
         voidReason: body.voidReason ?? null,
         evidence: { links: body.evidence.links, collectedAt: collectedAt.toISOString() },
         // Read under the market lock; nothing moves it after the close (ADR-0101: no supplement
-        // then), and the approval checks it did not.
-        ruleVersion: current.ruleVersion,
+        // then), and the approval checks it did not. An opened market has one
+        // (`markets_opened_check`).
+        ruleVersion: current.ruleVersion!,
         // The accepted disputes it answers, the server's (the client names none): an approval
         // answers every accepted dispute of the version, and a 반려 or 철회 reopens these alone.
         correction:
@@ -418,16 +412,17 @@ export class MarketJudgementService {
   }
 
   /**
-   * 승인 (#173 item 1, decision 3 '역할'): an admin other than the registrant approves the market's
-   * waiting registration `requestId` with a reason. Refused: `requestId` 'unknown' (no
-   * registration of this market), then APPROVAL_NOT_ALLOWED `retracted` or `decided` (no longer
-   * waiting) and `requester`; then `status` — 'not closed' for a first judgement (PROVISIONAL
+   * 승인 (#173 item 1): an admin, the registrant included, approves the market's waiting
+   * registration `requestId` with a reason. Refused: `requestId` 'unknown' (no registration of
+   * this market), then APPROVAL_NOT_ALLOWED `retracted` or `decided` (no longer waiting);
+   * FORBIDDEN `market_conflict` for an admin with a conflict on the market, or when the registrant
+   * has one now; then `status` — 'not closed' for a first judgement (PROVISIONAL
    * since another approval: a registration waiting then is moot, ended by a 반려 or a 철회 alone),
    * 'not provisional' for a correction (#176) — then a first judgement's `disputeWindow`
    * 'undecided' or a correction's `correction.baseVersion` 'stale', and — at the decision's
    * instant — `eventDeadlineConfirmed` 'required' (before the market's scheduled judgement
-   * without the confirmation, a correction's too; a market with none, opened before #22, needs
-   * none). A rule version moved since the registration is a broken invariant (INTERNAL).
+   * without the confirmation, a correction's too). A rule version moved since the registration is a
+   * broken invariant (INTERNAL).
    *
    * Then, at the decision's instant, the approver its actor — a first judgement's
    * `approveMarketJudgement`: the `provisional` event, payload `{version, result, approvalId,
@@ -461,7 +456,7 @@ export class MarketJudgementService {
     const { market, disputeDeadline, at, notified } = await this.db.transaction(async (tx) => {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
-      const request = await this.decidable(tx, adminId, id, requestId);
+      const request = await this.decidable(tx, id, requestId);
       await assertMarketDecisionEligibility(tx, id, adminId, body.noConflictConfirmed);
       await assertNoMarketConflict(tx, id, request.requestedBy);
       const registration = judgementPayloadOf(request);
@@ -545,14 +540,13 @@ export class MarketJudgementService {
   }
 
   /**
-   * 반려 (#173 item 1): an admin other than the registrant ends the market's waiting registration
-   * `requestId` with a reason, in any status — so one still waiting once the market left the
-   * status it needs ends too. Refused as the approval is up to its decision: `requestId`
-   * 'unknown', APPROVAL_NOT_ALLOWED `retracted`, `decided` or `requester`. Writes
-   * `market_judgement_reject`. A first judgement's leaves the market unchanged — a CLOSED one is
-   * registered again — and publishes nothing; a correction's ends it as `endCorrection` says
-   * (#176), and after COMMIT republishes the unchanged status and, past the deadline with nothing
-   * holding, registers `market.resolve` with no delay.
+   * 반려 (#173 item 1): an admin ends the market's waiting registration `requestId` with a reason, in
+   * any status — so one still waiting once the market left the status it needs ends too. Refused as
+   * the approval is up to its decision: `requestId` 'unknown', APPROVAL_NOT_ALLOWED `retracted` or
+   * `decided`. Writes `market_judgement_reject`. A first judgement's leaves the market unchanged —
+   * a CLOSED one is registered again — and publishes nothing; a correction's ends it as
+   * `endCorrection` says (#176), and after COMMIT republishes the unchanged status and, past the
+   * deadline with nothing holding, registers `market.resolve` with no delay.
    */
   async reject(
     adminId: string,
@@ -563,7 +557,7 @@ export class MarketJudgementService {
     const { market, ended } = await this.db.transaction(async (tx) => {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
-      const request = await this.decidable(tx, adminId, id, requestId);
+      const request = await this.decidable(tx, id, requestId);
       const registration = judgementPayloadOf(request);
       const decided = await this.approvals.reject(adminId, request.id, body.reason, tx);
       const at = decisionInstant(decided);
@@ -710,9 +704,9 @@ export class MarketJudgementService {
     if (done.ended !== null) await this.republish(done.market, done.ended.due);
   }
 
-  /** `GET /admin/market-judgements` (판정 승인 대기): the oldest registration first. */
-  list(query: CursorQuery): Promise<Page<AdminMarketJudgementQueueItem>> {
-    return listMarketJudgements(this.db, query);
+  /** `GET /admin/market-judgements` (판정 승인 대기) as `adminId` reads it: the oldest first. */
+  list(adminId: string, query: CursorQuery): Promise<Page<AdminMarketJudgementQueueItem>> {
+    return listMarketJudgements(this.db, adminId, query);
   }
 
   /**
@@ -794,7 +788,8 @@ export class MarketJudgementService {
     const at = decisionInstant(decided);
     if (
       !body.eventDeadlineConfirmed &&
-      isBeforeScheduledJudgement(current.scheduledJudgementAt, at.getTime())
+      // `markets_approved_terms_check`: an opened market has its scheduled judgement.
+      isBeforeScheduledJudgement(current.scheduledJudgementAt!, at.getTime())
     ) {
       throw refused('eventDeadlineConfirmed', 'required');
     }
@@ -871,23 +866,15 @@ export class MarketJudgementService {
   }
 
   /**
-   * The registration a decision names (`requestOf`), still waiting and not the deciding admin's,
-   * under the shared admin-roles lock the decision takes (the class's lock order, so the clock
-   * read after it follows every lock): APPROVAL_NOT_ALLOWED `retracted` or `decided` for one no
-   * longer waiting, then `requester` — that judgement's registrant decides nothing of it
-   * (decision 3 '역할'), as #114's decisions (MarketPauseService).
+   * The registration a decision names (`requestOf`), still waiting, under the shared admin-roles
+   * lock the decision takes (the class's lock order, so the clock read after it follows every
+   * lock): APPROVAL_NOT_ALLOWED `retracted` or `decided` for one no longer waiting.
    */
-  private async decidable(
-    tx: Tx,
-    adminId: string,
-    marketId: string,
-    requestId: string,
-  ): Promise<JudgementRequest> {
+  private async decidable(tx: Tx, marketId: string, requestId: string): Promise<JudgementRequest> {
     const request = await this.requestOf(tx, marketId, requestId);
     await lockAdminRoles(tx, 'shared');
     if (request.status === 'retracted') throw approvalNotAllowed('retracted');
     if (request.status !== 'pending') throw approvalNotAllowed('decided');
-    if (request.requestedBy === adminId) throw approvalNotAllowed('requester');
     return request;
   }
 }

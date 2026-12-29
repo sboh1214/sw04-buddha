@@ -67,8 +67,9 @@ export class AdminSourcesController {
     operationId: 'adminListAllowedSources',
     summary:
       '허용 출처 (#434): every source, turned-off and suggested ones too, in the order added, ' +
-      'each with its kind, domain, method, feed address, category, night collection, expected ' +
-      'update interval (minutes, M15-D36), whether it is on and its collection state',
+      'each with its kind, domain, feed address, category, night collection, expected ' +
+      'update interval (minutes, M15-D36), whether it is on, its collection state and the last ' +
+      'time the collector read it: the usable entries, the ones left out, or why it failed',
   })
   @ApiData(adminAllowedSourceSchema.array())
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED')

@@ -229,10 +229,8 @@ describe.skipIf(!hasTestInfra)('MarketGateway (integration)', () => {
       // `market:book` and `market:trade`s. A volatile packet is dropped while the transport is not
       // writable (socket.io client.ts, engine.io `writable`): over websocket while the packet
       // before it is still being written, over polling from the moment a packet answers the waiting
-      // GET until the client's next GET. A volatile tick was so lost on websocket whenever it
-      // followed another event in the same turn, and on polling every time it went out after the
-      // book signal — so the tick is not volatile (ADR-0116 10-6). One pipeline makes the read
-      // deterministic: Redis flushes a pipeline's replies to a subscriber together.
+      // GET until the client's next GET — so the tick is not volatile (ADR-0116 10-6). One pipeline
+      // makes the read deterministic: Redis flushes a pipeline's replies to a subscriber together.
       const [first, second] = uuids(2);
       const socket = await open({ transports: [transport] });
       const ticks = collect<MarketTickEvent>(socket, 'market:tick');
@@ -567,6 +565,8 @@ function fakeNamespace(rooms: readonly string[]) {
 function publicBook(marketId: string, qty: number): OrderBook {
   return {
     marketId,
+    readStartedAt: '2026-09-07T00:00:00.000Z',
+    asOf: '2026-09-07T00:00:00.000Z',
     marketRejectReason: null,
     contracts: [
       {
@@ -1056,7 +1056,7 @@ describe.skipIf(!hasTestInfra)('MarketGateway subscription lifecycle', () => {
     // Clearing the timer is not enough on its own: the arm outstanding here rejects AFTER the
     // shutdown, and an unguarded catch would then psubscribe a connection RedisModule has quit —
     // which ioredis rejects synchronously, scheduling another. One warn per ARM_RETRY_MS for the
-    // life of the process, which this file's own retry test above used to leave behind.
+    // life of the process.
     const commandTimeoutMs = 300;
     const server = await listenFakeRedis(neverAnswers);
     const subscriber = createRedisClient(`redis://127.0.0.1:${String(server.port)}`, {

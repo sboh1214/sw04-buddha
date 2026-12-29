@@ -28,11 +28,7 @@ import {
 } from '@buddha/shared';
 import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import {
-  ApprovalService,
-  approvalNotAllowed,
-  type ApprovalRequest,
-} from '../approvals/approval.service.js';
+import { ApprovalService, type ApprovalRequest } from '../approvals/approval.service.js';
 import { AppError } from '../common/errors/app-error.js';
 import { keysetPredicate } from '../common/keyset.js';
 import { clockTimestamp } from '../infra/db/clock.js';
@@ -63,7 +59,10 @@ function refusal(code: string): AppError {
   return fieldError('reconciliationCorrection', 'Reconciliation correction is not available', code);
 }
 
-/** The database owns monetary invariants; this service owns the current admin and decision flow. */
+/**
+ * A correction is asked for, checked again and then approved, by the same admin or another. The
+ * database owns the monetary invariants; this service owns the current admin and the decision flow.
+ */
 @Injectable()
 export class ReconciliationCorrectionService {
   private readonly logger = new Logger(ReconciliationCorrectionService.name);
@@ -143,8 +142,6 @@ export class ReconciliationCorrectionService {
           )
           .limit(1);
         if (pending) throw refusal('pending');
-        if (!(await this.approvals.hasDecider([adminId], tx)))
-          throw approvalNotAllowed('no_decider');
         const payload: ReconciliationCorrectionPayload = {
           failureResultId: String(resultId),
           candidate,
@@ -204,7 +201,7 @@ export class ReconciliationCorrectionService {
           approverId: adminId,
         });
         // Observing the repaired books does not release the existing hold. Recovery stays an
-        // explicit, separate two-person decision, including the existing paused-market path.
+        // explicit, separate action, a paused market's resume or early close included.
         const options = { source: 'manual' as const, actorId: adminId };
         const checked =
           result.marketId === null

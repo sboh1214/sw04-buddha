@@ -26,7 +26,7 @@ const malformedSpelling = (cursor: string) =>
   cursor.slice(0, -1) + (BASE64URL[BASE64URL.indexOf(cursor.at(-1) ?? 'A') ^ 1] ?? '');
 const comments: CommentCursorScope = { list: 'comments', postId: POST };
 const replies: CommentCursorScope = { list: 'replies', commentId: THREAD };
-/** A deleted 댓글's keyset, its time to the millisecond: what a page ending on it used to show. */
+/** A deleted 댓글's keyset, its time to the millisecond: what a cursor must not show. */
 const keyset = {
   createdAt: new Date('2026-10-19T03:04:05.678Z'),
   id: 'c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f',

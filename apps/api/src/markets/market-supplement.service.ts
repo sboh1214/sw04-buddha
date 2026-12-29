@@ -77,7 +77,6 @@ import { marketTagNames, type MarketRow } from './market.service.js';
 const REFUSAL_MESSAGES: Readonly<Record<keyof typeof MARKET_SUPPLEMENT_REFUSALS, string>> = {
   status: 'A supplement needs an open or paused market',
   closeAt: 'The market has closed: no supplement after the close',
-  ruleVersion: 'The market has no rule version: it opened before rule versions',
   baseVersion: "The supplement was not written against the market's current rule version",
   supplement: 'Another supplement of the market is waiting for its decision',
   changes: 'The supplement changes no item of the current rule version',
@@ -90,16 +89,15 @@ function refused(path: keyof typeof MARKET_SUPPLEMENT_REFUSALS): AppError {
 
 /**
  * What a supplement may be written on at `now` (#172 items 14·15), the request's and the
- * approval's first refusals in this order: OPEN or PAUSED (`status`), a rule version
- * (`ruleVersion`: a market opened before #80 has none, D4) and its close still ahead (`closeAt`
- * 'closed' — by the clock, since a market stays OPEN past its close until the worker closes it, and
- * a close extended then would bring it back to life: no supplement after the close).
+ * approval's first refusals in this order: OPEN or PAUSED (`status`) and its close still ahead
+ * (`closeAt` 'closed' — by the clock, since a market stays OPEN past its close until the worker
+ * closes it, and a close extended then would bring it back to life: no supplement after the
+ * close).
  */
 function assertSupplementable(row: MarketRow, now: Date): void {
   if (!(MARKET_SUPPLEMENT_STATUSES as readonly string[]).includes(row.status)) {
     throw refused('status');
   }
-  if (row.ruleVersion === null) throw refused('ruleVersion');
   if (row.closeAt.getTime() <= now.getTime()) throw refused('closeAt');
 }
 
@@ -134,12 +132,13 @@ interface CheckedSupplement {
  * 규칙 보충 (#80, ADR-0101; ADR-0093 decision 2 #172 items 14·15, decision 3 '#80 보충의 형태',
  * ADR-0098 A2; market-supplement.ts in @buddha/shared): after the open, an OPEN or PAUSED market's
  * rule version items — its title, rule items and the close, announcement and zone of its times —
- * change by a supplement one admin requests and another approves, never by the PATCH
- * (MarketAdminService.update). The two-person control is a `market_supplement` approval request
- * (#171, ApprovalService) on the market: the request opens it and changes nothing; the approval
- * writes the new text, the next rule version (`insertRuleVersion`, @buddha/db) and its one
- * `rules_supplemented` market event in the same transaction; a 반려 by another admin or the
- * requester's 철회 ends it, in any status, writing nothing but the record.
+ * change by a supplement in two steps, never by the PATCH (MarketAdminService.update): a request,
+ * then its approval by any admin, the one who asked included, once the changes were read again. A
+ * `market_supplement` approval request (#171, ApprovalService) on the market holds it: the request
+ * opens it and changes nothing; the approval writes the new text, the next rule version
+ * (`insertRuleVersion`, @buddha/db) and its one `rules_supplemented` market event in the same
+ * transaction; a 반려 by any admin or the requester's 철회 ends it, in any status, writing nothing
+ * but the record.
  *
  * Every write here is one transaction with its `admin_actions` row
  * (`market_supplement_request|approve|reject|retract`), under the class order of
@@ -151,24 +150,18 @@ interface CheckedSupplement {
  * decision's, the retraction's), read after every lock; the checks before it read the clock after
  * the same locks.
  *
- * The rules a supplement's changes are held to are the open market's the PATCH held until #80, with
- * the same messages (market-item-rules.ts), on the items that change (an item sent with its current
- * value is no change, and is neither checked nor kept): the close only later, in the future, at or
- * before the scheduled judgement (A2); while PAUSED, PAUSED_SUPPLEMENT_ITEMS alone (never the
- * close); the lead close checked again when the close or the announcement changes, at the gap the
- * market was last checked against or else the setting's (stored by the approval, ADR-0098 7-6);
- * RULES_REQUIRED for an item it would leave missing that was filled, the zone included; the switch
- * condition. The scheduled open and judgement are no supplement item (the body refuses them,
- * `marketSupplementChangesSchema`).
+ * The rules a supplement's changes are held to are the open market's (market-item-rules.ts), on the
+ * items that change (an item sent with its current value is no change, and is neither checked nor
+ * kept): the close only later, in the future, at or before the scheduled judgement (A2); while
+ * PAUSED, PAUSED_SUPPLEMENT_ITEMS alone (never the close); the lead close checked again when the
+ * close or the announcement changes, at the gap the market was last checked against or else the
+ * setting's (stored by the approval, ADR-0098 7-6); RULES_REQUIRED for an item it would leave
+ * missing that was filled, the zone included; the switch condition. The scheduled open and
+ * judgement are no supplement item (the body refuses them, `marketSupplementChangesSchema`).
  *
- * A requester who loses the admin role while the request waits, as #139's (ADR-0085 7-3): the
- * request stays waiting, and another admin approves or rejects it — the two-person control looks
- * only at the decider, whether it is an admin when it decides (ADR-0056 decision 4) — while the
- * former admin cannot retract it (AdminGuard, and ApprovalService.retract's role check). The
- * request's `no_decider` check (`ApprovalService.hasDecider`) counts every admin but the requester,
- * one who has not finished the onboarding included, as #139's does: such an admin can be the only
- * decider counted, and the request then waits for them to finish it (OnboardedGuard refuses their
- * decision until then, ADR-0072), for an admin granted since, or for its requester's 철회.
+ * When its requester loses the admin role while it waits, the request stays waiting for an admin's
+ * approval or 반려, and the former admin cannot retract it (AdminGuard, and
+ * ApprovalService.retract's role check).
  */
 @Injectable()
 export class MarketSupplementService {
@@ -181,14 +174,13 @@ export class MarketSupplementService {
   ) {}
 
   /**
-   * 보충 요청 (#172 item 15): any admin, on an OPEN or PAUSED market with a rule version and its
-   * close ahead, against its current version (`baseVersion`). Refused, in this order: `status`,
-   * `ruleVersion` 'none', `closeAt` 'closed', `baseVersion` 'stale', `supplement` 'pending' (one
-   * waits at a time, so a request never overwrites another), APPROVAL_NOT_ALLOWED `no_decider`
-   * (no admin but the requester to decide it), `changes` 'unchanged', then the item rules
-   * (`checkChanges`). Opens the `market_supplement` request — payload `{baseVersion, changes,
-   * settlementImpact}` with only the items that change, the supplement's reason as its reason — and
-   * writes `market_supplement_request`. No market event and nothing published: nothing changed yet.
+   * 보충 요청 (#172 item 15): any admin, on an OPEN or PAUSED market with its close ahead, against
+   * its current version (`baseVersion`). Refused, in this order: `status`, `closeAt` 'closed',
+   * `baseVersion` 'stale', `supplement` 'pending' (one waits at a time, so a request never
+   * overwrites another), `changes` 'unchanged', then the item rules (`checkChanges`). Opens the
+   * `market_supplement` request — payload `{baseVersion, changes, settlementImpact}` with only the
+   * items that change, the supplement's reason as its reason — and writes
+   * `market_supplement_request`. No market event and nothing published: nothing changed yet.
    */
   async request(
     adminId: string,
@@ -198,16 +190,12 @@ export class MarketSupplementService {
     return this.db.transaction(async (tx) => {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
-      // The class's lock order: the admin roles after the market's rows. `no_decider` reads the
-      // roles under it, as #139's requests do, and the request row is written after it.
+      // The class's lock order: the admin roles after the market's rows, before the clock.
       await lockAdminRoles(tx, 'shared');
       const now = await clockTimestamp(tx);
       assertSupplementable(current, now);
       if (body.baseVersion !== current.ruleVersion) throw refused('baseVersion');
       if (await hasPendingSupplement(tx, id)) throw refused('supplement');
-      if (!(await this.approvals.hasDecider([adminId], tx))) {
-        throw approvalNotAllowed('no_decider');
-      }
       const sources = await readMarketSources(tx, id);
       const checked = await this.checkChanges(tx, current, ruleContentOf(current, sources), {
         changes: body.changes,
@@ -251,22 +239,22 @@ export class MarketSupplementService {
   }
 
   /**
-   * 승인 (#172 item 15): an admin other than the requester approves the market's waiting request
+   * 승인 (#172 item 15): any admin, its requester included, approves the market's waiting request
    * `requestId`. Refused: `requestId` 'unknown' (no supplement request of this market), then
-   * APPROVAL_NOT_ALLOWED `retracted` or `decided` (no longer waiting) and `requester`; then, at the
+   * APPROVAL_NOT_ALLOWED `retracted` or `decided` (no longer waiting); then, at the
    * decision, everything the request was checked against again, since the market or the setting
    * may have moved — `status`, `closeAt` 'closed' (a request waiting at the close ends by a 반려
    * or a 철회 alone), `baseVersion` 'stale', `changes` 'unchanged' and the item rules, among them a
    * market PAUSED since refusing each changed item outside PAUSED_SUPPLEMENT_ITEMS (the close) on
    * its own path, 'fixed while paused'.
    *
-   * Then, with the guard opened for this market (`allowRuleSupplement`; migration 0053 refuses any
-   * other write of a versioned market's rules): the changed columns and, when the sources change,
-   * the `market_sources` rows (`replaceMarketSources`); `rule_version` one more, `updated_at` the
-   * decision instant and, when the lead close was checked at the setting's gap, that gap; the
-   * version (`insertRuleVersion`: the full text read back, the changed items, the reason and the
-   * review, the request, its requester, the approver as its maker, at the decision instant); one
-   * `rules_supplemented` event (the approver its actor, no status, payload
+   * Then, with the guard opened for this market (`allowRuleSupplement`; `markets_keep_rule_version`
+   * refuses any other write of a versioned market's rules): the changed columns and, when the
+   * sources change, the `market_sources` rows (`replaceMarketSources`); `rule_version` one more,
+   * `updated_at` the decision instant and, when the lead close was checked at the setting's gap,
+   * that gap; the version (`insertRuleVersion`: the full text read back, the changed items, the
+   * reason and the review, the request, its requester, the approver as its maker, at the decision
+   * instant); one `rules_supplemented` event (the approver its actor, no status, payload
    * MarketRulesSupplementedPayload); and `market_supplement_approve` with the approver's reason and
    * the market before and after (`snapshot`); then, last, when the supplement changed an item of
    * NOTIFIED_SUPPLEMENT_ITEMS (52-10, 54-7: a judgement item or the close — not the title or the
@@ -286,7 +274,7 @@ export class MarketSupplementService {
     const { market, closeMoved, at, notified } = await this.db.transaction(async (tx) => {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
-      const request = await this.decidable(tx, adminId, id, requestId);
+      const request = await this.decidable(tx, id, requestId);
       const now = await clockTimestamp(tx);
       const payload = supplementPayloadOf(request);
       assertSupplementable(current, now);
@@ -416,14 +404,14 @@ export class MarketSupplementService {
   }
 
   /**
-   * 반려 (#172 item 15): an admin other than the requester ends the market's waiting request
+   * 반려 (#172 item 15): any admin, its requester included, ends the market's waiting request
    * `requestId` with one of MARKET_SUPPLEMENT_REJECT_REASONS and a reason — `meaning_change` when
    * the change would alter the market's meaning, which goes to the pause procedure (#173 items
    * 3·4): the rejection pauses nothing, and an admin pauses the market for `basis_change` with its
    * own write (MarketPauseService, #114, ADR-0102) — in any status, so a request still waiting at
    * the close ends too. Refused as the
-   * approval is up to its decision: `requestId` 'unknown', APPROVAL_NOT_ALLOWED `retracted`,
-   * `decided` or `requester`. Writes `market_supplement_reject`; the market is unchanged, and
+   * approval is up to its decision: `requestId` 'unknown', APPROVAL_NOT_ALLOWED `retracted` or
+   * `decided`. Writes `market_supplement_reject`; the market is unchanged, and
    * nothing is published.
    */
   async reject(
@@ -435,7 +423,7 @@ export class MarketSupplementService {
     return this.db.transaction(async (tx) => {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
-      const request = await this.decidable(tx, adminId, id, requestId);
+      const request = await this.decidable(tx, id, requestId);
       const decided = await this.approvals.reject(adminId, request.id, body.reason, tx);
       await tx.insert(schema.adminActions).values({
         adminId,
@@ -482,7 +470,7 @@ export class MarketSupplementService {
     });
   }
 
-  /** `GET /admin/market-supplements` (규칙 보충 대기): `listMarketSupplements`, the oldest first. */
+  /** `GET /admin/market-supplements` (규칙 보충 승인 대기): `listMarketSupplements`, the oldest first. */
   list(query: CursorQuery): Promise<Page<AdminMarketSupplementItem>> {
     return listMarketSupplements(this.db, query);
   }
@@ -501,24 +489,16 @@ export class MarketSupplementService {
   }
 
   /**
-   * The request a decision names (`requestOf`), still waiting and not the deciding admin's, under
-   * the shared admin-roles lock the decision takes (the class's lock order, so the clock read
-   * after it follows every lock): APPROVAL_NOT_ALLOWED `retracted` or `decided` for one no longer
-   * waiting, then `requester` — as #78's decisions refuse a request no longer pending first. Every
-   * supplement write holds the market lock, so the status read is the one ApprovalService then
-   * decides on.
+   * The request a decision names (`requestOf`), still waiting, under the shared admin-roles lock
+   * the decision takes (the class's lock order, so the clock read after it follows every lock):
+   * APPROVAL_NOT_ALLOWED `retracted` or `decided` for one no longer waiting. Every supplement write
+   * holds the market lock, so the status read is the one ApprovalService then decides on.
    */
-  private async decidable(
-    tx: Tx,
-    adminId: string,
-    marketId: string,
-    requestId: string,
-  ): Promise<SupplementRequest> {
+  private async decidable(tx: Tx, marketId: string, requestId: string): Promise<SupplementRequest> {
     const request = await this.requestOf(tx, marketId, requestId);
     await lockAdminRoles(tx, 'shared');
     if (request.status === 'retracted') throw approvalNotAllowed('retracted');
     if (request.status !== 'pending') throw approvalNotAllowed('decided');
-    if (request.requestedBy === adminId) throw approvalNotAllowed('requester');
     return request;
   }
 
@@ -529,7 +509,7 @@ export class MarketSupplementService {
    * 'fixed while paused' (`fixedWhilePaused`), a switch condition with no fallback
    * (`fallbackCondition`), RULES_REQUIRED, the close in the future and not earlier ('cannot move
    * earlier while open', an instant: an earlier close is an early close, #173 item 4 — a pause and
-   * its approved next path, MarketPauseService), the order
+   * its next path, MarketPauseService), the order
    * (`assertTimeOrder`: A2 keeps the close at or before the scheduled judgement) and the lead close
    * (`assertLeadClose`) when the close or the announcement changes and the market has an
    * announcement — at the gap it was last checked against, else the setting's reading, which the
@@ -561,7 +541,7 @@ export class MarketSupplementService {
       if (closeAt.getTime() < row.closeAt.getTime()) {
         throw fieldError(
           'closeAt',
-          'The close time cannot move earlier: pause the market and ask for an early close instead',
+          'The close time cannot move earlier: pause the market and close it early instead',
           'cannot move earlier while open',
         );
       }
@@ -575,8 +555,8 @@ export class MarketSupplementService {
       (sentFields.has('closeAt') || sentFields.has('scheduledAnnouncementAt'))
     ) {
       // The gap the market's lead close was last checked against (the submission stores it, and
-      // the open keeps it); a market that has none — submitted while the setting was undecided,
-      // or opened before #22 — takes the reading now, and its approval keeps it from then on.
+      // the open keeps it); a market that has none — submitted while the setting was undecided —
+      // takes the reading now, and its approval keeps it from then on.
       const gap = row.leadCloseGapMinutes ?? (await this.markets.leadCloseGapSetting(tx));
       assertLeadClose(ruled, gap, sentFields);
       if (row.leadCloseGapMinutes === null) storeGap = gap;

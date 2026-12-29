@@ -86,7 +86,7 @@ export function toStartGrant(
  * (#58, OnboardingService.setNickname) calls `grantIn` in its own transaction once it has confirmed,
  * on the server, the account's consent, 본인확인 and nickname (D18, N02 §9); the worker pays the
  * grants that waited for an amount (`start_grant.pay`). Creating an account or signing in grants
- * nothing (migration 0031).
+ * nothing.
  *
  * One transaction per call (`grant`'s own, or the caller's for `grantIn`), its locks in the order of
  * ADR-0071 (본인확인 기록 → grant → balance):
@@ -108,7 +108,7 @@ export function toStartGrant(
  *
  * Operator accounts get it under the same conditions (decision 4 #70). The 운영 마켓메이커 account
  * (#115, ADR-0108) gets none: `grantIn` refuses it (FORBIDDEN) before step 2, and the database
- * refuses its grant row (`start_grants_human_account`, migration 0059).
+ * refuses its grant row (`start_grants_human_account`).
  *
  * Not trading profit (N02 §8): PnL lives on `positions` (realized_pnl_coin) and nothing that
  * computes it reads ledger entries.

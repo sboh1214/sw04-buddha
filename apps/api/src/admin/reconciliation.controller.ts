@@ -1,24 +1,20 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
-  decideReconciliationRecoveryBodySchema,
-  expectedAccountBodySchema,
   reconciliationHoldDetailSchema,
   reconciliationHoldsQuerySchema,
   reconciliationResultSchema,
   reconciliationResultsQuerySchema,
   reconciliationRunSchema,
-  requestReconciliationRecoveryBodySchema,
+  recoverReconciliationHoldBodySchema,
   runReconciliationBodySchema,
   uuidParamSchema,
-  type DecideReconciliationRecoveryBody,
-  type ExpectedAccountBody,
   type ReconciliationHoldDetail,
   type ReconciliationHoldsQuery,
   type ReconciliationResult,
   type ReconciliationResultsQuery,
   type ReconciliationRun,
-  type RequestReconciliationRecoveryBody,
+  type RecoverReconciliationHoldBody,
   type RunReconciliationBody,
 } from '@buddha/shared';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -32,7 +28,7 @@ import { OnboardedGuard } from '../onboarding/onboarded.guard.js';
 import { SESSION_SECURITY_SCHEME } from '../openapi/document.js';
 import { ReconciliationService } from './reconciliation.service.js';
 
-/** Evidence is admin-only. Every mutation records its action with the observed or approved work. */
+/** Evidence is admin-only. Every mutation records its action with the work it did. */
 @ApiTags('admin')
 @ApiCookieAuth(SESSION_SECURITY_SCHEME)
 @Controller('admin/reconciliation')
@@ -43,7 +39,8 @@ export class ReconciliationController {
   @Get('results')
   @ApiOperation({
     operationId: 'adminListReconciliationResults',
-    summary: 'List immutable reconciliation results, newest first, optionally for one target',
+    summary:
+      'List immutable reconciliation results, newest first, optionally for one target or one outcome',
   })
   @ApiPageOf(reconciliationResultSchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
@@ -58,7 +55,7 @@ export class ReconciliationController {
   @ApiOperation({
     operationId: 'adminListReconciliationHolds',
     summary:
-      'List reconciliation holds with their latest evidence and recovery requests; active holds by default',
+      'List reconciliation holds with their latest evidence and how each ended; active holds by default',
   })
   @ApiPageOf(reconciliationHoldDetailSchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
@@ -72,7 +69,7 @@ export class ReconciliationController {
   @Get('holds/:holdId')
   @ApiOperation({
     operationId: 'adminGetReconciliationHold',
-    summary: 'Read a hold, its latest check, target and recovery history',
+    summary: 'Read a hold, its latest check, its target and how it ended',
   })
   @ApiData(reconciliationHoldDetailSchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
@@ -98,107 +95,21 @@ export class ReconciliationController {
     return this.reconciliation.run(admin.id, body.target);
   }
 
-  @Post('holds/:holdId/recovery-requests')
+  @Post('holds/:holdId/recover')
   @HttpCode(200)
   @ApiOperation({
-    operationId: 'adminRequestReconciliationRecovery',
+    operationId: 'adminRecoverReconciliationHold',
     summary:
-      'Request recovery of a clean, active hold; paused markets use their existing resume or early-close approval',
+      'Recheck and recover an active hold at once, ending deferred orders; a paused market recovers with its resume or early close',
   })
   @ApiData(reconciliationHoldDetailSchema)
-  @ApiErrors(
-    'UNAUTHENTICATED',
-    'FORBIDDEN',
-    'ONBOARDING_REQUIRED',
-    'NOT_FOUND',
-    'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
-  )
-  request(
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
+  recover(
     @CurrentUser() admin: SessionUser,
     @Param('holdId', { schema: uuidParamSchema }) holdId: string,
-    @Body({ schema: requestReconciliationRecoveryBodySchema })
-    body: RequestReconciliationRecoveryBody,
+    @Body({ schema: recoverReconciliationHoldBodySchema }) body: RecoverReconciliationHoldBody,
   ): Promise<ReconciliationHoldDetail> {
     assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.reconciliation.request(admin.id, holdId, body.failureResultId, body.reason);
-  }
-
-  @Post('holds/:holdId/recovery-requests/:requestId/approve')
-  @HttpCode(200)
-  @ApiOperation({
-    operationId: 'adminApproveReconciliationRecovery',
-    summary:
-      'Recheck and recover a hold with another administrator’s approval, atomically ending deferred orders',
-  })
-  @ApiData(reconciliationHoldDetailSchema)
-  @ApiErrors(
-    'UNAUTHENTICATED',
-    'FORBIDDEN',
-    'ONBOARDING_REQUIRED',
-    'NOT_FOUND',
-    'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
-  )
-  approve(
-    @CurrentUser() admin: SessionUser,
-    @Param('holdId', { schema: uuidParamSchema }) holdId: string,
-    @Param('requestId', { schema: uuidParamSchema }) requestId: string,
-    @Body({ schema: decideReconciliationRecoveryBodySchema })
-    body: DecideReconciliationRecoveryBody,
-  ): Promise<ReconciliationHoldDetail> {
-    assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.reconciliation.approve(admin.id, holdId, requestId, body.reason);
-  }
-
-  @Post('holds/:holdId/recovery-requests/:requestId/reject')
-  @HttpCode(200)
-  @ApiOperation({
-    operationId: 'adminRejectReconciliationRecovery',
-    summary: 'Reject another administrator’s pending recovery request without releasing the hold',
-  })
-  @ApiData(reconciliationHoldDetailSchema)
-  @ApiErrors(
-    'UNAUTHENTICATED',
-    'FORBIDDEN',
-    'ONBOARDING_REQUIRED',
-    'NOT_FOUND',
-    'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
-  )
-  reject(
-    @CurrentUser() admin: SessionUser,
-    @Param('holdId', { schema: uuidParamSchema }) holdId: string,
-    @Param('requestId', { schema: uuidParamSchema }) requestId: string,
-    @Body({ schema: decideReconciliationRecoveryBodySchema })
-    body: DecideReconciliationRecoveryBody,
-  ): Promise<ReconciliationHoldDetail> {
-    assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.reconciliation.reject(admin.id, holdId, requestId, body.reason);
-  }
-
-  @Post('holds/:holdId/recovery-requests/:requestId/retract')
-  @HttpCode(200)
-  @ApiOperation({
-    operationId: 'adminRetractReconciliationRecovery',
-    summary: 'Retract the acting administrator’s pending recovery request',
-  })
-  @ApiData(reconciliationHoldDetailSchema)
-  @ApiErrors(
-    'UNAUTHENTICATED',
-    'FORBIDDEN',
-    'ONBOARDING_REQUIRED',
-    'NOT_FOUND',
-    'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
-  )
-  retract(
-    @CurrentUser() admin: SessionUser,
-    @Param('holdId', { schema: uuidParamSchema }) holdId: string,
-    @Param('requestId', { schema: uuidParamSchema }) requestId: string,
-    @Body({ schema: expectedAccountBodySchema }) body: ExpectedAccountBody,
-  ): Promise<ReconciliationHoldDetail> {
-    assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.reconciliation.retract(admin.id, holdId, requestId);
+    return this.reconciliation.recover(admin.id, holdId, body.failureResultId, body.reason);
   }
 }

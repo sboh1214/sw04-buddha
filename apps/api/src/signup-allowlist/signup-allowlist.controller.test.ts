@@ -5,9 +5,9 @@
  * - the admins' list: one admin adds numbers (one bad line refuses them all, one on the list
  *   already is skipped) and removes one, each with a reason recorded in the same transaction, the
  *   records naming entry ids and counts and never a number (330-1, 330-8); the last entry is never
- *   removed one by one, and two removals of the last two at once leave one (I2); emptying the list
- *   is a request another admin approves — deleting every entry in the same transaction — or
- *   rejects, or its requester retracts (330-2, 330-4); the summary #149 reads (330-9);
+ *   removed one by one, and two removals of the last two at once leave one (I2); one admin
+ *   empties the list with a reason and the typed confirmation (330-2, 330-4); the summary #149
+ *   reads (330-9);
  * - the confirmation: a number off a non-empty list is refused after its code matched and the
  *   number was found free (`not_listed`, 330-5), writing nothing, for an account an email sign-up
  *   made and one a social sign-in made alike (133-7); a listed one passes through the nickname
@@ -23,11 +23,10 @@ import {
   meSchema,
   phoneVerificationCodeSentSchema,
   signupAllowlistAddResultSchema,
-  signupAllowlistClearWriteSchema,
   signupAllowlistSchema,
   type ErrorCode,
 } from '@buddha/shared';
-import { and, eq, inArray } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { type LightMyRequestResponse } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -94,16 +93,12 @@ describe.skipIf(!hasTestInfra)(
     }
     const remove = (phone: string, who = admin, reason = '참여 취소') =>
       post('/remove', who, { phone, reason });
-    const requestClear = (who = admin, body: Record<string, unknown> = {}) =>
-      post('/clear-requests', who, {
+    const clear = (who = admin, body: Record<string, unknown> = {}) =>
+      post('/clear', who, {
         reason: '공개 출시',
         confirmation: SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION,
         ...body,
       });
-    const clearWrite = (res: LightMyRequestResponse) => {
-      expect(res.statusCode, res.body).toBe(200);
-      return signupAllowlistClearWriteSchema.parse(res.json<{ data: unknown }>().data);
-    };
     function refusal(res: LightMyRequestResponse, status: number, code: ErrorCode) {
       expect({ status: res.statusCode, body: res.body }).toMatchObject({ status });
       const { error } = errorEnvelopeSchema.parse(res.json());
@@ -393,132 +388,51 @@ describe.skipIf(!hasTestInfra)(
     });
 
     describe('the clear (330-2, 330-4)', () => {
-      it('empties the list once another admin approves, and records both steps', async () => {
+      it('empties the list at once for one admin, the only one there is, and records it', async () => {
+        await t.db
+          .update(schema.profiles)
+          .set({ role: 'user' })
+          .where(eq(schema.profiles.userId, second.id));
         await add([LISTED, OTHER_LISTED]);
-        const asked = clearWrite(await requestClear());
-        expect(asked.request).toMatchObject({
-          status: 'pending',
-          requestedBy: { id: admin.id },
-          reason: '공개 출시',
-        });
-        expect(asked.allowlist.pendingClear?.id).toBe(asked.request.id);
-        expect(await rows()).toHaveLength(2);
-        // Its requester decides nothing of it.
-        expect(
-          refusal(
-            await post(`/clear-requests/${asked.request.id}/approve`, admin, { reason: '승인' }),
-            409,
-            'APPROVAL_NOT_ALLOWED',
-          ),
-        ).toEqual([{ path: ['request'], message: 'requester' }]);
-        const done = clearWrite(
-          await post(`/clear-requests/${asked.request.id}/approve`, second, { reason: '승인' }),
-        );
-        expect(done.request).toMatchObject({ status: 'approved', decidedBy: { id: second.id } });
-        expect(done.allowlist).toMatchObject({
+        const res = await clear();
+        expect(res.statusCode, res.body).toBe(200);
+        expect(signupAllowlistSchema.parse(res.json<{ data: unknown }>().data)).toMatchObject({
           entries: [],
           summary: { entryCount: 0 },
-          pendingClear: null,
         });
         expect(await rows()).toEqual([]);
-        expect(await records('signup_allowlist_clear_request')).toMatchObject([
+        expect(await records('signup_allowlist_clear')).toMatchObject([
           {
             adminId: admin.id,
-            payload: { approvalId: asked.request.id, entryCount: 2, reason: '공개 출시' },
+            targetType: 'signup_allowlist',
+            targetId: null,
+            payload: { entryCount: 2, reason: '공개 출시' },
           },
         ]);
-        expect(await records('signup_allowlist_clear_approve')).toMatchObject([
-          {
-            adminId: second.id,
-            payload: { approvalId: asked.request.id, entryCount: 2, reason: '승인' },
-          },
-        ]);
+        expect(await t.db.select().from(schema.approvalRequests)).toEqual([]);
         // Public launch: anyone verifies again.
         const account = await emailMember();
         expect((await confirm(account, await codeFor(account, UNLISTED))).statusCode).toBe(200);
       });
 
-      it('keeps the list on a rejection or a retraction, one request waiting at a time', async () => {
-        await add([LISTED]);
-        const asked = clearWrite(await requestClear());
-        expect(refusal(await requestClear(second), 409, 'SIGNUP_ALLOWLIST_NOT_ALLOWED')).toEqual({
-          reason: 'clear_pending',
-        });
-        const rejected = clearWrite(
-          await post(`/clear-requests/${asked.request.id}/reject`, second, {
-            reason: '아직 이르다',
-          }),
-        );
-        expect(rejected.request).toMatchObject({
-          status: 'rejected',
-          decisionReason: '아직 이르다',
-        });
-        expect(rejected.allowlist.pendingClear).toBeNull();
-        const again = clearWrite(await requestClear());
-        // Only its requester retracts it.
-        refusal(
-          await post(`/clear-requests/${again.request.id}/retract`, second),
-          409,
-          'APPROVAL_NOT_ALLOWED',
-        );
-        const retracted = clearWrite(
-          await post(`/clear-requests/${again.request.id}/retract`, admin),
-        );
-        expect(retracted.request.status).toBe('retracted');
-        expect(await rows()).toHaveLength(1);
-        expect(await records('signup_allowlist_clear_reject')).toMatchObject([
-          { adminId: second.id, payload: { approvalId: asked.request.id, reason: '아직 이르다' } },
-        ]);
-        expect(await records('signup_allowlist_clear_retract')).toMatchObject([
-          { adminId: admin.id, payload: { approvalId: again.request.id } },
-        ]);
+      it('clears once when two admins do it together', async () => {
+        await add([LISTED, OTHER_LISTED]);
+        const answers = await Promise.all([clear(), clear(second)]);
+        expect(answers.map((res) => res.statusCode).sort()).toEqual([200, 409]);
+        const refused = answers.find((res) => res.statusCode === 409)!;
+        expect(refusal(refused, 409, 'SIGNUP_ALLOWLIST_NOT_ALLOWED')).toEqual({ reason: 'empty' });
+        expect(await records('signup_allowlist_clear')).toHaveLength(1);
       });
 
-      it('refuses a clear of an empty list, without the confirmation, and with no other admin', async () => {
-        expect(refusal(await requestClear(), 409, 'SIGNUP_ALLOWLIST_NOT_ALLOWED')).toEqual({
+      it('refuses a clear of an empty list, and one without the confirmation or a reason', async () => {
+        expect(refusal(await clear(), 409, 'SIGNUP_ALLOWLIST_NOT_ALLOWED')).toEqual({
           reason: 'empty',
         });
         await add([LISTED]);
-        refusal(await requestClear(admin, { confirmation: '비우기' }), 400, 'VALIDATION_ERROR');
-        await t.db
-          .update(schema.profiles)
-          .set({ role: 'user' })
-          .where(eq(schema.profiles.userId, second.id));
-        await t.app.get(AdminGuard).invalidate(second.id);
-        expect(refusal(await requestClear(), 409, 'APPROVAL_NOT_ALLOWED')).toEqual([
-          { path: ['request'], message: 'no_decider' },
-        ]);
-        expect(await t.db.select().from(schema.approvalRequests)).toEqual([]);
-      });
-
-      it('decides only its own kind of request', async () => {
-        await add([LISTED]);
-        const [other] = await t.db
-          .insert(schema.approvalRequests)
-          .values({
-            kind: 'treasury_issue',
-            requestedBy: admin.id,
-            requestReason: '다른 요청',
-            requestedAt: new Date(),
-          })
-          .returning();
-        refusal(
-          await post(`/clear-requests/${other!.id}/approve`, second, { reason: '승인' }),
-          404,
-          'NOT_FOUND',
-        );
-        expect(
-          await t.db
-            .select()
-            .from(schema.approvalRequests)
-            .where(
-              and(
-                eq(schema.approvalRequests.id, other!.id),
-                inArray(schema.approvalRequests.status, ['pending']),
-              ),
-            ),
-        ).toHaveLength(1);
+        refusal(await clear(admin, { confirmation: '비우기' }), 400, 'VALIDATION_ERROR');
+        refusal(await clear(admin, { reason: ' ' }), 400, 'VALIDATION_ERROR');
         expect(await rows()).toHaveLength(1);
+        expect(await records('signup_allowlist_clear')).toEqual([]);
       });
     });
 
@@ -527,6 +441,7 @@ describe.skipIf(!hasTestInfra)(
         const member = await emailMember();
         refusal(await get(member), 403, 'FORBIDDEN');
         refusal(await post('', member, { phones: [LISTED], reason: 'x' }), 403, 'FORBIDDEN');
+        refusal(await clear(member), 403, 'FORBIDDEN');
         const anonymous = await t.app.inject({ method: 'GET', url: BASE });
         refusal(anonymous, 401, 'UNAUTHENTICATED');
         expect(await rows()).toEqual([]);
@@ -541,6 +456,9 @@ describe.skipIf(!hasTestInfra)(
         });
         refusal(res, 403, 'FORBIDDEN');
         expect(await rows()).toEqual([]);
+        await add([LISTED]);
+        refusal(await clear(admin, { expectedAccountId: second.id }), 403, 'FORBIDDEN');
+        expect(await rows()).toHaveLength(1);
       });
     });
   },

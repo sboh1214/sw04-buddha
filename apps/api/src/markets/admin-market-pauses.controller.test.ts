@@ -3,28 +3,34 @@
  * 조기 결과의 공개 시각', the owner's answers Q1·Q2 of 2026-11-02) through the admin routes against
  * the docker `test` profile: a pause by one admin — the `paused` event, the pause row, the record,
  * the published status, the close job kept, anonymous public facts (#24) — and refused for the body, the
- * status, the close by the clock and a publication instant after it; a next path asked for —
- * changing nothing — and refused for the status, the close, a pause ended since (the one its
- * author saw is named), one waiting, no decider and what the pause's reason allows (판정 불가: the
- * early close alone); approved by another admin — 재개 back to
- * OPEN, 조기 마감 to CLOSED with the scheduled close kept and its job cancelled, each reason and
- * review (Q1, Q2) — or to CANCELLED when no person filled (#20, ADR-0117: the result type empty,
- * the judgement refused) — and refused for a request no longer waiting, its requester, a market
- * closed at its close by the worker, its close come and a pause since ended; rejected and retracted
- * in any status; two pauses in a row; two writes at once; the 일시 중단 결정 대기 queue; the admin on
- * screen; and the PATCH of a paused market (category and tags, never a version item). The removed
+ * status, the close by the clock and a publication instant after it; its next path taken by one
+ * admin, whoever paused — 재개 back to OPEN, 조기 마감 to CLOSED with the scheduled close kept and
+ * its job cancelled, each reason and review (Q1, Q2) — or to CANCELLED when no person filled (#20,
+ * ADR-0117: the result type empty, the judgement refused) — with the approval request, the event,
+ * the pause's end and the record, and refused for the status, the close, a pause ended since (the
+ * one its author saw is named) and what the pause's reason allows (판정 불가 and an early result:
+ * the early close alone); a market held for its ledger recovered by a fresh passing check in the
+ * same write, refused while the check finds a difference; two pauses in a row; two writes at once;
+ * the admin on screen; and the PATCH of a paused market (category and tags, never a version item).
+ * The removed
  * one-admin close is admin-markets.controller.test's. And the resting orders (#178, ADR-0113): a
  * pause cancels every one of the market's — people's and the 운영 마켓메이커's — as 일시 중단 at its
- * instant, a refused one none; a `ledger_failure` pause none (an owner's cancel refused), until the
- * approval of its 재개 or 조기 마감 cancels them before the status changes. And the 거래 notices
- * (#134, ADR-0158): one `orders_cancelled` per member and pause or approved end, one
+ * instant, a refused one none; a `ledger_failure` pause none (an owner's cancel refused), until
+ * its 재개 or 조기 마감 cancels them before the status changes. And the 거래 notices
+ * (#134, ADR-0158): one `orders_cancelled` per member and pause or its end, one
  * `orders_expired` per member at an early close, none for the 운영 마켓메이커, a refusal or a
  * `ledger_failure` pause, signalled after COMMIT; a crossing fill first keeps its own notice, and
  * a partly filled order's cancel is a notice apart. And 수신 설정 (#56, ADR-0162): the pause's one
  * call filtered per notice by each member's own settings. Skips when TEST_* are unset.
  */
 import { randomUUID } from 'node:crypto';
-import { clockTimestamp, lockMarket, marketMakerAccountId, schema } from '@buddha/db';
+import {
+  clockTimestamp,
+  lockMarket,
+  marketMakerAccountId,
+  runMarketReconciliation,
+  schema,
+} from '@buddha/db';
 import {
   balanceOf,
   checkOrderInvariants,
@@ -33,23 +39,22 @@ import {
   createCategory,
   createFill,
   createMarket,
-  createMarketPause,
   createModerationAction,
   createOpenedMarket,
-  createPauseDecision,
   createPausedMarket,
   createStartGrant,
-  createSupplementRequest,
+  createUser,
   createWatch,
   fundMarketMakerFunds,
   ledgerAccountBalance,
+  mintTestPairs,
   openOrderIntake,
   placeTestOrder,
-  resumeMarket,
+  setBotQuoteTiming,
   setReleaseSetting,
+  withLedgerGuardsOff,
 } from '@buddha/db/test';
 import {
-  BOT_ORDER_TTL_SECONDS_SETTING,
   MARKET_NO_FILL_CANCEL_REASON,
   MARKET_PAUSE_DECISION_APPROVAL_KIND,
   floorToMinute,
@@ -59,7 +64,6 @@ import {
   orderSchema,
   placeOrderResultSchema,
   type AdminMarket,
-  type AdminMarketPauseDecisionItem,
   type Market,
   type Notification,
   type Order,
@@ -68,7 +72,7 @@ import {
   type MarketPausePath,
 } from '@buddha/shared';
 import { Queue } from 'bullmq';
-import { and, asc, count, desc, eq, ne } from 'drizzle-orm';
+import { and, asc, count, desc, eq } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -84,8 +88,8 @@ const MINUTE_MS = 60_000;
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
-/** A well-formed request id that names no request. */
-const NO_REQUEST = '0b6f6a3e-2c1d-4c8e-9f0a-1b2c3d4e5f60';
+/** A well-formed id that names no market. */
+const NO_MARKET = '0b6f6a3e-2c1d-4c8e-9f0a-1b2c3d4e5f60';
 /** A well-formed pause id that names no pause. */
 const NO_PAUSE = '5c2e8b1d-7a3f-4e6b-8d0c-2f1a3b4c5d6e';
 
@@ -96,7 +100,6 @@ type ErrorBody = {
     details?: { path: (string | number)[]; message: string }[];
   };
 };
-type QueuePage = { data: AdminMarketPauseDecisionItem[]; meta: { nextCursor: string | null } };
 type Res = { statusCode: number; json: <U>() => U; body: string };
 
 /** An ISO instant, `ms` from the epoch. */
@@ -106,18 +109,15 @@ const week = () => floorToMinute(Date.now()) + 7 * DAY_MS;
 
 const NOTE = '사건 일정이 바뀌어 판정 기준을 검토한다.';
 const REASON = '검토를 마쳤다.';
-const APPROVAL = '요청한 경로가 맞다.';
 
 describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
   let t: TestApp;
   /** The worker's view of the `markets` queue: a plain Queue on its own client. */
   let inspector: Redis;
   let jobQueue: Queue;
-  /** Pauses the markets and asks for their next paths unless a test says otherwise. */
-  let asker: TestUser;
-  /** Decides them. */
-  let approver: TestUser;
-  let third: TestUser;
+  /** Pauses the markets and takes their next paths unless a test says otherwise. */
+  let admin: TestUser;
+  let otherAdmin: TestUser;
   let category: { id: number; slug: string };
 
   beforeAll(async () => {
@@ -146,9 +146,8 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
   beforeEach(async () => {
     await t.reset();
     await jobQueue.obliterate({ force: true });
-    asker = await makeAdmin();
-    approver = await makeAdmin();
-    third = await makeAdmin();
+    admin = await makeAdmin();
+    otherAdmin = await makeAdmin();
     category = await createCategory(t.db, { slug: 'economy', nameKo: '경제' });
   });
 
@@ -174,7 +173,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       headers: { ...jsonHeaders, cookie: who.cookie },
       payload: { expectedAccountId: who.id, ...payload },
     });
-  const get = (url: string, who: TestUser = asker) =>
+  const get = (url: string, who: TestUser = admin) =>
     t.app.inject({ method: 'GET', url, headers: { cookie: who.cookie } });
 
   const marketUrl = (id: string) => `/api/v1/admin/markets/${id}`;
@@ -186,10 +185,10 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     publicNoticeConfirmed: true,
     nextNoticeAt: iso(Date.now() + HOUR_MS),
   });
-  const append = (id: string, body: Record<string, unknown>, who = asker) =>
+  const append = (id: string, body: Record<string, unknown>, who = admin) =>
     post(`${marketUrl(id)}/pause-notices`, who, body);
   /** 거래 일시 중단: a basis change and the note unless the payload says otherwise. */
-  const pause = (id: string, who: TestUser = asker, payload: Record<string, unknown> = {}) =>
+  const pause = (id: string, who: TestUser = admin, payload: Record<string, unknown> = {}) =>
     post(`${marketUrl(id)}/pause`, who, {
       publicNoticeConfirmed: true,
       nextNoticeAt: iso(Date.now() + HOUR_MS),
@@ -198,13 +197,13 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       ...payload,
     });
   /**
-   * 다음 경로 요청: `decision` holds the path and, for a basis change, the review result. It names
-   * the pause the admin detail shows its author (`shownPause`) unless the payload names another.
+   * 재개 or 조기 마감: `decision` holds the path and, for a basis change, the review result. It names
+   * the pause the admin detail shows (`shownPause`) unless the payload names another.
    */
-  const requestDecision = async (
+  const decide = async (
     id: string,
     decision: Record<string, unknown>,
-    who: TestUser = asker,
+    who: TestUser = admin,
     payload: Record<string, unknown> = {},
   ) =>
     post(decisionsUrl(id), who, {
@@ -213,32 +212,16 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       ...decision,
       ...payload,
     });
-  const approve = (
-    id: string,
-    requestId: string,
-    who: TestUser = approver,
-    payload: Record<string, unknown> = {},
-  ) => post(`${decisionsUrl(id)}/${requestId}/approve`, who, { reason: APPROVAL, ...payload });
-  const reject = (
-    id: string,
-    requestId: string,
-    who: TestUser = approver,
-    payload: Record<string, unknown> = {},
-  ) => post(`${decisionsUrl(id)}/${requestId}/reject`, who, { reason: '아직 이르다.', ...payload });
-  const retract = (id: string, requestId: string, who: TestUser = asker) =>
-    post(`${decisionsUrl(id)}/${requestId}/retract`, who);
-  const queue = (query = '', who: TestUser = asker) =>
-    get(`/api/v1/admin/market-pause-decisions${query}`, who);
   const publicDetail = (id: string) =>
     t.app.inject({ method: 'GET', url: `/api/v1/markets/${id}` });
 
   /**
    * A market opened at its scheduled open as the worker leaves it (`createOpenedMarket`: rule v1
-   * recorded), created by `asker`, closing a week ahead unless `input` says otherwise.
+   * recorded), created by `admin`, closing a week ahead unless `input` says otherwise.
    */
   async function opened(input: Parameters<typeof createOpenedMarket>[1] = {}) {
     const { market } = await createOpenedMarket(t.db, {
-      createdBy: asker.id,
+      createdBy: admin.id,
       categoryId: category.id,
       tags: ['중단'],
       closeAt: new Date(week()),
@@ -246,14 +229,14 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     });
     return market;
   }
-  /** `opened`'s market paused by `asker` for a basis change unless `input` says otherwise. */
+  /** `opened`'s market paused by `admin` for a basis change unless `input` says otherwise. */
   async function paused(input: Parameters<typeof createPausedMarket>[1] = {}) {
     return createPausedMarket(t.db, {
-      createdBy: asker.id,
+      createdBy: admin.id,
       categoryId: category.id,
       tags: ['중단'],
       closeAt: new Date(week()),
-      by: asker.id,
+      by: admin.id,
       ...input,
     });
   }
@@ -298,12 +281,6 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     });
     expect(errorOf(res).code).toBe('VALIDATION_ERROR');
   }
-  /** APPROVAL_NOT_ALLOWED with `reason`. */
-  function expectNotAllowed(res: Res, reason: string) {
-    expect(res.statusCode).toBe(409);
-    expect(errorOf(res).code).toBe('APPROVAL_NOT_ALLOWED');
-    expect(errorOf(res).details).toEqual([{ path: ['request'], message: reason }]);
-  }
 
   async function marketRow(id: string) {
     const [row] = await t.db.select().from(schema.markets).where(eq(schema.markets.id, id));
@@ -325,7 +302,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       .orderBy(desc(schema.marketPauses.pausedAt));
   }
   /**
-   * The pause a request's author saw, as the admin detail shows it (`pause.history[0]`): the
+   * The pause a decision's author saw, as the admin detail shows it (`pause.history[0]`): the
    * market's newest pause — the lasting one while it is PAUSED — or, for a market never paused, a
    * well-formed id naming none.
    */
@@ -333,7 +310,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     const [newest] = await pausesOf(marketId);
     return newest?.id ?? NO_PAUSE;
   }
-  /** The market's next-path requests, oldest first. */
+  /** The market's next-path approval requests, oldest first. */
   async function requestsFor(marketId: string) {
     return t.db
       .select()
@@ -345,12 +322,6 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         ),
       )
       .orderBy(asc(schema.approvalRequests.requestedAt));
-  }
-  /** The market's waiting next-path request's id. */
-  async function pendingId(marketId: string) {
-    const pending = (await requestsFor(marketId)).filter((row) => row.status === 'pending');
-    expect(pending).toHaveLength(1);
-    return pending[0]!.id;
   }
   /** The market's pause records, oldest first. */
   async function pauseActionsFor(marketId: string) {
@@ -386,7 +357,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     };
     await listening(market.id, async (received) => {
       for (const publicNoticeConfirmed of [undefined, false, 'true']) {
-        const res = await pause(market.id, asker, { publicNoticeConfirmed });
+        const res = await pause(market.id, admin, { publicNoticeConfirmed });
         expect(res.statusCode, res.body).toBe(400);
         expect(errorOf(res)).toMatchObject({
           code: 'VALIDATION_ERROR',
@@ -410,7 +381,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     await t.app.get(MarketJobs).scheduleClose(market.id, market.closeAt, new Date());
     await listening(market.id, async (received) => {
       const nextNoticeAt = iso(Date.now() + HOUR_MS);
-      const res = await pause(market.id, asker, { note: `  ${NOTE}  `, nextNoticeAt });
+      const res = await pause(market.id, admin, { note: `  ${NOTE}  `, nextNoticeAt });
       expect(res.statusCode).toBe(200);
       const answer = detail(res);
       const [row] = await pausesOf(market.id);
@@ -423,14 +394,13 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       ]);
       const event = events.at(-1)!;
       expect(event).toMatchObject({
-        actorId: asker.id,
+        actorId: admin.id,
         fromStatus: 'open',
         toStatus: 'paused',
         payload: {
           pauseId: row!.id,
           reason: 'basis_change',
           resultPublishedAt: null,
-          notePublic: true,
         },
       });
       expect(row).toMatchObject({
@@ -439,7 +409,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         note: NOTE,
         resultPublishedAt: null,
         pausedAt: event.createdAt,
-        pausedBy: asker.id,
+        pausedBy: admin.id,
         pauseEventId: event.id,
         reviewResult: null,
         endKind: null,
@@ -456,9 +426,8 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         closeAt: market.closeAt.toISOString(),
         ruleVersion: 1,
       });
-      expect(answer.events[0]).toMatchObject({ type: 'paused', actorId: asker.id });
+      expect(answer.events[0]).toMatchObject({ type: 'paused', actorId: admin.id });
       expect(answer.pause).toEqual({
-        noticesSupported: true,
         history: [
           {
             id: row!.id,
@@ -467,15 +436,14 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
             resultPublishedAt: null,
             pausedAt: at,
             notices: [{ revision: 1, note: NOTE, confirmedAt: at, nextNoticeAt }],
-            pausedBy: await actorOf(asker),
+            pausedBy: await actorOf(admin),
             reviewResult: null,
             endKind: null,
             endedAt: null,
             endedBy: null,
+            endReason: null,
           },
         ],
-        pending: null,
-        log: [],
       });
       // The market's times stay: the close still comes at `close_at` (#173 item 3), and `open_at`
       // is the open's.
@@ -488,7 +456,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       const actions = await pauseActionsFor(market.id);
       expect(actions).toHaveLength(1);
       expect(actions[0]).toMatchObject({
-        adminId: asker.id,
+        adminId: admin.id,
         type: 'market_pause',
         targetType: 'market',
         createdAt: event.createdAt,
@@ -531,14 +499,14 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         pausedAt: publicPause!.pausedAt.toISOString(),
       }),
     ]);
-    expect(pub.body).not.toContain(asker.id);
+    expect(pub.body).not.toContain(admin.id);
   });
 
   it('records an early result’s publication instant, in UTC, on the pause and its event', async () => {
     const market = await opened();
     // Ninety minutes before the pause, as the admin entered it in KST (the screen's).
     const publishedAt = new Date(Date.now() - 90 * MINUTE_MS + 123);
-    const res = await pause(market.id, third, {
+    const res = await pause(market.id, otherAdmin, {
       reason: 'early_result',
       note: '결과가 마감 전에 발표되었다.',
       resultPublishedAt: publishedAt.toISOString(),
@@ -549,13 +517,12 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     expect(detail(res).pause.history[0]).toMatchObject({
       reason: 'early_result',
       resultPublishedAt: publishedAt.toISOString(),
-      pausedBy: await actorOf(third),
+      pausedBy: await actorOf(otherAdmin),
     });
     expect((await eventsFor(market.id)).at(-1)!.payload).toEqual({
       pauseId: row!.id,
       reason: 'early_result',
       resultPublishedAt: publishedAt.toISOString(),
-      notePublic: true,
     });
     expect((await pauseActionsFor(market.id))[0]!.payload).toMatchObject({
       reason: 'early_result',
@@ -563,7 +530,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     });
     // Any other reason records none.
     const other = await opened();
-    const now = await pause(other.id, asker, { reason: 'ledger_failure' });
+    const now = await pause(other.id, admin, { reason: 'ledger_failure' });
     expect(now.statusCode).toBe(200);
     expect(detail(now).pause.history[0]).toMatchObject({
       reason: 'ledger_failure',
@@ -593,7 +560,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       [{ reason: 'early_result', resultPublishedAt: '어제 저녁' }, 'resultPublishedAt', null],
     ];
     for (const [payload, path, message] of cases) {
-      const res = await pause(market.id, asker, payload);
+      const res = await pause(market.id, admin, payload);
       expect({ payload, status: res.statusCode }).toEqual({ payload, status: 400 });
       const details = errorOf(res).details ?? [];
       expect(details.map((issue) => issue.path)).toEqual([[path]]);
@@ -611,13 +578,13 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       'cancelled',
     ] as const) {
       const other = await createMarket(t.db, {
-        createdBy: asker.id,
+        createdBy: admin.id,
         categoryId: category.id,
         status,
         closeAt: new Date(Date.now() - MINUTE_MS),
       });
       expectRefused(
-        await pause(other.id, asker, { nextNoticeAt: iso(Date.now() - MINUTE_MS) }),
+        await pause(other.id, admin, { nextNoticeAt: iso(Date.now() - MINUTE_MS) }),
         'status',
         'not open',
       );
@@ -626,13 +593,13 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     // Its close has come, by the clock, while the worker has not closed it (A-M3-31): before the
     // publication instant.
     const late = await createMarket(t.db, {
-      createdBy: asker.id,
+      createdBy: admin.id,
       categoryId: category.id,
       status: 'open',
       closeAt: new Date(Date.now() - MINUTE_MS),
     });
     expectRefused(
-      await pause(late.id, asker, {
+      await pause(late.id, admin, {
         reason: 'early_result',
         resultPublishedAt: iso(Date.now() + HOUR_MS),
         nextNoticeAt: iso(Date.now() - MINUTE_MS),
@@ -642,7 +609,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     );
     // Published after the pause (the database clock's instant).
     expectRefused(
-      await pause(market.id, asker, {
+      await pause(market.id, admin, {
         reason: 'early_result',
         resultPublishedAt: iso(Date.now() + HOUR_MS),
         nextNoticeAt: iso(Date.now() - MINUTE_MS),
@@ -663,18 +630,18 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     ]);
     // A paused market is paused again by nobody: its next path is the way on.
     expect((await pause(market.id)).statusCode).toBe(200);
-    expectRefused(await pause(market.id, third), 'status', 'not open');
+    expectRefused(await pause(market.id, otherAdmin), 'status', 'not open');
     expect(await pausesOf(market.id)).toHaveLength(1);
     // Unknown market.
-    expect((await pause(NO_REQUEST)).statusCode).toBe(404);
+    expect((await pause(NO_MARKET)).statusCode).toBe(404);
   });
 
   // --- pause notices (#462) -------------------------------------------------------------------
   it('publishes a manual ledger pause and each confirmed revision, preserving the original and the status key', async () => {
     const market = await opened();
-    await createWatch(t.db, { userId: third.id, marketId: market.id });
+    await createWatch(t.db, { userId: otherAdmin.id, marketId: market.id });
     const firstAt = iso(Date.now() + HOUR_MS);
-    const initial = await pause(market.id, asker, {
+    const initial = await pause(market.id, admin, {
       reason: 'ledger_failure',
       nextNoticeAt: firstAt,
     });
@@ -693,9 +660,9 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       deliveries.push((await pauseActionsFor(market.id)).length);
     });
     try {
-      const res = await append(market.id, { ...body, note: `  ${body.note}  ` }, approver);
+      const res = await append(market.id, { ...body, note: `  ${body.note}  ` }, otherAdmin);
       expect(res.statusCode, res.body).toBe(200);
-      const [latest, prior] = detail(res).pause.history[0]!.notices!;
+      const [latest, prior] = detail(res).pause.history[0]!.notices;
       expect(prior).toEqual(first);
       const [, action] = await pauseActionsFor(market.id);
       expect(latest).toEqual({
@@ -705,7 +672,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         nextNoticeAt: body.nextNoticeAt,
       });
       expect(action).toMatchObject({
-        adminId: approver.id,
+        adminId: otherAdmin.id,
         type: 'market_pause_notice',
         targetType: 'market',
         targetId: market.id,
@@ -721,7 +688,14 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       expect(history).toEqual(detail(res).judgingRecord.pauses);
       expect(history[0]).toMatchObject({ note: NOTE, notices: [latest, first] });
       expect(history[0]!.notices).toEqual([latest, first]);
-      for (const secret of [current.id, asker.id, approver.id, action!.id, 'adminId', 'pauseId']) {
+      for (const secret of [
+        current.id,
+        admin.id,
+        otherAdmin.id,
+        action!.id,
+        'adminId',
+        'pauseId',
+      ]) {
         expect(pub.body).not.toContain(secret);
       }
       expect(await eventsFor(market.id)).toEqual(events);
@@ -745,28 +719,24 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     }
   });
 
-  it('updates a legacy pause without exposing its old private note or disturbing a pending decision', async () => {
-    const secret = `비공개 ${randomUUID()}`;
-    const { market, pause: current } = await paused({ note: secret });
-    const request = await requestDecision(market.id, { path: 'resume', reviewResult: 'judgeable' });
-    expect(request.statusCode).toBe(200);
+  it('adds the first notice of a pause that had none, then refuses one of a pause that ended or was replaced', async () => {
+    const { market, pause: current } = await paused();
     const body = noticeBody(current.id);
     const res = await append(market.id, body);
     expect(res.statusCode, res.body).toBe(200);
-    expect(detail(res).pause.pending).toEqual(detail(request).pause.pending);
-    expect(detail(res).pause.history[0]?.note).toBe(secret);
     const pub = await publicDetail(market.slug);
-    expect(pub.body).not.toContain(secret);
     expect(data<Market>(pub).judgingRecord.pauses[0]).toMatchObject({
-      note: null,
+      note: current.note,
       notices: [{ revision: 1, note: body.note, nextNoticeAt: body.nextNoticeAt }],
     });
-    expect((await approve(market.id, await pendingId(market.id))).statusCode).toBe(200);
+    expect(
+      (await decide(market.id, { path: 'resume', reviewResult: 'judgeable' })).statusCode,
+    ).toBe(200);
     expectRefused(await append(market.id, noticeBody(current.id, 1)), 'status', 'not paused');
     expect((await pause(market.id)).statusCode).toBe(200);
     expectRefused(await append(market.id, noticeBody(current.id, 1)), 'pause', 'stale');
     const renewed = data<Market>(await publicDetail(market.slug)).judgingRecord.pauses;
-    expect(renewed.map((p) => p.notices?.map((n) => n.note))).toEqual([[NOTE], [body.note]]);
+    expect(renewed.map((p) => p.notices.map((n) => n.note))).toEqual([[NOTE], [body.note]]);
   });
 
   it('requires an admin, explicit publication, a fresh revision and a future notice time before writing', async () => {
@@ -776,7 +746,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     const sent = vi.spyOn(t.app.get(MarketPublisher), 'publishMarket');
     try {
       expect((await append(market.id, body, member)).statusCode).toBe(403);
-      expect((await append(NO_REQUEST, body)).statusCode).toBe(404);
+      expect((await append(NO_MARKET, body)).statusCode).toBe(404);
       for (const [key, value] of [
         ['publicNoticeConfirmed', false],
         ['publicNoticeConfirmed', 'true'],
@@ -815,9 +785,11 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     let queued: Promise<Res> | undefined;
     try {
       await holder.query('BEGIN');
-      await holder.query('SELECT user_id FROM profiles WHERE user_id=$1 FOR UPDATE', [third.id]);
+      await holder.query('SELECT user_id FROM profiles WHERE user_id=$1 FOR UPDATE', [
+        otherAdmin.id,
+      ]);
       const nextNoticeAt = iso(Date.now() + 1500);
-      queued = append(market.id, { ...noticeBody(current.id), nextNoticeAt }, third);
+      queued = append(market.id, { ...noticeBody(current.id), nextNoticeAt }, otherAdmin);
       await waitForLockWaiter(holder, 'notice waiting on the profile lock');
       await holder.query('SELECT pg_sleep_until($1::timestamptz)', [nextNoticeAt]);
     } finally {
@@ -835,12 +807,12 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     let queued: Promise<Res> | undefined;
     try {
       await holder.query('SELECT pg_advisory_lock(hashtext($1))', [market.id]);
-      queued = append(market.id, noticeBody(current.id), third);
+      queued = append(market.id, noticeBody(current.id), otherAdmin);
       await waitForLockWaiter(holder, 'notice waiting on the market lock');
       await t.db
         .update(schema.profiles)
         .set({ role: 'user' })
-        .where(eq(schema.profiles.userId, third.id));
+        .where(eq(schema.profiles.userId, otherAdmin.id));
     } finally {
       await holder.query('SELECT pg_advisory_unlock_all()');
       holder.release();
@@ -849,282 +821,184 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     expect(await pauseActionsFor(market.id)).toEqual([]);
   });
 
-  // --- the next-path request --------------------------------------------------------------------
-  it('asks for a next path of the current pause, changing nothing yet', async () => {
-    const { market, pause: current } = await paused();
-    await listening(market.id, async (received) => {
-      // The admin who paused may ask.
-      const res = await requestDecision(market.id, {
-        path: 'early_close',
-        reviewResult: 'judgeable',
-        reason: '  사건 일정이 앞당겨졌다  ',
-      });
-      expect(res.statusCode).toBe(200);
-      const [request] = await requestsFor(market.id);
-      const pending = {
-        requestId: request!.id,
-        pauseId: current.id,
-        path: 'early_close',
-        reviewResult: 'judgeable',
-        reason: '사건 일정이 앞당겨졌다',
-        requestedBy: await actorOf(asker),
-        requestedAt: request!.requestedAt.toISOString(),
-      };
-      expect(detail(res).pause).toEqual({
-        noticesSupported: true,
-        history: [expect.objectContaining({ id: current.id, endKind: null })],
-        pending,
-        log: [
-          {
-            ...pending,
-            status: 'pending',
-            decidedBy: null,
-            decidedAt: null,
-            decisionReason: null,
-            retractedAt: null,
-          },
-        ],
-      });
-      expect(request).toMatchObject({
-        kind: MARKET_PAUSE_DECISION_APPROVAL_KIND,
-        targetType: 'market',
-        targetId: market.id,
-        requestedBy: asker.id,
-        requestReason: '사건 일정이 앞당겨졌다',
-        status: 'pending',
-        payload: { pauseId: current.id, path: 'early_close', reviewResult: 'judgeable' },
-      });
-      expect(await pauseActionsFor(market.id)).toEqual([
-        expect.objectContaining({
-          adminId: asker.id,
-          type: 'market_pause_decision_request',
-          targetType: 'market',
-          createdAt: request!.requestedAt,
-          payload: {
-            approvalId: request!.id,
-            pauseId: current.id,
-            path: 'early_close',
-            reviewResult: 'judgeable',
-            reason: '사건 일정이 앞당겨졌다',
-          },
-        }),
-      ]);
-      // Nothing changed: the market, the pause, the events; nothing published.
-      expect(await marketRow(market.id)).toEqual(market);
-      expect((await pausesOf(market.id))[0]).toEqual(current);
-      expect((await eventsFor(market.id)).at(-1)!.type).toBe('paused');
-      await sleep(100);
-      expect(received).toEqual([]);
-    });
-  });
-
-  it('refuses a request in order: status, close, a stale pause, one waiting, no decider, then what the pause’s reason allows', async () => {
-    // Not PAUSED — before the pause the request names (these were never paused: it names none).
-    // The close by the clock comes next (the close test: before a stale pause and one waiting).
+  // --- 재개 and 조기 마감 ------------------------------------------------------------------------
+  it('refuses a next path in order: status, close, a stale pause, then what the pause’s reason allows, writing nothing', async () => {
+    // Not PAUSED — before the pause the body names (these were never paused: it names none).
     for (const status of ['draft', 'scheduled', 'open', 'closed'] as const) {
       const other = await createMarket(t.db, {
-        createdBy: asker.id,
+        createdBy: admin.id,
         categoryId: category.id,
         status,
       });
       expectRefused(
-        await requestDecision(other.id, { path: 'resume', reviewResult: 'judgeable' }),
+        await decide(other.id, { path: 'resume', reviewResult: 'judgeable' }),
         'status',
         'not paused',
       );
     }
-    // The reason's rules (owner answer Q1; #173 item 4): a basis change asks with its review
+    const { market: basis, pause: current } = await paused();
+    // The reason's rules (owner answer Q1; #173 item 4): a basis change is ended with its review
     // result, and 판정 불가 closes early alone; the other reasons carry none.
-    const { market: basis } = await paused();
-    expectRefused(await requestDecision(basis.id, { path: 'resume' }), 'reviewResult', 'required');
+    expectRefused(await decide(basis.id, { path: 'resume' }), 'reviewResult', 'required');
     expectRefused(
-      await requestDecision(basis.id, { path: 'early_close', reviewResult: null }),
+      await decide(basis.id, { path: 'early_close', reviewResult: null }),
       'reviewResult',
       'required',
     );
     expectRefused(
-      await requestDecision(basis.id, { path: 'resume', reviewResult: 'not_judgeable' }),
+      await decide(basis.id, { path: 'resume', reviewResult: 'not_judgeable' }),
       'path',
       'early close only',
     );
     for (const reason of ['early_result', 'ledger_failure'] as const) {
       const { market: other } = await paused({ reason });
       expectRefused(
-        await requestDecision(other.id, { path: 'resume', reviewResult: 'judgeable' }),
+        await decide(other.id, { path: 'resume', reviewResult: 'judgeable' }),
         'reviewResult',
         'only for basis_change',
       );
-      // An early result closes early alone (ADR-0223), after the review result's refusal.
-      if (reason === 'early_result') {
-        expectRefused(
-          await requestDecision(other.id, { path: 'resume' }),
-          'path',
-          'early close only',
-        );
-      }
     }
     // The body's own shapes.
     for (const [payload, path] of [
       [{ path: 'reopen' }, 'path'],
       [{ path: 'resume', reviewResult: 'maybe' }, 'reviewResult'],
       [{ path: 'resume', reviewResult: 'judgeable', reason: ' ' }, 'reason'],
+      [{ path: 'resume', reviewResult: 'judgeable', pauseId: 'x' }, 'pauseId'],
     ] as const) {
-      const res = await requestDecision(basis.id, payload);
+      const res = await decide(basis.id, payload);
       expect({ payload, status: res.statusCode }).toEqual({ payload, status: 400 });
       expect(errorOf(res).details?.map((issue) => issue.path)).toEqual([[path]]);
     }
-    // A pause that is not the market's lasting one — before the reason's rules (an earlier pause
-    // of the market: 'refuses a request naming a pause that has ended since').
+    // A pause that is not the market's lasting one, before the reason's rules.
     expectRefused(
-      await requestDecision(basis.id, { path: 'resume' }, asker, { pauseId: NO_PAUSE }),
+      await decide(basis.id, { path: 'resume' }, admin, { pauseId: NO_PAUSE }),
       'pause',
       'stale',
     );
-    expect(await requestsFor(basis.id)).toEqual([]);
-    // One waits at a time, whoever asks — after a stale pause, before the reason's rules.
+    // Admins only, and an unknown market.
+    const member = await signUpTestUser(t);
     expect(
-      (await requestDecision(basis.id, { path: 'resume', reviewResult: 'judgeable' })).statusCode,
-    ).toBe(200);
-    expectRefused(
-      await requestDecision(basis.id, { path: 'early_close' }, third, { pauseId: NO_PAUSE }),
-      'pause',
-      'stale',
-    );
-    expectRefused(
-      await requestDecision(basis.id, { path: 'early_close' }, third),
-      'pause',
-      'pending',
-    );
-    // No admin but the requester to decide it: not taken at all — after a stale pause, before the
-    // reason's rules.
-    const { market: lone } = await paused();
-    await t.db
-      .update(schema.profiles)
-      .set({ role: 'user' })
-      .where(ne(schema.profiles.userId, asker.id));
-    expectRefused(
-      await requestDecision(lone.id, { path: 'resume' }, asker, { pauseId: NO_PAUSE }),
-      'pause',
-      'stale',
-    );
-    expectNotAllowed(await requestDecision(lone.id, { path: 'resume' }), 'no_decider');
-    expect(await requestsFor(lone.id)).toEqual([]);
-    expect(await pauseActionsFor(lone.id)).toEqual([]);
-    // Unknown market.
-    expect((await requestDecision(NO_REQUEST, { path: 'resume' })).statusCode).toBe(404);
+      (await decide(basis.id, { path: 'resume', reviewResult: 'judgeable' }, member)).statusCode,
+    ).toBe(403);
+    expect((await decide(NO_MARKET, { path: 'resume' })).statusCode).toBe(404);
+    expect(await requestsFor(basis.id)).toEqual([]);
+    expect(await pauseActionsFor(basis.id)).toEqual([]);
+    expect(await marketRow(basis.id)).toEqual(basis);
+    expect((await pausesOf(basis.id))[0]).toEqual(current);
   });
 
-  it('queues a marked market on approved resume, leaving closure and cancellation immediate (#425)', async () => {
-    await setReleaseSetting(t.db, {
-      adminId: asker.id,
-      key: 'realtime.recalc_batch_ms',
-      status: 'approved',
-      value: 250,
-    });
-    const market = await opened({ m15Rules: true });
-    const send = vi.spyOn(t.app.get(MarketJobs), 'refreshMarketMaker').mockResolvedValue(undefined);
-    try {
-      expect((await pause(market.id, asker, { reason: 'ledger_failure' })).statusCode).toBe(200);
-      expect((await requestDecision(market.id, { path: 'resume' })).statusCode).toBe(200);
-      expect(send).not.toHaveBeenCalled();
-      expect((await approve(market.id, await pendingId(market.id))).statusCode).toBe(200);
-      const [runtime] = await t.db
-        .select()
-        .from(schema.marketMakerRuntime)
-        .where(eq(schema.marketMakerRuntime.marketId, market.id));
-      expect(runtime?.normalDueAt).toBeInstanceOf(Date);
-      expect(send).toHaveBeenCalledExactlyOnceWith(market.id, runtime!.generation);
-    } finally {
-      send.mockRestore();
-    }
-  });
+  // A ledger failure is a fault: until its next trial the bot adds no supply, so nothing is batched.
+  it.each([
+    { reason: 'basis_change', decision: { reviewResult: 'judgeable' }, batched: true },
+    { reason: 'ledger_failure', decision: {}, batched: false },
+  ])(
+    'queues the bot on the resume of a $reason pause, batched: $batched (#425)',
+    async ({ reason, decision, batched }) => {
+      const market = await opened();
+      const send = vi
+        .spyOn(t.app.get(MarketJobs), 'refreshMarketMaker')
+        .mockResolvedValue(undefined);
+      try {
+        expect((await pause(market.id, admin, { reason })).statusCode).toBe(200);
+        expect(send).not.toHaveBeenCalled();
+        expect((await decide(market.id, { path: 'resume', ...decision })).statusCode).toBe(200);
+        const [runtime] = await t.db
+          .select()
+          .from(schema.marketMakerRuntime)
+          .where(eq(schema.marketMakerRuntime.marketId, market.id));
+        expect(runtime!.normalDueAt !== null).toBe(batched);
+        expect(send).toHaveBeenCalledExactlyOnceWith(market.id, runtime!.generation);
+      } finally {
+        send.mockRestore();
+      }
+    },
+  );
 
-  it('refuses a request naming a pause that has ended since: stale, writing nothing', async () => {
-    // The request names the pause its author saw, as #80's supplements their base version: one
-    // asked on a pause since resumed, the market paused again, decides nothing of the new pause —
-    // even when the new pause's reason would take the same path.
+  it('refuses a next path naming a pause that has ended since: stale, writing nothing', async () => {
+    // The body names the pause its author saw, as #80's supplements their base version: one taken
+    // on a pause since resumed, the market paused again, decides nothing of the new pause — even
+    // when the new pause's reason would take the same path.
     const market = await opened();
-    expect((await pause(market.id, asker, { reason: 'ledger_failure' })).statusCode).toBe(200);
+    expect((await pause(market.id, admin, { reason: 'ledger_failure' })).statusCode).toBe(200);
     const [first] = await pausesOf(market.id);
-    expect((await requestDecision(market.id, { path: 'resume' })).statusCode).toBe(200);
-    expect((await approve(market.id, await pendingId(market.id))).statusCode).toBe(200);
-    expect((await pause(market.id, third, { reason: 'ledger_failure' })).statusCode).toBe(200);
+    expect((await decide(market.id, { path: 'resume' })).statusCode).toBe(200);
+    expect((await pause(market.id, otherAdmin, { reason: 'ledger_failure' })).statusCode).toBe(200);
     const [second] = await pausesOf(market.id);
-    const before = {
+    const state = async () => ({
       market: await marketRow(market.id),
       pauses: await pausesOf(market.id),
       requests: await requestsFor(market.id),
       actions: await pauseActionsFor(market.id),
       events: await eventsFor(market.id),
-    };
+    });
+    const before = await state();
     expect(before.requests.map((row) => row.status)).toEqual(['approved']);
     await listening(market.id, async (received) => {
-      const stale = await requestDecision(market.id, { path: 'early_close' }, approver, {
-        pauseId: first!.id,
-      });
-      expectRefused(stale, 'pause', 'stale');
-      // Nothing written: no request, no record, the market and its pauses as they were.
-      expect({
-        market: await marketRow(market.id),
-        pauses: await pausesOf(market.id),
-        requests: await requestsFor(market.id),
-        actions: await pauseActionsFor(market.id),
-        events: await eventsFor(market.id),
-      }).toEqual(before);
+      expectRefused(
+        await decide(market.id, { path: 'early_close' }, admin, { pauseId: first!.id }),
+        'pause',
+        'stale',
+      );
+      expect(await state()).toEqual(before);
       await sleep(100);
       expect(received).toEqual([]);
     });
-    // The pause the market shows now is the one to ask about.
-    const asked = await requestDecision(market.id, { path: 'early_close' }, approver, {
+    // The pause the market shows now is the one to end.
+    const closed = await decide(market.id, { path: 'early_close' }, admin, {
       pauseId: second!.id,
     });
-    expect(asked.statusCode).toBe(200);
-    expect(detail(asked).pause.pending).toMatchObject({
-      pauseId: second!.id,
-      path: 'early_close',
-      requestedBy: await actorOf(approver),
+    expect(closed.statusCode, closed.body).toBe(200);
+    expect(detail(closed).pause.history[0]).toMatchObject({
+      id: second!.id,
+      endKind: 'early_closed',
+      endedBy: await actorOf(admin),
     });
   });
 
-  // --- the approval -----------------------------------------------------------------------------
-  it('resumes a paused market by another admin’s approval: OPEN again, the event, the pause ended, the record, the status published, the close job kept', async () => {
+  it('resumes a paused market by the admin who paused it: OPEN again, the approval request, the event, the pause ended, the record, the status published, the close job kept', async () => {
     // A ledger failure's: an early result's 재개 is refused (ADR-0223, the tests below).
     const { market, pause: current } = await paused({ reason: 'ledger_failure' });
     await t.app.get(MarketJobs).scheduleClose(market.id, market.closeAt, new Date());
-    expect((await requestDecision(market.id, { path: 'resume' })).statusCode).toBe(200);
-    const requestId = await pendingId(market.id);
     await listening(market.id, async (received) => {
-      const res = await approve(market.id, requestId, approver, { reason: ' 재개가 맞다 ' });
-      expect(res.statusCode).toBe(200);
+      const res = await decide(market.id, { path: 'resume', reason: ' 재개가 맞다 ' });
+      expect(res.statusCode, res.body).toBe(200);
       const answer = detail(res);
-      const [request] = await requestsFor(market.id);
-      const at = request!.decidedAt!;
+      const requests = await requestsFor(market.id);
+      expect(requests).toHaveLength(1);
+      const request = requests[0]!;
+      const at = request.decidedAt!;
       expect(request).toMatchObject({
+        kind: MARKET_PAUSE_DECISION_APPROVAL_KIND,
+        targetType: 'market',
+        targetId: market.id,
         status: 'approved',
-        decidedBy: approver.id,
+        payload: {
+          pauseId: current.id,
+          path: 'resume',
+          reviewResult: null,
+          recovery: { holdId: expect.any(String) as unknown },
+        },
+        requestedBy: admin.id,
+        requestReason: '재개가 맞다',
+        decidedBy: admin.id,
         decisionReason: '재개가 맞다',
       });
       const event = (await eventsFor(market.id)).at(-1)!;
       expect(event).toMatchObject({
         type: 'resumed',
-        actorId: approver.id,
+        actorId: admin.id,
         fromStatus: 'paused',
         toStatus: 'open',
         createdAt: at,
-        payload: {
-          pauseId: current.id,
-          approvalId: requestId,
-          requestedBy: asker.id,
-          reviewResult: null,
-        },
+        payload: { pauseId: current.id, approvalId: request.id, reviewResult: null },
       });
       expect((await pausesOf(market.id))[0]).toMatchObject({
         id: current.id,
         endKind: 'resumed',
         endedAt: at,
-        endedBy: approver.id,
+        endedBy: admin.id,
         endEventId: event.id,
-        endApprovalId: requestId,
+        endApprovalId: request.id,
         reviewResult: null,
       });
       expect(answer).toMatchObject({
@@ -1132,19 +1006,12 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         statusEventId: String(event.id),
         updatedAt: at.toISOString(),
       });
-      expect(answer.pause.pending).toBeNull();
       expect(answer.pause.history[0]).toMatchObject({
         id: current.id,
         endKind: 'resumed',
         endedAt: at.toISOString(),
-        endedBy: await actorOf(approver),
-      });
-      expect(answer.pause.log[0]).toMatchObject({
-        requestId,
-        status: 'approved',
-        decidedBy: await actorOf(approver),
-        decidedAt: at.toISOString(),
-        decisionReason: '재개가 맞다',
+        endedBy: await actorOf(admin),
+        endReason: '재개가 맞다',
       });
       // The first open's `open_at` and the scheduled close stay (the 신규 order reads the first).
       expect(await marketRow(market.id)).toMatchObject({
@@ -1153,11 +1020,11 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         closeAt: market.closeAt,
       });
       expect((await pauseActionsFor(market.id)).at(-1)).toMatchObject({
-        adminId: approver.id,
-        type: 'market_pause_decision_approve',
+        adminId: admin.id,
+        type: 'market_pause_decision',
         createdAt: at,
         payload: {
-          approvalId: requestId,
+          approvalId: request.id,
           pauseId: current.id,
           path: 'resume',
           reviewResult: null,
@@ -1182,34 +1049,31 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       expect(BigInt(answer.statusEventId!)).toBeGreaterThan(BigInt(market.statusEventId!));
     });
     expect(await jobQueue.getJob(marketCloseJobId(market.id, market.closeAt))).toBeDefined();
-    expect(data<Market>(await publicDetail(market.id)).status).toBe('open');
+    const pub = await publicDetail(market.id);
+    expect(data<Market>(pub).status).toBe('open');
+    // The reason of the end is the operators' alone.
+    expect(pub.body).not.toContain('재개가 맞다');
   });
 
-  it('closes a paused market early by another admin’s approval: CLOSED, the scheduled close kept, the close job cancelled, judged as any closed market', async () => {
-    // The admin who paused may approve another's request (only the requester decides nothing).
+  it('closes a paused market early by one admin: CLOSED, the scheduled close kept, the close job cancelled, judged as any closed market', async () => {
     const { market, pause: current } = await paused();
     // Traded before the pause: CLOSED (the twin below has no fill and is cancelled, #20).
     await traded(market.id);
     await t.app.get(MarketJobs).scheduleClose(market.id, market.closeAt, new Date());
-    expect(
-      (
-        await requestDecision(
-          market.id,
-          { path: 'early_close', reviewResult: 'not_judgeable' },
-          third,
-        )
-      ).statusCode,
-    ).toBe(200);
-    const requestId = await pendingId(market.id);
     await listening(market.id, async (received) => {
-      const res = await approve(market.id, requestId, asker);
-      expect(res.statusCode).toBe(200);
+      const res = await decide(
+        market.id,
+        { path: 'early_close', reviewResult: 'not_judgeable' },
+        otherAdmin,
+      );
+      expect(res.statusCode, res.body).toBe(200);
       const answer = detail(res);
-      const at = (await requestsFor(market.id))[0]!.decidedAt!;
+      const [request] = await requestsFor(market.id);
+      const at = request!.decidedAt!;
       const event = (await eventsFor(market.id)).at(-1)!;
       expect(event).toMatchObject({
         type: 'closed',
-        actorId: asker.id,
+        actorId: otherAdmin.id,
         fromStatus: 'paused',
         toStatus: 'closed',
         createdAt: at,
@@ -1217,17 +1081,16 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
           closedAt: at.toISOString(),
           source: 'early_close',
           pauseId: current.id,
-          approvalId: requestId,
-          requestedBy: third.id,
+          approvalId: request!.id,
           reviewResult: 'not_judgeable',
         },
       });
       expect((await pausesOf(market.id))[0]).toMatchObject({
         endKind: 'early_closed',
         endedAt: at,
-        endedBy: asker.id,
+        endedBy: otherAdmin.id,
         endEventId: event.id,
-        endApprovalId: requestId,
+        endApprovalId: request!.id,
         reviewResult: 'not_judgeable',
       });
       // The scheduled close is a rule-version item (#80): it stays; `closedAt` is the actual one.
@@ -1239,11 +1102,12 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       expect(answer.pause.history[0]).toMatchObject({
         endKind: 'early_closed',
         reviewResult: 'not_judgeable',
-        endedBy: await actorOf(asker),
+        endedBy: await actorOf(otherAdmin),
+        endReason: REASON,
       });
       expect((await pauseActionsFor(market.id)).at(-1)).toMatchObject({
-        adminId: asker.id,
-        type: 'market_pause_decision_approve',
+        adminId: otherAdmin.id,
+        type: 'market_pause_decision',
         payload: {
           path: 'early_close',
           reviewResult: 'not_judgeable',
@@ -1259,19 +1123,19 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     });
     // The close job under the scheduled close is cancelled (hygiene).
     expect(await jobQueue.getJob(marketCloseJobId(market.id, market.closeAt))).toBeUndefined();
-    // Never reopened (#173 item 4): nothing pauses or asks again, and the judgement takes it as
+    // Never reopened (#173 item 4): nothing pauses or resumes it again, and the judgement takes it as
     // any closed market — VOID alone, reviewed 판정 불가 ("판정이 VOID 규칙을 따른다", #152,
     // ADR-0103; admin-market-judgements.controller.test has the rest).
     expectRefused(await pause(market.id), 'status', 'not open');
     expectRefused(
-      await requestDecision(market.id, { path: 'resume', reviewResult: 'judgeable' }),
+      await decide(market.id, { path: 'resume', reviewResult: 'judgeable' }),
       'status',
       'not paused',
     );
     const pub = data<Market>(await publicDetail(market.id));
     expect(pub).toMatchObject({ status: 'closed', closeAt: market.closeAt.toISOString() });
     await setReleaseSetting(t.db, {
-      adminId: asker.id,
+      adminId: admin.id,
       key: 'market.dispute_window',
       status: 'test',
       value: 1_440,
@@ -1283,7 +1147,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       collectedAt: new Date(Date.now() - MINUTE_MS).toISOString(),
     };
     expectRefused(
-      await post(judgements, approver, {
+      await post(judgements, otherAdmin, {
         result: 'NO',
         source: { priority: 0 },
         evidence,
@@ -1292,7 +1156,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       'result',
       'void only',
     );
-    const registered = await post(judgements, approver, {
+    const registered = await post(judgements, otherAdmin, {
       result: 'VOID',
       source: null,
       voidReason: '조기 마감 검토에서 판정 불가로 보았다.',
@@ -1302,37 +1166,32 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     expect(registered.statusCode, registered.body).toBe(200);
     const judged = await post(
       `${judgements}/${detail(registered).judgement.pending!.requestId}/approve`,
-      asker,
+      admin,
       { reason: '판정 불가가 맞다.', eventDeadlineConfirmed: true },
     );
     expect(judged.statusCode, judged.body).toBe(200);
     expect(detail(judged)).toMatchObject({ status: 'provisional', resolvedResult: 'VOID' });
   });
 
-  it('cancels a paused market nobody traded on at its approved early close: CANCELLED, the result empty, the close job cancelled, no judgement (#20)', async () => {
+  it('cancels a paused market nobody traded on at its early close: CANCELLED, the result empty, the close job cancelled, no judgement (#20)', async () => {
     // ADR-0107 결정 4 '#120·#20': PAUSED → CANCELLED, the result type empty, no judgement, 판정
     // 이의 or payout; the pause ends `early_closed` all the same, its review result kept.
     const { market, pause: current } = await paused();
     await t.app.get(MarketJobs).scheduleClose(market.id, market.closeAt, new Date());
-    expect(
-      (
-        await requestDecision(
-          market.id,
-          { path: 'early_close', reviewResult: 'not_judgeable' },
-          third,
-        )
-      ).statusCode,
-    ).toBe(200);
-    const requestId = await pendingId(market.id);
     await listening(market.id, async (received) => {
-      const res = await approve(market.id, requestId, asker);
+      const res = await decide(
+        market.id,
+        { path: 'early_close', reviewResult: 'not_judgeable' },
+        otherAdmin,
+      );
       expect(res.statusCode, res.body).toBe(200);
       const answer = detail(res);
-      const at = (await requestsFor(market.id))[0]!.decidedAt!;
+      const [request] = await requestsFor(market.id);
+      const at = request!.decidedAt!;
       const event = (await eventsFor(market.id)).at(-1)!;
       expect(event).toMatchObject({
         type: 'cancelled',
-        actorId: asker.id,
+        actorId: otherAdmin.id,
         fromStatus: 'paused',
         toStatus: 'cancelled',
         createdAt: at,
@@ -1341,17 +1200,16 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
           source: 'early_close',
           reason: MARKET_NO_FILL_CANCEL_REASON,
           pauseId: current.id,
-          approvalId: requestId,
-          requestedBy: third.id,
+          approvalId: request!.id,
           reviewResult: 'not_judgeable',
         },
       });
       expect((await pausesOf(market.id))[0]).toMatchObject({
         endKind: 'early_closed',
         endedAt: at,
-        endedBy: asker.id,
+        endedBy: otherAdmin.id,
         endEventId: event.id,
-        endApprovalId: requestId,
+        endApprovalId: request!.id,
         reviewResult: 'not_judgeable',
       });
       expect(answer).toMatchObject({
@@ -1361,8 +1219,8 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         statusEventId: String(event.id),
       });
       expect((await pauseActionsFor(market.id)).at(-1)).toMatchObject({
-        adminId: asker.id,
-        type: 'market_pause_decision_approve',
+        adminId: otherAdmin.id,
+        type: 'market_pause_decision',
         payload: {
           path: 'early_close',
           before: { status: 'paused' },
@@ -1390,12 +1248,12 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     });
     expectRefused(await pause(market.id), 'status', 'not open');
     expectRefused(
-      await requestDecision(market.id, { path: 'resume', reviewResult: 'judgeable' }),
+      await decide(market.id, { path: 'resume', reviewResult: 'judgeable' }),
       'status',
       'not paused',
     );
     expectRefused(
-      await post(`${marketUrl(market.id)}/judgements`, approver, {
+      await post(`${marketUrl(market.id)}/judgements`, otherAdmin, {
         result: 'VOID',
         source: null,
         voidReason: '조기 마감 검토에서 판정 불가로 보았다.',
@@ -1432,12 +1290,10 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       const { market } = await paused({ reason });
       // A person traded before the pause, so an early close is a CLOSED one (#20).
       await traded(market.id);
-      const requested = await requestDecision(market.id, {
+      const res = await decide(market.id, {
         path,
         ...(reviewResult === null ? {} : { reviewResult }),
       });
-      expect(requested.statusCode).toBe(200);
-      const res = await approve(market.id, await pendingId(market.id));
       expect(res.statusCode).toBe(200);
       expect(detail(res).status).toBe(status);
       expect(detail(res).pause.history[0]).toMatchObject({
@@ -1461,12 +1317,10 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     'cancels a %s pause’s early close reviewed %s when nobody traded (#20)',
     async (reason: MarketPauseReason, reviewResult: MarketPauseReviewResult | null) => {
       const { market } = await paused({ reason });
-      const requested = await requestDecision(market.id, {
+      const res = await decide(market.id, {
         path: 'early_close',
         ...(reviewResult === null ? {} : { reviewResult }),
       });
-      expect(requested.statusCode).toBe(200);
-      const res = await approve(market.id, await pendingId(market.id));
       expect(res.statusCode, res.body).toBe(200);
       expect(detail(res)).toMatchObject({ status: 'cancelled', resolvedResult: null });
       expect(detail(res).pause.history[0]).toMatchObject({
@@ -1483,8 +1337,8 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
 
   // ADR-0223 — the owner's answer of 2026-12-12 to ADR-0221 결과 5, '코드에서 막기': every
   // market's rules say an early result is 거래 중단 → 조기 마감 → 규칙대로 판정 (M15-D13), so an
-  // `early_result` pause is not resumed — refused at the request and again at the approval.
-  it('refuses the 재개 of an early_result pause at its request, writing nothing, and closes it early as before', async () => {
+  // `early_result` pause is not resumed.
+  it('refuses the 재개 of an early_result pause, writing nothing, and closes it early as before', async () => {
     const { market, pause: current } = await paused({ reason: 'early_result' });
     await traded(market.id);
     const state = async () => ({
@@ -1496,14 +1350,10 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     });
     const before = await state();
     await listening(market.id, async (received) => {
-      // Whoever asks, with no review result as with null: the same refusal as 판정 불가's 재개.
+      // Whoever takes it, with no review result as with null: the same refusal as 판정 불가's 재개.
+      expectRefused(await decide(market.id, { path: 'resume' }), 'path', 'early close only');
       expectRefused(
-        await requestDecision(market.id, { path: 'resume' }),
-        'path',
-        'early close only',
-      );
-      expectRefused(
-        await requestDecision(market.id, { path: 'resume', reviewResult: null }, third),
+        await decide(market.id, { path: 'resume', reviewResult: null }, otherAdmin),
         'path',
         'early close only',
       );
@@ -1512,9 +1362,8 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       await sleep(100);
       expect(received).toEqual([]);
     });
-    // Its early close is asked and approved as before: CLOSED, the pause ended early.
-    expect((await requestDecision(market.id, { path: 'early_close' })).statusCode).toBe(200);
-    const res = await approve(market.id, await pendingId(market.id));
+    // Its early close is taken as any pause's: CLOSED, the pause ended early.
+    const res = await decide(market.id, { path: 'early_close' });
     expect(res.statusCode).toBe(200);
     expect(detail(res).status).toBe('closed');
     expect(detail(res).pause.history[0]).toMatchObject({
@@ -1525,146 +1374,32 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     });
   });
 
-  it('refuses the approval of an early_result pause’s 재개 asked before the rule, writing nothing; a 반려 ends it and its early close follows', async () => {
-    // The route refuses such a request now; one left waiting from before ADR-0223 is written as
-    // the route wrote it then (the factory makes none of the route's checks).
-    const { market, pause: current } = await paused({ reason: 'early_result' });
-    await traded(market.id);
-    await t.app.get(MarketJobs).scheduleClose(market.id, market.closeAt, new Date());
-    const old = await createPauseDecision(t.db, {
-      marketId: market.id,
-      path: 'resume',
-      by: asker.id,
-    });
-    const state = async () => ({
-      market: await marketRow(market.id),
-      pauses: await pausesOf(market.id),
-      requests: await requestsFor(market.id),
-      actions: await pauseActionsFor(market.id),
-      events: await eventsFor(market.id),
-    });
-    const before = await state();
-    expect(before.requests).toMatchObject([
-      { id: old.id, status: 'pending', payload: { pauseId: current.id, path: 'resume' } },
-    ]);
-    await listening(market.id, async (received) => {
-      // Its requester is refused first, as any request's; then another admin by the rule.
-      expectNotAllowed(await approve(market.id, old.id, asker), 'requester');
-      expectRefused(await approve(market.id, old.id), 'path', 'early close only');
-      expectRefused(await approve(market.id, old.id, third), 'path', 'early close only');
-      // Nothing written: still waiting and undecided, the market and its pause as they were.
-      expect(await state()).toEqual(before);
-      await sleep(100);
-      expect(received).toEqual([]);
-    });
-    expect(await jobQueue.getJob(marketCloseJobId(market.id, market.closeAt))).toBeDefined();
-    // The admin detail and the queue still show it waiting, for its 반려 or 철회 — and one waits
-    // at a time, so the early close is asked once it ended.
-    expect(detail(await get(marketUrl(market.id))).pause.pending).toMatchObject({
-      requestId: old.id,
-      pauseId: current.id,
-      path: 'resume',
-    });
-    expect((await queue()).json<QueuePage>().data.map((item) => item.requestId)).toEqual([old.id]);
-    expectRefused(
-      await requestDecision(market.id, { path: 'early_close' }, third),
-      'pause',
-      'pending',
-    );
-    const rejected = await reject(market.id, old.id);
-    expect(rejected.statusCode).toBe(200);
-    expect(detail(rejected)).toMatchObject({ status: 'paused', pause: { pending: null } });
-    expect((await requestDecision(market.id, { path: 'early_close' }, third)).statusCode).toBe(200);
-    const closed = await approve(market.id, await pendingId(market.id));
-    expect(closed.statusCode).toBe(200);
-    expect(detail(closed).status).toBe('closed');
-    expect((await requestsFor(market.id)).map((row) => [row.id === old.id, row.status])).toEqual([
-      [true, 'rejected'],
-      [false, 'approved'],
-    ]);
-  });
-
-  it('refuses an approval of a request that is no longer waiting, by its requester, or of an unknown one', async () => {
-    const { market } = await paused();
-    const { market: other } = await paused();
-    expect(
-      (await requestDecision(other.id, { path: 'resume', reviewResult: 'judgeable' })).statusCode,
-    ).toBe(200);
-    const otherRequest = await pendingId(other.id);
-    expectRefused(await approve(market.id, NO_REQUEST), 'requestId', 'unknown');
-    // Another market's request, or another kind's of this market, is no request of its pause.
-    expectRefused(await approve(market.id, otherRequest), 'requestId', 'unknown');
-    expectRefused(await reject(market.id, otherRequest), 'requestId', 'unknown');
-    expectRefused(await retract(market.id, otherRequest), 'requestId', 'unknown');
-    const supplement = await createSupplementRequest(t.db, {
-      marketId: market.id,
-      requestedBy: asker.id,
-      changes: { title: '고친 제목' },
-    });
-    expectRefused(await approve(market.id, supplement.id), 'requestId', 'unknown');
-
-    expect(
-      (await requestDecision(market.id, { path: 'resume', reviewResult: 'judgeable' })).statusCode,
-    ).toBe(200);
-    const requestId = await pendingId(market.id);
-    expectNotAllowed(await approve(market.id, requestId, asker), 'requester');
-    expectNotAllowed(await reject(market.id, requestId, asker), 'requester');
-    expectNotAllowed(await retract(market.id, requestId, approver), 'not_requester');
-    expect((await approve(market.id, requestId)).statusCode).toBe(200);
-    expectNotAllowed(await approve(market.id, requestId, third), 'decided');
-    expectNotAllowed(await reject(market.id, requestId, third), 'decided');
-    // No longer waiting comes before the requester.
-    expectNotAllowed(await approve(market.id, requestId, asker), 'decided');
-    expectNotAllowed(await retract(market.id, requestId), 'decided');
-
-    // Paused again; a request retracted is decided by nobody.
-    expect((await pause(market.id, third)).statusCode).toBe(200);
-    expect(
-      (await requestDecision(market.id, { path: 'early_close', reviewResult: 'judgeable' }))
-        .statusCode,
-    ).toBe(200);
-    const retracted = await pendingId(market.id);
-    expect((await retract(market.id, retracted)).statusCode).toBe(200);
-    expectNotAllowed(await approve(market.id, retracted), 'retracted');
-    expectNotAllowed(await reject(market.id, retracted), 'retracted');
-    expectNotAllowed(await retract(market.id, retracted), 'retracted');
-    expect((await marketRow(market.id)).status).toBe('paused');
-  });
-
-  it('refuses an approval once the close has come by the clock, and after the worker closed the market at its close; the request ends by a 반려 or a 철회 alone', async () => {
+  it('refuses a next path once the close has come by the clock, and after the worker closed the market at its close', async () => {
     // #173 items 1·3: the close comes on schedule while PAUSED. Until the worker runs the market
-    // is PAUSED past its close; a request waiting then is moot.
-    const closeAt = new Date(Date.now() + 4_000);
+    // is PAUSED past its close.
+    const closeAt = new Date(Date.now() + 2_000);
     const { market, pause: current } = await paused({ closeAt });
     const { market: other } = await paused({ reason: 'ledger_failure', closeAt });
-    expect(
-      (await requestDecision(market.id, { path: 'early_close', reviewResult: 'judgeable' }))
-        .statusCode,
-    ).toBe(200);
-    expect((await requestDecision(other.id, { path: 'resume' })).statusCode).toBe(200);
-    const requestId = await pendingId(market.id);
     await sleep(Math.max(0, closeAt.getTime() - Date.now()) + 50);
     expect((await marketRow(market.id)).status).toBe('paused');
-    // The close by the clock: before a stale pause and the waiting request; the approval too.
+    // The close by the clock, before a stale pause.
     expectRefused(
-      await requestDecision(market.id, { path: 'resume', reviewResult: 'judgeable' }, third),
+      await decide(market.id, { path: 'early_close', reviewResult: 'judgeable' }),
       'closeAt',
       'closed',
     );
     expectRefused(
-      await requestDecision(market.id, { path: 'resume', reviewResult: 'judgeable' }, third, {
+      await decide(market.id, { path: 'resume', reviewResult: 'judgeable' }, admin, {
         pauseId: NO_PAUSE,
       }),
       'closeAt',
       'closed',
     );
-    expectRefused(await approve(market.id, requestId), 'closeAt', 'closed');
     // A notice is still allowed while the ledger pause is active past its scheduled close.
     expect((await append(other.id, noticeBody(await shownPause(other.id)))).statusCode).toBe(200);
-    // The worker ends both at their close (`source: 'job'`) — nobody traded, so it cancels them
-    // (#20) — and ends the pauses.
+    // The worker ends it at its close (`source: 'job'`) — nobody traded, so it cancels it (#20) —
+    // and ends the pause.
     await workerClose(market.id);
-    await workerClose(other.id);
     expect((await pausesOf(market.id))[0]).toMatchObject({
       id: current.id,
       endKind: 'closed_at_close',
@@ -1672,166 +1407,58 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       endApprovalId: null,
       reviewResult: null,
     });
-    expectRefused(await approve(market.id, requestId), 'status', 'not paused');
-    // Still listed in the queue, cancelled, for its 반려 or 철회.
-    const page = (await queue()).json<QueuePage>();
-    expect(page.data.map((item) => [item.marketId, item.status])).toEqual([
-      [market.id, 'cancelled'],
-      [other.id, 'cancelled'],
-    ]);
-    const rejected = await reject(market.id, requestId);
-    expect(rejected.statusCode).toBe(200);
-    expect(detail(rejected).pause).toMatchObject({
-      history: [expect.objectContaining({ endKind: 'closed_at_close', endedBy: null })],
-      pending: null,
-      log: [expect.objectContaining({ requestId, status: 'rejected' })],
+    expectRefused(
+      await decide(market.id, { path: 'early_close', reviewResult: 'judgeable' }),
+      'status',
+      'not paused',
+    );
+    expect(detail(await get(marketUrl(market.id))).pause).toEqual({
+      history: [
+        expect.objectContaining({ endKind: 'closed_at_close', endedBy: null, endReason: null }),
+      ],
     });
-    const retracted = await retract(other.id, await pendingId(other.id));
-    expect(retracted.statusCode).toBe(200);
-    expect(detail(retracted)).toMatchObject({ status: 'cancelled', pause: { pending: null } });
-    expect((await queue()).json<QueuePage>().data).toEqual([]);
     // The worker's cancel is the only end event, and no early close was recorded.
     const closes = (await eventsFor(market.id)).filter((event) =>
       ['closed', 'cancelled'].includes(event.type),
     );
     expect(closes.map((event) => [event.actorId, event.payload?.source])).toEqual([[null, 'job']]);
+    expect(await requestsFor(market.id)).toEqual([]);
+    expect(await pauseActionsFor(market.id)).toEqual([]);
   });
 
-  it('refuses an approval of a request whose pause has ended since: stale', async () => {
-    // A request names its pause; one left from an earlier pause decides nothing of a later one.
-    // The routes cannot leave one (a pause ends by its own request's approval or at the close),
-    // so the factories write it.
-    const market = await opened();
-    const first = await createMarketPause(t.db, {
-      marketId: market.id,
-      reason: 'ledger_failure',
-      by: asker.id,
-    });
-    await resumeMarket(t.db, market.id, { requestedBy: third.id, approvedBy: approver.id });
-    const second = await createMarketPause(t.db, { marketId: market.id, by: asker.id });
-    const old = await createPauseDecision(t.db, {
-      marketId: market.id,
-      path: 'resume',
-      pauseId: first.pause.id,
-      by: third.id,
-    });
-    expectRefused(await approve(market.id, old.id), 'pause', 'stale');
-    expect((await marketRow(market.id)).status).toBe('paused');
-    expect((await pausesOf(market.id))[0]).toMatchObject({ id: second.pause.id, endKind: null });
-    expect((await reject(market.id, old.id)).statusCode).toBe(200);
-  });
-
-  // --- 반려 and 철회 -----------------------------------------------------------------------------
-  it('rejects by another admin and retracts by the requester, writing nothing but the record', async () => {
-    const { market, pause: current } = await paused();
-    expect(
-      (await requestDecision(market.id, { path: 'resume', reviewResult: 'judgeable' })).statusCode,
-    ).toBe(200);
-    const requestId = await pendingId(market.id);
-    await listening(market.id, async (received) => {
-      expect((await reject(market.id, requestId, approver, { reason: '' })).statusCode).toBe(400);
-      const res = await reject(market.id, requestId, approver, {
-        reason: ' 아직 기준을 다 보지 못했다 ',
-      });
-      expect(res.statusCode).toBe(200);
-      const [request] = await requestsFor(market.id);
-      expect(detail(res).pause).toMatchObject({
-        history: [expect.objectContaining({ id: current.id, endKind: null })],
-        pending: null,
-        log: [
-          expect.objectContaining({
-            requestId,
-            status: 'rejected',
-            decidedBy: await actorOf(approver),
-            decidedAt: request!.decidedAt!.toISOString(),
-            decisionReason: '아직 기준을 다 보지 못했다',
-            retractedAt: null,
-          }),
-        ],
-      });
-      expect(detail(res).status).toBe('paused');
-      expect((await pauseActionsFor(market.id)).at(-1)).toMatchObject({
-        adminId: approver.id,
-        type: 'market_pause_decision_reject',
-        createdAt: request!.decidedAt,
-        payload: {
-          approvalId: requestId,
-          pauseId: current.id,
-          path: 'resume',
-          reason: '아직 기준을 다 보지 못했다',
-        },
-      });
-
-      // Asked again, and retracted by its requester.
-      expect(
-        (
-          await requestDecision(market.id, { path: 'early_close' }, third, {
-            reviewResult: 'judgeable',
-          })
-        ).statusCode,
-      ).toBe(200);
-      const again = await pendingId(market.id);
-      expectNotAllowed(await retract(market.id, again, asker), 'not_requester');
-      const retracted = await retract(market.id, again, third);
-      expect(retracted.statusCode).toBe(200);
-      const [, second] = await requestsFor(market.id);
-      expect(detail(retracted).pause.log[0]).toMatchObject({
-        requestId: again,
-        status: 'retracted',
-        decidedBy: null,
-        retractedAt: second!.retractedAt!.toISOString(),
-      });
-      expect((await pauseActionsFor(market.id)).at(-1)).toMatchObject({
-        adminId: third.id,
-        type: 'market_pause_decision_retract',
-        createdAt: second!.retractedAt,
-        payload: { approvalId: again, pauseId: current.id, path: 'early_close' },
-      });
-      await sleep(100);
-      expect(received).toEqual([]);
-    });
-    expect((await eventsFor(market.id)).at(-1)!.type).toBe('paused');
-    expect(await marketRow(market.id)).toEqual(market);
-  });
-
-  // --- two pauses, at once, the queue ------------------------------------------------------------
-  it('pauses a market again after a resume, keeping every pause and request, the newest first', async () => {
+  // --- two pauses, at once, a held market ---------------------------------------------------------
+  it('pauses a market again after a resume, keeping every pause and its end, the newest first', async () => {
     const market = await opened();
     await traded(market.id);
-    expect((await pause(market.id, asker, { reason: 'ledger_failure' })).statusCode).toBe(200);
-    expect((await requestDecision(market.id, { path: 'resume' })).statusCode).toBe(200);
-    expect((await approve(market.id, await pendingId(market.id))).statusCode).toBe(200);
-    expect((await pause(market.id, third)).statusCode).toBe(200);
-    expect(
-      (await requestDecision(market.id, { path: 'early_close', reviewResult: 'judgeable' }, third))
-        .statusCode,
-    ).toBe(200);
-    const closed = await approve(market.id, await pendingId(market.id), asker);
-    expect(closed.statusCode).toBe(200);
+    expect((await pause(market.id, admin, { reason: 'ledger_failure' })).statusCode).toBe(200);
+    expect((await decide(market.id, { path: 'resume' }, otherAdmin)).statusCode).toBe(200);
+    expect((await pause(market.id, otherAdmin)).statusCode).toBe(200);
+    const closed = await decide(market.id, {
+      path: 'early_close',
+      reviewResult: 'judgeable',
+      reason: '일정이 앞당겨졌다.',
+    });
+    expect(closed.statusCode, closed.body).toBe(200);
     const [second, first] = await pausesOf(market.id);
     expect(detail(closed).pause.history).toEqual([
       expect.objectContaining({
         id: second!.id,
         reason: 'basis_change',
-        pausedBy: await actorOf(third),
+        pausedBy: await actorOf(otherAdmin),
         reviewResult: 'judgeable',
         endKind: 'early_closed',
-        endedBy: await actorOf(asker),
+        endedBy: await actorOf(admin),
+        endReason: '일정이 앞당겨졌다.',
       }),
       expect.objectContaining({
         id: first!.id,
         reason: 'ledger_failure',
-        pausedBy: await actorOf(asker),
+        pausedBy: await actorOf(admin),
         reviewResult: null,
         endKind: 'resumed',
-        endedBy: await actorOf(approver),
+        endedBy: await actorOf(otherAdmin),
+        endReason: REASON,
       }),
-    ]);
-    expect(
-      detail(closed).pause.log.map((entry) => [entry.pauseId, entry.path, entry.status]),
-    ).toEqual([
-      [second!.id, 'early_close', 'approved'],
-      [first!.id, 'resume', 'approved'],
     ]);
     expect((await eventsFor(market.id)).map((event) => event.type)).toEqual([
       'submitted',
@@ -1846,7 +1473,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     expect(detail(await get(marketUrl(market.id))).pause).toEqual(detail(closed).pause);
   });
 
-  it('serialises two writes of one market’s pause: one request waits, and one approval takes the path', async () => {
+  it('serialises two writes of one market’s pause: one pause, one notice and one next path are taken', async () => {
     /**
      * `first` and then `second` dispatched while a test connection holds the market's lock, each
      * seen waiting on it before the next goes, then the lock released: they run in that order.
@@ -1881,7 +1508,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     const [pausedFirst, pausedAgain] = await inTurn(
       market.id,
       () => pause(market.id),
-      () => pause(market.id, third, { reason: 'ledger_failure' }),
+      () => pause(market.id, otherAdmin, { reason: 'ledger_failure' }),
     );
     expect(pausedFirst.statusCode).toBe(200);
     expectRefused(pausedAgain, 'status', 'not open');
@@ -1889,26 +1516,24 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     const [added, superseded] = await inTurn(
       market.id,
       () => append(market.id, body),
-      () => append(market.id, { ...body, note: '동시에 보낸 다른 안내' }, third),
+      () => append(market.id, { ...body, note: '동시에 보낸 다른 안내' }, otherAdmin),
     );
     expect(added.statusCode).toBe(200);
     expectRefused(superseded, 'expectedRevision', 'stale');
     expect(detail(await get(marketUrl(market.id))).pause.history[0]!.notices).toHaveLength(2);
-    const [taken, waiting] = await inTurn(
+    const [taken, late] = await inTurn(
       market.id,
-      () => requestDecision(market.id, { path: 'resume', reviewResult: 'judgeable' }),
-      () => requestDecision(market.id, { path: 'early_close', reviewResult: 'judgeable' }, third),
+      () => decide(market.id, { path: 'resume', reviewResult: 'judgeable' }),
+      () => decide(market.id, { path: 'early_close', reviewResult: 'judgeable' }, otherAdmin),
     );
     expect(taken.statusCode).toBe(200);
-    expectRefused(waiting, 'pause', 'pending');
-    const requestId = await pendingId(market.id);
-    const [approved, again] = await inTurn(
-      market.id,
-      () => approve(market.id, requestId),
-      () => approve(market.id, requestId, third),
-    );
-    expect(approved.statusCode).toBe(200);
-    expectNotAllowed(again, 'decided');
+    expectRefused(late, 'status', 'not paused');
+    expect((await requestsFor(market.id)).map((row) => row.status)).toEqual(['approved']);
+    expect((await pauseActionsFor(market.id)).map((action) => action.type)).toEqual([
+      'market_pause',
+      'market_pause_notice',
+      'market_pause_decision',
+    ]);
     expect((await eventsFor(market.id)).filter((event) => event.type === 'resumed')).toHaveLength(
       1,
     );
@@ -1916,81 +1541,136 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     expect((await marketRow(market.id)).status).toBe('open');
   });
 
-  it('lists the waiting next paths across markets, the oldest first, with the pause’s reason and a keyset cursor', async () => {
-    const { market: first, pause: firstPause } = await paused({ reason: 'ledger_failure' });
-    const { market: second } = await paused();
-    const { market: last } = await paused();
-    expect((await requestDecision(first.id, { path: 'early_close' })).statusCode).toBe(200);
-    expect(
-      (await requestDecision(second.id, { path: 'resume', reviewResult: 'judgeable' }, third))
-        .statusCode,
-    ).toBe(200);
-    expect(
-      (await requestDecision(last.id, { path: 'early_close', reviewResult: 'not_judgeable' }))
-        .statusCode,
-    ).toBe(200);
-    // Decided and retracted ones leave the queue.
-    expect((await retract(last.id, await pendingId(last.id))).statusCode).toBe(200);
-    const page = (await queue()).json<QueuePage>();
-    expect(page.data).toEqual([
-      {
-        requestId: await pendingId(first.id),
-        marketId: first.id,
-        slug: first.slug,
-        title: first.title,
-        status: 'paused',
-        closeAt: first.closeAt.toISOString(),
-        pauseId: firstPause.id,
-        reason: 'ledger_failure',
-        path: 'early_close',
-        reviewResult: null,
-        requestedBy: await actorOf(asker),
-        requestedAt: (await requestsFor(first.id))[0]!.requestedAt.toISOString(),
-      },
-      expect.objectContaining({
-        marketId: second.id,
-        reason: 'basis_change',
-        path: 'resume',
-        reviewResult: 'judgeable',
-        requestedBy: await actorOf(third),
-      }),
-    ]);
-    const one = (await queue('?limit=1')).json<QueuePage>();
-    expect(one.data.map((item) => item.marketId)).toEqual([first.id]);
-    const next = (
-      await queue(`?limit=1&cursor=${encodeURIComponent(one.meta.nextCursor!)}`)
-    ).json<QueuePage>();
-    expect(next.data.map((item) => item.marketId)).toEqual([second.id]);
-    expect(next.meta.nextCursor).toBeNull();
-    expect((await approve(second.id, await pendingId(second.id))).statusCode).toBe(200);
-    expect((await queue()).json<QueuePage>().data.map((item) => item.marketId)).toEqual([first.id]);
-    // Admins only.
-    const member = await signUpTestUser(t);
-    expect((await queue('', member)).statusCode).toBe(403);
-  });
+  // #93, ADR-0107 결정 5: a market held for its ledger is ended by the same one action, which runs
+  // the check again in its own transaction.
+  it.each(['resume', 'early_close'] as const)(
+    'recovers a ledger failure’s hold with a fresh passing check in the same write as its %s, and refuses while the check finds a difference',
+    async (path) => {
+      const market = await opened();
+      const holder = async () => (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
+      await mintTestPairs(t.db, {
+        marketId: market.id,
+        yesHolderId: await holder(),
+        noHolderId: await holder(),
+        qty: 1,
+        yesPriceCoin: 50,
+      });
+      await traded(market.id);
+      expect((await pause(market.id, admin, { reason: 'ledger_failure' })).statusCode).toBe(200);
+      /** The market's collateral moved off its ledger by `delta`: the check then finds it. */
+      const tamper = (delta: number) =>
+        withLedgerGuardsOff((client) =>
+          client.query(
+            "UPDATE balances SET available_coin = available_coin + $1 WHERE account_id = (SELECT id FROM ledger_accounts WHERE kind = 'market_collateral' AND market_id = $2)",
+            [delta, market.id],
+          ),
+        );
+      const state = async () => ({
+        market: await marketRow(market.id),
+        pauses: await pausesOf(market.id),
+        requests: await requestsFor(market.id),
+        actions: await pauseActionsFor(market.id),
+        events: await eventsFor(market.id),
+        holds: await t.db.select().from(schema.reconciliationHolds),
+      });
+      const before = await state();
+      await tamper(1);
+      expectRefused(await decide(market.id, { path }), 'reconciliation', 'not_passed');
+      expect(await state()).toEqual(before);
+      expect(before.requests).toEqual([]);
+      await tamper(-1);
+
+      const res = await decide(market.id, { path });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(detail(res).status).toBe(path === 'resume' ? 'open' : 'closed');
+      const [request] = await requestsFor(market.id);
+      const holds = await t.db.select().from(schema.reconciliationHolds);
+      expect(holds).toHaveLength(1);
+      expect(request!.payload).toMatchObject({ recovery: { holdId: holds[0]!.id } });
+      const recoveries = await t.db.select().from(schema.reconciliationRecoveries);
+      expect(recoveries).toMatchObject([
+        { holdId: holds[0]!.id, approvalId: request!.id, recoveredBy: admin.id },
+      ]);
+      expect(holds[0]).toMatchObject({
+        pauseId: before.pauses[0]!.id,
+        recoveredAt: recoveries[0]!.recoveredAt,
+      });
+      const [check] = await t.db
+        .select()
+        .from(schema.reconciliationResults)
+        .where(eq(schema.reconciliationResults.id, recoveries[0]!.resultId));
+      expect(check).toMatchObject({ passed: true, source: 'recovery', actorId: admin.id });
+    },
+  );
+
+  it.each(['resume', 'early_close'] as const)(
+    'recovers the hold a check opened on a market paused for another reason with its %s, once of two at the same time',
+    async (path) => {
+      const market = await opened();
+      const holder = async () => (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
+      await mintTestPairs(t.db, {
+        marketId: market.id,
+        yesHolderId: await holder(),
+        noHolderId: await holder(),
+        qty: 1,
+        yesPriceCoin: 50,
+      });
+      await traded(market.id);
+      expect((await pause(market.id)).statusCode).toBe(200);
+      /** The market's collateral moved off its ledger by `delta`. */
+      const tamper = (delta: number) =>
+        withLedgerGuardsOff((client) =>
+          client.query(
+            "UPDATE balances SET available_coin = available_coin + $1 WHERE account_id = (SELECT id FROM ledger_accounts WHERE kind = 'market_collateral' AND market_id = $2)",
+            [delta, market.id],
+          ),
+        );
+      await tamper(1);
+      const failed = await t.db.transaction((tx) =>
+        runMarketReconciliation(tx, market.id, { source: 'manual', actorId: admin.id }),
+      );
+      expect(failed.result.passed).toBe(false);
+      const decision = { path, reviewResult: 'judgeable' };
+      expectRefused(await decide(market.id, decision), 'reconciliation', 'not_passed');
+      expect((await marketRow(market.id)).status).toBe('paused');
+      expect(await requestsFor(market.id)).toEqual([]);
+      expect(await t.db.select().from(schema.reconciliationRecoveries)).toEqual([]);
+      await tamper(-1);
+
+      const both = await Promise.all([
+        decide(market.id, decision),
+        decide(market.id, decision, otherAdmin),
+      ]);
+      expect(both.map((res) => res.statusCode).sort()).toEqual([200, 400]);
+      expectRefused(
+        both.find((res) => res.statusCode === 400)!,
+        'status',
+        'not paused',
+      );
+      expect((await marketRow(market.id)).status).toBe(path === 'resume' ? 'open' : 'closed');
+      const requests = await requestsFor(market.id);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.payload).toMatchObject({
+        recovery: { holdId: failed.hold!.id, failureResultId: String(failed.result.id) },
+      });
+      expect(await t.db.select().from(schema.reconciliationRecoveries)).toMatchObject([
+        { holdId: failed.hold!.id, approvalId: requests[0]!.id },
+      ]);
+    },
+  );
 
   // --- the admin on screen, and the PATCH -------------------------------------------------------
   it('asks every pause write for the admin on screen, before anything is read or written', async () => {
     const market = await opened();
     const { market: held } = await paused();
-    expect(
-      (await requestDecision(held.id, { path: 'resume', reviewResult: 'judgeable' })).statusCode,
-    ).toBe(200);
-    const requestId = await pendingId(held.id);
     for (const res of [
-      await pause(market.id, third, { expectedAccountId: approver.id }),
-      await append(
-        held.id,
-        { ...noticeBody(await shownPause(held.id)), expectedAccountId: approver.id },
-        third,
-      ),
-      await requestDecision(held.id, { path: 'early_close' }, third, {
-        expectedAccountId: approver.id,
+      await pause(market.id, admin, { expectedAccountId: otherAdmin.id }),
+      await append(held.id, {
+        ...noticeBody(await shownPause(held.id)),
+        expectedAccountId: otherAdmin.id,
       }),
-      await approve(held.id, requestId, approver, { expectedAccountId: third.id }),
-      await reject(held.id, requestId, approver, { expectedAccountId: third.id }),
-      await post(`${decisionsUrl(held.id)}/${requestId}/retract`, asker, {
-        expectedAccountId: third.id,
+      await decide(held.id, { path: 'early_close', reviewResult: 'judgeable' }, admin, {
+        expectedAccountId: otherAdmin.id,
       }),
     ]) {
       expect(res.statusCode).toBe(403);
@@ -2001,7 +1681,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       t.app.inject({
         method: 'POST',
         url,
-        headers: { ...jsonHeaders, cookie: asker.cookie },
+        headers: { ...jsonHeaders, cookie: admin.cookie },
         payload,
       });
     for (const res of [
@@ -2015,20 +1695,17 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       await unnamed(decisionsUrl(held.id), {
         pauseId: await shownPause(held.id),
         path: 'resume',
+        reviewResult: 'judgeable',
         reason: REASON,
       }),
-      await unnamed(`${decisionsUrl(held.id)}/${requestId}/approve`, { reason: APPROVAL }),
-      await unnamed(`${decisionsUrl(held.id)}/${requestId}/reject`, { reason: '반려' }),
-      await unnamed(`${decisionsUrl(held.id)}/${requestId}/retract`, {}),
     ]) {
       expect(res.statusCode).toBe(400);
       expect(errorOf(res).details?.map((issue) => issue.path)).toEqual([['expectedAccountId']]);
     }
     expect((await marketRow(market.id)).status).toBe('open');
-    expect((await requestsFor(held.id)).map((row) => row.status)).toEqual(['pending']);
-    expect((await pauseActionsFor(held.id)).map((action) => action.type)).toEqual([
-      'market_pause_decision_request',
-    ]);
+    expect((await marketRow(held.id)).status).toBe('paused');
+    expect(await requestsFor(held.id)).toEqual([]);
+    expect(await pauseActionsFor(held.id)).toEqual([]);
     expect(await pauseActionsFor(market.id)).toEqual([]);
   });
 
@@ -2038,7 +1715,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     const { market } = await paused();
     const politics = await createCategory(t.db, { slug: 'politics', nameKo: '정치' });
     await listening(market.id, async (received) => {
-      const res = await patch(marketUrl(market.id), asker, {
+      const res = await patch(marketUrl(market.id), admin, {
         categoryId: politics.id,
         tags: ['중단 중 태그', '정치'],
       });
@@ -2057,7 +1734,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
           .orderBy(desc(schema.adminActions.createdAt))
       ).filter((row) => row.type === 'market_update');
       expect(action).toMatchObject({
-        adminId: asker.id,
+        adminId: admin.id,
         payload: {
           before: { categoryId: category.id, tags: ['중단'], status: 'paused' },
           after: { categoryId: politics.id, tags: ['중단 중 태그', '정치'], status: 'paused' },
@@ -2074,7 +1751,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       ]);
     });
     // The version items, as an open market's (#80).
-    const items = await patch(marketUrl(market.id), asker, {
+    const items = await patch(marketUrl(market.id), admin, {
       title: '새 제목',
       closeAt: iso(week() + DAY_MS),
     });
@@ -2086,13 +1763,13 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         { path: ['closeAt'], message: 'supplement only while open' },
       ],
     });
-    const slug = await patch(marketUrl(market.id), asker, { slug: 'paused-slug' });
+    const slug = await patch(marketUrl(market.id), admin, { slug: 'paused-slug' });
     expect(errorOf(slug)).toEqual({
       code: 'VALIDATION_ERROR',
       message: 'slug cannot change while the market is paused',
       details: [{ path: ['slug'], message: 'immutable while open' }],
     });
-    const untagged = await patch(marketUrl(market.id), asker, { tags: [] });
+    const untagged = await patch(marketUrl(market.id), admin, { tags: [] });
     expect(errorOf(untagged)).toEqual({
       code: 'VALIDATION_ERROR',
       message: 'Tags cannot be removed while the market is paused',
@@ -2141,7 +1818,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     };
 
     beforeEach(async () => {
-      await openOrderIntake(t.db, { adminId: asker.id });
+      await openOrderIntake(t.db, { adminId: admin.id });
     });
 
     it('cancels every resting order of the market at the pause, people’s and the 운영 마켓메이커’s, their locks back; a refused pause none', async () => {
@@ -2156,13 +1833,13 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       ];
       const kept = await rest(elsewhere.id, a.id);
       // A refused pause (an early result published after it) cancels nothing.
-      const refused = await pause(market.id, asker, {
+      const refused = await pause(market.id, admin, {
         reason: 'early_result',
         resultPublishedAt: iso(Date.now() + HOUR_MS),
       });
       expectRefused(refused, 'resultPublishedAt', 'after the pause');
       expectRefused(
-        await pause(market.id, asker, { nextNoticeAt: iso(Date.now() - MINUTE_MS) }),
+        await pause(market.id, admin, { nextNoticeAt: iso(Date.now() - MINUTE_MS) }),
         'nextNoticeAt',
         'not after now',
       );
@@ -2217,22 +1894,15 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       'expires an overdue bot bid during %s and signals the book without a bot notice (#424)',
       async (path) => {
         const market = await opened({
-          m15Rules: true,
           liquiditySettings: {
             budgetCoin: 10_000n,
             maxLossCoin: 5_000n,
             b: 100,
-            levels: 5,
             quantity: 20,
             safetyTicks: 1,
           },
         });
-        await setReleaseSetting(t.db, {
-          adminId: asker.id,
-          key: BOT_ORDER_TTL_SECONDS_SETTING.key,
-          value: 1,
-          status: 'approved',
-        });
+        await setBotQuoteTiming(t.db, admin.id, 2, 1);
         // A mixed batch must still notify its member. The other two cases have only a bot
         // order, so the book signal must include the expiry even without a cancellation.
         const person = path === 'resume' ? await member() : null;
@@ -2240,19 +1910,14 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         const bot = (await marketMakerAccountId(t.db))!;
         const timed = await rest(market.id, bot, { limitPriceCoin: 45 });
         if (path !== 'pause') {
-          const held = await pause(market.id, asker, { reason: 'ledger_failure' });
+          const held = await pause(market.id, admin, { reason: 'ledger_failure' });
           expect(held.statusCode, held.body).toBe(200);
           expect(await orderOf(timed.id)).toEqual(timed);
-          const requested = await requestDecision(market.id, { path });
-          expect(requested.statusCode, requested.body).toBe(200);
         }
         const wait = timed.expiresAt!.getTime() - (await clockTimestamp(t.db)).getTime();
         if (wait > 0) await sleep(wait + 10);
         await listening(market.id, async (received) => {
-          const res =
-            path === 'pause'
-              ? await pause(market.id)
-              : await approve(market.id, await pendingId(market.id));
+          const res = path === 'pause' ? await pause(market.id) : await decide(market.id, { path });
           expect(res.statusCode, res.body).toBe(200);
           const event = (await eventsFor(market.id)).at(-1)!;
           expect(await orderOf(timed.id)).toMatchObject({
@@ -2293,12 +1958,12 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       },
     );
 
-    it('keeps a ledger failure’s orders locked, refusing the owner’s cancel, until the approval of its 재개 or 조기 마감 cancels them first', async () => {
+    it('keeps a ledger failure’s orders locked, refusing the owner’s cancel, until its 재개 or 조기 마감 cancels them first', async () => {
       const a = await member();
       for (const path of ['resume', 'early_close'] as const) {
         const market = await opened();
         const order = await rest(market.id, a.id, { limitPriceCoin: 40, qty: 2 });
-        const res = await pause(market.id, asker, { reason: 'ledger_failure' });
+        const res = await pause(market.id, admin, { reason: 'ledger_failure' });
         expect(res.statusCode, res.body).toBe(200);
         const before = await orderOf(order.id);
         expect(before.status).toBe('open');
@@ -2311,16 +1976,18 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         expect(await orderOf(order.id)).toEqual(before);
         expect(await balanceOf(t.db, a.id)).toMatchObject({ lockedCoin: 80n });
 
-        expect((await requestDecision(market.id, { path })).statusCode).toBe(200);
-        const requestId = await pendingId(market.id);
-        // The requester's approval is refused: nothing cancelled.
-        expectNotAllowed(await approve(market.id, requestId, asker), 'requester');
+        // A refused decision cancels nothing.
+        expectRefused(
+          await decide(market.id, { path }, admin, { pauseId: NO_PAUSE }),
+          'pause',
+          'stale',
+        );
         expect(await orderOf(order.id)).toEqual(before);
 
         let received: string[] = [];
         await listening(market.id, async (messages) => {
-          const approved = await approve(market.id, requestId);
-          expect(approved.statusCode, approved.body).toBe(200);
+          const ended = await decide(market.id, { path });
+          expect(ended.statusCode, ended.body).toBe(200);
           await waitForMessages(messages, 2, 'market:status and market:book of the recovery');
           received = messages;
         });
@@ -2367,15 +2034,10 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       await setStatus('open');
       const order = await rest(market.id, a.id, { limitPriceCoin: 40, qty: 2 });
       await setStatus('paused');
-      expect(
-        (await requestDecision(market.id, { path: 'early_close', reviewResult: 'judgeable' }))
-          .statusCode,
-      ).toBe(200);
-      const requestId = await pendingId(market.id);
       let received: string[] = [];
       await listening(market.id, async (messages) => {
-        const approved = await approve(market.id, requestId);
-        expect(approved.statusCode, approved.body).toBe(200);
+        const ended = await decide(market.id, { path: 'early_close', reviewResult: 'judgeable' });
+        expect(ended.statusCode, ended.body).toBe(200);
         await waitForMessages(messages, 2, 'market:status and market:book of the early close');
         await sleep(100);
         received = messages;
@@ -2531,7 +2193,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         const bOrder = await rest(market.id, b.id, { limitPriceCoin: 35 });
         await rest(market.id, marketMaker, { limitPriceCoin: 45 });
         const sent = signals();
-        const refused = await pause(market.id, asker, {
+        const refused = await pause(market.id, admin, {
           reason: 'early_result',
           resultPublishedAt: iso(Date.now() + HOUR_MS),
         });
@@ -2584,20 +2246,19 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         );
       });
 
-      it('notifies an order-only member nothing at a ledger failure’s pause, and the 일시 중단 cancel at the approval of its 재개 or 조기 마감 — the recovery (52-3)', async () => {
+      it('notifies an order-only member nothing at a ledger failure’s pause, and the 일시 중단 cancel at its 재개 or 조기 마감 — the recovery (52-3)', async () => {
         for (const path of ['resume', 'early_close'] as const) {
           const a = await member();
           const market = await opened();
           const order = await rest(market.id, a.id, { limitPriceCoin: 40 });
           const sent = signals();
-          expect((await pause(market.id, asker, { reason: 'ledger_failure' })).statusCode).toBe(
+          expect((await pause(market.id, admin, { reason: 'ledger_failure' })).statusCode).toBe(
             200,
           );
           expect(await inboxOf(a)).toEqual([]);
           expect(sent()).toEqual([]);
-          expect((await requestDecision(market.id, { path })).statusCode).toBe(200);
-          const approved = await approve(market.id, await pendingId(market.id));
-          expect(approved.statusCode, approved.body).toBe(200);
+          const decided = await decide(market.id, { path });
+          expect(decided.statusCode, decided.body).toBe(200);
           const event = (await eventsFor(market.id)).at(-1)!;
           // Nobody filled: the early close cancels the market (#20) after the recovery's cancel.
           expect(event.type).toBe(path === 'resume' ? 'resumed' : 'cancelled');
@@ -2629,8 +2290,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
           const [a, b] = [await member(), await member()];
           const market = await opened();
           if (withFill) await traded(market.id);
-          // The leftover orders of a market not held, built by hand as the #120 test does: a
-          // pause cancels every order since #178.
+          // The leftover orders of a market not held, built by hand: a pause cancels every order.
           expect((await pause(market.id)).statusCode).toBe(200);
           const setStatus = (status: 'open' | 'paused') =>
             t.db.update(schema.markets).set({ status }).where(eq(schema.markets.id, market.id));
@@ -2639,13 +2299,12 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
           await rest(market.id, a.id, { limitPriceCoin: 41 });
           const bOrder = await rest(market.id, b.id, { limitPriceCoin: 30 });
           await setStatus('paused');
-          expect(
-            (await requestDecision(market.id, { path: 'early_close', reviewResult: 'judgeable' }))
-              .statusCode,
-          ).toBe(200);
           const sent = signals();
-          const approved = await approve(market.id, await pendingId(market.id));
-          expect(approved.statusCode, approved.body).toBe(200);
+          const decided = await decide(market.id, {
+            path: 'early_close',
+            reviewResult: 'judgeable',
+          });
+          expect(decided.statusCode, decided.body).toBe(200);
           const event = (await eventsFor(market.id)).at(-1)!;
           const cause = withFill ? 'closed' : 'cancelled';
           expect(event.type).toBe(cause);
@@ -2867,20 +2526,19 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         await setWatch(u, market.id, false);
         await setWatch(x, elsewhere.id, true);
         // An admin (53-5) and the admin who pauses (54-8) watch it.
-        await setWatch(third, market.id, true);
-        await setWatch(asker, market.id, true);
+        await setWatch(otherAdmin, market.id, true);
+        await setWatch(admin, market.id, true);
         // A restricted member who watches (53-6).
         await createWatch(t.db, { userId: r.id, marketId: market.id });
         await createModerationAction(t.db, {
           userId: r.id,
-          createdBy: third.id,
+          createdBy: otherAdmin.id,
           type: 'account_restriction',
-          approvedBy: approver.id,
         });
 
         const before = await t.db.select().from(schema.notifications);
         const sent = signals();
-        const refused = await pause(market.id, asker, {
+        const refused = await pause(market.id, admin, {
           reason: 'early_result',
           resultPublishedAt: iso(Date.now() + HOUR_MS),
         });
@@ -2900,7 +2558,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
           { marketTitle: market.title, reason: 'basis_change' },
           at,
         );
-        for (const who of [b, h, w, r, third, asker]) {
+        for (const who of [b, h, w, r, otherAdmin, admin]) {
           expect(await inboxOf(who), who.id).toEqual([paused]);
         }
         // A watches and holds: one market notice (53-4), beside its cancel, after its fill.
@@ -2938,13 +2596,13 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
             [h, at, 1],
             [w, at, 1],
             [r, at, 1],
-            [third, at, 1],
-            [asker, at, 1],
+            [otherAdmin, at, 1],
+            [admin, at, 1],
           ]),
         );
       });
 
-      it('tells a ledger failure’s pause to the watchers and holders, no cancel, and its approved 재개 or 조기 마감 — the recovery — with the reason ledger_failure (52-8·52-9, 54-2)', async () => {
+      it('tells a ledger failure’s pause to the watchers and holders, no cancel, and its 재개 or 조기 마감 — the recovery — with the reason ledger_failure (52-8·52-9, 54-2)', async () => {
         for (const path of ['resume', 'early_close'] as const) {
           const market = await opened();
           const [a, b, w] = [await member(), await member(), await member()];
@@ -2953,7 +2611,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
           expect(await crossing(b, market.id)).toMatchObject({ status: 'filled' });
           await setWatch(w, market.id, true);
           const sent = signals();
-          expect((await pause(market.id, asker, { reason: 'ledger_failure' })).statusCode).toBe(
+          expect((await pause(market.id, admin, { reason: 'ledger_failure' })).statusCode).toBe(
             200,
           );
           const pausedAt = (await lastEvent(market.id)).at;
@@ -2975,10 +2633,9 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
           );
           vi.restoreAllMocks();
 
-          expect((await requestDecision(market.id, { path })).statusCode).toBe(200);
           const ended = signals();
-          const approved = await approve(market.id, await pendingId(market.id));
-          expect(approved.statusCode, approved.body).toBe(200);
+          const decided = await decide(market.id, { path });
+          expect(decided.statusCode, decided.body).toBe(200);
           const { event, at } = await lastEvent(market.id);
           // B's fill is a person's: the early close closes (#20).
           expect(event.type).toBe(path === 'resume' ? 'resumed' : 'closed');
@@ -3013,7 +2670,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         }
       });
 
-      it('tells the 재개, with the ended pause’s reason, to the audience at the decision — not who unwatched during the pause, and who watched since; a re-sent approval nothing (52-9, 54-2, AC 5·6)', async () => {
+      it('tells the 재개, with the ended pause’s reason, to the audience at the decision — not who unwatched during the pause, and who watched since; a re-sent 재개 nothing (52-9, 54-2, AC 5·6)', async () => {
         const market = await opened();
         const [h, b, w, u, n] = [
           await member(),
@@ -3031,14 +2688,9 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         // During the pause: U unwatches, N watches.
         await setWatch(u, market.id, false);
         await setWatch(n, market.id, true);
-        expect(
-          (await requestDecision(market.id, { path: 'resume', reviewResult: 'judgeable' }))
-            .statusCode,
-        ).toBe(200);
-        const requestId = await pendingId(market.id);
         const sent = signals();
-        const approved = await approve(market.id, requestId);
-        expect(approved.statusCode, approved.body).toBe(200);
+        const resume = await decide(market.id, { path: 'resume', reviewResult: 'judgeable' });
+        expect(resume.statusCode, resume.body).toBe(200);
         const { event, at } = await lastEvent(market.id);
         expect(event.type).toBe('resumed');
         const resumed = marketNotice(
@@ -3068,10 +2720,14 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         );
         vi.restoreAllMocks();
 
-        // The approval again: refused, nothing written or signalled (AC 6).
+        // The 재개 again: refused, nothing written or signalled (AC 6).
         const rows = await t.db.select().from(schema.notifications);
         const again = signals();
-        expectNotAllowed(await approve(market.id, requestId), 'decided');
+        expectRefused(
+          await decide(market.id, { path: 'resume', reviewResult: 'judgeable' }),
+          'status',
+          'not paused',
+        );
         expect(await t.db.select().from(schema.notifications)).toEqual(rows);
         expect(again()).toEqual([]);
       });
@@ -3116,13 +2772,11 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         );
         vi.restoreAllMocks();
 
-        // C turns 시장 on again: the approved 재개 reaches both (A's 시장 was on all along).
+        // C turns 시장 on again: the 재개 reaches both (A's 시장 was on all along).
         await setNotificationSetting(t, c, 'market', true);
         expect(
-          (await requestDecision(market.id, { path: 'resume', reviewResult: 'judgeable' }))
-            .statusCode,
+          (await decide(market.id, { path: 'resume', reviewResult: 'judgeable' })).statusCode,
         ).toBe(200);
-        expect((await approve(market.id, await pendingId(market.id))).statusCode).toBe(200);
         const resumedAt = (await lastEvent(market.id)).at;
         const resumed = marketNotice(
           market,
@@ -3146,13 +2800,12 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
           }
           await setWatch(w, market.id, true);
           expect((await pause(market.id)).statusCode).toBe(200);
-          expect(
-            (await requestDecision(market.id, { path: 'early_close', reviewResult: 'judgeable' }))
-              .statusCode,
-          ).toBe(200);
           const sent = signals();
-          const approved = await approve(market.id, await pendingId(market.id));
-          expect(approved.statusCode, approved.body).toBe(200);
+          const decided = await decide(market.id, {
+            path: 'early_close',
+            reviewResult: 'judgeable',
+          });
+          expect(decided.statusCode, decided.body).toBe(200);
           const { event, at } = await lastEvent(market.id);
           expect(event.type).toBe(withFill ? 'closed' : 'cancelled');
           if (withFill) {

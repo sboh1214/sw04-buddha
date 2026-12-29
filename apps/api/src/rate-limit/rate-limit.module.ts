@@ -24,16 +24,13 @@ import { ConfigService } from '@nestjs/config';
  * elsewhere; its headers carry the `-route` suffix (the library suffixes any name but
  * `default`).
  *
- * The per-address default is NOT here. It was, as a second throttler named `default`, until PR
- * #8's review pointed out that a guard runs inside the route handler and so never saw a body
- * Fastify refused to parse, a request over `bodyLimit` or a path with no route — and that the
- * other half of the API (`/api/auth/*`, served by middie ahead of Nest routing) already had to
- * be counted by a raw Fastify hook for the same reason. The address bucket now lives in that
- * hook alone (address-limit.ts), after routing and ahead of parsing, for every request; a route with
- * a named bucket is subject to both, and whichever bound it reaches first refuses. The earlier
- * lesson stands: naming a bucket must ADD to the address cap, never replace it — `POST
- * /auth/register`'s bucket is the recipient's inbox, and without the cap a caller who varied
- * the address had no bound at all.
+ * The per-address default is NOT here: a guard runs inside the route handler, so it never sees a
+ * body Fastify refuses to parse, a request over `bodyLimit`, a path with no route or `/api/auth/*`
+ * (served by middie ahead of Nest routing). The address bucket lives in a raw Fastify hook
+ * (address-limit.ts), after routing and ahead of parsing, for every request; a route with a named
+ * bucket is subject to both, and whichever bound it reaches first refuses. Naming a bucket must ADD
+ * to the address cap, never replace it — `POST /auth/register`'s bucket is the recipient's inbox,
+ * and without the cap a caller who varies the address would have no bound at all.
  *
  * `AuthInstanceModule` is imported for the better-auth instance the `user` scope reads sessions
  * with — the instance module, not `AuthModule`, so this does not pull the HTTP mount and its

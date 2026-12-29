@@ -7,7 +7,7 @@
  * a member onboarded and trading through the order route (첫 체결 전환), a payout's holder trading
  * after it (정산 후 재참여), posts and comments (유효 토론), and a report closed by a dismissal
  * (`POST /admin/reports/dismiss`, its `report_dismiss.reportIds`), by a hiding that closes two
- * members' reports, and by an account-restriction approval (신고 처리 시간) — the calling admin left
+ * members' reports, and by an account restriction (신고 처리 시간) — the calling admin left
  * out through its grant record (95-1, records only), and reading changes no row. And #151's two
  * (ADR-0170): a watch through `PUT /me/watchlist/:marketId` is a 재방문 cohort pair its same-day
  * visit does not revisit (D excluded, 95-12), and the traders of a market judged now are 결과 조회
@@ -271,8 +271,18 @@ describe.skipIf(!hasTestInfra)('관측 지표 (integration)', () => {
     expect(today.date).toBe(kstDateOf(new Date(today.asOf)));
     expect(today.to).toBe(today.asOf);
     expect(today.quality).toMatchObject({
-      generation: null,
-      protectionEntries: '0',
+      // The generation settings are in force from the start, with nothing generated yet.
+      generation: {
+        attempts: '0',
+        succeeded: '0',
+        duplicates: '0',
+        editedDrafts: '0',
+        edits: '0',
+        changedItems: '0',
+      },
+      protectionEntries: { directional_flow: '0', cumulative_risk: '0', trial_timeout: '0' },
+      failedTrials: '0',
+      falseAlarms: '0',
       expiredWithoutRenewal: '0',
     });
     // The current hour may already contain API activity. A closed historical
@@ -288,7 +298,13 @@ describe.skipIf(!hasTestInfra)('관측 지표 (integration)', () => {
       from: '2024-02-25T15:00:00.000Z',
       to: '2024-03-03T15:00:00.000Z',
       activity: { openMs: '0', approvalCount: '0', memberSellQty: '0' },
-      risk: { observations: '0', missed: '0', maxHeldLossCoin: null, maxReservedLossCoin: null },
+      risk: {
+        observations: '0',
+        missed: '0',
+        maxHeldLossCoin: null,
+        maxReservedLossCoin: null,
+        slowLossMarkets: '0',
+      },
     });
     expect(await read('?date=2024-02-29')).toMatchObject({
       from: '2024-02-28T15:00:00.000Z',
@@ -327,11 +343,9 @@ describe.skipIf(!hasTestInfra)('관측 지표 (integration)', () => {
       revisit: { pairs: 0, revisited: 0 },
       resultView: { pairs: 0, viewed: 0 },
     };
-    // After the reset there is no visit collection start (the wipe empties it) and no purge
-    // record: nothing is cut (ADR-0170).
-    expect(answer.visitsSince).toBeNull();
+    // After the reset there is no purge record: nothing is cut (ADR-0170).
     expect(answer.visitsPurgedThrough).toBeNull();
-    const coverage = { dataStart, visitsSince: null, visitsPurgedThrough: null };
+    const coverage = { dataStart, visitsPurgedThrough: null };
     for (const metric of OBSERVATION_METRICS) {
       expect(answer[metric]).toEqual(
         weeks.map((week) => ({
@@ -340,8 +354,7 @@ describe.skipIf(!hasTestInfra)('관측 지표 (integration)', () => {
           ...zeros[metric],
         })),
       );
-      // The week holding the reading: open in every table, and never 자료 없음 on this database
-      // (the two visit tables too: no collection start after the reset).
+      // The week holding the reading: open in every table, and never 자료 없음 on this database.
       expect(answer[metric][0]).toMatchObject({ inProgress: true, noData: false });
     }
     expect(answer.pendingTargetsEarlier).toBe(0);
@@ -389,7 +402,6 @@ describe.skipIf(!hasTestInfra)('관측 지표 (integration)', () => {
         'revisited',
         'viewed',
         'visitsPurgedThrough',
-        'visitsSince',
         'week',
       ].sort(),
     );
@@ -544,32 +556,19 @@ describe.skipIf(!hasTestInfra)('관측 지표 (integration)', () => {
       });
     });
 
-    it('an account-restriction approval closing the post’s report: one case, ended at the approval', async () => {
+    it('an account restriction closing the post’s report: one case, ended at the restriction', async () => {
       const reportId = await report(postId, await onboarded());
-      const second = await makeAdmin();
-      const request = dataOf<{ id: string }>(
-        await send(
-          `/admin/moderation/users/${author.id}/account-restriction`,
-          {
-            reason: 'multi_account',
-            note: '여러 계정으로 같은 시장 거래',
-            days: 7,
-            subject: { type: 'post', postId },
-          },
-          admin,
-        ),
+      const restricted = await send(
+        `/admin/moderation/users/${author.id}/account-restriction`,
+        {
+          reason: 'multi_account',
+          note: '여러 계정으로 같은 시장 거래',
+          days: 7,
+          subject: { type: 'post', postId },
+        },
+        admin,
       );
-      // The request alone closes nothing: still pending.
-      const asked = await read();
-      expect(asked.reportHandling.reduce((sum, week) => sum + week.cases, 0)).toBe(0);
-      expect(asked.reportHandling.reduce((sum, week) => sum + week.pendingTargets, 0)).toBe(1);
-
-      const approved = await send(
-        `/admin/moderation/account-restriction-requests/${request.id}/approve`,
-        { reason: '증거 확인' },
-        second,
-      );
-      expect(approved.statusCode, approved.body).toBe(200);
+      expect(restricted.statusCode, restricted.body).toBe(200);
       const { start, elapsedMs } = await closing([reportId]);
       const answer = await read();
       expect(rowOf(answer, 'reportHandling', start)).toMatchObject({

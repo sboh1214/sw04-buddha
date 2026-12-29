@@ -2,12 +2,12 @@
  * What the API writes to its log when the database fails while a session is read (ADR-0152).
  *
  * better-auth's session read binds the session token itself (`where "session"."token" = $1`), and
- * drizzle puts a failed query's values in its error's message. Since better-auth 1.7.12 a failed
- * `getSession` throws a 500 with that error as its `cause`, which pino writes; better-auth also
- * logs the error itself, on every version. This drives the three doors a session is read at —
- * SessionGuard, the upload gate (image-body.ts) and better-auth's own routes — with the real
- * better-auth, drizzle adapter and loggers, and only the driver's answer replaced: the pool refuses
- * any query on the `session` table, as a dropped connection would.
+ * drizzle puts a failed query's values in its error's message. A failed `getSession` throws a 500
+ * with that error as its `cause`, which pino writes; better-auth also logs the error itself. This
+ * drives the three doors a session is read at — SessionGuard, the upload gate (image-body.ts) and
+ * better-auth's own routes — with the real better-auth, drizzle adapter and loggers, and only the
+ * driver's answer replaced: the pool refuses any query on the `session` table, as a dropped
+ * connection would.
  */
 import { schema } from '@buddha/db';
 import { eq } from 'drizzle-orm';
@@ -27,7 +27,7 @@ describe.skipIf(!hasTestInfra)('a session read the database fails (integration)'
   let t: TestApp;
   /** Every line the API's pino wrote, parsed. */
   const lines: Record<string, unknown>[] = [];
-  /** Everything printed to the console meanwhile — where better-auth's own logger used to write. */
+  /** Everything printed to the console meanwhile — where better-auth's own logger would write. */
   const printed: string[] = [];
 
   beforeAll(async () => {
@@ -129,7 +129,7 @@ describe.skipIf(!hasTestInfra)('a session read the database fails (integration)'
       expect(everything).not.toContain(token);
       expect(everything).not.toContain(cookieValue);
       expect(everything).not.toContain(process.env.BETTER_AUTH_SECRET ?? 'no secret set');
-      // better-auth no longer prints its lines to the console: they are the API's.
+      // better-auth prints no line of its own to the console: they are the API's.
       expect(printed).toEqual([]);
 
       // better-auth's own line: the error it caught, through the API's logger, as `Auth`.

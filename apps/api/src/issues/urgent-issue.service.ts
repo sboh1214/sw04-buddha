@@ -4,7 +4,9 @@ import {
   type Db,
   failQueuedUrgentRequest,
   lockIssue,
+  readFailedDraft,
   readIssueQueue,
+  requestDraftRetry,
   schema,
   staleUrgentRequest,
 } from '@buddha/db';
@@ -12,6 +14,7 @@ import type {
   AdminIssueDetail,
   CreateUrgentIssueBody,
   DismissIssueCandidateBody,
+  RetryIssueDraftBody,
   UrgentIssueList,
   UrgentIssueRequest,
   WithoutExpectedAccount,
@@ -230,8 +233,33 @@ export class UrgentIssueService {
         .from(markets)
         .where(inArray(markets.id, issue.stageReview.sameQuestionMarketIds))
         .orderBy(markets.id);
-      return { issue, candidates, requests: await history(tx, { issueId }) };
+      return {
+        issue,
+        candidates,
+        requests: await history(tx, { issueId }),
+        failedDraft: await readFailedDraft(tx, issueId),
+      };
     }, reads);
+  }
+
+  /** 초안 다시 만들기. The next collection of an approved article makes the attempt. */
+  retryDraft(
+    adminId: string,
+    issueId: string,
+    { runId }: WithoutExpectedAccount<RetryIssueDraftBody>,
+  ): Promise<void> {
+    return this.db.transaction(async (tx) => {
+      await requireAdmin(tx, adminId);
+      const [issue] = await tx
+        .select({ id: issueGroups.id })
+        .from(issueGroups)
+        .where(eq(issueGroups.id, issueId));
+      if (!issue) throw new AppError('NOT_FOUND', { message: 'Issue not found' });
+      if (!(await requestDraftRetry(tx, adminId, issueId, runId)))
+        throw new AppError('ISSUE_TRIAGE_CONFLICT', {
+          message: 'The last attempt changed or a retry is already allowed',
+        });
+    });
   }
 
   dismiss(

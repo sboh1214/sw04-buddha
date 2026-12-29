@@ -1,4 +1,4 @@
-import { schema, type Db } from '@buddha/db';
+import { marketConflictSql, schema, type Db } from '@buddha/db';
 import {
   MARKET_JUDGEMENT_APPROVAL_KIND,
   decodeKeyset,
@@ -25,7 +25,7 @@ import { type Executor } from './market-item-rules.js';
 import { type MarketRow } from './market.service.js';
 
 /**
- * 판정 등록과 별도 검토자 승인 (#152, ADR-0103) and 판정 정정 (#176, ADR-0105; market-judgement.ts
+ * 판정 등록과 승인 (#152, ADR-0103) and 판정 정정 (#176, ADR-0105; market-judgement.ts
  * in @buddha/shared and @buddha/db) as the admin screens read it: a market's judgements
  * (`market_judgements`: the current one and the versions corrections replaced) and its
  * `market_judgement` registrations, a correction's among them (`AdminMarket.judgement`), and the
@@ -74,8 +74,8 @@ export interface JudgementRequest {
 /**
  * A registration's payload (`approval_requests.payload`, frozen at the insert): `{result, source,
  * fallbackReason, voidReason, evidence, ruleVersion, correction}` as MarketJudgementService wrote
- * it — `correction` null for a first judgement, and for a row written before #176, which has no
- * such key. Anything else is a broken invariant — INTERNAL, never an answer.
+ * it — `correction` null for a first judgement. Anything else is a broken invariant — INTERNAL,
+ * never an answer.
  */
 export function judgementPayloadOf(
   request: Pick<JudgementRequest, 'id' | 'payload'>,
@@ -173,8 +173,8 @@ export async function judgementSourceOf(
 }
 
 /**
- * How the market's newest pause ended (`paused_at`, then `id`, as `readMarketPauses` of
- * @buddha/db and `AdminMarket.pause.history[0]`), or null for a market never paused: what
+ * How the market's newest pause ended (`paused_at`, then `id`, as
+ * `AdminMarket.pause.history[0]`), or null for a market never paused: what
  * `judgementVoidOnly` reads — an early close reviewed 판정 불가 is judged VOID (ADR-0102).
  */
 export async function lastMarketPause(
@@ -218,13 +218,13 @@ const decider = alias(profiles, 'judgement_decider');
  * `AdminMarket.judgement` (#152, every status), through `executor` so a write answers with what it
  * wrote: the market's judgements, each with who registered and who approved it and its 정정 사유
  * (#176) — the current one, the `market_judgements` row `row.judgement_version` names (null before
- * an approval, and for a market the interim route judged before #152 (D4) or a factory wrote
- * PROVISIONAL with no row), and 판정 버전 이력, the versions before it a correction replaced, the
- * newest first, each as it was published (#173 item 13) — every `market_judgement` request of the
- * market, the newest first, with whether it is a correction (its `correction`) and how it ended
- * (the decider, the decision's instant and reason, the 철회's instant, the version an approval
- * made) and the one waiting, if any; and whether `market.dispute_window` is undecided, as the
- * caller read it in the same snapshot. One statement each.
+ * an approval, and for a market a factory wrote PROVISIONAL with no row), and 판정 버전 이력, the
+ * versions before it a correction replaced, the newest first, each as it was published (#173 item
+ * 13) — every `market_judgement` request of the market, the newest first, with whether it is a
+ * correction (its `correction`) and how it ended (the decider, the decision's instant and reason,
+ * the 철회's instant, the version an approval made) and the one waiting, if any; and whether
+ * `market.dispute_window` is undecided, as the caller read it in the same snapshot. One statement
+ * each.
  */
 export async function readMarketJudgement(
   executor: Executor,
@@ -353,12 +353,14 @@ const queueRequester = alias(profiles, 'judgement_queue_requester');
  * with its market, its result and whether it is a 판정 정정 (its `correction`, #176), in any status
  * — one still waiting on a market that left the status it needs shows until its 반려 or 철회 —
  * the oldest request first over `(requested_at, id)` ascending, the
- * order of `approval_requests_pending_requested_at_idx` (migration 0042), with the request's keyset
- * as the cursor (as the 일시 중단 결정 대기 queue). The scheduled judgement (null before #22) lets
- * the queue say an approval would come before it.
+ * order of `approval_requests_pending_requested_at_idx`, with the request's keyset
+ * as the cursor (as the 규칙 보충 승인 대기 queue). The scheduled judgement lets
+ * the queue say an approval would come before it, and `conflicted` that `adminId`, who reads it,
+ * may not judge the market.
  */
 export async function listMarketJudgements(
   db: Db,
+  adminId: string,
   query: CursorQuery,
 ): Promise<Page<AdminMarketJudgementQueueItem>> {
   const { cursor, limit } = query;
@@ -376,6 +378,7 @@ export async function listMarketJudgements(
       marketStatus: markets.status,
       closeAt: markets.closeAt,
       scheduledJudgementAt: markets.scheduledJudgementAt,
+      conflicted: marketConflictSql(sql`${markets.id}`, sql`${adminId}`),
     })
     .from(approvalRequests)
     // `target_id` is text: the market's id is cast, never the target (another kind's target need
@@ -414,11 +417,12 @@ export async function listMarketJudgements(
         title: row.title,
         status: row.marketStatus,
         closeAt: row.closeAt.toISOString(),
-        scheduledJudgementAt: row.scheduledJudgementAt?.toISOString() ?? null,
+        scheduledJudgementAt: row.scheduledJudgementAt!.toISOString(), // `markets_approved_terms_check`
         result,
         correction,
         requestedBy: actor(row.requestedBy, row.requesterNickname),
         requestedAt: row.requestedAt.toISOString(),
+        conflicted: row.conflicted,
       };
     }),
     nextCursor: hasMore && last ? encodeKeyset({ createdAt: last.requestedAt, id: last.id }) : null,

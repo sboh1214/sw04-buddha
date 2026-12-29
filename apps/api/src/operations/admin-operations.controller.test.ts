@@ -194,9 +194,9 @@ describe.skipIf(!hasTestInfra)('운영 대기열 lists (integration)', () => {
     expect(error.details?.[0]?.path).toEqual([path]);
   }
 
-  /** A CLOSED market whose scheduled judgement is `judgement` (null: none, as before #22). */
-  function closedMarket(judgement: Date | null, input: CreateMarketInput = {}) {
-    const close = judgement === null ? at(-2 * DAY_MS) : new Date(judgement.getTime() - DAY_MS);
+  /** A CLOSED market whose scheduled judgement is `judgement`. */
+  function closedMarket(judgement: Date, input: CreateMarketInput = {}) {
+    const close = new Date(judgement.getTime() - DAY_MS);
     return createMarket(t.db, {
       status: 'closed',
       closeAt: close,
@@ -260,7 +260,7 @@ describe.skipIf(!hasTestInfra)('운영 대기열 lists (integration)', () => {
       title: overdue.title,
       status: 'open',
       closeAt: overdue.closeAt.toISOString(),
-      scheduledJudgementAt: overdue.scheduledJudgementAt?.toISOString() ?? null,
+      scheduledJudgementAt: overdue.scheduledJudgementAt!.toISOString(),
       overdue: true,
     });
     expect(second).toMatchObject({ id: soon.id, overdue: false });
@@ -291,7 +291,6 @@ describe.skipIf(!hasTestInfra)('운영 대기열 lists (integration)', () => {
     const request = await createJudgementRequest(t.db, { marketId: awaiting.id });
     const longDelayed = await closedMarket(at(-20 * DAY_MS), { longDelayDays: 14 });
     const notYet = await closedMarket(at(DAY_MS));
-    const noJudgementTime = await closedMarket(null);
 
     const pastDeadline = () =>
       createProvisionalMarket(t.db, { publishedAt: at(-HOUR_MS), disputeWindowMinutes: 1 });
@@ -317,7 +316,6 @@ describe.skipIf(!hasTestInfra)('운영 대기열 lists (integration)', () => {
         awaiting.id,
         longDelayed.id,
         notYet.id,
-        noJudgementTime.id,
         disputed.id,
         correcting.id,
       ]),
@@ -347,6 +345,7 @@ describe.skipIf(!hasTestInfra)('운영 대기열 lists (integration)', () => {
       longDelayDeadline: longDelayDeadline(at(-3 * DAY_MS).toISOString(), 14),
       longDelayReached: false,
       delayed: true,
+      conflicted: false,
     });
     expect(byId(awaiting.id)).toMatchObject({
       stage: 'awaiting_approval',
@@ -361,12 +360,6 @@ describe.skipIf(!hasTestInfra)('운영 대기열 lists (integration)', () => {
       delayed: true,
     });
     expect(byId(notYet.id)).toMatchObject({ stage: 'unregistered', delayed: false });
-    expect(byId(noJudgementTime.id)).toMatchObject({
-      scheduledJudgementAt: null,
-      longDelayDeadline: null,
-      longDelayReached: false,
-      delayed: false,
-    });
     expect(byId(disputed.id)).toMatchObject({
       status: 'provisional',
       stage: 'dispute_or_correction',
@@ -382,11 +375,9 @@ describe.skipIf(!hasTestInfra)('운영 대기열 lists (integration)', () => {
       judgementRequestId: correction.id,
       delayed: true,
     });
-    // By scheduled judgement, none last (145-2 "예정 판정 시각 순").
+    // By scheduled judgement (145-2 "예정 판정 시각 순").
     const order = data.map((row) => row.scheduledJudgementAt);
-    const known = order.filter((value): value is string => value !== null);
-    expect(known).toEqual([...known].sort());
-    expect(order.at(-1)).toBeNull();
+    expect(order).toEqual([...order].sort());
 
     // '지연만' keeps the delayed rows, in the same order; every page the same.
     const delayed = (
@@ -396,7 +387,6 @@ describe.skipIf(!hasTestInfra)('운영 대기열 lists (integration)', () => {
       data.filter((row) => row.delayed).map((row) => row.id),
     );
     expect(delayed.map((row) => row.id)).not.toContain(notYet.id);
-    expect(delayed.map((row) => row.id)).not.toContain(noJudgementTime.id);
     expect(
       (await walk<AdminAwaitingJudgementMarket>('judgements', 2)).map((row) => row.id),
     ).toEqual(data.map((row) => row.id));

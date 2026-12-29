@@ -6,29 +6,30 @@ import {
   marketMakerControlWindowOpen,
   readMarketMakerOpenAttempt,
   readMarketMakerRuntime,
+  readMarketMakerSettings,
   schema,
   type Db,
 } from '@buddha/db';
 import {
   isOrderIntakeOpen,
-  MARKET_MAKER_STAGE_SETTINGS,
-  marketMakerStageSettings,
   ORDER_ACCEPTING_SETTING,
-  runsM15Rules,
   type AdminMarketMaker,
+  type ReleaseSettingsRegistry,
 } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
 import { DB } from '../infra/db/db.provider.js';
 import { readAdminMarketLiquidity } from '../markets/market-liquidity.js';
+import { RELEASE_SETTINGS_REGISTRY } from '../release-settings/release-settings.registry.js';
 import { ReleaseSettingsService } from '../release-settings/release-settings.service.js';
 
-/** A SELECT-only snapshot. Reading a legacy/open market neither allocates nor creates a bot. */
+/** A SELECT-only snapshot. Reading a market neither allocates nor creates a bot. */
 @Injectable()
 export class AdminMarketMakerService {
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly settings: ReleaseSettingsService,
+    @Inject(RELEASE_SETTINGS_REGISTRY) private readonly registry: ReleaseSettingsRegistry,
   ) {}
 
   get(marketId: string): Promise<AdminMarketMaker> {
@@ -64,36 +65,28 @@ export class AdminMarketMakerService {
       .select()
       .from(schema.marketMakerRecallAttempts)
       .where(eq(schema.marketMakerRecallAttempts.marketId, marketId));
-    // The three risk stages of ADR-0124 결정 4, from the one list of the keys whose 미정 holds the
-    // bot (#410, ADR-0232 결정 6): no M15 key is read here.
-    const [reduceAt, haltAt, reduceRatio] = MARKET_MAKER_STAGE_SETTINGS;
-    const readings = {
-      reduceAtBp: await this.settings.get(reduceAt, tx),
-      haltAtBp: await this.settings.get(haltAt, tx),
-      reduceRatioBp: await this.settings.get(reduceRatio, tx),
-    };
-    const stage = marketMakerStageSettings(readings);
+    // The one list of the settings a bot needs, as every start of a bot reads it.
+    const settings = await readMarketMakerSettings(tx, this.registry);
     const intake = await this.settings.get(ORDER_ACCEPTING_SETTING, tx);
     const held = (await ledgerHeldMarketIds(tx, [marketId])).has(marketId);
     const blockers: AdminMarketMaker['readiness']['blockers'] = [];
     if (market.status !== 'open') blockers.push('market_not_open');
     if (held) blockers.push('ledger_hold');
-    if (!liquidity.current) blockers.push('liquidity_missing');
-    if (stage.kind === 'unavailable')
+    if (settings.kind !== 'ready')
       blockers.push(
-        stage.reason === 'undecided' ? 'risk_settings_missing' : 'risk_settings_invalid',
+        settings.reason === 'undecided' ? 'risk_settings_missing' : 'risk_settings_invalid',
       );
     if (!isOrderIntakeOpen(intake)) blockers.push('intake_closed');
     if (!runtime) blockers.push('not_allocated');
     else if (!runtime.desiredEnabled) blockers.push('disabled');
-    const { operation } = await readAdminMarketMakerOperation(tx, market, runtime, asOf, {
-      marked: runsM15Rules(liquidity.current),
-      cap: liquidity.current?.trialCap ?? null,
+    const operation = await readAdminMarketMakerOperation(tx, market, runtime, asOf, {
+      ...(liquidity.current ? { cap: liquidity.current.trialCap } : {}),
     });
     return {
       marketId,
       controlWindowOpen: marketMakerControlWindowOpen(market, asOf),
-      ...(operation && { operation, operationAsOf: asOf.toISOString() }),
+      operation,
+      operationAsOf: asOf.toISOString(),
       config: liquidity.current,
       openedVersion: liquidity.openedVersion,
       runtime:
@@ -114,7 +107,10 @@ export class AdminMarketMakerService {
               consecutiveFailures: runtime.consecutiveFailures,
               updatedAt: runtime.updatedAt.toISOString(),
             },
-      stageSettings: { status: stage.kind === 'ready' ? 'ready' : stage.reason, ...readings },
+      settings: {
+        status: settings.kind === 'ready' ? 'ready' : settings.reason,
+        keys: settings.kind === 'ready' ? [] : settings.keys,
+      },
       readiness: { blockers },
       recallAttempt: recallAttempt
         ? {

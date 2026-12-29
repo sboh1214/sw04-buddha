@@ -203,8 +203,8 @@ export class WatchlistService {
    * Sets the caller's watch of one public market and answers the state it is in now. Idempotent
    * both ways; only a change writes its event (`watch` or `unwatch`). Nothing else is touched:
    * no order, position, balance or market statistic (#89 AC). A watch of an account closed since
-   * the request passed SessionGuard is refused by the database (migration 0043, #140) and answered
-   * as the session that ended (`closedAccountRefusal`).
+   * the request passed SessionGuard is refused by the database (`refuse_closed_account_rows`, #140)
+   * and answered as the session that ended (`closedAccountRefusal`).
    *
    * The answer carries the watch's 가격 변동 알림 switch as it stands after the write (#146): off for
    * a new watch (the column's default, 146-2) and after an unwatch (the row is gone), and as stored

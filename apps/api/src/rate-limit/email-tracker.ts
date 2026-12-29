@@ -5,12 +5,11 @@
  * Case-folded and trimmed so `A@x` and ` a@x ` are one mailbox: they are one mailbox to the
  * mail server, and a limiter that disagreed would be trivially evaded by shifting a letter.
  *
- * No upper bound on length, deliberately. The first shape of this returned `undefined` past
- * 320 characters on the argument that nothing longer is a mailbox — true, and beside the point:
- * a value the limiter declines to key on is a value the limiter does not count, and
- * `z.email()` accepts a 400-character local part, so every mail path had a recipient string
- * that was free to name (the mail fails at the relay, but each attempt is still a relay call
- * and an error line). Every caller hashes the tracker before it reaches Redis, so length costs
+ * No upper bound on length, deliberately. Nothing past 320 characters is a mailbox, but a value
+ * the limiter declines to key on is a value the limiter does not count, and `z.email()` accepts a
+ * 400-character local part, so every mail path would have a recipient string that is free to name
+ * (the mail fails at the relay, but each attempt is still a relay call and an error line). Every
+ * caller hashes the tracker before it reaches Redis, so length costs
  * nothing there; a limiter should count everything that claims to be an address.
  *
  * No dependency on either caller on purpose: the same normalisation has to hold for the Nest

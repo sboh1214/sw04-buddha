@@ -1,14 +1,15 @@
 import { ensureAutomationAccount, schema, type Db } from '@buddha/db';
 import { createAdminDraftMarket, TEST_PRICE_PROTECTION_TICKS } from '@buddha/db/test';
 import type { MarketValidationCheck } from '@buddha/shared';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
-/** A persisted worker result with one approved source, one promoted issue and no linked tags. */
+/** A persisted worker result in 일반 대기함: one approved source, one promoted issue, no linked tags. */
 export async function generatedDraftFixture(
   db: Db,
   adminId: string,
   categoryId: number,
   closeMs: number,
+  enteredAt?: Date,
 ) {
   const { id: createdBy } = await ensureAutomationAccount(db);
   const feedUrl = 'https://news.example/feed';
@@ -18,7 +19,6 @@ export async function generatedDraftFixture(
       name: '공식 자료실',
       domain: 'news.example',
       kind: 'official',
-      method: 'rss',
       enabled: true,
       feedUrl,
       expectedIntervalMinutes: 60,
@@ -43,6 +43,7 @@ export async function generatedDraftFixture(
     sourceName: source!.name,
     sourceKind: 'official',
     title: '자료 발표 일정',
+    titleFingerprint: createHash('sha256').update('자료 발표 일정').digest('hex'),
     url,
     canonicalUrl: url,
     excerpt: '일정 확인',
@@ -71,7 +72,7 @@ export async function generatedDraftFixture(
     trigger: 'scheduled',
     model: 'claude-opus-5-5',
     status: 'succeeded',
-    promptVersion: 'draft-v1',
+    promptVersion: 'draft-v3',
     fake: true,
     reservedUsdE7: 100n,
     costUsdE7: 10n,
@@ -114,6 +115,9 @@ export async function generatedDraftFixture(
     themeSuggestion: '경제 지표',
     draftChecks,
   });
+  await db
+    .insert(schema.draftReviews)
+    .values({ marketId: market.id, runId, enteredAt: enteredAt ?? market.createdAt });
   return {
     id: market.id,
     issueId,

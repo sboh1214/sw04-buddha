@@ -32,10 +32,8 @@ interface SocketWithUser {
  * and an `HttpException` from anything shared with the HTTP chain.
  *
  * It renders through the SAME `errorEnvelope` and the SAME status→code mapping as
- * ApiExceptionFilter. They used to build the envelope by hand in two files with two different
- * ideas of an absent `details`, and this filter had no mapping at all, so an `HttpException` a
- * shared guard or pipe threw arrived at the client as a bare `INTERNAL` with its 401 or 403
- * meaning erased.
+ * ApiExceptionFilter, so an `HttpException` a shared guard or pipe throws keeps its 401 or 403
+ * meaning on the socket.
  */
 @Catch()
 export class RealtimeExceptionFilter implements WsExceptionFilter {
@@ -47,9 +45,8 @@ export class RealtimeExceptionFilter implements WsExceptionFilter {
     if (internal) {
       // The socket id and the account go in the MESSAGE, the stack in the stack slot. Nest's
       // `Logger.error(message, stack, context)` is positional, so passing the identity third
-      // labels it as the context and passing the stack first makes the stack the message —
-      // which is what the first version of this did, and it read as a stack trace belonging to
-      // nobody. A WS failure has no `request completed` line beside it to say who was asking.
+      // labels it as the context and passing the stack first makes the stack the message, a
+      // stack trace belonging to nobody. A WS failure has no `request completed` line beside it to say who was asking.
       const userId = (client as SocketWithUser).data?.userId ?? 'anonymous';
       this.logger.error(
         `socket=${client.id} user=${userId}`,

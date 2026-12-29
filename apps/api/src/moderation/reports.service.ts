@@ -51,7 +51,7 @@ interface LockedTarget {
   readonly reportedUserId: string;
 }
 
-/** The unique index of one pending report per account and target (migration 0039). */
+/** The unique index of one pending report per account and target. */
 const PENDING_REPORT_INDEX = 'reports_pending_reporter_target_idx';
 
 const HOUR_MS = 60 * 60 * 1_000;
@@ -69,7 +69,7 @@ const HOUR_MS = 60 * 60 * 1_000;
  *    number's own lock (`buddha:reports`, the hash): two reports of one person — two tabs, or the
  *    accounts a number verified one after another — are counted one after the other. An
  *    operating account (#115) reports nothing (ADR-0107 결정 2 #73 11항): the onboarding refuses
- *    it (no profile) and the database refuses its report row (migration 0059).
+ *    it (no profile) and the database refuses its report row (`reports_human_account`).
  * 2. The target, held shared (`FOR SHARE`): the author's deletion and an operator's hiding update
  *    its row and so wait for the report, or it for them — a report never lands on an item whose
  *    hiding committed without seeing it, and an operator's action resolves every report committed

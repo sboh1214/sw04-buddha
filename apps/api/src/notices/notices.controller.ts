@@ -108,13 +108,12 @@ export class NoticesController {
 }
 
 /**
- * `/api/v1/admin/notices` (#138): every admin writes, edits, pins and unpins notices, with no
- * second admin's approval (#45-8), and each change records its admin and time (`admin_actions`,
- * admin-audit.test.ts's AUDITED). The notice screen reads every notice, pinned or not, its
- * operation records and its earlier versions, and the images of both (owner decision 2026-10-21).
- * Guards run in order, as on every admin route: SessionGuard (401, and 403 for a foreign Origin on
- * a mutation), AdminGuard (403 for a member), OnboardedGuard (409 for an admin that has not
- * finished the onboarding, ADR-0072).
+ * `/api/v1/admin/notices` (#138): every admin writes, edits, pins and unpins notices (#45-8), and
+ * each change records its admin and time (`admin_actions`, admin-audit.test.ts's AUDITED). The
+ * notice screen reads every notice, pinned or not, its operation records and its earlier versions,
+ * and the images of both (owner decision 2026-10-21). Guards run in order, as on every admin route:
+ * SessionGuard (401, and 403 for a foreign Origin on a mutation), AdminGuard (403 for a member),
+ * OnboardedGuard (409 for an admin that has not finished the onboarding, ADR-0072).
  *
  * Every write — 쓰기, 수정, 고정, 고정 해제 — names the admin the screen shows (`expectedAccountId`,
  * assertExpectedAccount, ADR-0092): a mismatch with the cookie is refused (403 FORBIDDEN naming the

@@ -45,7 +45,7 @@ describe('security headers', () => {
       "default-src 'none';frame-ancestors 'none'",
     );
     expect(res.headers['x-content-type-options']).toBe('nosniff');
-    // The legacy twin of `frame-ancestors 'none'`, and it has to agree with it: helmet's
+    // The older twin of `frame-ancestors 'none'`, and it has to agree with it: helmet's
     // default is SAMEORIGIN, which a browser reading only this header would honour.
     expect(res.headers['x-frame-options']).toBe('DENY');
     expect(res.headers['referrer-policy']).toBe('no-referrer');

@@ -11,9 +11,6 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
  */
 export type MarketSources = Pick<MarketRuleItems, 'primarySource' | 'fallbackSources'>;
 
-/** A market with no `market_sources` row: no primary source, and '없음'. */
-export const NO_SOURCES: MarketSources = { primarySource: null, fallbackSources: [] };
-
 /**
  * A market's sources (#23), one statement beside `marketTagNames`: `market_sources` priority 0 is
  * the primary source, 1..3 the fallbacks in that order. The API writes no gap but a missing

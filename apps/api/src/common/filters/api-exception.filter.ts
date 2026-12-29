@@ -84,12 +84,12 @@ function httpExceptionMessage(exception: HttpException): string {
  * - anything else: 500 INTERNAL.
  *
  * NO 5xx BODY CARRIES ITS OWN MESSAGE, whatever threw it (ADR-0020: "5xx는 스택을 로그로 남기되
- * 본문에는 노출하지 않는다"). That used to be true only of an unexpected `Error`, so the
- * thirty-odd `AppError('INTERNAL', { message: 'Ledger insert failed' })` this codebase throws —
- * and any `HttpException(…, 502)` — answered the caller with a sentence written for a developer
- * reading a stack trace: which table was written, which row was missing, which invariant broke.
- * That is a map of the internals handed to whoever asked. The message is not lost: `hidden`
- * below carries it into the log line, next to the request that produced it.
+ * 본문에는 노출하지 않는다"): an unexpected `Error`, an
+ * `AppError('INTERNAL', { message: 'Ledger insert failed' })` and any `HttpException(…, 502)`
+ * alike. Their sentences are written for a developer reading a stack trace — which table was
+ * written, which row was missing, which invariant broke — a map of the internals no caller should
+ * be handed. The message is not lost: `hidden` below carries it into the log line, next to the
+ * request that produced it.
  *
  * Handlers marked @RawResponse() (health) keep the HttpException body verbatim.
  */

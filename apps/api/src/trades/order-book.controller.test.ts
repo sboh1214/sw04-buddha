@@ -287,7 +287,7 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
   it('answers the public book to anyone alike: every level, converted supply merged, each order once, no source or account', async () => {
     const market = await stocked();
     const book = await bookOf(market.id);
-    expect(Date.parse(book.readStartedAt!)).toBeLessThanOrEqual(Date.parse(book.asOf!));
+    expect(Date.parse(book.readStartedAt)).toBeLessThanOrEqual(Date.parse(book.asOf));
     expect(book).toEqual({
       readStartedAt: book.readStartedAt,
       asOf: book.asOf,
@@ -691,7 +691,7 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
 
-  it('refuses a malformed quote, and an immediate one on a market with no width as the intake does', async () => {
+  it('refuses a malformed quote', async () => {
     const market = await createMarket(t.db, { createdBy: admin.id });
     const base = { outcome: 'YES', side: 'buy', timeInForce: 'ioc', qty: 1 };
     for (const body of [
@@ -710,44 +710,6 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
     }
     errorOf(await quote('not-a-uuid', base), 400, 'VALIDATION_ERROR');
     errorOf(await quote(randomUUID(), base), 404, 'NOT_FOUND');
-
-    // No width (submitted before #119): the intake's own answer for an immediate order, a GTC
-    // quoted as taken.
-    const none = await createMarket(t.db, { createdBy: admin.id, priceProtectionTicks: null });
-    const quoteError = JSON.parse((await quote(none.id, base)).body) as unknown;
-    const intake = await order(c, none.id, { ...base, limitPriceCoin: 99 });
-    expect(errorOf(intake, 409, 'ORDER_INTAKE_CLOSED')).toEqual([
-      { path: ['priceProtection'], message: 'undecided' },
-    ]);
-    expect(quoteError).toEqual(JSON.parse(intake.body));
-    expect(
-      await quoted(none.id, { ...base, timeInForce: 'gtc', limitPriceCoin: 40 }),
-    ).toMatchObject({ status: 'open', protectedLimitPriceCoin: 40, maxSpendCoin: '40' });
-    // The status comes before the width (ADR-0112 결정 4): a paused or scheduled market with no
-    // width answers both kinds with its own rejection, a 200 as the intake's row, never the 409.
-    const pausedNone = await createMarket(t.db, {
-      createdBy: admin.id,
-      priceProtectionTicks: null,
-    });
-    await createMarketPause(t.db, { marketId: pausedNone.id, reason: 'basis_change' });
-    const scheduledNone = await createMarket(t.db, {
-      createdBy: admin.id,
-      status: 'scheduled',
-      priceProtectionTicks: null,
-    });
-    for (const [marketId, reason] of [
-      [pausedNone.id, 'paused'],
-      [scheduledNone.id, 'not_open_yet'],
-    ] as const) {
-      for (const terms of [base, { ...base, timeInForce: 'gtc', limitPriceCoin: 40 }]) {
-        expect(await expectFillAsQuoted(marketId, terms)).toMatchObject({
-          status: 'rejected',
-          rejectReason: reason,
-          filledQty: 0,
-          stop: null,
-        });
-      }
-    }
   });
 
   // --- the sellable figure ---------------------------------------------------------------------
@@ -813,7 +775,6 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
       createdBy: admin.id,
       type: 'account_restriction',
       reason: 'multi_account',
-      approvedBy: (await anAdmin()).id,
     });
     expect(await sellableOf(market.id, b)).toEqual(own);
     errorOf(await read(`/me/markets/${randomUUID()}/sellable`, b), 404, 'NOT_FOUND');
@@ -860,18 +821,6 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
       filledAmountCoin: '120',
       status: 'cancelled',
       cancelReason: 'self_trade',
-    });
-  });
-
-  it('answers no sellable quote on a market with no width, and B’s holding there as it is', async () => {
-    const none = await createMarket(t.db, { createdBy: admin.id, priceProtectionTicks: null });
-    await mintTestPairs(t.db, { marketId: none.id, yesHolderId: b.id, noHolderId: d.id, qty: 3 });
-    expect((await sellableOf(none.id, b)).contracts[0]).toEqual({
-      outcome: 'YES',
-      qty: 3,
-      restingSellQty: 0,
-      unlockedQty: 3,
-      quote: null,
     });
   });
 });

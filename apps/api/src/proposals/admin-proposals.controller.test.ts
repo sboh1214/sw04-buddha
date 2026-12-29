@@ -26,6 +26,7 @@ import {
   plantNotificationInsertFailure,
   prepareMarketMakerOpening,
   setReleaseSetting,
+  setSupplyCapStandards,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
 import {
@@ -44,7 +45,9 @@ import { AdminGuard } from '../auth/admin.guard.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { datedArticle } from '../test/evidence.js';
+import { reviewedOpen } from '../test/review-open.js';
 import { hasTestInfra } from '../test/setup-env.js';
+import { openAsWorker } from '../test/worker-open.js';
 
 const ORIGIN = 'http://localhost:3000';
 const jsonHeaders = { origin: ORIGIN, 'content-type': 'application/json' };
@@ -92,6 +95,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
       status: 'test',
       value: TEST_PRICE_PROTECTION_TICKS,
     });
+    await setSupplyCapStandards(t.db, { adminId: admin.id, increase: 20, decrease: 100 });
   });
 
   /** An admin that finished the onboarding, as /admin requires (ADR-0072). */
@@ -181,8 +185,8 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
   /**
    * Makes a market public as the market's own routes do (#72, #78, #21): its creator `admin`
    * saves explicit test liquidity and submits the draft for review. Explicit TEST stage settings
-   * and approved treasury funds satisfy #129's opening prerequisites. `second` approves it, which
-   * opens it at once — the factory's scheduled open has passed.
+   * and approved treasury funds satisfy #129's opening prerequisites. `second` approves it '즉시'
+   * — the factory's scheduled open has passed — and the worker opens it.
    */
   const publish = async (marketId: string) => {
     await datedArticle(t.db);
@@ -200,7 +204,6 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
         budgetCoin: '10000',
         maxLossCoin: '5000',
         b: 100,
-        levels: 3,
         quantity: 10,
         safetyTicks: 1,
       },
@@ -209,15 +212,17 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
     await prepareMarketMakerOpening(t.db, marketId);
     const submitted = await marketPost('submit', admin);
     expect(submitted.statusCode, submitted.body).toBe(200);
-    const { pending, contentVersion } = submitted.json<{ data: AdminMarket }>().data.review;
+    const { review, scheduledOpenAt } = submitted.json<{ data: AdminMarket }>().data;
+    const { pending, contentVersion } = review;
     const approved = await marketPost('approve', second, {
       requestId: pending!.requestId,
       version: contentVersion.version,
       checklist: [...MARKET_REVIEW_CHECKLIST],
       reason: '검수 통과',
+      ...reviewedOpen(scheduledOpenAt === null ? null : new Date(scheduledOpenAt)),
     });
     expect(approved.statusCode, approved.body).toBe(200);
-    expect(approved.json<{ data: AdminMarket }>().data.status).toBe('open');
+    await openAsWorker(t.db, marketId);
   };
   const proposerView = async (id: string) => {
     const res = await t.app.inject({
@@ -516,7 +521,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
     );
     // So the open-items check names what the operator still fills in, the address among them —
     // and, the 채택 being an admin's draft (a new path, M15-D40, ADR-0221 I-2), #400's items.
-    expect(market!.legacyOpenItems).toBe(false);
+    expect(market!.seedDraftExempt).toBe(false);
     const draft = await t.app.inject({
       method: 'GET',
       url: `/api/v1/admin/markets/${marketId}`,
@@ -532,7 +537,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
       'judgementAsOf',
       'longDelayDays',
       'delayHandling',
-      // No scheduled open since #404 (M15-D11: the approval chooses it).
+      // No scheduled open (M15-D11: the approval chooses it).
       'scheduledJudgementAt',
       'judgementTimeZone',
       'tags',
@@ -696,7 +701,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
       details: [{ path: ['market', 'categoryId'], message: 'required' }],
     });
     expect(answerOf(await get(`/${parentWish.id}`)).status).toBe('reviewing');
-    // Picked by the operator, the parent is refused as the market API refuses it since #17 (a
+    // Picked by the operator, the parent is refused as the market API refuses it (a
     // top-level category with an active sub-category holds no new market), naming the adoption's
     // field; its leaf is taken.
     const parentPicked = await adopt(parentWish.id, {

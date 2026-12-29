@@ -1,19 +1,26 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  clockTimestamp,
   ContractError,
   LedgerEntryError,
   MarketMakerControlError,
+  schema,
   stopAllMarketMakerOrders,
   TransactionBusyError,
   withTransactionRetry,
   type Db,
 } from '@buddha/db';
-import type { StopAllMarketMakersResult } from '@buddha/shared';
+import {
+  MARKET_MAKER_HALT_AT_BP_SETTING,
+  type ResumeAllMarketMakersResult,
+  type StopAllMarketMakersResult,
+} from '@buddha/shared';
 import { AppError } from '../common/errors/app-error.js';
 import { DB } from '../infra/db/db.provider.js';
 import { MarketJobs } from '../jobs/market-jobs.service.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
 import { ReleaseSettingsService } from '../release-settings/release-settings.service.js';
+import { marketMakerControlRefusal } from './market-maker-control.service.js';
 
 @Injectable()
 export class MarketMakerStopAllService {
@@ -37,10 +44,7 @@ export class MarketMakerStopAllService {
         error.code === 'refused'
       )
         throw new AppError('MARKET_MAKER_CONTROL_NOT_ALLOWED', { details: { reason: 'assets' } });
-      if (error instanceof MarketMakerControlError) {
-        if (error.code === 'approval') throw new AppError('FORBIDDEN');
-        throw new AppError('MARKET_MAKER_CONTROL_NOT_ALLOWED', { details: { reason: error.code } });
-      }
+      if (error instanceof MarketMakerControlError) throw marketMakerControlRefusal(error);
       throw error;
     });
     const {
@@ -60,5 +64,40 @@ export class MarketMakerStopAllService {
       ),
     ]);
     return { stoppedMarkets, cancelledOrders, heldMarkets };
+  }
+
+  /**
+   * One admin ends the stop: the halt ratio is put back with its change record and a
+   * `market_maker_resume_all` one, and each bot quotes again at its next cycle, by the states and
+   * limits of its own market.
+   */
+  async resumeAll(
+    adminId: string,
+    reason: string,
+    expectedUpdatedAt: string | null,
+  ): Promise<ResumeAllMarketMakersResult> {
+    const { key } = MARKET_MAKER_HALT_AT_BP_SETTING;
+    const result = await withTransactionRetry(this.db, async (tx) => {
+      const resumed = await this.settings.resumeMarketMakerSupply(
+        tx,
+        adminId,
+        reason,
+        expectedUpdatedAt,
+      );
+      await tx.insert(schema.adminActions).values({
+        adminId,
+        type: 'market_maker_resume_all',
+        targetType: 'release_setting',
+        targetId: key,
+        payload: { reason, haltAtBp: resumed.haltAtBp, status: resumed.status },
+        createdAt: await clockTimestamp(tx),
+      });
+      return resumed;
+    }).catch((error: unknown) => {
+      if (error instanceof TransactionBusyError) throw new AppError('TRANSACTION_BUSY');
+      throw error;
+    });
+    await this.settings.refreshMakers([key]);
+    return result;
   }
 }

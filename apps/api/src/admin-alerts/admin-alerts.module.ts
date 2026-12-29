@@ -3,9 +3,9 @@ import { AuthModule } from '../auth/auth.module.js';
 import { DbModule } from '../infra/db/db.module.js';
 import { RedisModule } from '../infra/redis/redis.module.js';
 import { MailModule } from '../mail/mail.module.js';
+import { ReleaseSettingsModule } from '../release-settings/release-settings.module.js';
 import { SmsModule } from '../sms/sms.module.js';
 import { AdminAlertDispatcher } from './admin-alert-dispatcher.js';
-import { adminAlertOutboundProvider } from './admin-alert-outbound.js';
 import { AdminAlertsController } from './admin-alerts.controller.js';
 import { AdminAlertsService } from './admin-alerts.service.js';
 
@@ -17,9 +17,9 @@ import { AdminAlertsService } from './admin-alerts.service.js';
  * DbModule and RedisModule are imported for AdminGuard.
  */
 @Module({
-  imports: [DbModule, RedisModule, AuthModule, MailModule, SmsModule],
+  imports: [DbModule, RedisModule, AuthModule, MailModule, ReleaseSettingsModule, SmsModule],
   controllers: [AdminAlertsController],
-  providers: [AdminAlertsService, AdminAlertDispatcher, adminAlertOutboundProvider],
+  providers: [AdminAlertsService, AdminAlertDispatcher],
   exports: [AdminAlertDispatcher],
 })
 export class AdminAlertsModule {}

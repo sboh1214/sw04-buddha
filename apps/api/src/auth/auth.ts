@@ -181,10 +181,10 @@ const CHANGE_EMAIL_ACCOUNT_BUCKET = `${CHANGE_EMAIL_PATH}/account`;
  * and clicking one does not consume it. For a plain sign-up link that is harmless — it verifies
  * an address and mails nobody. The CONFIRMATION half of a change of address is different: every
  * click re-mints the verification token and mails the NEW address again, no session required
- * (the endpoint refuses a mismatching one, and — since better-auth 1.7.16 — a link whose account
- * no longer holds the address it was sent to, ADR-0151). So one confirmation mail in a caller's own inbox
- * was, until this, an hour of mail to somebody else's — the only path around the per-recipient
- * bound the other five carry (Q-M6-8). Counted here, on the address the link is about to mail.
+ * (the endpoint refuses a mismatching one, and a link whose account no longer holds the address it
+ * was sent to, ADR-0151). Uncounted, one confirmation mail in a caller's own inbox would be an hour
+ * of mail to somebody else's — the only path around the per-recipient bound the other five carry
+ * (Q-M6-8). Counted here, on the address the link is about to mail.
  *
  * Not a single-use token instead: mail scanners prefetch links (Outlook Safe Links, Gmail's
  * proxy), and a link that the first GET consumes is a link the real click finds already spent.
@@ -197,8 +197,6 @@ const VERIFY_EMAIL_PATH = '/verify-email';
 interface VerificationTokenPayload {
   updateTo?: unknown;
   requestType?: unknown;
-  /** The account the link was issued for: set on every link since better-auth 1.7.16. */
-  userId?: unknown;
 }
 
 /**
@@ -217,18 +215,14 @@ interface VerificationTokenPayload {
  * VERIFICATION half (`change-email-verification`) applies the change and mails nobody either,
  * so the final click of a legitimate change is never counted — and never refused because a
  * stranger has been replaying the other half. Everything else with an `updateTo` is counted on
- * it — the confirmation, and the single-step token without a `requestType` — except a link that
- * names no account (`userId`): since 1.7.16 the endpoint refuses those before it looks anything
- * up (INVALID_TOKEN, mailing nobody), and that is every change link minted before that version.
- * A link that names one and is refused later — its account gone, the address no longer that
- * account's, another account's session on the request — is counted like any attempt: the hook
- * counts attempts, not outcomes.
+ * it — the confirmation, and the single-step token without a `requestType`. A link that is refused
+ * later — its account gone, the address no longer that account's, another account's session on the
+ * request — is counted like any attempt: the hook counts attempts, not outcomes.
  */
 async function mailedByVerifyEmail(token: unknown, secret: string): Promise<string | undefined> {
   if (typeof token !== 'string' || token.length === 0) return undefined;
   const payload = await verifyJWT<VerificationTokenPayload>(token, secret);
   if (payload === null || payload.requestType === 'change-email-verification') return undefined;
-  if (payload.userId === undefined) return undefined;
   return emailTracker(payload.updateTo);
 }
 
@@ -246,17 +240,16 @@ type VerificationMail = 'verification' | 'changeEmailVerified' | 'changeEmailUnv
  * verified gets it only after confirming at that address, and the click changes the address AND
  * verifies it; one whose current address is not (a Kakao/Naver synthetic address, a real one not
  * yet verified) gets it straight away, and the click only changes the address — the settings
- * card's resend verifies it. Up to ADR-0153 all three went out as the sign-up mail ("이메일 주소를
- * 인증해 주세요"), whose promise that last click has not kept since better-auth 1.7.16.
+ * card's resend verifies it. The sign-up mail ("이메일 주소를 인증해 주세요") would promise what that last
+ * click does not do.
  *
  * The token is read the way `mailedByVerifyEmail` reads it, verified with the secret better-auth
  * signed it with. It is better-auth's own, minted a moment ago, so a failure here means the secret
- * read is not the one it signs with: the link still goes out, in the plain verification mail it
- * went out in before, and the log says so. The hook is never handed a confirmation token
- * (`/change-email` mails that one through `sendChangeEmailConfirmation`) nor, with
- * `updateEmailWithoutVerification` off and better-auth sending no change token without a
- * `requestType` (the one `/change-email` mints for an address already taken is thrown away), any
- * other change token.
+ * read is not the one it signs with: the link still goes out, in the plain verification mail,
+ * and the log says so. The hook is never handed a confirmation token (`/change-email` mails that
+ * one through `sendChangeEmailConfirmation`) nor, with `updateEmailWithoutVerification` off and
+ * better-auth sending no change token without a `requestType` (the one `/change-email` mints for an
+ * address already taken is thrown away), any other change token.
  */
 async function verificationMailFor(
   token: string,
@@ -320,8 +313,7 @@ export interface CreateAuthOptions {
   mailer: Mailer;
   /**
    * PLAN 7.5 for the routes better-auth owns. Optional so a unit test can build an instance
-   * without Redis; when it is absent those routes are simply unlimited, which is what every
-   * build before M6 did.
+   * without Redis; when it is absent those routes are simply unlimited.
    */
   rateLimiter?: AuthRateLimiter;
   /** The limits `rateLimiter` counts against; ignored when there is no limiter. */
@@ -337,11 +329,11 @@ export interface CreateAuthOptions {
  *
  * Not only for the one format (logger.ts, `NestPinoLogger`). better-auth logs the error it caught
  * as an argument, and on a failed session read that error is drizzle's, whose message carries the
- * query's bound value: the session token of the cookie that asked. Its default logger handed that
- * to `console.error` whole — on every request a database failure stopped while reading a session,
- * the API's routes and better-auth's own alike, on 1.7.7 as on 1.7.26. Written here an error goes
- * through `describeLogArguments`, the API's `err` serializer, so the SQL and the driver's reason
- * stay and the values do not (ADR-0152).
+ * query's bound value: the session token of the cookie that asked. Its default logger hands that
+ * to `console.error` whole — on every request a database failure stops while reading a session,
+ * the API's routes and better-auth's own alike. Written here an error goes through
+ * `describeLogArguments`, the API's `err` serializer, so the SQL and the driver's reason stay and
+ * the values do not (ADR-0152).
  */
 export function betterAuthLog(
   logger: Pick<Logger, 'debug' | 'log' | 'warn' | 'error'>,
@@ -714,9 +706,8 @@ export function createAuth({
         // itself. A missing or forged cookie fails the HMAC check before any DB access, so an
         // unauthenticated flood costs a hash; a validly signed one costs a `findSession`, as the
         // endpoint's own session middleware does (all three routes read it again, authoritatively:
-        // `sensitiveSessionMiddleware`, on `/link-social` too since better-auth 1.7.16).
-        // `disableRefresh`: a check must not renew a session — and since better-auth 1.7.15 a
-        // `Set-Cookie` a before-hook mints does reach the response.
+        // `sensitiveSessionMiddleware`, on `/link-social` too). `disableRefresh`: a check must not
+        // renew a session, and a `Set-Cookie` a before-hook mints does reach the response.
         let sessionRead: ReturnType<typeof getSessionFromCtx> | undefined;
         const cookieSession = () =>
           (sessionRead ??= getSessionFromCtx(ctx, { disableRefresh: true }));
@@ -834,7 +825,7 @@ export function createAuth({
     },
 
     // profiles, the user ledger account and its balances row are created by the Postgres trigger
-    // on "user" (migrations 0002 and 0060), not by databaseHooks:
+    // on "user" (`create_profile_for_user`), not by databaseHooks:
     // better-auth runs `user.create.after` after the insert has committed, never inside it.
 
     // The built-in limiter stays off: it keeps state in process memory (PLAN 16 forbids that)

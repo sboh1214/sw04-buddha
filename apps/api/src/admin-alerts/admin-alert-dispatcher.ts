@@ -15,6 +15,7 @@ import {
   type Db,
 } from '@buddha/db';
 import {
+  ADMIN_ALERT_OUTBOUND_SETTING,
   ADMIN_ALERT_TIMING,
   ADMIN_ALERTS_PATH,
   type AdminAlertChannel,
@@ -29,8 +30,8 @@ import { MAILER } from '../mail/mail.provider.js';
 import { type Mailer } from '../mail/mailer.js';
 import { MAIL_TEMPLATES } from '../mail/templates.js';
 import { lockSends } from '../phone-verification/phone-verification.service.js';
+import { ReleaseSettingsService } from '../release-settings/release-settings.service.js';
 import { SMS_SENDER, type SmsSender, sendOutcome } from '../sms/sms-sender.js';
-import { ADMIN_ALERT_OUTBOUND } from './admin-alert-outbound.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -69,8 +70,8 @@ export interface AdminAlertDispatchSummary {
  *    `unconfirmed`: it may have gone, so it is never sent again.
  * 2. It lists the due `pending` deliveries and takes them ONE AT A TIME, each in its own
  *    transaction (FOR UPDATE SKIP LOCKED, so two API containers during a deploy never take one
- *    twice): `not_sent` for an account no longer an admin, for outbound off or a sender with no
- *    configuration (`channel_off`: production until the owner's answer, ADR-0218 결정 7), for an
+ *    twice): `not_sent` for an account no longer an admin, for outbound off (the '관리자 알림 발송'
+ *    release setting) or a sender with no configuration (`channel_off`, ADR-0218 결정 7), for an
  *    admin whose consent step does not stand (`no_consent`: a seed admin that never onboarded,
  *    or one a revision asks to agree again — 결정 7, I-13) — all three decided before any contact
  *    is read — then for no verified number or address, or for the day's SMS limit — the 본인확인
@@ -89,7 +90,7 @@ export interface AdminAlertDispatchSummary {
  * The number or the address is read only for a delivery about to be sent — an admin's whose
  * consent step stands, with outbound on and its channel's sender configured — and only its
  * channel's, then handed to the sender; neither is stored, logged or answered. With outbound off
- * (production until the owner's answer, ADR-0218 결정 7) no contact is read at all.
+ * no contact is read at all.
  */
 @Injectable()
 export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeApplicationShutdown {
@@ -104,18 +105,12 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
     @Inject(DB) private readonly db: Db,
     @Inject(SMS_SENDER) private readonly sms: SmsSender,
     @Inject(MAILER) private readonly mailer: Mailer,
-    @Inject(ADMIN_ALERT_OUTBOUND) private readonly outbound: boolean,
+    private readonly settings: ReleaseSettingsService,
     private readonly config: ConfigService<Env, true>,
   ) {}
 
   onApplicationBootstrap(): void {
     if (this.config.get('NODE_ENV', { infer: true }) === 'test') return;
-    if (!this.outbound) {
-      this.logger.log(
-        'outbound admin alerts are off in this deployment (ADR-0218): every delivery is ' +
-          'recorded as not sent (channel_off) and the alerts stay on the admin list',
-      );
-    }
     this.timer = setInterval(() => {
       this.tick();
     }, ADMIN_ALERT_TIMING.dispatchIntervalMs);
@@ -232,8 +227,9 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
    * Step 2, in one transaction for one delivery: still `pending` and due, and not held by another
    * dispatcher, it is decided — `not_sent` with its reason, or `sending` with an attempt counted
    * (returned with its contact, to be sent at once). Undefined when it was not there to take.
-   * `not_admin` and `channel_off` are decided from the locked row alone, `no_consent` from the
-   * account's consent records (the gate 본인확인 asks too, `hasStandingConsent`): the contact is
+   * `not_admin` and `channel_off` are decided from the locked row, the release setting (read for
+   * each delivery, so switching it off stops the next one) and the configuration, `no_consent`
+   * from the account's consent records (the gate 본인확인 asks too, `hasStandingConsent`): the contact is
    * read only after them (`contactOf`), so outbound off reads no number and no address, and
    * neither is read for an admin who never agreed or has to agree again.
    */
@@ -245,7 +241,7 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
           channel: deliveries.channel,
           attempts: deliveries.attempts,
           type: schema.adminAlerts.type,
-          runId: sql<string | null>`${schema.adminAlerts.params} ->> 'runId'`,
+          marketId: sql<string | null>`${schema.adminAlerts.params} ->> 'marketId'`,
           role: schema.profiles.role,
           closedAt: schema.profiles.closedAt,
         })
@@ -271,16 +267,17 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
         return 'not_sent' as const;
       };
       if (row.role !== 'admin' || row.closedAt !== null) return refuse('not_admin');
-      if (!this.outbound || !this.configured(channel)) return refuse('channel_off');
+      const outbound = await this.settings.get(ADMIN_ALERT_OUTBOUND_SETTING, tx);
+      if (outbound.value !== true || !this.configured(channel)) return refuse('channel_off');
       // A daytime alert or a refused attempt may only become due at night.
       // Leave the same row pending until opening, preserving the attempt count.
       const review = row.type === 'draft_review_ready' || row.type === 'draft_review_reminder';
       const checkReview = async (claim = false) => {
         if (!review) return;
-        if (!(await awaitingDraftReview(tx, row.runId, claim))) return refuse('review_closed');
+        if (!(await awaitingDraftReview(tx, row.marketId, claim))) return refuse('review_closed');
         const next = await nextAllowedReviewDelivery(
           tx,
-          row.runId,
+          row.marketId,
           row.recipientId,
           await clockTimestamp(tx),
         );

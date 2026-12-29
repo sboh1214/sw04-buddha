@@ -1,23 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { lockAdminRoles, lockSignupAllowlist, schema, type Db } from '@buddha/db';
 import {
-  SIGNUP_ALLOWLIST_CLEAR_APPROVAL_KIND,
-  signupAllowlistClearPayloadSchema,
   type SignupAllowlist,
   type SignupAllowlistAddBody,
   type SignupAllowlistAddResult,
-  type SignupAllowlistClearRequest,
-  type SignupAllowlistClearWrite,
   type SignupAllowlistNotAllowedDetails,
   type SignupAllowlistRemoveBody,
 } from '@buddha/shared';
-import { and, count, desc, eq } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
-import {
-  ApprovalService,
-  approvalNotAllowed,
-  type ApprovalRequest,
-} from '../approvals/approval.service.js';
+import { count, desc, eq } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
 import { PhoneHasher } from '../identity/phone-hash.js';
 import { DB } from '../infra/db/db.provider.js';
@@ -25,25 +15,15 @@ import { DB } from '../infra/db/db.provider.js';
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Reader = Db | Tx;
 
-const { signupAllowlist: entries, approvalRequests: requests } = schema;
-const requester = alias(schema.profiles, 'allowlist_requester');
-const decider = alias(schema.profiles, 'allowlist_decider');
+const { signupAllowlist: entries } = schema;
 
 /** admin_actions.target_type of every record of the list's writes. */
 const TARGET = 'signup_allowlist';
 
-const ownKind = () =>
-  and(
-    eq(requests.kind, SIGNUP_ALLOWLIST_CLEAR_APPROVAL_KIND),
-    eq(requests.targetType, TARGET),
-    eq(requests.targetId, TARGET),
-  );
-
-export function signupAllowlistNotAllowed(details: SignupAllowlistNotAllowedDetails): AppError {
+function signupAllowlistNotAllowed(details: SignupAllowlistNotAllowedDetails): AppError {
   const messages = {
-    last_entry: 'The last entry is removed only by an approved clear',
+    last_entry: 'The last entry is removed only by a clear of the list',
     empty: 'The list has no entry to clear',
-    clear_pending: 'A clear of the list waits for its decision already',
   } as const satisfies Record<SignupAllowlistNotAllowedDetails['reason'], string>;
   return new AppError('SIGNUP_ALLOWLIST_NOT_ALLOWED', {
     message: messages[details.reason],
@@ -59,15 +39,12 @@ export function signupAllowlistNotAllowed(details: SignupAllowlistNotAllowedDeta
  *   (330-1: `signup_allowlist_add`, `signup_allowlist_remove`). Numbers arrive as digits
  *   (`phoneSchema`) and are stored as their keyed hash alone (330-8, ADR-0071); the records name
  *   entry ids and counts, never a number.
- * - Emptying the list — public launch, which opens the signup to everyone — is a
- *   `signup_allowlist_clear` request with a reason and the typed confirmation, then another admin's
- *   approval, which deletes every entry in the same transaction (330-2, 330-4), or their 반려, or
- *   its requester's retraction. One waits at a time, refused when no other admin could decide it
- *   (`no_decider`). A requester who lost the role leaves the request to be decided or rejected by
- *   the others: the two persons were both admins when they acted.
+ * - Emptying the list — public launch, which opens the signup to everyone — is one admin's too,
+ *   with a reason and the typed confirmation: it deletes every entry at once, recorded as
+ *   `signup_allowlist_clear` (330-2, 330-4).
  * - The last entry is never removed one by one (I2: `last_entry`), and every write takes the
  *   list's lock first (`lockSignupAllowlist`, after the admin-roles lock), so two removals of the
- *   last two entries cannot empty it between them: only the approved clear empties it.
+ *   last two entries cannot empty it between them: only the clear empties it.
  * - Every write re-reads the actor's role under the admin-roles lock (a revoke in flight is waited
  *   for; FORBIDDEN after it), as the treasury's do.
  *
@@ -79,11 +56,10 @@ export function signupAllowlistNotAllowed(details: SignupAllowlistNotAllowedDeta
 export class SignupAllowlistService {
   constructor(
     @Inject(DB) private readonly db: Db,
-    private readonly approvals: ApprovalService,
     private readonly hasher: PhoneHasher,
   ) {}
 
-  /** The entries, the summary and the clear that waits, from one snapshot. */
+  /** The entries and the summary, from one snapshot. */
   get(): Promise<SignupAllowlist> {
     return this.db.transaction((tx) => this.read(tx), {
       isolationLevel: 'repeatable read',
@@ -143,77 +119,20 @@ export class SignupAllowlistService {
     });
   }
 
-  requestClear(adminId: string, reason: string): Promise<SignupAllowlistClearWrite> {
+  clear(adminId: string, reason: string): Promise<SignupAllowlist> {
     return this.db.transaction(async (tx) => {
       await this.currentAdmin(tx, adminId);
       await lockSignupAllowlist(tx);
-      const entryCount = await this.entryCount(tx);
-      if (entryCount === 0) throw signupAllowlistNotAllowed({ reason: 'empty' });
-      if ((await this.pendingClear(tx)) !== null) {
-        throw signupAllowlistNotAllowed({ reason: 'clear_pending' });
-      }
-      if (!(await this.approvals.hasDecider([adminId], tx))) throw approvalNotAllowed('no_decider');
-      const request = await this.approvals.request(
-        {
-          kind: SIGNUP_ALLOWLIST_CLEAR_APPROVAL_KIND,
-          targetType: TARGET,
-          targetId: TARGET,
-          requestedBy: adminId,
-          reason,
-          payload: { entryCount },
-        },
-        tx,
-      );
-      await this.audit(tx, adminId, 'signup_allowlist_clear_request', request.requestedAt, {
-        approvalId: request.id,
-        entryCount,
-        reason: request.requestReason,
-      });
-      return this.clearWrite(tx, request.id);
-    });
-  }
-
-  /** Another admin's approval: every entry goes in the same transaction (330-2, 330-4). */
-  approveClear(adminId: string, id: string, reason: string): Promise<SignupAllowlistClearWrite> {
-    return this.db.transaction(async (tx) => {
-      await this.currentAdmin(tx, adminId);
-      await lockSignupAllowlist(tx);
-      await this.ownRequest(tx, id);
-      const approved = await this.approvals.approve(adminId, id, reason, tx);
       const deleted = await tx.delete(entries).returning({ id: entries.id });
-      await this.audit(tx, adminId, 'signup_allowlist_clear_approve', approved.decidedAt!, {
-        approvalId: id,
-        entryCount: deleted.length,
-        reason: approved.decisionReason,
+      if (deleted.length === 0) throw signupAllowlistNotAllowed({ reason: 'empty' });
+      await tx.insert(schema.adminActions).values({
+        adminId,
+        type: 'signup_allowlist_clear',
+        targetType: TARGET,
+        targetId: null,
+        payload: { entryCount: deleted.length, reason },
       });
-      return this.clearWrite(tx, id);
-    });
-  }
-
-  rejectClear(adminId: string, id: string, reason: string): Promise<SignupAllowlistClearWrite> {
-    return this.db.transaction(async (tx) => {
-      await this.currentAdmin(tx, adminId);
-      await lockSignupAllowlist(tx);
-      await this.ownRequest(tx, id);
-      const rejected = await this.approvals.reject(adminId, id, reason, tx);
-      await this.audit(tx, adminId, 'signup_allowlist_clear_reject', rejected.decidedAt!, {
-        approvalId: id,
-        reason: rejected.decisionReason,
-      });
-      return this.clearWrite(tx, id);
-    });
-  }
-
-  retractClear(adminId: string, id: string): Promise<SignupAllowlistClearWrite> {
-    return this.db.transaction(async (tx) => {
-      await this.currentAdmin(tx, adminId);
-      await lockSignupAllowlist(tx);
-      await this.ownRequest(tx, id);
-      const retracted = await this.approvals.retract(adminId, id, tx);
-      await this.audit(tx, adminId, 'signup_allowlist_clear_retract', retracted.retractedAt!, {
-        approvalId: id,
-      });
-      return this.clearWrite(tx, id);
+      return this.read(tx);
     });
   }
 
@@ -238,66 +157,12 @@ export class SignupAllowlistService {
     return {
       entries: rows.map((row) => ({ id: row.id, createdAt: row.createdAt.toISOString() })),
       summary: { entryCount: rows.length, outsideVerifiedMembers, outsideVerifiedAdmins },
-      pendingClear: await this.pendingClear(reader),
     };
   }
 
   private async entryCount(tx: Tx): Promise<number> {
     const [row] = await tx.select({ n: count() }).from(entries);
     return row?.n ?? 0;
-  }
-
-  private async pendingClear(reader: Reader): Promise<SignupAllowlistClearRequest | null> {
-    const [request] = await this.readRequests(reader, eq(requests.status, 'pending'));
-    return request ?? null;
-  }
-
-  private async readRequests(
-    reader: Reader,
-    where: ReturnType<typeof eq>,
-  ): Promise<SignupAllowlistClearRequest[]> {
-    const rows = await reader
-      .select({
-        request: requests,
-        requesterNickname: requester.nickname,
-        deciderNickname: decider.nickname,
-      })
-      .from(requests)
-      .leftJoin(requester, eq(requester.userId, requests.requestedBy))
-      .leftJoin(decider, eq(decider.userId, requests.decidedBy))
-      .where(and(ownKind(), where))
-      .orderBy(desc(requests.requestedAt), desc(requests.id));
-    return rows.map(({ request, requesterNickname, deciderNickname }) => ({
-      id: request.id,
-      requestedBy: { id: request.requestedBy, nickname: requesterNickname },
-      reason: request.requestReason,
-      requestedAt: request.requestedAt.toISOString(),
-      status: request.status,
-      decidedBy:
-        request.decidedBy === null ? null : { id: request.decidedBy, nickname: deciderNickname },
-      decisionReason: request.decisionReason,
-      decidedAt: request.decidedAt?.toISOString() ?? null,
-      retractedAt: request.retractedAt?.toISOString() ?? null,
-    }));
-  }
-
-  private async clearWrite(tx: Tx, id: string): Promise<SignupAllowlistClearWrite> {
-    const [request] = await this.readRequests(tx, eq(requests.id, id));
-    if (!request) throw new AppError('NOT_FOUND', { message: 'Clear request not found' });
-    return { request, allowlist: await this.read(tx) };
-  }
-
-  /** A `signup_allowlist_clear` request, or NOT_FOUND (another kind's id included). */
-  private async ownRequest(tx: Tx, id: string): Promise<ApprovalRequest> {
-    const [request] = await tx
-      .select()
-      .from(requests)
-      .where(and(ownKind(), eq(requests.id, id)));
-    if (!request) throw new AppError('NOT_FOUND', { message: 'Clear request not found' });
-    if (!signupAllowlistClearPayloadSchema.safeParse(request.payload).success) {
-      throw new AppError('INTERNAL', { message: `Malformed clear request ${request.id}` });
-    }
-    return request;
   }
 
   private async currentAdmin(tx: Tx, id: string): Promise<void> {
@@ -309,26 +174,5 @@ export class SignupAllowlistService {
     if (profile?.role !== 'admin' || profile.closedAt !== null) {
       throw new AppError('FORBIDDEN', { message: 'Admin only' });
     }
-  }
-
-  private async audit(
-    tx: Tx,
-    adminId: string,
-    type:
-      | 'signup_allowlist_clear_request'
-      | 'signup_allowlist_clear_approve'
-      | 'signup_allowlist_clear_reject'
-      | 'signup_allowlist_clear_retract',
-    at: Date,
-    payload: Record<string, unknown>,
-  ): Promise<void> {
-    await tx.insert(schema.adminActions).values({
-      adminId,
-      type,
-      targetType: TARGET,
-      targetId: TARGET,
-      payload,
-      createdAt: at,
-    });
   }
 }

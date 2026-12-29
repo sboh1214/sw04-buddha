@@ -155,20 +155,20 @@ describe.skipIf(!hasTestInfra)('admin (integration)', () => {
 
     await t.db
       .insert(schema.auditFailures)
-      .values({ kind: 'ledger_balance_mismatch', payload: { userId: member.id } });
+      .values({ kind: 'account_reconciliation_mismatch', payload: { userId: member.id } });
     const failures = await t.app.inject({
       method: 'GET',
       url: '/api/v1/admin/audit-failures',
       headers: { cookie: admin.cookie },
     });
     expect(failures.json()).toMatchObject({
-      data: [{ kind: 'ledger_balance_mismatch', payload: { userId: member.id } }],
+      data: [{ kind: 'account_reconciliation_mismatch', payload: { userId: member.id } }],
     });
   });
 
   it('rejects a malformed uuid path param as VALIDATION_ERROR, not a 500', async () => {
     // Straight through to a `where id = 'not-a-uuid'` on a uuid column, Postgres raises
-    // 22P02, and the exception filter has no SQLSTATE mapping — so this used to be a 500.
+    // 22P02, and the exception filter has no SQLSTATE mapping — so it would be a 500.
     const routes: [string, string][] = [
       ['PATCH', '/api/v1/admin/charge-packages/not-a-uuid'],
       ['DELETE', '/api/v1/admin/charge-packages/not-a-uuid'],
@@ -221,12 +221,12 @@ describe.skipIf(!hasTestInfra)('admin (integration)', () => {
   it('pages past rows that share one created_at instead of dropping them', async () => {
     // One statement, so all five rows carry the same transaction `now()` — what the
     // ledger.audit job writes when it finds several broken accounts at once. The cursor is a
-    // JS Date, so before migration 0005 rounded the columns to milliseconds it was strictly
-    // older than the value it came from, and page 2 matched neither `< cursor` nor
-    // `= cursor`: the listing simply ended after 20 rows with no error.
+    // JS Date, so with columns finer than a millisecond it would be strictly older than the value
+    // it came from, and page 2 would match neither `< cursor` nor `= cursor`: the listing would
+    // simply end after 20 rows with no error.
     await t.db.insert(schema.auditFailures).values(
       [1, 2, 3, 4, 5].map((n) => ({
-        kind: 'ledger_balance_mismatch' as const,
+        kind: 'account_reconciliation_mismatch' as const,
         payload: { userId: member.id, n },
       })),
     );
@@ -256,13 +256,11 @@ describe.skipIf(!hasTestInfra)('admin (integration)', () => {
   it('refuses a cookie-authenticated mutation whose Origin is not ours (CSRF)', async () => {
     // The session cookie is SameSite=Lax and web + API share one site (ADR-0017), so a page on
     // a sibling host can submit a form with the admin's cookie attached, and the browser sends
-    // it without any CORS preflight. Two things stop it now: SessionGuard refuses a foreign
+    // it without any CORS preflight. Two things stop it: SessionGuard refuses a foreign
     // Origin (403, before the session is even looked up), and the urlencoded body parser is
     // off, so a form body is no body at all (400) even from our own origin — this API speaks
-    // JSON, which no cross-origin page can send without a preflight we never answer. Before
-    // this round the form was stopped by accident alone: the parser 500ed for want of `qs`.
-    // An admin write that leaves an audit row: issuing a coupon (preserved code, open in this
-    // sale-enabled app; the balance adjustment this case probed went with #116).
+    // JSON, which no cross-origin page can send without a preflight we never answer. An admin write
+    // that leaves an audit row: issuing a coupon (preserved code, open in this sale-enabled app).
     const post = (origin: string | undefined, body: { type: 'form' | 'json' }) =>
       t.app.inject({
         method: 'POST',

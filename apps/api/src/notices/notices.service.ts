@@ -70,11 +70,11 @@ async function lockNoticePins(tx: Tx): Promise<void> {
  * links and images); edits show '수정됨' and keep the version they replaced for operators only
  * (`notice_revisions`, as `post_revisions`); pinned only above the community list, at most
  * NOTICE_PIN_LIMIT at a time, never unpinned automatically, and an unpinned notice stays on the
- * admin screen to be pinned again; any admin writes, edits, pins and unpins without a second
- * admin's approval; each of those records its admin and time in `admin_actions` (no reason), in
- * the transaction of the change and only when something changed — as the related markets do
- * (ADR-0068). Public answers name nobody: the web shows every notice as 운영팀's. Notices take
- * no comments, likes or reports, so nothing here reads or writes any.
+ * admin screen to be pinned again; any admin writes, edits, pins and unpins; each of those records
+ * its admin and time in `admin_actions` (no reason), in the transaction of the change and only when
+ * something changed — as the related markets do (ADR-0068). Public answers name nobody: the web
+ * shows every notice as 운영팀's. Notices take no comments, likes or reports, so nothing here reads
+ * or writes any.
  *
  * The owner's answers of 2026-10-21 (ADR-0077): only a pinned notice is public (`get` answers any
  * other like a missing one, and MediaService.findShown its images); the admin screens read every
@@ -194,8 +194,9 @@ export class NoticesService {
         createdAt: adminActions.createdAt,
       })
       .from(adminActions)
-      // LEFT, as the related markets' `linkedBy`: every account has a profile (trigger 0002), and a
-      // missing one must never hide a record from the screen that shows them.
+      // LEFT, as the related markets' `linkedBy`: every account has a profile
+      // (`create_profile_for_user`), and a missing one must never hide a record from the screen
+      // that shows them.
       .leftJoin(profiles, eq(profiles.userId, adminActions.adminId))
       .where(
         and(

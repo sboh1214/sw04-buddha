@@ -41,8 +41,8 @@ type SelectSource = Pick<Db, 'select'>;
  *   STATUS, not the clock: a market an admin closed early keeps its future `close_at` and is ended,
  *   and an `open` or `paused` market whose close time has passed (before the close job reaches it,
  *   A-M3-31) is still not closed, first of all. A list of one such status only (the home and its
- *   관심 시장 view, `open`; the search's 개장 예정 or 거래 일시 중단) is ordered exactly as
- *   before, on the plain `(close_at, id)` that `markets_status_close_at_idx` serves; the two
+ *   관심 시장 view, `open`; the search's 개장 예정 or 거래 일시 중단) is ordered on the
+ *   plain `(close_at, id)` that `markets_status_close_at_idx` serves; the two
  *   orders agree on every pair of markets not closed yet.
  *
  * The open time is `open_at DESC NULLS LAST`, written as `coalesce(open_at, '-infinity')`
@@ -129,7 +129,7 @@ export const recentVolumeCoin: SQL = sql`${sql.identifier(RECENT_VOLUME)}.${sql.
  * its candidate markets' last day and nothing older.
  *
  * The volume is #177 12항's '넣는 체결' (ADR-0107 결정 1, #121, ADR-0116): every fill with a person
- * on a side — 0062's `fills_check` lets no other fill exist (the 운영 마켓메이커 never meets
+ * on a side — `fills_check` lets no other fill exist (the 운영 마켓메이커 never meets
  * itself), so the sum needs no filter of its own and a second spelling of the rule would be a
  * second definition — each match once at the incoming contract's price × qty (a pair mint against
  * a NO bid at 40 is 60), the same amounts `markets.volume_coin` adds up since the open. The window
@@ -247,7 +247,7 @@ export function marketOrder(
   rankingCursors?: RankingCursorCodec,
   scope?: string,
 ): MarketOrder {
-  // The legacy time sorts keep their plain cursors. A home-only cursor
+  // The time sorts keep their plain cursors. A home-only cursor
   // always authenticates its filters, including on time sorts (#456).
   if (scope === undefined && sort !== 'recommended' && sort !== 'volume') {
     return orderFromKeyset(db, sort, cursor, status);

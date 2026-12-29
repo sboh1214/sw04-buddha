@@ -7,14 +7,14 @@
  * account that has not finished the onboarding — holding the market, republishing its unchanged
  * status and writing no admin action; the 철회 (pending, within the deadline, one's own, signed in
  * is enough); the member's reads (MY 판정 이의, the dispute screen's standing), never the decider;
- * one admin's 기각·수용 — never the version's registrant, its approver may — with the record, the
+ * one admin's 기각·수용 — the version's registrant and approver may — with the record, the
  * republish, an acceptance still holding and the last dismissal past the deadline registering
  * `market.resolve` with no delay (the worker's confirmation is apps/worker's); the public labels
  * across the deadline on the detail, the cards and a post's badge; the admin detail's disputes and
  * 이의 접수 with its keyset; two writes of one dispute at once; and the screen's account. And the
  * notices (#188, ADR-0160): a 기각 or 수용 tells the submitter alone, with its public reason, keyed
  * by its record — a dispute decided again after a reopen is told again — and a submission or a
- * 철회 nobody. No fill exists before #119: the factories write them. Skips when TEST_* are unset.
+ * 철회 nobody. The factories write the fills. Skips when TEST_* are unset.
  */
 import { clockTimestamp, schema } from '@buddha/db';
 import {
@@ -151,8 +151,7 @@ describe.skipIf(!hasTestInfra)('market disputes (integration)', () => {
     });
   /**
    * An admin's fill on `marketId`, as one can come about: made while the account was a member,
-   * the role granted after (#143) — an admin owns no order (migration 0062,
-   * `orders_refuse_admin_owner`).
+   * the role granted after (#143) — an admin owns no order (`orders_refuse_admin_owner`).
    */
   const fillBeforeGrant = async (marketId: string, admin: TestUser) => {
     const role = (value: 'user' | 'admin') =>
@@ -699,21 +698,18 @@ describe.skipIf(!hasTestInfra)('market disputes (integration)', () => {
   });
 
   // --- 기각·수용 --------------------------------------------------------------------------------
-  it('dismisses a pending dispute by an admin who did not register the judgement — its approver may — writing the record and republishing the status', async () => {
+  it('dismisses a pending dispute, by the admin who registered its judgement too, writing the record and republishing the status', async () => {
     const market = await provisional();
     await fillOn(market.id, member);
     const submitted = data<MyDispute>(await submit(market.id), 201);
-    // The registrant of the version decides nothing of its disputes (#173 item 2).
-    expectNotAllowed(await decide('dismiss', market.id, submitted.id, registrant), 'registrant');
-    expectNotAllowed(await decide('accept', market.id, submitted.id, registrant), 'registrant');
     await listening(market.id, async (received) => {
       const answer = data<AdminMarket>(
-        await decide('dismiss', market.id, submitted.id, approver, { reason: `  ${DECISION} ` }),
+        await decide('dismiss', market.id, submitted.id, registrant, { reason: `  ${DECISION} ` }),
       );
       const [row] = await disputesOf(market.id);
       expect(row).toMatchObject({
         status: 'dismissed',
-        decidedBy: approver.id,
+        decidedBy: registrant.id,
         decisionReason: DECISION,
       });
       expect(answer.disputes).toEqual({
@@ -731,7 +727,7 @@ describe.skipIf(!hasTestInfra)('market disputes (integration)', () => {
             retractedAt: null,
             closedAt: null,
             submitter: await actorOf(member),
-            decidedBy: await actorOf(approver),
+            decidedBy: await actorOf(registrant),
             purgedAt: null,
           },
         ],
@@ -743,7 +739,7 @@ describe.skipIf(!hasTestInfra)('market disputes (integration)', () => {
       });
       expect(await disputeActionsOf(market.id)).toEqual([
         expect.objectContaining({
-          adminId: approver.id,
+          adminId: registrant.id,
           type: 'market_dispute_dismiss',
           targetType: 'market',
           targetId: market.id,
@@ -882,7 +878,7 @@ describe.skipIf(!hasTestInfra)('market disputes (integration)', () => {
     const [row] = await disputesOf(market.id);
     expect(row).toMatchObject({ status: 'pending', decidedBy: null });
     expect(await disputeActionsOf(market.id)).toEqual([]);
-    // Another admin still decides it.
+    // An admin who did not submit it still decides it.
     data<AdminMarket>(await decide('dismiss', market.id, submitted.id, third));
   });
 
@@ -1303,12 +1299,11 @@ describe.skipIf(!hasTestInfra)('market disputes (integration)', () => {
       expect(sent()).toEqual([[member.id, row!.decidedAt!.toISOString(), 2]]);
     });
 
-    it('tells nobody of a refused decision: by the version’s registrant, or an admin whose role was revoked', async () => {
+    it('tells nobody of a refused decision, by an admin whose role was revoked', async () => {
       const market = await provisional();
       await fillOn(market.id, member);
       const mine = data<MyDispute>(await submit(market.id), 201);
       const sent = signals();
-      expectNotAllowed(await decide('dismiss', market.id, mine.id, registrant), 'registrant');
       await t.db
         .update(schema.profiles)
         .set({ role: 'user' })

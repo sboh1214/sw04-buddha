@@ -4,7 +4,7 @@
  * never again for a number whose first account got it or still waits for it, and from no route. A
  * waiting grant cancelled by its account's withdrawal frees the number, and a number an operator
  * recorded counts too (owner decisions 2026-10-18). The service is called as the onboarding (#58)
- * will call it, a withdrawal as #140 will take it (`cancelStartGrant` and the 본인확인 record
+ * calls it, a withdrawal as the closure (#140) takes it (`cancelStartGrant` and the 본인확인 record
  * deleted, in one transaction); the worker's payment of waiting grants has its own suite
  * (apps/worker start-grant-pay.test.ts). Skips when TEST_* are unset.
  */
@@ -75,7 +75,7 @@ describe.skipIf(!hasTestInfra)('StartGrantService (integration)', () => {
 
   /**
    * The release setting `grant.start_coin`, written with its change record (the DB factory: the
-   * API's two-admin path for it is `release-settings` suites', #331).
+   * API's path for it is `release-settings` suites', #331).
    */
   async function setAmount(value: number | null, status: ReleaseSettingStatus = 'test') {
     await setReleaseSetting(
@@ -152,7 +152,7 @@ describe.skipIf(!hasTestInfra)('StartGrantService (integration)', () => {
 
   it('refuses the 운영 마켓메이커 account even with a 본인확인 record, recording nothing (#115)', async () => {
     // No route reaches it (no session for that account): the service's own refusal, before the
-    // database's (`start_grants_human_account`, migration 0059) would be asked.
+    // database's (`start_grants_human_account`) would be asked.
     await setAmount(10_000);
     const marketMaker = await createMarketMakerAccount(t.db);
     await createPhoneVerification(t.db, { userId: marketMaker });

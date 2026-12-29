@@ -2,7 +2,6 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   adminActionEventKey,
   createNotifications,
-  hasUnconflictedMarketAdmin,
   judgementCompensationNotificationInputs,
   judgementCompensationTargets,
   ledgerHeldMarketIds,
@@ -20,7 +19,6 @@ import {
   MARKET_JUDGEMENT_COMPENSATION_APPROVAL_KIND,
   MARKET_JUDGEMENT_COMPENSATION_REFUSALS,
   judgementCompensationRequestPayload,
-  judgementIncidentDecisionRefusal,
   notificationEvent,
   type AdminJudgementCompensationRecipient,
   type AdminMarket,
@@ -71,9 +69,6 @@ const REFUSAL_MESSAGES: {
     stale: 'The accounts owed differ from the request’s list',
     blocked: 'A listed account’s balance record left its ledger',
   },
-  decider: {
-    registrant: 'The registrant of the paid judgement does not approve its compensation',
-  },
   requestId: { unknown: 'Not a judgement compensation request of this market' },
 };
 
@@ -105,21 +100,21 @@ interface Approved {
  * `market_judgement_compensation`:
  *
  * - 요청: once a market's 판정 오류 사건 is confirmed (SETTLED alone, 144-13), any admin without a
- *   conflict on it (#143, ADR-0166 T19 — the paid version's registrant included, 144-4) asks with
+ *   conflict on it (#143, ADR-0166 T19) asks with
  *   an internal reason and the members' reason (144-12). The server computes the list
  *   (`judgementCompensationTargets`, 144-1) and freezes it in the request with its count and total
  *   (#171), writing `market_judgement_compensation_request` with counts and totals only (never an
  *   account, ADR-0064).
- * - 승인: an admin who is neither the requester (#171), nor the paid version's registrant (144-4,
- *   `decider` 'registrant'), nor conflicted — the requester re-checked too (#143) — approves it and
- *   the same transaction pays every listed account once (`payJudgementCompensation`, 144-2): every
+ * - 승인: an admin without a conflict, the requester included — whose own conflict is checked again
+ *   (#143) — approves it with a reason and the same transaction pays every listed account once
+ *   (`payJudgementCompensation`, 144-2): every
  *   lock (the recipients' profiles, their balance rows) is taken and every check made
  *   (`prepareJudgementCompensationPayout`: the #93 hold, the frozen list against the live one,
  *   144-16's ledger check) BEFORE the decision, whose instant every entry, row, admin action and
  *   notice takes (ADR-0166 T20). The notices (52-20, 144-18) are the transaction's last write
  *   (ADR-0157 decision 4); after COMMIT each payee's `user:balance` and `user:notification`.
- * - 반려: any admin but the requester, with a reason — a 정리 목적 반려 (ADR-0120 decision 5): no
- *   registrant, eligibility or conflict check; another request may follow.
+ * - 반려: any admin, with a reason — a 정리 목적 반려 (ADR-0120 decision 5): no eligibility or
+ *   conflict check; another request may follow.
  * - 철회: the requester's, before a decision; a self-declared conflict retracts the declarer's own
  *   waiting request (`retractOwnPendingForConflict`, ADR-0120 decision 6, T19).
  *
@@ -129,8 +124,8 @@ interface Approved {
  * status, the paid result, the same key — ADR-0165 decision 2) so open pages refetch the public
  * 판정 정정, whose compensation status each write moves (144-15). Nothing here touches the market
  * row, its judgements, its settlement records, the positions or the collateral, and nothing takes
- * Coin from anyone (N03 §7). The service refuses everything migration 0081's triggers would refuse
- * first, so none surfaces as INTERNAL.
+ * Coin from anyone (N03 §7). The service refuses everything the compensation's triggers would
+ * refuse first, so none surfaces as INTERNAL.
  */
 @Injectable()
 export class MarketJudgementCompensationService {
@@ -144,9 +139,7 @@ export class MarketJudgementCompensationService {
   /**
    * 보상 요청 (144-1, 144-2, 144-12): the requester's eligibility (#143: FORBIDDEN
    * `market_conflict`, VALIDATION `noConflictConfirmed`), then in this order `incident` 'not
-   * confirmed', `market` 'held', `compensation` 'pending' and 'paid', `recipients` 'none' and
-   * APPROVAL_NOT_ALLOWED `no_decider` — no admin but the requester and the paid version's
-   * registrant without a conflict could approve it.
+   * confirmed', `market` 'held', `compensation` 'pending' and 'paid', and `recipients` 'none'.
    */
   async request(
     adminId: string,
@@ -170,9 +163,6 @@ export class MarketJudgementCompensationService {
       }
       const targets = await judgementCompensationTargets(tx, id, incident.correctedResult);
       if (targets.length === 0) throw refused('recipients', 'none');
-      if (!(await hasUnconflictedMarketAdmin(tx, id, [adminId, incident.paidRegisteredBy]))) {
-        throw approvalNotAllowed('no_decider');
-      }
       const payload = judgementCompensationRequestPayload({
         incidentId: incident.id,
         correctedResult: incident.correctedResult,
@@ -215,11 +205,11 @@ export class MarketJudgementCompensationService {
 
   /**
    * 보상 승인 and its payout (144-2, 144-4, 144-7, 144-16): refused, in this order, `requestId`
-   * 'unknown', APPROVAL_NOT_ALLOWED `retracted`, `decided` or `requester`, `decider` 'registrant',
-   * the approver's eligibility and the requester's conflict (#143), `market` 'held', `recipients`
-   * 'stale' and `recipients` 'blocked' (the whole approval, with the count in the message —
-   * never which account). Then the decision, the payout at its instant, the admin action and, last,
-   * the payees' notices; after COMMIT their balances, their notices and the market's status.
+   * 'unknown', APPROVAL_NOT_ALLOWED `retracted` or `decided`, the approver's eligibility and the
+   * requester's conflict (#143), `market` 'held', `recipients` 'stale' and `recipients` 'blocked'
+   * (the whole approval, with the count in the message — never which account). Then the decision,
+   * the payout at its instant, the admin action and, last, the payees' notices; after COMMIT their
+   * balances, their notices and the market's status.
    */
   async approve(
     adminId: string,
@@ -231,11 +221,8 @@ export class MarketJudgementCompensationService {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
       const request = await this.requestOf(tx, id, requestId, true);
-      await this.decidable(tx, adminId, request);
+      await this.decidable(tx, request);
       const incident = await this.incidentOf(tx, id);
-      if (judgementIncidentDecisionRefusal(adminId, incident.paidRegisteredBy) !== null) {
-        throw refused('decider', 'registrant');
-      }
       await assertMarketDecisionEligibility(tx, id, adminId, body.noConflictConfirmed);
       await assertNoMarketConflict(tx, id, request.requestedBy);
       const payload = compensationPayloadOf(request);
@@ -317,7 +304,7 @@ export class MarketJudgementCompensationService {
 
   /**
    * 보상 반려 (a 정리 목적 반려, ADR-0120 decision 5): refused `requestId` 'unknown', then
-   * APPROVAL_NOT_ALLOWED `retracted`, `decided` or `requester` alone. Writes
+   * APPROVAL_NOT_ALLOWED `retracted` or `decided` alone. Writes
    * `market_judgement_compensation_reject` at the decision's instant; nothing is paid, and another
    * request may follow.
    */
@@ -331,7 +318,7 @@ export class MarketJudgementCompensationService {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
       const request = await this.requestOf(tx, id, requestId);
-      await this.decidable(tx, adminId, request);
+      await this.decidable(tx, request);
       const payload = compensationPayloadOf(request);
       const decided = await this.approvals.reject(adminId, request.id, body.reason, tx);
       await tx.insert(schema.adminActions).values({
@@ -446,23 +433,18 @@ export class MarketJudgementCompensationService {
 
   /**
    * The approval engine's own refusals, asked first under the shared admin-roles lock (the
-   * class's lock order, after the market's rows and the request): `retracted`, `decided`, then
-   * `requester` (#171). ApprovalService asks them again when it decides.
+   * class's lock order, after the market's rows and the request): `retracted` or `decided`.
+   * ApprovalService asks them again when it decides.
    */
-  private async decidable(
-    tx: Tx,
-    adminId: string,
-    request: JudgementCompensationRequest,
-  ): Promise<void> {
+  private async decidable(tx: Tx, request: JudgementCompensationRequest): Promise<void> {
     await lockAdminRoles(tx, 'shared');
     if (request.status === 'retracted') throw approvalNotAllowed('retracted');
     if (request.status !== 'pending') throw approvalNotAllowed('decided');
-    if (request.requestedBy === adminId) throw approvalNotAllowed('requester');
   }
 
   /**
-   * The market's confirmed incident: a compensation request is asked of one alone, and the
-   * incident is permanent (migration 0080) — none is a broken invariant.
+   * The market's confirmed incident: a compensation request is asked of one alone, and the incident
+   * is permanent (`market_judgement_incidents_keep_record`) — none is a broken invariant.
    */
   private async incidentOf(tx: Tx, id: string): Promise<MarketJudgementIncidentRow> {
     const incident = await readMarketJudgementIncident(tx, id);

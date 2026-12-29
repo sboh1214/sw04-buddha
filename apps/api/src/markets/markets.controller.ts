@@ -1,13 +1,11 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
-import { ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   FILLS_RECENT_LIMIT,
   MARKET_SLUG_MAX,
   TICKS_MAX_POINTS,
   TICKS_SCAN_MAX,
   categorySchema,
-  cursorQuerySchema,
-  featuredMarketsSchema,
   homeMarketsQuerySchema,
   homeMarketsSchema,
   fillSchema,
@@ -20,8 +18,6 @@ import {
   ticksQuerySchema,
   uuidParamSchema,
   type Category,
-  type CursorQuery,
-  type FeaturedMarkets,
   type HomeMarkets,
   type HomeMarketsQuery,
   type Fill,
@@ -36,7 +32,6 @@ import {
 import * as z from 'zod';
 import { ApiPage } from '../common/interceptors/response-envelope.interceptor.js';
 import { ApiData, ApiErrors, ApiPageOf } from '../common/openapi/api-response.decorators.js';
-import { CURSOR_QUERY_PARAMS } from '../common/openapi/cursor-query.js';
 import { MarketNewsService } from './market-news.service.js';
 import { MarketService } from './market.service.js';
 import { RelatedMarketsService } from './related-markets.service.js';
@@ -61,7 +56,7 @@ const idOrSlugParamSchema = z
 // and @nestjs/swagger 12 expands such a `@Query({ schema })` object into one parameter per
 // field by itself (defaults, enums and lengths included). Declaring `@ApiQuery` on top would
 // emit every name twice, which OpenAPI 3.0 forbids — only a query DTO WITH a component id
-// (`cursorQuerySchema`, `adminUserQuerySchema`) needs the manual declarations.
+// (`cursorQuerySchema`, `adminUserQuerySchema` in other controllers) needs the manual ones.
 
 /**
  * Public market reads (PLAN 7.1, M3). No guard: PLAN 7.1's "정보 조회 (공개)" routes serve
@@ -153,32 +148,6 @@ export class MarketsController {
   }
 
   /**
-   * 관련 시장 (#65, ADR-0068): the markets an admin linked to this one, from either side of the
-   * link, in the public list's row and the home's 추천 order. Public (ADR-0061 decision 1, item
-   * 18), like the detail it is a section of. `cursorQuerySchema` carries a component id, so its
-   * two parameters are declared by hand (the trades controller does the same).
-   */
-  @Get(':id/related')
-  @ApiOperation({
-    operationId: 'listRelatedMarkets',
-    summary:
-      'Markets linked to this one (links are two-way): every public status but cancelled, ' +
-      'never one whose result is VOID, sorted recommended (24-hour volume, then the latest ' +
-      'opening); a draft, in-review or unknown market is NOT_FOUND',
-  })
-  @ApiQuery(CURSOR_QUERY_PARAMS[0])
-  @ApiQuery(CURSOR_QUERY_PARAMS[1])
-  @ApiPageOf(marketSummarySchema)
-  @ApiErrors('NOT_FOUND', 'VALIDATION_ERROR')
-  async listRelatedMarkets(
-    @Param('id', { schema: uuidParamSchema }) id: string,
-    @Query({ schema: cursorQuerySchema }) query: CursorQuery,
-  ): Promise<ApiPage<MarketSummary>> {
-    const { items, nextCursor } = await this.related.listPublic(id, query.cursor, query.limit);
-    return new ApiPage(items, { nextCursor });
-  }
-
-  /**
    * 관련 소식 (#82, ADR-0184; 82-4, 82-5, 82-7): the news items an operator entered for this market
    * by hand (82-2), newest publish time first, every item — in every public status, ended,
    * cancelled and VOID-result markets too (82-7 "표시는 늘 한다"). Public (ADR-0061 decision 1, item
@@ -263,21 +232,5 @@ export class HomeMarketsController {
     @Query({ schema: homeMarketsQuerySchema }) query: HomeMarketsQuery,
   ): Promise<HomeMarkets> {
     return this.markets.home(query);
-  }
-}
-
-@ApiTags('markets')
-@Controller('featured-markets')
-export class FeaturedMarketsController {
-  constructor(private readonly markets: MarketService) {}
-
-  @Get()
-  @ApiOperation({
-    operationId: 'listFeaturedMarkets',
-    summary: 'Up to three open, operator-selected markets in assigned slot order',
-  })
-  @ApiData(featuredMarketsSchema)
-  listFeaturedMarkets(): Promise<FeaturedMarkets> {
-    return this.markets.featured();
   }
 }

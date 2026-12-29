@@ -572,7 +572,7 @@ describe('the public API document (static)', () => {
         [...new Set(enumValues(operation))].map((value) => ({ key, value })),
       );
     expect(values.map(({ value }) => value)).toEqual(
-      expect.arrayContaining(['open', 'newest', 'YES', 'trade']),
+      expect.arrayContaining(['open', 'newest', 'YES', 'gtc']),
     );
     const found = values.flatMap(({ key, value }) =>
       excludedIn([value], checksPaid({ key }) && !ERROR_CODES.has(value)).map(
@@ -780,7 +780,7 @@ describe('the public API document (static)', () => {
     expect(found).toEqual([]);
   });
 
-  it('keeps immediate maker operations admin-only with separate switch and settings contracts (#422, #426)', () => {
+  it('keeps immediate maker operations admin-only, each with its own contract (#130, #422, #426)', () => {
     const admin = new Set(byClass('admin').map((route) => route.key));
     for (const [key, body, result] of [
       [
@@ -794,9 +794,19 @@ describe('the public API document (static)', () => {
         'MarketMakerControlWrite',
       ],
       [
+        'POST /admin/markets/:marketId/market-maker/increase',
+        'IncreaseMarketMakerBudgetBody',
+        'MarketMakerControlWrite',
+      ],
+      [
         'POST /admin/market-makers/stop-all',
         'StopAllMarketMakersBody',
         'StopAllMarketMakersResult',
+      ],
+      [
+        'POST /admin/market-makers/resume-all',
+        'ResumeAllMarketMakersBody',
+        'ResumeAllMarketMakersResult',
       ],
     ] as const) {
       expect(admin.has(key), key).toBe(true);
@@ -833,6 +843,7 @@ describe('the public API document (static)', () => {
       expect(objectShapes(schemas[name]), name).toContainEqual([
         'fault',
         'incidentKey',
+        'protection',
         'state',
         'trial',
         'trialCapLocked',
@@ -884,6 +895,7 @@ describe('the public API document (static)', () => {
               'incidentkey',
               'fault',
               'decreaseonly',
+              'signal',
             ].includes(normalized)
           );
         });

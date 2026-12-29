@@ -163,7 +163,7 @@ export class MeService {
 
   /**
    * `PATCH /me`: the nickname change of MY 설정, under the rules and the interval of #57-6
-   * (NicknameService) — no longer PLAN 17 Q4's unlimited changes.
+   * (NicknameService).
    */
   async updateNickname(userId: string, nickname: string): Promise<Me> {
     await this.nicknames.change(userId, nickname);

@@ -8,7 +8,6 @@ import {
   encodeKeyset,
   marketSupplementRequestPayloadSchema,
   supplementItemsOf,
-  type AddedRuleItem,
   type AdminAccountActor,
   type AdminMarketSupplement,
   type AdminMarketSupplementItem,
@@ -35,7 +34,7 @@ import { type Executor } from './market-item-rules.js';
  * 규칙 버전과 보충 (#80, ADR-0101; ADR-0093 decision 2 #172 items 6·7·14·15, decision 3 '#80 보충의
  * 형태') as the screens read them: a market's rule versions — the public detail's history
  * (`Market.ruleVersions`) and the admin's, with who asked for and who made each — its
- * `market_supplement` requests (`AdminMarket.supplement`) and the 규칙 보충 대기 queue.
+ * `market_supplement` requests (`AdminMarket.supplement`) and the 규칙 보충 승인 대기 queue.
  * MarketSupplementService's writes read the requests here too, under the market lock.
  *
  * An account is named as every admin record names one (`AdminAccountActor`, as market-review.ts):
@@ -67,27 +66,21 @@ const isRejectReason = (value: unknown): value is MarketSupplementRejectReason =
 
 const sourceOf = (source: MarketSource): MarketSource => ({ name: source.name, url: source.url });
 
-/**
- * A version's full text as stored (jsonb), in RULE_VERSION_ITEMS order. A version recorded before
- * #400 or #401 has no key of their items (ADDED_RULE_ITEMS), and none is sent for it: the version
- * holds none, which is not the same as one recorded blank.
- */
+/** A version's full text as stored (jsonb), in RULE_VERSION_ITEMS order. */
 function orderedContent(content: MarketRuleContent): MarketRuleContent {
-  const added = (item: AddedRuleItem) =>
-    content[item] === undefined ? {} : { [item]: content[item] };
   return {
     title: content.title,
     description: content.description,
-    ...added('backgroundLinks'),
-    ...added('yesExplanation'),
-    ...added('noExplanation'),
+    backgroundLinks: content.backgroundLinks,
+    yesExplanation: content.yesExplanation,
+    noExplanation: content.noExplanation,
     yesCondition: content.yesCondition,
     noCondition: content.noCondition,
     eventDeadline: content.eventDeadline,
     primarySource: content.primarySource === null ? null : sourceOf(content.primarySource),
     fallbackSources: content.fallbackSources.map(sourceOf),
     fallbackCondition: content.fallbackCondition,
-    ...added('judgementAsOf'),
+    judgementAsOf: content.judgementAsOf,
     longDelayDays: content.longDelayDays,
     delayHandling: content.delayHandling,
     scheduledOpenAt: content.scheduledOpenAt,
@@ -204,8 +197,7 @@ function toPublicVersion(row: {
  * `Market.ruleVersions` (#80): every rule version of the market, the newest (the current one)
  * first — its number, when it began, the items it changed, the reason and the full text — and
  * nobody's name nor the 정산 영향 검토 (#172 item 15, #173 item 13's analogue): the query selects
- * neither. Through `executor`, inside the public detail's snapshot. Empty for a market never opened
- * or opened before #80 (D4).
+ * neither. Through `executor`, inside the public detail's snapshot. Empty for a market never opened.
  */
 export async function readPublicRuleVersions(
   executor: Executor,
@@ -345,10 +337,10 @@ export async function readMarketSupplement(
 const queueRequester = alias(profiles, 'supplement_queue_requester');
 
 /**
- * `GET /admin/market-supplements` (규칙 보충 대기, #80): every waiting `market_supplement` request
+ * `GET /admin/market-supplements` (규칙 보충 승인 대기, #80): every waiting `market_supplement` request
  * with its market, in any status — one still waiting at the close shows until its 반려 or 철회 —
  * the oldest request first over `(requested_at, id)` ascending, the order of
- * `approval_requests_pending_requested_at_idx` (migration 0042), with the request's keyset as the
+ * `approval_requests_pending_requested_at_idx`, with the request's keyset as the
  * cursor.
  */
 export async function listMarketSupplements(

@@ -19,6 +19,7 @@ import {
   createCategory,
   createMarket,
   setReleaseSetting,
+  setSupplyCapStandards,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
 import {
@@ -80,6 +81,7 @@ describe.skipIf(!hasTestInfra)('admin market times (integration)', () => {
       status: 'test',
       value: TEST_PRICE_PROTECTION_TICKS,
     });
+    await setSupplyCapStandards(t.db, { adminId: admin.id, increase: 20, decrease: 100 });
   });
 
   const post = (url: string, payload: Record<string, unknown> = {}) =>
@@ -142,7 +144,6 @@ describe.skipIf(!hasTestInfra)('admin market times (integration)', () => {
         budgetCoin: '10000',
         maxLossCoin: '5000',
         b: 100,
-        levels: 3,
         quantity: 10,
         safetyTicks: 1,
       },
@@ -171,7 +172,7 @@ describe.skipIf(!hasTestInfra)('admin market times (integration)', () => {
 
   /**
    * The release setting `market.lead_close_gap` (a test value), written with its change record by
-   * the DB factory (the API's two-admin path for it is the release-settings suites', #331).
+   * the DB factory (the API's path for it is the release-settings suites', #331).
    */
   async function setGap(value: number) {
     await setReleaseSetting(t.db, {
@@ -271,7 +272,7 @@ describe.skipIf(!hasTestInfra)('admin market times (integration)', () => {
       scheduledAnnouncementAt: null,
       scheduledJudgementAt: null,
       judgementTimeZone: null,
-      // The scheduled open is no missing item since #404 (M15-D11: the approval chooses it).
+      // The scheduled open is no missing item (M15-D11: the approval chooses it).
       missingOpenItems: ['scheduledJudgementAt', 'judgementTimeZone', 'liquidity'],
     });
 
@@ -522,9 +523,9 @@ describe.skipIf(!hasTestInfra)('admin market times (integration)', () => {
       judgementTimeZone: 'Asia/Seoul',
     };
     expect(submitAction.payload).toMatchObject({
+      before: { status: 'draft', ...times, leadCloseGapMinutes: null },
       after: { status: 'review', ...times, leadCloseGapMinutes: 60 },
     });
-    expect(submitAction.payload).not.toHaveProperty('before');
 
     // A changed setting: the market in review keeps the gap it was submitted under, a draft takes
     // the new one.
@@ -539,7 +540,7 @@ describe.skipIf(!hasTestInfra)('admin market times (integration)', () => {
   });
 
   // --- an open market (#80: its times are its rule version's) --------------------------------
-  it('keeps an open market’s times: the PATCH refuses each one changed (on a market opened before rule versions, until the close), and no supplement moves the scheduled open or judgement', async () => {
+  it('keeps an open market’s times: the PATCH refuses each one changed, and no supplement moves the scheduled open or judgement', async () => {
     const c = week();
     const live = await openMarket(c);
     const url = marketUrl(live.id);
@@ -548,9 +549,7 @@ describe.skipIf(!hasTestInfra)('admin market times (integration)', () => {
       scheduledJudgementAt: live.scheduledJudgementAt!.toISOString(),
     };
     // #172 item 14: after the open the times change by a supplement alone; a millisecond is a
-    // change (an instant, as stored), and so is a time cleared. This market was made open with no
-    // rule version (`createMarket`, as one opened before #80 — D4), which takes no supplement
-    // either: the same details, and a message that says the items hold until the close.
+    // change (an instant, as stored), and so is a time cleared.
     for (const [body, items] of [
       [{ scheduledJudgementAt: iso(c + 3 * DAY_MS) }, ['scheduledJudgementAt']],
       [{ scheduledJudgementAt: iso(c + 2 * DAY_MS + 1) }, ['scheduledJudgementAt']],
@@ -568,7 +567,7 @@ describe.skipIf(!hasTestInfra)('admin market times (integration)', () => {
       expect({ body, status: res.statusCode }).toEqual({ body, status: 400 });
       expect(errorOf(res)).toEqual({
         code: 'VALIDATION_ERROR',
-        message: `${items.join(', ')} cannot change until the close: the market opened before rule versions`,
+        message: `${items.join(', ')} change by a supplement alone while the market is open`,
         details: items.map((item) => ({ path: [item], message: 'supplement only while open' })),
       });
     }
@@ -602,42 +601,13 @@ describe.skipIf(!hasTestInfra)('admin market times (integration)', () => {
       },
     ]);
 
-    // A market opened before #22 keeps its blank times (D4): none may be filled in, and a null
-    // sent again is no change.
-    const legacy = await openMarket(c, { blankTimes: true, scheduledJudgementAt: null });
-    const legacyUrl = marketUrl(legacy.id);
-    // The scheduled open is no missing item since #404 (M15-D11).
-    const blank = ['scheduledJudgementAt', 'judgementTimeZone', 'liquidity'];
-    expect(detail(await get(legacyUrl)).missingOpenItems).toEqual(blank);
-    for (const item of ['scheduledOpenAt', 'scheduledJudgementAt', 'judgementTimeZone'] as const) {
-      const value =
-        item === 'scheduledOpenAt'
-          ? passed()
-          : item === 'judgementTimeZone'
-            ? 'Asia/Seoul'
-            : iso(c + 2 * DAY_MS);
-      const res = await patch(legacyUrl, { [item]: value });
-      expect({ item, status: res.statusCode }).toEqual({ item, status: 400 });
-      expect(errorOf(res).details).toEqual([
-        { path: [item], message: 'supplement only while open' },
-      ]);
-    }
-    const nothing = await patch(legacyUrl, {
-      scheduledOpenAt: null,
-      scheduledJudgementAt: null,
-      judgementTimeZone: null,
-      tags: ['옛 시장의 새 태그'],
-    });
-    expect(nothing.statusCode).toBe(200);
-    expect(detail(nothing).missingOpenItems).toEqual(blank);
-
     // A paused market is after the open as an open one is (#114, ADR-0102): its times are refused
     // the same way, and its tags change (admin-market-pauses.controller.test.ts has the rest).
     const paused = await openMarket(c, { status: 'paused' });
     const refused = await patch(marketUrl(paused.id), { closeAt: iso(c + DAY_MS) });
     expect(errorOf(refused)).toEqual({
       code: 'VALIDATION_ERROR',
-      message: 'closeAt cannot change until the close: the market opened before rule versions',
+      message: 'closeAt change by a supplement alone while the market is paused',
       details: [{ path: ['closeAt'], message: 'supplement only while open' }],
     });
     const retagged = await patch(marketUrl(paused.id), { tags: ['일시 중단 중의 태그'] });

@@ -56,7 +56,7 @@ const { marketProposals } = schema;
  * operator's proposal is stored like a member's, the number's hash included: it is a proposal of
  * that number, and a member account the number verifies later counts it (decision 7). An
  * operating account (#115) proposes nothing (ADR-0107 결정 2 #73 11항): the onboarding refuses it
- * (no profile) and the database refuses its proposal row (migration 0059).
+ * (no profile) and the database refuses its proposal row (`market_proposals_human_account`).
  */
 @Injectable()
 export class ProposalsService {

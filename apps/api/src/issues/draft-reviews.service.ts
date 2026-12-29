@@ -12,7 +12,7 @@ import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
 import { requireAdmin } from './issue-triage.service.js';
 
-const { draftReviews, issueDraftRuns, profiles, adminActions } = schema;
+const { draftReviews, profiles, adminActions } = schema;
 
 function notFound() {
   return new AppError('NOT_FOUND', { message: 'Draft review not found' });
@@ -30,22 +30,17 @@ export class DraftReviewsService {
     return readDraftReviews(this.db, query);
   }
 
-  async detail(runId: string): Promise<DraftReview> {
-    const review = await readDraftReview(this.db, runId);
+  async detail(marketId: string): Promise<DraftReview> {
+    const review = await readDraftReview(this.db, marketId);
     if (!review) throw notFound();
     return review;
   }
 
-  change(adminId: string, runId: string, body: ChangeDraftReviewerBody): Promise<DraftReview> {
+  change(adminId: string, marketId: string, body: ChangeDraftReviewerBody): Promise<DraftReview> {
     return this.db.transaction(async (tx) => {
-      // Read only the immutable market identity before taking the same locks as
-      // submission, rejection and alert processing. A claim is never an edit lock.
-      const [draft] = await tx
-        .select({ marketId: issueDraftRuns.marketId })
-        .from(issueDraftRuns)
-        .where(eq(issueDraftRuns.runId, runId));
-      if (!draft?.marketId) throw notFound();
-      await lockMarket(tx, draft.marketId);
+      // The same locks as submission, rejection and alert processing. A claim is
+      // never an edit lock.
+      await lockMarket(tx, marketId);
       await requireAdmin(tx, adminId);
       const [row] = await tx
         .select({
@@ -54,7 +49,7 @@ export class DraftReviewsService {
           revision: draftReviews.revision,
         })
         .from(draftReviews)
-        .where(eq(draftReviews.runId, runId))
+        .where(eq(draftReviews.marketId, marketId))
         .for('update');
       if (!row) throw notFound();
       const before = row.reviewerId;
@@ -92,18 +87,17 @@ export class DraftReviewsService {
           startedAt: row.startedAt === null ? now : undefined,
           nextAlertAt: null,
         })
-        .where(eq(draftReviews.runId, runId));
+        .where(eq(draftReviews.marketId, marketId));
       // A draft that left the queue during the wait must roll back the marker too.
-      const updated = await readDraftReview(tx, runId);
+      const updated = await readDraftReview(tx, marketId);
       if (!updated) throw conflict();
       await tx.insert(adminActions).values({
         adminId,
         type: 'draft_reviewer_change',
         targetType: 'market',
-        targetId: draft.marketId,
+        targetId: marketId,
         createdAt: now,
         payload: {
-          runId,
           before,
           after,
           revision,

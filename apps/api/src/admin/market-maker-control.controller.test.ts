@@ -5,7 +5,6 @@ import {
   runMarketMakerCycle,
   recordMarketMakerRun,
   requestMarketMakerRefresh,
-  sqlStateOf,
 } from '@buddha/db';
 import {
   completeOnboarding,
@@ -19,18 +18,15 @@ import {
   placeTestOrder,
   resumeMarket,
   setReleaseSetting,
-  setSupplyCapStandards,
-  withLedgerGuardsOff,
+  testBudgetIncrease,
 } from '@buddha/db/test';
 import {
   adminMarketMakerSchema,
   MARKET_MAKER_OPERATION_KIND,
-  MARKET_MAKER_STAGE_SETTINGS,
-  MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
+  MARKET_MAKER_REQUIRED_SETTINGS,
   marketMakerControlWriteSchema,
-  type MarketMakerControlChange,
 } from '@buddha/shared';
-import { eq, inArray, ne } from 'drizzle-orm';
+import { eq, ne, sql } from 'drizzle-orm';
 import {
   afterAll,
   beforeAll,
@@ -56,9 +52,18 @@ const settings = {
   budgetCoin: 10_000n,
   maxLossCoin: 5000n,
   b: 100000,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
+};
+/** The operation of a bot in no special state. */
+const quiet = {
+  state: null,
+  fault: null,
+  trialRequired: false,
+  trialCapLocked: false,
+  incidentKey: null,
+  protection: null,
+  trial: null,
 };
 describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
   let t: TestApp;
@@ -93,59 +98,53 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
     await t.app.get(AdminGuard).invalidate(who.id);
     return who;
   }
-  const path = (suffix = '') =>
-    `/api/v1/admin/markets/${marketId}/market-maker/control-requests${suffix}`;
-  const post = (suffix: string, who = asker, body: Record<string, unknown> = {}) =>
+  const url = (suffix = '') => `/api/v1/admin/markets/${marketId}/market-maker${suffix}`;
+  const post = (suffix: string, who: TestUser, body: Record<string, unknown>) =>
     t.app.inject({
       method: 'POST',
-      url: path(suffix),
+      url: url(suffix),
       headers: { origin, cookie: who.cookie },
       payload: { expectedAccountId: who.id, ...body },
     });
-  const get = (suffix = '', who = asker) =>
-    t.app.inject({ method: 'GET', url: path(suffix), headers: { cookie: who.cookie } });
+  const read = (path: string, who?: TestUser) =>
+    t.app.inject({ method: 'GET', url: path, headers: who ? { cookie: who.cookie } : {} });
   const data = (response: { json: <T>() => T }) =>
     marketMakerControlWriteSchema.parse(response.json<{ data: unknown }>().data);
-  async function request(change: MarketMakerControlChange = { action: 'stop' }) {
-    const [market] = await t.db
-      .select()
-      .from(schema.markets)
-      .where(eq(schema.markets.id, marketId));
-    const [runtime] = await t.db
-      .select()
-      .from(schema.marketMakerRuntime)
-      .where(eq(schema.marketMakerRuntime.marketId, marketId));
-    const response = await post('', asker, {
-      reason: 'PRIVATE_CONTROL_REQUEST',
-      baseVersion: market!.currentLiquidityVersion,
-      baseControlGeneration: runtime!.controlGeneration.toString(),
-      change,
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    return data(response);
-  }
-  const approve = (id: string, who = decider) =>
-    post(`/${id}/approve`, who, { reason: 'PRIVATE_CONTROL_DECISION' });
-  const increase: MarketMakerControlChange = {
-    action: 'increase',
-    additionalCoin: '1000',
-    demand: {
-      from: '2020-01-01T00:00:00.000Z',
-      to: '2020-01-02T00:00:00.000Z',
-      independentParticipants: 'PRIVATE_INDEPENDENT',
-      bidirectionalTrading: 'PRIVATE_BIDIRECTIONAL',
-      actualDemand: 'PRIVATE_DEMAND',
-    },
+  const switchMaker = (body: Record<string, unknown>, who = asker) => post('/switch', who, body);
+  const demand = {
+    ...testBudgetIncrease().demand,
+    independentParticipants: 'PRIVATE_INDEPENDENT',
+    bidirectionalTrading: 'PRIVATE_BIDIRECTIONAL',
+    actualDemand: 'PRIVATE_DEMAND',
   };
-
-  const switchUrl = () => `/api/v1/admin/markets/${marketId}/market-maker/switch`;
-  const switchMaker = (body: Record<string, unknown>, who = asker) =>
-    t.app.inject({
-      method: 'POST',
-      url: switchUrl(),
-      headers: { origin, cookie: who.cookie },
-      payload: { expectedAccountId: who.id, ...body },
+  const increase = { action: 'increase', additionalCoin: '1000', demand };
+  const increaseMaker = (body: Record<string, unknown> = {}, who = asker) =>
+    post('/increase', who, {
+      reason: '  PRIVATE_INCREASE  ',
+      baseVersion: 1,
+      baseControlGeneration: '1',
+      change: increase,
+      ...body,
     });
+  const stop = {
+    reason: '  PRIVATE_SWITCH  ',
+    baseVersion: 1,
+    baseControlGeneration: '1',
+    change: { action: 'stop' },
+  };
+  const audits = () =>
+    t.db
+      .select()
+      .from(schema.adminActions)
+      .where(eq(schema.adminActions.type, 'market_maker_control'))
+      .orderBy(schema.adminActions.createdAt);
+  const controls = () => t.db.select().from(schema.marketMakerControls);
+  const orders = () =>
+    t.db
+      .select()
+      .from(schema.orders)
+      .where(eq(schema.orders.marketId, marketId))
+      .orderBy(schema.orders.id);
   const switches = () =>
     t.db
       .select()
@@ -153,24 +152,17 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       .where(eq(schema.approvalRequests.kind, MARKET_MAKER_OPERATION_KIND))
       .orderBy(schema.approvalRequests.requestedAt);
   describe('single-group version changes (#426)', () => {
-    const volume = { maxLossCoin: '5000', levels: 3, quantity: 10, safetyTicks: 1 };
+    const volume = { maxLossCoin: '5000', quantity: 10, safetyTicks: 1 };
+    const caps = { supplyIncreaseCap: 20, supplyDecreaseCap: 100, trialCap: 5 };
     const submit = (patch: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
-      t.app.inject({
-        method: 'POST',
-        url: `/api/v1/admin/markets/${marketId}/market-maker/settings`,
-        headers: { origin, cookie: asker.cookie },
-        payload: {
-          expectedAccountId: asker.id,
-          reason: '  PRIVATE_VERSION  ',
-          baseVersion: 1,
-          baseControlGeneration: '1',
-          change: { action: 'settings', settings: { ...volume, ...patch } },
-          ...extra,
-        },
+      post('/settings', asker, {
+        reason: '  PRIVATE_VERSION  ',
+        baseVersion: 1,
+        baseControlGeneration: '1',
+        change: { action: 'settings', settings: { b: settings.b, ...volume, ...caps, ...patch } },
+        ...extra,
       });
     it('commits a new size with one actual admin, then publishes and queues exactly once', async () => {
-      marketId = (await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings: settings }))
-        .market.id;
       await t.db
         .update(schema.profiles)
         .set({ role: 'user' })
@@ -183,18 +175,21 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       const res = await submit(patch);
       expect(res.statusCode, res.body).toBe(200);
       const written = data(res);
-      expect(written.request).toMatchObject({
-        requestedBy: { id: asker.id },
-        decidedBy: { id: asker.id },
-        reason: 'PRIVATE_VERSION',
-        payload: { change: { action: 'settings', settings: patch } },
-        execution: {
-          action: 'settings',
-          beforeVersion: 1,
-          afterVersion: 2,
-          afterControlGeneration: '2',
-        },
+      expect(written.execution).toMatchObject({
+        action: 'settings',
+        beforeVersion: 1,
+        afterVersion: 2,
+        afterControlGeneration: '2',
       });
+      expect(await switches()).toMatchObject([
+        {
+          id: written.execution.approvalId,
+          requestedBy: asker.id,
+          decidedBy: asker.id,
+          requestReason: 'PRIVATE_VERSION',
+          payload: { change: { action: 'settings', settings: patch } },
+        },
+      ]);
       expect(written.marketMaker.config).toMatchObject({
         version: 2,
         b: settings.b,
@@ -215,7 +210,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         { haltAtBp: 4000 },
         { budgetCoin: '12000' },
         { openingPrice: 50 },
-        { supplyIncreaseCap: 2 },
+        { supplyIncreaseCap: undefined },
       ])
         expect((await submit({ quantity: 7, ...patch })).statusCode).toBe(400);
       expect((await submit({ quantity: 2 }, { reason: ' ' })).statusCode).toBe(400);
@@ -250,30 +245,6 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
     });
   });
   describe('immediate market maker switch (#422)', () => {
-    const stop = {
-      reason: '  PRIVATE_SWITCH  ',
-      baseVersion: 1,
-      baseControlGeneration: '1',
-      change: { action: 'stop' },
-    };
-    const audits = () =>
-      t.db
-        .select()
-        .from(schema.adminActions)
-        .where(
-          inArray(schema.adminActions.type, [
-            'market_maker_control_request',
-            'market_maker_control_approve',
-          ]),
-        )
-        .orderBy(schema.adminActions.createdAt);
-    const orders = () =>
-      t.db
-        .select()
-        .from(schema.orders)
-        .where(eq(schema.orders.marketId, marketId))
-        .orderBy(schema.orders.id);
-
     it('waits for a concurrent global halt on an empty book and refuses resume without a partial approval', async () => {
       const stopped = await switchMaker(stop);
       expect(stopped.statusCode, stopped.body).toBe(200);
@@ -296,35 +267,33 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         const result = await pending;
         expect(result.statusCode, result.body).toBe(409);
         expect(result.json()).toMatchObject({
-          error: { code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED', details: { reason: 'settings' } },
+          error: {
+            code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED',
+            details: { reason: 'settings', keys: [MARKET_MAKER_REQUIRED_SETTINGS.haltAtBp.key] },
+          },
         });
       } finally {
         inspector.release();
       }
       expect(await switches()).toHaveLength(1);
-      expect(await audits()).toHaveLength(2);
-      expect(await t.db.select().from(schema.marketMakerControls)).toMatchObject([
-        { action: 'stop' },
-      ]);
+      expect(await audits()).toHaveLength(1);
+      expect(await controls()).toMatchObject([{ action: 'stop' }]);
       expect(refreshSpy).not.toHaveBeenCalled();
       expect(bookSpy).not.toHaveBeenCalled();
     });
 
-    it('holds each stage row through the final response read when resume wins', async () => {
+    it('holds every bot setting through the final response read when resume wins', async () => {
       const stopped = await switchMaker(stop);
       expect(stopped.statusCode, stopped.body).toBe(200);
       const service = t.app.get(AdminMarketMakerService);
       const read = service.readIn.bind(service);
       const snapshot = vi.spyOn(service, 'readIn').mockImplementationOnce(async (...args) => {
         const value = await read(...args);
-        for (const { key } of MARKET_MAKER_STAGE_SETTINGS) {
-          await expect(
-            t.db
-              .select({ key: schema.releaseSettings.key })
-              .from(schema.releaseSettings)
-              .where(eq(schema.releaseSettings.key, key))
-              .for('update', { noWait: true }),
-          ).rejects.toSatisfy((error: unknown) => sqlStateOf(error) === '55P03');
+        for (const { key } of Object.values(MARKET_MAKER_REQUIRED_SETTINGS)) {
+          const { rows } = await t.db.execute<{ free: boolean }>(
+            sql`SELECT pg_try_advisory_xact_lock(hashtext(${`release_setting:${key}`})) AS free`,
+          );
+          expect(rows, key).toEqual([{ free: false }]);
         }
         return value;
       });
@@ -338,8 +307,6 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
     });
 
     it('lets the only admin stop and resume once, retaining human orders and publishing only committed changes', async () => {
-      marketId = (await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings: settings }))
-        .market.id;
       await t.db
         .update(schema.profiles)
         .set({ role: 'user' })
@@ -359,7 +326,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       const book = bookSpy;
       book.mockImplementation(async () => {
         expect(await switches()).toHaveLength(book.mock.calls.length);
-        expect(await audits()).toHaveLength(book.mock.calls.length * 2);
+        expect(await audits()).toHaveLength(book.mock.calls.length);
       });
       const attempts = await Promise.all([switchMaker(stop), switchMaker(stop)]);
       expect(
@@ -370,41 +337,35 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         error: { details: { reason: 'stale' } },
       });
       const stopped = data(attempts.find((r) => r.statusCode === 200)!);
-      const id = stopped.request.id;
-      expect(stopped.request).toMatchObject({
-        status: 'approved',
-        requestedBy: { id: asker.id },
-        decidedBy: { id: asker.id },
-        reason: 'PRIVATE_SWITCH',
-        decisionReason: 'PRIVATE_SWITCH',
-        execution: {
-          approvalId: id,
-          action: 'stop',
-          beforeControlGeneration: '1',
-          afterControlGeneration: '2',
-        },
+      const id = stopped.execution.approvalId;
+      expect(stopped.execution).toMatchObject({
+        action: 'stop',
+        beforeControlGeneration: '1',
+        afterControlGeneration: '2',
       });
-      expect(stopped.marketMaker.operation).toEqual({
-        state: 'manual_stop',
-        trialRequired: false,
-        fault: null,
-      });
+      expect(stopped.marketMaker.operation).toEqual({ ...quiet, state: 'manual_stop' });
       expect(stopped.marketMaker.runtime).toMatchObject({
         desiredEnabled: false,
         controlGeneration: '2',
       });
       expect(await switches()).toMatchObject([
-        { id, requestedBy: asker.id, decidedBy: asker.id, status: 'approved' },
+        {
+          id,
+          requestedBy: asker.id,
+          decidedBy: asker.id,
+          status: 'approved',
+          requestReason: 'PRIVATE_SWITCH',
+          decisionReason: 'PRIVATE_SWITCH',
+        },
       ]);
-      expect(await audits()).toMatchObject(
-        ['market_maker_control_request', 'market_maker_control_approve'].map((type) => ({
-          type,
+      expect(await audits()).toMatchObject([
+        {
           adminId: asker.id,
           targetType: 'market',
           targetId: marketId,
           payload: { approvalId: id, action: 'stop', reason: 'PRIVATE_SWITCH' },
-        })),
-      );
+        },
+      ]);
       const after = await orders();
       expect(after.filter((row) => row.userId === ownerId)).toEqual(held);
       const bot = after.filter((row) => row.userId !== ownerId);
@@ -420,7 +381,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       });
       expect(resume.statusCode, resume.body).toBe(200);
       const resumed = data(resume);
-      expect(resumed.request.execution).toMatchObject({
+      expect(resumed.execution).toMatchObject({
         action: 'resume',
         afterControlGeneration: '3',
       });
@@ -437,34 +398,28 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       expect(await ledgerSupply(t.db)).toEqual(before);
     });
 
-    it('includes immediate controls in private history and keeps independent requests separate', async () => {
-      const pending = (await request()).request;
-      const result = await switchMaker(stop);
-      expect(result.statusCode, result.body).toBe(200);
-      const { request: executed } = data(result);
-      expect(data(await get(`/${executed.id}`)).request).toEqual(executed);
-      expect((await get()).json<{ data: unknown[] }>().data).toEqual([pending]);
-      const read = (url: string) =>
-        t.app.inject({ method: 'GET', url, headers: { cookie: decider.cookie } });
-      for (const url of [
-        path('?status=all'),
-        '/api/v1/admin/market-maker/control-requests?status=all',
-      ]) {
-        expect((await read(url)).json<{ data: unknown[] }>().data).toEqual([executed, pending]);
-      }
-      expect(
-        (await read(`/api/v1/admin/markets/${marketId}/market-maker/control-history`)).json<{
-          data: unknown[];
-        }>().data,
-      ).toEqual([executed.execution]);
-      expect((await approve(executed.id)).statusCode).toBe(404);
-      const stale = await approve(pending.id);
-      expect(stale.statusCode).toBe(409);
-      expect(stale.json()).toMatchObject({ error: { details: { reason: 'stale' } } });
-      expect(data(await get(`/${pending.id}`)).request).toEqual(pending);
-      const pub = await t.app.inject({ method: 'GET', url: `/api/v1/markets/${marketId}` });
+    it('keeps the executed controls in a private history, newest first and in pages', async () => {
+      const stopped = data(await switchMaker(stop)).execution;
+      const resumed = data(
+        await switchMaker({ ...stop, baseControlGeneration: '2', change: { action: 'resume' } }),
+      ).execution;
+      type Page = { data: unknown[]; meta: { nextCursor: string | null } };
+      const page = async (query = '') => {
+        const response = await read(url(`/control-history${query}`), decider);
+        expect(response.statusCode, response.body).toBe(200);
+        return response.json<Page>();
+      };
+      expect((await page()).data).toEqual([resumed, stopped]);
+      const first = await page('?limit=1');
+      expect(first.data).toEqual([resumed]);
+      const second = await page(`?limit=1&cursor=${encodeURIComponent(first.meta.nextCursor!)}`);
+      expect(second.data).toEqual([stopped]);
+      expect(second.meta.nextCursor).toBeNull();
+      expect((await read(url('/control-history'))).statusCode).toBe(401);
+      expect((await read(url('/control-history'), await signUpTestUser(t))).statusCode).toBe(403);
+      const pub = await read(`/api/v1/markets/${marketId}`);
       expect(pub.statusCode).toBe(200);
-      for (const item of ['PRIVATE_SWITCH', executed.id, MARKET_MAKER_OPERATION_KIND])
+      for (const item of ['PRIVATE_SWITCH', stopped.approvalId, MARKET_MAKER_OPERATION_KIND])
         expect(pub.body).not.toContain(item);
     });
 
@@ -474,7 +429,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         (
           await t.app.inject({
             method: 'POST',
-            url: switchUrl(),
+            url: url('/switch'),
             headers: { origin },
             payload: stop,
           })
@@ -491,7 +446,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         {
           change: {
             action: 'settings',
-            settings: { maxLossCoin: '4500', levels: 3, quantity: 5, safetyTicks: 1 },
+            settings: { maxLossCoin: '4500', quantity: 5, safetyTicks: 1 },
           },
         },
         { change: { action: 'stop', additionalCoin: '1234' } },
@@ -510,12 +465,12 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       }
       expect(await switches()).toEqual([]);
       expect(await audits()).toEqual([]);
-      expect(await t.db.select().from(schema.marketMakerControls)).toEqual([]);
+      expect(await controls()).toEqual([]);
       expect(refreshSpy).not.toHaveBeenCalled();
       expect(bookSpy).not.toHaveBeenCalled();
     });
 
-    it('rolls back the request, both audit records, execution and bot cancellations if the final read fails', async () => {
+    it('rolls back the request, its audit record, the execution and the cancellations if the final read fails', async () => {
       await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
       const before = await orders();
       expect(before.length).toBeGreaterThan(0);
@@ -526,7 +481,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       expect(result.statusCode, result.body).toBe(409);
       expect(await switches()).toEqual([]);
       expect(await audits()).toEqual([]);
-      expect(await t.db.select().from(schema.marketMakerControls)).toEqual([]);
+      expect(await controls()).toEqual([]);
       expect(await orders()).toEqual(before);
       expect(refreshSpy).not.toHaveBeenCalled();
       expect(bookSpy).not.toHaveBeenCalled();
@@ -534,21 +489,8 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
   });
 
   describe('single-admin trial supply (#420)', () => {
-    const url = () => `/api/v1/admin/markets/${marketId}/market-maker`;
-    const trial = (body: Record<string, unknown>, who = asker) =>
-      t.app.inject({
-        method: 'POST',
-        url: `${url()}/trial`,
-        headers: { origin, cookie: who.cookie },
-        payload: { expectedAccountId: who.id, ...body },
-      });
-    const expand = (body: Record<string, unknown>, who = asker) =>
-      t.app.inject({
-        method: 'POST',
-        url: `${url()}/trial/expand`,
-        headers: { origin, cookie: who.cookie },
-        payload: { expectedAccountId: who.id, ...body },
-      });
+    const trial = (body: Record<string, unknown>, who = asker) => post('/trial', who, body);
+    const expand = (body: Record<string, unknown>, who = asker) => post('/trial/expand', who, body);
     const expansions = () =>
       t.db
         .select()
@@ -569,15 +511,6 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         .from(schema.adminActions)
         .where(eq(schema.adminActions.type, 'market_maker_trial_approve'));
     const trialRequest = async (retryStop = false) => {
-      await setSupplyCapStandards(t.db, { adminId: asker.id, increase: 20, decrease: 100 });
-      await setReleaseSetting(t.db, {
-        adminId: asker.id,
-        key: 'market_maker.default_trial_cap',
-        value: 5,
-        status: 'test',
-      });
-      marketId = (await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings: settings }))
-        .market.id;
       if (retryStop) {
         await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
         await t.db.transaction(async (tx) => {
@@ -597,12 +530,12 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         await resumeMarket(t.db, marketId);
       }
       const maker = await readMaker();
-      expect(maker.operation?.trialRequired).toBe(true);
-      expect(maker.operation?.incidentKey).toMatch(/^[0-9a-f]{64}$/);
+      expect(maker.operation.trialRequired).toBe(true);
+      expect(maker.operation.incidentKey).toMatch(/^[0-9a-f]{64}$/);
       return {
         baseVersion: maker.config!.version,
         baseControlGeneration: maker.runtime!.controlGeneration,
-        incidentKey: maker.operation!.incidentKey!,
+        incidentKey: maker.operation.incidentKey!,
         reason: '  PRIVATE_TRIAL_APPROVAL  ',
       };
     };
@@ -644,11 +577,25 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         responses.find((r) => r.statusCode === 200)!.json<{ data: unknown }>().data,
       );
       expect(maker.operation).toEqual({
+        ...quiet,
         state: 'trial',
         trialCapLocked: true,
-        trialRequired: false,
-        fault: null,
-        trial: { limitQty: 5, filledQty: 0, liveQty: 0, remainingQty: 5 },
+        trial: {
+          limitQty: 5,
+          filledQty: 0,
+          liveQty: 0,
+          remainingQty: 5,
+          observation: {
+            status: 'waiting',
+            startedAt: null,
+            deadline: null,
+            totalQty: '0',
+            netQty: '0',
+            minQty: 10,
+            biasBp: 4_000,
+            windowSeconds: 60,
+          },
+        },
       });
       expect(await actions()).toMatchObject([
         {
@@ -663,7 +610,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       expect(refreshSpy).toHaveBeenCalledTimes(1);
       expect(refreshSpy).toHaveBeenCalledWith(marketId, BigInt(maker.runtime!.generation));
       expect(bookSpy).not.toHaveBeenCalled();
-      type Row = { marketId: string; operation?: unknown };
+      type Row = { marketId: string; operation: unknown };
       for (const endpoint of [url(), `${url()}/metrics`, '/api/v1/admin/market-makers']) {
         const read = await t.app.inject({
           method: 'GET',
@@ -683,25 +630,25 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         expect(read.body).toContain(marketId);
         expect(read.body).not.toContain(body.incidentKey);
         expect(read.body).not.toMatch(
-          /"(operation|trialRequired|incidentKey|trial|trialCap|trialCapLocked)"|PRIVATE_TRIAL_APPROVAL/,
+          /"(operation|trialRequired|incidentKey|trial|trialCap|trialCapLocked|protection)"|PRIVATE_TRIAL_APPROVAL/,
         );
       }
     });
 
     it('requires an explicit operator after a pass and rechecks the pinned trial before lifting its cap (#421)', async () => {
       const limits = { windowSeconds: 60, minQty: 2, biasBp: 0 };
-      for (const field of ['windowSeconds', 'minQty', 'biasBp'] as const) {
-        await setReleaseSetting(t.db, {
-          adminId: asker.id,
-          status: 'test',
-          key: MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS[field].key,
-          value: limits[field],
-        });
+      for (const [name, value] of [
+        ['trialWindowSeconds', limits.windowSeconds],
+        ['trialMinQty', limits.minQty],
+        ['trialBiasBp', limits.biasBp],
+      ] as const) {
+        const { key } = MARKET_MAKER_REQUIRED_SETTINGS[name];
+        await setReleaseSetting(t.db, { adminId: asker.id, status: 'test', key, value });
       }
       const approved = await trial(await trialRequest());
       expect(approved.statusCode, approved.body).toBe(200);
       const maker = adminMarketMakerSchema.parse(approved.json<{ data: unknown }>().data);
-      expect(maker.operation?.trial?.observation).toEqual({
+      expect(maker.operation.trial?.observation).toEqual({
         ...limits,
         status: 'waiting',
         startedAt: null,
@@ -738,7 +685,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         startedAt: started.toISOString(),
         deadline: new Date(started.getTime() + limits.windowSeconds * 1000).toISOString(),
       };
-      expect((await readMaker()).operation?.trial?.observation).toEqual({
+      expect((await readMaker()).operation.trial?.observation).toEqual({
         ...window,
         status: 'observing',
         totalQty: '1',
@@ -764,7 +711,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
           headers: { cookie: asker.cookie },
         });
         expect(read.statusCode, read.body).toBe(200);
-        type Row = { marketId: string; operation?: unknown };
+        type Row = { marketId: string; operation: unknown };
         const rows = read.json<{ data: Row | Row[] }>().data;
         const row = Array.isArray(rows) ? rows.find((item) => item.marketId === marketId) : rows;
         expect(row?.operation).toEqual(passed.operation);
@@ -805,7 +752,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       const expanded = adminMarketMakerSchema.parse(
         responses.find((r) => r.statusCode === 200)!.json<{ data: unknown }>().data,
       );
-      expect(expanded.operation).toEqual({ state: null, trialRequired: false, fault: null });
+      expect(expanded.operation).toEqual(quiet);
       expect(BigInt(expanded.runtime!.controlGeneration)).toBe(
         BigInt(body.baseControlGeneration) + 1n,
       );
@@ -892,84 +839,207 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
     });
   });
 
-  it('shows a manual stop without requiring trial supply on all marked admin views (#418)', async () => {
-    const legacyId = marketId;
-    marketId = (await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings: settings }))
-      .market.id;
-    const stopped = await approve((await request()).request.id);
-    expect(stopped.statusCode, stopped.body).toBe(200);
-    const manual = { state: 'manual_stop', trialRequired: false, fault: null };
-    expect(data(stopped).marketMaker.operation).toEqual(manual);
-    expect(data(stopped).marketMaker.operationAsOf).toEqual(expect.any(String));
-    const read = async (url: string) => {
-      const response = await t.app.inject({
-        method: 'GET',
-        url,
-        headers: { cookie: asker.cookie },
-      });
-      expect(response.statusCode, response.body).toBe(200);
-      return response;
+  describe('budget increase by one admin (#130)', () => {
+    const treasury = async () => {
+      const [row] = await t.db
+        .select({ available: schema.balances.availableCoin })
+        .from(schema.balances)
+        .innerJoin(schema.ledgerAccounts, eq(schema.ledgerAccounts.id, schema.balances.accountId))
+        .where(eq(schema.ledgerAccounts.kind, 'treasury'));
+      return row?.available ?? 0n;
     };
-    const url = `/api/v1/admin/markets/${marketId}/market-maker`;
-    for (const route of [url, `${url}/metrics`]) {
-      expect((await read(route)).json<{ data: { operation: unknown } }>().data.operation).toEqual(
-        manual,
+    const allocations = () =>
+      t.db
+        .select()
+        .from(schema.ledgerEntries)
+        .where(eq(schema.ledgerEntries.type, 'BOT_ALLOCATION'))
+        .orderBy(schema.ledgerEntries.id);
+    const untouched = async (before: { supply: unknown; allocations: number; orders: unknown }) => {
+      expect(await ledgerSupply(t.db)).toEqual(before.supply);
+      expect(await allocations()).toHaveLength(before.allocations);
+      expect(await orders()).toEqual(before.orders);
+      expect(await switches()).toEqual([]);
+      expect(await audits()).toEqual([]);
+      expect(await controls()).toEqual([]);
+      expect(refreshSpy).not.toHaveBeenCalled();
+      expect(bookSpy).not.toHaveBeenCalled();
+    };
+    const state = async () => ({
+      supply: await ledgerSupply(t.db),
+      allocations: (await allocations()).length,
+      orders: await orders(),
+    });
+
+    it('moves the Coin once with its evidence, even when the only admin confirms twice', async () => {
+      await t.db
+        .update(schema.profiles)
+        .set({ role: 'user' })
+        .where(ne(schema.profiles.userId, asker.id));
+      await fundTestTreasury(t.db, 2_000n);
+      await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
+      const [supply, available, initial] = [
+        await ledgerSupply(t.db),
+        await treasury(),
+        await allocations(),
+      ];
+      const attempts = await Promise.all([increaseMaker(), increaseMaker()]);
+      expect(
+        attempts.map((r) => r.statusCode).sort(),
+        attempts.map((r) => r.body).join(' '),
+      ).toEqual([200, 409]);
+      expect(attempts.find((r) => r.statusCode === 409)!.json()).toMatchObject({
+        error: { code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED', details: { reason: 'stale' } },
+      });
+      // A browser that never got the answer sends the same body again.
+      expect((await increaseMaker()).json()).toMatchObject({
+        error: { details: { reason: 'stale' } },
+      });
+      const { execution, marketMaker } = data(attempts.find((r) => r.statusCode === 200)!);
+      const added = (await allocations()).slice(initial.length);
+      expect(added).toMatchObject([
+        { amountCoin: 1_000n, refType: 'approval_request', refId: execution.approvalId },
+      ]);
+      expect(execution).toMatchObject({
+        action: 'increase',
+        additionalCoin: '1000',
+        ledgerEntryId: String(added[0]!.id),
+        beforeVersion: 1,
+        afterVersion: 2,
+        afterControlGeneration: '2',
+        beforeDesiredEnabled: true,
+        afterDesiredEnabled: true,
+      });
+      expect(marketMaker.config).toMatchObject({
+        version: 2,
+        budgetCoin: '11000',
+        maxLossCoin: '5000',
+      });
+      expect(await treasury()).toBe(available - 1_000n);
+      expect(await ledgerSupply(t.db)).toEqual(supply);
+      expect(await switches()).toMatchObject([
+        {
+          id: execution.approvalId,
+          requestedBy: asker.id,
+          decidedBy: asker.id,
+          status: 'approved',
+          requestReason: 'PRIVATE_INCREASE',
+          payload: { change: increase, demandSnapshot: { fillCount: '0' } },
+        },
+      ]);
+      expect(await audits()).toMatchObject([
+        {
+          adminId: asker.id,
+          targetId: marketId,
+          payload: {
+            approvalId: execution.approvalId,
+            action: 'increase',
+            reason: 'PRIVATE_INCREASE',
+          },
+        },
+      ]);
+      // The old version's quotes went with it, and the new one's refresh was asked for once.
+      expect((await orders()).every((row) => row.status === 'cancelled')).toBe(true);
+      expect(bookSpy).toHaveBeenCalledTimes(1);
+      expect(refreshSpy).toHaveBeenCalledExactlyOnceWith(
+        marketId,
+        BigInt(marketMaker.runtime!.generation),
       );
-    }
-    const rows = (await read('/api/v1/admin/market-makers')).json<{
-      data: { marketId: string; operation?: unknown }[];
-    }>().data;
-    expect(rows.find((row) => row.marketId === marketId)?.operation).toEqual(manual);
-    const legacy = rows.find((row) => row.marketId === legacyId);
-    expect(legacy).toBeDefined();
-    expect(legacy).not.toHaveProperty('operation');
-    const resumed = await approve((await request({ action: 'resume' })).request.id);
-    expect(resumed.statusCode, resumed.body).toBe(200);
-    expect(data(resumed).marketMaker.operation).toEqual({
-      state: null,
-      trialRequired: false,
-      fault: null,
+      const pub = await read(`/api/v1/markets/${marketId}`);
+      expect(pub.statusCode).toBe(200);
+      expect(pub.body).not.toMatch(/PRIVATE_|demandSnapshot|controlGeneration/);
+    });
+
+    it('is refused without treasury Coin, a decided setting or a finished evidence period, writing nothing', async () => {
+      await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
+      const before = await state();
+      const refused = async (body: Record<string, unknown>, details: Record<string, unknown>) => {
+        const response = await increaseMaker(body);
+        expect(response.statusCode, response.body).toBe(409);
+        expect(response.json<{ error: { details: unknown } }>().error.details).toEqual(details);
+      };
+      await refused({}, { reason: 'insufficient_treasury' });
+      const later = new Date(Date.now() + 86_400_000).toISOString();
+      await refused(
+        { change: { ...increase, demand: { ...demand, to: later } } },
+        { reason: 'invalid' },
+      );
+      await untouched(before);
+      const { key } = MARKET_MAKER_REQUIRED_SETTINGS.trialMinQty;
+      await setReleaseSetting(t.db, { adminId: asker.id, key, value: null, status: 'undecided' });
+      await refused({}, { reason: 'settings', keys: [key] });
+      await untouched(before);
+    });
+
+    it('rolls the transfer back when a later write fails, and answers a held market plainly', async () => {
+      await fundTestTreasury(t.db, 1_000n);
+      await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
+      const before = await state();
+      vi.spyOn(t.app.get(AdminMarketMakerService), 'readIn').mockRejectedValueOnce(
+        new Error('response read failed'),
+      );
+      expect((await increaseMaker()).statusCode).toBe(500);
+      await untouched(before);
+      await createMarketPause(t.db, { marketId, by: asker.id, reason: 'ledger_failure' });
+      const held = await state();
+      const response = await increaseMaker();
+      expect(response.statusCode, response.body).toBe(409);
+      await untouched(held);
+    });
+
+    it('checks the account, the role, onboarding and every part of the body', async () => {
+      await fundTestTreasury(t.db, 1_000n);
+      const before = await state();
+      const anonymous = await t.app.inject({
+        method: 'POST',
+        url: url('/increase'),
+        headers: { origin },
+        payload: {},
+      });
+      expect(anonymous.statusCode).toBe(401);
+      expect((await increaseMaker({}, await signUpTestUser(t))).statusCode).toBe(403);
+      expect((await increaseMaker({ expectedAccountId: decider.id })).statusCode).toBe(403);
+      const incomplete = await signUpTestUser(t);
+      await t.db
+        .update(schema.profiles)
+        .set({ role: 'admin' })
+        .where(eq(schema.profiles.userId, incomplete.id));
+      await t.app.get(AdminGuard).invalidate(incomplete.id);
+      const unfinished = await increaseMaker({}, incomplete);
+      expect(unfinished.json()).toMatchObject({ error: { code: 'ONBOARDING_REQUIRED' } });
+      for (const patch of [
+        { expectedAccountId: undefined },
+        { reason: ' ' },
+        { baseVersion: undefined },
+        { change: { action: 'stop' } },
+        { change: { ...increase, additionalCoin: '0' } },
+        { change: { ...increase, maxLossCoin: '6000' } },
+        { change: { ...increase, demand: { ...demand, actualDemand: ' ' } } },
+        { change: { ...increase, demand: { ...demand, to: demand.from } } },
+      ]) {
+        const response = await increaseMaker(patch);
+        expect(response.statusCode, response.body).toBe(400);
+      }
+      await untouched(before);
     });
   });
 
-  it('fixes inputs, applies once after independent approval and publishes only committed book changes', async () => {
-    await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
-    const before = await ledgerSupply(t.db);
-    const r = await request();
-    expect(r.request.payload).toMatchObject({
-      baseVersion: 1,
-      baseControlGeneration: '1',
-      beforeDesiredEnabled: true,
-      demandSnapshot: null,
+  it('shows a manual stop without requiring trial supply on every admin view (#418)', async () => {
+    const stopped = data(await switchMaker(stop)).marketMaker;
+    const manual = { ...quiet, state: 'manual_stop' };
+    expect(stopped.operation).toEqual(manual);
+    for (const route of [url(), url('/metrics')]) {
+      const response = await read(route, asker);
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json<{ data: { operation: unknown } }>().data.operation).toEqual(manual);
+    }
+    const list = await read('/api/v1/admin/market-makers', asker);
+    expect(list.json<{ data: unknown[] }>().data).toMatchObject([{ marketId, operation: manual }]);
+    const resumed = await switchMaker({
+      ...stop,
+      baseControlGeneration: '2',
+      change: { action: 'resume' },
     });
-    const book = bookSpy;
-    book.mockImplementation(async () => {
-      expect(await t.db.select().from(schema.marketMakerControls)).toHaveLength(
-        book.mock.calls.length,
-      );
-    });
-    const response = await approve(r.request.id);
-    expect(response.statusCode, response.body).toBe(200);
-    const saved = data(response);
-    expect(saved.request).toMatchObject({
-      status: 'approved',
-      execution: { action: 'stop', beforeControlGeneration: '1', afterControlGeneration: '2' },
-    });
-    expect(saved.marketMaker.runtime).toMatchObject({
-      desiredEnabled: false,
-      controlGeneration: '2',
-    });
-    expect(book).toHaveBeenCalledTimes(1);
-    expect(refreshSpy).not.toHaveBeenCalled();
-    expect(await ledgerSupply(t.db)).toEqual(before);
-    expect((await approve(r.request.id)).statusCode).toBe(409);
-    expect(book).toHaveBeenCalledTimes(1);
-    const resume = await request({ action: 'resume' });
-    const resumed = await approve(resume.request.id);
-    expect(resumed.statusCode, resumed.body).toBe(200);
-    expect(refreshSpy).toHaveBeenCalledTimes(1);
-    expect(book).toHaveBeenCalledTimes(2);
-    expect(data(resumed).marketMaker.runtime?.state).toBe('waiting');
+    expect(data(resumed).marketMaker.operation).toEqual(quiet);
   });
   it('tells nobody of the bot-only stop: no market event, no notice, no user:notification, the market still OPEN (#54 AC 3; N01 §8)', async () => {
     await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
@@ -995,8 +1065,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       .from(schema.marketEvents)
       .where(eq(schema.marketEvents.marketId, marketId));
     const signals = vi.spyOn(t.app.get(MarketPublisher), 'publishUser');
-    const r = await request();
-    const response = await approve(r.request.id);
+    const response = await switchMaker(stop);
     expect(response.statusCode, response.body).toBe(200);
     expect(data(response).marketMaker.runtime).toMatchObject({ desiredEnabled: false });
     const [market] = await t.db
@@ -1015,206 +1084,21 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       [],
     );
   });
-  it('keeps request reads, global lists and actual execution history private and keyset paginated', async () => {
-    const a = await request();
-    const b = await request();
-    const first = await get('?status=all&limit=1');
-    expect(first.statusCode).toBe(200);
-    const p = first.json<{ data: { id: string }[]; meta: { nextCursor: string } }>();
-    expect(p.data.map((r) => r.id)).toEqual([b.request.id]);
-    const second = await get(`?status=all&limit=1&cursor=${encodeURIComponent(p.meta.nextCursor)}`);
-    expect(second.json<{ data: { id: string }[] }>().data.map((r) => r.id)).toEqual([a.request.id]);
-    expect(
-      (
-        await t.app.inject({
-          method: 'GET',
-          url: '/api/v1/admin/market-maker/control-requests?status=all',
-          headers: { cookie: asker.cookie },
-        })
-      ).json<{ data: unknown[] }>().data,
-    ).toHaveLength(2);
-    await approve(a.request.id);
-    const history = await t.app.inject({
-      method: 'GET',
-      url: `/api/v1/admin/markets/${marketId}/market-maker/control-history`,
-      headers: { cookie: asker.cookie },
-    });
-    expect(history.statusCode).toBe(200);
-    expect(
-      history.json<{ data: { approvalId: string }[] }>().data.map((r) => r.approvalId),
-    ).toEqual([a.request.id]);
-    const pub = await t.app.inject({ method: 'GET', url: `/api/v1/markets/${marketId}` });
-    expect(pub.statusCode).toBe(200);
-    for (const value of [
-      'PRIVATE_CONTROL_REQUEST',
-      'PRIVATE_CONTROL_DECISION',
-      a.request.id,
-      'controlGeneration',
-      'beforeConfig',
-      'demandSnapshot',
-    ])
-      expect(pub.body).not.toContain(value);
-  });
-  it('requires admin onboarding and an explicitly matching account on every write', async () => {
-    expect((await t.app.inject({ method: 'GET', url: path() })).statusCode).toBe(401);
-    const member = await signUpTestUser(t);
-    expect((await get('', member)).statusCode).toBe(403);
-    const incomplete = await signUpTestUser(t);
-    await t.db
-      .update(schema.profiles)
-      .set({ role: 'admin' })
-      .where(eq(schema.profiles.userId, incomplete.id));
-    await t.app.get(AdminGuard).invalidate(incomplete.id);
-    expect((await get('', incomplete)).statusCode).toBe(409);
-    const r = await request();
-    for (const action of ['approve', 'reject', 'retract']) {
-      const response = await post(`/${r.request.id}/${action}`, decider, {
-        expectedAccountId: asker.id,
-        reason: 'different account',
-      });
-      expect(response.statusCode).toBe(403);
-    }
-    expect(await t.db.select().from(schema.marketMakerControls)).toEqual([]);
-  });
-  it('rejects self approval/rejection and another admin retraction, permitting own cleanup', async () => {
-    const r = await request();
-    expect((await approve(r.request.id, asker)).statusCode).toBe(409);
-    expect((await post(`/${r.request.id}/reject`, asker, { reason: 'self' })).statusCode).toBe(409);
-    expect((await post(`/${r.request.id}/retract`, decider)).statusCode).toBe(409);
-    const ended = await post(`/${r.request.id}/retract`);
-    expect(ended.statusCode, ended.body).toBe(200);
-    expect(data(ended).request.status).toBe('retracted');
-  });
-  it('preserves treasury-insufficient requests pending then transfers the fixed delta after real issuance', async () => {
-    const r = await request(increase);
-    const before = await ledgerSupply(t.db);
-    const fail = await approve(r.request.id);
-    expect(fail.statusCode, fail.body).toBe(409);
-    expect(fail.json()).toMatchObject({
-      error: {
-        code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED',
-        details: { reason: 'insufficient_treasury' },
-      },
-    });
-    expect(data(await get(`/${r.request.id}`)).request.status).toBe('pending');
-    expect(await ledgerSupply(t.db)).toEqual(before);
-    expect(refreshSpy).not.toHaveBeenCalled();
-    await fundTestTreasury(t.db, 1000n);
-    const supply = await ledgerSupply(t.db);
-    const success = await approve(r.request.id);
-    expect(success.statusCode, success.body).toBe(200);
-    expect(data(success).request.execution).toMatchObject({
-      additionalCoin: '1000',
-      afterVersion: 2,
-    });
-    expect(await ledgerSupply(t.db)).toEqual(supply);
-  });
-  it('does not stale a request on ordinary worker generations but does on another control', async () => {
-    const a = await request();
-    const b = await request();
+  it('does not stale a control on ordinary worker generations but does on another control', async () => {
     await t.db.transaction((tx) => requestMarketMakerRefresh(tx, marketId));
-    expect((await approve(a.request.id)).statusCode).toBe(200);
-    const stale = await approve(b.request.id);
+    expect((await switchMaker(stop)).statusCode).toBe(200);
+    const stale = await switchMaker(stop);
     expect(stale.statusCode).toBe(409);
     expect(stale.json()).toMatchObject({ error: { details: { reason: 'stale' } } });
-    const rejected = await post(`/${b.request.id}/reject`, decider, { reason: 'stale cleanup' });
-    expect(rejected.statusCode, rejected.body).toBe(200);
-    expect(data(rejected).request.status).toBe('rejected');
   });
-  it('rejects revoked requester approval while a different current admin can reject', async () => {
-    const r = await request();
-    await t.db
-      .update(schema.profiles)
-      .set({ role: 'user' })
-      .where(eq(schema.profiles.userId, asker.id));
-    const response = await approve(r.request.id);
-    expect(response.statusCode).toBe(409);
-    expect(response.json()).toMatchObject({ error: { details: { reason: 'requester' } } });
-    expect(
-      (await post(`/${r.request.id}/reject`, decider, { reason: 'requester unavailable' }))
-        .statusCode,
-    ).toBe(200);
-  });
-  it('cleans up on a broken allocated balance with no asset checks or economic events', async () => {
-    const a = await request();
-    const b = await request();
-    const [funds] = await t.db
-      .select()
-      .from(schema.ledgerAccounts)
-      .where(eq(schema.ledgerAccounts.marketId, marketId));
-    await withLedgerGuardsOff(async (client) => {
-      await client.query('DELETE FROM balances WHERE account_id=$1', [funds!.id]);
-    });
-    const before = await t.db.select().from(schema.ledgerEntries);
-    expect((await get(`/${a.request.id}`)).statusCode).toBe(200);
-    const reject = await post(`/${a.request.id}/reject`, decider, {
-      reason: 'broken asset cleanup',
-    });
-    expect(reject.statusCode, reject.body).toBe(200);
-    const retract = await post(`/${b.request.id}/retract`);
-    expect(retract.statusCode, retract.body).toBe(200);
-    expect(await t.db.select().from(schema.ledgerEntries)).toEqual(before);
-    expect(await t.db.select().from(schema.marketMakerControls)).toEqual([]);
-    expect(bookSpy).not.toHaveBeenCalled();
-    expect(refreshSpy).not.toHaveBeenCalled();
-  });
-  it('refuses a now-held market atomically without changing pending requests, orders or capital', async () => {
+  it('refuses a held market without changing orders or capital', async () => {
     await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
-    const r = await request();
     await createMarketPause(t.db, { marketId, by: asker.id, reason: 'ledger_failure' });
     const before = await t.db.select().from(schema.balances);
-    const response = await approve(r.request.id);
-    expect(response.statusCode).toBe(409);
+    const response = await switchMaker(stop);
+    expect(response.statusCode, response.body).toBe(409);
     expect(await t.db.select().from(schema.balances)).toEqual(before);
-    expect(await t.db.select().from(schema.marketMakerControls)).toEqual([]);
+    expect(await controls()).toEqual([]);
     expect(bookSpy).not.toHaveBeenCalled();
-  });
-  it('rejects malformed/extra inputs and invalid cross-field settings without creating a request', async () => {
-    for (const change of [
-      {
-        action: 'settings',
-        settings: { maxLossCoin: '10001', levels: 1, quantity: 1, safetyTicks: 0 },
-      },
-      {
-        action: 'increase',
-        additionalCoin: '0',
-        demand: increase.action === 'increase' ? increase.demand : {},
-      },
-      { action: 'stop', desiredEnabled: false },
-    ]) {
-      const response = await post('', asker, {
-        reason: 'invalid',
-        baseVersion: 1,
-        baseControlGeneration: '1',
-        change,
-      });
-      expect([400, 409]).toContain(response.statusCode);
-    }
-    expect(
-      await t.db
-        .select()
-        .from(schema.approvalRequests)
-        .where(eq(schema.approvalRequests.kind, 'market_maker_control')),
-    ).toEqual([]);
-  });
-  it('rolls approval and execution back if a later audit write fails and emits no event', async () => {
-    const r = await request();
-    const publisher = bookSpy;
-    // A later mandatory audit failure aborts the whole approval transaction.
-    const service = t.app.get(
-      (await import('./market-maker-control.service.js')).MarketMakerControlService,
-    );
-    const spy = vi
-      .spyOn(service as unknown as { audit: () => Promise<void> }, 'audit')
-      .mockRejectedValue(new Error('audit unavailable'));
-    const before = await ledgerSupply(t.db);
-    const failed = await approve(r.request.id);
-    expect(failed.statusCode).toBe(500);
-    spy.mockRestore();
-    expect(data(await get(`/${r.request.id}`)).request.status).toBe('pending');
-    expect(await ledgerSupply(t.db)).toEqual(before);
-    expect(await t.db.select().from(schema.marketMakerControls)).toEqual([]);
-    expect(publisher).not.toHaveBeenCalled();
-    expect(refreshSpy).not.toHaveBeenCalled();
   });
 });

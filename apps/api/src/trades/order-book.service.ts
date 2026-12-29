@@ -22,7 +22,6 @@ import {
 } from '@buddha/shared';
 import { AppError } from '../common/errors/app-error.js';
 import { DB } from '../infra/db/db.provider.js';
-import { priceProtectionClosed } from './price-protection-closed.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -42,8 +41,7 @@ const marketNotFound = () => new AppError('NOT_FOUND', { message: 'Market not fo
  *   a ledger hold's locked ones cannot trade (`orderBookOf`).
  * - 견적 (`quote`): the intake's own market gate and plan with no owner (`quoteOrder`) on the
  *   public book — no session, no personal data, no request id, no `order.accepting` (a closed
- *   intake still quotes, 결정 3) and no asset check. An immediate order on a market with no width
- *   answers ORDER_INTAKE_CLOSED as the intake does (`priceProtectionClosed`).
+ *   intake still quotes, 결정 3) and no asset check.
  * - 매도 가능액 (`sellable`): the session's own two holdings, each unlocked quantity quoted as the
  *   holder's own immediate sell (`sellableOf`, the holder as the walk's owner, so a stop at their
  *   own bid shows as the intake would make it).
@@ -76,9 +74,7 @@ export class OrderBookService {
     return this.snapshot(async (tx) => {
       const market = await this.facts(tx, marketId);
       const { book, risk } = await this.liveBook(tx, marketId, market);
-      const answer = quoteOrder(book, market, quoteTermsOf(body), null, risk);
-      if (answer.kind === 'closed') throw priceProtectionClosed();
-      return orderQuoteOf(answer.figures);
+      return orderQuoteOf(quoteOrder(book, market, quoteTermsOf(body), null, risk));
     });
   }
 

@@ -121,7 +121,7 @@ describe('the routes #82 adds (static)', () => {
     }
   });
 
-  it('lets only packages/db’s news module, the schema and the test factory name the table (AC 6, no relations)', () => {
+  it('lets only packages/db’s news module, the schema and the test factory name the table (AC 6)', () => {
     // The drizzle identifier, and the SQL table name where a statement names a table. The API's
     // service and the public controller hold `news`, never the table's name (ADR-0184 I-20).
     const identifier = /\bmarketNews\b/;
@@ -147,11 +147,6 @@ describe('the routes #82 adds (static)', () => {
     ]) {
       expect(naming).toContain(file);
     }
-    // No drizzle relation makes an item reachable from a market (`with: { news }`).
-    expect(naming).not.toContain('packages/db/src/schema/relations.ts');
-    expect(
-      readFileSync(path.join(ROOT, 'packages/db/src/schema/relations.ts'), 'utf8'),
-    ).not.toMatch(/marketNews|market_news|market-news/);
   });
 
   it('leaves packages/db’s news reads and writes to the news service alone', () => {
@@ -894,7 +889,6 @@ describe.skipIf(!hasTestInfra)('관련 소식 (integration)', () => {
           .where(eq(schema.marketEvents.marketId, m.id))
       )[0]!.n,
       fills: (await t.db.select({ n: count() }).from(schema.fills))[0]!.n,
-      ticks: (await t.db.select({ n: count() }).from(schema.priceTicks))[0]!.n,
       judgements: (await t.db.select({ n: count() }).from(schema.marketJudgements))[0]!.n,
       notifications: (await t.db.select({ n: count() }).from(schema.notifications))[0]!.n,
     });

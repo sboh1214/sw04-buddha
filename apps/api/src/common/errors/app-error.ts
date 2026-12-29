@@ -71,8 +71,7 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<ErrorCode, number>> = {
   // The item's, the action's or the report's state refuses the operator's write (#50): a conflict.
   MODERATION_NOT_ALLOWED: HttpStatus.CONFLICT,
   // An operator's restriction keeps the account from the action until it ends (#185): a right taken
-  // away for a while, as the 403 the public-item check answered before it had a code of its own
-  // (ADR-0078) — the code and its details (the end) tell it from every other 403.
+  // away for a while — the code and its details (the end) tell it from every other 403.
   RESTRICTED: HttpStatus.FORBIDDEN,
   // A write limit of #187 (ADR-0083), refused like a rate limit: the same write passes later.
   WRITE_LIMITED: HttpStatus.TOO_MANY_REQUESTS,
@@ -86,8 +85,8 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<ErrorCode, number>> = {
   // passes later — once a waiting proposal is decided, or once the day's oldest leaves the window.
   PROPOSAL_LIMITED: HttpStatus.TOO_MANY_REQUESTS,
   // The market's, the dispute's or the account's state refuses a 판정 이의 write (#175, ADR-0104):
-  // past the deadline, no fill, a dispute decided or retracted, the version's registrant or the
-  // dispute's submitter deciding — a conflict with that state, `details.reason` naming which.
+  // past the deadline, no fill, a dispute decided or retracted, the dispute's submitter deciding
+  // — a conflict with that state, `details.reason` naming which.
   DISPUTE_NOT_ALLOWED: HttpStatus.CONFLICT,
   // The server takes no new order (#119, ADR-0112): intake closed by the release setting
   // `order.accepting`, or an immediate order on a market with no price-protection width — a
@@ -98,16 +97,15 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<ErrorCode, number>> = {
   // The account's state or the release settings refuse the re-grant (#74, ADR-0155): a conflict
   // with that state, which the same request passes once every reason is gone.
   REGRANT_NOT_ALLOWED: HttpStatus.CONFLICT,
-  // The list's own rules refuse the write (#330, ADR-0174): its last entry, an empty list's
-  // clear, a second clear waiting — a conflict with the list as it stands.
+  // The list's own rules refuse the write (#330, ADR-0174): its last entry taken off alone, an
+  // empty list's clear — a conflict with the list as it stands.
   SIGNUP_ALLOWLIST_NOT_ALLOWED: HttpStatus.CONFLICT,
   // Turning a watched market's 가격 변동 알림 on is refused (#146, ADR-0183): the market is not
   // watched, or it is past its close (146-8) — a conflict with the watch or the market as it
   // stands, `details.reason` naming which. Turning it off is never refused.
   PRICE_ALERT_NOT_ALLOWED: HttpStatus.CONFLICT,
-  // A release setting change's own rules refuse it (#331, ADR-0175): a request that waits for the
-  // key already, an item changed since the request, a requester no longer an admin — a conflict
-  // with the state as it stands.
+  // A release setting change is refused: an item changed since the screen read it, bots whose
+  // orders or losses cannot be settled first — a conflict with the state as it stands.
   RELEASE_SETTING_NOT_ALLOWED: HttpStatus.CONFLICT,
   INTERNAL: HttpStatus.INTERNAL_SERVER_ERROR,
 };

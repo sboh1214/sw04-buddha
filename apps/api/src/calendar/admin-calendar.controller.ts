@@ -55,8 +55,10 @@ export class AdminCalendarController {
   @ApiOperation({
     operationId: 'adminCreateCalendarEvent',
     summary:
-      'Create a calendar event with one or more current admins. Linking a source leaves its ' +
-      'collection settings unchanged. Unknown categories and sources return NOT_FOUND',
+      'Create a calendar event with one or more current admins. News that matches a keyword is ' +
+      'handled as urgent from respondFrom until endsAt. Without keywords, news that names the ' +
+      'title or comes from a linked source is. Linking a source leaves its collection settings ' +
+      'unchanged. Unknown categories and sources return NOT_FOUND',
   })
   @ApiData(adminCalendarEventSchema, 201)
   @ApiErrors(...WRITE_ERRORS)

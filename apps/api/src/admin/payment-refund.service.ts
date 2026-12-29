@@ -224,7 +224,7 @@ export class PaymentRefundService {
       if (locked?.status !== 'succeeded') throw refundNotAllowed('status');
       const at = await clockTimestamp(tx);
       // `approved_at` is when the Coin arrived; rows credited before it existed fall back to the
-      // reservation's own time (migration 0015 backfilled the succeeded ones anyway).
+      // reservation's own time.
       const since = locked.approvedAt ?? locked.createdAt;
       if (at.getTime() - since.getTime() > PAYMENT_REFUND_WINDOW_DAYS * DAY_MS) {
         throw refundNotAllowed('window_closed');

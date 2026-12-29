@@ -91,7 +91,7 @@ export type ProposalRow = Awaited<ReturnType<ReturnType<typeof proposalQuery>['e
  * (`AdminAccountActor`, read here — the row stores ids, as every admin record does): null for an
  * account its member closed (#140, ADR-0086 — the profile's nickname is emptied; the screen says
  * '탈퇴한 사용자'), whose proposals the operators still review and decide (ADR-0069 decision 4 #140
- * «처리 중인 … 제안: 그대로 검토하고 결과를 기록한다»). Every account has a profile (trigger 0002); the
+ * «처리 중인 … 제안: 그대로 검토하고 결과를 기록한다»). Every account has a profile (`create_profile_for_user`); the
  * joins are LEFT only so that a missing one could never hide a proposal from the screen that
  * reviews it.
  */

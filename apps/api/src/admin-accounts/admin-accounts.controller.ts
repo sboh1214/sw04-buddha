@@ -124,7 +124,7 @@ export class AdminAccountsController {
   @ApiOperation({
     operationId: 'adminRevokeAdmin',
     summary:
-      "Take the admin role from an account (one's own included) with a reason (recorded) and sign it out everywhere; refused when fewer than two admins would remain",
+      "Take the admin role from an account (one's own included) with a reason (recorded) and sign it out everywhere; the last admin's is refused",
   })
   @ApiData(adminRoleChangeSchema)
   // ROLE_CHANGE_NOT_ALLOWED: details[0].message is `not_admin` or `min_admins`

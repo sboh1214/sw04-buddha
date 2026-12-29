@@ -30,7 +30,7 @@ export interface SmsSender {
   /**
    * False when the sender cannot text anyone (알리고 without its keys, ADR-0069): the admin alert
    * dispatcher then records 보내지 않음 (`channel_off`) instead of retrying a refusal (ADR-0218
-   * 결정 7). A 본인확인 send still asks and fails as before.
+   * 결정 7). A 본인확인 send does not read it: it tries, and is refused.
    */
   readonly configured: boolean;
   /**

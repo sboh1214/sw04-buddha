@@ -37,15 +37,13 @@ import { SeedOpeningService } from './seed-opening.service.js';
 
 /**
  * 시드 시장 일괄 개장 (ADR-0213; the owner's request and answers of 2026-12-08; ADR-0227): the seed's
- * drafts (ADR-0227) and the 개장 예정 markets a seed before it made (ADR-0210) prepared and
- * approved in chunks — by one admin, or two (ADR-0219, M15-D40) — through the single review's own
- * writes and rules (SeedOpeningService). Guards run in order: SessionGuard (401
- * without a session, 403 for a foreign Origin on a mutation), AdminGuard (403 for a member),
- * OnboardedGuard (409 ONBOARDING_REQUIRED for an admin that has not finished the onboarding,
- * ADR-0072). Both writes name the admin on screen (`expectedAccountId`, ADR-0092), refused before
- * anything is read; their records are the single routes' (admin-audit.test): the prepare's
- * `market_revert` (a 개장 예정 market's alone), `market_update` (two) and `market_submit` each carry
- * `bulkBatchId`, as does its
+ * drafts (ADR-0227) prepared and approved in chunks — by one admin, or two (ADR-0219, M15-D40) —
+ * through the single review's own writes and rules (SeedOpeningService). Guards run in order:
+ * SessionGuard (401 without a session, 403 for a foreign Origin on a mutation), AdminGuard (403 for
+ * a member), OnboardedGuard (409 ONBOARDING_REQUIRED for an admin that has not finished the
+ * onboarding, ADR-0072). Both writes name the admin on screen (`expectedAccountId`, ADR-0092),
+ * refused before anything is read; their records are the single routes' (admin-audit.test): the
+ * prepare's `market_update` (two) and `market_submit` each carry `bulkBatchId`, as does its
  * `market_review` request's immutable payload; the approval's `market_approve` is the unchanged
  * single approval's and names the batch only through its `approvalId` (that request). No route
  * here opens a market directly: an approval opens one whose scheduled open has come, as the single
@@ -62,11 +60,10 @@ export class AdminSeedOpeningController {
   @ApiOperation({
     operationId: 'adminGetSeedOpening',
     summary:
-      "The seed's unedited drafts and seed-scheduled markets by bulk-opening state (eligible, " +
-      'touched, closing within the margin, open items missing, a date that shows the result ' +
-      'known, validation warnings; the no-approver state is not counted since ADR-0227), what the ' +
-      'excluded ones miss, who created the eligible ones and the latest prepare batches; ' +
-      'categoryId narrows it to a category and its sub-categories',
+      "The seed's unedited drafts by bulk-opening state (eligible, touched, closing within the " +
+      'margin, open items missing, a date that shows the result known, validation warnings), what ' +
+      'the excluded ones miss and the latest prepare batches; categoryId narrows it to a category ' +
+      'and its sub-categories',
   })
   // No `@ApiQuery`: `seedOpeningQuerySchema` has no component id, so swagger expands it.
   @ApiData(adminSeedOpeningSchema)
@@ -81,7 +78,7 @@ export class AdminSeedOpeningController {
   @ApiOperation({
     operationId: 'adminListSeedOpeningCandidates',
     summary:
-      "The seed's unedited drafts and seed-scheduled markets in one bulk-opening state, the " +
+      "The seed's unedited drafts in one bulk-opening state, the " +
       'earliest close first; categoryId narrows them to a category and its sub-categories',
   })
   // No `@ApiQuery`: `seedOpeningCandidatesQuerySchema` has no component id (an extension of the
@@ -100,8 +97,7 @@ export class AdminSeedOpeningController {
   @ApiOperation({
     operationId: 'adminPrepareSeedOpening',
     summary:
-      'Prepare up to 25 seed markets of one batch (unedited seed drafts, seed-scheduled ' +
-      'markets), each in its own transaction: back to a draft (a seed-scheduled one), the ' +
+      'Prepare up to 25 unedited seed drafts of one batch, each in its own transaction: the ' +
       'scheduled open, liquidity version 1 and the review submission, or left as it was with ' +
       'why; per-market results in the order sent',
   })

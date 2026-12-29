@@ -1,6 +1,6 @@
 /**
  * Admin accounts (#171) against the docker `test` profile: granting with the email and phone
- * verification conditions, revoking with the two-admin floor (the revoker's own included), the
+ * verification conditions, revoking all but the last admin (the revoker's own included), the
  * sessions a revoke deletes (a sign-in in flight's too) and the admin access it ends from the
  * next request (with the cache still saying admin), a grant after a revoke, the records written
  * with each change (or not at all) in the order they were made, the list and the history. Skips
@@ -485,7 +485,6 @@ describe.skipIf(!hasTestInfra)('admin accounts (integration)', () => {
   });
 
   it('lets an approved correction commit before a waiting role revocation without losing its record', async () => {
-    await createUser(t.db, { role: 'admin' }); // Leave the two-admin floor after revoking B.
     const person = (await createUser(t.db, { balanceCoin: 100n })).user.id;
     const pending = await pendingCorrection(person);
     const inspector = await t.db.$client.connect();
@@ -636,24 +635,23 @@ describe.skipIf(!hasTestInfra)('admin accounts (integration)', () => {
     expect((await get('/api/v1/me', again)).statusCode).toBe(200);
   });
 
-  it('refuses a revoke that would leave fewer than two admins, one of its own included', async () => {
-    for (const target of [b.id, a.id]) {
-      const res = await revoke(target, { reason: '시험' });
-      expect(res.statusCode).toBe(409);
-      expect(errorOf(res)).toMatchObject({
-        code: 'ROLE_CHANGE_NOT_ALLOWED',
-        details: [{ path: ['userId'], message: 'min_admins' }],
-      });
-    }
-    expect(await records()).toEqual([]);
-    expect([await roleOf(a.id), await roleOf(b.id)]).toEqual(['admin', 'admin']);
+  it('leaves one admin on a revoke of the other, and refuses to revoke that last one', async () => {
+    expect((await revoke(b.id, { reason: '담당 종료' })).statusCode).toBe(200);
+    const res = await revoke(a.id, { reason: '시험' });
+    expect(res.statusCode).toBe(409);
+    expect(errorOf(res)).toMatchObject({
+      code: 'ROLE_CHANGE_NOT_ALLOWED',
+      details: [{ path: ['userId'], message: 'min_admins' }],
+    });
+    expect((await records()).map((row) => row.targetId)).toEqual([b.id]);
+    expect([await roleOf(a.id), await roleOf(b.id)]).toEqual(['admin', 'user']);
     expect(await sessionsOf(a.id)).toHaveLength(1);
-    expect(await sessionsOf(b.id)).toHaveLength(1);
+    // The one admin left still grants the role.
+    const c = await candidate();
+    expect((await grant({ userId: c.id, reason: '새 관리자' })).statusCode).toBe(201);
   });
 
-  it('lets an admin revoke itself while two others remain, and signs it out', async () => {
-    const c = await candidate();
-    await grant({ userId: c.id, reason: '셋째 관리자' });
+  it('lets an admin revoke itself while another remains, and signs it out', async () => {
     const res = await revoke(a.id, { reason: '스스로 내려놓음' });
     expect(res.statusCode).toBe(200);
     expect(data<AdminRoleChange>(res)).toMatchObject({
@@ -929,20 +927,18 @@ describe.skipIf(!hasTestInfra)('admin accounts (integration)', () => {
     expect(await roleOf(c.id)).toBe('user');
   });
 
-  it('keeps two admins when two revokes race: one of them is refused', async () => {
-    const c = await candidate();
-    await grant({ userId: c.id, reason: '셋째 관리자' });
-    // Each would leave two on its own; together they would leave one.
+  it('keeps an admin when the last two revoke themselves at once: one of them is refused', async () => {
+    // Each would leave the other; together they would leave nobody.
     const [first, second] = await Promise.all([
-      revoke(b.id, { reason: '경쟁 1' }, a),
-      revoke(c.id, { reason: '경쟁 2' }, a),
+      revoke(a.id, { reason: '경쟁 1' }, a),
+      revoke(b.id, { reason: '경쟁 2' }, b),
     ]);
     expect([first.statusCode, second.statusCode].sort()).toEqual([200, 409]);
     const admins = await t.db
       .select({ id: schema.profiles.userId })
       .from(schema.profiles)
       .where(eq(schema.profiles.role, 'admin'));
-    expect(admins).toHaveLength(2);
+    expect(admins).toHaveLength(1);
     expect((await records()).filter((row) => row.type === 'admin_revoke')).toHaveLength(1);
   });
 

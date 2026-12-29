@@ -134,6 +134,8 @@ async function detail(tx: Tx, row: Row): Promise<SeriesDetail> {
       calendarChange: period.calendarChange
         ? (changes.get(period.calendarEventId)?.change ?? period.calendarChange)
         : null,
+      draftFailure: period.draftFailure,
+      draftFailedAt: period.draftFailedAt?.toISOString() ?? null,
       marketStatus,
       pendingRuleVersion: period.pendingRuleVersion,
       pendingContentVersion: period.pendingContentVersion,
@@ -233,6 +235,9 @@ async function checkSchedules(tx: Tx, row: Row, periods: Occurrence[]) {
       throw conflict('The calendar event changed. Confirm the schedule again');
   }
 }
+
+// A draft or a change of what the round is made from answers the last daily run's failure.
+const NO_FAILURE = { draftFailure: null, draftFailedAt: null } as const;
 
 async function audit(tx: Tx, row: Row, type: Action, payload: Record<string, unknown>) {
   await tx.insert(adminActions).values({
@@ -443,6 +448,7 @@ export class SeriesAdminService {
         scheduledAnnouncementAt:
           body.scheduledAnnouncementAt === null ? null : new Date(body.scheduledAnnouncementAt),
         scheduledJudgementAt: new Date(body.scheduledJudgementAt),
+        ...NO_FAILURE,
         updatedAt: now,
       };
       if (fields.closeAt <= now) throw conflict('Trading would already be closed');
@@ -501,7 +507,7 @@ export class SeriesAdminService {
       const now = strictlyAfter(await clockTimestamp(tx), row.updatedAt);
       await tx
         .update(occurrences)
-        .set({ marketId: draft.id, updatedAt: now })
+        .set({ marketId: draft.id, ...NO_FAILURE, updatedAt: now })
         .where(eq(occurrences.id, period.id));
       // The new market isn't visible to another theme writer until this transaction commits.
       const link = { themeId: row.themeId, marketId: draft.id };
@@ -560,7 +566,7 @@ export class SeriesAdminService {
       });
       await tx
         .update(occurrences)
-        .set({ ruleVersion: next, updatedAt: now })
+        .set({ ruleVersion: next, ...NO_FAILURE, updatedAt: now })
         .where(and(eq(occurrences.seriesId, row.id), isNull(occurrences.marketId)));
       if (drafts.length) {
         await tx

@@ -53,7 +53,6 @@ describe.skipIf(!hasTestInfra)('series on public markets and themes (#447)', () 
         name: '통계청',
         domain: 'example.org',
         kind: 'official',
-        method: 'rss',
         expectedIntervalMinutes: 60,
         categoryId,
       })
@@ -65,6 +64,7 @@ describe.skipIf(!hasTestInfra)('series on public markets and themes (#447)', () 
         .values({
           title: '통계 발표',
           categoryId,
+          respondFrom: new Date('2030-06-16T00:00:00Z'),
           startsAt: new Date('2030-06-30T00:00:00Z'),
           endsAt: new Date('2030-07-01T00:00:00Z'),
           updatedBy: admin.id,
@@ -101,9 +101,18 @@ describe.skipIf(!hasTestInfra)('series on public markets and themes (#447)', () 
       createdBy: admin.id,
       rule: {
         title: '{start} 이후 지수가 상승할까?',
+        description: '{start} 이후 처음 발표되는 지수를 다룹니다.',
+        backgroundLinks: ['https://example.org/news'],
+        yesExplanation: '지수가 오릅니다.',
+        noExplanation: '지수가 그대로이거나 내립니다.',
         yesCondition: '이전 발표보다 높으면 YES',
         noCondition: '같거나 낮으면 NO',
         primarySource: { name: '통계청', url: 'https://example.org/indicator' },
+        fallbackSources: [],
+        fallbackCondition: '',
+        judgementAsOf: '발표 자료에 적힌 시각을 기준으로 합니다.',
+        longDelayDays: 14,
+        delayHandling: '발표가 미뤄지면 무효입니다.',
         tags: ['지수'],
       },
     });

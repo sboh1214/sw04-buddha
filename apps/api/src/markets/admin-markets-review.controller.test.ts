@@ -33,9 +33,9 @@ import {
   createMarketInReview,
   createPosition,
   createScheduledMarket,
-  createSeedScheduledMarket,
   prepareMarketMakerOpening,
   setReleaseSetting,
+  setSupplyCapStandards,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
 import {
@@ -62,7 +62,6 @@ import {
   type AdminMarketReviewItem,
   type Market,
   type MarketStatus,
-  type PriceSeries,
 } from '@buddha/shared';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'node:crypto';
@@ -75,6 +74,7 @@ import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../t
 import { datedArticle } from '../test/evidence.js';
 import { generatedDraftFixture } from '../test/generated-draft.js';
 import { discoverRoutes } from '../test/routes.js';
+import { reviewedOpen } from '../test/review-open.js';
 import { hasTestInfra } from '../test/setup-env.js';
 import { sleep, waitForLockWaiter, waitForMessages } from '../test/wait.js';
 
@@ -154,6 +154,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       status: 'test',
       value: TEST_PRICE_PROTECTION_TICKS,
     });
+    await setSupplyCapStandards(t.db, { adminId: creator.id, increase: 20, decrease: 100 });
   });
 
   // Every write names the admin on screen (ADR-0092): `who`'s own account unless the payload
@@ -181,19 +182,15 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
   const pendingId = async (marketId: string) =>
     (await requestsFor(marketId)).find((row) => row.status === 'pending')?.id ?? NO_REQUEST;
   /** The market's 내용 버전 now (#399): what a screen reading it now would approve; 1 for none. */
-  const versionOf = async (marketId: string) =>
-    (
-      await t.db
-        .select({ version: schema.markets.contentVersion })
-        .from(schema.markets)
-        .where(eq(schema.markets.id, marketId))
-    )[0]?.version ?? 1;
+  const versionOf = async (marketId: string) => (await marketRow(marketId))?.contentVersion ?? 1;
+  /** The approval of what a screen reading the market now shows, keeping its scheduled open. */
   const approve = async (id: string, who: TestUser, payload: Record<string, unknown> = {}) =>
     post(`${marketUrl(id)}/approve`, who, {
       requestId: await pendingId(id),
       version: await versionOf(id),
       checklist: [...MARKET_REVIEW_CHECKLIST],
       reason: '검수 통과',
+      ...reviewedOpen((await marketRow(id))?.scheduledOpenAt ?? null),
       ...payload,
     });
   const reject = async (id: string, who: TestUser, payload: Record<string, unknown> = {}) =>
@@ -249,22 +246,26 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
   const detail = (res: Res) => data<AdminMarket>(res);
   const errorOf = (res: Res) => res.json<ErrorBody>().error;
 
-  const saveLiquidity = (id: string, who: TestUser) =>
+  const saveLiquidity = (id: string, who: TestUser, baseVersion: number | null = null) =>
     post(`${marketUrl(id)}/liquidity-settings`, who, {
-      baseVersion: null,
+      baseVersion,
       reason: '검수 시험용 유동성 설정',
       settings: {
         budgetCoin: '10000',
         maxLossCoin: '5000',
         b: 100,
-        levels: 3,
-        quantity: 10,
+        // A later version differs from the one before it.
+        quantity: baseVersion === null ? 10 : 9,
         safetyTicks: 1,
       },
     });
   /** Explicit test settings, saved by the creator before review (#72). */
-  async function configureLiquidity(id: string, who: TestUser = creator): Promise<AdminMarket> {
-    const res = await saveLiquidity(id, who);
+  async function configureLiquidity(
+    id: string,
+    who: TestUser = creator,
+    baseVersion: number | null = null,
+  ): Promise<AdminMarket> {
+    const res = await saveLiquidity(id, who, baseVersion);
     expect(res.statusCode).toBe(200);
     return detail(res);
   }
@@ -300,7 +301,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
 
   /**
    * The release setting `market.lead_close_gap` (a test value), written with its change record by
-   * the DB factory (the API's two-admin path for it is the release-settings suites', #331).
+   * the DB factory (the API's path for it is the release-settings suites', #331).
    */
   async function setGap(value: number) {
     await setReleaseSetting(t.db, {
@@ -545,8 +546,8 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       expect(received).toEqual([]);
     });
 
-    // No second submission. An edit in REVIEW is the next 내용 버전 since #404 (ADR-0226), the
-    // request pending as it is (admin-markets-release.controller.test.ts).
+    // No second submission. An edit in REVIEW is the next 내용 버전 (ADR-0226), the request pending as
+    // it is (admin-markets-release.controller.test.ts).
     expectWrongStatus(await submit(draft.id, second), 'review');
     expect(await requestsFor(draft.id)).toHaveLength(1);
   });
@@ -1208,6 +1209,9 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     });
     const shown = detail(await get(marketUrl(draft.id)));
     expect(shown.review.createdBy).toEqual(author);
+    expect(shown.events).toMatchObject([
+      { type: 'created', actorId: id, actorNickname: author.nickname },
+    ]);
     expect(shown.review.contentVersion).toEqual({
       version: 1,
       changedItems: [],
@@ -1269,6 +1273,14 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expect(decision.statusCode).toBe(200);
     const review = detail(decision).review;
     expect(review.createdBy).toEqual(author);
+    // The event log names the approver by nickname, and the automation account as the review does.
+    const approver = await actorOf(third);
+    expect(detail(decision).events[0]).toMatchObject({
+      type: 'approved',
+      actorId: approver.id,
+      actorNickname: approver.nickname,
+    });
+    expect(detail(decision).events.at(-1)).toMatchObject({ actorNickname: author.nickname });
     expect(review.editors).toEqual([await actorOf(second)]);
     expect(review.log[0]).toMatchObject({
       type: 'approved',
@@ -1335,6 +1347,12 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       actorId: null,
       payload: { reason: 'ledger_failure' },
     });
+    // A system event names no one.
+    expect(detail(await get(marketUrl(draft.id))).events[0]).toMatchObject({
+      type: 'paused',
+      actorId: null,
+      actorNickname: null,
+    });
   });
 
   it('keeps a closed human author unnamed even with an automation account (#433)', async () => {
@@ -1346,7 +1364,13 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       .where(eq(schema.profiles.userId, second.id));
     await closeAccount(t.db, second.id);
     const closed = { id: second.id, nickname: null };
-    expect(detail(await get(marketUrl(review.id))).review.createdBy).toEqual(closed);
+    const shown = detail(await get(marketUrl(review.id)));
+    expect(shown.review.createdBy).toEqual(closed);
+    expect(shown.events.at(-1)).toMatchObject({
+      type: 'created',
+      actorId: second.id,
+      actorNickname: null,
+    });
     expect((await queue()).json<QueuePage>().data[0]?.createdBy).toEqual(closed);
     const decision = await approve(review.id, third);
     expect(decision.statusCode).toBe(200);
@@ -1521,7 +1545,6 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         budgetCoin: '20000',
         maxLossCoin: '5000',
         b: 100,
-        levels: 3,
         quantity: 10,
         safetyTicks: 1,
       },
@@ -1551,18 +1574,17 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     ]);
   });
 
-  it('reads a market approved before #399 as an approval of version 1, and the next approval counts from it (#399 인수 4)', async () => {
+  it('counts the first approval from the creation, and the next one from the approved version (#399 인수 4)', async () => {
     const { market } = await createScheduledMarket(t.db, {
       backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       createdBy: creator.id,
       categoryId: category.id,
       approvedBy: third.id,
-      withoutLiquidity: true,
       scheduledOpenAt: new Date(floorToMinute(Date.now()) + DAY_MS),
     });
     const before = detail(await get(marketUrl(market.id))).review;
-    // Its content as migration 0089 found it: version 1, which no record names.
-    expect(before.contentVersion).toEqual({ version: 1, changedItems: [], by: null, at: null });
+    // Version 1 is the creation; the factory's liquidity made version 2.
+    expect(before.contentVersion).toMatchObject({ version: 2, changedItems: ['liquidity'] });
     expect(
       before.log.map((entry) => [
         entry.type,
@@ -1572,113 +1594,28 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         entry.editors,
       ]),
     ).toEqual([
-      ['approved', 1, null, null, null],
-      ['submitted', 1, null, null, null],
+      ['approved', 2, null, ['liquidity'], [await actorOf(creator)]],
+      ['submitted', 2, null, null, null],
     ]);
-    // Nor its author: the approval recorded none.
-    expect(before.log[0]!.author).toBeNull();
-    // Sent back, given its liquidity and edited by another admin, then approved again.
+    expect(before.log[0]!.author).toEqual(await actorOf(creator));
+    // Sent back, given other liquidity and edited by another admin, then approved again.
     expect((await revert(market.id, second)).statusCode).toBe(200);
-    await configureLiquidity(market.id, second);
+    await configureLiquidity(market.id, second, 1);
     expect(
       (await patch(marketUrl(market.id), second, { noCondition: '고친 NO 조건' })).statusCode,
     ).toBe(200);
     expect((await submit(market.id, second)).statusCode).toBe(200);
-    const res = await approve(market.id, creator, { version: 3 });
+    const res = await approve(market.id, creator, { version: 4 });
     expect(res.statusCode).toBe(200);
     expect(detail(res).status).toBe('scheduled');
     expect(detail(res).review.log[0]).toMatchObject({
       type: 'approved',
       actor: await actorOf(creator),
-      version: 3,
+      version: 4,
       author: await actorOf(creator),
-      sinceVersion: 1,
+      sinceVersion: 2,
       changedItems: ['noCondition', 'liquidity'],
       editors: [await actorOf(second)],
-    });
-  });
-
-  it('records the changes as unrecorded, never as none, when an edit from before #399 falls since the last approval or the creation (#399, ADR-0220 I-7)', async () => {
-    /** An edit record as written before #399: no version made, no version in its snapshot. */
-    const legacyEdit = (marketId: string, admin: TestUser, at: Date) =>
-      t.db.insert(schema.adminActions).values({
-        adminId: admin.id,
-        type: 'market_update',
-        targetType: 'market',
-        targetId: marketId,
-        payload: {
-          before: { noCondition: '예전 NO 조건' },
-          after: { noCondition: '고친 NO 조건' },
-          reason: '#399 전의 수정',
-        },
-        createdAt: at,
-      });
-    // Never approved, edited by another admin before #399: its version approved, its changes
-    // unrecorded (the factory's liquidity made version 2 and wrote no record of it).
-    const { market: draft } = await createMarketInReview(t.db, {
-      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
-      createdBy: creator.id,
-      categoryId: category.id,
-    });
-    await legacyEdit(draft.id, second, new Date(Date.now() - HOUR_MS));
-    const version = await versionOf(draft.id);
-    const first = await approve(draft.id, third);
-    expect(first.statusCode).toBe(200);
-    const unrecorded = { authorId: creator.id, changedItems: null, editorIds: null };
-    expect((await eventsFor(draft.id)).at(-1)!.payload).toMatchObject({
-      ...unrecorded,
-      version,
-      sinceVersion: null,
-    });
-    expect(detail(first).review.log[0]).toMatchObject({
-      type: 'approved',
-      version,
-      author: await actorOf(creator),
-      sinceVersion: null,
-      changedItems: null,
-      editors: null,
-    });
-
-    // Approved before #399, then sent back and edited before #399 too: the same, from version 1.
-    const { market: approved } = await createScheduledMarket(t.db, {
-      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
-      createdBy: creator.id,
-      categoryId: category.id,
-      approvedBy: third.id,
-      withoutLiquidity: true,
-      scheduledOpenAt: new Date(floorToMinute(Date.now()) + DAY_MS),
-    });
-    expect((await revert(approved.id, second)).statusCode).toBe(200);
-    await legacyEdit(approved.id, second, new Date());
-    await configureLiquidity(approved.id, second);
-    expect((await submit(approved.id, second)).statusCode).toBe(200);
-    const again = await approve(approved.id, creator, { version: 2 });
-    expect(again.statusCode).toBe(200);
-    expect((await eventsFor(approved.id)).at(-1)!.payload).toMatchObject({
-      ...unrecorded,
-      version: 2,
-      sinceVersion: 1,
-    });
-    // An edit from before the previous approval is that approval's, not this one's: recorded.
-    const earlier = await createScheduledMarket(t.db, {
-      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
-      createdBy: creator.id,
-      categoryId: category.id,
-      approvedBy: third.id,
-      withoutLiquidity: true,
-      scheduledOpenAt: new Date(floorToMinute(Date.now()) + DAY_MS),
-    });
-    await legacyEdit(earlier.market.id, second, new Date(Date.now() - DAY_MS));
-    expect((await revert(earlier.market.id, second)).statusCode).toBe(200);
-    await configureLiquidity(earlier.market.id, second);
-    expect((await submit(earlier.market.id, second)).statusCode).toBe(200);
-    const recorded = await approve(earlier.market.id, creator, { version: 2 });
-    expect(recorded.statusCode).toBe(200);
-    expect((await eventsFor(earlier.market.id)).at(-1)!.payload).toMatchObject({
-      version: 2,
-      sinceVersion: 1,
-      changedItems: ['liquidity'],
-      editorIds: [second.id],
     });
   });
 
@@ -1758,41 +1695,6 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expect((await marketRow(late.id)).status).toBe('review');
     expect(await reviewActionsFor(late.id)).toEqual([]);
     expect((await revert(late.id, second)).statusCode).toBe(200);
-  });
-
-  it('refuses the approval of a market submitted with no 가격 보호 폭, the default entered (ADR-0112 결정 5)', async () => {
-    // Submitted before #119: the approval reads the stored width, never the default in its place.
-    const { market: legacy } = await createMarketInReview(t.db, {
-      createdBy: creator.id,
-      categoryId: category.id,
-      withoutPriceProtection: true,
-    });
-    expect(legacy.priceProtectionTicks).toBeNull();
-    // Its admin detail shows none and names it missing — the default stands in for a draft only.
-    expect(detail(await get(`/api/v1/admin/markets/${legacy.id}`, third))).toMatchObject({
-      status: 'review',
-      priceProtectionTicks: null,
-      missingOpenItems: ['priceProtection'],
-    });
-    const refused = await approve(legacy.id, third);
-    expect(refused.statusCode).toBe(422);
-    expect(errorOf(refused)).toMatchObject({
-      code: 'OPEN_ITEMS_MISSING',
-      details: [{ path: ['priceProtection'] }],
-    });
-    expect((await requestsFor(legacy.id)).map((row) => [row.status, row.decidedBy])).toEqual([
-      ['pending', null],
-    ]);
-    const row = await marketRow(legacy.id);
-    expect(row).toMatchObject({ status: 'review', priceProtectionTicks: null });
-    expect(await reviewActionsFor(legacy.id)).toEqual([]);
-    // The owner's procedure (docs/OPERATIONS.md '주문 접수'): sent back, and submitted again.
-    expect((await revert(legacy.id, second)).statusCode).toBe(200);
-    expect((await submit(legacy.id, creator)).statusCode).toBe(200);
-    expect(await marketRow(legacy.id)).toMatchObject({
-      status: 'review',
-      priceProtectionTicks: TEST_PRICE_PROTECTION_TICKS,
-    });
   });
 
   // --- 반려 -----------------------------------------------------------------------------------
@@ -1992,58 +1894,8 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     ]);
   });
 
-  // --- the seed's 개장 예정 markets (ADR-0210) --------------------------------------------------
-  it.each(['created', 'promoted'] as const)(
-    'sends a seed 개장 예정 market (%s) back with no approval to name, and it leaves the public (ADR-0210)',
-    async (shape) => {
-      const market = await createSeedScheduledMarket(t.db, {
-        createdBy: creator.id,
-        categoryId: category.id,
-        shape,
-      });
-      expect((await publicDetail(market.id)).statusCode).toBe(200);
-      await listening(market.id, async (received) => {
-        const res = await revert(market.id, second, { reason: '실제 시장으로 다시 검수한다' });
-        expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
-        expect(detail(res).status).toBe('draft');
-        const event = (await eventsFor(market.id)).at(-1)!;
-        expect(event).toMatchObject({
-          type: 'reverted',
-          actorId: second.id,
-          fromStatus: 'scheduled',
-          toStatus: 'draft',
-          payload: { approvalId: null, reason: '실제 시장으로 다시 검수한다' },
-        });
-        expect(await reviewActionsFor(market.id)).toEqual([
-          expect.objectContaining({
-            adminId: second.id,
-            type: 'market_revert',
-            payload: { approvalId: null, reason: '실제 시장으로 다시 검수한다', from: 'scheduled' },
-          }),
-        ]);
-        expect(await requestsFor(market.id)).toEqual([]);
-        expect(await marketRow(market.id)).toMatchObject({
-          status: 'draft',
-          statusEventId: event.id,
-          leadCloseGapMinutes: null,
-        });
-        await waitForMessages(received, 1, 'market:status of the 되돌리기');
-        expect(JSON.parse(received[0]!)).toMatchObject({
-          type: 'market:status',
-          marketId: market.id,
-          status: 'draft',
-          statusEventId: String(event.id),
-        });
-        expect((await publicDetail(market.id)).statusCode).toBe(404);
-      });
-      // The seed registered no job, and the 되돌리기 registers none.
-      expect(await jobIds()).toEqual([]);
-      expectWrongStatus(await revert(market.id, creator), 'draft');
-    },
-  );
-
-  it('still refuses as INTERNAL a scheduled market with neither an approval nor the seed event', async () => {
-    // A SCHEDULED row written outside the review and the seed (createMarket's): a broken record.
+  it('refuses as INTERNAL a scheduled market with no approval', async () => {
+    // A SCHEDULED row written outside the review (createMarket's): a broken record.
     const market = await createMarket(t.db, {
       createdBy: creator.id,
       categoryId: category.id,
@@ -2060,75 +1912,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expect(await reviewActionsFor(market.id)).toEqual([]);
   });
 
-  it.each(['created', 'promoted'] as const)(
-    'refuses to move the open of a seed 개장 예정 market (%s) on its status, writing nothing (ADR-0210)',
-    async (shape) => {
-      const market = await createSeedScheduledMarket(t.db, {
-        createdBy: creator.id,
-        categoryId: category.id,
-        shape,
-      });
-      const before = {
-        row: await marketRow(market.id),
-        events: await eventsFor(market.id),
-        actions: await reviewActionsFor(market.id),
-        jobs: await jobIds(),
-      };
-      // A time ahead (which would register an open job) and one already come (which would open).
-      for (const at of [floorToMinute(Date.now()) + HOUR_MS, floorToMinute(Date.now())]) {
-        const res = await reschedule(market.id, second, { scheduledOpenAt: iso(at) });
-        expect(res.statusCode).toBe(400);
-        expect(errorOf(res)).toEqual({
-          code: 'VALIDATION_ERROR',
-          message: 'A seed-scheduled market opens only after a revert and a new review',
-          details: [{ path: ['status'], message: 'seed scheduled' }],
-        });
-      }
-      expect(await marketRow(market.id)).toEqual(before.row);
-      expect(await eventsFor(market.id)).toEqual(before.events);
-      expect(await reviewActionsFor(market.id)).toEqual(before.actions);
-      expect(await jobIds()).toEqual(before.jobs);
-    },
-  );
-
   // --- the scheduled open ---------------------------------------------------------------------
-  it.each(['now', 'past'] as const)(
-    'refuses moving an unconfigured legacy market to %s with an actionable open-item error and no writes',
-    async (when) => {
-      const market = await createMarket(t.db, {
-        createdBy: creator.id,
-        categoryId: category.id,
-        status: 'scheduled',
-        scheduledOpenAt: new Date(floorToMinute(Date.now()) + HOUR_MS),
-        closeAt: new Date(floorToMinute(Date.now()) + DAY_MS),
-      });
-      expect(market.currentLiquidityVersion).toBeNull();
-      const before = {
-        row: await marketRow(market.id),
-        events: await eventsFor(market.id),
-        actions: await reviewActionsFor(market.id),
-        jobs: await jobIds(),
-      };
-      await listening(market.id, async (received) => {
-        const res = await reschedule(market.id, second, {
-          scheduledOpenAt: iso(floorToMinute(Date.now()) - (when === 'past' ? HOUR_MS : 0)),
-        });
-        expect(res.statusCode).toBe(422);
-        expect(errorOf(res)).toEqual({
-          code: 'OPEN_ITEMS_MISSING',
-          message: 'The market misses what it needs to open: liquidity',
-          details: [{ path: ['liquidity'], message: 'required' }],
-        });
-        expect(await marketRow(market.id)).toEqual(before.row);
-        expect(await eventsFor(market.id)).toEqual(before.events);
-        expect(await reviewActionsFor(market.id)).toEqual(before.actions);
-        expect(await jobIds()).toEqual(before.jobs);
-        await sleep(100);
-        expect(received).toEqual([]);
-      });
-    },
-  );
-
   it('moves a scheduled market’s open with a reason, checks the order again and moves its open job', async () => {
     const market = await scheduled();
     const close = Date.parse(market.closeAt);
@@ -2282,115 +2066,6 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
   });
 
   // --- the open (#21) -------------------------------------------------------------------------
-  it('opens a market approved past its scheduled open at once: its approver opens it, one status is published, the close job and no open job', async () => {
-    await setGap(30);
-    const close = week();
-    const passed = iso(floorToMinute(Date.now()) - MINUTE_MS);
-    // The submission does not ask the scheduled open: one already passed is submitted as any.
-    const review = await submitted(
-      { scheduledOpenAt: passed, scheduledAnnouncementAt: iso(close + HOUR_MS) },
-      creator,
-      close,
-    );
-    // The open checks neither the lead close again nor stores another gap (ADR-0098 7-6).
-    await setGap(120);
-    await prepareMarketMakerOpening(t.db, review.id);
-    await listening(review.id, async (received) => {
-      const res = await approve(review.id, third);
-      expect(res.statusCode).toBe(200);
-      const shown = detail(res);
-      const [request] = await requestsFor(review.id);
-      const decidedAt = request!.decidedAt!;
-      const events = await eventsFor(review.id);
-      expect(
-        events.map((event) => [event.type, event.actorId, event.fromStatus, event.toStatus]),
-      ).toEqual([
-        ['created', creator.id, null, 'draft'],
-        ['submitted', creator.id, 'draft', 'review'],
-        ['approved', third.id, 'review', 'scheduled'],
-        ['opened', third.id, 'scheduled', 'open'],
-      ]);
-      // The approving admin still opens it atomically; the final asset wait can advance time.
-      const opened = events.at(-1)!;
-      const openedAt = opened.createdAt;
-      expect(openedAt.getTime()).toBeGreaterThanOrEqual(decidedAt.getTime());
-      expect(opened.payload).toEqual({
-        openAt: openedAt.toISOString(),
-        closeAt: iso(close),
-        source: 'approval',
-      });
-      expect(events.at(-2)!.createdAt).toEqual(decidedAt);
-      expect(shown).toMatchObject({
-        status: 'open',
-        openAt: openedAt.toISOString(),
-        scheduledOpenAt: passed,
-        updatedAt: openedAt.toISOString(),
-        statusEventId: String(opened.id),
-        leadCloseGapMinutes: 30,
-        missingOpenItems: [],
-        review: { pending: null },
-      });
-      expect(shown.events[0]).toMatchObject({
-        type: 'opened',
-        actorId: third.id,
-        fromStatus: 'scheduled',
-        toStatus: 'open',
-      });
-      expect(await marketRow(review.id)).toMatchObject({
-        status: 'open',
-        openAt: openedAt,
-        updatedAt: openedAt,
-        statusEventId: opened.id,
-        leadCloseGapMinutes: 30,
-      });
-      // The approval's record and the event say who opened it: no record of its own.
-      expect(
-        (await reviewActionsFor(review.id)).map((action) => [action.type, action.adminId]),
-      ).toEqual([
-        ['market_submit', creator.id],
-        ['market_approve', third.id],
-      ]);
-      expect(shown.review.log.map((entry) => entry.type)).toEqual(['approved', 'submitted']);
-      // One `market:status`: the OPEN status with the `opened` event's key, never SCHEDULED first.
-      await waitForMessages(received, 1, 'market:status of the approval that opened');
-      await sleep(100);
-      expect(received).toHaveLength(1);
-      expect(JSON.parse(received[0]!)).toMatchObject({
-        type: 'market:status',
-        marketId: review.id,
-        status: 'open',
-        statusEventId: String(opened.id),
-        ts: openedAt.toISOString(),
-      });
-      // The close job at the close, delayed from the decision; no open job — it opened.
-      const closeJob = await jobQueue.getJob(marketCloseJobId(review.id, new Date(close)));
-      expect(closeJob).toMatchObject({
-        name: JOB_NAMES.marketClose,
-        data: { marketId: review.id },
-        delay: close - decidedAt.getTime(),
-      });
-      expect(await jobIds()).toEqual([marketCloseJobId(review.id, new Date(close))]);
-    });
-    // Public now, still without a price or a chart point: an open is not a price (N02 §5).
-    const pub = await publicDetail(review.id);
-    expect(pub.statusCode).toBe(200);
-    expect(data<Market>(pub)).toMatchObject({ status: 'open', lastPrice: null, tradeCount: 0 });
-    const chart = await t.app.inject({ method: 'GET', url: `/api/v1/markets/${review.id}/ticks` });
-    expect(data<PriceSeries>(chart).points).toEqual([]);
-    // The chart is the fills (#121): the open wrote none, and no statistic.
-    expect(
-      await t.db.select().from(schema.fills).where(eq(schema.fills.marketId, review.id)),
-    ).toEqual([]);
-    expect(data<Market>(pub)).toMatchObject({ lastFillAt: null, volumeCoin: '0', traderCount: 0 });
-    // Open: nothing approves, reschedules or sends it back any more.
-    expectWrongStatus(await approve(review.id, second), 'open');
-    expectWrongStatus(
-      await reschedule(review.id, second, { scheduledOpenAt: iso(close - DAY_MS) }),
-      'open',
-    );
-    expectWrongStatus(await revert(review.id, second), 'open');
-  });
-
   it('approves a market whose scheduled open is ahead as SCHEDULED with its open and close jobs; a 되돌리기 cancels both', async () => {
     const review = await submitted();
     const res = await approve(review.id, third);
@@ -2494,7 +2169,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expect(data<Market>(await publicDetail(market.id)).status).toBe('open');
   });
 
-  it('serves no route that opens a market: the interim open is gone (#21)', async () => {
+  it('serves no route that opens a market (#21)', async () => {
     expect(discoverRoutes().map((route) => route.key)).not.toContain(
       'POST /admin/markets/:id/open',
     );
@@ -2518,7 +2193,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expect((await eventsFor(due.id)).map((event) => event.type)).toEqual(['submitted', 'approved']);
   });
 
-  // --- what an edit before the open still refuses (#404; the lock of #172 item 6 (a) is gone) ---
+  // --- what an edit before the open still refuses (#404) ---
   it('keeps the scheduled open and the slug of an approved market from an edit', async () => {
     const { market: approved } = await createScheduledMarket(t.db, {
       createdBy: creator.id,
@@ -2544,8 +2219,10 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       contentVersion: approved.contentVersion,
     });
     expect(await reviewActionsFor(approved.id)).toEqual([]);
-    // Neither edit was made, so neither admin became an editor.
-    expect(detail(await get(marketUrl(approved.id))).review.editors).toEqual([]);
+    // Neither edit was made, so its admin became no editor: the creator is one, by the liquidity.
+    expect(detail(await get(marketUrl(approved.id))).review.editors).toEqual([
+      await actorOf(creator),
+    ]);
   });
 
   // --- the queue ------------------------------------------------------------------------------
@@ -2869,7 +2546,6 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expect(named.assignedAdmin).toEqual({
       id: second.id,
       nickname: await nicknameOf(second),
-      source: 'assigned',
       isAdmin: true,
     });
     expect(named.missingOpenItems).toEqual(['backgroundLinks']);
@@ -2921,7 +2597,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       'draft',
     );
     const market = await scheduled();
-    expect(market.assignedAdmin).toMatchObject({ id: creator.id, source: 'assigned' });
+    expect(market.assignedAdmin).toMatchObject({ id: creator.id });
     const version = await versionOf(market.id);
     const events = await eventsFor(market.id);
     // No reason, the one shown, a member: refused, nothing written.
@@ -2949,7 +2625,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expect(changed.statusCode).toBe(200);
     expect(detail(changed)).toMatchObject({
       status: 'scheduled',
-      assignedAdmin: { id: second.id, nickname: await nicknameOf(second), source: 'assigned' },
+      assignedAdmin: { id: second.id, nickname: await nicknameOf(second) },
     });
     expect(await versionOf(market.id)).toBe(version);
     expect((await requestsFor(market.id)).map((row) => row.status)).toEqual(['approved']);
@@ -2963,7 +2639,6 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         targetType: 'market',
         payload: {
           before: creator.id,
-          beforeSource: 'assigned',
           after: second.id,
           reason: '휴가로 운영을 넘긴다',
         },
@@ -2990,7 +2665,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expect(changed.statusCode).toBe(200);
     expect(detail(changed)).toMatchObject({
       status: 'review',
-      assignedAdmin: { id: second.id, source: 'assigned' },
+      assignedAdmin: { id: second.id },
     });
     expect(await versionOf(review.id)).toBe(version);
     expect(await eventsFor(review.id)).toEqual(events);
@@ -3001,7 +2676,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expect(approved.statusCode).toBe(200);
     expect(detail(approved)).toMatchObject({
       status: 'scheduled',
-      assignedAdmin: { id: second.id, source: 'assigned' },
+      assignedAdmin: { id: second.id },
     });
     expect(
       (await reviewActionsFor(review.id)).find((row) => row.type === 'market_approve')!.payload,
@@ -3013,7 +2688,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expect(ended.statusCode).toBe(200);
     expect(detail(ended)).toMatchObject({
       status: 'cancelled',
-      assignedAdmin: { id: third.id, source: 'assigned' },
+      assignedAdmin: { id: third.id },
     });
     expect(
       (await reviewActionsFor(cancelled.id)).filter(
@@ -3022,69 +2697,29 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     ).toMatchObject([{ adminId: second.id, payload: { before: creator.id, after: third.id } }]);
   });
 
-  it('reads a pre-#401 approval as its approver; the approval fills one (M15-D40)', async () => {
-    // Approved before #401, as the markets ADR-0214 opened: none stored, its last approver read —
-    // no row rewritten (ADR-0222 I-3).
-    const open = await createMarket(t.db, {
-      status: 'open',
+  it('names the approving admin the 담당 관리자 of a seed draft that has none (M15-D40)', async () => {
+    const { market: seed } = await createMarketInReview(t.db, {
       createdBy: creator.id,
-      legacyOpenItems: true,
-      assignedAdminId: null,
-    });
-    const decidedAt = new Date(Date.now() - DAY_MS);
-    const [request] = await t.db
-      .insert(schema.approvalRequests)
-      .values({
-        kind: MARKET_REVIEW_APPROVAL_KIND,
-        targetType: 'market',
-        targetId: open.id,
-        requestedBy: creator.id,
-        requestReason: MARKET_REVIEW_REQUEST_REASON,
-        requestedAt: new Date(decidedAt.getTime() - HOUR_MS),
-      })
-      .returning();
-    await t.db
-      .update(schema.approvalRequests)
-      .set({ status: 'approved', decidedBy: third.id, decisionReason: '검수 통과', decidedAt })
-      .where(eq(schema.approvalRequests.id, request!.id));
-    const read = detail(await get(marketUrl(open.id)));
-    expect(read.assignedAdmin).toEqual({
-      id: third.id,
-      nickname: await nicknameOf(third),
-      source: 'approver',
-      isAdmin: true,
-    });
-    expect(read.missingOpenItems).not.toContain('assignedAdmin');
-    expect((await marketRow(open.id)).assignedAdminId).toBeNull();
-    // Changed, its record says the one it replaced was the approver read.
-    const changed = await changeAssignedAdmin(open.id, second, { assignedAdminId: second.id });
-    expect(detail(changed).assignedAdmin).toMatchObject({ id: second.id, source: 'assigned' });
-    const [record] = (await reviewActionsFor(open.id)).filter(
-      (row) => row.type === 'market_assigned_admin_change',
-    );
-    expect(record!.payload).toMatchObject({ before: third.id, beforeSource: 'approver' });
-
-    // A draft held to the older items (a seed's, or one from before #401) in review: none, and
-    // its approval names the approving admin — stored, and in the approval's record.
-    const { market: legacy } = await createMarketInReview(t.db, {
-      createdBy: creator.id,
-      legacyOpenItems: true,
+      seedDraftExempt: true,
       assignedAdminId: null,
       backgroundLinks: [],
     });
-    expect(detail(await get(marketUrl(legacy.id))).assignedAdmin).toBeNull();
-    const approved = await approve(legacy.id, third);
+    expect(detail(await get(marketUrl(seed.id))).assignedAdmin).toBeNull();
+    const approved = await approve(seed.id, third);
     expect(approved.statusCode).toBe(200);
-    expect(detail(approved).assignedAdmin).toMatchObject({ id: third.id, source: 'assigned' });
-    expect((await marketRow(legacy.id)).assignedAdminId).toBe(third.id);
-    const approval = (await reviewActionsFor(legacy.id)).find(
-      (row) => row.type === 'market_approve',
-    );
+    // Stored, and in the approval's record.
+    expect(detail(approved).assignedAdmin).toEqual({
+      id: third.id,
+      nickname: await nicknameOf(third),
+      isAdmin: true,
+    });
+    expect((await marketRow(seed.id)).assignedAdminId).toBe(third.id);
+    const approval = (await reviewActionsFor(seed.id)).find((row) => row.type === 'market_approve');
     expect(approval!.payload).toMatchObject({ assignedAdminId: third.id });
     // One that names its own keeps it: the approval writes nothing of it.
     const own = await submitted();
     const kept = await approve(own.id, third);
-    expect(detail(kept).assignedAdmin).toMatchObject({ id: creator.id, source: 'assigned' });
+    expect(detail(kept).assignedAdmin).toMatchObject({ id: creator.id });
     expect(
       (await reviewActionsFor(own.id)).find((row) => row.type === 'market_approve')!.payload,
     ).not.toHaveProperty('assignedAdminId');

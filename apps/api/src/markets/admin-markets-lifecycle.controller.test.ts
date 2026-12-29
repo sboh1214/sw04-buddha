@@ -6,8 +6,7 @@
  * — on every market DTO and every `market:status` published, a judgement's approval (#152)
  * included, and `settlementSteps` on the admin detail from the result's confirmation on. The
  * judgement itself — registered, approved, rejected, retracted, its job — is
- * admin-market-judgements.controller.test's; the interim one-admin judgement these tests shared a
- * file with is gone (#152, ADR-0103). Skips when TEST_* are unset.
+ * admin-market-judgements.controller.test's. Skips when TEST_* are unset.
  */
 import { schema } from '@buddha/db';
 import {
@@ -177,15 +176,13 @@ describe.skipIf(!hasTestInfra)('admin markets lifecycle (integration)', () => {
     return approved;
   }
   /**
-   * 조기 마감 through the routes (#114, ADR-0102), the way a market reaches CLOSED before its close
-   * now that the one-admin close is gone: the test admin pauses it (실질 기준 변경) and asks for the
-   * early close (reviewed 판정 가능, Q2), and another admin approves it. Answers the approval. One
-   * fill between two members is recorded first (`createFill`: rows only), as a trade before the
-   * pause: without it the early close cancels the market (#20, ADR-0117).
+   * 조기 마감 through the routes (#114, ADR-0102), the way a market reaches CLOSED before its
+   * close: the test admin pauses it (실질 기준 변경) and closes it early (reviewed 판정 가능, Q2).
+   * Answers the close. One fill between two members is recorded first (`createFill`: rows only), as
+   * a trade before the pause: without it the early close cancels the market (#20, ADR-0117).
    */
   async function closeEarly(marketId: string) {
     await createFill(t.db, { marketId, amountCoin: 50n, qty: 1 });
-    const approver = await anotherAdmin();
     const url = `/api/v1/admin/markets/${marketId}`;
     const paused = await post(`${url}/pause`, {
       publicNoticeConfirmed: true,
@@ -194,21 +191,14 @@ describe.skipIf(!hasTestInfra)('admin markets lifecycle (integration)', () => {
       note: '사건 일정이 앞당겨졌다.',
     });
     expect(paused.statusCode).toBe(200);
-    const requested = await post(`${url}/pause-decisions`, {
+    const closed = await post(`${url}/pause-decisions`, {
       pauseId: detail(paused).pause.history[0]!.id,
       path: 'early_close',
       reviewResult: 'judgeable',
       reason: '앞당겨진 일정에 맞춰 마감한다.',
     });
-    expect(requested.statusCode).toBe(200);
-    const requestId = detail(requested).pause.pending!.requestId;
-    const approved = await post(
-      `${url}/pause-decisions/${requestId}/approve`,
-      { reason: '조기 마감이 맞다.' },
-      approver,
-    );
-    expect(approved.statusCode).toBe(200);
-    return approved;
+    expect(closed.statusCode).toBe(200);
+    return closed;
   }
   /**
    * 판정 through the routes (#152, ADR-0103): the release setting `market.dispute_window` entered
@@ -217,7 +207,7 @@ describe.skipIf(!hasTestInfra)('admin markets lifecycle (integration)', () => {
    * must. Answers the approval: the market PROVISIONAL.
    */
   async function judge(marketId: string) {
-    // The DB factory: the API's two-admin path for it is the release-settings suites' (#331).
+    // The DB factory: the API's path for it is the release-settings suites' (#331).
     await setReleaseSetting(t.db, {
       adminId: admin.id,
       key: 'market.dispute_window',
@@ -329,8 +319,8 @@ describe.skipIf(!hasTestInfra)('admin markets lifecycle (integration)', () => {
     ).toBe(200);
     expect(await jobIds()).toEqual([secondId]);
 
-    // A pause leaves it (the close still comes on schedule, #173 item 3); an approved early close
-    // is the job's job done before its time (#114): the registration is dropped.
+    // A pause leaves it (the close still comes on schedule, #173 item 3); an early close is the
+    // job's job done before its time (#114): the registration is dropped.
     const paused = await post(`/api/v1/admin/markets/${row.id}/pause`, {
       publicNoticeConfirmed: true,
       nextNoticeAt: new Date(Date.now() + 3_600_000).toISOString(),
@@ -339,22 +329,12 @@ describe.skipIf(!hasTestInfra)('admin markets lifecycle (integration)', () => {
     });
     expect(paused.statusCode).toBe(200);
     expect(await jobIds()).toEqual([secondId]);
-    const approver = await anotherAdmin();
-    const requested = await post(`/api/v1/admin/markets/${row.id}/pause-decisions`, {
+    const closed = await post(`/api/v1/admin/markets/${row.id}/pause-decisions`, {
       pauseId: detail(paused).pause.history[0]!.id,
       path: 'early_close',
       reason: '복구가 마감까지 끝나지 않는다.',
     });
-    const requestId = detail(requested).pause.pending!.requestId;
-    expect(
-      (
-        await post(
-          `/api/v1/admin/markets/${row.id}/pause-decisions/${requestId}/approve`,
-          { reason: '조기 마감이 맞다.' },
-          approver,
-        )
-      ).statusCode,
-    ).toBe(200);
+    expect(closed.statusCode).toBe(200);
     expect(await queue.getJob(secondId)).toBeUndefined();
     const remaining = await queue.getJobs(['waiting', 'delayed']);
     expect(remaining).toHaveLength(1);

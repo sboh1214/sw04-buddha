@@ -4,14 +4,14 @@
  * through the admin routes against the docker `test` profile: on a SETTLED market whose 판정 오류
  * 사건 is confirmed, a request — the server's frozen list, counts and totals in its record, the
  * public '승인 대기' — and its refusals in order (no incident, the #93 hold, a waiting or a paid
- * one, nobody owed, no decider, the requester's conflict); the approval that pays every listed
+ * one, nobody owed, the requester's conflict); the approval that pays every listed
  * account once at the decision's instant (balances, entries, rows, the payees' notices last,
  * `user:balance` and `user:notification` after COMMIT, the public '지급 완료' with its counts and
  * total, the over-paid holder untouched, the market row, judgements, settlement records, payouts
- * and holdings unchanged — AC 2, 3, 6) and its refusals (the requester, the paid version's
- * registrant, a conflicted approver or requester, the hold, a stale list, a blocked account —
+ * and holdings unchanged — AC 2, 3, 6) and its refusals
+ * (a conflicted approver or requester, the hold, a stale list, a blocked account —
  * 144-16, nothing written); a closed account recorded '탈퇴로 지급 못 함' (144-7); the 정리 목적
- * 반려 by the paid registrant or a conflicted admin, then a new request; 철회 by the requester
+ * 반려 by the requester or a conflicted admin, then a new request; 철회 by the requester
  * alone and by a self-declared conflict (ADR-0120 decision 6, T19); the wallet's 판정 오류 보상
  * (kind, filter, the members' reason, the market link — 144-10, 144-12), the settlement line's
  * 판정 정정 mark (144-17), the recipients list and the shared queue (T13); and the reconciliations
@@ -227,10 +227,7 @@ describe.skipIf(!hasTestInfra)('admin market judgement compensations (integratio
     return { id, slug: published.market.slug, title: published.market.title, yes, no };
   }
 
-  /**
-   * The market's 판정 오류 사건 to `corrected`, registered by the paid version's registrant (144-4
-   * lets them) and confirmed by `reviewer`, through PR 1's routes.
-   */
+  /** The market's 판정 오류 사건 to `corrected`, registered and confirmed through its routes. */
   async function confirmedIncident(id: string, corrected: MarketResult = 'NO') {
     const registered = await post(`${marketUrl(id)}/judgement-incidents`, registrant, {
       noConflictConfirmed: true,
@@ -379,7 +376,6 @@ describe.skipIf(!hasTestInfra)('admin market judgement compensations (integratio
       log: [],
     });
 
-    // The paid version's registrant may ask (144-4 "보상 요청은 할 수 있다").
     const res = await request(market.id, registrant, { userReason: `  ${USER_REASON}  ` });
     expect(res.statusCode, res.body).toBe(200);
     const compensation = detail(res).judgementIncident.compensation!;
@@ -445,7 +441,7 @@ describe.skipIf(!hasTestInfra)('admin market judgement compensations (integratio
     expect(await compensationEntries(market.id)).toEqual([]);
   });
 
-  it('refuses a request without a confirmed incident, held, waiting, paid, owing no one, with no decider, or from a conflicted admin', async () => {
+  it('refuses a request without a confirmed incident, held, waiting, paid, owing no one, or from a conflicted admin', async () => {
     // No incident.
     const bare = await paidMarket();
     expectRefused(await request(bare.id), 'incident', 'not confirmed');
@@ -464,13 +460,16 @@ describe.skipIf(!hasTestInfra)('admin market judgement compensations (integratio
     // A conflicted requester (#143, T19).
     expect((await declare(market.id, third)).statusCode).toBe(200);
     expectConflict(await request(market.id, third));
-    // No decider: the requester and the paid version's registrant are out, the third conflicted.
-    expectNotAllowed(await request(market.id, reviewer), 'no_decider');
-    // Pending, then paid.
+    // Pending, then paid — by the one admin who asked for it, who registered the paid judgement.
     const requestId = await requested(market.id);
     expectRefused(await request(market.id, reviewer), 'compensation', 'pending');
-    const paid = await approve(market.id, requestId, reviewer);
+    const paid = await approve(market.id, requestId, registrant);
     expect(paid.statusCode, paid.body).toBe(200);
+    expect((await requestsFor(market.id))[0]).toMatchObject({
+      status: 'approved',
+      requestedBy: registrant.id,
+      decidedBy: registrant.id,
+    });
     expectRefused(await request(market.id, reviewer), 'compensation', 'paid');
     expect(await requestsFor(market.id)).toHaveLength(1);
 
@@ -693,14 +692,11 @@ describe.skipIf(!hasTestInfra)('admin market judgement compensations (integratio
     });
   });
 
-  it('refuses an approval by the requester, the paid version’s registrant, a conflicted approver or requester, an unknown request — nothing written', async () => {
+  it('refuses an approval by a conflicted approver or requester, and of an unknown request — nothing written', async () => {
     const market = await paidMarket();
     await confirmedIncident(market.id);
-    // The third asks: the paid version's registrant is free to try.
     const requestId = await requested(market.id, third);
     expectRefused(await approve(market.id, NO_REQUEST), 'requestId', 'unknown');
-    expectNotAllowed(await approve(market.id, requestId, third), 'requester');
-    expectRefused(await approve(market.id, requestId, registrant), 'decider', 'registrant');
     const unconfirmed = await approve(market.id, requestId, reviewer, {
       noConflictConfirmed: undefined,
     });
@@ -868,12 +864,11 @@ describe.skipIf(!hasTestInfra)('admin market judgement compensations (integratio
     });
   });
 
-  it('takes a 정리 목적 반려 from the paid registrant or a conflicted admin, then a new request; 철회 by the requester alone (ADR-0120 decision 5, T7)', async () => {
+  it('takes a 정리 목적 반려 from the requester or a conflicted admin, then a new request; 철회 by the requester alone (ADR-0120 decision 5, T7)', async () => {
     const market = await paidMarket();
     await confirmedIncident(market.id);
-    const first = await requested(market.id, third);
-    // No conflict confirmation, no registrant check: the paid version's registrant rejects.
-    expectNotAllowed(await reject(market.id, first, third), 'requester');
+    const first = await requested(market.id, registrant);
+    // No conflict confirmation: the requester rejects their own.
     const rejected = await reject(market.id, first, registrant);
     expect(rejected.statusCode, rejected.body).toBe(200);
     expect(await publicCompensation(market.id)).toMatchObject({ status: 'preparing' });
@@ -996,6 +991,7 @@ describe.skipIf(!hasTestInfra)('admin market judgement compensations (integratio
       requestedAt: expect.any(String) as string,
       accountCount: 2,
       totalCoin: '400',
+      conflicted: false,
     });
     for (const who of market.no) expect(res.body).not.toContain(who.id);
     expect((await approve(market.id, requestId)).statusCode).toBe(200);

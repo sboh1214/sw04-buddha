@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  findTreasuryIssuance,
   lockAdminRoles,
   lockLedgerAccounts,
   mintTreasury,
@@ -7,44 +8,29 @@ import {
   readAdminTreasurySnapshot,
   schema,
   type Db,
+  type TreasuryIssuanceRow,
 } from '@buddha/db';
 import {
   decodeKeyset,
   encodeKeyset,
   TREASURY_ISSUE_APPROVAL_KIND,
-  treasuryIssuePayloadSchema,
   type AdminTreasury,
   type CursorQuery,
-  type RequestTreasuryIssueBody,
+  type IssueTreasuryBody,
   type TreasuryIssuance,
-  type TreasuryIssueRequest,
-  type TreasuryIssueRequestsQuery,
   type TreasuryIssueWrite,
 } from '@buddha/shared';
-import { and, desc, eq, type SQL } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
-import {
-  ApprovalService,
-  approvalNotAllowed,
-  type ApprovalRequest,
-} from '../approvals/approval.service.js';
+import { desc, eq, type SQL } from 'drizzle-orm';
+import { ApprovalService } from '../approvals/approval.service.js';
 import { AppError } from '../common/errors/app-error.js';
 import { keysetPredicate } from '../common/keyset.js';
 import { DB } from '../infra/db/db.provider.js';
 import { fieldError, type Executor, type Tx } from '../markets/market-item-rules.js';
 import type { Page } from '../wallet/wallet.service.js';
 
-const { approvalRequests: requests, treasuryIssuances: issuances } = schema;
-const requester = alias(schema.profiles, 'treasury_requester');
-const decider = alias(schema.profiles, 'treasury_decider');
-const ownKind = () =>
-  and(
-    eq(requests.kind, TREASURY_ISSUE_APPROVAL_KIND),
-    eq(requests.targetType, 'treasury'),
-    eq(requests.targetId, 'treasury'),
-  );
+const { approvalRequests: requests, profiles, treasuryIssuances: issuances } = schema;
 
-/** Explicit two-person issuance, never an automatic response to a market's funding shortage. */
+/** One admin's issuance, applied at once; never an automatic response to a market's shortage. */
 @Injectable()
 export class TreasuryService {
   constructor(
@@ -59,259 +45,124 @@ export class TreasuryService {
     });
   }
 
-  async listRequests(query: TreasuryIssueRequestsQuery): Promise<Page<TreasuryIssueRequest>> {
-    const cursor = decodeKeyset(query.cursor, 'uuid');
-    const rows = await this.readRequests(
-      this.db,
-      and(
-        query.status === 'pending' ? eq(requests.status, 'pending') : undefined,
-        cursor ? keysetPredicate(requests.requestedAt, requests.id, cursor, 'uuid') : undefined,
-      ),
-      query.limit + 1,
-    );
-    return this.page(rows, query.limit, (row) => ({
-      id: row.id,
-      createdAt: new Date(row.requestedAt),
-    }));
-  }
-
-  async getRequest(id: string): Promise<TreasuryIssueRequest> {
-    return this.requestDto(this.db, id);
-  }
-
   async history(query: CursorQuery): Promise<Page<TreasuryIssuance>> {
     const cursor = decodeKeyset(query.cursor, 'uuid');
-    const rows = await this.db
-      .select({
-        issuance: issuances,
-        request: requests,
-        requesterNickname: requester.nickname,
-        deciderNickname: decider.nickname,
-      })
-      .from(issuances)
-      .innerJoin(requests, eq(requests.id, issuances.approvalId))
-      .leftJoin(requester, eq(requester.userId, issuances.requestedBy))
-      .leftJoin(decider, eq(decider.userId, issuances.approvedBy))
-      .where(
-        cursor
-          ? keysetPredicate(issuances.createdAt, issuances.approvalId, cursor, 'uuid')
-          : undefined,
-      )
-      .orderBy(desc(issuances.createdAt), desc(issuances.approvalId))
-      .limit(query.limit + 1);
-    const items: TreasuryIssuance[] = rows.map(
-      ({ issuance, request, requesterNickname, deciderNickname }) => ({
-        id: issuance.approvalId,
-        approvalId: issuance.approvalId,
-        amountCoin: issuance.amountCoin.toString(),
-        ledgerEntryId: String(issuance.ledgerEntryId),
-        issuedAt: issuance.createdAt.toISOString(),
-        requestedBy: { id: issuance.requestedBy, nickname: requesterNickname },
-        approvedBy: { id: issuance.approvedBy, nickname: deciderNickname },
-        requestReason: request.requestReason,
-        approvalReason: request.decisionReason ?? '',
-      }),
+    const rows = await this.readIssuances(
+      this.db,
+      cursor
+        ? keysetPredicate(issuances.createdAt, issuances.approvalId, cursor, 'uuid')
+        : undefined,
+      query.limit + 1,
     );
-    return this.page(items, query.limit, (row) => ({
-      id: row.id,
-      createdAt: new Date(row.issuedAt),
-    }));
+    const items = rows.slice(0, query.limit);
+    const last = items.at(-1);
+    return {
+      items,
+      nextCursor:
+        rows.length > query.limit && last !== undefined
+          ? encodeKeyset({ id: last.id, createdAt: new Date(last.issuedAt) })
+          : null,
+    };
   }
 
-  request(adminId: string, body: RequestTreasuryIssueBody): Promise<TreasuryIssueWrite> {
-    return this.db.transaction(async (tx) => {
-      await this.currentAdmin(tx, adminId);
-      if (!(await this.approvals.hasDecider([adminId], tx))) throw approvalNotAllowed('no_decider');
-      const request = await this.approvals.request(
-        {
-          kind: TREASURY_ISSUE_APPROVAL_KIND,
+  /**
+   * The issuance `requestId` asked for, made once: a second send of it (a double click, a retry)
+   * waits for the treasury's lock and answers the stored one. The same id with another amount or
+   * reason is DUPLICATE_REQUEST.
+   */
+  async issue(
+    adminId: string,
+    requestId: string,
+    body: IssueTreasuryBody,
+  ): Promise<TreasuryIssueWrite> {
+    try {
+      return await this.db.transaction(async (tx) => {
+        await this.currentAdmin(tx, adminId);
+        // The treasury's account may be born here; every later failure rolls that back too.
+        await lockLedgerAccounts(tx, [{ kind: 'treasury' }]);
+        const prior = await findTreasuryIssuance(tx, { issuedBy: adminId, requestId });
+        if (prior) return this.replay(tx, prior, body);
+        const approval = await this.approvals.requestAndApprove(
+          {
+            kind: TREASURY_ISSUE_APPROVAL_KIND,
+            targetType: 'treasury',
+            targetId: 'treasury',
+            requestedBy: adminId,
+            reason: body.reason,
+            payload: { amountCoin: body.amountCoin.toString() },
+          },
+          tx,
+        );
+        const { issuance } = await mintTreasury(tx, { approvalId: approval.id, requestId });
+        await tx.insert(schema.adminActions).values({
+          adminId,
+          type: 'treasury_issue',
           targetType: 'treasury',
           targetId: 'treasury',
-          requestedBy: adminId,
-          reason: body.reason,
-          payload: { amountCoin: body.amountCoin.toString() },
-        },
-        tx,
-      );
-      await this.audit(tx, adminId, 'treasury_issue_request', request, request.requestedAt);
-      return this.writeSnapshot(tx, request.id);
-    });
+          payload: {
+            approvalId: approval.id,
+            amountCoin: issuance.amountCoin.toString(),
+            reason: approval.requestReason,
+          },
+          createdAt: issuance.createdAt,
+        });
+        return this.written(tx, approval.id);
+      });
+    } catch (error) {
+      if (!(error instanceof MintTreasuryError)) throw error;
+      throw fieldError('treasuryIssue', 'Treasury issuance is not available', error.code);
+    }
   }
 
-  approve(adminId: string, id: string, reason: string): Promise<TreasuryIssueWrite> {
-    return this.mapped(() =>
-      this.db.transaction(async (tx) => {
-        await this.currentAdmin(tx, adminId);
-        const request = await this.ownRequest(tx, id);
-        const [requesterProfile] = await tx
-          .select({ role: schema.profiles.role, closedAt: schema.profiles.closedAt })
-          .from(schema.profiles)
-          .where(eq(schema.profiles.userId, request.requestedBy));
-        if (requesterProfile?.role !== 'admin' || requesterProfile.closedAt !== null)
-          throw fieldError(
-            'treasuryIssue',
-            'The requesting administrator is no longer eligible',
-            'requester',
-          );
-        // A mint's account may be born here; every subsequent failure rolls that creation back too.
-        await lockLedgerAccounts(tx, [{ kind: 'treasury' }]);
-        const approved = await this.approvals.approve(adminId, id, reason, tx);
-        await mintTreasury(tx, { approvalId: id });
-        await this.audit(tx, adminId, 'treasury_issue_approve', approved, approved.decidedAt!);
-        return this.writeSnapshot(tx, id);
-      }),
-    );
-  }
-
-  reject(adminId: string, id: string, reason: string): Promise<TreasuryIssueWrite> {
-    return this.endRequest(adminId, id, reason);
-  }
-
-  retract(adminId: string, id: string): Promise<TreasuryIssueWrite> {
-    return this.endRequest(adminId, id);
-  }
-
-  private endRequest(adminId: string, id: string, reason?: string): Promise<TreasuryIssueWrite> {
-    return this.db.transaction(async (tx) => {
-      await this.currentAdmin(tx, adminId);
-      await this.ownRequest(tx, id);
-      // Cleanup never acquires or requires valid treasury assets.
-      const request =
-        reason === undefined
-          ? await this.approvals.retract(adminId, id, tx)
-          : await this.approvals.reject(adminId, id, reason, tx);
-      await this.audit(
-        tx,
-        adminId,
-        reason === undefined ? 'treasury_issue_retract' : 'treasury_issue_reject',
-        request,
-        (request.retractedAt ?? request.decidedAt)!,
-      );
-      return this.writeSnapshot(tx, id);
-    });
+  private async replay(
+    tx: Tx,
+    prior: TreasuryIssuanceRow,
+    body: IssueTreasuryBody,
+  ): Promise<TreasuryIssueWrite> {
+    const done = await this.written(tx, prior.approvalId);
+    if (prior.amountCoin !== body.amountCoin || done.issuance.reason !== body.reason)
+      throw new AppError('DUPLICATE_REQUEST', {
+        message: 'The Idempotency-Key was used for another issuance',
+      });
+    return done;
   }
 
   private async currentAdmin(tx: Tx, id: string): Promise<void> {
     await lockAdminRoles(tx, 'shared');
     const [profile] = await tx
-      .select({ role: schema.profiles.role, closedAt: schema.profiles.closedAt })
-      .from(schema.profiles)
-      .where(eq(schema.profiles.userId, id));
+      .select({ role: profiles.role, closedAt: profiles.closedAt })
+      .from(profiles)
+      .where(eq(profiles.userId, id));
     if (profile?.role !== 'admin' || profile.closedAt !== null)
       throw new AppError('FORBIDDEN', { message: 'Admin only' });
   }
 
-  private async ownRequest(tx: Tx, id: string): Promise<ApprovalRequest> {
-    const [request] = await tx
-      .select()
-      .from(requests)
-      .where(and(ownKind(), eq(requests.id, id)));
-    if (!request) throw new AppError('NOT_FOUND', { message: 'Treasury issue request not found' });
-    this.payload(request);
-    return request;
-  }
-
-  private payload(request: Pick<ApprovalRequest, 'id' | 'payload'>) {
-    const parsed = treasuryIssuePayloadSchema.safeParse(request.payload);
-    if (!parsed.success)
-      throw new AppError('INTERNAL', { message: `Malformed treasury issue request ${request.id}` });
-    return parsed.data;
-  }
-
-  private async readRequests(
+  private async readIssuances(
     executor: Executor,
-    where?: SQL,
-    limit?: number,
-  ): Promise<TreasuryIssueRequest[]> {
-    const query = executor
-      .select({
-        request: requests,
-        requesterNickname: requester.nickname,
-        deciderNickname: decider.nickname,
-        ledgerEntryId: issuances.ledgerEntryId,
-      })
-      .from(requests)
-      .leftJoin(issuances, eq(issuances.approvalId, requests.id))
-      .leftJoin(requester, eq(requester.userId, requests.requestedBy))
-      .leftJoin(decider, eq(decider.userId, requests.decidedBy))
-      .where(and(ownKind(), where))
-      .orderBy(desc(requests.requestedAt), desc(requests.id));
-    const rows = await (limit === undefined ? query : query.limit(limit));
-    return rows.map(({ request, requesterNickname, deciderNickname, ledgerEntryId }) => ({
-      id: request.id,
-      amountCoin: this.payload(request).amountCoin,
-      requestedBy: { id: request.requestedBy, nickname: requesterNickname },
-      reason: request.requestReason,
-      requestedAt: request.requestedAt.toISOString(),
-      status: request.status,
-      decidedBy:
-        request.decidedBy === null ? null : { id: request.decidedBy, nickname: deciderNickname },
-      decisionReason: request.decisionReason,
-      decidedAt: request.decidedAt?.toISOString() ?? null,
-      retractedAt: request.retractedAt?.toISOString() ?? null,
-      ledgerEntryId: ledgerEntryId === null ? null : String(ledgerEntryId),
+    where: SQL | undefined,
+    limit: number,
+  ): Promise<TreasuryIssuance[]> {
+    const rows = await executor
+      .select({ issuance: issuances, reason: requests.requestReason, nickname: profiles.nickname })
+      .from(issuances)
+      .innerJoin(requests, eq(requests.id, issuances.approvalId))
+      .leftJoin(profiles, eq(profiles.userId, issuances.issuedBy))
+      .where(where)
+      .orderBy(desc(issuances.createdAt), desc(issuances.approvalId))
+      .limit(limit);
+    return rows.map(({ issuance, reason, nickname }) => ({
+      id: issuance.approvalId,
+      amountCoin: issuance.amountCoin.toString(),
+      ledgerEntryId: String(issuance.ledgerEntryId),
+      issuedAt: issuance.createdAt.toISOString(),
+      issuedBy: { id: issuance.issuedBy, nickname },
+      reason,
     }));
   }
 
-  private async requestDto(executor: Executor, id: string): Promise<TreasuryIssueRequest> {
-    const [request] = await this.readRequests(executor, eq(requests.id, id), 1);
-    if (!request) throw new AppError('NOT_FOUND', { message: 'Treasury issue request not found' });
-    return request;
-  }
-
-  private async writeSnapshot(tx: Tx, id: string): Promise<TreasuryIssueWrite> {
-    return {
-      request: await this.requestDto(tx, id),
-      treasury: await readAdminTreasurySnapshot(tx),
-    };
-  }
-
-  private async audit(
-    tx: Tx,
-    adminId: string,
-    type:
-      | 'treasury_issue_request'
-      | 'treasury_issue_approve'
-      | 'treasury_issue_reject'
-      | 'treasury_issue_retract',
-    request: ApprovalRequest,
-    at: Date,
-  ): Promise<void> {
-    await tx.insert(schema.adminActions).values({
-      adminId,
-      type,
-      targetType: 'treasury',
-      targetId: 'treasury',
-      payload: {
-        approvalId: request.id,
-        ...this.payload(request),
-        reason: request.decisionReason ?? request.requestReason,
-      },
-      createdAt: at,
-    });
-  }
-
-  private page<T>(
-    rows: T[],
-    limit: number,
-    key: (item: T) => { id: string; createdAt: Date },
-  ): Page<T> {
-    const items = rows.slice(0, limit);
-    const last = items.at(-1);
-    return {
-      items,
-      nextCursor: rows.length > limit && last !== undefined ? encodeKeyset(key(last)) : null,
-    };
-  }
-
-  private async mapped<T>(operation: () => Promise<T>): Promise<T> {
-    try {
-      return await operation();
-    } catch (error) {
-      if (!(error instanceof MintTreasuryError)) throw error;
-      if (error.code === 'not_found')
-        throw new AppError('NOT_FOUND', { message: 'Treasury issue request not found' });
-      throw fieldError('treasuryIssue', 'Treasury issuance is not available', error.code);
-    }
+  private async written(tx: Tx, approvalId: string): Promise<TreasuryIssueWrite> {
+    const [issuance] = await this.readIssuances(tx, eq(issuances.approvalId, approvalId), 1);
+    if (!issuance) throw new AppError('INTERNAL', { message: 'Treasury issuance not found' });
+    return { treasury: await readAdminTreasurySnapshot(tx), issuance };
   }
 }
