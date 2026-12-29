@@ -1,4 +1,5 @@
-import { issueEligibleForDraft, lockArticleApprovals, readIssueQueue, schema } from '@buddha/db';
+import { randomUUID } from 'node:crypto';
+import { lockArticleApprovals, readIssueQueue, schema } from '@buddha/db';
 import {
   connectTestDb,
   createCategory,
@@ -12,6 +13,7 @@ import { CLAUDE_GENERATION_SETTINGS as keys } from '@buddha/shared';
 import { fetchPublicDocument } from '@buddha/shared/public-http';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { rssOf } from '../test/rss.js';
 import { runScheduledCollection } from './scheduled.js';
 
 vi.mock(import('@buddha/shared/public-http'), async (original) => ({
@@ -32,8 +34,7 @@ const article = {
 const page = (item = article, redirectedFrom: string[] = []) => ({
   url: feedUrl,
   redirectedFrom,
-  contentType: 'application/json',
-  text: JSON.stringify({ items: [item] }),
+  ...rssOf([item]),
 });
 const options = { fake: false, apiKey: 'test-only' };
 const read = vi.mocked(fetchPublicDocument);
@@ -62,7 +63,6 @@ describe.skipIf(!hasTestDb())('scheduled issue intake (#439)', () => {
         domain: 'agency.go.kr',
         feedUrl,
         kind: 'official',
-        method: 'api',
         enabled: true,
         name: 'Public agency',
         nightCollection: true,
@@ -136,7 +136,6 @@ describe.skipIf(!hasTestDb())('scheduled issue intake (#439)', () => {
           domain: source.domain,
           feedUrl: duplicate,
           kind: 'official',
-          method: 'api',
           enabled: true,
           name: 'Another agency',
           expectedIntervalMinutes: 60,
@@ -164,7 +163,6 @@ describe.skipIf(!hasTestDb())('scheduled issue intake (#439)', () => {
     await scan();
     const [issue] = await readIssueQueue(t.db);
     expect(issue).toMatchObject({ grade: 4, eligible: false, reports: 1 });
-    expect(await issueEligibleForDraft(t.db, issue!.id)).toBe(false);
     expect(await evidence()).toMatchObject([
       { classification: 'skipped_unapproved', approvalId: null },
     ]);
@@ -209,11 +207,14 @@ describe.skipIf(!hasTestDb())('scheduled issue intake (#439)', () => {
     expect(message).not.toContain('Public releases only');
     const [item] = await t.db.select().from(collectedItems);
     expect(JSON.stringify([item, result, await readIssueQueue(t.db)])).not.toContain(article.body);
+    const [run] = await runs();
+    expect(run).toMatchObject({
+      itemId: item!.id,
+      status: 'succeeded',
+      result: { categoryIds: [categoryId] },
+    });
     expect(await evidence()).toMatchObject([
-      { itemId: item!.id, classification: 'classified', runId: item!.id },
-    ]);
-    expect(await runs()).toMatchObject([
-      { id: item!.id, status: 'succeeded', result: { categoryIds: [categoryId] } },
+      { itemId: item!.id, classification: 'classified', runId: run!.id },
     ]);
   });
 
@@ -319,29 +320,36 @@ describe.skipIf(!hasTestDb())('scheduled issue intake (#439)', () => {
             keywords: ['festival'],
             categoryId,
             startsAt: new Date(article.publishedAt),
+            respondFrom: new Date(article.publishedAt),
             endsAt: new Date('2026-12-15T03:00:00Z'),
             updatedBy: adminId,
           })
           .returning();
         await tx.insert(schema.calendarEventAdmins).values({ eventId: event!.id, adminId });
       });
-      await t.db.insert(claudeRuns).values({
-        id: item!.id,
-        kind: 'classification',
-        trigger: 'scheduled',
-        promptVersion: 'article-v1',
-        model: 'claude-haiku-5-5',
-        fake: false,
-        status: 'succeeded',
-        reservedUsdE7: 1000n,
-        costUsdE7: 300n,
-        inputTokens: 10,
-        outputTokens: 4,
-        articleApprovalId: approval!.id,
-        result: { categoryIds: [categoryId] },
-        startedAt: sql`statement_timestamp() - interval '4 minutes'`,
-        finishedAt: sql`statement_timestamp() - interval '3 minutes'`,
-      });
+      const [run] = await t.db
+        .insert(claudeRuns)
+        .values({
+          id: randomUUID(),
+          itemId: item!.id,
+          kind: 'classification',
+          trigger: 'scheduled',
+          promptVersion: 'article-v2',
+          articleStage: 'unclear',
+          articleResultKnown: false,
+          model: 'claude-haiku-5-5',
+          fake: false,
+          status: 'succeeded',
+          reservedUsdE7: 1000n,
+          costUsdE7: 300n,
+          inputTokens: 10,
+          outputTokens: 4,
+          articleApprovalId: approval!.id,
+          result: { categoryIds: [categoryId] },
+          startedAt: sql`statement_timestamp() - interval '4 minutes'`,
+          finishedAt: sql`statement_timestamp() - interval '3 minutes'`,
+        })
+        .returning();
       if (mode === 'disabled') {
         await t.db
           .update(allowedSources)
@@ -360,7 +368,7 @@ describe.skipIf(!hasTestDb())('scheduled issue intake (#439)', () => {
       await scan();
       expect(await readIssueQueue(t.db)).toMatchObject([{ grade: mode === 'disabled' ? 4 : 2 }]);
       expect(await evidence()).toMatchObject([
-        { runId: item!.id, classification: 'classified', categoryId },
+        { runId: run!.id, classification: 'classified', categoryId },
       ]);
       expect(fetch).not.toHaveBeenCalled();
     },
@@ -420,7 +428,6 @@ describe.skipIf(!hasTestDb())('scheduled issue intake (#439)', () => {
         domain: source.domain,
         feedUrl: feedUrl + '/next',
         kind: 'official',
-        method: 'api',
         enabled: true,
         name: 'Active feed',
         expectedIntervalMinutes: 60,
@@ -480,6 +487,8 @@ describe.skipIf(!hasTestDb())('scheduled issue intake (#439)', () => {
 
   it('records a disabled run even for a separately approved feed', async () => {
     await approve();
+    const { key } = keys.enabled;
+    await setReleaseSetting(t.db, { adminId, key, value: false, status: 'approved' });
     await scan();
     expect(await evidence()).toMatchObject([{ classification: 'skipped_disabled' }]);
     expect(fetch).not.toHaveBeenCalled();

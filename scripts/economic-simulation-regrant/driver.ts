@@ -551,6 +551,10 @@ export class RegrantRun {
         const depth = bookDepth(eligible, {
           book: economy.botBook(m),
           limits: limitsOf(economy.candidate),
+          supplyCaps: {
+            increaseQty: economy.candidate.quantity,
+            decreaseQty: economy.candidate.quantity,
+          },
         });
         ask = depth[OUTCOMES.indexOf(event.outcome)]!.bestAskCoin;
       }

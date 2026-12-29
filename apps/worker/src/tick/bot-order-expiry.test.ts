@@ -18,10 +18,9 @@ const at = (offset: number) => new Date(now.getTime() + offset);
 const db = {} as Db;
 const committed = { expiredAt: at(25), generation: 7n };
 
-function market(id: string, ...deadlines: (Date | null)[]): TickMarket {
+function market(id: string, ...deadlines: Date[]): TickMarket {
   return {
     id,
-    m15Rules: true,
     status: 'open',
     closeAt: at(60_000),
     runtime: {
@@ -74,14 +73,13 @@ describe('bot order expiry on the shared tick (#424)', () => {
     expire.mockReset().mockResolvedValue(committed);
   });
 
-  it('uses the DB clock, includes skipped seconds and selects each due marked market once', async () => {
+  it('uses the DB clock, includes skipped seconds and selects each due market once', async () => {
     const { tick, loadMarketSet } = harness(
-      ...Array.from({ length: 547 }, (_, i) => ({ ...market(String(i), at(-1)), m15Rules: false })),
+      ...Array.from({ length: 547 }, (_, i) => market(String(i), at(1))),
       market('none'),
-      market('no expiry', null),
       market('later', at(1)),
       market('on time', now, now),
-      market('skipped', null, at(-5_000)),
+      market('skipped', at(1), at(-5_000)),
     );
     const report = await tick.runOnce(at(5_000).getTime());
     expect(report.checks).toMatchObject([{ name: 'bot-order-expiry', outcome: 'ok' }]);

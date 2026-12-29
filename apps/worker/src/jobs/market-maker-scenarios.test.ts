@@ -6,6 +6,7 @@ import {
   lockAdminRoles,
   lockMarket,
   readLiveBook,
+  readMarketMakerMetrics,
   readMarketMakerRiskSnapshot,
   readMarketMakerRuntime,
   readPublicJudgementDelay,
@@ -95,7 +96,6 @@ const SETTINGS = {
   budgetCoin: 10_000n,
   maxLossCoin: 5_000n,
   b: 100_000,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
 };
@@ -328,7 +328,6 @@ describe.skipIf(!hasTestDb())('eight operating MM service scenarios (#131)', () 
           budgetCoin: candidate.budgetCoin,
           maxLossCoin: candidate.maxLossCoin,
           b: candidate.b,
-          levels: candidate.levels,
           quantity: candidate.quantity,
           safetyTicks: candidate.safetyTicks,
         },
@@ -358,15 +357,23 @@ describe.skipIf(!hasTestDb())('eight operating MM service scenarios (#131)', () 
 
   it('one-way actual fills cross normal/reduce/halt without changing stage settings or L', async () => {
     const s = await setup();
-    const stages = new Set<string>();
+    const stage = async () => {
+      const metrics = await t.db.transaction((tx) => readMarketMakerMetrics(tx, s.market.id), {
+        isolationLevel: 'repeatable read',
+        accessMode: 'read only',
+      });
+      if (metrics?.risk.kind !== 'ready') throw new Error('Missing scenario metrics');
+      return metrics.risk.stage;
+    };
+    const stages = new Set<string | null>();
     for (let i = 0; i < 50; i++) {
-      stages.add((await s.state()).risk.stage);
+      stages.add(await stage());
       await s.buy('YES', 10);
       await s.cycle();
       await s.checkpoint();
-      if ((await s.state()).risk.stage === 'halt') break;
+      if ((await stage()) === 'halt') break;
     }
-    stages.add((await s.state()).risk.stage);
+    stages.add(await stage());
     expect(stages).toEqual(new Set(['normal', 'reduce', 'halt']));
     const before = await s.state();
     expect((await s.buy('YES', 100)).order.filledQty).toBe(0);

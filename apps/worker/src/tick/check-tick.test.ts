@@ -79,7 +79,6 @@ const set = (now: number, markets = 2): TickMarketSet => ({
     id: `market-${i}`,
     status: 'open' as const,
     closeAt: new Date(now + 3_600_000),
-    m15Rules: i === 0,
     runtime: {
       desiredEnabled: true,
       state: 'ready' as const,

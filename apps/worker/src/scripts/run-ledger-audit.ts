@@ -9,8 +9,8 @@
 import { closeDb, createDb } from '@buddha/db';
 import { pino } from 'pino';
 import { getEnv } from '../env.js';
-import { LEDGER_AUDIT_QUERY_TIMEOUT_MS } from '../jobs/ledger-audit.js';
 import {
+  LEDGER_AUDIT_QUERY_TIMEOUT_MS,
   reconcileLedger,
   reconcileTarget,
   reconciliationBatchSummary,

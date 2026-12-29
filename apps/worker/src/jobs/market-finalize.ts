@@ -136,9 +136,9 @@ async function startSettling(db: Db, marketId: string): Promise<MarketStatusEven
 /**
  * resolved → settling → settled for one market (ADR-0046, ADR-0093 decision 1 items 1 and 14;
  * PLAN 5.5 정산): the worker's confirmation at the dispute deadline (`market.resolve`, #152,
- * ADR-0103; ADR-0046's interim judgement by one admin before it) made the result final and wrote
- * one `pending` row per SETTLEMENT_STEPS step. A `resolved` market first goes to `settling` in a
- * committed transaction of its own (`startSettling`, published at once); then one transaction runs
+ * ADR-0103) made the result final and wrote one `pending` row per SETTLEMENT_STEPS step. A
+ * `resolved` market first goes to `settling` in a committed transaction of its own
+ * (`startSettling`, published at once); then one transaction runs
  * every step that is not `done` yet on the `settling` market and, once all of them are, settles it
  * (O-6: settled means every step finished — `coin`, the only one). That transaction's body is
  * @buddha/db's `settleSettlingMarket` (packages/db/src/market-finalize.ts), moved there unchanged

@@ -45,7 +45,7 @@ export function createEnqueueMarketMaker(
         { marketId, generation: generation.toString() },
         {
           jobId,
-          // An immediate fill can dirty the market and enqueue from inside this active job.
+          // A member's fill can dirty the market and enqueue while this job is still active.
           // Keep one latest follow-up instead of discarding it until the minute scan; its
           // queued generation is only a hint and the locked cycle reads current durable work.
           ...(batch?.dueAt ? { delay: batch.delayMs } : {}),

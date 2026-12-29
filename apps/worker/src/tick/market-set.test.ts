@@ -15,7 +15,7 @@ import {
   tradeOnce,
   type TestDb,
 } from '@buddha/db/test';
-import { inArray, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { refreshMarketMaker } from '../jobs/market-maker.js';
@@ -35,7 +35,6 @@ const settings = {
   budgetCoin: 10_000n,
   maxLossCoin: 4_000n,
   b: 100,
-  levels: 5,
   quantity: 20,
   safetyTicks: 1,
 };
@@ -79,27 +78,21 @@ describe.skipIf(!hasTestDb())('the check tick over the test database (#416)', ()
   });
 
   describe('loadTickMarketSet', () => {
-    it('is every open or paused market with a bot, its runtime and its 표시 — no other', async () => {
+    it('is every open or paused market with a bot, its runtime — no other', async () => {
       const plain = (await createOpenedMarket(t.db, { liquiditySettings: settings })).market;
-      const marked = (
-        await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules: true })
-      ).market;
       const paused = (await createOpenedMarket(t.db, { liquiditySettings: settings })).market;
       await createMarketPause(t.db, { marketId: paused.id });
-      // Not in it: a closed and a cancelled market with a bot (a member's fill makes the close
-      // CLOSED, none makes it CANCELLED — #20), a scheduled one (no runtime yet), an open one
-      // without a bot.
+      // Not in it: a closed market with a bot (a member's fill makes the close CLOSED — #20), a
+      // scheduled one (no runtime yet), an open one without a bot.
       const closed = (await createOpenedMarket(t.db, { liquiditySettings: settings })).market;
       await tradeOnce(t.db, closed.id);
-      const cancelled = (await createOpenedMarket(t.db, { liquiditySettings: settings })).market;
-      for (const id of [closed.id, cancelled.id]) await passMarketClose(t.db, id);
+      await passMarketClose(t.db, closed.id);
       expect(await closeTestMarket(t.db, closed.id)).toMatchObject({ status: 'closed' });
-      expect(await closeTestMarket(t.db, cancelled.id)).toMatchObject({ status: 'cancelled' });
       const ended = await t.db
         .select({ id: schema.marketMakerRuntime.marketId })
         .from(schema.marketMakerRuntime)
-        .where(inArray(schema.marketMakerRuntime.marketId, [closed.id, cancelled.id]));
-      expect(ended).toHaveLength(2);
+        .where(eq(schema.marketMakerRuntime.marketId, closed.id));
+      expect(ended).toHaveLength(1);
       await createScheduledMarket(t.db, {
         liquiditySettings: settings,
         scheduledOpenAt: new Date(Date.now() + 3_600_000),
@@ -110,14 +103,13 @@ describe.skipIf(!hasTestDb())('the check tick over the test database (#416)', ()
       const loaded = await loadTickMarketSet(pool(), { botOrders: false });
       expect(loaded.now.getTime()).toBeGreaterThanOrEqual(before - 5_000);
       expect(loaded.botOrderCount).toBe(0);
-      const expected = [plain, marked, paused].sort((a, b) => a.id.localeCompare(b.id));
+      const expected = [plain, paused].sort((a, b) => a.id.localeCompare(b.id));
       expect(loaded.markets.map((m) => m.id)).toEqual(expected.map((m) => m.id));
       const byId = new Map(loaded.markets.map((m) => [m.id, m]));
       expect(byId.get(plain.id)).toEqual({
         id: plain.id,
         status: 'open',
         closeAt: plain.closeAt,
-        m15Rules: false,
         runtime: {
           desiredEnabled: true,
           state: expect.any(String) as string,
@@ -127,7 +119,6 @@ describe.skipIf(!hasTestDb())('the check tick over the test database (#416)', ()
           lastConfigVersion: 1,
         },
       });
-      expect(byId.get(marked.id)?.m15Rules).toBe(true);
       expect(byId.get(paused.id)?.status).toBe('paused');
       expect(loaded.markets.every((m) => m.botOrders === undefined)).toBe(true);
     });
@@ -159,7 +150,7 @@ describe.skipIf(!hasTestDb())('the check tick over the test database (#416)', ()
       const orders = loaded.markets.find((m) => m.id === quoted.id)?.botOrders;
       expect(orders?.map((o) => o.id)).toEqual(live.map((o) => o.id));
       expect(orders?.every((o) => o.marketId === quoted.id && o.side === 'buy')).toBe(true);
-      expect(orders?.every((o) => o.expiresAt === null)).toBe(true);
+      expect(orders?.every((o) => o.expiresAt > loaded.now)).toBe(true);
       expect(loaded.markets.find((m) => m.id === quiet.id)?.botOrders).toEqual([]);
       expect(loaded.botOrderCount).toBe(live.length);
 

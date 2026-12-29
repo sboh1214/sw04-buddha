@@ -4,7 +4,7 @@
  * TEST_REDIS_URL (the events an open publishes are read back on a raw subscriber). What the open
  * judges and writes — rule v1 included (#80) — is `openScheduledMarket`'s, tested in packages/db
  * (market-open.test.ts); this covers the worker's transaction around it, the publish, and the
- * scan's selection and order. Skips when either is unset, exactly like ledger-audit.test.ts.
+ * scan's selection and order. Skips when either is unset, exactly like reconciliation.test.ts.
  */
 import { randomUUID } from 'node:crypto';
 import { schema } from '@buddha/db';
@@ -13,8 +13,8 @@ import {
   connectTestDb,
   createMarket,
   createScheduledMarket,
-  createSeedScheduledMarket,
   createUser,
+  deadlockWithSettingWriter,
   prepareMarketMakerOpening,
   fundTestTreasury,
   hasTestDb,
@@ -22,7 +22,7 @@ import {
   type TestDb,
 } from '@buddha/db/test';
 import {
-  MARKET_SCAN_BATCH_MAX,
+  MARKET_MAKER_REQUIRED_SETTINGS,
   MARKET_STATUSES,
   OPEN_RECHECK_VERSION,
   marketChannel,
@@ -212,23 +212,13 @@ describe.skipIf(!hasTestInfra)('market.open (integration)', () => {
     }
   });
 
-  it('skips a scheduled market with no scheduled open: it waits rather than opening with no time', async () => {
-    const market = await createMarket(t.db, { status: 'scheduled', scheduledOpenAt: null });
-    await expect(openMarket(t.db, market.id, publish)).resolves.toEqual({
-      outcome: 'skipped',
-      marketId: market.id,
-      reason: 'not_due',
-    });
-    expect((await marketRow(market.id)).status).toBe('scheduled');
-    expect(await eventsOf(market.id)).toEqual([]);
-  });
-
   // Every status but `scheduled`: a draft (sent back by an admin), one under review, and every
   // status past the open — a job that fires after the approval or a reschedule opened it.
   it.each(MARKET_STATUSES.filter((status) => status !== 'scheduled'))(
     'skips a %s market even when its scheduled open has passed',
     async (status) => {
       const market = await createMarket(t.db, { status });
+      const events = await eventsOf(market.id);
       expect(market.scheduledOpenAt!.getTime()).toBeLessThan(Date.now());
       await expect(openMarket(t.db, market.id, publish)).resolves.toEqual({
         outcome: 'skipped',
@@ -236,7 +226,7 @@ describe.skipIf(!hasTestInfra)('market.open (integration)', () => {
         reason: 'not_scheduled',
       });
       expect(await marketRow(market.id)).toEqual(market);
-      expect(await eventsOf(market.id)).toEqual([]);
+      expect(await eventsOf(market.id)).toEqual(events);
     },
   );
 
@@ -302,15 +292,11 @@ describe.skipIf(!hasTestInfra)('market.open (integration)', () => {
       status: 'scheduled',
       closeAt: new Date(Date.now() - MINUTE_MS),
     });
-    const noScheduledOpen = await createMarket(t.db, {
-      status: 'scheduled',
-      scheduledOpenAt: null,
-    });
     // Due by their times, in a status the open does not take.
     const draft = await createMarket(t.db, { status: 'draft' });
     const review = await createMarket(t.db, { status: 'review' });
     const open = await createMarket(t.db, { status: 'open' });
-    const left = [future, closePassed, noScheduledOpen, draft, review, open];
+    const left = [future, closePassed, draft, review, open];
 
     const subscribers = await Promise.all([later, earlier, future].map((m) => subscribeTo(m.id)));
     try {
@@ -338,14 +324,17 @@ describe.skipIf(!hasTestInfra)('market.open (integration)', () => {
         'submitted',
         'approved',
       ]);
-      for (const market of [closePassed, noScheduledOpen, draft, review, open]) {
+      for (const market of [closePassed, draft, review, open]) {
         expect(await eventsOf(market.id)).toEqual([]);
       }
-      // A version for each market it opened, none for the rest (#80).
+      // A version for each market it opened, no new one for the rest (#80).
       for (const market of [earlier, later]) {
         expect((await versionsOf(market.id)).map((version) => version.createdBy)).toEqual([null]);
       }
-      for (const market of left) expect(await versionsOf(market.id)).toEqual([]);
+      for (const market of [future, closePassed, draft, review]) {
+        expect(await versionsOf(market.id)).toEqual([]);
+      }
+      expect(await versionsOf(open.id)).toHaveLength(1);
 
       await waitForMessages(subscribers[0]!.received, 1, 'status of the later market');
       await waitForMessages(subscribers[1]!.received, 1, 'status of the earlier market');
@@ -365,7 +354,7 @@ describe.skipIf(!hasTestInfra)('market.open (integration)', () => {
   });
 
   it('re-checks each due market before it opens (#406): held ones stay, the rest open in the same scan', async () => {
-    // AC5: approvals from before #399 (no 승인 버전), no attempt row — opened at their time.
+    // AC5: nothing holds them, no attempt row yet — opened at their time.
     const ready = [await scheduled(), await scheduled(new Date(Date.now() - 2 * MINUTE_MS))];
     // A 사건 기한 passed, an admin's '결과 선공개 의심' hold, a lead close short of its gap: each
     // held with its reason recorded, none stopping the others (each its own transaction).
@@ -420,109 +409,28 @@ describe.skipIf(!hasTestInfra)('market.open (integration)', () => {
     await expect(openDueMarkets(t.db, publish)).resolves.toMatchObject({ opened: 0, skipped: 3 });
   });
 
-  it('never selects or opens a seed 개장 예정 market, the treasury funded and the stages set (ADR-0210)', async () => {
-    // An approved market due now: the stage settings are entered and the treasury funded for it.
-    const approved = await scheduled();
-    const seeds = [
-      await createSeedScheduledMarket(t.db),
-      await createSeedScheduledMarket(t.db, { shape: 'promoted' }),
-    ];
-    await expect(openDueMarkets(t.db, publish)).resolves.toEqual({
-      opened: 1,
-      skipped: 0,
-      failed: 0,
-      failures: [],
-    });
-    expect((await marketRow(approved.id)).status).toBe('open');
-    for (const seed of seeds) {
-      expect(await marketRow(seed.id)).toEqual(seed);
-      // Asked directly (a stray job), it is not due: a null scheduled open never comes.
-      await expect(openMarket(t.db, seed.id, publish)).resolves.toEqual({
-        outcome: 'skipped',
-        marketId: seed.id,
-        reason: 'not_due',
-      });
-    }
-    expect(
-      await t.db
-        .select()
-        .from(schema.marketMakerOpenAttempts)
-        .where(
-          inArray(
-            schema.marketMakerOpenAttempts.marketId,
-            seeds.map((seed) => seed.id),
-          ),
-        ),
-    ).toEqual([]);
-  });
-
-  it('scan reaches a configured market behind more than one batch of legacy unconfigured markets', async () => {
-    const { rows } = await t.db.execute<{ now: Date }>(sql`SELECT clock_timestamp() AS now`);
-    const now = new Date(rows[0]!.now).getTime();
-    const first = await createMarket(t.db, {
-      status: 'scheduled',
-      scheduledOpenAt: new Date(now - 2 * MINUTE_MS),
-      closeAt: new Date(now + HOUR_MS),
-    });
-    // Legacy rows have no liquidity version. Their earlier opening time must not consume the
-    // bounded recovery scan forever, preventing a later approved market's lost job from opening.
-    const rest = await t.db
-      .insert(schema.markets)
-      .values(
-        Array.from({ length: MARKET_SCAN_BATCH_MAX }, () => ({
-          ...first,
-          id: randomUUID(),
-          slug: `legacy-unconfigured-${randomUUID()}`,
-        })),
-      )
-      .returning();
-    const legacy = [first, ...rest].sort((a, b) => a.id.localeCompare(b.id));
-    expect(legacy).toHaveLength(MARKET_SCAN_BATCH_MAX + 1);
-    const ready = await scheduled(new Date(now - MINUTE_MS));
-    const published: unknown[] = [];
-    const capture: Publish = (channel, event) => {
-      published.push({ channel, event });
-      return Promise.resolve();
-    };
-
-    await expect(openDueMarkets(t.db, capture)).resolves.toEqual({
-      opened: 1,
-      skipped: 0,
-      failed: 0,
-      failures: [],
-    });
-    expect(await marketRow(ready.id)).toMatchObject({
-      status: 'open',
-      openedLiquidityVersion: ready.currentLiquidityVersion,
-    });
-    expect((await eventsOf(ready.id)).map((event) => event.type)).toEqual([
+  it('opens on another try when Postgres ends the opening for a deadlock with a writer of a bot setting', async () => {
+    const market = await scheduled();
+    const { key } = MARKET_MAKER_REQUIRED_SETTINGS.lossBudgetCoin;
+    const result = await deadlockWithSettingWriter(t.db, market.id, key, () =>
+      openMarket(t.db, market.id, publish),
+    );
+    expect(result.outcome).toBe('opened');
+    expect((await eventsOf(market.id)).map((event) => event.type)).toEqual([
       'submitted',
       'approved',
       'opened',
     ]);
-    expect(published).toHaveLength(1);
-    expect(published[0]).toMatchObject({
-      channel: marketChannel(ready.id),
-      event: { type: 'market:status', marketId: ready.id, status: 'open' },
-    });
-    const ids = legacy.map(({ id }) => id);
-    expect(
-      (await t.db.select().from(schema.markets).where(inArray(schema.markets.id, ids))).sort(
-        (a, b) => a.id.localeCompare(b.id),
-      ),
-    ).toEqual(legacy);
-    expect(
-      await t.db
-        .select()
-        .from(schema.marketEvents)
-        .where(inArray(schema.marketEvents.marketId, ids)),
-    ).toEqual([]);
-    expect(
-      await t.db
-        .select()
-        .from(schema.marketRuleVersions)
-        .where(inArray(schema.marketRuleVersions.marketId, ids)),
-    ).toEqual([]);
+    // One allocation, and the attempt on record is the one that opened it.
+    expect(await t.db.select().from(schema.marketMakerAllocations)).toHaveLength(1);
+    expect(await t.db.select().from(schema.marketMakerOpenAttempts)).toMatchObject([
+      {
+        marketId: market.id,
+        reason: null,
+        holdReasons: [],
+        succeededAt: expect.any(Date) as unknown,
+      },
+    ]);
   });
 
   it('does not fail the open when the publish fails (the transaction has committed)', async () => {

@@ -11,14 +11,13 @@ export const botOrderRenewalCheck: CheckTickCheck = {
   async run({ markets, now, db }) {
     const active = markets
       .filter(
-        ({ m15Rules, status, closeAt, runtime, botOrders }) =>
-          m15Rules &&
+        ({ status, closeAt, runtime, botOrders }) =>
           status === 'open' &&
           closeAt > now &&
           runtime.desiredEnabled &&
           runtime.state === 'ready' &&
           runtime.completedGeneration === runtime.generation &&
-          botOrders?.some(({ expiresAt }) => expiresAt !== null && expiresAt > now),
+          botOrders?.some(({ expiresAt }) => expiresAt > now),
       )
       .map(({ id }) => id);
     if (!active.length) return;

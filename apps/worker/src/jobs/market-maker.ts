@@ -8,26 +8,18 @@ import {
   runMarketMakerCycle,
   schema,
   makerBatchRetry,
+  withTransactionRetry,
   type Db,
   type MarketMakerCycleResult,
   type MarketMakerCycleContext,
-  type PlaceOrderTouched,
 } from '@buddha/db';
 import {
   MARKET_MAKER_IDLE_REFRESH_MINUTES,
-  MARKET_MAKER_TIMING_SETTINGS,
   MARKET_SCAN_BATCH_MAX,
   marketBookEvent,
   marketChannel,
-  marketTickEvent,
-  marketTradeEvent,
-  notificationEvent,
-  serializeCoinAmount,
-  userChannel,
-  type UserBalanceEvent,
-  type UserPositionEvent,
 } from '@buddha/shared';
-import { and, asc, eq, inArray, max, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { EnqueueMarketMaker } from '../market-maker-jobs.js';
 import type { Publish } from '../realtime.js';
@@ -55,7 +47,10 @@ export async function refreshMarketMaker(
   let result: MarketMakerCycleResult;
   let commitContext: (MarketMakerCycleContext & { returnedRunId: string }) | undefined;
   try {
-    result = await db.transaction(async (tx) => {
+    // A deadlock with a writer of the bot settings starts the cycle again: it is no failure of the
+    // bot, so it neither takes an attempt nor leaves an error run.
+    result = await withTransactionRetry(db, async (tx) => {
+      commitContext = undefined;
       const cycle = await runMarketMakerCycle(tx, {
         marketId,
         ...(retry.batchDueAt === undefined ? {} : { batchDueAt: retry.batchDueAt }),
@@ -141,7 +136,6 @@ export async function refreshMarketMaker(
     };
   }
   await publishCycle(result, publish);
-  if (result.nextGeneration !== null) await enqueue(marketId, result.nextGeneration);
   return {
     outcome: result.outcome,
     marketId,
@@ -151,13 +145,7 @@ export async function refreshMarketMaker(
     finishedAt: result.finishedAt.toISOString(),
     placedOrders: result.orders.length,
     cancelledOrders: result.cancelledOrderIds.length,
-    fills: result.orders.reduce((count, order) => count + order.fills.length, 0),
     burnedQty: result.burnedQty,
-    nextGeneration: result.nextGeneration?.toString() ?? null,
-    // #134 (ADR-0158): a count, never the ids — BullMQ stores this result. The order owners a fill
-    // notice reached: a member whose 거래 is off is not among them (#56, ADR-0162), and never the
-    // watchers a price alert reached (#146, ADR-0183 결정 8; ADR-0064, ADR-0159).
-    notifiedMembers: result.fillNotified,
   };
 }
 
@@ -191,13 +179,11 @@ interface IdleRefreshInputs {
 /**
  * Whether a completed, enabled runtime is due a new generation (ADR-0213 결정 7): never attempted;
  * or, since its last attempt, touched (`updated_at` — a control or a refresh), a release setting
- * changed (except inactive timing candidates, #426) or its market's status changed
- * (a pause or a 재개); or last attempted more than
+ * changed or its market's status changed (a pause or a 재개); or last attempted more than
  * MARKET_MAKER_IDLE_REFRESH_MINUTES ago, less IDLE_REFRESH_SLACK_SECONDS. So an idle bot sees a
- * change of what its cycle reads at the next scan, as before the throttle, and otherwise looks
- * again every ten minutes. A cycle that read a setting just before the change committed and
- * finished just after its instant is caught by the interval. Marked markets
- * with approved batching or renewal also compare the settings the run saw.
+ * change of what its cycle reads at the next scan, and otherwise looks again every ten minutes. The
+ * scan also compares the settings the last run saw, so a cycle that read a setting just before its
+ * change committed is caught too.
  */
 function idleRefreshDue(
   runtime: { lastAttemptAt: Date | null; updatedAt: Date },
@@ -237,15 +223,6 @@ export async function scanMarketMakers(
       ? sql`clock_timestamp()`
       : sql`${options.now.toISOString()}::timestamptz`;
   const changedPlan = makerPlanChangedSql();
-  // Candidate timing edits cannot wake an idle book either. A withdrawal
-  // reconciles and advances the generation in the setting write itself.
-  const activeSetting = or(
-    eq(releaseSettings.status, 'approved'),
-    notInArray(
-      releaseSettings.key,
-      MARKET_MAKER_TIMING_SETTINGS.map(({ key }) => key),
-    ),
-  );
   const due = await db
     .select({ id: runtime.marketId })
     .from(runtime)
@@ -256,7 +233,7 @@ export async function scanMarketMakers(
           ${runtime.lastAttemptAt} IS NULL
           OR ${changedPlan}
           OR ${runtime.updatedAt} > ${runtime.lastAttemptAt}
-          OR ${runtime.lastAttemptAt} < (SELECT max(${releaseSettings.updatedAt}) FROM ${releaseSettings} WHERE ${activeSetting})
+          OR ${runtime.lastAttemptAt} < (SELECT max(${releaseSettings.updatedAt}) FROM ${releaseSettings})
           OR ${runtime.lastAttemptAt} < (SELECT ${marketEvents.createdAt} FROM ${marketEvents} WHERE ${marketEvents.id} = ${markets.statusEventId})
           OR ${runtime.lastAttemptAt} < ${nowSql} - make_interval(mins => ${MARKET_MAKER_IDLE_REFRESH_MINUTES})
             + make_interval(secs => ${IDLE_REFRESH_SLACK_SECONDS})
@@ -310,8 +287,7 @@ export async function scanMarketMakers(
         // After the lock: a run that completed meanwhile has just attempted.
         const [settings] = await tx
           .select({ changedAt: max(releaseSettings.updatedAt) })
-          .from(releaseSettings)
-          .where(activeSetting);
+          .from(releaseSettings);
         const wake = idleRefreshDue(current, {
           now: options.now ?? (await clockTimestamp(tx)),
           settingsChangedAt: settings?.changedAt ?? null,
@@ -340,64 +316,14 @@ export async function scanMarketMakers(
   };
 }
 
-function balanceEvent({ balance, entry }: PlaceOrderTouched['balances'][number]): UserBalanceEvent {
-  return {
-    type: 'user:balance',
-    availableCoin: serializeCoinAmount(balance.availableCoin),
-    lockedCoin: serializeCoinAmount(balance.lockedCoin),
-    ledgerEntryId: String(entry.id),
-    ts: entry.createdAt.toISOString(),
-  };
-}
-
-function positionEvent(row: PlaceOrderTouched['positions'][number]): UserPositionEvent {
-  return {
-    type: 'user:position',
-    marketId: row.marketId,
-    outcome: row.outcome,
-    qty: row.qty,
-    costBasisCoin: serializeCoinAmount(row.costBasisCoin),
-    realizedPnlCoin: serializeCoinAmount(row.realizedPnlCoin),
-    settled: row.settled,
-    version: row.version,
-    ts: row.updatedAt.toISOString(),
-  };
-}
-
-/** One committed snapshot per human/position and one book signal per cycle; fills retain ids.
- * Each member whose resting order a placement filled gets one `user:notification` (#134,
- * ADR-0158: `notifiedUserIds`, delivered by the cycle's `finish()`); none when nothing filled. The
- * watchers a price alert of that placement reached get it too, once each (#146, ADR-0183).
- */
+/** The bot's orders only rest, so a cycle changes nothing but the market's book. */
 async function publishCycle(
   result: Exclude<MarketMakerCycleResult, { outcome: 'skipped' }>,
   publish: Publish,
 ): Promise<void> {
-  const balances = new Map<string, PlaceOrderTouched['balances'][number]>();
-  const positions = new Map<string, PlaceOrderTouched['positions'][number]>();
-  let stats = null as (typeof result.orders)[number]['stats'];
-  const fills = result.orders.flatMap((order) => order.fills).sort((a, b) => a.id - b.id);
-  for (const order of result.orders) {
-    if (order.stats) stats = order.stats;
-    for (const row of order.touched.balances) {
-      if ((balances.get(row.userId)?.entry.id ?? -1) < row.entry.id) balances.set(row.userId, row);
-    }
-    for (const row of order.touched.positions) {
-      const key = `${row.userId}:${row.outcome}`;
-      if ((positions.get(key)?.version ?? -1) < row.version) positions.set(key, row);
-    }
-  }
-  await Promise.all([
-    stats && publish(marketChannel(result.marketId), marketTickEvent(result.marketId, stats)),
-    ...[...balances.values()].map((row) => publish(userChannel(row.userId), balanceEvent(row))),
-    ...[...positions.values()].map((row) => publish(userChannel(row.userId), positionEvent(row))),
-    result.bookChanged &&
-      publish(marketChannel(result.marketId), marketBookEvent(result.marketId, result.finishedAt)),
-    ...fills.map((fill) =>
-      publish(marketChannel(result.marketId), marketTradeEvent(result.marketId, fill)),
-    ),
-    ...result.notifiedUserIds.map((userId) =>
-      publish(userChannel(userId), notificationEvent(result.finishedAt)),
-    ),
-  ]);
+  if (!result.bookChanged) return;
+  await publish(
+    marketChannel(result.marketId),
+    marketBookEvent(result.marketId, result.finishedAt),
+  );
 }

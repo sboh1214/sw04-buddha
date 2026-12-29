@@ -9,7 +9,13 @@ import {
 } from '@buddha/shared/public-http';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { collectEmergencyLink, collectSource, type UseEvidence } from './collect.js';
+import { rssOf } from '../test/rss.js';
+import {
+  collectEmergencyLink,
+  collectSource,
+  FEED_ARTICLES_MAX,
+  type UseEvidence,
+} from './collect.js';
 import { scanSourceAlerts } from './source-alerts.js';
 
 // Run the actual parsers, normalisation, source selection and persistence without network I/O.
@@ -26,11 +32,10 @@ const link = 'https://body.go.kr/release/1/?id=55&utm_source=main#copy';
 const publishedAt = '2026-12-01T10:00:00+09:00';
 const content = '기관의 공식 보도자료입니다. '.repeat(30) + '끝까지 저장하지 않습니다.';
 const article = { title: '발표 내용', url: link, publishedAt, body: content };
-const document = (items: unknown[] = [article]) => ({
+const document = (items: (typeof article)[] = [article]) => ({
   url: feed,
   redirectedFrom: [],
-  contentType: 'application/json',
-  text: JSON.stringify({ items }),
+  ...rssOf(items),
 });
 const fetch = vi.mocked(fetchPublicDocument);
 const address = vi.mocked(assertPublicAddress);
@@ -54,7 +59,6 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
       .insert(allowedSources)
       .values({
         name: '기관',
-        method: 'api',
         kind: 'official',
         expectedIntervalMinutes: 60,
         enabled: true,
@@ -155,7 +159,6 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
     for (const values of [
       { enabled: false, suggested: true },
       { kind: 'press' },
-      { kind: 'wire' },
       { feedUrl: null },
     ]) {
       const id = await source({ feedUrl: feed + '?case=' + (values.kind ?? 'off'), ...values });
@@ -387,17 +390,84 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
     expect(await t.db.select().from(collectedItems)).toEqual([]);
   });
 
-  it('does not retain a bad input, failure text or partial batch when a link is unsafe', async () => {
+  const unsafe = [
+    'http://127.0.0.1/',
+    'https://outside.co.kr/x',
+    feed + '?key=private-value',
+    link.replace('/release/', '/release;jsessionid=private-value/'),
+    feed + '?session_id=private-value',
+  ];
+
+  it('keeps the usable entries of a feed and records how many it left out', async () => {
+    const id = await source();
+    const use = vi.fn<UseEvidence>().mockResolvedValue(undefined);
+    fetch.mockResolvedValueOnce(
+      document([
+        ...unsafe.map((url) => ({ ...article, url })),
+        article,
+        { ...article, url: '/release/2', publishedAt: '' },
+        { ...article, url: '/release/3', body: article.title },
+      ]),
+    );
+    const result = await collectSource(t.db, id, use);
+    expect(result).toMatchObject({ status: 'succeeded', failure: null });
+    expect(use).toHaveBeenCalledOnce();
+    expect(await t.db.select().from(collectedItems)).toMatchObject([
+      { id: result.itemIds[0], canonicalUrl: 'https://body.go.kr/release/1?id=55' },
+    ]);
+    const runs = await t.db.select().from(collectionRuns);
+    expect(runs).toMatchObject([{ status: 'succeeded', itemCount: 1, skippedCount: 7 }]);
+    expect(JSON.stringify(runs)).not.toContain('private-value');
+    // Some feeds are empty at times. That is no failure either.
+    fetch.mockResolvedValueOnce(document([]));
+    expect(await collectSource(t.db, id)).toMatchObject({ status: 'succeeded', itemIds: [] });
+  });
+
+  it('leaves out only the entries on a host with a private address', async () => {
+    const id = await source();
+    address.mockImplementation((url) =>
+      url.hostname === domain
+        ? Promise.resolve()
+        : Promise.reject(new CollectionError('unsafe_url')),
+    );
+    const inside = { ...article, url: 'https://intranet.body.go.kr/release/9' };
+    fetch.mockResolvedValue(document([inside, article]));
+    expect((await collectSource(t.db, id)).itemIds).toHaveLength(1);
+    fetch.mockResolvedValue(document([inside]));
+    expect(await collectSource(t.db, id)).toMatchObject({ failure: 'unsafe_url', itemIds: [] });
+    const runs = await t.db.select().from(collectionRuns).orderBy(collectionRuns.createdAt);
+    expect(runs.map(({ status, skippedCount }) => [status, skippedCount])).toEqual([
+      ['succeeded', 1],
+      ['failed', 0],
+    ]);
+  });
+
+  it('takes the newest articles of a feed that lists more than one run may add', async () => {
+    const id = await source();
+    const start = Date.parse(publishedAt);
+    const items = Array.from({ length: 150 }, (_, index) => ({
+      ...article,
+      url: `/release/${index}`,
+      publishedAt: new Date(start + index * 60_000).toISOString(),
+    }));
+    fetch.mockResolvedValue(document(items));
+    expect((await collectSource(t.db, id)).itemIds).toHaveLength(FEED_ARTICLES_MAX);
+    const rows = await t.db
+      .select({ publishedAt: collectedItems.publishedAt })
+      .from(collectedItems)
+      .orderBy(collectedItems.publishedAt);
+    expect(rows[0]?.publishedAt).toEqual(new Date(start + 50 * 60_000));
+    // Those left for another run are not entries that could not be read.
+    expect(await t.db.select().from(collectionRuns)).toMatchObject([
+      { status: 'succeeded', itemCount: 100, skippedCount: 0 },
+    ]);
+  });
+
+  it('does not retain a bad input or failure text when no entry of a feed is usable', async () => {
     const id = await source();
     const use = vi.fn<UseEvidence>();
-    for (const url of [
-      'http://127.0.0.1/',
-      'https://outside.co.kr/x',
-      feed + '?key=private-value',
-      link.replace('/release/', '/release;jsessionid=private-value/'),
-      feed + '?session_id=private-value',
-    ]) {
-      fetch.mockResolvedValueOnce(document([article, { ...article, url }]));
+    for (const url of unsafe) {
+      fetch.mockResolvedValueOnce(document([{ ...article, url }]));
       expect(await collectSource(t.db, id, use)).toMatchObject({
         status: 'failed',
         failure: 'unsafe_url',

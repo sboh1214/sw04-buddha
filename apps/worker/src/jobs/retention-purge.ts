@@ -1,6 +1,5 @@
 import { getReleaseSetting, schema, type Db } from '@buddha/db';
 import {
-  ACCOUNT_RESTRICTION_APPROVAL_KINDS,
   NICKNAME_HOLD_PURGE_DAYS,
   ORPHAN_MEDIA_RETRY_SLACK_MINUTES,
   RELEASE_SETTINGS,
@@ -60,9 +59,9 @@ export interface RetentionKindOutcome {
   periodDays: number | null;
   /**
    * Records deleted (0 when not processed) when its step ended — with what an earlier step deleted
-   * of it under the same period (a hidden item's hiding, `moderation_actions`; an action's requests,
-   * `approval_requests`). The edit history a later step deletes with a hidden item's content
-   * (owner decision 2026-10-24 (2차) 2) is in the purge records alone, under that step's period.
+   * of it under the same period (a hidden item's hiding, `moderation_actions`). The edit history a
+   * later step deletes with a hidden item's content (owner decision 2026-10-24 (2차) 2) is in the
+   * purge records alone, under that step's period.
    */
   deleted: number;
 }
@@ -139,46 +138,24 @@ const firstRetryAt = () =>
 const LAST_ERROR_MAX_LENGTH = 1_000;
 
 /**
- * The kinds of a request to change an account restriction that stands (#139): what it cites is the
- * restriction's.
- */
-const RESTRICTION_CHANGE_KINDS = [
-  ACCOUNT_RESTRICTION_APPROVAL_KINDS.shorten,
-  ACCOUNT_RESTRICTION_APPROVAL_KINDS.lift,
-  ACCOUNT_RESTRICTION_APPROVAL_KINDS.cancel,
-];
-
-/**
  * Nothing about the item `column` names (a post's or a comment's id) is waiting: no report about it
- * to be processed (ADR-0069 decision 7 «처리 전에는 지우지 않는다»; owner decision 2026-10-24 4), and
- * no account restriction request (#139) to be decided that cites it — an apply whose subject it is
- * (`payload.subject`, the member's post or comment as the API wrote it), or a shorten, lift or
- * cancellation of a restriction about it (`moderation_actions.post_id` / `comment_id`): owner
- * decision 2026-10-24 12 «결정될 때까지 남김». A decision or a retraction ends the wait (the request
- * is no longer `pending`); the period still counts from the deletion or the replacement.
+ * to be processed (ADR-0069 decision 7 «처리 전에는 지우지 않는다»; owner decision 2026-10-24 4). The
+ * period still counts from the deletion or the replacement.
  *
- * It sees what had committed when its statement started — never a report or a request still being
- * written. Each of those holds its item until it commits: a report FOR SHARE (ReportsService), an
- * apply its subject FOR NO KEY UPDATE (`subjectOf`), a shorten, lift or cancellation the item its
- * restriction cites FOR SHARE (AccountRestrictionService.requestChange). So a step decides only
- * about an item it holds under ITEM_LOCK, which conflicts with all three, and asks this again in a
- * statement after the one that took the lock (`awaitingNothing`, or the versions' deletion): under
- * READ COMMITTED a locking statement judges the other tables by the snapshot it started with —
- * whatever committed while it waited, or between that start and its reaching the row, it does not
- * see — and the next statement's snapshot does (ADR-0087 7-29; the API's `claimImages` reads after
- * its lock for the same reason). A report or request that comes after the lock waits for the
- * run's commit and is about what the run left.
+ * It sees what had committed when its statement started — never a report still being written, which
+ * holds its item FOR SHARE until it commits (ReportsService). So a step decides only about an item
+ * it holds under ITEM_LOCK, which conflicts with that, and asks this again in a statement after the
+ * one that took the lock (`awaitingNothing`, or the versions' deletion): under READ COMMITTED a
+ * locking statement judges the other tables by the snapshot it started with — whatever committed
+ * while it waited, or between that start and its reaching the row, it does not see — and the next
+ * statement's snapshot does (ADR-0087 7-29; the API's `claimImages` reads after its lock for the
+ * same reason). A report that comes after the lock waits for the run's commit and is about what the
+ * run left.
  */
 function nothingAwaits(on: 'post' | 'comment', column: SQLWrapper): SQL {
-  const { reports, approvalRequests: requests, moderationActions: actions } = schema;
+  const { reports } = schema;
   const reported = on === 'post' ? reports.postId : reports.commentId;
-  const cited = on === 'post' ? actions.postId : actions.commentId;
-  const subjectId = on === 'post' ? 'postId' : 'commentId';
-  return and(
-    sql`NOT EXISTS (SELECT 1 FROM ${reports} WHERE ${reported} = ${column} AND ${reports.status} = 'pending')`,
-    sql`NOT EXISTS (SELECT 1 FROM ${requests} WHERE ${requests.kind} = ${ACCOUNT_RESTRICTION_APPROVAL_KINDS.apply} AND ${requests.status} = 'pending' AND ${requests.payload} -> 'subject' ->> 'type' = ${on} AND ${requests.payload} -> 'subject' ->> ${subjectId} = ${column}::text)`,
-    sql`NOT EXISTS (SELECT 1 FROM ${requests} JOIN ${actions} ON ${actions.id}::text = ${requests.targetId} WHERE ${inArray(requests.kind, RESTRICTION_CHANGE_KINDS)} AND ${requests.targetType} = 'moderation_action' AND ${requests.status} = 'pending' AND ${cited} = ${column})`,
-  )!;
+  return sql`NOT EXISTS (SELECT 1 FROM ${reports} WHERE ${reported} = ${column} AND ${reports.status} = 'pending')`;
 }
 
 /**
@@ -187,8 +164,7 @@ function nothingAwaits(on: 'post' | 'comment', column: SQLWrapper): SQL {
  * is waited for by, every write that changes the row or hangs under it: an author's edit
  * (`lockOwnPost`/`lockOwnComment`, FOR NO KEY UPDATE), an operator's hiding or action on it (#50's
  * ITEM_LOCK, the same), a comment or a like written under it (FOR SHARE) — and every write that makes
- * it awaited (`nothingAwaits`): a report on it (FOR SHARE), an account restriction request citing
- * it (an apply's subject FOR NO KEY UPDATE, a change's FOR SHARE). It does not wait for the foreign
+ * it awaited (`nothingAwaits`): a report on it (FOR SHARE). It does not wait for the foreign
  * key checks of another write naming it — #187's `link_uses` and `link_flags` rows, a reply, a
  * report, a like (FOR KEY SHARE) — nor do they wait for it: the run empties a row, it never deletes
  * one or changes its key, so a writer that holds the counts row of #48's trigger and the link locks
@@ -228,8 +204,8 @@ async function lockItems(
 
 /**
  * Of `ids` — posts or comments the step holds under ITEM_LOCK — those nothing awaits, asked in a
- * statement after the one that took the locks (`nothingAwaits`, ADR-0087 7-29): a report or a
- * request that committed while the step waited, or before the step reached the row, holds its item.
+ * statement after the one that took the locks (`nothingAwaits`, ADR-0087 7-29): a report that
+ * committed while the step waited, or before the step reached the row, holds its item.
  */
 async function awaitingNothing(
   tx: Tx,
@@ -309,15 +285,14 @@ const nicknameHolds: Step = async (tx, { cutoff, limit }) => {
 /**
  * Earlier versions of posts (#45-4) replaced at or before the cutoff — counted from the replacement
  * whatever became of the author (ADR-0069 decision 7) — then the images only they used. Not while a
- * report about the post or an account restriction request citing it waits: its processing or its
- * decision reads them (`nothingAwaits`). A withdrawn member's post an operator still hides loses
- * the versions this has not taken yet when its content is emptied, whatever their age
- * (`hiddenPosts`, owner decision 2026-10-24 (2차) 2). The versions due are chosen first, then their
- * posts locked (ITEM_LOCK, in id order, waiting — `lockItems`), and the versions deleted in a
- * statement after the lock that asks again (`nothingAwaits`): a report or a request in flight on a
- * post holds it until it commits, and then keeps its versions and the images they show (ADR-0087
- * 7-29). buddha_app holds no UPDATE of the versions' table, so no lock of their rows: nothing but
- * this job ever changes or deletes a version, and it runs one at a time.
+ * report about the post waits: its processing reads them (`nothingAwaits`). A withdrawn member's
+ * post an operator still hides loses the versions this has not taken yet when its content is
+ * emptied, whatever their age (`hiddenPosts`, owner decision 2026-10-24 (2차) 2). The versions due
+ * are chosen first, then their posts locked (ITEM_LOCK, in id order, waiting — `lockItems`), and
+ * the versions deleted in a statement after the lock that asks again (`nothingAwaits`): a report in
+ * flight on a post holds it until it commits, and then keeps its versions and the images they show
+ * (ADR-0087 7-29). buddha_app holds no UPDATE of the versions' table, so no lock of their rows:
+ * nothing but this job ever changes or deletes a version, and it runs one at a time.
  */
 const postRevisions: Step = async (tx, { cutoff, limit }) => {
   const { postRevisions: revisions } = schema;
@@ -344,8 +319,8 @@ const postRevisions: Step = async (tx, { cutoff, limit }) => {
   const storageKeys = await dropUnusedPostImages(tx, [
     ...new Set(deleted.map((row) => row.postId)),
   ]);
-  // The versions taken up: those a report or a request came to hold under the lock are left, and
-  // a batch that deleted none of them ends the kind (`purgeExpiredRecords`).
+  // The versions taken up: those a report came to hold under the lock are left, and a batch that
+  // deleted none of them ends the kind (`purgeExpiredRecords`).
   return { selected: due.length, deleted: { post_revisions: deleted.length }, storageKeys };
 };
 
@@ -354,7 +329,7 @@ const postRevisions: Step = async (tx, { cutoff, limit }) => {
  * LOCKED, not waited for (`lockItems`, `skipLocked`): a reply to a 대댓글 holds that 대댓글 and then
  * its 댓글, not in id order (CommentsService.lockParent), and a run waiting for both in id order
  * deadlocked with it (ADR-0087 7-29). A comment another write holds — a reply, a like, an edit, a
- * report or a request in flight — keeps its versions for the next run; those of the comments the
+ * report in flight — keeps its versions for the next run; those of the comments the
  * step holds are deleted in a statement after the lock that asks again (`nothingAwaits`).
  */
 const commentRevisions: Step = async (tx, { cutoff, limit }) => {
@@ -388,7 +363,7 @@ const commentRevisions: Step = async (tx, { cutoff, limit }) => {
 
 /**
  * Empties `ids` in place (#184): no title, an empty document, text and image list, and when
- * (`purged_at`, the run's instant — migration 0044's CHECK holds the rest empty from then on).
+ * (`purged_at`, the run's instant — the table's CHECK holds the rest empty from then on).
  */
 async function emptyPosts(tx: Tx, ids: string[], now: Date): Promise<void> {
   if (ids.length === 0) return;
@@ -452,9 +427,8 @@ async function deleteCommentRevisionsOf(tx: Tx, commentIds: string[]): Promise<n
  * withdrawn author (decision 4 #184: the later of the two, GREATEST ignoring a NULL `closed_at`) —
  * emptied in place, then the images only they used. The row stays: comments under it, likes,
  * reports and actions name it, and the public placeholder reads `deleted_at`. Not while a report
- * about it or an account restriction request citing it waits (`nothingAwaits` — asked again once the
- * post is locked, `awaitingNothing`: a request in flight holds it, and one that committed before the
- * lock was reached is seen).
+ * about it waits (`nothingAwaits` — asked again once the post is locked, `awaitingNothing`: a
+ * report in flight holds it, and one that committed before the lock was reached is seen).
  */
 const deletedPosts: Step = async (tx, { cutoff, now, limit }) => {
   const { posts, profiles } = schema;
@@ -525,8 +499,8 @@ const deletedComments: Step = async (tx, { cutoff, now, limit }) => {
  * 지움» — not left to the versions' rule, counted as `post_revisions` under this period), their
  * hidings' actions deleted, and then the images only the content and the versions used — all in
  * one transaction, so an emptied post never has a standing hiding an operator could cancel to show
- * it (migration 0044's CHECK keeps it hidden: `hidden_at` stays) nor an earlier version left to
- * show what it said. Not while a report about it or an account restriction request citing it waits
+ * it (the table's CHECK keeps it hidden: `hidden_at` stays) nor an earlier version left to
+ * show what it said. Not while a report about it waits
  * (`nothingAwaits`), nor while a report not yet due still names the hiding (it goes first, in
  * `reports`, under the same rule from its processing). The action is locked FOR UPDATE (it is
  * deleted), then its post FOR NO KEY UPDATE (ITEM_LOCK — not FOR UPDATE, so another write's foreign
@@ -764,69 +738,16 @@ const removedProfileItems: Step = async (tx, { cutoff, limit }) => {
 };
 
 /**
- * The approval requests to delete with `actionIds` (#139): the approvals the actions and their end
- * changes came in by, and every request about those actions (a rejected or retracted change too).
- */
-async function requestsOf(tx: Tx, actionIds: string[]): Promise<string[]> {
-  const { approvalRequests, moderationActions, restrictionEndChanges } = schema;
-  const linked = await tx
-    .select({
-      approvalId: moderationActions.approvalId,
-      cancelId: moderationActions.cancelApprovalId,
-    })
-    .from(moderationActions)
-    .where(inArray(moderationActions.id, actionIds));
-  const changes = await tx
-    .select({ approvalId: restrictionEndChanges.approvalId })
-    .from(restrictionEndChanges)
-    .where(inArray(restrictionEndChanges.actionId, actionIds));
-  const about = await tx
-    .select({ id: approvalRequests.id })
-    .from(approvalRequests)
-    .where(
-      and(
-        eq(approvalRequests.targetType, 'moderation_action'),
-        inArray(approvalRequests.targetId, actionIds),
-      ),
-    );
-  return [
-    ...new Set(
-      [
-        ...linked.flatMap((row) => [row.approvalId, row.cancelId]),
-        ...changes.map((row) => row.approvalId),
-        ...about.map((row) => row.id),
-      ].filter((id): id is string => id !== null),
-    ),
-  ];
-}
-
-/**
- * Deletes, of `ids`, the account restriction requests about withdrawn members that nothing names any
- * more, through migration 0044's `retention_delete_approval_requests` (buddha_app holds no DELETE of
- * the table). Returns how many it deleted.
- */
-async function deleteRequests(tx: Tx, ids: string[]): Promise<number> {
-  if (ids.length === 0) return 0;
-  const { rows } = await tx.execute<{ deleted: number }>(
-    sql`SELECT retention_delete_approval_requests(ARRAY[${sql.join(
-      ids.map((id) => sql`${id}`),
-      sql`, `,
-    )}]::uuid[]) AS deleted`,
-  );
-  return Number(rows[0]?.deleted ?? 0);
-}
-
-/**
  * The actions on a withdrawn member (#57-18 «제재 … 기록»): warnings, hidings, the profile actions,
- * writing and account restrictions — with their end changes (감경·조기 해제) and the approval requests
- * they came in by — once the period has passed since the later of the withdrawal and the last of
- * the action's processing (its time, its cancellation, a restriction's end, its last end change).
- * Kept while it is in force — a hiding not cancelled whose item its author has not deleted (the item
- * stays hidden by it, and only its cancellation shows it again: such a hiding goes with its item's
- * content instead, `hiddenPosts` and `hiddenComments`) or a restriction not cancelled whose end has
- * not come — while a request about it waits, and while anything still kept names it: a report not
- * due yet (processed after the action), what a profile action took away, or a nickname reset's hold
- * within its 30 days (each goes first, by its own rule). A live member's actions are kept.
+ * writing and account restrictions — with their end changes (감경·조기 해제) — once the period has
+ * passed since the later of the withdrawal and the last of the action's processing (its time, its
+ * cancellation, a restriction's end, its last end change). Kept while it is in force — a hiding not
+ * cancelled whose item its author has not deleted (the item stays hidden by it, and only its
+ * cancellation shows it again: such a hiding goes with its item's content instead, `hiddenPosts`
+ * and `hiddenComments`) or a restriction not cancelled whose end has not come — and while anything
+ * still kept names it: a report not due yet (processed after the action), what a profile action
+ * took away, or a nickname reset's hold within its 30 days (each goes first, by its own rule). A
+ * live member's actions are kept.
  */
 const moderationActions: Step = async (tx, { cutoff, now, limit }) => {
   const {
@@ -835,7 +756,6 @@ const moderationActions: Step = async (tx, { cutoff, now, limit }) => {
     reports: reportsTable,
     profileItemRemovals,
     nicknameHolds: holds,
-    approvalRequests,
     restrictionEndChanges,
     posts,
     postComments,
@@ -857,7 +777,6 @@ const moderationActions: Step = async (tx, { cutoff, now, limit }) => {
         sql`NOT EXISTS (SELECT 1 FROM ${reportsTable} WHERE ${reportsTable.actionId} = ${actions.id})`,
         sql`NOT EXISTS (SELECT 1 FROM ${profileItemRemovals} WHERE ${profileItemRemovals.actionId} = ${actions.id})`,
         sql`NOT EXISTS (SELECT 1 FROM ${holds} WHERE ${holds.actionId} = ${actions.id})`,
-        sql`NOT EXISTS (SELECT 1 FROM ${approvalRequests} WHERE ${approvalRequests.targetType} = 'moderation_action' AND ${approvalRequests.targetId} = ${actions.id}::text AND ${approvalRequests.status} = 'pending')`,
       ),
     )
     .orderBy(asc(profiles.closedAt), asc(actions.id))
@@ -867,51 +786,9 @@ const moderationActions: Step = async (tx, { cutoff, now, limit }) => {
   if (ids.length === 0) {
     return { selected: 0, deleted: { moderation_actions: 0 }, storageKeys: [] };
   }
-  const requestIds = await requestsOf(tx, ids);
   await tx.delete(restrictionEndChanges).where(inArray(restrictionEndChanges.actionId, ids));
   await tx.delete(actions).where(inArray(actions.id, ids));
-  const requests = await deleteRequests(tx, requestIds);
-  return {
-    selected: ids.length,
-    deleted: { moderation_actions: ids.length, approval_requests: requests },
-    storageKeys: [],
-  };
-};
-
-/**
- * The account restriction requests about a withdrawn member that no action came of — rejected
- * (the closure's '탈퇴' among them) or retracted — once the period has passed since the later of
- * the withdrawal and the decision. A pending one waits (decision 7); an approved one goes with its
- * action (`moderationActions`). An admin grant's requests (#171) are operational records: never.
- */
-const approvalRequests: Step = async (tx, { cutoff, limit }) => {
-  const { approvalRequests: requests, profiles, moderationActions: actions } = schema;
-  const due = await tx
-    .select({ id: requests.id })
-    .from(requests)
-    .innerJoin(profiles, eq(profiles.userId, requests.targetId))
-    .where(
-      and(
-        eq(requests.kind, 'account_restriction'),
-        eq(requests.targetType, 'user'),
-        ne(requests.status, 'pending'),
-        lte(profiles.closedAt, cutoff),
-        sql`COALESCE(${requests.decidedAt}, ${requests.retractedAt}) <= ${ts(cutoff)}`,
-        sql`NOT EXISTS (SELECT 1 FROM ${actions} WHERE ${actions.approvalId} = ${requests.id} OR ${actions.cancelApprovalId} = ${requests.id})`,
-      ),
-    )
-    .orderBy(asc(profiles.closedAt), asc(requests.id))
-    .limit(limit)
-    .for('update', { of: requests, skipLocked: true });
-  const deleted = await deleteRequests(
-    tx,
-    due.map((row) => row.id),
-  );
-  // The function deletes only what it may, and a row it left would be selected again: the run goes
-  // on while a full batch deletes something and stops at one that deletes nothing
-  // (`purgeExpiredRecords`), so it never loops on rows the function keeps. The WHERE above asks
-  // what the function asks of an apply, so in practice it keeps none of them.
-  return { selected: due.length, deleted: { approval_requests: deleted }, storageKeys: [] };
+  return { selected: ids.length, deleted: { moderation_actions: ids.length }, storageKeys: [] };
 };
 
 /**
@@ -960,7 +837,7 @@ const linkFlags: Step = async (tx, { cutoff, limit }) => {
  * clock starting over from its next decision. Never twice: an emptied one is not selected again.
  * A live account's are kept. Locked SKIP LOCKED, as the reports: a decision, a retraction, a
  * closure or a reopening in flight (FOR UPDATE, or an UPDATE, under the market lock) is left to
- * the next run. The UPDATE is the retention branch of migration 0056's trigger (0057's since):
+ * the next run. The UPDATE is the retention branch of `market_disputes_keep_record`:
  * `purged_at` set, the two emptied, nothing else changed.
  */
 const marketDisputes: Step = async (tx, { cutoff, now, limit }) => {
@@ -1025,7 +902,8 @@ const consentRecords: Step = async (tx, { cutoff, limit }) => {
 /**
  * A withdrawn account's 본인확인 기록 — its code sends, number, real name and client address in plain
  * text (ADR-0070 2차 답 1) — once the period has passed since the withdrawal. A live account keeps
- * them. A closed account sends no more (migration 0043), so nothing is written to them meanwhile.
+ * them. A closed account sends no more (`refuse_closed_account_rows`), so nothing is written to
+ * them meanwhile.
  */
 const phoneVerificationRecords: Step = async (tx, { cutoff, limit }) => {
   const { phoneVerificationCodes: codes, profiles } = schema;
@@ -1124,7 +1002,7 @@ const notifications: Step = async (tx, { cutoff, limit }) => {
  * X + days, between days − 19.5 h and days + 4.5 h after the open itself (date grain). The
  * metrics read the `done` records of this kind as how far the records were deleted
  * (`visitsPurgedThrough`): a week whose window reaches a deleted date is '자료 없음' (8의 7). No row
- * lock (no UPDATE of the table for buddha_app — a lock needs it, migration 0078 — and nothing
+ * lock (no UPDATE of the table for buddha_app — a lock needs it — and nothing
  * changes a visit): a new visit only ever carries today's date, never one that old, and one run is
  * active at a time.
  */
@@ -1159,7 +1037,7 @@ const marketVisits: Step = async (tx, { cutoff, limit }) => {
  * request that holds a row (better-auth's delete of a returning expired cookie) leaves it to that
  * request or the next run, and the run waits for none; a request that comes after finds the row
  * gone, which better-auth answers as a session that ended. Nothing names a session (no foreign
- * key), so last; `session_expires_at_idx` (migration 0084) serves the batches.
+ * key), so last; `session_expires_at_idx` serves the batches.
  */
 const expiredSessions: Step = async (tx, { cutoff, limit }) => {
   const { session: table } = schema;
@@ -1178,12 +1056,12 @@ const expiredSessions: Step = async (tx, { cutoff, limit }) => {
 /**
  * The steps in the order a run takes them (RETENTION_PURGE_KINDS): each kind before what it names —
  * a report before its action (a hiding's among them, which goes with its hidden item and that
- * item's versions), a removed profile item and an ended hold before theirs, an action before its
- * requests — and the versions before the originals, so an original's images are judged against the
- * versions still kept. #187's review list names nothing the run deletes and nothing names it, nor
- * do #175's 판정 이의, emptied in place: they close the 신고·제재 kinds. #53's notifications name
- * nothing the run deletes, and only their own keys name them; #151's visit records name nothing
- * the run deletes and nothing names them, nor do #339's expired sessions, last.
+ * item's versions), a removed profile item and an ended hold before theirs — and the versions
+ * before the originals, so an original's images are judged against the versions still kept. #187's
+ * review list names nothing the run deletes and nothing names it, nor do #175's 판정 이의, emptied in
+ * place: they close the 신고·제재 kinds. #53's notifications name nothing the run deletes, and only
+ * their own keys name them; #151's visit records name nothing the run deletes and nothing names
+ * them, nor do #339's expired sessions, last.
  */
 const STEPS: readonly { kind: RetentionPurgeKind; step: Step }[] = [
   { kind: 'nickname_holds', step: nicknameHolds },
@@ -1196,7 +1074,6 @@ const STEPS: readonly { kind: RetentionPurgeKind; step: Step }[] = [
   { kind: 'hidden_comments', step: hiddenComments },
   { kind: 'removed_profile_items', step: removedProfileItems },
   { kind: 'moderation_actions', step: moderationActions },
-  { kind: 'approval_requests', step: approvalRequests },
   { kind: 'link_flags', step: linkFlags },
   { kind: 'market_disputes', step: marketDisputes },
   { kind: 'consent_records', step: consentRecords },
@@ -1288,8 +1165,7 @@ async function readPeriods(
  *   closure counts for nothing — and with no row lock (buddha_app holds no UPDATE on them); for
  *   #339's expired sessions, their expiry, every account's alike.
  * - The ledger, orders, watch events, likes, posts not deleted, start grants and the operational
- *   records are never touched: no step names them. The visit records' collection start
- *   (`market_visit_collection`) is not a record of a person and is never touched either.
+ *   records are never touched: no step names them.
  */
 export async function purgeExpiredRecords(
   db: Db,

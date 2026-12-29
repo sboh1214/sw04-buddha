@@ -18,11 +18,7 @@ export function botOrderExpiryCheck({
     botOrders: true,
     async run({ markets, now, db }) {
       const due = markets
-        .filter(
-          (market) =>
-            market.m15Rules &&
-            market.botOrders?.some((order) => order.expiresAt !== null && order.expiresAt <= now),
-        )
+        .filter((market) => market.botOrders?.some((order) => order.expiresAt <= now))
         .map((market) => market.id);
       const { failed, failures } = await runScan(due, async (marketId) => {
         const result = await expireBotOrders(db, marketId);

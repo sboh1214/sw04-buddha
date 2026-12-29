@@ -38,6 +38,9 @@ export type UseEvidence = (
   redirected: boolean,
 ) => Promise<void>;
 
+/** The most articles one response of a feed can add. A longer feed gives its newest ones. */
+export const FEED_ARTICLES_MAX = 100;
+
 const clean = (s: string) => s.normalize('NFC').replaceAll(/\s+/gu, ' ').trim();
 
 function evidence(article: Article, source?: CollectionSource) {
@@ -96,40 +99,60 @@ async function read(input: SourceRequest | { link: string }) {
         ? await fetchKeyedDocument(input.source.feedUrl, input.source.domain, input.key)
         : await fetchPublicDocument(input.source.feedUrl, input.source.domain)
       : await fetchPublicDocument(input.link);
-  const articles = source ? parseFeed(document, source.method) : [parseEmergency(document)];
+  const redirected = document.redirectedFrom.length > 0;
+  if (!source) {
+    const item = evidence(parseEmergency(document));
+    return { batch: new Map([[item.row.canonicalUrl, item]]), redirected, skipped: 0 };
+  }
+  const { articles, skipped: unread } = parseFeed(document);
   const redirects = new Set(document.redirectedFrom.map(normaliseLink));
   const unique = new Map<string, Evidence>();
-  const hosts = new Map<string, URL>();
-  for (const article of articles) {
-    const item = evidence(article, source);
-    // Parsing can decode XML entities and JSON escapes that were invisible on the wire.
-    if ('key' in input && input.key) {
-      const key = input.key;
-      if (
-        [
-          article.url,
-          article.title,
-          article.body,
-          item.row.url,
-          item.row.canonicalUrl,
-          item.row.title,
-          item.title,
-          item.body,
-        ].some((value) => containsFeedKey(value, key))
-      ) {
-        throw new CollectionError('invalid_content');
-      }
-    }
-    if (source && redirects.has(item.row.canonicalUrl))
+  let skipped = unread;
+  // Why the feed failed, should no entry be usable.
+  let reason: unknown = new CollectionError('invalid_content');
+  // A response that repeats the key is not kept, not even in part.
+  const key = 'key' in input ? input.key : undefined;
+  const refuseKey = (...values: string[]) => {
+    if (key && values.some((value) => containsFeedKey(value, key)))
       throw new CollectionError('invalid_content');
+  };
+  for (const article of articles) {
+    // Parsing can decode XML entities that were invisible on the wire.
+    refuseKey(article.url, article.title, article.body);
+    let item: Evidence;
+    try {
+      item = evidence(article, source);
+      if (redirects.has(item.row.canonicalUrl)) throw new CollectionError('invalid_content');
+    } catch (error) {
+      reason = error;
+      skipped++;
+      continue;
+    }
+    refuseKey(item.row.url, item.row.canonicalUrl, item.row.title, item.title, item.body);
     if (!unique.has(item.row.canonicalUrl)) unique.set(item.row.canonicalUrl, item);
-    if (source) hosts.set(item.location.hostname, item.location);
   }
+  const newest = [...unique]
+    .sort(([, a], [, b]) => b.row.publishedAt.getTime() - a.row.publishedAt.getTime())
+    .slice(0, FEED_ARTICLES_MAX);
   // A public feed can still include links to private hosts. Validate without crawling pages.
+  const hosts = new Map(newest.map(([, { location }]) => [location.hostname, location]));
   if (hosts.size > 8) throw new CollectionError('too_large');
   const signal = AbortSignal.timeout(5_000);
-  await Promise.all([...hosts.values()].map((url) => assertPublicAddress(url, signal)));
-  return { batch: unique, redirected: document.redirectedFrom.length > 0 };
+  const refused = new Set<string>();
+  await Promise.all(
+    [...hosts].map(async ([host, url]) => {
+      try {
+        await assertPublicAddress(url, signal);
+      } catch (error) {
+        reason = error;
+        refused.add(host);
+      }
+    }),
+  );
+  const batch = new Map(newest.filter(([, item]) => !refused.has(item.location.hostname)));
+  skipped += newest.length - batch.size;
+  if (skipped && !batch.size) throw reason;
+  return { batch, redirected, skipped };
 }
 
 async function record(
@@ -138,6 +161,7 @@ async function record(
   status: Run['status'],
   failure: Run['failure'] = null,
   itemIds: string[] = [],
+  skippedCount = 0,
 ): Promise<Outcome> {
   try {
     const [run] = await db
@@ -147,6 +171,7 @@ async function record(
         status,
         failure,
         itemCount: itemIds.length,
+        skippedCount,
       })
       .returning({ createdAt: collectionRuns.createdAt });
     return { id: source.id, status, failure, itemIds, createdAt: run!.createdAt };
@@ -218,8 +243,9 @@ async function collect(
   }
   let batch: Map<string, Evidence>;
   let redirected: boolean;
+  let skipped: number;
   try {
-    ({ batch, redirected } = await read(input));
+    ({ batch, redirected, skipped } = await read(input));
   } catch (error) {
     const reason = error instanceof CollectionError ? error.code : 'invalid_content';
     return failed(reason);
@@ -243,7 +269,6 @@ async function collect(
           current.domain !== original.domain ||
           current.feedUrl !== original.feedUrl ||
           current.kind !== original.kind ||
-          current.method !== original.method ||
           current.name !== original.name ||
           current.category?.id !== original.category?.id
         ) {
@@ -270,6 +295,7 @@ async function collect(
         'succeeded',
         null,
         items.map((item) => item.id),
+        skipped,
       );
       if (items.length) {
         await tx.insert(collectionObservations).values(

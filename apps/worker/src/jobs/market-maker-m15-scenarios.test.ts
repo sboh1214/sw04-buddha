@@ -6,15 +6,12 @@
 import { randomUUID } from 'node:crypto';
 import {
   allocateMarketMakerInitial,
-  applyMarketMakerControl,
   approveMarketMakerTrial,
   clockTimestamp,
-  enterMarketMakerProtection,
   expandMarketMakerTrial,
   lockMarket,
   marketMakerProtectionCandidates,
   marketMakerTrialCandidates,
-  prepareMarketMakerControlRequest,
   readAdminTreasurySnapshot,
   readMarketMakerMetrics,
   readMarketMakerMetricsOverview,
@@ -27,34 +24,30 @@ import {
   schema,
 } from '@buddha/db';
 import {
+  applyTestControl,
   cancelTestOrder,
   checkMarketStats,
   checkOrderInvariants,
   closeMarketEarly,
   connectTestDb,
-  createApprovalRequest,
   createOpenedMarket,
   createProvisionalMarket,
   createScheduledMarket,
   createUser,
+  decideMarketMakerSettings,
+  enterTestProtection,
   fundTestTreasury,
   hasTestDb,
   ledgerSupply,
   openOrderIntake,
   placeTestOrder,
   resolveMarketNow,
-  setReleaseSetting,
+  setSupplyCapStandards,
   tradeOnce,
   waitForLockWaiter,
   type TestDb,
 } from '@buddha/db/test';
-import {
-  botRisk,
-  CONTRACT_TERMS,
-  MARKET_MAKER_OPERATION_KIND,
-  sideSupply,
-  type Outcome,
-} from '@buddha/shared';
+import { botRisk, CONTRACT_TERMS, sideSupply, type Outcome } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -71,7 +64,6 @@ const settings = {
   maxLossCoin: 10_000n,
   b: 200,
   quantity: 20,
-  levels: 5,
   safetyTicks: 1,
 };
 const limits = {
@@ -107,32 +99,19 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
     const member = (await createUser(db, { balanceCoin: 100_000n })).user.id;
     const peer = (await createUser(db, { balanceCoin: 100_000n })).user.id;
     await openOrderIntake(db, { adminId });
-    for (const [name, value] of Object.entries({
-      reduce_at_bp: limits.reduceAtBp,
-      halt_at_bp: limits.haltAtBp,
-      reduce_ratio_bp: limits.reduceRatioBp,
-      default_supply_increase_cap: 20,
-      default_supply_decrease_cap: 100,
-      default_trial_cap: 5,
-      use_planned_risk: true,
-      max_funded_markets: count,
-      max_allocated_coin: 120_000,
-      max_reserved_loss_coin: reservation,
-      loss_budget_coin: budget,
-      protection_window_seconds: 60,
-      protection_min_qty: 30,
-      protection_bias_bp: 8000,
-      protection_loss_coin: 3500,
-      protection_hold_seconds: 3,
-      trial_window_seconds: 60,
-      trial_min_qty: 10,
-      trial_bias_bp: 4000,
-    }))
-      await setReleaseSetting(db, { adminId, key: 'market_maker.' + name, value, status: 'test' });
+    await setSupplyCapStandards(db, { adminId, increase: 20, decrease: 100 });
+    await decideMarketMakerSettings(db, adminId, {
+      maxFundedMarkets: count,
+      maxReservedLossCoin: reservation,
+      lossBudgetCoin: budget,
+      protectionMinQty: 30,
+      protectionBiasBp: 8_000,
+      protectionLossCoin: 3_500,
+      protectionHoldSeconds: 3,
+    });
     const issued = BigInt(count) * settings.budgetCoin + 10_000n;
     await fundTestTreasury(db, issued);
     const input = {
-      m15Rules: true,
       liquiditySettings: { ...settings, b, quantity, maxLossCoin },
       priceProtectionTicks: 5,
     };
@@ -455,19 +434,11 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
         (await db.transaction((tx) => readMarketMakerMetrics(tx, marketId), {
           isolationLevel: 'repeatable read',
           accessMode: 'read only',
-        }))!.operation!;
+        }))!.operation;
       const reason = '시험 공급 누적 수량과 손실 한도 확인';
-      const runtime = await current();
-      expect(
-        await db.transaction((tx) =>
-          enterMarketMakerProtection(tx, {
-            marketId,
-            liquidityVersion: runtime.lastConfigVersion,
-            controlGeneration: runtime.controlGeneration,
-            reason: 'directional_flow',
-          }),
-        ),
-      ).toMatchObject({ outcome: 'entered' });
+      expect(await enterTestProtection(db, marketId, 'directional_flow')).toMatchObject({
+        outcome: 'entered',
+      });
       const trial = {
         marketId,
         adminId,
@@ -484,28 +455,7 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
       expect((await usage()).trial).toMatchObject({ filledQty: 2, liveQty: 3, remainingQty: 0 });
       await expect(approve()).rejects.toMatchObject({ code: 'stale' });
       for (const action of ['stop', 'resume'] as const) {
-        await db.transaction(async (tx) => {
-          const r = (await readMarketMakerRuntime(tx, marketId))!;
-          const payload = await prepareMarketMakerControlRequest(tx, marketId, adminId, {
-            expectedAccountId: adminId,
-            baseVersion: r.lastConfigVersion,
-            baseControlGeneration: String(r.controlGeneration),
-            reason,
-            change: { action },
-          });
-          const at = await clockTimestamp(tx);
-          const request = await createApprovalRequest(tx as unknown as TestDb['db'], {
-            kind: MARKET_MAKER_OPERATION_KIND,
-            requestedBy: adminId,
-            reason,
-            requestedAt: new Date(at.getTime() - 1),
-            targetType: 'market',
-            targetId: marketId,
-            payload,
-            decision: { status: 'approved', by: adminId, reason, at },
-          });
-          await applyMarketMakerControl(tx, { approvalId: request.id });
-        });
+        await applyTestControl(db, { marketId, adminId, reason, change: { action } });
         expect((await current()).desiredEnabled).toBe(action === 'resume');
         expect((await s.snapshot(marketId)).liveOrders).toEqual([]);
         await s.checkpoint();
@@ -673,7 +623,7 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
       (await db.transaction((tx) => readMarketMakerMetrics(tx, id), {
         isolationLevel: 'repeatable read',
         accessMode: 'read only',
-      }))!.operation!;
+      }))!.operation;
     const approval = async () => ({
       marketId: id,
       adminId,

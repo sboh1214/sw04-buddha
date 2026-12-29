@@ -14,13 +14,15 @@ import * as z from 'zod';
 type Document = { url: string; contentType: string; text: string };
 export type Article = { url: string; title: string; body: string; publishedAt: Date };
 
-const MAX_ENTRIES = 100;
 const MAX_DEPTH = 64;
 const MAX_NODES = 20_000;
 
 function invalid(): never {
   throw new Error('invalid_content');
 }
+
+/** The work a whole document may cost. No single entry can be left out to get past it. */
+class BudgetError extends Error {}
 
 function mediaType(value: string): string {
   return value.split(';', 1)[0]!.trim().toLowerCase();
@@ -36,10 +38,10 @@ function read<T>(document: Document, extract: (mime: string, count: Count) => T)
       invalid();
     let nodes = 0;
     return extract(mediaType(contentType), (depth = 0) => {
-      if (++nodes > MAX_NODES || depth > MAX_DEPTH) invalid();
+      if (++nodes > MAX_NODES || depth > MAX_DEPTH) throw new BudgetError('invalid_content');
     });
   } catch {
-    // URL, JSON, Zod and XML errors can quote input. Never attach the original as a cause.
+    // URL, Zod and XML errors can quote input. Never attach the original as a cause.
     return invalid();
   }
 }
@@ -214,39 +216,6 @@ function article(fields: Fields, base: string): Article {
   };
 }
 
-const API = z.object({ items: z.array(z.unknown()).max(MAX_ENTRIES) });
-const API_ITEM = z.object({
-  url: z.string(),
-  title: z.string(),
-  body: z.string(),
-  publishedAt: z.string(),
-});
-
-function parseApi(document: Document, count: Count): Article[] {
-  // JSON.parse without a reviver does not recurse via the JS stack. Count unknown fields
-  // too, before schema validation or any work on the individual articles.
-  const data: unknown = JSON.parse(document.text);
-  function check(value: unknown, depth: number): void {
-    count(depth);
-    if (value !== null && typeof value === 'object') {
-      for (const child of Object.values(value)) check(child, depth + 1);
-    }
-  }
-  check(data, 1);
-  const { items } = API.parse(data);
-  return items.map((item) => {
-    const fields = API_ITEM.parse(item);
-    return article(
-      {
-        ...fields,
-        title: htmlFragment(fields.title, count, 'title'),
-        body: htmlFragment(fields.body, count, 'body'),
-      },
-      document.url,
-    );
-  });
-}
-
 type Xml = { tag: SaxesTagNS; children: (Xml | string)[] };
 
 function xml(text: string, count: Count): Xml {
@@ -347,7 +316,13 @@ function xmlBase(inherited: string, node?: Xml): string {
   return resolved;
 }
 
-function parseRss(document: Document, count: Count): Article[] {
+export type Feed = {
+  articles: Article[];
+  /** Entries that could not be read. */
+  skipped: number;
+};
+
+function parseEntries(document: Document, count: Count): Feed {
   const root = xml(document.text, count);
   const { local, uri, attributes } = root.tag;
   const atom = local === 'feed' && (!uri || uri === 'http://www.w3.org/2005/Atom');
@@ -360,8 +335,7 @@ function parseRss(document: Document, count: Count): Article[] {
   const rootBase = xmlBase(document.url, root);
   const containerBase = atom ? rootBase : xmlBase(rootBase, container);
   const entries = children(container, atom ? 'entry' : 'item');
-  if (entries.length > MAX_ENTRIES) invalid();
-  return entries.map((entry) => {
+  function read(entry: Xml): Article {
     const entryBase = xmlBase(containerBase, entry);
     const field = (name: string, ns?: string) => one(children(entry, name, ns));
     const title = field('title');
@@ -404,24 +378,28 @@ function parseRss(document: Document, count: Count): Article[] {
       { title: xmlText(title, 'markup'), body, url: xmlText(link), publishedAt },
       xmlBase(entryBase, link),
     );
-  });
-}
-
-export function parseFeed(document: Document, method: 'rss' | 'api'): Article[] {
-  const items = read(document, (mime, count) => {
-    if (method === 'api' && /^application\/(?:[\w.+-]+\+)?json$/.test(mime))
-      return parseApi(document, count);
-    if (
-      method === 'rss' &&
-      ['application/rss+xml', 'application/atom+xml', 'application/xml', 'text/xml'].includes(mime)
-    )
-      return parseRss(document, count);
-    return invalid();
-  });
+  }
   // Use the same canonical identity as persistence, including after an xml:base override.
   const feed = normaliseLink(document.url) ?? invalid();
-  if (items.some((item) => normaliseLink(item.url) === feed)) invalid();
-  return items;
+  const articles: Article[] = [];
+  for (const entry of entries) {
+    try {
+      const item = read(entry);
+      if (normaliseLink(item.url) !== feed) articles.push(item);
+    } catch (error) {
+      if (error instanceof BudgetError) throw error;
+    }
+  }
+  return { articles, skipped: entries.length - articles.length };
+}
+
+/** Every entry of an RSS or Atom document that can be read, and how many cannot. */
+export function parseFeed(document: Document): Feed {
+  return read(document, (mime, count) =>
+    ['application/rss+xml', 'application/atom+xml', 'application/xml', 'text/xml'].includes(mime)
+      ? parseEntries(document, count)
+      : invalid(),
+  );
 }
 
 function articleScope(node: Html.Element): boolean {

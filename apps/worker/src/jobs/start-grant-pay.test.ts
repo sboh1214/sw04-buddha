@@ -27,9 +27,10 @@ import {
   type UserRealtimeEvent,
 } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
+import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type Publish } from '../realtime.js';
-import { runLedgerAudit } from './ledger-audit.js';
+import { reconcileLedger } from './reconciliation.js';
 import { payPendingStartGrants } from './start-grant-pay.js';
 
 describe.skipIf(!hasTestDb())('start_grant.pay (integration)', () => {
@@ -118,7 +119,9 @@ describe.skipIf(!hasTestDb())('start_grant.pay (integration)', () => {
     );
     // The account paid before keeps its own amount; the books still balance.
     expect((await ledgerOf(paidBefore.id)).map((e) => e.amountCoin)).toEqual([3_000n]);
-    expect((await runLedgerAudit(t.db)).mismatches).toEqual([]);
+    expect(
+      await reconcileLedger(t.db, () => Promise.resolve(), pino({ level: 'silent' })),
+    ).toMatchObject({ mismatches: [], failures: [] });
 
     // The next run finds nothing to pay.
     expect(await payPendingStartGrants(t.db, publish)).toMatchObject({ paid: 0, failed: 0 });
@@ -199,7 +202,7 @@ describe.skipIf(!hasTestDb())('start_grant.pay (integration)', () => {
   it('goes on past a grant it cannot pay, and pays at most a batch per run', async () => {
     const broken = await waiting();
     // A broken account: no balance row (a fault for the ledger audit to report). buddha_app
-    // holds no DELETE of balances since 0060, so it takes the migrate role.
+    // holds no DELETE of balances, so it takes the migrate role.
     await withLedgerGuardsOff((client) =>
       client.query('delete from balances where user_id = $1', [broken.userId]),
     );

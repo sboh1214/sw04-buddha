@@ -50,8 +50,7 @@ import { openDueMarkets, openMarket } from './market-open.js';
 import { resolveDueMarkets, resolveMarket } from './market-resolve.js';
 import { removeOrphanMedia } from './media-orphan-cleanup.js';
 import { purgeExpiredRecords } from './retention-purge.js';
-import { messageOf, type ScanFailure } from './scan.js';
-import { withdrawLapsedSeedScheduledMarkets } from './seed-scheduled.js';
+import { type ScanFailure } from './scan.js';
 import { payPendingStartGrants } from './start-grant-pay.js';
 import { runWeeklyPlan } from './weekly-plan.js';
 
@@ -100,8 +99,7 @@ function parseMarketJob(job: Job): MarketJobData {
 
 /**
  * Job handlers by name (PLAN 9). An unknown job must not be retried, so the dispatcher rejects
- * it with UnrecoverableError. `market.trader_count` (stats) is reserved and scheduled by nothing:
- * `markets.trader_count` is kept with each fill in the order intake's transaction (#121, ADR-0116).
+ * it with UnrecoverableError.
  */
 const HANDLERS: Partial<Record<string, Handler>> = {
   [JOB_NAMES.marketMakerRecall]: async (job, { db, logger }) => {
@@ -167,21 +165,6 @@ const HANDLERS: Partial<Record<string, Handler>> = {
       const result = await closeMarket(db, marketId, publish);
       logger.info(result, 'market close');
       return result;
-    }
-    // ADR-0210: the seed's 개장 예정 markets whose close has passed go back to drafts first, on
-    // a line of their own. Never in the way of the close: a scan that throws as a whole (its
-    // read) is logged and the close runs as before, its line and result unchanged.
-    try {
-      const seed = await withdrawLapsedSeedScheduledMarkets(db, publish);
-      reportScan(
-        { withdrawn: seed.withdrawn, skipped: seed.skipped, failed: seed.failed },
-        seed.failures,
-        'seed scheduled withdraw',
-        seed.withdrawn,
-        logger,
-      );
-    } catch (err) {
-      logger.error({ err, message: messageOf(err) }, 'seed scheduled withdraw scan failed');
     }
     const { closed, cancelled, skipped, failed, failures } = await closeDueMarkets(db, publish);
     return reportScan(

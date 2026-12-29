@@ -72,7 +72,7 @@ it.each(
     [{ ...idea, activate: true }],
   ].map((rows) => [rows] as const),
 )('refuses invalid suggestion set %# while retaining usage', async (rows) => {
-  const send = prepare();
+  const { send } = prepare();
   const result = await send({
     fake: false,
     apiKey: 'stub',
@@ -132,6 +132,13 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
       await setReleaseSetting(t.db, { adminId: admin, key, value, status: 'approved' });
     }
   }
+  const turnOff = () =>
+    setReleaseSetting(t.db, {
+      adminId: admin,
+      key: keys.enabled.key,
+      value: false,
+      status: 'approved',
+    });
   async function manual() {
     const [plan] = await t.db
       .insert(plans)
@@ -160,6 +167,7 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
             { title: '마지막 날', start: 13, end: 15 },
           ].map(({ title, start, end }) => ({
             title,
+            respondFrom: at(start),
             startsAt: at(start),
             endsAt: at(end),
             updatedBy: admin,
@@ -177,13 +185,23 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
   }
 
   it('keeps the 14 day local schedule when generation is disabled and ignores cancelled or inactive rows', async () => {
+    await turnOff();
     const [event] = await calendar();
     const rule: SeriesRule = {
-      title: '통계 발표',
+      title: '{start} 통계 발표',
+      description: '매달 나오는 통계다.',
+      backgroundLinks: ['https://example.org/schedule'],
+      yesExplanation: '늘었다.',
+      noExplanation: '늘지 않았다.',
       yesCondition: '증가',
       noCondition: '유지',
       primarySource: { name: '통계', url: 'https://example.org/rate' },
-      tags: ['통계'],
+      fallbackSources: [],
+      fallbackCondition: '',
+      judgementAsOf: '처음 나온 값을 따른다.',
+      longDelayDays: 7,
+      delayHandling: '늦어지면 7일간 기다린다.',
+      tags: ['통계', '경제'],
     };
     const [source] = await t.db
       .insert(schema.allowedSources)
@@ -192,7 +210,6 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
         domain: 'example.org',
         categoryId,
         kind: 'official',
-        method: 'rss',
         expectedIntervalMinutes: 60,
         enabled: false,
       })
@@ -305,12 +322,7 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
         pending = runClaudeGeneration(t.db, input, { fake: false, apiKey: 'stub' });
         await waitForLockWaiter(t.db.$client, 'weekly request waits for ' + lock);
         if (lock === 'theme') {
-          await setReleaseSetting(t.db, {
-            adminId: admin,
-            key: keys.enabled.key,
-            value: false,
-            status: 'approved',
-          });
+          await turnOff();
         }
       });
       expect((await pending).status).toBe(lock === 'theme' ? 'disabled' : 'no_categories');
@@ -320,7 +332,7 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
   );
 
   it('holds manual suggestions to the selected eligible category and daily budget', async () => {
-    await configure(1);
+    await configure(0.1);
     const input = await manual();
     expect((await runClaudeGeneration(t.db, input, fake)).status).toBe('budget_blocked');
     await t.db

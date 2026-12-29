@@ -1,10 +1,14 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import {
   attachIssue,
+  matchesDuty,
   readCollectionSources,
+  readDutyEvents,
   schema,
+  servesDuty,
   type CollectionSource,
   type Db,
+  type DutyEvents,
 } from '@buddha/db';
 import {
   feedUrlOnDomain,
@@ -13,7 +17,7 @@ import {
   type UrgentIssueReason,
 } from '@buddha/shared';
 import { publicUrl } from '@buddha/shared/public-http';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, inArray, notInArray, sql } from 'drizzle-orm';
 import { collectEmergencyLink, collectSource } from './collect.js';
 import { collectionKeyReader } from './credentials.js';
 import {
@@ -45,24 +49,32 @@ const empty = (reason: UrgentIssueReason): Result => ({ issueIds: [], reason });
 // A concurrent scan owns its classification through attachment. Wait only for
 // recent receipts (the same two-minute handoff as attachIssue) and read the
 // published association in batches. No transaction spans the wait or repeats
-// a dispatch. Unattached archives with no receipt have nothing to wait for.
+// a dispatch. Unattached archives with no receipt have nothing to wait for, nor
+// has an article whose call failed or was too dear: a later scan tries it again.
 async function assignedIssues(db: Db, itemIds: string[], active: () => boolean) {
   const found = new Map<string, string>();
   let pending = itemIds;
   let delay = 25;
   while (pending.length && active()) {
     const rows = await db
-      .select({ itemId: items.id, issueId: reports.issueId, recent: runs.id })
+      .select({
+        itemId: items.id,
+        issueId: reports.issueId,
+        recent: exists(
+          db
+            .select({ id: runs.id })
+            .from(runs)
+            .where(
+              and(
+                eq(runs.itemId, items.id),
+                notInArray(runs.status, ['provider_error', 'budget_blocked']),
+                sql`coalesce(${runs.finishedAt}, ${runs.startedAt}) >= statement_timestamp() - interval '2 minutes'`,
+              ),
+            ),
+        ).mapWith(Boolean),
+      })
       .from(items)
       .leftJoin(reports, eq(reports.itemId, items.id))
-      .leftJoin(
-        runs,
-        and(
-          eq(runs.id, items.id),
-          eq(runs.kind, 'classification'),
-          sql`coalesce(${runs.finishedAt}, ${runs.startedAt}) >= statement_timestamp() - interval '2 minutes'`,
-        ),
-      )
       .where(inArray(items.id, pending));
     pending = [];
     for (const row of rows) {
@@ -76,8 +88,7 @@ async function assignedIssues(db: Db, itemIds: string[], active: () => boolean) 
   return found;
 }
 
-// Do not fetch feeds or classify archives overnight. An existing issue can
-// still be found by its attached headlines.
+// Overnight an existing issue can still be found by its attached headlines.
 async function localHeadlines(db: Db, term: string): Promise<Result> {
   const rows = await db
     .select({ issueId: reports.issueId })
@@ -174,15 +185,25 @@ async function fromFeeds(
   canonical: string | undefined,
   active: () => boolean,
   options: ClassifierConfig,
+  /**
+   * At night only articles about these events, and only from feeds approved for Claude. The answer
+   * is null when there are none, so that the caller looks through what is stored.
+   */
+  duty?: DutyEvents,
 ): Promise<Result | null> {
-  const { targets, approvals } = await db.transaction(
+  const { sources, approvals } = await db.transaction(
     async (tx) => ({
-      targets: (await readCollectionSources(tx)).filter(
-        (source) => !canonical || feedUrlOnDomain(canonical, source.domain),
-      ),
+      sources: await readCollectionSources(tx),
       approvals: new Map((await readFeedApprovals(tx)).map((row) => [row.sourceId, row])),
     }),
     { isolationLevel: 'repeatable read', accessMode: 'read only' },
+  );
+  const targets = sources.filter(
+    (source) =>
+      (!canonical || feedUrlOnDomain(canonical, source.domain)) &&
+      (!duty ||
+        (approvals.get(source.id)?.feedUrl === source.feedUrl &&
+          servesDuty(duty, source.category?.id ?? null))),
   );
   const keyFor = collectionKeyReader();
   const { kept, add, localOnly } = matchesBuffer(db);
@@ -196,9 +217,11 @@ async function fromFeeds(
         db,
         source.id,
         (observed, body, redirected) => {
-          const match = canonical
-            ? observed.canonicalUrl === canonical
-            : fold(observed.title).includes(keyword) || fold(body).includes(keyword);
+          const match =
+            (canonical
+              ? observed.canonicalUrl === canonical
+              : fold(observed.title).includes(keyword) || fold(body).includes(keyword)) &&
+            (!duty || matchesDuty(duty, observed, body));
           if (match && active()) {
             // The request is not linked to its issue until after classification
             // and drafting. Pass only this bit to the local failure monitor.
@@ -266,6 +289,7 @@ async function fromFeeds(
     return archived ? localLink(db, archived.id, active) : empty('collection_failed');
   }
   if (!kept.length && !localOnly.size) {
+    if (duty && !failed) return null;
     return empty(failed ? 'collection_failed' : fetched ? 'no_match' : 'unavailable');
   }
 
@@ -274,6 +298,8 @@ async function fromFeeds(
   const ids = new Set<string>();
   const reasons = new Map<string, UrgentIssueReason | null>();
   const pending = new Map<string, number>();
+  // Why the articles that got no issue yet still wait. A later scan tries them again.
+  let waiting: UrgentIssueReason | undefined;
   function assign(id: string, index: number, failure?: UrgentIssueReason) {
     const { input } = kept[index]!;
     if (!input.review || input.redirected || input.review.feedUrl !== input.source.feedUrl) {
@@ -292,15 +318,21 @@ async function fromFeeds(
       const itemId = input.observed.id;
       localOnly.delete(itemId);
       let failure: UrgentIssueReason | undefined;
-      const id = await triageItem(db, itemId, input, (classification) => {
-        if (classification === 'skipped_budget') failure = 'budget_blocked';
-        if (classification === 'skipped_disabled' || classification === 'skipped_no_categories')
+      const id = await triageItem(db, itemId, input, (outcome) => {
+        if (outcome === 'skipped_budget') failure = 'budget_blocked';
+        if (
+          outcome === 'stopped' ||
+          outcome === 'skipped_disabled' ||
+          outcome === 'skipped_no_categories'
+        )
           failure = 'unavailable';
-        if (classification === 'failed' || classification === 'skipped_invalid')
-          failure = 'draft_failed';
+        if (outcome === 'failed' || outcome === 'skipped_invalid') failure = 'draft_failed';
       });
       if (id) assign(id, index, failure);
-      else pending.set(itemId, index);
+      else {
+        pending.set(itemId, index);
+        waiting ??= failure;
+      }
     }
     const assigned = await assignedIssues(db, [...pending.keys(), ...localOnly], active);
     for (const [itemId, index] of pending) {
@@ -314,20 +346,27 @@ async function fromFeeds(
         reasons.set(id, 'not_approved');
       }
     }
-    await drafts.finish((id, attempt) => {
-      if (attempt.status === 'succeeded') reasons.delete(id);
-      else if (attempt.status === 'budget_blocked') reasons.set(id, 'budget_blocked');
-      else if (attempt.status === 'deferred') {
-        if (attempt.scope === 'scan') reasons.set(id, 'unavailable');
-      } else reasons.set(id, 'draft_failed');
-    });
+    await drafts.finish(
+      (id, attempt) => {
+        if (attempt.status === 'succeeded') reasons.delete(id);
+        else if (attempt.status === 'budget_blocked') reasons.set(id, 'budget_blocked');
+        else if (attempt.status === 'deferred') {
+          if (attempt.scope === 'scan') reasons.set(id, 'unavailable');
+        } else reasons.set(id, 'draft_failed');
+      },
+      duty && (await readDutyEvents(db, new Date())),
+    );
   } catch {
     // Attachments and draft settlements commit independently. Keep earlier
     // matches and receipts, and never retry a possibly dispatched provider call.
     if (!ids.size) return empty('collection_failed');
     return { issueIds: [...ids], reason: 'collection_failed', reasons };
   }
-  if (!ids.size) return empty(failed ? 'collection_failed' : 'unavailable');
+  if (!ids.size && canonical && waiting) {
+    const [deferredItemId] = pending.keys();
+    return { ...empty('archive_pending'), deferredItemId: deferredItemId! };
+  }
+  if (!ids.size) return empty(failed ? 'collection_failed' : (waiting ?? 'unavailable'));
   // An exact link completes the request regardless of other feeds on the
   // same domain. A keyword search remains incomplete across publishers.
   const partial = failed && !canonical;
@@ -357,7 +396,17 @@ export async function collectUrgentIssue(
     if (!canonical) return empty('collection_failed');
   } else if (!keyword) return empty('no_match');
 
-  if (!open()) return canonical ? adminLink(db, input, active) : localHeadlines(db, keyword);
+  if (!open()) {
+    // A draft made at night has a reviewer only while an admin is on duty for its event.
+    const duty = await readDutyEvents(db, new Date());
+    if (duty.length) {
+      const result = await fromFeeds(db, keyword, canonical, active, options, duty);
+      if (!active()) return { issueIds: result?.issueIds ?? [], reason: 'expired' };
+      // As by day, a failed feed keeps its link: a manual fetch would claim the URL.
+      if (result) return result;
+    }
+    return canonical ? adminLink(db, input, active) : localHeadlines(db, keyword);
+  }
   const result = await fromFeeds(db, keyword, canonical, daytime, options);
   if (!active()) return { issueIds: result?.issueIds ?? [], reason: 'expired' };
   if (!open()) return { issueIds: result?.issueIds ?? [], reason: 'outside_hours' };

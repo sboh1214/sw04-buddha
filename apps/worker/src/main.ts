@@ -6,9 +6,8 @@ import { Redis } from 'ioredis';
 import { waitForDb } from './db-ready.js';
 import { getEnv } from './env.js';
 import { startHealthServer, type HealthServer } from './health.js';
-import { CLAUDE_TIMEOUT_MS } from './jobs/claude-provider.js';
 import { createProcessor } from './jobs/index.js';
-import { LEDGER_AUDIT_QUERY_TIMEOUT_MS } from './jobs/ledger-audit.js';
+import { LEDGER_AUDIT_QUERY_TIMEOUT_MS } from './jobs/reconciliation.js';
 import { logger } from './logger.js';
 import {
   createEnqueueMarketMakerRecall,
@@ -27,6 +26,7 @@ import {
   QUEUE_NAMES,
 } from './queues.js';
 import { createPublisher, createPublisherRedis } from './realtime.js';
+import { SHUTDOWN_TIMEOUT_MS, stopGenerationAfterDrain } from './shutdown.js';
 import {
   CHECK_TICK_LEASE_TTL_MS,
   CHECK_TICK_QUERY_TIMEOUT_MS,
@@ -35,9 +35,6 @@ import {
 } from './tick/check-tick.js';
 import { createCheckTickChecks } from './tick/checks.js';
 import { createLeaseRedis, createRedisLeaderLease } from './tick/leader-lease.js';
-
-// Drain one in-flight generation call and allow time to settle its usage before exit.
-const SHUTDOWN_TIMEOUT_MS = CLAUDE_TIMEOUT_MS + 15_000;
 
 function describeRedis(url: string): { host: string; db: string } {
   const parsed = new URL(url);
@@ -54,6 +51,7 @@ interface Handles {
   queues: Queue[];
   workers: Worker[];
   collectionDrain: AbortController;
+  generationStop: AbortController;
   checkTick: CheckTick;
   tickDb: Db;
   /** null when no check is registered: the tick then takes no lease. */
@@ -125,11 +123,16 @@ async function main(): Promise<void> {
   const enqueueMarketMaker = createEnqueueMarketMaker(queueByName.maker, logger);
   const enqueueMarketMakerRecall = createEnqueueMarketMakerRecall(queueByName.markets, logger);
   const collectionDrain = new AbortController();
+  const generationStop = new AbortController();
   const processor = createProcessor({
     collectionDrain: collectionDrain.signal,
     db,
     auditDb,
-    generation: { apiKey: env.ANTHROPIC_API_KEY, fake: env.CLAUDE_FAKE_RESPONSES },
+    generation: {
+      apiKey: env.ANTHROPIC_API_KEY,
+      fake: env.CLAUDE_FAKE_RESPONSES,
+      signal: generationStop.signal,
+    },
     publish,
     // #152: a confirmation's `market.finalize`, on the queue the workers below consume.
     enqueueFinalize: createEnqueueFinalize(queueByName.markets, logger),
@@ -216,10 +219,10 @@ async function main(): Promise<void> {
   // parks the same way.
   //
   // Except for outbound jobs, this gates the probe only: workers are already consuming, and a scan
-  // that runs while we wait fails and is retried exactly as before (A-M5-15). `db` only, not
-  // `auditDb` — same DATABASE_URL, so probing it would prove the same server twice while
-  // holding the audit pool's single slot. It is a fact about BOOT: a Postgres that dies later
-  // leaves this flag at 200 (Q-M5-11).
+  // that runs while we wait fails and is retried (A-M5-15). `db` only, not `auditDb` — same
+  // DATABASE_URL, so probing it would prove the same server twice while holding the audit pool's
+  // single slot. It is a fact about BOOT: a Postgres that dies later leaves this flag at 200
+  // (Q-M5-11).
   const dbReady = await waitForDb(() => db.execute(sql`select 1`), { logger });
 
   logger.info(
@@ -237,6 +240,7 @@ async function main(): Promise<void> {
 
   const shutdown = installShutdownHandlers({
     collectionDrain,
+    generationStop,
     health,
     redis,
     publishRedis,
@@ -278,6 +282,8 @@ function installShutdownHandlers(handles: Handles) {
       process.exit(1);
     }, SHUTDOWN_TIMEOUT_MS);
     forceExit.unref();
+    // Part of that time, so that the rest is enough to settle an aborted call.
+    stopGenerationAfterDrain(handles.generationStop);
 
     // Each step runs to completion even if an earlier one rejects: the shared
     // connection must always be closed, otherwise its socket keeps the event

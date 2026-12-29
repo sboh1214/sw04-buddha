@@ -1,7 +1,6 @@
 import { clockTimestamp, marketMakerAccountId, schema, type Db } from '@buddha/db';
 import {
   LIVE_ORDER_STATUSES,
-  runsM15Rules,
   type OrderSide,
   type OrderStatus,
   type Outcome,
@@ -22,8 +21,6 @@ export interface TickMarket {
   readonly id: string;
   readonly status: (typeof TICK_MARKET_STATUSES)[number];
   readonly closeAt: Date;
-  /** `runsM15Rules` of its current liquidity version (#410, ADR-0232); false with none. */
-  readonly m15Rules: boolean;
   readonly runtime: Pick<
     RuntimeRow,
     | 'desiredEnabled'
@@ -52,8 +49,8 @@ export interface TickBotOrder {
   readonly filledQty: number;
   readonly arrivalSeq: number;
   readonly createdAt: Date;
-  /** The order's own DB deadline (#424), or null if it has no lifetime. */
-  readonly expiresAt: Date | null;
+  /** The order's own DB deadline (#424). Every bot order has one. */
+  readonly expiresAt: Date;
 }
 
 export interface TickMarketSet {
@@ -67,20 +64,16 @@ export interface TickMarketSet {
 /**
  * Loads the tick's market set with set-level reads — never a query per market (#416): the
  * database clock, every market in TICK_MARKET_STATUSES that has a market maker runtime (a bot
- * allocation, ADR-0124) with its runtime and its 'M15 운영 규칙' 표시, and, when `botOrders`, the
- * 운영 마켓메이커's account and its live orders of those markets — four statements at most. All in
- * one REPEATABLE READ READ ONLY transaction, so the reads agree with each other and Postgres
- * refuses any write in it (ADR-0234 결정 4).
- *
- * Every market with a bot is in the set, marked or not: the tick is infrastructure and each check
- * decides its own scope — a per-market M15 rule reads `m15Rules` (ADR-0215 결정 7 '적용 범위').
- * Markets without a runtime (no bot) are not.
+ * allocation, ADR-0124) with its runtime, and, when `botOrders`, the 운영 마켓메이커's account and
+ * its live orders of those markets — four statements at most. All in one REPEATABLE READ READ ONLY
+ * transaction, so the reads agree with each other and Postgres refuses any write in it (ADR-0234
+ * 결정 4). A market without a runtime (no bot) is not in the set.
  */
 export async function loadTickMarketSet(
   db: Db,
   options: { botOrders: boolean },
 ): Promise<TickMarketSet> {
-  const { markets, marketLiquidityVersions: versions, marketMakerRuntime: runtime } = schema;
+  const { markets, marketMakerRuntime: runtime } = schema;
   return db.transaction(
     async (tx) => {
       const now = await clockTimestamp(tx);
@@ -89,7 +82,6 @@ export async function loadTickMarketSet(
           id: markets.id,
           status: markets.status,
           closeAt: markets.closeAt,
-          m15Rules: versions.m15Rules,
           desiredEnabled: runtime.desiredEnabled,
           state: runtime.state,
           generation: runtime.generation,
@@ -99,13 +91,6 @@ export async function loadTickMarketSet(
         })
         .from(runtime)
         .innerJoin(markets, eq(markets.id, runtime.marketId))
-        .leftJoin(
-          versions,
-          and(
-            eq(versions.marketId, markets.id),
-            eq(versions.version, markets.currentLiquidityVersion),
-          ),
-        )
         .where(inArray(markets.status, [...TICK_MARKET_STATUSES]))
         .orderBy(asc(markets.id));
       const ordersByMarket = options.botOrders ? await readBotOrders(tx) : null;
@@ -115,7 +100,6 @@ export async function loadTickMarketSet(
           id: row.id,
           status: row.status as TickMarket['status'],
           closeAt: row.closeAt,
-          m15Rules: runsM15Rules(row.m15Rules === null ? null : { m15Rules: row.m15Rules }),
           runtime: {
             desiredEnabled: row.desiredEnabled,
             state: row.state,
@@ -176,8 +160,9 @@ async function readBotOrders(tx: ReadTx): Promise<Map<string, TickBotOrder[]>> {
     .orderBy(asc(orders.marketId), asc(orders.arrivalSeq));
   for (const row of rows) {
     const list = byMarket.get(row.marketId);
-    if (list) list.push(row);
-    else byMarket.set(row.marketId, [row]);
+    const order = { ...row, expiresAt: row.expiresAt! };
+    if (list) list.push(order);
+    else byMarket.set(row.marketId, [order]);
   }
   return byMarket;
 }

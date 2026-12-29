@@ -2,7 +2,7 @@
  * market.finalize integration test (PLAN M5 AC 3, ADR-0046 정산 단계; resolved → settling →
  * settled, ADR-0093 decision 1 items 1 and 14) against the docker `test` profile: the database
  * through the packages/db harness, Redis through TEST_REDIS_URL. Skips when either is unset,
- * exactly like ledger-audit.test.ts.
+ * exactly like reconciliation.test.ts.
  *
  * Holders are made by #118's pair mint (`mintTestPairs`: two buy locks and one
  * `applyPairMintFill`): the person's position and the 운영 마켓메이커's opposite one, each buyer's
@@ -49,7 +49,7 @@ import {
   passMarketClose,
   placeTestOrder,
   plantNotificationInsertFailure,
-  recordLegacyCorrectionForTest,
+  recordUnboundCorrectionForTest,
   resolveMarketNow,
   testDbUrls,
   withLedgerGuardsOff,
@@ -70,9 +70,9 @@ import { Redis } from 'ioredis';
 import { pino, type Logger } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createPublisher, createPublisherRedis, type Publish } from '../realtime.js';
-import { runLedgerAudit } from './ledger-audit.js';
 import { closeMarket } from './market-close.js';
 import { finalizeDueMarkets, finalizeMarket, type FinalizeResult } from './market-finalize.js';
+import { reconcileLedger } from './reconciliation.js';
 
 // hasTestDb() loads the root .env first, so TEST_REDIS_URL is visible after it.
 const hasTestInfra = hasTestDb() && Boolean(process.env.TEST_REDIS_URL);
@@ -142,6 +142,17 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
       { write: (line: string) => logs.push(JSON.parse(line) as Record<string, unknown>) },
     );
   });
+
+  /** The nightly audit's run over every account and the total supply (reconciliation.ts). */
+  const auditBooks = () =>
+    reconcileLedger(t.db, () => Promise.resolve(), pino({ level: 'silent' }));
+
+  async function expectBooksBalanced(): Promise<void> {
+    const { checked, mismatches, failures } = await auditBooks();
+    expect(checked).toBeGreaterThan(0);
+    expect(mismatches).toEqual([]);
+    expect(failures).toEqual([]);
+  }
 
   /**
    * A market confirmed `result` at `resolvedAt` (default a minute ago), as the worker's
@@ -244,13 +255,13 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
 
   /**
    * Repairs the owner-created collateral incident in these settlement tests. The correction
-   * ledger is explicitly a pre-0065/owner fixture; production #93 corrections require the real
-   * failure, fixed candidate and two-admin approval (covered by the correction suites).
+   * ledger is explicitly an owner fixture; production #93 corrections require the real
+   * failure, fixed candidate and approval (covered by the correction suites).
    */
   async function correctCollateral(marketId: string, amountCoin: bigint) {
     const requestId = randomUUID();
     await fundTestTreasury(t.db, amountCoin);
-    await recordLegacyCorrectionForTest({
+    await recordUnboundCorrectionForTest({
       amountCoin,
       from: { kind: 'treasury' },
       to: collateralOf(marketId),
@@ -262,7 +273,7 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
 
   /** Simulates a collateral error without inventing contracts outside the pair ledger. */
   async function drainCollateral(marketId: string, amountCoin: bigint) {
-    await recordLegacyCorrectionForTest({
+    await recordUnboundCorrectionForTest({
       amountCoin,
       from: collateralOf(marketId),
       to: { kind: 'treasury' },
@@ -769,12 +780,7 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
         ledgerEntryId: null,
       });
       // --- the books still balance (PLAN 5.6): every payout has its ledger row -----------
-      const audit = await runLedgerAudit(t.db);
-      // Four holders, the two markets' creators, the treasury, and each market's collateral and
-      // 마켓메이커 자금, plus the six request/approval admins of the real treasury issuances.
-      expect(audit.checked).toBe(19);
-      expect(audit.mismatches).toEqual([]);
-      expect(audit.recorded).toBe(0);
+      await expectBooksBalanced();
     } finally {
       await subscriber.quit();
     }
@@ -931,8 +937,9 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
   it('pays a holder whose total left its ledger and settles the market, the gap kept (#73 10항)', async () => {
     // ADR-0107 결정 2 #73 10항: an account mismatch refuses that account's new orders only, and
     // its settlement payout still lands — the market's one payout transaction does not stall in
-    // SETTLING on it. The payout moves the buckets and the ledger total together (migration 0060),
-    // so the gap an owner-level write left stays for #93's 대사 정정 and the audit.
+    // SETTLING on it. The payout moves the buckets and the ledger total together
+    // (`balances_keep_ledger_gap`), so the gap an owner-level write left stays for #93's 대사 정정 and
+    // the audit.
     const market = await resolved('YES');
     const alice = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
     await hold({
@@ -959,9 +966,19 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
     });
     expectLedgerChain(await ledgerOf(alice), 10_500n);
     expect((await balanceOf(bob)).availableCoin).toBe(10_000n - 250n + 500n);
-    const audit = await runLedgerAudit(t.db);
-    expect(audit.mismatches).toEqual([
-      expect.objectContaining({ userId: alice, differenceCoin: 25n, ledgerCoinMismatch: false }),
+    const audit = await auditBooks();
+    expect(audit.mismatches.filter((check) => check.scope !== 'supply')).toEqual([
+      expect.objectContaining({
+        userId: alice,
+        findings: [
+          {
+            code: 'account_balance',
+            detail: expect.any(String) as unknown,
+            expected: '10500',
+            actual: '10525',
+          },
+        ],
+      }),
     ]);
   });
 
@@ -1063,24 +1080,23 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
   it.each(MARKET_STATUSES.filter((status) => status !== 'resolved' && status !== 'settling'))(
     'skips a %s market: only a judged (resolved or settling) market is settled',
     async (status) => {
-      // A PROVISIONAL market has its published result (migration 0055, #152), a settled one too.
+      // A PROVISIONAL market has its published result (#152), a settled one too.
       const market = await createMarket(t.db, {
-        // A scheduled market cannot acquire positions through the real open gate (#72).
-        // Build that deliberately stray holding while open, then put it in the status whose
-        // settlement refusal this test exercises. No opening event or guessed settings.
-        status: status === 'scheduled' ? 'open' : status,
+        status,
         resolvedResult: status === 'settled' || status === 'provisional' ? 'YES' : null,
       });
       const alice = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
-      await hold({
-        userId: alice,
-        marketId: market.id,
-        outcome: 'YES',
-        qty: 10,
-        costBasisCoin: 500n,
-      });
-      if (status === 'scheduled') {
-        await t.db.update(schema.markets).set({ status }).where(eq(schema.markets.id, market.id));
+      // Nobody holds anything of a market that has not opened, nor of a cancelled one: only a
+      // market without a fill is cancelled.
+      const held = !['draft', 'review', 'scheduled', 'cancelled'].includes(status);
+      if (held) {
+        await hold({
+          userId: alice,
+          marketId: market.id,
+          outcome: 'YES',
+          qty: 10,
+          costBasisCoin: 500n,
+        });
       }
       const stepsBefore = await stepsOf(market.id);
 
@@ -1091,8 +1107,13 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
       });
       expect((await marketRow(market.id)).status).toBe(status);
       expect(await eventsOf(market.id)).toEqual([]);
-      expect((await balanceOf(alice)).availableCoin).toBe(9_500n);
-      expect(await positionOf(alice, market.id, 'YES')).toMatchObject({ qty: 10, settled: false });
+      expect((await balanceOf(alice)).availableCoin).toBe(held ? 9_500n : 10_000n);
+      if (held) {
+        expect(await positionOf(alice, market.id, 'YES')).toMatchObject({
+          qty: 10,
+          settled: false,
+        });
+      }
       // A skip is not an attempt: no step row is written or touched (a settled market keeps its
       // done row; the others have none).
       expect(await stepsOf(market.id)).toEqual(stepsBefore);
@@ -1100,8 +1121,12 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
     },
   );
 
-  it('fails loudly — and rolls back — on a settling market without a result, and records it', async () => {
-    const market = await createMarket(t.db, { status: 'settling', resolvedResult: null });
+  it('fails loudly — and rolls back — on a settling market whose judgement is missing, and records it', async () => {
+    const market = await createMarket(t.db, {
+      status: 'settling',
+      resolvedResult: 'YES',
+      judgementVersion: 1,
+    });
     const alice = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
     await hold({
       userId: alice,
@@ -1112,7 +1137,7 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
     });
 
     await expect(finalizeMarket(t.db, market.id, publish, logger)).rejects.toThrow(
-      `Market ${market.id} is settling without a result`,
+      `Market ${market.id} settlement: approved judgement does not match the final result`,
     );
     // Nothing settled as a loser by default: the row and the market are as they were.
     expect(await positionOf(alice, market.id, 'YES')).toMatchObject({
@@ -1129,7 +1154,7 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
         status: 'failed',
         attempts: 1,
         completedAt: null,
-        lastError: `Market ${market.id} is settling without a result`,
+        lastError: `Market ${market.id} settlement: approved judgement does not match the final result`,
       }),
     ]);
     expect(logs).toEqual([]);
@@ -1226,7 +1251,7 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
     expect(await ledgerOf(alice)).toEqual(ledger);
     expect(await recordsOf(market.id)).toEqual(records);
     expect(await settledNoticesOf(alice)).toHaveLength(1);
-    expect((await runLedgerAudit(t.db)).mismatches).toEqual([]);
+    await expectBooksBalanced();
   });
 
   describe('수신 설정 (#56, ADR-0162; 52-22·52-23)', () => {
@@ -1289,7 +1314,7 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
       // Bob's position closed (paid 0: no balance moved); no inbox signal.
       expect(typesTo(published, bob)).toEqual(['user:position']);
       expect(typesTo(published, watcher)).toEqual([]);
-      expect((await runLedgerAudit(t.db)).mismatches).toEqual([]);
+      await expectBooksBalanced();
     });
 
     it('records a VOID payout for a holder whose 시장 is off and tells it nothing (52-23 무효 지급 포함)', async () => {
@@ -1466,7 +1491,7 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
       expectLedgerChain(await ledgerOf(bob), 10_250n);
       expectLedgerChain(await ledgerOf(alice), 10_500n);
       expect(await coinOf(collateralOf(market.id))).toBe(0n);
-      expect((await runLedgerAudit(t.db)).recorded).toBe(0);
+      await expectBooksBalanced();
     } finally {
       await subscriber.quit();
     }
@@ -1608,13 +1633,8 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
     expect(await recordsOf(market.id)).toEqual([]);
   });
 
-  it('pays a legacy market with a NULL judgement version once under concurrent finalize jobs', async () => {
-    const market = await createMarket(t.db, {
-      status: 'resolved',
-      resolvedResult: 'VOID',
-      resolvedAt: new Date(),
-      judgementVersion: null,
-    });
+  it('pays a market once under concurrent finalize jobs', async () => {
+    const market = await resolved('VOID');
     const alice = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
     await hold({ userId: alice, marketId: market.id, outcome: 'YES', qty: 2, costBasisCoin: 60n });
     const results = await Promise.all([
@@ -1625,14 +1645,14 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
     expect((await balanceOf(alice)).availableCoin).toBe(1_040n);
     const records = await recordsOf(market.id);
     expect(records).toHaveLength(2);
-    expect(records.every((record) => record.judgementVersion === null)).toBe(true);
+    expect(records.every((record) => record.judgementVersion === 1)).toBe(true);
     const payouts = (await ledgerOf(alice)).filter((entry) => entry.type === 'SETTLEMENT_PAYOUT');
     expect(payouts).toHaveLength(1);
     const [entry] = await t.db
       .select()
       .from(schema.ledgerEntries)
       .where(eq(schema.ledgerEntries.id, payouts[0]!.id));
-    expect(entry?.idempotencyKey).toBe(ledgerKeys.settlement(market.id, null, alice, 'YES'));
+    expect(entry?.idempotencyKey).toBe(ledgerKeys.settlement(market.id, 1, alice, 'YES'));
     expect(await stepsOf(market.id)).toEqual([
       expect.objectContaining({ status: 'done', attempts: 1 }),
     ]);
@@ -1763,9 +1783,8 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
     expect(await positionsOf(market.id)).toEqual(before.positions);
     expect(await marketRow(market.id)).toMatchObject({ status: 'settling', settledAt: null });
 
-    // Once the lock is released (#93's recovery of a held market, or #178's cancel — before the
-    // close, or of a leftover in a market closed before #120, ADR-0115 10-14), a rerun settles
-    // and pays. The close expires every other market's resting sell (#120): the next case.
+    // Once the lock is released (#93's recovery of a held market, or #178's cancel), a rerun
+    // settles and pays. The close expires every other market's resting sell (#120): the next case.
     await t.db.transaction((tx) =>
       releaseForOrder(tx, { marketId: market.id, ownerId: alice, lock: sell }),
     );
@@ -1782,7 +1801,7 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
     expect(await stepsOf(market.id)).toEqual([
       expect.objectContaining({ step: 'coin', status: 'done', attempts: 2 }),
     ]);
-    expect((await runLedgerAudit(t.db)).recorded).toBe(0);
+    await expectBooksBalanced();
     expect(logs).toEqual([]);
   });
 
@@ -1830,7 +1849,7 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
       settled: true,
     });
     expect((await balanceOf(alice)).availableCoin).toBe(before + 500n);
-    expect((await runLedgerAudit(t.db)).recorded).toBe(0);
+    await expectBooksBalanced();
     expect(logs).toEqual([]);
     expect(await marketStatsOf(t.db, market.id)).toEqual(stats);
   });
@@ -1915,7 +1934,8 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
     // A broken market invariant must remain visible even when every payment step is done.
     const market = await createMarket(t.db, {
       status: 'settling',
-      resolvedResult: null,
+      resolvedResult: 'YES',
+      judgementVersion: 1,
       settlementSteps: false,
     });
     const done = await createSettlementStep(t.db, {
@@ -1927,7 +1947,7 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
     const seam = seamed({});
 
     await expect(finalizeMarket(seam.db, market.id, publish, logger)).rejects.toThrow(
-      `Market ${market.id} is settling without a result`,
+      `Market ${market.id} settlement: approved judgement does not match the final result`,
     );
     expect(seam.inserts).toBe(1);
     expect(await stepsOf(market.id)).toEqual([
@@ -1935,7 +1955,7 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
         status: 'done',
         completedAt: done.completedAt,
         attempts: 2,
-        lastError: `Market ${market.id} is settling without a result`,
+        lastError: `Market ${market.id} settlement: approved judgement does not match the final result`,
       }),
     ]);
     expect(logs).toEqual([]);
@@ -2040,7 +2060,7 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
         settledNotice(market, 'YES', '400', result.settledAt),
       ]);
 
-      expect((await runLedgerAudit(t.db)).recorded).toBe(0);
+      await expectBooksBalanced();
     } finally {
       await subscriber.quit();
     }
@@ -2362,7 +2382,7 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
     expect(await stepsOf(market.id)).toEqual([
       expect.objectContaining({ status: 'done', attempts: 2, lastError: message }),
     ]);
-    expect((await runLedgerAudit(t.db)).recorded).toBe(0);
+    await expectBooksBalanced();
     await expect(finalizeMarket(t.db, market.id, record, logger)).resolves.toMatchObject({
       outcome: 'skipped',
     });
@@ -2460,7 +2480,7 @@ describe.skipIf(!hasTestInfra)('market.finalize (integration)', () => {
       failed: 0,
       failures: [],
     });
-    expect((await runLedgerAudit(t.db)).recorded).toBe(0);
+    await expectBooksBalanced();
   });
 
   it('scan: a market whose settlement fails is reported and recorded, and the markets after it still settle', async () => {

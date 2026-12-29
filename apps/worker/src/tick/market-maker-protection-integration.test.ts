@@ -1,7 +1,6 @@
 import {
   approveMarketMakerTrial,
   clockTimestamp,
-  enterMarketMakerProtection,
   readAdminMarketMakerOperation,
   readLiveBook,
   readMarketMakerRuntime,
@@ -12,6 +11,7 @@ import {
   connectTestDb,
   createOpenedMarket,
   createUser,
+  enterTestProtection,
   hasTestDb,
   openOrderIntake,
   placeTestOrder,
@@ -45,12 +45,10 @@ describe.skipIf(!hasTestDb())('market maker protection on the worker tick (#419,
   const logger = pino({ level: 'silent' });
   const open = () =>
     createOpenedMarket(t.db, {
-      m15Rules: true,
       liquiditySettings: {
         budgetCoin: 10_000n,
         maxLossCoin: 5_000n,
         b: 100_000,
-        levels: 3,
         quantity: 10,
         safetyTicks: 1,
       },
@@ -149,15 +147,8 @@ describe.skipIf(!hasTestDb())('market maker protection on the worker tick (#419,
     const { market } = await open();
     const marketId = market.id;
     const runtime = (await readMarketMakerRuntime(t.db, marketId))!;
-    await t.db.transaction((tx) =>
-      enterMarketMakerProtection(tx, {
-        marketId,
-        liquidityVersion: runtime.lastConfigVersion,
-        controlGeneration: runtime.controlGeneration,
-        reason: 'directional_flow',
-      }),
-    );
-    const { operation } = await t.db.transaction(async (tx) =>
+    await enterTestProtection(t.db, marketId, 'directional_flow');
+    const operation = await t.db.transaction(async (tx) =>
       readAdminMarketMakerOperation(
         tx,
         market,
@@ -171,7 +162,7 @@ describe.skipIf(!hasTestDb())('market maker protection on the worker tick (#419,
         adminId,
         baseVersion: runtime.lastConfigVersion,
         baseControlGeneration: String(runtime.controlGeneration),
-        incidentKey: operation!.incidentKey!,
+        incidentKey: operation.incidentKey!,
         reason: '보호 사유 및 자산 확인',
       }),
     );

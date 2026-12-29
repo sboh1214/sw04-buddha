@@ -5,6 +5,7 @@ import {
   lockMarket,
   openScheduledMarket,
   schema,
+  withTransactionRetry,
   type Db,
   type OpenSkipReason,
   type MarketMakerOpenAttemptContext,
@@ -66,7 +67,9 @@ export async function openMarket(
   let attempt: MarketMakerOpenAttemptContext | null = null;
   let result: OpenResult;
   try {
-    result = await db.transaction(async (tx): Promise<OpenResult> => {
+    // An opening locks every bot setting: a deadlock with a writer of them starts it again.
+    result = await withTransactionRetry(db, async (tx): Promise<OpenResult> => {
+      attempt = null;
       await lockMarket(tx, marketId);
       const [current] = await tx
         .select()
@@ -132,10 +135,9 @@ export async function openMarket(
 
 /**
  * The per-minute safety net (#21, ADR-0100), the close scan's pattern (market-close.ts): opens
- * every SCHEDULED market with a current liquidity version whose scheduled open has come and whose
- * close is still ahead, each in its own transaction and each failure caught (`runScan`), so one
- * market's rejection rolls back that market alone and the rest of the batch still runs. It opens
- * a market whose delayed job was lost —
+ * every SCHEDULED market whose scheduled open has come and whose close is still ahead, each in its
+ * own transaction and each failure caught (`runScan`), so one market's rejection rolls back that
+ * market alone and the rest of the batch still runs. It opens a market whose delayed job was lost —
  * Redis restarted, the API's best-effort add failed after COMMIT, or a job that reached a worker
  * without this handler and failed — on a subsequent bounded scan.
  *
@@ -143,17 +145,13 @@ export async function openMarket(
  * at most MARKET_SCAN_BATCH_MAX per run. Funding waits, holds and economic failures rotate to
  * the back instead of permanently occupying the prefix. Every eligible market is reconsidered
  * without inventing funding; overlapping scans still re-check under the per-market lock.
- * The close is in the WHERE, not only in the re-check: a SCHEDULED
- * market whose close has passed waits for an admin indefinitely (`close_passed`) — or, a seed 개장
- * 예정 market (ADR-0210), for the close scan's withdraw — and read here it
- * would be locked and skipped every minute while holding a slot at the head of the batch ahead of
- * the markets actually due. The current liquidity version is also joined before the limit:
- * unconfigured legacy markets must wait for an admin without starving configured markets behind
- * them. The exact market/version join uses the version table's primary key, not any historical
- * setting. No index of its own (no migration, ADR-0100): the SCHEDULED set is the approved markets
- * waiting to open, small, and `markets_status_close_at_idx` serves the status and
- * close prefix. The candidate list is a plain read; `openMarket` re-checks everything under the
- * lock, so a market that opened or moved between the read and its turn counts as skipped.
+ * The close is in the WHERE, not only in the re-check: a SCHEDULED market whose close has passed
+ * waits for an admin indefinitely (`close_passed`), and read here it would be locked and skipped
+ * every minute while holding a slot at the head of the batch ahead of the markets actually due. No
+ * index of its own (ADR-0100): the SCHEDULED set is the approved markets waiting to open, small, and
+ * `markets_status_close_at_idx` serves the status and close prefix. The candidate list is a plain
+ * read; `openMarket` re-checks everything under the lock, so a market that opened or moved between
+ * the read and its turn counts as skipped.
  */
 export async function openDueMarkets(
   db: Db,
@@ -163,13 +161,6 @@ export async function openDueMarkets(
   const due = await db
     .select({ id: schema.markets.id })
     .from(schema.markets)
-    .innerJoin(
-      schema.marketLiquidityVersions,
-      and(
-        eq(schema.marketLiquidityVersions.marketId, schema.markets.id),
-        eq(schema.marketLiquidityVersions.version, schema.markets.currentLiquidityVersion),
-      ),
-    )
     .leftJoin(
       schema.marketMakerOpenAttempts,
       eq(schema.marketMakerOpenAttempts.marketId, schema.markets.id),

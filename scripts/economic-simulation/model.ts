@@ -11,10 +11,9 @@ import {
   orderIntakeLock,
   orderRemainingLock,
   planRiskIntakeMatch,
-  quoteLadder,
-  planBotQuotes,
   reconcileBotQuotes,
   referencePriceCoin,
+  riskStage,
   type BookOrder,
   type BotBook,
   type LiveBotOrder,
@@ -37,6 +36,7 @@ import {
   type ScenarioCase,
   type TapeEvent,
 } from './inputs.ts';
+import { levelLadder, planBotQuotes } from './planner.ts';
 
 export const json = (value: unknown) =>
   JSON.stringify(value, (_key, value: unknown) =>
@@ -404,8 +404,10 @@ export class Economy {
       const planned = planRiskIntakeMatch(raw, terms, this.candidate.protectionTicks, owner, {
         book: this.botBook(m),
         limits: limitsOf(this.candidate),
+        supplyCaps: { increaseQty: this.candidate.quantity, decreaseQty: this.candidate.quantity },
       });
-      if (planned.kind !== 'planned')
+      if (planned.kind === 'bot_post_only_rejected') value = declined('post_only');
+      else if (planned.kind !== 'planned')
         value = declined(planned.reason, planned.protectedLimitPriceCoin);
       else {
         const { plan } = planned;
@@ -525,7 +527,7 @@ export class Economy {
     m.stats.refreshes++;
     this.burn(m);
     const held = this.botBook(m);
-    const ladder = quoteLadder(held.noQty - held.yesQty, this.candidate, CONTRACT_TERMS);
+    const ladder = levelLadder(held.noQty - held.yesQty, this.candidate, CONTRACT_TERMS);
     const target = planBotQuotes(
       ladder,
       held,
@@ -555,9 +557,8 @@ export class Economy {
         },
         false,
       );
-      if (result.status === 'rejected') refused.add(row.outcome);
-      // Same #129 contract: an actual fill changes inventory; do not post the stale ladder tail.
-      if (result.filledQty > 0) break;
+      // A bid that would match at once is skipped; the deeper ones may still rest.
+      if (result.status === 'rejected' && result.reason !== 'post_only') refused.add(row.outcome);
     }
     this.trace.push({
       at: this.at,
@@ -601,10 +602,15 @@ export class Economy {
     const book = this.botBook(m);
     const risk = botRisk(book, this.botOrders(m), limitsOf(this.candidate), CONTRACT_TERMS);
     const eligible = m.enabled ? m.book : m.book.filter((row) => row.owner.human);
-    const depth = bookDepth(eligible, { book, limits: limitsOf(this.candidate) });
+    const supplyCaps = {
+      increaseQty: this.candidate.quantity,
+      decreaseQty: this.candidate.quantity,
+    };
+    const depth = bookDepth(eligible, { book, limits: limitsOf(this.candidate), supplyCaps });
     const botDepth = bookDepth(m.enabled ? m.book.filter((row) => !row.owner.human) : [], {
       book,
       limits: limitsOf(this.candidate),
+      supplyCaps,
     });
     const yes = depth[0]!;
     const spread =
@@ -617,7 +623,7 @@ export class Economy {
       open: m.status === 'open' && this.at < HORIZON_MS,
       botMissing: botDepth.some((row) => row.bids.length === 0),
       allMissing: depth.some((row) => row.asks.length === 0),
-      stage: risk.stage,
+      stage: riskStage(risk.worstLoss, limitsOf(this.candidate)),
       spread,
       reference,
     };

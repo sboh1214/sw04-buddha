@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ensureAutomationAccount, schema } from '@buddha/db';
 import {
   connectTestDb,
@@ -16,6 +17,7 @@ import {
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as generation from '../jobs/claude-generation.js';
+import { rssOf } from '../test/rss.js';
 import { collectSource } from './collect.js';
 import { collectionKeyReader } from './credentials.js';
 import { runScheduledCollection } from './scheduled.js';
@@ -42,28 +44,25 @@ const secret = vi.mocked(fetchKeyedDocument);
 const response = (url: string, title = '공식 발표') => ({
   url,
   redirectedFrom: [],
-  contentType: 'application/json',
-  text: JSON.stringify({
-    items: [
-      {
-        url: 'https://body.go.kr/release',
-        title,
-        body: 'This is the new HBM   report, a public release.',
-        publishedAt: '2026-12-15T02:00:00Z',
-      },
-    ],
-  }),
+  ...rssOf([
+    {
+      url: 'https://body.go.kr/release',
+      title,
+      body: 'This is the new HBM   report, a public release.',
+      publishedAt: '2026-12-15T02:00:00Z',
+    },
+  ]),
 });
 const batch = (url: string, count: number, prefix = 'HBM public release for ' + url) => ({
   ...response(url),
-  text: JSON.stringify({
-    items: Array.from({ length: count }, (_, i) => ({
+  ...rssOf(
+    Array.from({ length: count }, (_, i) => ({
       url: url + '/article/' + String(i),
       title: '공식 발표 ' + String(i),
       body: prefix + ' item ' + String(i),
       publishedAt: '2026-12-15T02:00:00Z',
     })),
-  }),
+  ),
 });
 const options = { fake: false, apiKey: 'test-only' };
 const classified = () =>
@@ -146,7 +145,6 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
         enabled: true,
         kind: 'official',
         name: '기관',
-        method: 'api',
         expectedIntervalMinutes: 60,
         ...values,
       })
@@ -273,8 +271,8 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
     plain.mockImplementation((url) =>
       Promise.resolve({
         ...response(url),
-        text: JSON.stringify({
-          items: [
+        ...rssOf(
+          [
             '공공기관 일정이 다음 달에 확정됩니다.',
             '문의 press@example.org',
             '자료 문의 (010) 1234-5678',
@@ -285,7 +283,7 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
             body,
             publishedAt: '2026-12-15T02:0' + String(i) + ':00Z',
           })),
-        }),
+        ),
       }),
     );
     const items = await prepareDrafts(1, true);
@@ -338,6 +336,9 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
     await t.db
       .insert(schema.issuePromotions)
       .values({ issueId: group!.id, adminId, reason: 'Verified public release' });
+    // The launch limit would draft at once. An admin took it back to 미정.
+    const key = CLAUDE_DAILY_DRAFT_LIMIT.key;
+    await setReleaseSetting(t.db, { adminId, key, value: null, status: 'undecided' });
     await scan('11:15');
     expect(await t.db.select().from(schema.issueDraftRuns)).toEqual([]);
     await setReleaseSetting(t.db, {
@@ -480,6 +481,286 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
     },
   );
 
+  describe('while Claude gives no answers', () => {
+    const { claudeOutages, claudeRuns, issueEvidence } = schema;
+    const scan = (time: string) => {
+      const slot = at(time);
+      vi.spyOn(Date, 'now').mockReturnValue(slot.getTime());
+      return runScheduledCollection(t.db, slot, undefined, options);
+    };
+    const refuse = (status: number) =>
+      vi
+        .mocked(fetch)
+        .mockReset()
+        .mockImplementation(() =>
+          Promise.resolve(Response.json({ type: 'error', error: {} }, { status })),
+        );
+    // The wait is counted on the database's clock, so move the outage instead.
+    const passWait = () =>
+      t.asOwner(`UPDATE claude_outages SET started_at = started_at - interval '5 hours',
+        failed_at = failed_at - interval '5 hours', retry_at = retry_at - interval '5 hours'`);
+
+    it('stops at a refused key, keeps 128 articles waiting and classifies them once it works', async () => {
+      const adminId = await approvedFeeds(2);
+      plain.mockImplementation((url) => Promise.resolve(batch(url, 64)));
+      refuse(401);
+      await scan('12:00');
+      // At most one call for each of the two classifiers, under way before the first answer.
+      const refused = vi.mocked(fetch).mock.calls.length;
+      expect(refused).toBeLessThanOrEqual(2);
+      expect(await t.db.select().from(collectedItems)).toHaveLength(128);
+      expect(await t.db.select().from(issueEvidence)).toEqual([]);
+      expect(await t.db.select().from(claudeRuns)).toMatchObject(
+        Array(refused).fill({ status: 'provider_error', failure: 'auth', costUsdE7: 0n }),
+      );
+      const alerts = () => t.db.select().from(adminAlerts);
+      expect(await alerts()).toMatchObject([
+        { type: 'claude_unavailable', params: { cause: 'auth', fake: false } },
+      ]);
+      expect(await t.db.select().from(schema.adminAlertDeliveries)).toMatchObject([
+        { recipientId: adminId, channel: 'email' },
+      ]);
+
+      await scan('12:15');
+      expect(fetch).toHaveBeenCalledTimes(refused);
+
+      // Still refused after the wait: one call tries for everybody, and the wait doubles.
+      await passWait();
+      await scan('12:30');
+      expect(fetch).toHaveBeenCalledTimes(refused + 1);
+      expect(await t.db.select().from(claudeOutages)).toMatchObject([
+        { cause: 'auth', waitMinutes: 60, endedAt: null },
+      ]);
+      expect(await t.db.select().from(issueEvidence)).toEqual([]);
+
+      await passWait();
+      vi.mocked(fetch)
+        .mockReset()
+        .mockImplementation(() => Promise.resolve(classified()));
+      await scan('12:45');
+      const evidence = await t.db.select().from(issueEvidence);
+      expect(evidence).toHaveLength(128);
+      expect(evidence.every((row) => row.classification === 'classified')).toBe(true);
+      expect(fetch).toHaveBeenCalledTimes(128);
+      expect(await t.db.select().from(claudeOutages)).toMatchObject([
+        { endedAt: expect.any(Date) as Date },
+      ]);
+      expect(await alerts()).toHaveLength(1);
+    });
+
+    it('stops after three provider errors in a row', async () => {
+      await approvedFeeds(1);
+      plain.mockImplementation((url) => Promise.resolve(batch(url, 20)));
+      refuse(503);
+      await scan('12:00');
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(await t.db.select().from(adminAlerts)).toMatchObject([
+        { type: 'claude_unavailable', params: { cause: 'server', fake: false } },
+      ]);
+      expect(await t.db.select().from(issueEvidence)).toEqual([]);
+    });
+
+    it('takes an article up again after a provider error, behind the others, and gives up after three', async () => {
+      await approvedFeeds(1);
+      const failing = 'item 1';
+      const sent: string[] = [];
+      vi.mocked(fetch)
+        .mockReset()
+        .mockImplementation((_url, init) => {
+          const [, article] = /item (\d)/.exec(init!.body as string)!;
+          sent.push(article!);
+          return Promise.resolve(
+            failing.endsWith(article!)
+              ? Response.json({ type: 'error', error: {} }, { status: 500 })
+              : classified(),
+          );
+        });
+      for (const [index, time] of ['12:00', '12:15', '12:30', '12:45'].entries()) {
+        plain.mockImplementation((url) => Promise.resolve(batch(url, index + 2)));
+        await scan(time);
+      }
+      expect(sent.slice(2)).toEqual(['2', '1', '3', '1', '4']);
+      const evidence = await t.db.select().from(issueEvidence);
+      expect(evidence.map((row) => row.classification).sort()).toEqual([
+        ...Array<string>(4).fill('classified'),
+        'failed',
+      ]);
+      // Only the last failure is news: the others were tried again.
+      expect(await t.db.select().from(adminAlerts)).toMatchObject([
+        { type: 'generation_failed', params: { kind: 'classification', reason: 'provider_error' } },
+      ]);
+    });
+
+    it('classifies on a later scan what the budget kept back', async () => {
+      const adminId = await approvedFeeds(1);
+      const budget = (value: number) =>
+        setReleaseSetting(t.db, { adminId, key: keys.dailyUsd.key, value, status: 'approved' });
+      await budget(0.01);
+      // What is left of the day is less than one classification reserves.
+      const now = new Date();
+      await t.db.insert(claudeRuns).values({
+        id: randomUUID(),
+        kind: 'validation',
+        trigger: 'manual',
+        model: 'claude-opus-5-5',
+        promptVersion: 'semantic-v1',
+        fake: false,
+        status: 'invalid_response',
+        reservedUsdE7: 90_000n,
+        costUsdE7: 90_000n,
+        inputTokens: 1_000,
+        outputTokens: 0,
+        startedAt: now,
+        finishedAt: now,
+      });
+      plain.mockImplementation((url) => Promise.resolve(batch(url, 3)));
+      vi.mocked(fetch).mockImplementation(() => Promise.resolve(classified()));
+      await scan('12:00');
+      await scan('12:15');
+      expect(fetch).not.toHaveBeenCalled();
+      expect(await t.db.select().from(issueEvidence)).toEqual([]);
+      // One receipt for each article, however often it was held back.
+      const held = eq(claudeRuns.status, 'budget_blocked');
+      expect(await t.db.select().from(claudeRuns).where(held)).toHaveLength(3);
+      await budget(10);
+      await scan('12:30');
+      expect(fetch).toHaveBeenCalledTimes(3);
+      const evidence = await t.db.select().from(issueEvidence);
+      expect(evidence.map((row) => row.classification)).toEqual(Array(3).fill('classified'));
+    });
+  });
+
+  it.each([
+    ['12:00', '12:10:59', true],
+    ['12:00', '12:11:01', false],
+    ['22:45', '22:55:59', true],
+    ['22:45', '22:59:00', false],
+    // The last scan of the day has one minute, too little for any draft.
+    ['23:00', '23:00:01', false],
+  ] as const)(
+    'starts a draft of the %s scan at %s only if it ends before the next scan (%s)',
+    async (time, now, starts) => {
+      await prepareDrafts(1);
+      const attempt = vi
+        .spyOn(generation, 'runIssueDraft')
+        .mockImplementation((_db, runId) =>
+          Promise.resolve({ runId, status: 'succeeded' as const }),
+        );
+      vi.spyOn(Date, 'now').mockReturnValue(at(now).getTime());
+      const result = await runScheduledCollection(t.db, at(time), undefined, { fake: true });
+      expect(result).toMatchObject({ status: 'succeeded', succeeded: 1 });
+      expect(attempt).toHaveBeenCalledTimes(starts ? 1 : 0);
+    },
+  );
+
+  it('starts no further draft once the last one took the time of the next', async () => {
+    plain.mockImplementation((url) => Promise.resolve(batch(url, 3, 'Public release')));
+    await prepareDrafts(1);
+    const attempt = vi.spyOn(generation, 'runIssueDraft').mockImplementation((_db, runId) => {
+      vi.spyOn(Date, 'now').mockReturnValue(at('12:12').getTime());
+      return Promise.resolve({ runId, status: 'succeeded' as const });
+    });
+    await draftScan('12:00');
+    expect(attempt).toHaveBeenCalledOnce();
+  });
+
+  describe('overnight', () => {
+    const { claudeRuns, issueDraftRuns, issueEvidence } = schema;
+    async function setUp(keywords: string[], onDuty: boolean) {
+      const adminId = await approvedFeeds(2);
+      await ensureAutomationAccount(t.db);
+      // Collected at night like any official source, but not approved for Claude.
+      await add({ feedUrl: feed + '/archive', nightCollection: true });
+      await setReleaseSetting(t.db, {
+        adminId,
+        key: CLAUDE_DAILY_DRAFT_LIMIT.key,
+        value: 10,
+        status: 'approved',
+      });
+      const [category] = await t.db.select().from(schema.categories);
+      const day = 86_400_000;
+      const now = new Date().getTime();
+      await t.db.transaction(async (tx) => {
+        const [event] = await tx
+          .insert(schema.calendarEvents)
+          .values({
+            title: '공식 행사',
+            keywords,
+            categoryId: category!.id,
+            respondFrom: new Date('2026-12-14T00:00:00Z'),
+            // An event whose response has ended has nobody on duty.
+            startsAt: new Date(onDuty ? now + day : '2026-12-15T02:00:00Z'),
+            endsAt: new Date(onDuty ? now + 2 * day : '2026-12-15T04:00:00Z'),
+            updatedBy: adminId,
+          })
+          .returning();
+        await tx.insert(schema.calendarEventAdmins).values({ eventId: event!.id, adminId });
+      });
+      const other = {
+        title: '다른 소식',
+        body: 'Another public matter altogether.',
+        publishedAt: '2026-12-15T02:00:00Z',
+      };
+      plain.mockImplementation((url) =>
+        Promise.resolve({
+          ...response(url),
+          ...rssOf([
+            {
+              ...other,
+              url: url + '/story',
+              title: '공식 행사 준비',
+              body: 'The HBM event is confirmed by publisher ' + url.split('/').at(-1)!,
+            },
+            { ...other, url: url + '/other' },
+          ]),
+        }),
+      );
+    }
+
+    it('drafts for an event with an admin on duty and leaves the rest for the morning', async () => {
+      await setUp(['HBM'], true);
+      expect(await draftScan('02:00')).toMatchObject({ mode: 'archive', succeeded: 3 });
+      const items = await t.db.select().from(collectedItems);
+      const related = items.filter(({ url }) => /\/feed\/\d\/story$/.test(url)).map(({ id }) => id);
+      expect(related).toHaveLength(2);
+      const evidence = await t.db.select().from(issueEvidence);
+      expect(evidence.map(({ itemId }) => itemId).sort()).toEqual([...related].sort());
+      const drafts = await t.db.select().from(issueDraftRuns);
+      expect(drafts).toMatchObject([{ lifecycle: 'active' }]);
+      expect(await t.db.select().from(claudeRuns)).toHaveLength(3);
+
+      await draftScan('08:00');
+      expect(await t.db.select().from(issueEvidence)).toHaveLength(6);
+      expect(await t.db.select().from(issueDraftRuns)).toHaveLength(1);
+    });
+
+    it.each([
+      ['nothing about the event was published', ['다른 행사'], true],
+      ['nobody is on duty any more', ['HBM'], false],
+    ] as const)('calls Claude for nothing when %s', async (_name, keywords, onDuty) => {
+      await setUp([...keywords], onDuty);
+      const result = await draftScan('02:00');
+      // Without duty only the sources marked for the night are read at all.
+      expect(result).toMatchObject({ mode: 'archive', succeeded: onDuty ? 3 : 1 });
+      expect(await t.db.select().from(claudeRuns)).toEqual([]);
+      expect(await t.db.select().from(issueEvidence)).toEqual([]);
+      expect(await t.db.select().from(issueDraftRuns)).toEqual([]);
+    });
+
+    it('drafts nothing if the admin leaves the event while the feeds are read', async () => {
+      await setUp(['HBM'], true);
+      const original = triage.triageItem;
+      vi.spyOn(triage, 'triageItem').mockImplementation(async (...args) => {
+        const id = await original(...args);
+        await t.db.update(schema.calendarEvents).set({ cancelledAt: new Date() });
+        return id;
+      });
+      await draftScan('02:00');
+      expect(await t.db.select().from(issueEvidence)).toHaveLength(2);
+      expect(await t.db.select().from(issueDraftRuns)).toEqual([]);
+    });
+  });
+
   it('records all 61 general scans, including 23:00 but never 23:15, even with no feeds', async () => {
     await add({ enabled: false });
     for (let i = 0; i <= 60; i++) {
@@ -510,7 +791,7 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
   it('archives only opted-in official items overnight and never delivers an alert', async () => {
     const id = await add({ nightCollection: true });
     await add({ feedUrl: feed + '/day' });
-    await add({ feedUrl: feed + '/wire', kind: 'wire', method: 'rss', nightCollection: true });
+    await add({ feedUrl: feed + '/wire', kind: 'wire', nightCollection: true });
     await t.db.insert(interestKeywords).values({ enabled: true, keyword: 'HBM' });
     for (const time of ['00:00', '07:00']) {
       expect(await run(time)).toMatchObject({

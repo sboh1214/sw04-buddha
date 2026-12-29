@@ -72,17 +72,15 @@ export interface CloseScanResult {
  * 0건' read from the fills under the lock (`marketHasHumanFill`), the transition
  * (`transitionMarket`: actor null, payload `source: 'job'`, a PAUSED market's too; a `cancelled`
  * event carries the system sentence and leaves the result type empty), a PAUSED market's lasting
- * pause ended
- * `closed_at_close` (`endPauseAtClose`: no review, no approval, ADR-0102 — a next-path request
- * still waiting is moot from then on), then every live order of every account type (people and
- * the 운영 마켓메이커) ended 만료 at that instant with its lock given back once, filled quantity kept
- * (ADR-0107 결정 4 '#120·#20', 결정 5 '#20·#120·#177 7항'), and last one `orders_expired` notice
- * per member whose orders it ended (#134, ADR-0158 — 52-4·52-5: 거래 마감 for CLOSED, 시장 취소 for
- * CANCELLED; the 운영 마켓메이커 has no inbox) and one `market_closed` (early false) or
- * `market_cancelled` notice per watcher and holder (#54, ADR-0159 — 52-1·52-5·52-8), in the same
- * call. A market held for a ledger failure closes on schedule too but keeps its orders live and
- * locked for #93's recovery (결정 4 #178), which notifies their owners when it ends them; its
- * watchers and holders hear of the close now (52-8).
+ * pause ended `closed_at_close` (`endPauseAtClose`: no review, no approval, ADR-0102), then every
+ * live order of every account type (people and the 운영 마켓메이커) ended 만료 at that instant with
+ * its lock given back once, filled quantity kept (ADR-0107 결정 4 '#120·#20', 결정 5 '#20·#120·#177
+ * 7항'), and last one `orders_expired` notice per member whose orders it ended (#134, ADR-0158 —
+ * 52-4·52-5: 거래 마감 for CLOSED, 시장 취소 for CANCELLED; the 운영 마켓메이커 has no inbox) and one
+ * `market_closed` (early false) or `market_cancelled` notice per watcher and holder (#54, ADR-0159
+ * — 52-1·52-5·52-8), in the same call. A market held for a ledger failure closes on schedule too
+ * but keeps its orders live and locked for #93's recovery (결정 4 #178), which notifies their owners
+ * when it ends them; its watchers and holders hear of the close now (52-8).
  *
  * Every caller reaches this through the same transaction — the delayed job the API registered
  * at the approval (#21, ADR-0100: before the open, the close locked while SCHEDULED), the
@@ -91,12 +89,12 @@ export interface CloseScanResult {
  * extended (#80, ADR-0101) can leave the old delayed job in the queue, since the approval's
  * cancel of it is best effort (jobs.ts), and here it finds `closeAt > now` and skips before it
  * takes anyone's balance row; a job that fires while the market is still SCHEDULED (its close
- * came before its open, market-open.ts) or after an approved early close (#114: the approval
+ * came before its open, market-open.ts) or after an early close (#114: the early close
  * cancels the job after COMMIT, best effort) finds it neither OPEN nor PAUSED and skips; a
  * PAUSED market keeps its job, which closes it on schedule; two workers racing on one market
  * serialise on `lockMarket` and the second sees the first's status, so each order ends once.
  * Never 'not_found': no path deletes one market (every FK is RESTRICT); only a whole-database
- * wipe does (migrations 0017, 0048 and 0060, deploy/reset-db.sh). An unknown id is therefore a
+ * wipe does (deploy/reset-db.sh). An unknown id is therefore a
  * job left over from before such a wipe — expected, it runs out of attempts (docs/RESET.md) — or
  * a broken producer, and either way the job fails loudly rather than being retried into silence.
  * So does a lock that does not hold what an order's remainder names: the whole close rolls back
@@ -153,8 +151,8 @@ export async function closeMarket(
 }
 
 /**
- * The per-minute safety net (PLAN 5.5: `status='open' AND close_at <= now()`, and `paused` since
- * #114 — CLOSABLE_STATUSES; `markets_status_close_at_idx` serves the list, ADR-0100 7-7): closes
+ * The per-minute safety net (PLAN 5.5: `open` and `paused` markets — CLOSABLE_STATUSES — with
+ * `close_at <= now()`; `markets_status_close_at_idx` serves the list, ADR-0100 7-7): closes
  * every due market, each in its own transaction and each failure caught
  * (`runScan`), so one market's rejection rolls back that market alone and the rest of the batch
  * still runs. A long lock wait is not isolated the same way — the loop is sequential, so it

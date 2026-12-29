@@ -9,8 +9,7 @@
  * one `failed`), and that the ledger, the watch events, likes, posts not deleted and the other
  * operational records are never touched. The owner's answers of 2026-10-24 (ADR-0087) each have
  * their case: the reports a withdrawn member received (1), a withdrawn member's items still hidden
- * (3 — a post and a comment each, under every guard of their steps), what a pending account
- * restriction request cites (12 — each kind of request and both columns a restriction cites) and a
+ * (3 — a post and a comment each, under every guard of their steps) and a
  * failed kind's record (14) — and #187's repeated-link review list and the market proposals of a
  * withdrawn account (#77, ADR-0089), their own period, once processed (13); a withdrawn account's
  * 판정 이의 (#175, ADR-0104), emptied in place once it holds nothing. At the restack onto the
@@ -27,8 +26,8 @@
  * #339's expired sessions (ADR-0181, owner answers 339-1 and 339-2): every account's, from their
  * expiry, and one a request holds passed by. The release settings are changed the way the admin
  * screen changes them (a row and its record); the run's instant is moved past a period instead of
- * backdating a closure (a closed profile never changes, migration 0043). Skips when TEST_* are
- * unset.
+ * backdating a closure (a closed profile never changes, `profiles_keep_closed`). Skips when TEST_*
+ * are unset.
  */
 import {
   createNotifications,
@@ -39,7 +38,6 @@ import {
 import {
   closeAccount,
   connectTestDb,
-  createApprovalRequest,
   createComment,
   createCommentLike,
   createConsents,
@@ -65,7 +63,6 @@ import {
   randomPhoneHash,
   readVisits,
   setReleaseSetting,
-  setVisitCollectionStart,
   TEST_MERGED_NOTIFICATION,
   TEST_NOTIFICATION_DEFINITIONS,
   type TestDb,
@@ -271,13 +268,6 @@ describe.skipIf(!hasTestDb())('retention.purge (integration)', () => {
       postId: post.id,
       flaggedAt: before(new Date(), 1),
     });
-    await createApprovalRequest(t.db, {
-      kind: 'account_restriction',
-      targetType: 'user',
-      targetId: user.id,
-      requestedBy: admin,
-      decision: { status: 'rejected', by: otherAdmin },
-    });
     await createProposal(t.db, { userId: user.id, status: 'retracted' });
     // A live member's notification (#53): its period too is not approved.
     await createTestNotification(t.db, {
@@ -308,7 +298,6 @@ describe.skipIf(!hasTestDb())('retention.purge (integration)', () => {
     expect(await t.db.select().from(schema.reports)).toHaveLength(1);
     expect(await t.db.select().from(schema.moderationActions)).toHaveLength(2);
     expect(await t.db.select().from(schema.profileItemRemovals)).toHaveLength(1);
-    expect(await t.db.select().from(schema.approvalRequests)).toHaveLength(1);
     expect(await t.db.select().from(schema.linkFlags)).toHaveLength(1);
     expect(await t.db.select().from(schema.marketProposals)).toHaveLength(1);
     expect(await t.db.select().from(schema.notifications)).toHaveLength(1);
@@ -449,7 +438,7 @@ describe.skipIf(!hasTestDb())('retention.purge (integration)', () => {
     expect(await postOf(hidden.id)).toMatchObject({ purgedAt: null });
     expect(await countsAt(due)).toMatchObject({ deleted_posts: 1, deleted_comments: 0 });
 
-    // An emptied original stays emptied (migration 0044).
+    // An emptied original stays emptied (`keep_purged`).
     await expect(
       t.db.update(schema.posts).set({ purgedAt: null }).where(eq(schema.posts.id, post.id)),
     ).rejects.toThrow();
@@ -527,7 +516,7 @@ describe.skipIf(!hasTestDb())('retention.purge (integration)', () => {
     expect(await countsAt(due)).toMatchObject({ deleted_comments: 1 });
 
     // The next run passes over what is emptied already: emptying it again would move `purged_at`,
-    // which migration 0044 refuses — the kind would fail every day.
+    // which `keep_purged` refuses — the kind would fail every day.
     const later = after(due, 1);
     await run(later);
     expect(await commentOf(thread.id)).toMatchObject({ body: '', purgedAt: due });
@@ -1244,7 +1233,7 @@ describe.skipIf(!hasTestDb())('retention.purge (integration)', () => {
       hidden_comments: 1,
       moderation_actions: 2,
     });
-    // It stays hidden whoever writes (migration 0044's CHECK): showing it again is refused.
+    // It stays hidden whoever writes (the table's CHECK): showing it again is refused.
     await expect(
       t.db.update(schema.posts).set({ hiddenAt: null }).where(eq(schema.posts.id, post.id)),
     ).rejects.toThrow();
@@ -1795,231 +1784,7 @@ describe.skipIf(!hasTestDb())('retention.purge (integration)', () => {
     });
   });
 
-  it('keeps a deleted original and its edit history while an account restriction request citing it waits, and empties them once it is decided or retracted (owner decision 2026-10-24 12)', async () => {
-    const member = (await createUser(t.db)).user.id;
-    const deletedAt = before(new Date(), 50);
-    // The apply's subject: a post the member deleted, with an earlier version.
-    const cited = await createPost(t.db, {
-      marketId,
-      authorId: member,
-      title: '요청의 근거 글',
-      deletedAt,
-    });
-    const citedRevision = await postRevision(cited.id, deletedAt);
-    const apply = await createApprovalRequest(t.db, {
-      kind: 'account_restriction',
-      targetType: 'user',
-      targetId: member,
-      payload: {
-        userId: member,
-        reason: 'abuse',
-        note: '설명',
-        days: 7,
-        subject: { type: 'post', postId: cited.id },
-        memo: null,
-      },
-      requestedBy: admin,
-    });
-    // A restriction that stands, about a comment the member deleted, with a lift asked for.
-    const comment = await createComment(t.db, {
-      postId: (await createPost(t.db, { marketId, authorId: otherAdmin })).id,
-      authorId: member,
-      body: '제한의 근거 댓글',
-      deletedAt,
-    });
-    const commentRevisionRow = await commentRevision(comment.id, deletedAt);
-    const restriction = await createModerationAction(t.db, {
-      userId: member,
-      createdBy: admin,
-      type: 'account_restriction',
-      approvedBy: otherAdmin,
-      commentId: comment.id,
-      createdAt: before(deletedAt, -1),
-      endsAt: after(new Date(), 30),
-    });
-    const lift = await createApprovalRequest(t.db, {
-      kind: 'account_restriction_lift',
-      targetType: 'moderation_action',
-      targetId: restriction.id,
-      payload: { userId: member, actionId: restriction.id },
-      requestedBy: admin,
-    });
-    // Nothing waits about this one: emptied on time.
-    const uncited = await createPost(t.db, { marketId, authorId: member, deletedAt });
-    await setPeriod(DELETED_POSTS_RETENTION_SETTING, 10);
-
-    const due = after(deletedAt, 10);
-    await run(due);
-    expect((await postOf(uncited.id)).purgedAt).toEqual(due);
-    expect(await postOf(cited.id)).toMatchObject({ title: '요청의 근거 글', purgedAt: null });
-    expect(await commentOf(comment.id)).toMatchObject({ body: '제한의 근거 댓글', purgedAt: null });
-    expect((await t.db.select().from(schema.postRevisions)).map((row) => row.id)).toEqual([
-      citedRevision.id,
-    ]);
-    expect((await t.db.select().from(schema.postCommentRevisions)).map((row) => row.id)).toEqual([
-      commentRevisionRow.id,
-    ]);
-    expect(await countsAt(due)).toMatchObject({
-      deleted_posts: 1,
-      deleted_comments: 0,
-      post_revisions: 0,
-      comment_revisions: 0,
-    });
-
-    // The apply rejected, the lift retracted by its requester: nothing waits any more, and the
-    // period still counts from the deletion — the next run empties them.
-    await t.db
-      .update(schema.approvalRequests)
-      .set({
-        status: 'rejected',
-        decidedBy: otherAdmin,
-        decisionReason: '거절',
-        decidedAt: new Date(),
-      })
-      .where(eq(schema.approvalRequests.id, apply.id));
-    await t.db
-      .update(schema.approvalRequests)
-      .set({ status: 'retracted', retractedAt: new Date() })
-      .where(eq(schema.approvalRequests.id, lift.id));
-    const next = after(due, 1);
-    await run(next);
-    expect(await postOf(cited.id)).toMatchObject({ title: null, purgedAt: next });
-    expect(await commentOf(comment.id)).toMatchObject({ body: '', purgedAt: next });
-    expect(await t.db.select().from(schema.postRevisions)).toEqual([]);
-    expect(await t.db.select().from(schema.postCommentRevisions)).toEqual([]);
-    expect(await countsAt(next)).toMatchObject({
-      deleted_posts: 1,
-      deleted_comments: 1,
-      post_revisions: 1,
-      comment_revisions: 1,
-    });
-  });
-
-  it('holds, for a pending apply citing a comment, that comment alone, and for a pending shorten or cancellation, the post the restriction cites, until it is decided or retracted (owner decision 2026-10-24 12)', async () => {
-    const member = (await createUser(t.db)).user.id;
-    const deletedAt = before(new Date(), 50);
-    // The apply's subject: a comment the member deleted, under a post they deleted too, each with
-    // an earlier version. The request cites the comment alone (ADR-0087 결정 7의 6).
-    const parent = await createPost(t.db, {
-      marketId,
-      authorId: member,
-      title: '근거 댓글이 달린 글',
-      deletedAt,
-    });
-    await postRevision(parent.id, deletedAt);
-    const comment = await createComment(t.db, {
-      postId: parent.id,
-      authorId: member,
-      body: '요청의 근거 댓글',
-      deletedAt,
-    });
-    const commentRevisionRow = await commentRevision(comment.id, deletedAt);
-    const apply = await createApprovalRequest(t.db, {
-      kind: 'account_restriction',
-      targetType: 'user',
-      targetId: member,
-      payload: {
-        userId: member,
-        reason: 'abuse',
-        note: '설명',
-        days: 7,
-        // As the API writes a comment's subject (account-restrictions.service.ts, `targetOf`).
-        subject: { type: 'comment', commentId: comment.id, postId: parent.id },
-        memo: null,
-      },
-      requestedBy: admin,
-    });
-    // Two restrictions that stand, each about a post the member deleted: a shorten asked for on
-    // one, a cancellation on the other.
-    const changes = [];
-    for (const [kind, title] of [
-      ['account_restriction_shorten', '감경을 기다리는 제한의 근거 글'],
-      ['account_restriction_cancel', '취소를 기다리는 제한의 근거 글'],
-    ] as const) {
-      const post = await createPost(t.db, { marketId, authorId: member, title, deletedAt });
-      const revision = await postRevision(post.id, deletedAt);
-      const restriction = await createModerationAction(t.db, {
-        userId: member,
-        createdBy: admin,
-        type: 'account_restriction',
-        approvedBy: otherAdmin,
-        postId: post.id,
-        createdAt: before(deletedAt, -1),
-        endsAt: after(new Date(), 30),
-      });
-      const request = await createApprovalRequest(t.db, {
-        kind,
-        targetType: 'moderation_action',
-        targetId: restriction.id,
-        payload: {
-          userId: member,
-          actionId: restriction.id,
-          ...(kind === 'account_restriction_shorten'
-            ? { endsAt: after(new Date(), 10).toISOString() }
-            : {}),
-        },
-        requestedBy: admin,
-      });
-      changes.push({ post, revision, request });
-    }
-    await setPeriod(DELETED_POSTS_RETENTION_SETTING, 10);
-    const revisionIds = async () =>
-      (await t.db.select({ id: schema.postRevisions.id }).from(schema.postRevisions))
-        .map((row) => row.id)
-        .sort();
-
-    const due = after(deletedAt, 10);
-    await run(due);
-    // The comment's post, which nothing cites, is emptied on time with its earlier version.
-    expect(await postOf(parent.id)).toMatchObject({ title: null, purgedAt: due });
-    expect(await commentOf(comment.id)).toMatchObject({ body: '요청의 근거 댓글', purgedAt: null });
-    expect((await t.db.select().from(schema.postCommentRevisions)).map((row) => row.id)).toEqual([
-      commentRevisionRow.id,
-    ]);
-    for (const { post } of changes) {
-      expect(await postOf(post.id)).toMatchObject({ title: post.title, purgedAt: null });
-    }
-    expect(await revisionIds()).toEqual(changes.map(({ revision }) => revision.id).sort());
-    expect(await countsAt(due)).toMatchObject({
-      deleted_posts: 1,
-      deleted_comments: 0,
-      post_revisions: 1,
-      comment_revisions: 0,
-    });
-
-    // The apply and the shorten rejected, the cancellation retracted: the next run empties them.
-    for (const request of [apply, changes[0]!.request]) {
-      await t.db
-        .update(schema.approvalRequests)
-        .set({
-          status: 'rejected',
-          decidedBy: otherAdmin,
-          decisionReason: '거절',
-          decidedAt: new Date(),
-        })
-        .where(eq(schema.approvalRequests.id, request.id));
-    }
-    await t.db
-      .update(schema.approvalRequests)
-      .set({ status: 'retracted', retractedAt: new Date() })
-      .where(eq(schema.approvalRequests.id, changes[1]!.request.id));
-    const next = after(due, 1);
-    await run(next);
-    expect(await commentOf(comment.id)).toMatchObject({ body: '', purgedAt: next });
-    for (const { post } of changes) {
-      expect(await postOf(post.id)).toMatchObject({ title: null, purgedAt: next });
-    }
-    expect(await revisionIds()).toEqual([]);
-    expect(await t.db.select().from(schema.postCommentRevisions)).toEqual([]);
-    expect(await countsAt(next)).toMatchObject({
-      deleted_posts: 2,
-      deleted_comments: 1,
-      post_revisions: 2,
-      comment_revisions: 1,
-    });
-  });
-
-  it('deletes the actions on a withdrawn member with their end changes and approvals, keeping what is in force or still named', async () => {
+  it('deletes the actions on a withdrawn member with their end changes, keeping what is in force or still named', async () => {
     // Owner decision 2026-10-24 3 empties the items a standing hiding still hides and deletes the
     // hiding with them (`hidden_posts`, `hidden_comments` — their own case below); owner decision
     // 2026-10-24 1 deletes the reports the member received, so an action a report names goes with
@@ -2112,29 +1877,14 @@ describe.skipIf(!hasTestDb())('retention.purge (integration)', () => {
       userId: member,
       createdBy: admin,
       type: 'account_restriction',
-      approvedBy: otherAdmin,
+      memo: '운영자 메모',
       endsAt: after(new Date(), 1),
-      cancelled: { at: new Date(), by: admin, reason: '취소', approvedBy: otherAdmin },
+      cancelled: { at: new Date(), by: otherAdmin, reason: '취소' },
     });
-    // A request about the member that came to nothing (rejected), and a live member's action.
-    const rejected = await createApprovalRequest(t.db, {
-      kind: 'account_restriction',
-      targetType: 'user',
-      targetId: member,
-      requestedBy: admin,
-      decision: { status: 'rejected', by: otherAdmin },
-    });
+    // A live member's action.
     const livesAction = await createModerationAction(t.db, {
       userId: liveMember,
       createdBy: admin,
-    });
-    // An admin grant's request (#171) is an operational record: never deleted.
-    const grant = await createApprovalRequest(t.db, {
-      kind: 'admin_grant',
-      targetType: 'user',
-      targetId: member,
-      requestedBy: admin,
-      decision: { status: 'rejected', by: otherAdmin },
     });
     const closedAt = await closeAccount(t.db, member);
     await setPeriod(MODERATION_RECORDS_RETENTION_SETTING, 90);
@@ -2158,14 +1908,9 @@ describe.skipIf(!hasTestDb())('retention.purge (integration)', () => {
     ]) {
       expect(actions).not.toContain(gone.id);
     }
-    const requests = (await t.db.select().from(schema.approvalRequests)).map((row) => row.id);
-    expect(requests).toEqual([grant.id]);
-    expect(requests).not.toContain(rejected.id);
-    // Six actions of the step and the two hidings that went with their items; the restriction's
-    // apply and cancel approvals, and the rejected request.
+    // Six actions of the step and the two hidings that went with their items.
     expect(await countsAt(due)).toMatchObject({
       moderation_actions: 8,
-      approval_requests: 3,
       hidden_posts: 1,
       hidden_comments: 1,
       reports: 1,
@@ -3291,7 +3036,7 @@ describe.skipIf(!hasTestDb())('retention.purge (integration)', () => {
     await createVisit(t.asOwner, { userId: leaving, marketId, date: day(0) });
     await createVisit(t.asOwner, { userId: leaving, marketId, date: day(5) });
     // What the run must leave: the same accounts' watch events and a live one's notification (its
-    // own period undecided), and the collection's start.
+    // own period undecided).
     await createWatch(t.db, { userId: member, marketId });
     await createWatch(t.db, { userId: leaving, marketId: other });
     await createTestNotification(t.db, {
@@ -3299,8 +3044,6 @@ describe.skipIf(!hasTestDb())('retention.purge (integration)', () => {
       slug: marketSlug,
       occurredAt: before(new Date(), 100),
     });
-    const startedAt = kstStartOfDate(day(-30));
-    await setVisitCollectionStart(t.asOwner, startedAt);
     // Closed today: a closure-anchored kind would keep its rows another 30 days past every run
     // below.
     await closeAccount(t.db, leaving);
@@ -3308,15 +3051,10 @@ describe.skipIf(!hasTestDb())('retention.purge (integration)', () => {
     const counted = async () => ({
       watchEvents: (await t.db.select().from(schema.marketWatchEvents)).length,
       notifications: (await t.db.select().from(schema.notifications)).length,
-      collection: await t.db.select().from(schema.marketVisitCollection),
     });
     const kept = await counted();
     // Two watches and the closure's unwatch of the closed account's (its watchlist emptied).
-    expect(kept).toEqual({
-      watchEvents: 3,
-      notifications: 1,
-      collection: [{ id: true, startedAt }],
-    });
+    expect(kept).toEqual({ watchEvents: 3, notifications: 1 });
     const purgedThrough = async () => (await readObservationMetrics(t.db)).visitsPurgedThrough;
     expect(await purgedThrough()).toBeNull();
 
@@ -3747,24 +3485,5 @@ describe.skipIf(!hasTestDb())('retention.purge (integration)', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it('deletes through the function only an account restriction request about a withdrawn member', async () => {
-    const live = (await createUser(t.db)).user.id;
-    const request = await createApprovalRequest(t.db, {
-      kind: 'account_restriction',
-      targetType: 'user',
-      targetId: live,
-      requestedBy: admin,
-      decision: { status: 'rejected', by: otherAdmin },
-    });
-    const { rows } = await t.db.execute<{ deleted: number }>(
-      sql`SELECT retention_delete_approval_requests(ARRAY[${request.id}]::uuid[]) AS deleted`,
-    );
-    expect(rows[0]!.deleted).toBe(0);
-    // And buddha_app still cannot delete a request itself.
-    await expect(
-      t.db.delete(schema.approvalRequests).where(inArray(schema.approvalRequests.id, [request.id])),
-    ).rejects.toThrow();
   });
 });

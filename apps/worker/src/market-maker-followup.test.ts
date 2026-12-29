@@ -34,7 +34,6 @@ const settings = {
   budgetCoin: 10_000n,
   maxLossCoin: 5_000n,
   b: 100_000,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
 };
@@ -70,19 +69,11 @@ describe.skipIf(!hasRedis)('real maker queue follow-up through the production pr
     const events = new QueueEvents('maker', { connection, prefix });
     return { connection, prefix, queue, events, enqueue: createEnqueueMarketMaker(queue, logger) };
   }
-  it('handles the immediate-fill generation before any minute scan and absorbs duplicate active registrations', async () => {
+  it('handles a fill made during the active job before any minute scan and absorbs duplicate active registrations', async () => {
     const market = (await createOpenedMarket(t.db, { liquiditySettings: settings })).market;
     const yes = (await createUser(t.db, { balanceCoin: 4_000n })).user.id;
     const no = (await createUser(t.db, { balanceCoin: 4_000n })).user.id;
     await mintTestPairs(t.db, { marketId: market.id, yesHolderId: yes, noHolderId: no, qty: 1 });
-    await placeTestOrder(t.db, {
-      marketId: market.id,
-      ownerId: yes,
-      outcome: 'YES',
-      side: 'sell',
-      limitPriceCoin: 1,
-      qty: 1,
-    });
     const fillsBefore = (await t.db.select().from(schema.fills)).length;
     const q = queueParts(),
       active = deferred(),
@@ -119,15 +110,26 @@ describe.skipIf(!hasRedis)('real maker queue follow-up through the production pr
       await Promise.all([worker.waitUntilReady(), q.events.waitUntilReady()]);
       await q.enqueue(market.id, 1n);
       await active.promise;
+      expect(await q.queue.getActiveCount()).toBe(1);
+      // The first cycle has committed, but its job is still active: a member takes its quote.
+      const sold = await placeTestOrder(t.db, {
+        marketId: market.id,
+        ownerId: yes,
+        outcome: 'YES',
+        side: 'sell',
+        limitPriceCoin: 1,
+        qty: 1,
+      });
+      expect(sold).toMatchObject({ kind: 'placed', marketMakerGeneration: 2n });
       expect(await readMarketMakerRuntime(t.db, market.id)).toMatchObject({
         generation: 2n,
         completedGeneration: 1n,
       });
-      expect(await q.queue.getActiveCount()).toBe(1);
-      // Same-generation producers still collapse; the actual handler's later enqueue of 2
-      // must replace this hint while its generation-1 job remains active.
+      // Every producer collapses into the one follow-up kept for the active job, and the last
+      // registration is the one that stays.
       await q.enqueue(market.id, 1n);
-      await q.enqueue(market.id, 1n);
+      await q.enqueue(market.id, 2n);
+      await q.enqueue(market.id, 2n);
       expect(await q.queue.getJobCountByTypes('waiting', 'active', 'delayed')).toBe(1);
       release.release();
       // No scheduler/scan is installed in this real queue. A five-second bound is much less
@@ -144,12 +146,8 @@ describe.skipIf(!hasRedis)('real maker queue follow-up through the production pr
         expect(await q.queue.getJobCountByTypes('waiting', 'active', 'delayed')).toBe(0),
       );
       expect(processed.map((x) => x.generation)).toEqual(['1', '2']);
-      expect(processed[0]!.result).toMatchObject({ fills: 1, nextGeneration: '2' });
-      expect(processed[1]!.result).toMatchObject({ fills: 0, nextGeneration: null });
+      for (const { result } of processed) expect(result).toMatchObject({ outcome: 'ready' });
       expect(await t.db.select().from(schema.fills)).toHaveLength(fillsBefore + 1);
-      expect(publish.mock.calls.filter(([, event]) => event.type === 'market:trade')).toHaveLength(
-        1,
-      );
       expect(
         await t.db
           .select()

@@ -9,7 +9,7 @@
  * and left out of the scan, and the job registered after the last dismissal confirms it — and
  * #176's (ADR-0105): a waiting correction holds it alike, the old deadline's job of a corrected
  * market is `not_due`, and the corrected version is confirmed at its new deadline. Skips when
- * either is unset, exactly like ledger-audit.test.ts.
+ * either is unset, exactly like reconciliation.test.ts.
  */
 import { randomUUID } from 'node:crypto';
 import {
@@ -219,13 +219,14 @@ describe.skipIf(!hasTestInfra)('market.resolve (integration)', () => {
         disputeDeadline: new Date(Date.now() - MINUTE_MS),
         settlementSteps: false,
       });
+      const events = await eventsOf(market.id);
       await expect(resolveMarket(t.db, market.id, publish, enqueueFinalize)).resolves.toEqual({
         outcome: 'skipped',
         marketId: market.id,
         reason: 'not_provisional',
       });
       expect(await marketRow(market.id)).toEqual(market);
-      expect(await eventsOf(market.id)).toEqual([]);
+      expect(await eventsOf(market.id)).toEqual(events);
       expect(enqueued).toEqual([]);
     },
   );
@@ -590,7 +591,7 @@ describe.skipIf(!hasTestInfra)('market.resolve (integration)', () => {
       outcome: 'skipped',
       reason: 'held',
     });
-    // Dismissed again by an admin who did not register the version: confirmed.
+    // Dismissed again: confirmed.
     expect(await dismiss(accepted.id, market.id)).toMatchObject({ decided: true, held: false });
     await expect(resolveMarket(t.db, market.id, publish, enqueueFinalize)).resolves.toMatchObject({
       outcome: 'resolved',
@@ -727,7 +728,11 @@ describe.skipIf(!hasTestInfra)('market.resolve (integration)', () => {
     const notices = () => t.db.select().from(schema.notifications);
     const subscriber = new Redis(process.env.TEST_REDIS_URL!, { maxRetriesPerRequest: 1 });
     const received: { channel: string; type: string }[] = [];
+    // Redis pub/sub spans the server: only this database's accounts, not another suite's.
+    const accounts = await t.db.select({ id: schema.user.id }).from(schema.user);
+    const rooms = new Set<string>(accounts.map(({ id }) => userChannel(id)));
     subscriber.on('pmessage', (_pattern: string, channel: string, message: string) => {
+      if (!rooms.has(channel)) return;
       received.push({ channel, type: (JSON.parse(message) as { type: string }).type });
     });
     await subscriber.psubscribe(USER_CHANNEL_PATTERN);

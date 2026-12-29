@@ -1,11 +1,4 @@
-import {
-  JOB_NAMES,
-  QUEUE_NAMES,
-  claudeGenerationJobDataSchema,
-  type ClaudeGenerationJobData,
-  type JobName,
-  type QueueName,
-} from '@buddha/shared';
+import { JOB_NAMES, QUEUE_NAMES, type JobName, type QueueName } from '@buddha/shared';
 import {
   Queue,
   Worker,
@@ -19,10 +12,9 @@ import {
   type WorkerOptions,
 } from 'bullmq';
 import { type RedisOptions } from 'ioredis';
-import { ENQUEUE_TIMEOUT_MS } from './market-jobs.js';
 
 /**
- * Queue and job names live in @buddha/shared (jobs.ts) since M5: the API is the producer of
+ * Queue and job names live in @buddha/shared (jobs.ts): the API is the producer of
  * `market.open` (#21) / `market.close` / `market.resolve` (#152), the worker of `market.finalize`
  * after its confirmation (market-jobs.ts), and one module keeps a renamed job from leaving either
  * adding work no worker handles. Re-exported so the worker's own modules keep one import site.
@@ -63,9 +55,7 @@ export const QUEUE_JOBS: Record<QueueName, readonly JobName[]> = {
   maker: [JOB_NAMES.marketMakerRefresh, JOB_NAMES.marketMakerScan],
   audit: [JOB_NAMES.ledgerAudit, JOB_NAMES.marketAudit],
   // Series jobs run separately from market transitions and feed collection.
-  // market.trader_count stays reserved (#121, ADR-0116).
   stats: [
-    JOB_NAMES.marketTraderCount,
     JOB_NAMES.seriesScan,
     JOB_NAMES.weeklyPlan,
     JOB_NAMES.sourceAlerts,
@@ -105,36 +95,6 @@ export const DEFAULT_JOB_OPTIONS = {
 } as const satisfies JobsOptions;
 
 const SINGLE_ATTEMPT_OPTIONS = { ...DEFAULT_JOB_OPTIONS, attempts: 1 } as const;
-
-/**
- * A caller can repeat an uncertain add with the same run id. BullMQ coalesces duplicates
- * while the job is retained, then the database run id still guards against a second charge.
- */
-export async function enqueueClaudeGeneration(
-  queue: Pick<Queue<ClaudeGenerationJobData>, 'add' | 'name'>,
-  input: ClaudeGenerationJobData,
-  timeoutMs = ENQUEUE_TIMEOUT_MS,
-): Promise<void> {
-  if (queue.name !== 'generation') throw new Error('Invalid generation queue');
-  const parsed = claudeGenerationJobDataSchema.safeParse(input);
-  if (!parsed.success) throw new Error('Invalid claude.generate payload');
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    await Promise.race([
-      queue.add(JOB_NAMES.claudeGenerate, parsed.data, {
-        jobId: `${JOB_NAMES.claudeGenerate}.${parsed.data.runId}`,
-        attempts: SINGLE_ATTEMPT_OPTIONS.attempts,
-      }),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Generation enqueue timed out')), timeoutMs);
-      }),
-    ]);
-  } catch {
-    throw new Error('Could not enqueue claude.generate');
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 /**
  * The per-minute safety-net scans of PLAN 5.5, #21 and #152: the job registered per market

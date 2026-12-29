@@ -10,7 +10,11 @@ import {
   waitForLockWaiter,
   type TestDb,
 } from '@buddha/db/test';
-import { CLAUDE_GENERATION_SETTINGS as keys, type ClaudeGenerationJobData } from '@buddha/shared';
+import {
+  CLAUDE_GENERATION_SETTINGS as keys,
+  JOB_NAMES,
+  type ClaudeGenerationJobData,
+} from '@buddha/shared';
 import { MemoryObjectStorage } from '@buddha/storage';
 import { Queue, QueueEvents } from 'bullmq';
 import { eq, sql } from 'drizzle-orm';
@@ -19,6 +23,7 @@ import { pino } from 'pino';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as provider from './claude-provider.js';
 import {
+  classificationFitsShare,
   claudeCostUsdE7,
   claudePeriods,
   runArticleClassification,
@@ -26,14 +31,12 @@ import {
   type ClassificationInput,
 } from './claude-generation.js';
 import { createProcessor } from './index.js';
-import { createWorker, enqueueClaudeGeneration } from '../queues.js';
+import { createWorker } from '../queues.js';
 
 const haiku = 'claude-haiku-5-5';
 const opus = 'claude-opus-5-5';
-const job = (
-  kind: ClaudeGenerationJobData['kind'] = 'classification',
-): ClaudeGenerationJobData => ({ runId: randomUUID(), kind, trigger: 'scheduled' });
 const fake = { fake: true };
+const live = { fake: false, apiKey: 'test-only' };
 const manualValidation = (runId: string): ClaudeGenerationJobData => ({
   runId,
   kind: 'validation',
@@ -64,6 +67,17 @@ it('prices both sides of a long Haiku call at its own tier and keeps one input t
   expect(claudeCostUsdE7(haiku, 100_000, 2)).toBe(100_010n);
   expect(claudeCostUsdE7(haiku, 100_001, 2)).toBe(500_055n);
   expect(claudeCostUsdE7(opus, 100_001, 2)).toBe(4_000_440n);
+});
+
+it('keeps Opus for classification up to exactly 60% of a daily cap', () => {
+  const cap = 50_000_000n;
+  expect(classificationFitsShare(0n, 30_000_000n, cap)).toBe(true);
+  expect(classificationFitsShare(29_000_000n, 1_000_000n, cap)).toBe(true);
+  expect(classificationFitsShare(29_000_000n, 1_000_001n, cap)).toBe(false);
+  expect(classificationFitsShare(30_000_001n, 0n, cap)).toBe(false);
+  // The smallest cap an admin can enter, 0.01 USD, has no rounding either.
+  expect(classificationFitsShare(59_999n, 1n, 100_000n)).toBe(true);
+  expect(classificationFitsShare(59_999n, 2n, 100_000n)).toBe(false);
 });
 
 it('resets each cap at KST midnight, including leap day and the year boundary', () => {
@@ -116,7 +130,87 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     });
   const run = async (id: string) =>
     (await t.db.select().from(schema.claudeRuns).where(eq(schema.claudeRuns.id, id)))[0]!;
+  const runsAbout = (itemId: string) =>
+    t.db.select().from(schema.claudeRuns).where(eq(schema.claudeRuns.itemId, itemId));
+  /** The stored observation a run points at. Its text never reaches a call. */
+  async function collected() {
+    const id = randomUUID();
+    const url = 'https://example.org/' + id;
+    await t.db.insert(schema.collectedItems).values({
+      id,
+      sourceKind: 'admin',
+      sourceName: '관리자 입력',
+      url,
+      canonicalUrl: url,
+      title: 'Not in outbound fields',
+      titleFingerprint: 'a'.repeat(64),
+      excerpt: '',
+      fingerprint: 'b'.repeat(64),
+      publishedAt: new Date(article.publishedAt),
+    });
+    return id;
+  }
   const alerts = () => t.db.select().from(schema.adminAlerts);
+  const budgetAlerts = async () =>
+    (await alerts()).filter((row) => row.type === 'claude_budget_limit');
+  const answer = (data: unknown, change: object = {}) =>
+    Response.json({
+      type: 'message',
+      role: 'assistant',
+      model: haiku,
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 200, output_tokens: 20 },
+      content: [{ type: 'text', text: JSON.stringify(data) }],
+      ...change,
+    });
+  /** An approved article, as the collector classifies it, and the most one call can cost. */
+  async function sorter() {
+    const { id: categoryId, slug } = await eligible();
+    const { id } = await approveSource();
+    const worst = (model: provider.ClaudeModel = haiku) => {
+      const categories = [{ id: categoryId, slug }];
+      const request = provider.prepareArticleClassification({ model, categories }, article)!;
+      return claudeCostUsdE7(model, request.maxInputTokens, request.maxOutputTokens);
+    };
+    return {
+      categoryId,
+      reserved: { [haiku]: worst(haiku), [opus]: worst(opus) },
+      classify: async (options: Parameters<typeof runArticleClassification>[2], itemId?: string) =>
+        runArticleClassification(t.db, itemId ?? (await collected()), options, article, [id, id]),
+    };
+  }
+  /** Replaces the dispatch alone. The request, its bound and the reservation stay real. */
+  function stubSend(send: (request: provider.PreparedRequest) => Promise<provider.ClaudeReply>) {
+    const prepare = provider.prepareArticleClassification;
+    const call = vi.fn(send);
+    vi.spyOn(provider, 'prepareArticleClassification').mockImplementation((...args) => {
+      const request = prepare(...args);
+      return request && { ...request, send: () => call(request) };
+    });
+    return call;
+  }
+  /** A settled run of today that cost `cost`. */
+  async function spent(cost: bigint, change: Partial<typeof schema.claudeRuns.$inferInsert> = {}) {
+    const now = new Date();
+    const { kind = 'classification' } = change;
+    await t.db.insert(schema.claudeRuns).values({
+      id: randomUUID(),
+      kind,
+      itemId: kind === 'classification' ? await collected() : null,
+      trigger: 'scheduled',
+      model: haiku,
+      promptVersion: provider.ARTICLE_PROMPT_VERSION,
+      fake: false,
+      status: 'invalid_response',
+      reservedUsdE7: cost,
+      costUsdE7: cost,
+      inputTokens: 1,
+      outputTokens: 0,
+      startedAt: now,
+      finishedAt: now,
+      ...change,
+    });
+  }
   async function vetted() {
     const category = await createCategory(t.db, { autoGenerationAllowed: false });
     const market = await createMarket(t.db, {
@@ -144,7 +238,6 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
         enabled: true,
         kind: 'official',
         name: article.source,
-        method: 'api',
         expectedIntervalMinutes: 60,
         updatedAt: new Date(),
       })
@@ -162,66 +255,78 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     return approval!;
   }
 
-  it('records a disabled run for missing credentials or an undecided or unapproved control without a call', async () => {
-    const call = vi.spyOn(provider, 'callClaude');
-    await eligible();
-    await set(keys.enabled.key, true);
-    await set(keys.model.key, haiku);
-    await set(keys.monthlyUsd.key, 10);
-    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('disabled');
+  it('runs on the launch values with nothing stored, and stops for a stored 미정', async () => {
+    const { classify, reserved } = await sorter();
+    const { runId, status } = await classify(fake);
+    expect(status).toBe('succeeded');
+    expect(await run(runId)).toMatchObject({ model: opus, reservedUsdE7: reserved[opus] });
+    // Without a key and without fake answers the same values send nothing.
+    expect((await classify({ fake: false })).status).toBe('disabled');
+    for (const { key } of [keys.enabled, keys.model, keys.dailyUsd, keys.monthlyUsd]) {
+      await setReleaseSetting(t.db, { adminId, key, status: 'undecided', value: null });
+      expect((await classify(live)).status, key).toBe('disabled');
+      await set(key, { [keys.enabled.key]: true, [keys.model.key]: haiku }[key] ?? 10);
+    }
+    expect((await classify(fake)).status).toBe('succeeded');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('records a disabled run for missing credentials or an unapproved control without a call', async () => {
+    const { classify } = await sorter();
+    await configure();
     await set(keys.dailyUsd.key, 2, 'test');
-    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('disabled');
+    expect((await classify(live)).status).toBe('disabled');
     await set(keys.dailyUsd.key, 2);
-    const input = job();
-    expect((await runClaudeGeneration(t.db, input, { fake: false, apiKey: '  ' })).status).toBe(
-      'disabled',
-    );
-    expect(await run(input.runId)).toMatchObject({
+    const { runId, status } = await classify({ fake: false, apiKey: '  ' });
+    expect(status).toBe('disabled');
+    expect(await run(runId)).toMatchObject({
       status: 'disabled',
       reservedUsdE7: 0n,
       costUsdE7: 0n,
       model: haiku,
     });
     await set(keys.enabled.key, false);
-    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('disabled');
-    expect(call).not.toHaveBeenCalled();
+    expect((await classify(live)).status).toBe('disabled');
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('sends only allowed public category IDs and slugs, then stores a typed result and one receipt', async () => {
-    const call = vi.spyOn(provider, 'callClaude');
+    const prepare = vi.spyOn(provider, 'prepareArticleClassification');
     await configure();
     await createCategory(t.db, { slug: 'hidden', autoGenerationAllowed: false });
-    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('no_categories');
-    const category = await eligible();
-    const input = job();
-    const result = await runClaudeGeneration(t.db, input, fake);
-    expect(result).toEqual({ runId: input.runId, status: 'succeeded' });
-    expect(await runClaudeGeneration(t.db, input, fake)).toEqual(result);
-    expect(call).toHaveBeenCalledTimes(1);
-    expect(call.mock.calls[0]![0]).toStrictEqual({
-      kind: 'classification',
+    const { id } = await approveSource();
+    const none = await runArticleClassification(t.db, await collected(), fake, article, [id, id]);
+    expect(none.status).toBe('no_categories');
+    expect(prepare).not.toHaveBeenCalled();
+    const { categoryId, classify, reserved } = await sorter();
+    prepare.mockClear();
+    const itemId = await collected();
+    const result = await classify(fake, itemId);
+    const { runId } = result;
+    expect(result).toMatchObject({ status: 'succeeded', classification: { issueId: null } });
+    expect(await classify(fake, itemId)).toEqual({ runId, status: 'succeeded' });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(prepare.mock.calls[0]![0]).toStrictEqual({
       model: haiku,
-      categories: [{ id: category.id, slug: 'science' }],
+      categories: [{ id: categoryId, slug: 'science' }],
     });
-    expect(await run(input.runId)).toMatchObject({
+    expect(await run(runId)).toMatchObject({
       trigger: 'scheduled',
       kind: 'classification',
+      itemId,
       model: haiku,
-      promptVersion: provider.CLAUDE_PROMPT_VERSION,
+      promptVersion: provider.ARTICLE_PROMPT_VERSION,
       fake: true,
       status: 'succeeded',
       inputTokens: 200,
       outputTokens: 20,
+      reservedUsdE7: reserved[haiku],
       costUsdE7: 300n,
-      result: { categoryIds: [category.id] },
+      result: { categoryIds: [categoryId] },
     });
     expect(fetch).not.toHaveBeenCalled();
     await expect(
-      t.db
-        .update(schema.claudeRuns)
-        .set({ costUsdE7: 0n })
-        .where(eq(schema.claudeRuns.id, input.runId)),
+      t.db.update(schema.claudeRuns).set({ costUsdE7: 0n }).where(eq(schema.claudeRuns.id, runId)),
     ).rejects.toThrow();
     await expect(t.db.delete(schema.claudeRuns)).rejects.toThrow();
   });
@@ -230,7 +335,7 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     await configure();
     const category = await eligible();
     const ids = [(await approveSource()).id, (await approveSource()).id];
-    const runId = randomUUID();
+    const itemId = await collected();
     const classification = {
       categoryIds: [category.id],
       issueId: article.candidates[0]!.id,
@@ -249,22 +354,20 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
         content: [{ type: 'text', text: JSON.stringify(classification) }],
       }),
     );
-    const options = { fake: false, apiKey: 'test-only' };
+    const options = live;
     const input = structuredClone(article);
-    const pending = runArticleClassification(t.db, runId, options, input, ids);
+    const pending = runArticleClassification(t.db, itemId, options, input, ids);
     input.body = 'later replacement';
     input.candidates[0]!.id = randomUUID();
     input.markets[0]!.title = 'later replacement';
-    expect(await pending).toEqual({
-      runId,
-      status: 'succeeded',
-      classification,
-    });
+    const { runId, ...reply } = await pending;
+    expect(reply).toEqual({ status: 'succeeded', classification });
     const message = vi.mocked(fetch).mock.calls[0]![1]?.body;
     expect(message).toContain(article.body);
     expect(message).not.toContain('later replacement');
     for (const id of ids) expect(message).not.toContain(id);
     const receipt = await run(runId);
+    const inputBound = Buffer.byteLength(message as string) + 8_192;
     expect(receipt).toMatchObject({
       kind: 'classification',
       trigger: 'scheduled',
@@ -276,11 +379,11 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
       articleStage: 'considering',
       articleResultKnown: false,
       model: haiku,
-      reservedUsdE7: 5_025_600n,
+      reservedUsdE7: claudeCostUsdE7(haiku, inputBound, 2_048),
       costUsdE7: 300n,
     });
     expect(receipt.result).toStrictEqual({ categoryIds: [category.id] });
-    expect(await runArticleClassification(t.db, runId, options, article, ids)).toEqual({
+    expect(await runArticleClassification(t.db, itemId, options, article, ids)).toEqual({
       runId,
       status: 'succeeded',
     });
@@ -288,24 +391,19 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
   });
 
   it('skips an absent body without cost and applies the existing cap before classification', async () => {
-    await configure(0.5);
+    await configure(0.01);
+    await spent(99_999n, { fake: true });
     await eligible();
     const { id } = await approveSource();
     const ids = [id, id];
-    const empty = randomUUID();
-    const blocked = randomUUID();
-    expect(
-      await runArticleClassification(t.db, empty, fake, { ...article, body: '' }, ids),
-    ).toEqual({
-      runId: empty,
-      status: 'invalid_input',
-    });
-    expect(await runArticleClassification(t.db, blocked, fake, article, ids)).toEqual({
-      runId: blocked,
-      status: 'budget_blocked',
-    });
-    for (const id of [empty, blocked]) {
-      expect(await run(id)).toMatchObject({
+    for (const [body, status] of [
+      ['', 'invalid_input'],
+      [article.body, 'budget_blocked'],
+    ] as const) {
+      const input = { ...article, body };
+      const result = await runArticleClassification(t.db, await collected(), fake, input, ids);
+      expect(result).toEqual({ runId: result.runId, status });
+      expect(await run(result.runId)).toMatchObject({
         kind: 'classification',
         promptVersion: 'article-v2',
         result: null,
@@ -320,7 +418,7 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     await configure();
     await eligible();
     const { id } = await approveSource();
-    const options = { fake: false, apiKey: 'test-only' };
+    const options = live;
     for (const ids of [
       [],
       [id],
@@ -329,12 +427,9 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
       [randomUUID(), id],
       [id, randomUUID()],
     ]) {
-      const runId = randomUUID();
-      expect(await runArticleClassification(t.db, runId, options, article, ids)).toEqual({
-        runId,
-        status: 'invalid_input',
-      });
-      expect(await run(runId)).toMatchObject({
+      const result = await runArticleClassification(t.db, await collected(), options, article, ids);
+      expect(result).toEqual({ runId: result.runId, status: 'invalid_input' });
+      expect(await run(result.runId)).toMatchObject({
         promptVersion: 'article-v2',
         costUsdE7: 0n,
         reservedUsdE7: 0n,
@@ -351,7 +446,7 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
       await eligible();
       const grant = await approveSource();
       const ids = [grant.id, grant.id];
-      const runId = randomUUID();
+      const itemId = await collected();
       let active = true;
       let pending!: ReturnType<typeof runArticleClassification>;
       await t.db.transaction(async (tx) => {
@@ -366,7 +461,7 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
         }
         pending = runArticleClassification(
           t.db,
-          runId,
+          itemId,
           { fake: false, apiKey: 'test-only' },
           article,
           ids,
@@ -375,13 +470,12 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
         await waitForLockWaiter(t.db.$client, 'article waits for ' + lock);
         active = false;
       });
-      expect(await pending).toStrictEqual({ runId, status: 'deferred' });
-      expect(await run(runId)).toBeUndefined();
+      expect((await pending).status).toBe('deferred');
+      expect(await runsAbout(itemId)).toEqual([]);
       expect(fetch).not.toHaveBeenCalled();
       active = true;
-      expect(
-        await runArticleClassification(t.db, runId, fake, article, ids, () => active),
-      ).toMatchObject({ runId, status: 'succeeded' });
+      const next = await runArticleClassification(t.db, itemId, fake, article, ids, () => active);
+      expect(next.status).toBe('succeeded');
     },
   );
 
@@ -389,7 +483,7 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     await configure();
     await eligible();
     const { id } = await approveSource();
-    const runId = randomUUID();
+    const itemId = await collected();
     const prepare = provider.prepareArticleClassification;
     const drain = new AbortController();
     vi.spyOn(provider, 'prepareArticleClassification').mockImplementationOnce((...args) => {
@@ -399,14 +493,14 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     });
     const result = await runArticleClassification(
       t.db,
-      runId,
+      itemId,
       { fake: false, apiKey: 'test-only' },
       article,
       [id, id],
       () => !drain.signal.aborted,
     );
-    expect(result).toStrictEqual({ runId, status: 'deferred' });
-    expect(await run(runId)).toBeUndefined();
+    expect(result).toStrictEqual({ runId: result.runId, status: 'deferred' });
+    expect(await runsAbout(itemId)).toEqual([]);
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -416,13 +510,13 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     const primary = await approveSource();
     const candidate = await approveSource();
     const ids = [primary.id, candidate.id];
-    const runId = randomUUID();
+    const itemId = await collected();
     let pending!: ReturnType<typeof runArticleClassification>;
     await t.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:claude-spend'), 0)`);
       pending = runArticleClassification(
         t.db,
-        runId,
+        itemId,
         { fake: false, apiKey: 'test-only' },
         article,
         ids,
@@ -434,29 +528,34 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
         .set({ enabled: false })
         .where(eq(schema.allowedSources.id, candidate.sourceId));
     });
-    expect(await pending).toEqual({ runId, status: 'invalid_input' });
-    expect(await run(runId)).toMatchObject({ reservedUsdE7: 0n, costUsdE7: 0n, result: null });
+    expect((await pending).status).toBe('invalid_input');
+    expect(await runsAbout(itemId)).toMatchObject([
+      { status: 'invalid_input', reservedUsdE7: 0n, costUsdE7: 0n, result: null },
+    ]);
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('cannot opt a category run into the article contract through extra job properties', async () => {
+  it('never spends on a review nobody asked for, whatever its job carries', async () => {
     await configure();
-    await eligible();
-    const classify = vi.spyOn(provider, 'prepareArticleClassification');
     const { id } = await approveSource();
-    const input = { ...job(), article, approvalIds: [id, id], promptVersion: 'article-v2' };
-    expect(await runClaudeGeneration(t.db, input, fake)).toEqual({
-      runId: input.runId,
-      status: 'succeeded',
+    await eligible();
+    const runId = randomUUID();
+    const task = { article, approvalIds: [id, id], promptVersion: 'article-v2' };
+    const input = { runId, kind: 'validation', trigger: 'scheduled', ...task } as const;
+    const result = { runId, status: 'invalid_input' };
+    expect(await runClaudeGeneration(t.db, input, live)).toEqual(result);
+    expect(await run(runId)).toMatchObject({
+      promptVersion: 'semantic-v1',
+      reservedUsdE7: 0n,
+      costUsdE7: 0n,
     });
-    expect((await run(input.runId)).promptVersion).toBe('category-v1');
-    expect(classify).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('dispatches manual validation only for an explicitly vetted version and never reads category input', async () => {
     await configure();
     const { market, input } = await vetted();
-    const options = { fake: false, apiKey: 'test-only' };
+    const options = live;
     const warnings = ['claudeTitleMismatch', 'claudeResultKnown'];
     vi.mocked(fetch).mockResolvedValueOnce(semanticResponse(warnings));
     const jobWithExtras = { ...input, title: 'injected', article, categories: [{ id: 1 }] };
@@ -484,7 +583,7 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
       trigger: 'manual',
       model: opus,
       costUsdE7: 12_000n,
-      reservedUsdE7: 40_204_800n,
+      reservedUsdE7: claudeCostUsdE7(opus, Buffer.byteLength(sent as string) + 8_192, 4_096),
       semanticWarnings: warnings,
       result: { categoryIds: [] },
       articleApprovalId: null,
@@ -498,7 +597,7 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     await configure();
     await eligible(); // Category fallback could otherwise call the provider.
     const { market, input } = await vetted();
-    const options = { fake: false, apiKey: 'test-only' };
+    const options = live;
     const unvetted = manualValidation(randomUUID());
     expect(await runClaudeGeneration(t.db, unvetted, options)).toEqual({
       runId: unvetted.runId,
@@ -527,55 +626,52 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('records one regular refusal without exposing the response or recharging a replay', async () => {
-    await configure();
-    await eligible();
-    const input = job();
-    const options = { fake: false, apiKey: 'test-only' };
-    vi.mocked(fetch).mockResolvedValueOnce(
-      Response.json({
-        type: 'message',
-        role: 'assistant',
-        model: haiku,
-        stop_reason: 'refusal',
-        usage: { input_tokens: 200, output_tokens: 10 },
-        content: [{ type: 'text', text: 'unapproved explanation' }],
-      }),
-    );
-    for (let i = 0; i < 2; i++) {
-      expect(await runClaudeGeneration(t.db, input, options)).toEqual({
-        runId: input.runId,
+  it.each([
+    ['refusal', 'generation_refused'],
+    ['max_tokens', 'generation_failed'],
+  ] as const)(
+    'records one regular %s without exposing the response or recharging a replay',
+    async (reason, type) => {
+      await configure();
+      const { classify } = await sorter();
+      const itemId = await collected();
+      vi.mocked(fetch).mockResolvedValueOnce(
+        answer('unapproved explanation', {
+          stop_reason: reason,
+          usage: { input_tokens: 200, output_tokens: 10 },
+        }),
+      );
+      const { runId } = await classify(live, itemId);
+      // Another answer to the same article would not be better, so it is not asked for again.
+      expect(await classify(live, itemId)).toEqual({ runId, status: 'invalid_response' });
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(await run(runId)).toMatchObject({
         status: 'invalid_response',
+        costUsdE7: 250n,
+        result: null,
       });
-    }
-    expect(fetch).toHaveBeenCalledOnce();
-    expect(await run(input.runId)).toMatchObject({
-      status: 'invalid_response',
-      costUsdE7: 250n,
-      result: null,
-    });
-    const rows = await alerts();
-    expect(rows).toMatchObject([
-      {
-        type: 'generation_refused',
-        eventKey: 'claude:' + input.runId,
-        urgency: 'regular',
-      },
-    ]);
-    expect(rows[0]!.params).toStrictEqual({
-      kind: 'classification',
-      urgent: false,
-      reason: 'refusal',
-    });
-    expect(await t.db.select().from(schema.adminAlertDeliveries)).toMatchObject([
-      { alertId: rows[0]!.id, recipientId: adminId, channel: 'email', status: 'pending' },
-    ]);
-  });
+      const rows = await alerts();
+      expect(rows).toMatchObject([
+        {
+          type,
+          eventKey: 'claude:' + runId,
+          urgency: 'regular',
+        },
+      ]);
+      expect(rows[0]!.params).toStrictEqual({
+        kind: 'classification',
+        urgent: false,
+        reason,
+      });
+      expect(await t.db.select().from(schema.adminAlertDeliveries)).toMatchObject([
+        { alertId: rows[0]!.id, recipientId: adminId, channel: 'email', status: 'pending' },
+      ]);
+    },
+  );
 
   it('keeps known charges if alert delivery insertion fails and logs no private error', async () => {
     await configure();
-    await eligible();
-    const input = job();
+    const { classify } = await sorter();
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     vi.mocked(fetch).mockImplementationOnce(() => {
       const transaction = t.db.transaction.bind(t.db);
@@ -592,21 +688,11 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
         }),
       );
       return Promise.resolve(
-        Response.json({
-          type: 'message',
-          role: 'assistant',
-          model: haiku,
-          stop_reason: 'max_tokens',
-          usage: { input_tokens: 200, output_tokens: 10 },
-          content: [],
-        }),
+        answer(null, { content: [], usage: { input_tokens: 200, output_tokens: 10 } }),
       );
     });
-    expect(await runClaudeGeneration(t.db, input, { fake: false, apiKey: 'test-only' })).toEqual({
-      runId: input.runId,
-      status: 'invalid_response',
-    });
-    expect(await run(input.runId)).toMatchObject({
+    const { runId } = await classify(live);
+    expect(await run(runId)).toMatchObject({
       status: 'invalid_response',
       costUsdE7: 250n,
       result: null,
@@ -659,7 +745,7 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
   it.each(['disabled', 'budget_blocked'] as const)(
     'honours %s for vetted versions',
     async (status) => {
-      await configure(4);
+      await configure(0.01);
       const { input } = await vetted();
       const options =
         status === 'disabled' ? { fake: false } : { fake: false, apiKey: 'test-only' };
@@ -679,51 +765,17 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     },
   );
 
-  it('refuses a queued draft with no approved in-memory observation before spending', async () => {
-    await configure();
-    await eligible();
-    const call = vi.spyOn(provider, 'callClaude');
-    const input = job('draft');
-    expect((await runClaudeGeneration(t.db, input, fake)).status).toBe('invalid_input');
-    expect(await run(input.runId)).toMatchObject({ reservedUsdE7: 0n, costUsdE7: 0n });
-    expect(call).not.toHaveBeenCalled();
-  });
-
-  it.each(['validation'] as const)(
-    'always uses Opus for %s and charges malformed answers without storing them',
-    async (kind) => {
-      await configure();
-      await eligible();
-      vi.spyOn(provider, 'callClaude').mockResolvedValue({
-        status: 'invalid_response',
-        inputTokens: 200,
-        outputTokens: 20,
-      });
-      const input = job(kind);
-      expect((await runClaudeGeneration(t.db, input, fake)).status).toBe('invalid_response');
-      expect(await run(input.runId)).toMatchObject({
-        model: opus,
-        costUsdE7: 12_000n,
-        result: null,
-      });
-    },
-  );
-
   it.each([
-    [0.5, 10, 'daily'],
-    [10, 0.5, 'monthly'],
+    [0.01, 10, 'daily'],
+    [10, 0.01, 'monthly'],
   ] as const)(
     'refuses a call exceeding %s per day or %s per month and deduplicates the %s alert',
     async (daily, monthly, period) => {
       await configure(daily, monthly);
-      await eligible();
-      const call = vi.spyOn(provider, 'callClaude');
-      for (let i = 0; i < 2; i++) {
-        expect(
-          (await runClaudeGeneration(t.db, job(), { fake: false, apiKey: 'test-only' })).status,
-        ).toBe('budget_blocked');
-      }
-      expect(call).not.toHaveBeenCalled();
+      const { classify, reserved } = await sorter();
+      await spent(100_000n - reserved[haiku] + 1n);
+      for (let i = 0; i < 2; i++) expect((await classify(live)).status).toBe('budget_blocked');
+      expect(fetch).not.toHaveBeenCalled();
       expect(await alerts()).toMatchObject([
         { type: 'claude_budget_limit', params: { period, reason: 'insufficient_headroom' } },
       ]);
@@ -733,12 +785,204 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     },
   );
 
+  it('fits several calls of every kind in a day at the launch values', async () => {
+    const { reserved } = await sorter();
+    const categories = [{ id: 1, slug: 'science' }];
+    const body = '문'.repeat(20_000);
+    const at = article.publishedAt;
+    const requests = [
+      provider.prepareArticleClassification({ model: opus, categories }, { ...article, body })!,
+      provider.prepareIssueDraft(
+        {
+          categories,
+          sources: [{ id: 1, name: article.source, domain: 'example.org' }],
+          leadCloseMinutes: 60,
+        },
+        { ...article, body },
+      )!,
+      provider.prepareSemanticValidation({
+        title: article.title,
+        yesCondition: body,
+        noCondition: article.body,
+        closeAt: at,
+        eventDeadline: at,
+        scheduledAnnouncementAt: at,
+        scheduledJudgementAt: at,
+        judgementTimeZone: 'Asia/Seoul',
+      })!,
+      provider.prepareWeeklyPlan({
+        categories,
+        themes: [body],
+        events: [{ title: article.title, startsAt: at, endsAt: at }],
+        firstDate: '2026-12-14',
+        through: '2026-12-31',
+      })!,
+    ];
+    for (const { maxInputTokens, maxOutputTokens } of requests) {
+      expect(maxInputTokens).toBeGreaterThan(60_000);
+      const worst = claudeCostUsdE7(opus, maxInputTokens, maxOutputTokens);
+      // Even a nearly full 64 KiB request leaves most of the 5 USD to others while it runs.
+      expect(worst).toBeLessThan(6_500_000n);
+    }
+    expect(reserved[opus]).toBeLessThan(1_000_000n);
+  });
+
+  it.each([
+    [429, 'rate_limited'],
+    [500, 'server'],
+    [529, 'server'],
+  ] as const)(
+    'charges nothing for an API answer of HTTP %s, and lets the article be tried again',
+    async (status, failure) => {
+      await configure(0.01);
+      const { classify, reserved } = await sorter();
+      // Room for one reservation, so the second call shows that the first was given back.
+      await spent(100_000n - reserved[haiku]);
+      const itemId = await collected();
+      vi.mocked(fetch).mockResolvedValueOnce(new Response('private', { status }));
+      const first = await classify(live, itemId);
+      expect(first.status).toBe('provider_error');
+      expect(await run(first.runId)).toMatchObject({
+        status: 'provider_error',
+        failure,
+        reservedUsdE7: reserved[haiku],
+        costUsdE7: 0n,
+        inputTokens: null,
+        outputTokens: null,
+      });
+      // It is tried again without anybody's help, so nobody is told.
+      expect(await alerts()).toEqual([]);
+      vi.mocked(fetch).mockResolvedValueOnce(answer(null, {}));
+      const second = await classify(live, itemId);
+      expect(second.status).toBe('invalid_response');
+      expect(second.runId).not.toBe(first.runId);
+      expect(await classify(live, itemId)).toEqual(second);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('stops scheduled calls after a refused key until the review an admin asks for gets through', async () => {
+    await configure();
+    const { classify } = await sorter();
+    const itemId = await collected();
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('private', { status: 401 }));
+    expect((await classify(live, itemId)).status).toBe('provider_error');
+    const outage = [{ type: 'claude_unavailable', params: { cause: 'auth', fake: false } }];
+    expect(await alerts()).toMatchObject(outage);
+    for (const next of [itemId, await collected()])
+      expect(await classify(live, next)).toMatchObject({ status: 'deferred', scope: 'scan' });
+    expect(fetch).toHaveBeenCalledOnce();
+    // The simulated calls of a test server have nothing to do with it.
+    expect((await classify(fake)).status).toBe('succeeded');
+
+    const { input } = await vetted();
+    vi.mocked(fetch).mockResolvedValueOnce(semanticResponse([]));
+    expect((await runClaudeGeneration(t.db, input, live)).status).toBe('succeeded');
+    vi.mocked(fetch).mockResolvedValueOnce(answer(null, {}));
+    expect((await classify(live, itemId)).status).toBe('invalid_response');
+    expect((await alerts()).filter(({ type }) => type === 'claude_unavailable')).toHaveLength(1);
+  });
+
+  it('keeps the reservation of a call the shutdown aborted, and starts none after it', async () => {
+    await configure(0.01);
+    const { classify, reserved } = await sorter();
+    await spent(100_000n - reserved[haiku]);
+    const stop = new AbortController();
+    const options = { ...live, signal: stop.signal };
+    vi.mocked(fetch).mockImplementation(
+      (_url, init) =>
+        new Promise((_, reject) => {
+          init!.signal!.addEventListener('abort', () => {
+            reject(init!.signal!.reason as Error);
+          });
+        }),
+    );
+    const itemId = await collected();
+    const pending = classify(options, itemId);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    stop.abort();
+    const { runId, status } = await pending;
+    expect(status).toBe('provider_error');
+    expect(await run(runId)).toMatchObject({
+      status: 'provider_error',
+      failure: 'stopped',
+      reservedUsdE7: reserved[haiku],
+      costUsdE7: null,
+    });
+    await expect(classify(options, itemId)).rejects.toThrow('generation_stopping');
+    expect(await runsAbout(itemId)).toHaveLength(1);
+    // The day keeps the possible charge.
+    expect((await classify(live)).status).toBe('budget_blocked');
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('classifies on Haiku once Opus would pass 60% of the day, and leaves the rest to others', async () => {
+    await configure(5);
+    await set(keys.model.key, opus);
+    const { classify, reserved } = await sorter();
+    stubSend(() =>
+      Promise.resolve({ status: 'provider_error', failure: 'stopped', unbilled: true }),
+    );
+    const share = 30_000_000n;
+    // Other kinds, simulated runs and earlier days do not use up the share.
+    await spent(19_000_000n, { kind: 'draft', model: opus });
+    await spent(29_999_999n, { fake: true });
+    await spent(share, { startedAt: new Date(claudePeriods(new Date()).startDay.getTime() - 1) });
+    // A settled cost and an unknown one, which counts as its reservation.
+    await spent(20_000_000n, { model: opus });
+    await spent(10_000_000n - reserved[opus], {
+      model: opus,
+      status: 'provider_error',
+      failure: 'network',
+      costUsdE7: null,
+      inputTokens: null,
+      outputTokens: null,
+    });
+    const last = await classify(live);
+    expect(await run(last.runId)).toMatchObject({ model: opus, reservedUsdE7: reserved[opus] });
+    await spent(1n, { model: opus });
+    const next = await classify(live);
+    expect(await run(next.runId)).toMatchObject({
+      status: 'provider_error',
+      model: haiku,
+      reservedUsdE7: reserved[haiku],
+    });
+    expect(await budgetAlerts()).toEqual([]);
+  });
+
+  it.each([
+    [1, 100, 'daily'],
+    [100, 1, 'monthly'],
+  ] as const)(
+    'classifies on Haiku when %s USD a day and %s a month no longer hold an Opus call',
+    async (daily, monthly, period) => {
+      await configure(daily, monthly);
+      await set(keys.model.key, opus);
+      const { classify, reserved } = await sorter();
+      // Drafts used most of the cap, so the share kept for classification is not the reason.
+      await spent(10_000_000n - reserved[opus], { kind: 'draft', model: opus });
+      const last = await classify(fake);
+      expect(await run(last.runId)).toMatchObject({ model: opus, status: 'succeeded' });
+      await spent(1n, { kind: 'draft', model: opus });
+      vi.mocked(fetch).mockResolvedValueOnce(answer(null, {}));
+      const next = await classify(live);
+      expect(await run(next.runId)).toMatchObject({ model: haiku, status: 'invalid_response' });
+      expect(await budgetAlerts()).toEqual([]);
+
+      await spent(reserved[opus] - reserved[haiku], { kind: 'draft', model: opus });
+      const blocked = await classify(live);
+      expect(await run(blocked.runId)).toMatchObject({ model: haiku, status: 'budget_blocked' });
+      expect(await budgetAlerts()).toMatchObject([
+        { params: { period, reason: 'insufficient_headroom' } },
+      ]);
+      expect(fetch).toHaveBeenCalledOnce();
+    },
+  );
+
   it.skipIf(!process.env.TEST_REDIS_URL)(
     'delivers a fake run on the generation queue and leaves no response in Redis',
     async () => {
       await configure();
-      await eligible();
-      const input = job();
       const connection = new Redis(process.env.TEST_REDIS_URL!, { maxRetriesPerRequest: null });
       const prefix = 'test-claude-' + randomUUID();
       const queue = new Queue<ClaudeGenerationJobData>('generation', { connection, prefix });
@@ -758,22 +1002,10 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
       let running: Promise<void> | undefined;
       try {
         await Promise.all([events.waitUntilReady(), worker.waitUntilReady()]);
-        await enqueueClaudeGeneration(queue, input);
-        const queued = await queue.getJob('claude.generate.' + input.runId);
-        expect(queued?.data).toEqual(input);
-        expect(worker.isRunning()).toBe(false);
-        expect(await queued!.getState()).toBe('waiting');
-        running = worker.run();
-        expect(await queued!.waitUntilFinished(events, 5000)).toEqual({
-          runId: input.runId,
-          status: 'succeeded',
-        });
-        expect(await run(input.runId)).toMatchObject({ fake: true, costUsdE7: 300n });
         const { input: semantic } = await vetted();
-        await enqueueClaudeGeneration(queue, semantic);
-        const review = await queue.getJob('claude.generate.' + semantic.runId);
-        expect(review?.data).toStrictEqual(semantic);
-        expect(await review!.waitUntilFinished(events, 5000)).toStrictEqual({
+        const review = await queue.add(JOB_NAMES.claudeGenerate, semantic);
+        running = worker.run();
+        expect(await review.waitUntilFinished(events, 5000)).toStrictEqual({
           runId: semantic.runId,
           status: 'succeeded',
         });
@@ -798,93 +1030,79 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
   );
 
   it('alerts immediately when confirmed usage reaches both limits and refuses the next call', async () => {
-    await configure(0.51, 0.51);
-    await eligible();
-    // 0.00744 already spent leaves exactly 0.50256 for the next reservation.
-    const now = new Date();
-    await t.db.insert(schema.claudeRuns).values({
-      id: randomUUID(),
-      kind: 'classification',
-      trigger: 'manual',
-      model: haiku,
-      promptVersion: provider.CLAUDE_PROMPT_VERSION,
-      fake: true,
-      status: 'invalid_response',
-      reservedUsdE7: 5_025_600n,
-      costUsdE7: 74_400n,
-      inputTokens: 74_400,
-      outputTokens: 0,
-      startedAt: now,
-      finishedAt: now,
-    });
-    const call = vi.spyOn(provider, 'callClaude').mockResolvedValue({
-      status: 'invalid_response',
-      inputTokens: 1_000_000,
-      outputTokens: 1024,
-    });
-    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('invalid_response');
+    await configure(0.01, 0.01);
+    const { classify, reserved } = await sorter();
+    // Leaves exactly one reservation, which the call then uses up.
+    await spent(100_000n - reserved[haiku], { fake: true });
+    const call = stubSend(({ maxInputTokens, maxOutputTokens }) =>
+      Promise.resolve({
+        status: 'invalid_response',
+        inputTokens: maxInputTokens,
+        outputTokens: maxOutputTokens,
+      }),
+    );
+    expect((await classify(fake)).status).toBe('invalid_response');
     const rows = await alerts();
     expect(rows.map((row) => row.params.period).sort()).toEqual(['daily', 'monthly']);
     expect(rows.every((row) => row.params.reason === 'reached')).toBe(true);
-    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('budget_blocked');
+    expect((await classify(fake)).status).toBe('budget_blocked');
     expect(call).toHaveBeenCalledTimes(1);
     expect(await alerts()).toHaveLength(2);
   });
 
   it('uses the current limit when settling across an increase and a second reservation', async () => {
-    await configure(0.51, 100);
-    await eligible();
+    await configure(0.01, 100);
+    const { classify } = await sorter();
+    const { input } = await vetted();
     const started = Promise.withResolvers<void>();
     const pending = Promise.withResolvers<provider.ClaudeReply>();
-    const call = vi
-      .spyOn(provider, 'callClaude')
-      .mockImplementationOnce(() => {
-        started.resolve();
-        return pending.promise;
-      })
-      .mockResolvedValue({ status: 'provider_error' });
-    const work = runClaudeGeneration(t.db, job(), fake);
+    const call = stubSend(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    const work = classify(live);
     await started.promise;
     try {
       await set(keys.dailyUsd.key, 10);
-      expect((await runClaudeGeneration(t.db, job('validation'), fake)).status).toBe(
-        'provider_error',
-      );
+      // Its connection breaks, so its whole reservation stays charged.
+      expect((await runClaudeGeneration(t.db, input, live)).status).toBe('provider_error');
     } finally {
       pending.resolve({ status: 'invalid_response', inputTokens: 100, outputTokens: 10 });
     }
     expect((await work).status).toBe('invalid_response');
-    expect(await alerts()).toHaveLength(0);
-    await set(keys.dailyUsd.key, 4);
-    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('budget_blocked');
-    expect(await alerts()).toMatchObject([
-      { params: { period: 'daily', limitUsd: 4, reason: 'reached' } },
+    expect(await budgetAlerts()).toHaveLength(0);
+    await set(keys.dailyUsd.key, 0.01);
+    expect((await classify(live)).status).toBe('budget_blocked');
+    expect(await budgetAlerts()).toMatchObject([
+      { params: { period: 'daily', limitUsd: 0.01, reason: 'reached' } },
     ]);
-    expect(call).toHaveBeenCalledTimes(2);
+    expect(call).toHaveBeenCalledTimes(1);
   });
 
   it('counts a concurrent reservation, suppresses duplicate deliveries and keeps unknown usage charged', async () => {
-    await configure(0.51, 10);
-    await eligible();
-    const first = job();
+    await configure(0.01, 10);
+    const { classify, reserved } = await sorter();
+    await spent(100_000n - reserved[haiku], { fake: true });
+    const itemId = await collected();
     const started = Promise.withResolvers<void>();
     const pending = Promise.withResolvers<provider.ClaudeReply>();
-    const call = vi.spyOn(provider, 'callClaude').mockImplementation(() => {
+    const call = stubSend(() => {
       started.resolve();
       return pending.promise;
     });
-    const work = runClaudeGeneration(t.db, first, fake);
+    const work = classify(fake, itemId);
     await started.promise;
     try {
-      expect((await run(first.runId)).status).toBe('running');
-      expect((await runClaudeGeneration(t.db, first, fake)).status).toBe('running');
-      expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('budget_blocked');
+      expect(await runsAbout(itemId)).toMatchObject([{ status: 'running' }]);
+      expect((await classify(fake, itemId)).status).toBe('running');
+      expect((await classify(fake)).status).toBe('budget_blocked');
     } finally {
-      pending.resolve({ status: 'provider_error' });
+      pending.resolve({ status: 'provider_error', failure: 'network' });
     }
-    expect((await work).status).toBe('provider_error');
-    expect(await run(first.runId)).toMatchObject({ costUsdE7: null, reservedUsdE7: 5_025_600n });
-    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('budget_blocked');
+    const { runId, status } = await work;
+    expect(status).toBe('provider_error');
+    expect(await run(runId)).toMatchObject({ costUsdE7: null, reservedUsdE7: reserved[haiku] });
+    expect((await classify(fake)).status).toBe('budget_blocked');
     expect(call).toHaveBeenCalledTimes(1);
     expect(await alerts()).toHaveLength(1);
     expect(await t.db.select().from(schema.adminAlertDeliveries)).toHaveLength(0);

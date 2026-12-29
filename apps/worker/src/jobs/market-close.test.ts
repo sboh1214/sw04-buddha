@@ -2,7 +2,7 @@
  * market.close integration test (PLAN M5 AC 1, PLAN 5.5 마감) against the docker `test`
  * profile: the database through the packages/db harness, Redis through TEST_REDIS_URL (the
  * events a close publishes are read back on a raw subscriber, as the API suites do). Skips
- * when either is unset, exactly like ledger-audit.test.ts. The close's rules — the skips that lock
+ * when either is unset, exactly like reconciliation.test.ts. The close's rules — the skips that lock
  * no one, the races on the market lock, the expiry of every account type — are pinned on
  * `closeMarketAtClose` itself (packages/db market-close.test.ts); here the job around it: its
  * result, what it publishes after COMMIT, and the scan (#120, ADR-0115). A market nobody traded
@@ -24,7 +24,6 @@ import {
   TEST_MM_TRADING_LIQUIDITY,
   createMarket,
   createMarketPause,
-  createPauseDecision,
   createPausedMarket,
   createUser,
   createWatch,
@@ -269,10 +268,9 @@ describe.skipIf(!hasTestInfra)('market.close (integration)', () => {
 
   it('cancels a due PAUSED market nobody traded on, on schedule, and ends its pause at the close (#114, #20)', async () => {
     // ADR-0093 decision 1 #173 items 1·3: the close is not extended by the pause, and needs no
-    // review or approval. A next-path request still waiting stays as it was — moot from now on.
+    // review or approval.
     const closeAt = new Date(Date.now() + 3_000);
     const { market, pause } = await createPausedMarket(t.db, { closeAt });
-    const waiting = await createPauseDecision(t.db, { marketId: market.id, path: 'resume' });
     await expect(closeMarket(t.db, market.id, publish)).resolves.toEqual({
       outcome: 'skipped',
       marketId: market.id,
@@ -319,11 +317,6 @@ describe.skipIf(!hasTestInfra)('market.close (integration)', () => {
           reviewResult: null,
         },
       ]);
-      const [request] = await t.db
-        .select()
-        .from(schema.approvalRequests)
-        .where(eq(schema.approvalRequests.id, waiting.id));
-      expect(request).toEqual(waiting);
 
       await waitForMessages(received, 1, 'market:status of the close');
       expect(JSON.parse(received[0]!)).toEqual({
@@ -391,13 +384,14 @@ describe.skipIf(!hasTestInfra)('market.close (integration)', () => {
       status,
       closeAt: new Date(Date.now() - MINUTE_MS),
     });
+    const events = await eventsOf(market.id);
     await expect(closeMarket(t.db, market.id, publish)).resolves.toEqual({
       outcome: 'skipped',
       marketId: market.id,
       reason: 'not_open_or_paused',
     });
     expect((await marketRow(market.id)).status).toBe(status);
-    expect(await eventsOf(market.id)).toEqual([]);
+    expect(await eventsOf(market.id)).toEqual(events);
   });
 
   it('rejects an unknown market id instead of skipping it (a broken producer must be visible)', async () => {
@@ -590,14 +584,18 @@ describe.skipIf(!hasTestInfra)('market.close (integration)', () => {
       };
     };
     /**
-     * Every `user:` room: the close sends nothing there but the inbox signal (#134, ADR-0158).
-     * `onReceipt` runs the moment a message arrives (a read from another connection).
+     * Every `user:` room of this database's accounts: the close sends nothing there but the inbox
+     * signal (#134, ADR-0158). Redis pub/sub spans the server, so another suite's rooms are left
+     * out. `onReceipt` runs the moment a message arrives (a read from another connection).
      */
     async function subscribeToUsers<T>(onReceipt?: (channel: string) => Promise<T>) {
       const subscriber = new Redis(process.env.TEST_REDIS_URL!, { maxRetriesPerRequest: 1 });
       const received: { channel: string; event: unknown }[] = [];
       const seen: Promise<T>[] = [];
+      const accounts = await t.db.select({ id: schema.user.id }).from(schema.user);
+      const rooms = new Set<string>(accounts.map(({ id }) => userChannel(id)));
       subscriber.on('pmessage', (_pattern: string, channel: string, message: string) => {
+        if (!rooms.has(channel)) return;
         received.push({ channel, event: JSON.parse(message) as unknown });
         if (onReceipt) seen.push(onReceipt(channel));
       });
