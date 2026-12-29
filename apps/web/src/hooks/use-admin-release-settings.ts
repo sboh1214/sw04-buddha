@@ -2,7 +2,6 @@
 import { isAccessRefusal } from '@/lib/query-client';
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MARKET_MAKER_TIMING_SETTINGS, ORDER_ACCEPTING_SETTING } from '@buddha/shared';
 import {
   api,
   isApiError,
@@ -70,8 +69,12 @@ export interface ChangeReleaseSettingVariables {
   body: ReleaseSettingChangeBody;
 }
 
+/**
+ * #426. A change can stop or restart every bot, open the order intake or pay the accounts that
+ * wait, so none is sent later than it was confirmed.
+ */
 export function releaseSettingChangeOptions(settingKey?: string) {
-  const send = async ({ key, body }: ChangeReleaseSettingVariables) => {
+  return immediateMakerWrite(async ({ key, body }: ChangeReleaseSettingVariables) => {
     if (settingKey !== undefined && key !== settingKey) throw new Error('Setting changed');
     return unwrap(
       await api.PATCH('/api/v1/admin/release-settings/{key}', {
@@ -79,14 +82,7 @@ export function releaseSettingChangeOptions(settingKey?: string) {
         body,
       }),
     ).data;
-  };
-  // #426. A timing decided or withdrawn can cancel all current maker
-  // quotes. Never defer the confirmation to a later set of orders.
-  return settingKey === undefined ||
-    settingKey === ORDER_ACCEPTING_SETTING.key ||
-    MARKET_MAKER_TIMING_SETTINGS.some((setting) => setting.key === settingKey)
-    ? immediateMakerWrite(send)
-    : { mutationFn: send };
+  });
 }
 
 /**

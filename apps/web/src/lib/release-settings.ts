@@ -380,15 +380,19 @@ export function launchValuePlan<T extends Pick<ReleaseSetting, 'status' | 'launc
   };
 }
 
-/** The request: exactly the items the dialog lists, each at the revision it was read at. */
+/** The request: exactly the items the dialog lists, each at the revision and value it shows. */
 export function toApplyLaunchValuesBody(
-  applied: readonly Pick<ReleaseSetting, 'key' | 'revision'>[],
+  applied: readonly Pick<ReleaseSetting, 'key' | 'revision' | 'launchValue'>[],
   reason: string,
   operatorId: string,
 ): ApplyLaunchValuesBody {
   return {
     reason: reason.trim(),
     expectedAccountId: operatorId,
-    settings: applied.map(({ key, revision }) => ({ key, expectedRevision: revision })),
+    settings: applied.map(({ key, revision, launchValue }) => ({
+      key,
+      expectedRevision: revision,
+      expectedValue: launchValue,
+    })),
   };
 }

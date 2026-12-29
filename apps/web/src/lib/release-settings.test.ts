@@ -505,15 +505,15 @@ describe('launch values', () => {
     expect(left.map(({ key }) => key)).toEqual(['none']);
   });
 
-  it('sends exactly the listed items at the revisions the admin read', () => {
+  it('sends exactly the listed items at the revisions and values the admin read', () => {
     expect(
       toApplyLaunchValuesBody(launchValuePlan(items).applied, ' 출시 준비 ', 'admin-1'),
     ).toEqual({
       reason: '출시 준비',
       expectedAccountId: 'admin-1',
       settings: [
-        { key: 'awaits', expectedRevision: 'unset' },
-        { key: 'cleared', expectedRevision: UPDATED_AT },
+        { key: 'awaits', expectedRevision: 'unset', expectedValue: 24 },
+        { key: 'cleared', expectedRevision: UPDATED_AT, expectedValue: false },
       ],
     });
   });

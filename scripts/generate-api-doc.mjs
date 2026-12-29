@@ -469,11 +469,11 @@ const ERROR_NOTES = {
   REGRANT_NOT_ALLOWED:
     "재지급(#74, ADR-0155)을 하지 않았다 — 아무것도 쓰지 않았고 기다리는 신청도 남지 않으므로 까닭이 풀리면 같은 요청 ID 로 다시 신청한다. `details` 는 `GET /api/v1/me/regrant` 와 같은 꼴(`RegrantStatus`)로 해당하는 까닭을 모두 이 순서로 `refusals` 에 싣고 수치를 함께 싣는다 — `not_ready`(출시 설정 여섯 가운데 미정이 있다: '준비 중', 수치는 모두 null), `admin`(관리자 권한이 있는 계정이다 — 권한이 있는 동안은 받지 않고 회수되면 다시 받는다, ADR-0156), `held`(대사 차이로 계정의 원장이 보류 중이다, #93), `no_start_grant`(시작 지급을 받지 않은 계정이다: 미완료·대기·취소·같은 번호 재가입), `not_exhausted`(가용 Coin 이 소진 기준액 `thresholdCoin` 보다 많다), `live_orders`(대기·부분 체결 주문이 있다), `unsettled_positions`(정산되지 않은 시장에 보유 수량이 있다), `waiting`(마지막 재지급 — 없으면 시작 지급 — 뒤 대기기간이 지나지 않았다, `waitUntil`), `period_limit`(최근 `periodDays` 일 안 재지급이 `periodLimit` 회다, `nextPeriodAt` 에 하나가 풀린다), `total_cap`(이번 지급액 `amountCoin` 을 더하면 평생 누적 상한 `totalCapCoin` 을 넘는다 — 남은 만큼 깎아 주지 않는다, `remainingCapCoin`). 계정 제한 중이면 `RESTRICTED` 다.",
   SIGNUP_ALLOWLIST_NOT_ALLOWED:
-    '가입 허용 목록(#330, ADR-0174)을 바꾸지 않았다 — 아무것도 쓰지 않았다. `details.reason` 이 까닭을 말한다 — `last_entry`(목록의 마지막 항목은 하나씩 빼기로 빼지 못한다. 목록이 비면 누구나 가입하므로 비우기는 확인 문구를 적는 별도 동작으로만 한다), `empty`(목록이 이미 비어 있다).',
+    '가입 허용 목록(#330, ADR-0174)을 바꾸지 않았다 — 아무것도 쓰지 않았다. `details.reason` 이 까닭을 말한다 — `last_entry`(목록의 마지막 항목은 하나씩 빼기로 빼지 못한다. 목록이 비면 누구나 가입하므로 비우기는 확인 문구를 적는 별도 동작으로만 한다), `empty`(목록이 이미 비어 있다), `stale`(비우기만 — 화면에서 본 목록과 지금 목록이 다르다. 목록을 다시 읽고 확인한다).',
   PRICE_ALERT_NOT_ALLOWED:
     '관심 시장의 가격 변동 알림(#146, ADR-0183)을 켜지 않았다 — 아무것도 쓰지 않았다. `details.reason` 이 까닭을 말한다 — `not_watched`(관심 등록하지 않은 시장), `market_ended`(거래 마감 시각이 지났거나 거래가 끝난 시장 — 개장 예정·거래 중·일시 중단이고 서버 DB 시각으로 거래 마감 시각 전이어야 켠다, 146-8). 끄기는 거절하지 않는다.',
   RELEASE_SETTING_NOT_ALLOWED:
-    '출시 설정을 바꾸지 않았다 — 아무것도 쓰지 않았다. `details.reason` 이 까닭을 말한다 — `stale`(화면에서 본 뒤 항목이 바뀌었거나, 한 번에 적용할 항목이 지금 미정인 항목과 다르다. 목록을 다시 읽고 확인한다), `maker_timing_unavailable`(봇 시간 설정이 바뀌면 취소할 봇 주문을 지금 정리할 수 없다), `loss_budget_unavailable`(봇 누적 손실을 계산할 수 없어 손실 예산을 바꾸지 못한다).',
+    '출시 설정을 바꾸지 않았다 — 아무것도 쓰지 않았다. `details.reason` 이 까닭을 말한다 — `stale`(화면에서 본 뒤 항목이 바뀌었거나, 한 번에 적용할 항목이나 그 출시 값이 지금 미정인 항목과 다르다. 목록을 다시 읽고 확인한다), `maker_timing_unavailable`(봇 시간 설정이 바뀌면 취소할 봇 주문을 지금 정리할 수 없다), `loss_budget_unavailable`(봇 누적 손실을 계산할 수 없어 손실 예산을 바꾸지 못한다).',
   INTERNAL: '그 밖의 서버 오류. 본문에 내부 사정을 담지 않는다.',
 };
 

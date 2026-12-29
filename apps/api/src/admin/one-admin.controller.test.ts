@@ -134,7 +134,11 @@ describe.skipIf(!hasTestInfra)('one admin alone (integration)', () => {
       reason: REASON,
       settings: items
         .filter((item) => awaitsLaunchValue(item))
-        .map(({ key, revision }) => ({ key, expectedRevision: revision })),
+        .map(({ key, revision, launchValue }) => ({
+          key,
+          expectedRevision: revision,
+          expectedValue: launchValue,
+        })),
     });
     const intake = after.find((item) => item.key === ORDER_ACCEPTING_SETTING.key)!;
     await send('PATCH', `/release-settings/${intake.key}`, {

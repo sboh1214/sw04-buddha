@@ -704,7 +704,8 @@ export function ChangeReview({
 /**
  * `출시 값 한 번에 적용`: every 미정 item that has a launch value takes it, as 승인됨, with one
  * reason. The dialog is held for the admin who opened it, over the list as it was then: exactly
- * those items at those revisions are sent, and the server refuses them if anything moved since.
+ * those items at those revisions and values are sent, and the server refuses them if anything
+ * moved since.
  */
 function LaunchValues({ items }: { items: readonly ReleaseSetting[] }) {
   const operatorId = useOperatorId();

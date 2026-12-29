@@ -29,6 +29,7 @@ import {
   releaseSettingChangePayloadSchema,
   releaseSettingState,
   releaseSettingValueJsonSchema,
+  sameReleaseSettingJson,
   type ApplyLaunchValuesBody,
   type ReleaseSetting,
   type ReleaseSettingChange,
@@ -288,8 +289,9 @@ export class ReleaseSettingsService {
   /**
    * Sets every item that is 미정 and has a launch value to it, as 승인됨, in one transaction with
    * one record each. Refused as `stale` unless `body.settings` names exactly those items, each at
-   * the revision on screen: the admin confirmed that list, so a second click or another admin's
-   * change in between sets nothing unseen. Answers every item as it is now.
+   * the revision and with the launch value on screen: the admin confirmed that list, so a second
+   * click, another admin's change or a release in between sets nothing unseen. Answers every item
+   * as it is now.
    */
   async applyLaunchValues(
     adminId: string,
@@ -299,7 +301,7 @@ export class ReleaseSettingsService {
     const launched = [...this.registry.values()]
       .filter(({ launch }) => launch !== undefined)
       .sort((a, b) => (a.key < b.key ? -1 : 1));
-    const confirmed = new Map(body.settings.map((item) => [item.key, item.expectedRevision]));
+    const confirmed = new Map(body.settings.map((item) => [item.key, item]));
     await this.apply(
       adminId,
       body.reason,
@@ -315,10 +317,13 @@ export class ReleaseSettingsService {
           );
         if (
           changes.length !== confirmed.size ||
-          changes.some(
-            ({ definition: { key }, current }) =>
-              confirmed.get(key) !== revisionOf(key, current?.updatedAt, stops),
-          )
+          changes.some(({ definition: { key, launch }, current }) => {
+            const seen = confirmed.get(key);
+            return (
+              seen?.expectedRevision !== revisionOf(key, current?.updatedAt, stops) ||
+              !sameReleaseSettingJson(seen.expectedValue, launch)
+            );
+          })
         )
           throw releaseSettingNotAllowed('stale');
         return changes.map((change) => ({

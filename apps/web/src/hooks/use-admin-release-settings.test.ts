@@ -1,4 +1,9 @@
-import { MARKET_MAKER_TIMING_SETTINGS } from '@buddha/shared';
+import {
+  MARKET_MAKER_HALT_AT_BP_SETTING,
+  MARKET_MAKER_TIMING_SETTINGS,
+  ORDER_ACCEPTING_SETTING,
+  START_COIN_SETTING,
+} from '@buddha/shared';
 import {
   MutationObserver,
   onlineManager,
@@ -20,53 +25,49 @@ import { MakerControlOffline } from './use-market-maker-controls';
 const refetchSession = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/use-session', () => ({ useSession: () => ({ refetch: refetchSession }) }));
 
-describe('timing confirmations (#426)', () => {
-  it.each(MARKET_MAKER_TIMING_SETTINGS.map(({ key }) => key))(
-    'does not replay an offline change of %s when connectivity returns',
-    async (key) => {
-      const client = new QueryClient();
-      const patch = vi.spyOn(api, 'PATCH').mockRejectedValue(new Error('lost response'));
-      const current = onlineManager.isOnline();
-      const change = new MutationObserver(client, releaseSettingChangeOptions(key));
-      const body = {
-        expectedAccountId: 'admin',
-        reason: '주문 취소 확인',
-        expectedRevision: '2026-12-16T01:02:03.456Z',
-        status: 'undecided' as const,
-      };
-      try {
-        client.mount();
-        for (const mode of ['initially offline', 'offline event']) {
-          if (mode === 'initially offline') vi.stubGlobal('navigator', { onLine: false });
-          else onlineManager.setOnline(false);
-          await expect(change.mutate({ key, body })).rejects.toBeInstanceOf(MakerControlOffline);
-          expect(change.getCurrentResult().isPaused).toBe(false);
-          vi.unstubAllGlobals();
-          onlineManager.setOnline(true);
-          await client.resumePausedMutations();
-          expect(patch).not.toHaveBeenCalled();
-        }
-        await expect(change.mutate({ key, body })).rejects.toThrow('lost response');
-        expect(patch).toHaveBeenCalledExactlyOnceWith('/api/v1/admin/release-settings/{key}', {
-          params: { path: { key } },
-          body,
-        });
-      } finally {
-        client.unmount();
-        client.clear();
+describe('setting confirmations (#426)', () => {
+  it.each(
+    [
+      ...MARKET_MAKER_TIMING_SETTINGS,
+      MARKET_MAKER_HALT_AT_BP_SETTING,
+      ORDER_ACCEPTING_SETTING,
+      START_COIN_SETTING,
+    ].map(({ key }) => key),
+  )('does not replay an offline change of %s when connectivity returns', async (key) => {
+    const client = new QueryClient();
+    const patch = vi.spyOn(api, 'PATCH').mockRejectedValue(new Error('lost response'));
+    const current = onlineManager.isOnline();
+    const change = new MutationObserver(client, releaseSettingChangeOptions(key));
+    const body = {
+      expectedAccountId: 'admin',
+      reason: '주문 취소 확인',
+      expectedRevision: '2026-12-16T01:02:03.456Z',
+      status: 'undecided' as const,
+    };
+    try {
+      client.mount();
+      for (const mode of ['initially offline', 'offline event']) {
+        if (mode === 'initially offline') vi.stubGlobal('navigator', { onLine: false });
+        else onlineManager.setOnline(false);
+        await expect(change.mutate({ key, body })).rejects.toBeInstanceOf(MakerControlOffline);
+        expect(change.getCurrentResult().isPaused).toBe(false);
         vi.unstubAllGlobals();
-        onlineManager.setOnline(current);
-        patch.mockRestore();
+        onlineManager.setOnline(true);
+        await client.resumePausedMutations();
+        expect(patch).not.toHaveBeenCalled();
       }
-    },
-  );
-
-  it('keeps unrelated settings on their existing mutation policy', () => {
-    expect(releaseSettingChangeOptions('order.accepting')).toMatchObject({
-      networkMode: 'always',
-      retry: false,
-    });
-    expect(releaseSettingChangeOptions('grant.start_coin')).not.toHaveProperty('networkMode');
+      await expect(change.mutate({ key, body })).rejects.toThrow('lost response');
+      expect(patch).toHaveBeenCalledExactlyOnceWith('/api/v1/admin/release-settings/{key}', {
+        params: { path: { key } },
+        body,
+      });
+    } finally {
+      client.unmount();
+      client.clear();
+      vi.unstubAllGlobals();
+      onlineManager.setOnline(current);
+      patch.mockRestore();
+    }
   });
 
   it('requires immediate confirmation when a caller does not pin the key', () => {
@@ -79,13 +80,13 @@ describe('how a write of the settings ends', () => {
   const writes = {
     'one item': (client: QueryClient) => {
       const send = drawn(client, () => useChangeReleaseSetting('order.accepting')).mutateAsync;
-      const body = { ...base, expectedUpdatedAt: null, status: 'undecided' as const };
+      const body = { ...base, expectedRevision: 'unset', status: 'undecided' as const };
       return send({ key: 'order.accepting', body });
     },
     'the launch values': (client: QueryClient) =>
       drawn(client, useApplyLaunchValues).mutateAsync({
         ...base,
-        settings: [{ key: 'grant.start_coin', expectedUpdatedAt: null }],
+        settings: [{ key: 'grant.start_coin', expectedRevision: 'unset', expectedValue: 1000 }],
       }),
   };
   /** The mutation a screen's first paint holds. */

@@ -691,7 +691,11 @@ test.describe('출시 설정 (#170)', () => {
       {
         reason,
         expectedAccountId: await accountIdOf(admin),
-        settings: applied.map(({ key, revision }) => ({ key, expectedRevision: revision })),
+        settings: applied.map(({ key, revision, launchValue }) => ({
+          key,
+          expectedRevision: revision,
+          expectedValue: launchValue,
+        })),
       },
     ]);
     expect(await dataOf<ReleaseSetting[]>(await admin.get(LIST))).toEqual(items);

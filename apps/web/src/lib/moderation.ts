@@ -1177,10 +1177,11 @@ const MODERATION_REFUSAL_MESSAGES: Readonly<Record<ModerationRefusal, string>> =
  * all but `own`, and the hook reads it again either way), the target gone, a session that ended
  * or an account no longer an admin (sending again cannot help, as the admin role dialogs say,
  * `adminRoleChangeRefusal`), more reports named than one dismissal takes, a 감경's end the server
- * could not read or a term it does not take (#185), an account restriction sent again with other
- * terms after one whose answer was lost went through, a request that never reached the API. A 감경
- * or a lift refused by the restriction's state (`not_restriction`, `ended`, `not_earlier`,
- * `end_passed`) is MODERATION_NOT_ALLOWED's with the rest.
+ * could not read or a term it does not take (#185), an account restriction sent again after one
+ * whose answer was lost went through — with other terms, or once that one changed or ended
+ * (`restrictAccount`) — a request that never reached the API. A 감경 or a lift refused by the
+ * restriction's state (`not_restriction`, `ended`, `not_earlier`, `end_passed`) is
+ * MODERATION_NOT_ALLOWED's with the rest.
  *
  * The cookie of another account (`toast`) closes the dialog with a toast instead, as the role
  * dialog's does (`adminRoleChangeRefusal`, ADR-0091): the dialog was opened by the operator the

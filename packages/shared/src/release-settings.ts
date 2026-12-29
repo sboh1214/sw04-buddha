@@ -1435,7 +1435,8 @@ export type ReleaseSettingChangeBody = z.infer<typeof releaseSettingChangeBodySc
  * `POST /admin/release-settings/launch-values`: sets every item that is 미정 and has a launch value
  * to it, as 승인됨, in one transaction with one reason and one change record per item. `settings` is
  * the list the admin confirmed — exactly the items `awaitsLaunchValue` names, each with the
- * revision on screen — so nothing is set that the admin did not see (`stale` otherwise).
+ * revision and the launch value on screen, which a release may have changed since — so nothing is
+ * set that the admin did not see (`stale` otherwise).
  */
 export const applyLaunchValuesBodySchema = z
   .object({
@@ -1444,7 +1445,11 @@ export const applyLaunchValuesBodySchema = z
     settings: z
       .array(
         z
-          .object({ key: releaseSettingKeySchema, expectedRevision: expectedRevisionSchema })
+          .object({
+            key: releaseSettingKeySchema,
+            expectedRevision: expectedRevisionSchema,
+            expectedValue: z.unknown(),
+          })
           .strict(),
       )
       .min(1)
@@ -1470,7 +1475,7 @@ export type ReleaseSettingChangePayload = z.infer<typeof releaseSettingChangePay
 /**
  * Why a release setting write is refused (RELEASE_SETTING_NOT_ALLOWED, 409, `details.reason`):
  * - `stale`: the item changed since the revision the admin saw — for the launch values, also when
- *   the items still 미정 are not exactly the ones the admin confirmed;
+ *   the items still 미정, or their launch values, are not exactly the ones the admin confirmed;
  * - `maker_timing_unavailable`: an affected maker cannot be cancelled and reconciled;
  * - `loss_budget_unavailable`: an incomplete loss assessment prevents releasing a budget stop.
  */

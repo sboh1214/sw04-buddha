@@ -90,7 +90,7 @@ export class AdminReleaseSettingsController {
   @ApiOperation({
     operationId: 'adminApplyReleaseSettingLaunchValues',
     summary:
-      'Set every undecided release setting that has a launch value to it, as approved, in one transaction with one reason and one change record each. `settings` names exactly those items with the `updatedAt` on screen; a list that no longer matches is refused as `stale`. `order.accepting` has no launch value and is opened on its own.',
+      'Set every undecided release setting that has a launch value to it, as approved, in one transaction with one reason and one change record each. `settings` names exactly those items, each with the `revision` and the `launchValue` on screen; a list that no longer matches is refused as `stale`. `order.accepting` has no launch value and is opened on its own.',
   })
   @ApiData(releaseSettingSchema.array())
   // RELEASE_SETTING_NOT_ALLOWED: `stale`, `maker_timing_unavailable` or `loss_budget_unavailable`,

@@ -399,13 +399,17 @@ describe.skipIf(!hasTestInfra)('global market maker stop and restart (#422)', ()
       ).rejects.toMatchObject(stale);
       const waiting = (await settings.list())
         .filter((item) => awaitsLaunchValue(item))
-        .map((item) => ({ key: item.key, expectedRevision: item.revision }));
+        .map((item) => ({
+          key: item.key,
+          expectedRevision: item.revision,
+          expectedValue: item.launchValue,
+        }));
       expect(waiting.map((item) => item.key)).toContain(key);
       await expect(
         settings.applyLaunchValues(admin.id, {
           reason,
           settings: waiting.map((item) =>
-            item.key === key ? { key, expectedRevision: seen } : item,
+            item.key === key ? { ...item, expectedRevision: seen } : item,
           ),
         }),
       ).rejects.toMatchObject(stale);

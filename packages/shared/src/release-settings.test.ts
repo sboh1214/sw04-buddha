@@ -1293,20 +1293,25 @@ describe('launch values', () => {
       expect(awaitsLaunchValue({ status, launchValue: 24 })).toBe(false);
   });
 
-  it('names each confirmed item once, with the revision on screen', () => {
+  it('names each confirmed item once, with the revision and the value on screen', () => {
     const body = {
       reason: '출시 값 입력',
       expectedAccountId: 'admin-1',
       settings: [
-        { key: 'grant.start_coin', expectedRevision: 'unset' },
-        { key: 'order.rate_limit', expectedRevision: '2027-01-01T00:00:00.000Z' },
+        { key: 'grant.start_coin', expectedRevision: 'unset', expectedValue: 1000 },
+        {
+          key: 'order.rate_limit',
+          expectedRevision: '2027-01-01T00:00:00.000Z',
+          expectedValue: false,
+        },
       ],
     };
     expect(applyLaunchValuesBodySchema.parse(body)).toEqual(body);
     for (const bad of [
       { ...body, settings: [] },
       { ...body, settings: [body.settings[0], body.settings[0]] },
-      { ...body, settings: [{ key: 'grant.start_coin' }] },
+      { ...body, settings: [{ key: 'grant.start_coin', expectedValue: 1000 }] },
+      { ...body, settings: [{ key: 'grant.start_coin', expectedRevision: 'unset' }] },
       { ...body, settings: [{ ...body.settings[0], value: 5 }] },
       { ...body, reason: ' ' },
       { ...body, expectedAccountId: undefined },

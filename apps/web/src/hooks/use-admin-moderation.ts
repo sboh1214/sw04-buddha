@@ -23,6 +23,7 @@ import {
   type ShortenRestrictionBody,
   type WarningBody,
   type WritingRestrictionBody,
+  ApiError,
   api,
   isApiError,
   isForAnotherAccount,
@@ -37,6 +38,7 @@ import {
   adminProfileModerationKey,
   adminReportQueueKey,
   adminUserModerationKey,
+  restrictionStanding,
 } from '@/lib/moderation';
 import { IdempotencyKeys } from '@/lib/idempotency';
 import { useSession } from '@/lib/use-session';
@@ -289,26 +291,47 @@ async function moderate(
   }
 }
 
+/** One handle per admin while the page lives: where the storage throws, it holds the ids itself. */
+const restrictionKeys = new Map<string, IdempotencyKeys>();
+function restrictionKeysOf(account: string): IdempotencyKeys {
+  const keys =
+    restrictionKeys.get(account) ??
+    new IdempotencyKeys(account, undefined, 'account-restriction-key');
+  restrictionKeys.set(account, keys);
+  return keys;
+}
+
 /**
  * An account restriction (#139) under one request id per member, kept until the server judged that
  * request, as a 금고 발행's is (`issueTreasury`): sent again after a lost answer, by the same dialog,
- * another one or a reloaded page, it restricts once.
+ * another one or a reloaded page, it restricts once. An answer spends the id it was sent under
+ * alone: a late one must not drop the id of a newer restriction.
+ *
+ * A repeat is answered with the restriction the first send made, as it stands now. One cancelled,
+ * over or brought forward since is not the restriction asked for, so it is refused as a spent id
+ * is, never told as a success; the next press sends a new id.
  */
 export async function restrictAccount(
   userId: string,
   body: AccountRestrictionBody,
-  keys = new IdempotencyKeys(body.expectedAccountId, undefined, 'account-restriction-key'),
+  keys = restrictionKeysOf(body.expectedAccountId),
 ): Promise<AdminModerationAction> {
+  const key = keys.take(userId);
   const result = await api.POST('/api/v1/admin/moderation/users/{userId}/account-restriction', {
-    params: { path: { userId }, header: { 'Idempotency-Key': keys.take(userId) } },
+    params: { path: { userId }, header: { 'Idempotency-Key': key } },
     body,
   });
   try {
     const { data } = unwrap(result);
-    keys.settle(userId, result.response.status);
+    if (data.endChanges.length > 0 || !restrictionStanding(data))
+      throw new ApiError(409, {
+        code: 'DUPLICATE_REQUEST',
+        message: 'The restriction this request made has changed since',
+      });
+    keys.settle(userId, result.response.status, key);
     return data;
   } catch (error) {
-    if (isApiError(error, 'DUPLICATE_REQUEST')) keys.settle(userId, result.response.status);
+    if (isApiError(error, 'DUPLICATE_REQUEST')) keys.settle(userId, result.response.status, key);
     throw error;
   }
 }

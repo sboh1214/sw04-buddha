@@ -504,7 +504,7 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
 
   describe('출시 값 한 번에 적용', () => {
     it('sets every undecided item that has a launch value, and nothing else', async () => {
-      const waiting = [{ key: hours.key, expectedRevision: 'unset' }];
+      const waiting = [{ key: hours.key, expectedRevision: 'unset', expectedValue: 48 }];
       const res = await applyLaunch({ settings: waiting });
       expect(res.statusCode, res.body).toBe(200);
       const items = data<ReleaseSetting[]>(res);
@@ -538,7 +538,7 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
       // Decided since, whatever the status: the admin's own value stays.
       await patch(hours.key, { status: 'proposal', value: 5, reason: '제안' });
       const decided = await revision(hours.key);
-      const refusals = async (settings: { key: string; expectedRevision: string }[]) => {
+      const refusals = async (settings: Record<string, unknown>[]) => {
         const res = await applyLaunch({ settings });
         expect(res.statusCode, res.body).toBe(409);
         expect(errorOf(res)).toMatchObject({
@@ -546,21 +546,23 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
           details: { reason: 'stale' },
         });
       };
-      await refusals([{ key: hours.key, expectedRevision: decided }]);
+      await refusals([{ key: hours.key, expectedRevision: decided, expectedValue: 48 }]);
       await patch(hours.key, { status: 'undecided', reason: '다시 미정' });
       const cleared = await revision(hours.key);
       const before = { rows: await settingRows(), records: await records() };
       // An older revision, an item with no launch value, an unknown one.
-      await refusals([{ key: hours.key, expectedRevision: decided }]);
-      await refusals([{ key: hours.key, expectedRevision: 'unset' }]);
-      await refusals([{ key: window.key, expectedRevision: 'unset' }]);
+      await refusals([{ key: hours.key, expectedRevision: decided, expectedValue: 48 }]);
+      await refusals([{ key: hours.key, expectedRevision: 'unset', expectedValue: 48 }]);
+      await refusals([{ key: window.key, expectedRevision: 'unset', expectedValue: null }]);
       await refusals([
-        { key: hours.key, expectedRevision: cleared },
-        { key: 'test.unknown', expectedRevision: 'unset' },
+        { key: hours.key, expectedRevision: cleared, expectedValue: 48 },
+        { key: 'test.unknown', expectedRevision: 'unset', expectedValue: 1 },
       ]);
       expect({ rows: await settingRows(), records: await records() }).toEqual(before);
       // Back to 미정 and at the revision on screen, it is one that waits.
-      const res = await applyLaunch({ settings: [{ key: hours.key, expectedRevision: cleared }] });
+      const res = await applyLaunch({
+        settings: [{ key: hours.key, expectedRevision: cleared, expectedValue: 48 }],
+      });
       expect(res.statusCode, res.body).toBe(200);
       expect(await settingRows()).toMatchObject([{ status: 'approved', value: 48 }]);
     });
@@ -573,7 +575,7 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
         .where(eq(schema.profiles.userId, other.id));
       await completeOnboarding(t.db, { userId: other.id });
       await t.app.get(AdminGuard).invalidate(other.id);
-      const settings = [{ key: hours.key, expectedRevision: 'unset' }];
+      const settings = [{ key: hours.key, expectedRevision: 'unset', expectedValue: 48 }];
       const answers = await Promise.all([
         applyLaunch({ settings }),
         applyLaunch({ settings }, other),
@@ -583,12 +585,19 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
     });
 
     it('takes a reason, a list without a repeat and the account on screen', async () => {
-      const settings = [{ key: hours.key, expectedRevision: 'unset' }];
+      const settings = [{ key: hours.key, expectedRevision: 'unset', expectedValue: 48 }];
       for (const [payload, path] of [
         [{ settings, reason: ' ' }, ['reason']],
         [{ settings: [] }, ['settings']],
         [{ settings: [...settings, ...settings] }, ['settings']],
-        [{ settings: [{ key: hours.key }] }, ['settings', 0, 'expectedRevision']],
+        [
+          { settings: [{ key: hours.key, expectedValue: 48 }] },
+          ['settings', 0, 'expectedRevision'],
+        ],
+        [
+          { settings: [{ key: hours.key, expectedRevision: 'unset' }] },
+          ['settings', 0, 'expectedValue'],
+        ],
         [{ settings, expectedAccountId: undefined }, ['expectedAccountId']],
       ] as const) {
         const res = await applyLaunch(payload);
@@ -850,8 +859,12 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
   const waiting = (items: ReleaseSetting[]) =>
     items
       .filter((item) => awaitsLaunchValue(item))
-      .map(({ key, revision }) => ({ key, expectedRevision: revision }));
-  const applyLaunch = (settings: { key: string; expectedRevision: string }[]) =>
+      .map(({ key, revision, launchValue }) => ({
+        key,
+        expectedRevision: revision,
+        expectedValue: launchValue,
+      }));
+  const applyLaunch = (settings: ReturnType<typeof waiting>) =>
     t.app.inject({
       method: 'POST',
       url: `${BASE}/launch-values`,
@@ -970,6 +983,23 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         { key: DISPUTE_WINDOW_SETTING.key, status: 'test', value: 5 },
       ]);
       expect(await changeRecords()).toHaveLength(1);
+    });
+
+    it('sets nothing when a release changed one launch value since the list on screen', async () => {
+      const settings = waiting(await list());
+      const res = await applyLaunch(
+        settings.map((item) =>
+          item.key === START_COIN_SETTING.key
+            ? { ...item, expectedValue: START_COIN_SETTING.launch! + 1 }
+            : item,
+        ),
+      );
+      expect(res.statusCode, res.body).toBe(409);
+      expect(res.json()).toMatchObject({
+        error: { code: 'RELEASE_SETTING_NOT_ALLOWED', details: { reason: 'stale' } },
+      });
+      expect(await t.db.select().from(schema.releaseSettings)).toEqual([]);
+      expect(await changeRecords()).toEqual([]);
     });
 
     it('takes the items in the order their readers do', async () => {
