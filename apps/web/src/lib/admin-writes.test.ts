@@ -264,7 +264,11 @@ describe('the admin the admin writes name (ADR-0092)', () => {
     );
     const dialog = source('../app/admin/treasury/treasury-dialogs.tsx');
     expect(dialog).toContain("new IdempotencyKeys(operatorId, undefined, 'treasury-issue-key')");
-    expect(dialog).toContain('(by) => issueTreasury(by, draft, keys)');
+    // The id a dialog waits on lives as long as the dialog, not as the tab's stored copy.
+    expect(dialog).toContain(
+      'const [sent] = useState<{ key: string | null }>(() => ({ key: null }));',
+    );
+    expect(dialog).toContain('(by) => issueTreasury(by, draft, keys, sent)');
     expect(dialog).toContain('mutation.mutate(operatorId)');
     expect(dialog).toContain('const sessionChanged = useSessionChanged();');
     expect(dialog).not.toMatch(/useSession\b|session\.user|user\.id/);

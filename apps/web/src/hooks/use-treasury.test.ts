@@ -158,9 +158,14 @@ describe('the issuance request id', () => {
       removeItem: (name) => void items.delete(name),
     };
     const post = vi.spyOn(api, 'POST');
+    /** One open dialog: its handle on the tab's keys and the id it still waits on. */
+    const dialog = (by = 'admin-a') => {
+      const keys = new IdempotencyKeys(by, storage, 'treasury-issue-key');
+      const sent = { key: null };
+      return (of = draft) => issueTreasury(by, of, keys, sent);
+    };
     /** A new handle each time, as a dialog opened again or a reloaded page has. */
-    const send = (by = 'admin-a', of = draft) =>
-      issueTreasury(by, of, new IdempotencyKeys(by, storage, 'treasury-issue-key'));
+    const send = (by = 'admin-a', of = draft) => dialog(by)(of);
     const keyOf = (call: number) =>
       (post.mock.calls[call]![1] as { params: { header: Record<string, string> } }).params.header[
         'Idempotency-Key'
@@ -170,7 +175,7 @@ describe('the issuance request id', () => {
         response: new Response(null, { status }),
         ...body,
       });
-    return { post, send, keyOf, answer };
+    return { post, dialog, send, keyOf, answer };
   }
   const refusal = (code: string, details?: object) => ({
     error: { error: { code, message: '', details } },
@@ -216,6 +221,76 @@ describe('the issuance request id', () => {
     for (let call = 1; call <= refusals.length + 1; call += 1)
       expect(h.keyOf(call)).toBe(h.keyOf(0));
   });
+  it.each([
+    ['the issuance it made', 200, { data: { data: treasuryIssued } }],
+    ['the refusal of another draft', 409, refusal('DUPLICATE_REQUEST')],
+  ] as const)(
+    'keeps the id of a newer send when an older send of a spent id answers late with %s',
+    async (_name, status, body) => {
+      const h = setup();
+      let late!: () => void;
+      h.post.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            late = () => resolve({ response: new Response(null, { status }), ...body });
+          }),
+      );
+      // The same id twice, from a dialog left while its send was out and the one opened after it.
+      const older = h.send().catch(() => undefined);
+      h.answer(200, { data: { data: treasuryIssued } });
+      await h.send();
+      expect(h.keyOf(1)).toBe(h.keyOf(0));
+      h.post.mockRejectedValueOnce(new TypeError('fetch failed'));
+      await expect(h.send()).rejects.toThrow('fetch failed');
+      expect(h.keyOf(2)).not.toBe(h.keyOf(0));
+      late();
+      await older;
+      h.answer(200, { data: { data: treasuryIssued } });
+      await h.send();
+      expect(h.keyOf(3)).toBe(h.keyOf(2));
+    },
+  );
+  it.each([
+    ['before', 'the issuance it made', 200, { data: { data: treasuryIssued } }],
+    ['after', 'the refusal of another draft', 409, refusal('DUPLICATE_REQUEST')],
+  ] as const)(
+    'repeats the id of an open dialog when an older send of it succeeds %s its own answer is lost, until %s',
+    async (order, _name, status, body) => {
+      const h = setup();
+      let succeed!: () => void, lose!: () => void;
+      h.post
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              succeed = () =>
+                resolve({
+                  response: new Response(null, { status: 200 }),
+                  data: { data: treasuryIssued },
+                });
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((_resolve, reject) => {
+              lose = () => reject(new TypeError('fetch failed'));
+            }),
+        );
+      // A dialog left while its send was out, and the one opened after it.
+      const older = h.send();
+      const press = h.dialog();
+      const newer = press().catch((error: unknown) => error);
+      const steps = [() => (succeed(), older), () => (lose(), newer)];
+      for (const step of order === 'before' ? steps : steps.reverse()) await step();
+      h.answer(429, refusal('RATE_LIMITED'));
+      await expect(press()).rejects.toMatchObject({ code: 'RATE_LIMITED' });
+      h.answer(status, body);
+      await press().catch(() => undefined);
+      for (const call of [1, 2, 3]) expect(h.keyOf(call)).toBe(h.keyOf(0));
+      h.answer(200, { data: { data: treasuryIssued } });
+      await press();
+      expect(h.keyOf(4)).not.toBe(h.keyOf(0));
+    },
+  );
   it('keeps the id over an account refusal, and never shares it between admins', async () => {
     const h = setup();
     h.answer(403, refusal('FORBIDDEN', [{ path: ['expectedAccountId'], message: 'mismatch' }]));

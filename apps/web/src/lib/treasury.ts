@@ -38,6 +38,14 @@ export function treasuryAvailableAfter(
   return BigInt(treasury.availableCoin ?? '0') + BigInt(amountCoin);
 }
 
+/**
+ * Whether a send ended with no word on what it did: no answer came, or a 5xx, which may have acted
+ * first. The Coin may have been issued, so this is no refusal.
+ */
+export function treasuryOutcomeUnknown(error: unknown): boolean {
+  return isApiUnreachable(error) || (isApiError(error) && error.status >= 500);
+}
+
 export function treasuryFailure(error: unknown): { message: string; close: boolean } {
   if (isForAnotherAccount(error)) return { message: copy.sessionChanged, close: true };
   if (isApiUnreachable(error)) return { message: copy.errNetwork, close: false };

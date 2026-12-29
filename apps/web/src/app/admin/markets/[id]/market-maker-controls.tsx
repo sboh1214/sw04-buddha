@@ -16,7 +16,7 @@ import {
   useMutation,
   useQueryClient,
 } from '@tanstack/react-query';
-import { type ReactNode, useContext, useState } from 'react';
+import { type ReactNode, useContext, useId, useState } from 'react';
 import NextLink from 'next/link';
 import {
   approveMarketMakerTrialBodySchema,
@@ -46,6 +46,7 @@ import {
   makerMetricsListKey,
   makerOverviewKey,
 } from '@/hooks/use-market-maker-metrics';
+import { treasuryBalanceKey } from '@/hooks/use-treasury';
 import {
   api,
   isApiError,
@@ -66,6 +67,7 @@ import {
   trialCapLocked,
   controlBaseChanged,
   controlFailure,
+  makerSettingsMissing,
   type ControlAction,
   type ControlForm,
 } from '@/lib/market-maker-controls';
@@ -157,6 +159,8 @@ export function controlWriteOptions<T extends ControlResult>(
           makerMetricsKey(by, marketId),
           makerOverviewKey(by),
           makerMetricsListKey(by),
+          // An increase takes its Coin out of the treasury.
+          ...(action === 'increase' ? [treasuryBalanceKey] : []),
         ];
         await Promise.all(reads.map((queryKey) => client.cancelQueries({ queryKey })));
         if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
@@ -422,7 +426,9 @@ function canChange(
   return (
     (status === 'open' || (status === 'paused' && action === 'settings')) &&
     maker.controlWindowOpen &&
-    !maker.readiness.blockers.includes('ledger_hold')
+    !maker.readiness.blockers.includes('ledger_hold') &&
+    // The server refuses an increase until every setting a bot needs is decided and fits.
+    (action === 'settings' || maker.settings.status === 'ready')
   );
 }
 interface ControlDialogProps {
@@ -631,6 +637,16 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
   const current = operator && !maker.isError ? maker.data : undefined;
   const trial = trialApprovalSnapshot(market, current, observed);
   const expansion = trialApprovalSnapshot(market, current, observed, 'expand');
+  // Why no increase is offered, while a setting the bot needs is all that stands in its way.
+  const missingId = useId();
+  const missing =
+    current &&
+    allocated &&
+    market.status === 'open' &&
+    current.settings.status !== 'ready' &&
+    canChange(current, 'settings', market.status)
+      ? makerSettingsMissing(current.settings.keys)
+      : null;
   return (
     <Card.Root data-testid="maker-controls">
       <Card.Header>
@@ -674,6 +690,7 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
                 key={action}
                 data-testid={`maker-control-open-${action}`}
                 variant="outline"
+                aria-describedby={action === 'increase' && missing !== null ? missingId : undefined}
                 disabled={
                   !operator ||
                   !allocated ||
@@ -691,6 +708,16 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
               </Button>
             ))}
           </HStack>
+          {missing !== null && (
+            <Text
+              id={missingId}
+              fontSize="sm"
+              color="fg.muted"
+              data-testid="maker-control-settings-missing"
+            >
+              {missing}
+            </Text>
+          )}
           <Text fontWeight="semibold">{copy.makerControlsHistory}</Text>
           {readFailed(history) && (
             <ReadFailure retry={() => void history.refetch()} busy={history.isFetching} />

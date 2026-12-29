@@ -9,6 +9,7 @@ import {
   makerMetricsListKey,
   makerOverviewKey,
 } from '@/hooks/use-market-maker-metrics';
+import { treasuryBalanceKey } from '@/hooks/use-treasury';
 import {
   ApiError,
   isForAnotherAccount,
@@ -246,6 +247,11 @@ describe('market-maker control mutation completion belongs to its submitting ope
           expect(h.cancel).toHaveBeenCalledWith({ queryKey });
           expect(h.invalidate).toHaveBeenCalledWith({ queryKey });
         }
+        // Only an increase moves Coin out of the treasury.
+        const treasuryRead = { queryKey: treasuryBalanceKey };
+        const moved = expect(h.invalidate.mock.calls);
+        if (action === 'increase') moved.toContainEqual([treasuryRead]);
+        else moved.not.toContainEqual([treasuryRead]);
       } finally {
         h.client.clear();
       }

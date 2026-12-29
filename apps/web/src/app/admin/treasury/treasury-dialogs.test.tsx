@@ -37,9 +37,14 @@ describe('the issuance dialog', () => {
   });
 
   it('confirms the amount, the available Coin after it and the reason', () => {
-    const facts = (row: ComponentProps<typeof TreasuryIssueFacts>['treasury']) =>
+    const facts = (row: ComponentProps<typeof TreasuryIssueFacts>['treasury'], unsettled = false) =>
       renderWithQueries(
-        <TreasuryIssueFacts amountCoin="50000" reason="첫 개장 재원" treasury={row} />,
+        <TreasuryIssueFacts
+          amountCoin="50000"
+          reason="첫 개장 재원"
+          treasury={row}
+          unsettled={unsettled}
+        />,
       );
     const html = facts(treasury);
     expect(byTestId(html, 'treasury-issue-amount-fact')?.text).toContain('50,000');
@@ -50,5 +55,9 @@ describe('the issuance dialog', () => {
       expect(byTestId(facts(unknown), 'treasury-issue-after-fact')?.text).toContain(
         copy.treasuryIssueAvailableUnknown,
       );
+    // The balance may hold the earlier send's Coin already, and this one may only repeat it.
+    const after = byTestId(facts(treasury, true), 'treasury-issue-after-fact')?.text;
+    expect(after).toContain(copy.treasuryIssueAfterUnsettled);
+    expect(after).not.toContain('51,000');
   });
 });

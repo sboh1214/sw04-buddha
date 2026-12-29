@@ -1,3 +1,4 @@
+import { MARKET_MAKER_HALT_AT_BP_SETTING } from '@buddha/shared';
 import { ChakraProvider } from '@chakra-ui/react';
 import { InfiniteQueryObserver, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ComponentProps } from 'react';
@@ -12,7 +13,7 @@ import { getQueryClient } from '@/lib/query-client';
 import { idleOperation, marketMaker } from '@/test/market-maker';
 import { makerMetrics } from '@/test/market-maker-metrics';
 import { makerExecution } from '@/test/market-maker-control';
-import { byTestId, renderWithQueries } from '@/test/render';
+import { byId, byTestId, renderWithQueries } from '@/test/render';
 import { system } from '@/theme/system';
 import {
   CurrentMakerOperation,
@@ -126,6 +127,43 @@ describe('control dialog read and stale boundaries', () => {
     expect(panel('paused', { ...marketMaker, readiness: { blockers: ['ledger_hold'] } })).toEqual(
       neither,
     );
+  });
+  it('offers no increase while a needed setting is undecided or wrong, and names it', () => {
+    const panel = (
+      settings: AdminMarketMaker['settings'],
+      status: AdminMarket['status'] = 'open',
+      data: Partial<AdminMarketMaker> = {},
+    ) => {
+      const html = renderWithQueries(
+        <MarketMakerControlsPanel market={{ id: marketMaker.marketId, status } as AdminMarket} />,
+        [
+          [['me'], { id: 'admin-b' }],
+          [adminMarketMakerKey(marketMaker.marketId), { ...marketMaker, ...data, settings }],
+        ],
+      );
+      const button = (action: 'settings' | 'increase') =>
+        byTestId(html, `maker-control-open-${action}`)!.attributes;
+      return {
+        settings: !Object.hasOwn(button('settings'), 'disabled'),
+        increase: !Object.hasOwn(button('increase'), 'disabled'),
+        reason: byId(html, button('increase')['aria-describedby'] ?? '')?.text,
+      };
+    };
+    const { key: halt, label } = MARKET_MAKER_HALT_AT_BP_SETTING;
+    const reason = `${copy.makerControlsSettingsMissing} (${label})`;
+    for (const status of ['undecided', 'invalid'] as const)
+      expect(panel({ status, keys: [halt] })).toEqual({ settings: true, increase: false, reason });
+    expect(panel({ status: 'ready', keys: [] })).toEqual({ settings: true, increase: true });
+    // Nothing the settings could change: the market itself allows no increase.
+    const undecided = { status: 'undecided', keys: [halt] } as const;
+    expect(panel({ ...undecided, keys: [halt] }, 'paused')).toEqual({
+      settings: true,
+      increase: false,
+    });
+    expect(panel({ ...undecided, keys: [halt] }, 'open', { controlWindowOpen: false })).toEqual({
+      settings: false,
+      increase: false,
+    });
   });
   it('shows the exact pinned settings version and generation even if a new read advances either (#426)', () => {
     const base: AdminMarketMaker = {
@@ -443,7 +481,7 @@ describe('control dialog read and stale boundaries', () => {
       expect(byTestId(html, 'confirm')?.attributes).toHaveProperty('disabled');
     },
   );
-  it('closes the increase on a market paused, held or past its close since it was opened', () => {
+  it('closes the increase on a market paused, held, past its close or short of a setting since it was opened', () => {
     const draw = (current: AdminMarketMaker, status: AdminMarket['status'] = 'open') =>
       renderWithQueries(
         <ControlDialog
@@ -460,6 +498,10 @@ describe('control dialog read and stale boundaries', () => {
     for (const html of [
       draw(marketMaker, 'paused'),
       draw({ ...marketMaker, controlWindowOpen: false }),
+      draw({
+        ...marketMaker,
+        settings: { status: 'undecided', keys: [MARKET_MAKER_HALT_AT_BP_SETTING.key] },
+      }),
       draw({ ...marketMaker, readiness: { blockers: ['ledger_hold'] } }),
       draw({ ...marketMaker, runtime: { ...marketMaker.runtime!, controlGeneration: '2' } }),
     ])

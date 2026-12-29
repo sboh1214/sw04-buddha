@@ -99,14 +99,16 @@ export class IdempotencyKeys {
   }
 
   take(intent: string): string {
-    const name = this.prefix + intent;
-    const kept = this.guard(() => this.storage.getItem(name));
-    // Storage is shared with whatever else runs on this origin: a value that is not a key the
-    // server would accept is replaced rather than sent (and refused, and only then replaced).
-    if (kept && idempotencyKeySchema.safeParse(kept).success) return kept;
+    const kept = this.kept(intent);
+    if (kept !== null) return kept;
     const key = crypto.randomUUID();
-    this.guard(() => this.storage.setItem(name, key));
+    this.guard(() => this.storage.setItem(this.prefix + intent, key));
     return key;
+  }
+
+  /** Whether an earlier attempt left its key, which the next `take` hands out again. */
+  has(intent: string): boolean {
+    return this.kept(intent) !== null;
   }
 
   settle(intent: string, status: number, expected?: string): void {
@@ -117,6 +119,13 @@ export class IdempotencyKeys {
         if (expected === undefined || this.storage.getItem(name) === expected)
           this.storage.removeItem(name);
       });
+  }
+
+  private kept(intent: string): string | null {
+    const kept = this.guard(() => this.storage.getItem(this.prefix + intent));
+    // Storage is shared with whatever else runs on this origin: a value that is not a key the
+    // server would accept is replaced rather than sent (and refused, and only then replaced).
+    return kept && idempotencyKeySchema.safeParse(kept).success ? kept : null;
   }
 
   /**

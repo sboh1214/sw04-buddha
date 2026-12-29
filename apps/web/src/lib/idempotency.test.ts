@@ -54,6 +54,22 @@ describe('IdempotencyKeys', () => {
     expect(new IdempotencyKeys('user-a', storage).take('pack-1')).not.toBe(before);
   });
 
+  it('tells whether an attempt left its key, and takes none by asking', () => {
+    const storage = fakeStorage();
+    const keys = new IdempotencyKeys('user-a', storage);
+    expect(keys.has('pack-1')).toBe(false);
+    expect(storage.size()).toBe(0);
+    keys.take('pack-1');
+    expect(new IdempotencyKeys('user-a', storage).has('pack-1')).toBe(true);
+    expect(keys.has('pack-2')).toBe(false);
+    keys.settle('pack-1', 503);
+    expect(keys.has('pack-1')).toBe(true);
+    keys.settle('pack-1', 200);
+    expect(keys.has('pack-1')).toBe(false);
+    storage.setItem('buddha:charge-key:user-a:pack-1', 'not a key!');
+    expect(keys.has('pack-1')).toBe(false);
+  });
+
   it('replaces a stored value the server would refuse instead of sending it', () => {
     // sessionStorage is shared with anything else on the origin (and with dev tools).
     const storage = fakeStorage();

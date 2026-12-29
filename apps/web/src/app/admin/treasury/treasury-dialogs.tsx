@@ -21,7 +21,13 @@ import {
 import { type AdminTreasury, type TreasuryIssueWrite } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { IdempotencyKeys } from '@/lib/idempotency';
-import { treasuryAvailableAfter, treasuryFailure, treasuryIssueDraft } from '@/lib/treasury';
+import {
+  TREASURY_ISSUE_INTENT,
+  treasuryAvailableAfter,
+  treasuryFailure,
+  treasuryIssueDraft,
+  treasuryOutcomeUnknown,
+} from '@/lib/treasury';
 import { ReasonField, ReviewDialogShell } from '../markets/[id]/market-review-dialogs';
 
 export function treasuryWriteOptions(
@@ -30,6 +36,7 @@ export function treasuryWriteOptions(
   onClose: () => void,
   sessionChanged: (error: unknown) => boolean,
   setRefusal: (message: string | null) => void,
+  onUnknown: () => void,
 ): MutationOptions<TreasuryIssueWrite, unknown, string> {
   return {
     mutationFn: send,
@@ -51,24 +58,32 @@ export function treasuryWriteOptions(
       if (client.getQueryData<{ id: string }>(['me'])?.id !== by) return;
       sessionChanged(error);
       const failure = treasuryFailure(error);
+      const unknown = treasuryOutcomeUnknown(error);
+      if (unknown) onUnknown();
       if (failure.close) {
         toaster.create({ type: 'error', title: failure.message });
         onClose();
-      } else setRefusal(failure.message);
+      } else setRefusal(unknown ? copy.treasuryIssueUnknown : failure.message);
       void client.invalidateQueries({ queryKey: ADMIN_TREASURY_KEY });
     },
   };
 }
 
-/** What the confirm step shows: the amount, what the treasury then has available, and the reason. */
+/**
+ * What the confirm step shows: the amount, what the treasury then has available, and the reason.
+ * While an earlier send is `unsettled` its Coin may be in the balance already and this send may
+ * only repeat it, so no sum is given.
+ */
 export function TreasuryIssueFacts({
   amountCoin,
   reason,
   treasury,
+  unsettled,
 }: {
   amountCoin: string;
   reason: string;
   treasury: AdminTreasury | undefined;
+  unsettled: boolean;
 }) {
   const after = treasuryAvailableAfter(treasury, amountCoin);
   const facts = [
@@ -76,7 +91,11 @@ export function TreasuryIssueFacts({
     [
       'after',
       copy.treasuryIssueAvailableAfter,
-      after === null ? copy.treasuryIssueAvailableUnknown : formatCoin(after),
+      unsettled
+        ? copy.treasuryIssueAfterUnsettled
+        : after === null
+          ? copy.treasuryIssueAvailableUnknown
+          : formatCoin(after),
     ],
     ['reason', copy.treasuryIssueReason, reason],
   ] as const;
@@ -109,6 +128,10 @@ export function TreasuryIssueDialog({
   const sessionChanged = useSessionChanged();
   const treasury = useTreasury();
   const [keys] = useState(() => new IdempotencyKeys(operatorId, undefined, 'treasury-issue-key'));
+  // The id this dialog sent and no answer has settled: its next press repeats it.
+  const [sent] = useState<{ key: string | null }>(() => ({ key: null }));
+  // A send of this tab still waits for its answer: one an earlier dialog left, or this one's.
+  const [unsettled, setUnsettled] = useState(() => keys.has(TREASURY_ISSUE_INTENT));
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   const [confirming, setConfirming] = useState(false);
@@ -120,10 +143,11 @@ export function TreasuryIssueDialog({
   const mutation = useMutation(
     treasuryWriteOptions(
       client,
-      (by) => issueTreasury(by, draft, keys),
+      (by) => issueTreasury(by, draft, keys, sent),
       onClose,
       sessionChanged,
       setRefusal,
+      () => setUnsettled(true),
     ),
   );
   /** The step's first control takes the focus the replaced one had. */
@@ -159,6 +183,7 @@ export function TreasuryIssueDialog({
             amountCoin={draft.amountCoin}
             reason={draft.reason}
             treasury={treasury.data}
+            unsettled={unsettled}
           />
           <Checkbox.Root
             checked={checked}

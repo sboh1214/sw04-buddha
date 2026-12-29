@@ -1,6 +1,7 @@
 import {
   ADMIN_ALERT_OUTBOUND_SETTING,
   CLAUDE_DAILY_DRAFT_LIMIT,
+  MARKET_MAKER_HALT_AT_BP_SETTING,
   ORDER_ACCEPTING_SETTING,
   RELEASE_SETTINGS,
   START_COIN_SETTING,
@@ -149,6 +150,26 @@ describe('출시 설정 screen', () => {
     expect(opens(stored(false))).toBe(copy.adminReleaseSettingOpensIntake);
     expect(opens(stored(true))).toBeUndefined();
     expect(opens(review(ADMIN_ALERT_OUTBOUND_SETTING.key, 'true'))).toBeUndefined();
+  });
+
+  it('warns before a value for the halt ratio alone turns the bots back on after 전체 봇 끄기', () => {
+    const warning = (key: string, state: Partial<ReleaseSetting>) =>
+      byTestId(
+        renderWithQueries(
+          <ChangeReview
+            item={shipped(key, state)}
+            values={{ status: 'approved', value: '9000', reason: '다시 공급' }}
+          />,
+        ),
+        'release-setting-review-resume-warning',
+      )?.text;
+    const { key } = MARKET_MAKER_HALT_AT_BP_SETTING;
+    const stopped = { updatedAt: '2026-12-23T00:00:00.000Z' };
+    expect(warning(key, stopped)).toBe(copy.adminLaunchValuesResumeWarning);
+    // Never decided yet, in force already, or another item turned back to 미정: no stop ends.
+    expect(warning(key, {})).toBeUndefined();
+    expect(warning(key, { ...stopped, status: 'approved', value: 8500 })).toBeUndefined();
+    expect(warning('claude.daily_usd', stopped)).toBeUndefined();
   });
 
   it('marks a launch value in force from the start until an admin changes it', () => {

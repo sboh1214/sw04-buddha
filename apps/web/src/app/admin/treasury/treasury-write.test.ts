@@ -49,13 +49,14 @@ function setup() {
     dialog = null;
   });
   const sessionChanged = vi.fn(isForAnotherAccount),
-    setRefusal = vi.fn();
+    setRefusal = vi.fn(),
+    onUnknown = vi.fn();
   const cancel = vi.spyOn(client, 'cancelQueries'),
     invalidate = vi.spyOn(client, 'invalidateQueries');
   vi.mocked(toaster.create).mockClear();
   const observer = new MutationObserver(
     client,
-    treasuryWriteOptions(client, send, close, sessionChanged, setRefusal),
+    treasuryWriteOptions(client, send, close, sessionChanged, setRefusal, onUnknown),
   );
   const switchTo = (operator: string | undefined) => {
     if (operator) client.setQueryData(['me'], { id: operator });
@@ -71,6 +72,7 @@ function setup() {
     close,
     sessionChanged,
     setRefusal,
+    onUnknown,
     cancel,
     invalidate,
     observer,
@@ -264,6 +266,26 @@ describe('treasury mutation completion belongs to its submitting operator', () =
         expect(h.setRefusal).toHaveBeenCalledTimes(1);
         expect(toaster.create).not.toHaveBeenCalled();
       }
+    } finally {
+      h.client.clear();
+    }
+  });
+  it.each([
+    ['a lost answer', () => new TypeError('fetch failed'), true],
+    ['a gateway 502', () => new ApiError(502, undefined), true],
+    ['a 5xx', () => new ApiError(500, { code: 'INTERNAL', message: 'failed' }), true],
+    ['a refusal', () => new ApiError(429, { code: 'RATE_LIMITED', message: 'later' }), false],
+  ] as const)('says the outcome is unknown after %s alone', async (_name, error, unknown) => {
+    const h = setup();
+    try {
+      const { settled } = await h.start();
+      h.fail(error());
+      await settled;
+      expect(h.onUnknown).toHaveBeenCalledTimes(unknown ? 1 : 0);
+      expect(h.setRefusal).toHaveBeenCalledExactlyOnceWith(
+        unknown ? copy.treasuryIssueUnknown : copy.errUnknown,
+      );
+      expect(h.close).not.toHaveBeenCalled();
     } finally {
       h.client.clear();
     }

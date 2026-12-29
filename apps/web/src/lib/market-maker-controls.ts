@@ -195,6 +195,9 @@ export function controlBaseChanged(
     maker.runtime?.controlGeneration !== base.baseControlGeneration
   );
 }
+/** Which 출시 설정 keep a bot from starting again or taking more budget. */
+export const makerSettingsMissing = (keys: readonly string[]) =>
+  `${copy.makerControlsSettingsMissing} (${settingLabels(keys)})`;
 export function controlFailure(error: unknown) {
   if (isForAnotherAccount(error)) return { close: true, message: copy.sessionChanged };
   if (isApiUnreachable(error)) return { close: false, message: copy.errNetwork };
@@ -206,10 +209,7 @@ export function controlFailure(error: unknown) {
   if (isApiError(error, 'MARKET_MAKER_CONTROL_NOT_ALLOWED')) {
     const { reason, keys } = (error.details ?? {}) as { reason?: unknown; keys?: unknown };
     if (reason === 'settings' && Array.isArray(keys) && keys.length > 0) {
-      return {
-        close: false,
-        message: `${copy.makerControlsSettingsMissing} (${settingLabels(keys.map(String))})`,
-      };
+      return { close: false, message: makerSettingsMissing(keys.map(String)) };
     }
     const messages: Record<string, string> = {
       not_allocated: copy.marketMakerNotAllocated,

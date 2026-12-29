@@ -30,24 +30,32 @@ type Pages = InfiniteData<
  * (or came as a 5xx) is repeated with the same key, and the server answers the issuance it made.
  * Only an answer about the key's own issuance spends it: the issuance, or the refusal of another
  * amount or reason under it. Any other refusal (session, role, rate, input) issued nothing and says
- * nothing about a send whose answer was lost.
+ * nothing about a send whose answer was lost. It spends the id it was sent under alone: two sends
+ * may share one, and by the time the later answer comes the next issuance may hold a newer id.
+ * `sent` holds the id the open dialog waits on: another send of it may have spent the kept key, and
+ * this dialog's next press must still repeat its own.
  */
 export async function issueTreasury(
   by: string,
   draft: { amountCoin: string; reason: string },
   keys = new IdempotencyKeys(by, undefined, 'treasury-issue-key'),
+  sent: { key: string | null } = { key: null },
 ): Promise<TreasuryIssueWrite> {
+  const key = (sent.key ??= keys.take(TREASURY_ISSUE_INTENT));
+  const settle = (status: number) => {
+    keys.settle(TREASURY_ISSUE_INTENT, status, key);
+    sent.key = null;
+  };
   const result = await api.POST('/api/v1/admin/treasury/issuances', {
-    params: { header: { 'Idempotency-Key': keys.take(TREASURY_ISSUE_INTENT) } },
+    params: { header: { 'Idempotency-Key': key } },
     body: { expectedAccountId: by, amountCoin: draft.amountCoin, reason: draft.reason },
   });
   try {
     const { data } = unwrap(result);
-    keys.settle(TREASURY_ISSUE_INTENT, result.response.status);
+    settle(result.response.status);
     return data;
   } catch (error) {
-    if (isApiError(error, 'DUPLICATE_REQUEST'))
-      keys.settle(TREASURY_ISSUE_INTENT, result.response.status);
+    if (isApiError(error, 'DUPLICATE_REQUEST')) settle(result.response.status);
     throw error;
   }
 }

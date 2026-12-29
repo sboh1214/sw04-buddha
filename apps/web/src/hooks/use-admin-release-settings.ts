@@ -15,7 +15,7 @@ import {
 } from '@/lib/api';
 import { replaceReleaseSetting } from '@/lib/release-settings';
 import { useSession } from '@/lib/use-session';
-import { immediateMakerWrite } from './use-market-maker-controls';
+import { immediateMakerWrite, MakerControlOffline } from './use-market-maker-controls';
 
 /**
  * 출시 설정 (#170). Under the `admin` root (`PRIVATE_QUERY_ROOTS`); the list and the change log share
@@ -92,8 +92,10 @@ export function releaseSettingChangeOptions(settingKey?: string) {
 /**
  * How a write of the settings ends. The list and the change log are re-read in one go (the new
  * record is the log's first row); a refusal from the API refreshes too — another admin may have
- * changed the item, or a release dropped it — and a request that never came back refreshes
- * nothing. The cookie of another account (`isForAnotherAccount` — the body names the admin on
+ * changed the item, or a release dropped it — and so does a request that never came back, which may
+ * have been carried out: not awaited, so the admin is told at once and not after reads that fail
+ * too. One not sent because the browser is offline (`MakerControlOffline`) refreshes nothing. The
+ * cookie of another account (`isForAnotherAccount` — the body names the admin on
  * screen, ADR-0092) asks for the session again instead, so SessionCacheGuard empties the cache and
  * the screen shows who is really signed in.
  */
@@ -109,6 +111,7 @@ function useSettingWriteSettled() {
         return;
       }
       if (isApiError(error)) await refresh();
+      else if (!(error instanceof MakerControlOffline)) void refresh();
     },
   };
 }

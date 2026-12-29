@@ -637,9 +637,23 @@ export function FlagField({
   );
 }
 
+/** An admin turned the ratio back to 미정, as 전체 봇 끄기 does: a value for it ends that stop. */
+const holdsMakerStop = ({ key, status, updatedAt }: ReleaseSetting) =>
+  key === MARKET_MAKER_HALT_AT_BP_SETTING.key && status === 'undecided' && updatedAt !== null;
+
+function MakerResumeWarning({ testId }: { testId: string }) {
+  return (
+    <Alert.Root status="warning" role="note" data-testid={testId}>
+      <Alert.Indicator />
+      <Alert.Description>{copy.adminLaunchValuesResumeWarning}</Alert.Description>
+    </Alert.Root>
+  );
+}
+
 /**
  * The second step: what the item turns into and why, focused so it is read before 변경 적용. 주문
- * 접수 turned to 참 also says that new orders are taken from then on.
+ * 접수 turned to 참 also says that new orders are taken from then on, and a value that ends 전체 봇
+ * 끄기 that the bots quote again.
  */
 export function ChangeReview({
   item,
@@ -673,6 +687,9 @@ export function ChangeReview({
         <Text data-testid="release-setting-review-opens-intake">
           {copy.adminReleaseSettingOpensIntake}
         </Text>
+      )}
+      {holdsMakerStop(item) && after.value !== null && (
+        <MakerResumeWarning testId="release-setting-review-resume-warning" />
       )}
       <Text fontSize="sm" wordBreak="break-word">
         <Text as="span" color="fg.muted">
@@ -728,10 +745,6 @@ export function LaunchValuesDialog({
   const [reason, setReason] = useState('');
   const [refusal, setRefusal] = useState<string | null>(null);
   const { applied, left } = launchValuePlan(items);
-  // An admin turned the ratio back to 미정, as 전체 봇 끄기 does: its launch value ends that stop.
-  const resumesMakers = applied.some(
-    ({ key, updatedAt }) => key === MARKET_MAKER_HALT_AT_BP_SETTING.key && updatedAt !== null,
-  );
   const body = applyLaunchValuesBodySchema.safeParse(
     toApplyLaunchValuesBody(applied, reason, operatorId),
   );
@@ -775,12 +788,7 @@ export function LaunchValuesDialog({
         items={left}
         hint={copy.adminLaunchValuesLeftHint}
       />
-      {resumesMakers && (
-        <Alert.Root status="warning" role="note" data-testid="launch-values-resume-warning">
-          <Alert.Indicator />
-          <Alert.Description>{copy.adminLaunchValuesResumeWarning}</Alert.Description>
-        </Alert.Root>
-      )}
+      {applied.some(holdsMakerStop) && <MakerResumeWarning testId="launch-values-resume-warning" />}
       <SettingApplyNotice
         settingKey={(applied.find(({ key }) => isTiming(key)) ?? applied[0])?.key ?? ''}
         timingWarning={copy.adminLaunchValuesTimingWarning}

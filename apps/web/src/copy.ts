@@ -884,12 +884,16 @@ export const copy = {
   treasuryIssueAmountRead: '입력한 발행액',
   treasuryIssueAvailableAfter: '발행 후 가용 Coin',
   treasuryIssueAvailableUnknown: '금고 잔고를 확인할 수 없습니다.',
+  treasuryIssueAfterUnsettled:
+    '앞서 보낸 발행 요청이 끝나지 않아 계산할 수 없습니다. 발행 이력을 먼저 확인해 주세요.',
   treasuryIssueReason: '발행 사유',
   treasuryIssueReasonHint: '관리자만 보는 사유입니다. 발행이 필요한 이유를 적어 주세요.',
   treasuryIssueHistory: '발행 이력',
   treasuryIssueHistoryEmpty: '발행한 내역이 없습니다.',
   treasuryIssueHistoryHint: '발행할 때마다 금액·사유와 발행한 관리자를 기록합니다.',
   treasuryIssueSaved: '금고에 Coin을 발행했습니다.',
+  treasuryIssueUnknown:
+    '발행 결과를 확인하지 못했습니다. 이미 발행됐을 수 있으니 발행 이력을 확인해 주세요. 이 창에서 다시 보내도 두 번 발행되지 않습니다.',
   treasuryIssueDuplicate:
     '앞서 보낸 발행이 이미 처리됐습니다. 발행 이력을 확인하고, 더 필요하면 다시 발행해 주세요.',
   treasuryIssueLedgerMismatch: '금고 잔고와 원장이 일치하지 않습니다. 감사 화면에서 확인해 주세요.',
@@ -3627,7 +3631,7 @@ export const copy = {
   adminLaunchValuesTimingWarning:
     '봇 주문 시간 설정도 함께 바뀝니다. 운영 중인 모든 시장의 봇 주문이 취소되고, 재계산 후 새 주문을 낼 때까지 봇 호가가 없을 수 있습니다.',
   adminLaunchValuesResumeWarning:
-    '지금은 전체 봇이 꺼져 있습니다. 적용하면 ‘마켓메이커 중단 시작 비율’도 정해져 봇이 다시 호가를 냅니다.',
+    '지금은 전체 봇이 꺼져 있습니다. 적용하면 ‘마켓메이커 중단 시작 비율’이 정해져 봇이 다시 호가를 냅니다.',
   adminLaunchValuesReason: '적용 사유',
   adminLaunchValuesSubmit: '출시 값 적용',
   adminLaunchValuesDone: '출시 값을 적용했습니다.',
