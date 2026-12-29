@@ -169,8 +169,9 @@ async function brokenCaps(tx: Tx, budget: Budget, needed: bigint) {
   });
 }
 
-async function checkBudget(tx: Tx, budget: Budget, needed: bigint) {
-  const broken = await brokenCaps(tx, budget, needed);
+type BrokenCaps = Awaited<ReturnType<typeof brokenCaps>>;
+
+async function alertBudget(tx: Tx, budget: Budget, broken: BrokenCaps) {
   for (const { period, key, limit, reason } of broken) {
     await enqueueAdminAlert(tx, {
       type: 'claude_budget_limit',
@@ -195,7 +196,6 @@ async function checkBudget(tx: Tx, budget: Budget, needed: bigint) {
       ...(budget.fake ? { recipients: [] } : {}),
     });
   }
-  return broken;
 }
 
 // A refused draft leaves a run without its issue, so a second one would say nothing new. The
@@ -396,7 +396,8 @@ async function admit(
     }
   }
   if (plan && !(await draftSlotAvailable(tx, budget.at, options.fake))) return stopScan;
-  const broken = await checkBudget(tx, budget, reservedUsdE7);
+  const broken = await brokenCaps(tx, budget, reservedUsdE7);
+  await alertBudget(tx, budget, broken);
   if (broken.length) {
     // An article that waits for money keeps the receipt that says so.
     if (receipt?.status === 'budget_blocked') return { runId: receipt.id, status: receipt.status };
@@ -556,16 +557,23 @@ async function run(
     // new cap while the provider was answering, so alert against the current approved caps.
     const { dailyUsd, monthlyUsd } = CLAUDE_GENERATION_SETTINGS;
     const [day, month] = await getReleaseSettings(tx, RELEASE_SETTINGS, [dailyUsd, monthlyUsd]);
-    await checkBudget(
-      tx,
-      {
-        at: budget.at,
-        fake: budget.fake,
-        daily: day?.status === 'approved' ? centsToUnits(day.value) : null,
-        monthly: month?.status === 'approved' ? centsToUnits(month.value) : null,
-      },
-      0n,
-    );
+    const nowBudget = {
+      at: budget.at,
+      fake: budget.fake,
+      daily: day?.status === 'approved' ? centsToUnits(day.value) : null,
+      monthly: month?.status === 'approved' ? centsToUnits(month.value) : null,
+    };
+    const broken = await brokenCaps(tx, nowBudget, 0n);
+    if (broken.length > 0) {
+      // A savepoint, so that a failed alert undoes neither the paid result nor its cost. The next
+      // call over the cap writes the same alert.
+      try {
+        await tx.transaction((savepoint) => alertBudget(savepoint, nowBudget, broken));
+      } catch {
+        // Never log an exception containing recipient data.
+        console.warn('Claude budget alert could not be recorded');
+      }
+    }
     // The one alert of an outage stands for all the articles and drafts that wait for its end.
     // A weekly plan has had its only call.
     const covered = outage && scheduled && kind !== 'weekly' && status === 'provider_error';

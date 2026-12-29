@@ -702,6 +702,34 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     expect(await t.db.select().from(schema.adminAlertDeliveries)).toEqual([]);
   });
 
+  it('keeps a paid result and its cost when the alert of a used-up cap fails, and alerts with the next call', async () => {
+    await configure(0.01, 0.01);
+    const { classify, reserved } = await sorter();
+    await spent(100_000n - reserved[haiku], { fake: true });
+    stubSend(({ maxInputTokens, maxOutputTokens }) =>
+      Promise.resolve({
+        status: 'invalid_response',
+        inputTokens: maxInputTokens,
+        outputTokens: maxOutputTokens,
+      }),
+    );
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await t.asOwner('ALTER TABLE admin_alerts ADD CONSTRAINT test_no_alert CHECK (false)');
+    try {
+      const { runId } = await classify(fake);
+      expect(await run(runId)).toMatchObject({
+        status: 'invalid_response',
+        costUsdE7: reserved[haiku],
+      });
+      expect(warning.mock.calls).toEqual([['Claude budget alert could not be recorded']]);
+    } finally {
+      await t.asOwner('ALTER TABLE admin_alerts DROP CONSTRAINT test_no_alert');
+    }
+    expect(await alerts()).toEqual([]);
+    expect((await classify(fake)).status).toBe('budget_blocked');
+    expect((await alerts()).map((row) => row.params.period).sort()).toEqual(['daily', 'monthly']);
+  });
+
   it('settles under the market lock and charges malformed semantic output without storing it', async () => {
     await configure();
     const { market, input } = await vetted();
