@@ -38,12 +38,12 @@
 
 ## 재현과 운영 반영
 
-저장소의 테스트 DB와 Redis를 격리해 준비하고, 저장소 루트에서 의존 패키지를 빌드한 뒤 실행한다. DB가 없으면 시나리오가 건너뛰어지므로 다섯 시험의 통과를 확인한다.
+저장소의 테스트 DB와 Redis를 격리해 준비하고, 저장소 루트에서 의존 패키지를 빌드한 뒤 실행한다. DB가 없으면 시나리오가 건너뛰어지므로 모든 시험의 통과를 확인한다.
 
 ```sh
-pnpm --filter worker exec vitest run src/jobs/market-maker-{m15-scenarios,research-history}.test.ts
+pnpm --filter worker exec vitest run src/jobs/market-maker-m15-scenarios.test.ts
 ```
 
-기존 #71·#131·#332·#333은 재실행하지 않았다. [기준 해시](history-sha256.json)는 커밋 `6266bc52f`의 연구 폴더 네 곳의 파일 35개와 워커의 기존 시장 동작 기록(`market-maker-same-behaviour.golden.json`) 한 개, 총 36개 파일의 SHA-256이다. [보존 시험](../../../apps/worker/src/jobs/market-maker-research-history.test.ts)이 경로와 바이트를 대조한다. 기존 실험 결과를 새 정책 성능으로 인용하지 않는다.
+기존 #71·#131·#332·#333은 재실행하지 않았다. 기존 실험 결과를 새 정책 성능으로 인용하지 않는다.
 
-오너가 [설정 기록 표](../../SETTINGS.md)와 대조해 값을 확정한 뒤 관리자가 항목별 절차에 따라 사유를 기록한다. ‘승인됨’ 전환은 경제 값과 봇 운영 값 모두 다른 관리자가 승인한다. [출시 점검표](../../LAUNCH-CHECKLIST.md)에서 금고 잔액과 발행 이력을 확인하고 한 시장 통합 검증 뒤 상한 인상을 별도 심사한다. 위 금고 목표는 총액이다. 이 시험은 발행이나 운영 설정 변경을 수행하지 않는다.
+오너가 [설정 기록 표](../../SETTINGS.md)와 대조해 값을 확정한 뒤 관리자가 항목별 절차에 따라 사유를 기록한다. 관리자 한 명이 적용한다. [출시 점검표](../../LAUNCH-CHECKLIST.md)에서 금고 잔액과 발행 이력을 확인하고 한 시장 통합 검증 뒤 상한 인상을 별도 심사한다. 위 금고 목표는 총액이다. 이 시험은 발행이나 운영 설정 변경을 수행하지 않는다.
