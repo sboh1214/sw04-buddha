@@ -28,15 +28,6 @@ export type ObservationPercentile = (typeof OBSERVATION_PERCENTILES)[number];
 /** 95-5: weeks start on Monday 00:00 in this zone (no daylight saving since 1988). */
 export const OBSERVATION_TIME_ZONE = 'Asia/Seoul';
 
-/**
- * When `position_settlements` (migration 0064, #126 — it did not backfill) started to be
- * written on the deployed environment: the end of the 'Deploy over SSM' step of the Deploy run
- * of PR #269's merge (f8476724, run 42635357422), 2026-11-09 23:34:45 KST — the migration ran
- * inside that step, which began at 14:33:44Z. Markets paid out before it have no records, so
- * 정산 후 재참여 shows '자료 없음' for every week that starts before it (owner answer 96-11).
- */
-export const POSITION_SETTLEMENTS_SINCE = new Date('2026-11-09T14:34:45.000Z');
-
 const HOUR_MS = 60 * 60 * 1_000;
 const DAY_MS = 24 * HOUR_MS;
 const WEEK_MS = 7 * DAY_MS;
@@ -173,14 +164,6 @@ export function isObservationVisitMetric(
   return Object.hasOwn(OBSERVATION_VISIT_WINDOWS, metric);
 }
 
-/**
- * A metric whose source started later than the service's data: weeks starting before this
- * instant are '자료 없음' for that metric alone (96-11: 정산 후 재참여 before 0064's deploy).
- */
-export const OBSERVATION_COLLECTED_SINCE: Readonly<Partial<Record<ObservationMetric, Date>>> = {
-  afterSettlement: POSITION_SETTLEMENTS_SINCE,
-};
-
 export interface ObservationWeekFlags {
   readonly inProgress: boolean;
   readonly noData: boolean;
@@ -190,16 +173,12 @@ export interface ObservationWeekFlags {
  * What the sources cover, read in the same snapshot as the metrics and carried in the answer so
  * every layer computes the flags with observationWeekFlags alone:
  * - `dataStart`: the earliest account (`"user".created_at`), null on an empty database (#96).
- * - `visitsSince`: when the visit records began to be kept — `market_visit_collection.started_at`,
- *   written by migration 0082 when it was applied (#151, ADR-0170) — null when there is no marker
- *   (a wiped or reset database).
  * - `visitsPurgedThrough`: the latest Korean date the 방문 기록 보존기간 purge may have deleted
  *   visits of (`retention_purges` rows of kind `market_visits` that deleted something), null when
  *   it never deleted one.
  */
 export interface ObservationCoverage {
   readonly dataStart: Date | null;
-  readonly visitsSince: Date | null;
   /** A Korean date, `YYYY-MM-DD`. */
   readonly visitsPurgedThrough: string | null;
 }
@@ -221,28 +200,16 @@ export function observationVisitWeekClosesAt(
 
 /**
  * Whether a visit-based cohort week lost visit records it would read (ADR-0167 결정 8의 7, 95-8):
- * - its weeks before the records began (`visitsSince`) — a week starting before the marker is
- *   covered only in part, the week-start cut of 96-11 — but only when the marker is later than
- *   `dataStart`: a database migrated before its first account (a fresh or reset one) missed
- *   nothing;
- * - a week whose earliest window date (its Monday M + `from`) is on or before the purge horizon
- *   `visitsPurgedThrough`: 8의 7 "관찰 기간의 일부라도 보존기간 처리가 방문 기록을 지운 코호트",
- *   exact at week grain because the purge goes by date for every account alike (151-5).
+ * its earliest window date (its Monday M + `from`) is on or before the purge horizon
+ * `visitsPurgedThrough`: 8의 7 "관찰 기간의 일부라도 보존기간 처리가 방문 기록을 지운 코호트", exact
+ * at week grain because the purge goes by date for every account alike (151-5).
  */
 function visitsMissing(
   week: Pick<ObservationWeek, 'start'>,
   metric: ObservationVisitMetric,
   coverage: ObservationCoverage,
 ): boolean {
-  const { dataStart, visitsSince, visitsPurgedThrough } = coverage;
-  if (
-    visitsSince !== null &&
-    dataStart !== null &&
-    visitsSince.getTime() > dataStart.getTime() &&
-    week.start.getTime() < visitsSince.getTime()
-  ) {
-    return true;
-  }
+  const { visitsPurgedThrough } = coverage;
   if (visitsPurgedThrough === null) return false;
   const earliest = kstDatePlusDays(kstDateOf(week.start), OBSERVATION_VISIT_WINDOWS[metric].from);
   // dateMs refuses anything but a real YYYY-MM-DD date, so a malformed horizon throws.
@@ -254,9 +221,7 @@ function visitsMissing(
  * call site passes the same answer fields; #96's four read only its `dataStart`.
  * - `noData` (ADR-0167 결정 8의 7, 95-8): the week ended at or before `dataStart` (the earliest
  *   account — nothing the metrics read can be older; null on an empty database: every week), or
- *   it starts before the metric's own OBSERVATION_COLLECTED_SINCE (a week the late source covers
- *   only in part, 96-11), or — the two visit-based cohorts — visits it would read were never
- *   collected or were purged (visitsMissing above).
+ *   — the two visit-based cohorts — visits it would read were purged (visitsMissing above).
  * - `inProgress` (결정 8의 6, 95-7 "기간이 다 지나지 않은 묶음"): a fill-based cohort week until its
  *   last instant's window is over (`end + 168h > asOf` — the two newest weeks), a visit-based one
  *   until its last window date is over (observationVisitWeekClosesAt — the same instant), an
@@ -270,11 +235,9 @@ export function observationWeekFlags(
 ): ObservationWeekFlags {
   assertInstant(asOf);
   const { dataStart } = coverage;
-  const since = OBSERVATION_COLLECTED_SINCE[metric];
   const noData =
     dataStart === null ||
     week.end.getTime() <= dataStart.getTime() ||
-    (since !== undefined && week.start.getTime() < since.getTime()) ||
     (isObservationVisitMetric(metric) && visitsMissing(week, metric, coverage));
   if (noData) return { inProgress: false, noData };
   const closesAt = isObservationVisitMetric(metric)
@@ -405,7 +368,7 @@ const weeks = <T extends z.ZodType>(row: T) => z.array(row).length(OBSERVATION_W
 
 /**
  * The whole screen in one answer, read in one snapshot: the instant every source was compared
- * with (`asOf`), what the sources cover (`dataStart`, `visitsSince`, `visitsPurgedThrough` — the
+ * with (`asOf`), what the sources cover (`dataStart`, `visitsPurgedThrough` — the
  * ObservationCoverage the flags are computed from), the six metrics' OBSERVATION_WEEKS_SHOWN
  * weeks newest first, and the pending targets whose earliest eligible pending report is older
  * than the oldest shown week.
@@ -414,7 +377,6 @@ export const adminObservationMetricsSchema = z
   .object({
     asOf: z.iso.datetime(),
     dataStart: z.iso.datetime().nullable(),
-    visitsSince: z.iso.datetime().nullable(),
     visitsPurgedThrough: z.iso.date().nullable(),
     firstFill: weeks(adminObservationFirstFillWeekSchema),
     afterSettlement: weeks(adminObservationAfterSettlementWeekSchema),

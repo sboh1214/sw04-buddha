@@ -44,14 +44,12 @@ import { orderBookSchema, publicFill, type PublicFillFacts } from './market.js';
  * of a correction's `judgement_corrected` (#176, ADR-0105), drawn while the writer holds the
  * market row FOR UPDATE and therefore the market's commit order — and the market DTOs carry the
  * same key (`MarketSummary.statusEventId`) so a REST snapshot seeds the comparison (A-M3-19,
- * Q-M3-8 (3), M5). Until M5 the event carried no key and a client kept the higher status rank
- * in `MARKET_STATUSES` order, which was a total order only while no transition repeated a status
- * or went back. Neither holds: PAUSED → OPEN goes back (#174), a correction's approval in
- * PROVISIONAL republishes its status with a new result under a newer key (#176), and an admin
- * edit or a supplement's approval (#80) republishes an unchanged status (A-M4-36), so the key is
- * the rule. The rank stays as the FALLBACK for a row with no key (`statusSupersedes`): a row
- * written outside the transition paths — a test factory — has none, and rank is still the one
- * order such a row can join.
+ * Q-M3-8 (3), M5). The rank of the status in `MARKET_STATUSES` could not order them: PAUSED → OPEN
+ * goes back (#174), a correction's approval in PROVISIONAL republishes its status with a new
+ * result under a newer key (#176), and an admin edit or a supplement's approval (#80) republishes
+ * an unchanged status (A-M4-36). The rank is the FALLBACK for a row with no key
+ * (`statusSupersedes`): a row written outside the transition paths — a test factory — has none, and
+ * rank is the one order such a row can join.
  *
  * Families. `realtimeEventSchema` is the publisher's union — everything that may reach
  * Redis. The gateway never parses an inbound message with it: a `market:*` message is
@@ -126,10 +124,10 @@ export function statusSupersedes(incoming: StatusKeyed, held: StatusKeyed): bool
  * published once per such intake after COMMIT (the API's intake; the bot runtime's, #129, through
  * the same builder `marketTickEvent`), with the values as they stand at the intake's end, so
  * `tradeCount` may move by more than 1. Absolute values, so a late or repeated one changes
- * nothing. The gateway sends it reliably like every other event: a volatile tick was dropped
- * whenever the transport was not writable — on long polling once any earlier packet had answered
+ * nothing. The gateway sends it reliably like every other event: a volatile tick is dropped
+ * whenever the transport is not writable — on long polling once any earlier packet has answered
  * the waiting GET, on websocket behind an earlier event of the same read, so the ticks of a burst
- * were lost on both — and it is the one event that refreshes the statistics (ADR-0116 10-6).
+ * would be lost on both — and it is the one event that refreshes the statistics (ADR-0116 10-6).
  */
 export const marketTickEventSchema = z
   .object({
@@ -146,7 +144,7 @@ export const marketTickEventSchema = z
     /**
      * Raised by a fill from a person new to this market (#177 13항: person accounts only). It
      * moves with the same fill, so it rides in the same patch: a client that patched every other
-     * fill-derived field kept the old participant count for as long as the market stayed busy.
+     * fill-derived field alone would keep a stale participant count while the market stays busy.
      */
     traderCount: z.number().int().min(0),
     statsRevision: statsRevisionSchema,
@@ -380,14 +378,14 @@ export const REALTIME_NAMESPACE = '/ws';
  * the join stays one event-loop tick instead of a network hop.
  *
  * That tick is all this pattern choice has to cover — it is NOT all the protocol leaves
- * uncovered, which this comment used to say. A-M3-19's order is "subscribe, then take the REST
- * snapshot", and a first page load runs it BACKWARDS by construction: the server takes the
- * snapshot, and the room is joined only after the HTML has streamed, hydrated, waited on the
- * session and completed a handshake. Everything published in that window reaches no socket of
- * that tab, and it is hundreds of milliseconds to seconds wide, not one tick. It is accepted
- * (A-M4-8, ADR-0031) because the ordering keys self-heal it: `market:tick` and `market:status`
- * carry ABSOLUTE values, so the market's next event repairs the reading in full at no request
- * cost. The residue is a market that trades once inside the gap and then goes quiet.
+ * uncovered. A-M3-19's order is "subscribe, then take the REST snapshot", and a first page load
+ * runs it BACKWARDS by construction: the server takes the snapshot, and the room is joined only
+ * after the HTML has streamed, hydrated, waited on the session and completed a handshake.
+ * Everything published in that window reaches no socket of that tab, and it is hundreds of
+ * milliseconds to seconds wide, not one tick. It is accepted (A-M4-8, ADR-0031) because the
+ * ordering keys self-heal it: `market:tick` and `market:status` carry ABSOLUTE values, so the
+ * market's next event repairs the reading in full at no request cost. The residue is a market that
+ * trades once inside the gap and then goes quiet.
  *
  * The reconnect re-arm of Q-M3-7 is two idempotent commands rather than a rebuilt subscription
  * set. They must keep matching what `marketChannel`/`userChannel` publish to.

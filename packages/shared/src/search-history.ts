@@ -7,10 +7,9 @@ import { marketSearchTermSchema } from './market.js';
  * rows): a signed-in user's search term is recorded with account and time — never a signed-out
  * one, never the filters picked or how many results came back; with no term, the screen shows the
  * member's own recent searches, distinct, the newest 10, each removable and all at once; nothing
- * is kept for a fixed time only (the privacy notice is #137's). That the member sees them is the
- * owner's; that no public answer carries them (the `search-history` item of PRIVATE_DATA) is
- * ADR-0066's choice drawn from it, not an owner rule about who else may see them — what an
- * operator may see is #37 item 11.
+ * is kept for a fixed time only. That the member sees them is the owner's; that no public answer
+ * carries them (the `search-history` item of PRIVATE_DATA) is ADR-0066's choice drawn from it, not
+ * an owner rule about who else may see them — what an operator may see is #37 item 11.
  */
 
 /** The recent list holds this many distinct terms, newest first (ADR-0061 decision 3, #15). */

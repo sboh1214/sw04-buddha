@@ -100,14 +100,10 @@ describe('the delay record’s limits and statuses (#142, owner answer 2026-11-0
 });
 
 describe('judgementDelayStatusRefusal (#173 items 2·7·11)', () => {
-  it('takes a CLOSED market from its scheduled judgement on, and never one with none', () => {
+  it('takes a CLOSED market from its scheduled judgement on', () => {
     expect(judgementDelayStatusRefusal(closed, at - 1)).toBe('not delayed');
     expect(judgementDelayStatusRefusal(closed, at)).toBeNull();
     expect(judgementDelayStatusRefusal(closed, at + 30 * 86_400_000)).toBeNull();
-    // Opened before #22: no scheduled judgement, never 판정 지연, never a record.
-    expect(judgementDelayStatusRefusal({ ...closed, scheduledJudgementAt: null }, at + 1)).toBe(
-      'not delayed',
-    );
   });
 
   it('takes a PROVISIONAL market held past its deadline, by a dispute or a correction', () => {
@@ -344,7 +340,7 @@ describe('marketJudgementDelayOf (Market.judgementDelay)', () => {
 
 describe('isLongDelayDeadlineReached (owner answer 2026-11-03 (3))', () => {
   const market = { status: 'closed' as const, scheduledJudgementAt: judgement, longDelayDays: 14 };
-  const longDeadline = Date.parse(longDelayDeadline(judgement, 14)!);
+  const longDeadline = Date.parse(longDelayDeadline(judgement, 14));
 
   it('holds for a CLOSED market from its long-delay deadline on', () => {
     expect(longDeadline).toBe(at + 14 * 86_400_000);

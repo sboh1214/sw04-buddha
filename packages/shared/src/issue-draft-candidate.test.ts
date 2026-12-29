@@ -24,6 +24,9 @@ const draft: IssueDraftCandidate = {
   noCondition: '공식 발표 수치가 3.5% 미만이면 NO.',
   judgementAsOf: '3월 회의 직후 첫 발표를 따른다.',
   delayHandling: '취소되면 무효, 연기 또는 자료 미발표 시 기한까지 기다린다.',
+  primarySourceId: 11,
+  fallbackSourceIds: [12, 13],
+  fallbackCondition: '1차 출처가 이틀 안에 결과를 발표하지 않으면 통계 발표를 따른다.',
   themeSuggestion: '기준금리',
   tags: ['한국은행', '기준금리'],
   categoryId: 2,
@@ -37,24 +40,48 @@ const valid = (patch: Record<string, unknown>) =>
   issueDraftCandidateSchema.safeParse({ ...draft, ...patch }).success;
 
 describe('issue draft response contract (#441)', () => {
-  it('requires all fields in both schemas, including the two nullable fields', () => {
+  it('requires all fields in both schemas, including the nullable ones', () => {
     expect(issueDraftCandidateSchema.parse(draft)).toStrictEqual(draft);
     expect(valid({ themeSuggestion: null, scheduledAnnouncementAt: null })).toBe(true);
+    // No offered body publishes the result. The open-items check names the missing source.
+    expect(valid({ primarySourceId: null, fallbackSourceIds: [], fallbackCondition: null })).toBe(
+      true,
+    );
     expect(issueDraftOutputSchema.type).toBe('object');
     expect(issueDraftOutputSchema.additionalProperties).toBe(false);
     expect(issueDraftOutputSchema.required.toSorted()).toEqual(Object.keys(draft).sort());
     for (const [key, value] of Object.entries(draft)) {
-      const expected =
-        key === 'themeSuggestion' || key === 'scheduledAnnouncementAt'
-          ? { anyOf: [{ type: 'string' }, { type: 'null' }] }
-          : key === 'tags'
-            ? { type: 'array', items: { type: 'string' } }
-            : { type: typeof value === 'number' ? 'integer' : 'string' };
+      const nullable = [
+        'themeSuggestion',
+        'scheduledAnnouncementAt',
+        'primarySourceId',
+        'fallbackCondition',
+      ].includes(key);
+      const typeOf = (item: unknown) => ({
+        type: typeof item === 'number' ? 'integer' : 'string',
+      });
+      const expected = nullable
+        ? { anyOf: [typeOf(value), { type: 'null' }] }
+        : Array.isArray(value)
+          ? { type: 'array', items: typeOf(value[0]) }
+          : typeOf(value);
       expect(issueDraftOutputSchema.properties).toHaveProperty(key, expected);
       expect(valid({ [key]: undefined })).toBe(false);
-      expect(valid({ [key]: null })).toBe(
-        key === 'themeSuggestion' || key === 'scheduledAnnouncementAt',
-      );
+      expect(valid({ [key]: null })).toBe(nullable);
+    }
+  });
+
+  it('takes a judgement source by its id only, never as an address', () => {
+    for (const patch of [
+      { primarySourceId: 'https://news.example.org/1' },
+      { primarySourceId: 0 },
+      { primarySourceId: 1.5 },
+      { primarySourceId: INT4_MAX + 1 },
+      { fallbackSourceIds: [12, 13, 14] },
+      { fallbackSourceIds: ['12'] },
+      { primarySource: { name: '통신사', url: 'https://news.example.org/1' } },
+    ]) {
+      expect(valid(patch), JSON.stringify(patch)).toBe(false);
     }
   });
 

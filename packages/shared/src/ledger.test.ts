@@ -7,7 +7,6 @@ import {
   LEDGER_ENTRY_RULES,
   LEDGER_FILTER_EXCLUDED,
   LEDGER_FILTER_KINDS,
-  LEDGER_GRANT_TYPES,
   LEDGER_KIND_SOURCES,
   LEDGER_MINT_TYPES,
   ledgerEntryKind,
@@ -15,7 +14,6 @@ import {
   ledgerEntryShapeError,
   ledgerKindBranch,
   MEMBER_LEDGER_ENTRY_TYPES,
-  memberLedgerEntryTypeSchema,
   PRESERVED_LEDGER_TYPES,
   USER_DEBIT_TYPES,
   USER_INFLOW_EXCEPTIONS,
@@ -107,7 +105,9 @@ describe('ledger entry rules (#116, ADR-0107 결정 2 #73)', () => {
       'SETTLEMENT_PAYOUT',
     ]);
     expect(USER_INFLOW_TYPES.filter((type) => LEDGER_ENTRY_RULES[type].flow === 'mint')).toEqual([
-      ...LEDGER_GRANT_TYPES,
+      'START_GRANT',
+      'REGRANT',
+      'JUDGEMENT_COMPENSATION',
     ]);
     expect(USER_INFLOW_EXCEPTIONS).toEqual([
       'DEPOSIT',
@@ -166,7 +166,6 @@ describe('ledger entry rules (#116, ADR-0107 결정 2 #73)', () => {
       'PAYMENT_CANCEL',
       'PAYMENT_CANCEL_REVERSAL',
     ]);
-    expect(LEDGER_GRANT_TYPES).toEqual(['START_GRANT', 'REGRANT', 'JUDGEMENT_COMPENSATION']);
   });
 
   it('shows a member exactly the types a user account takes part in', () => {
@@ -174,8 +173,6 @@ describe('ledger entry rules (#116, ADR-0107 결정 2 #73)', () => {
       LEDGER_ENTRY_RULES[type].pairs.some(([from, to]) => from === 'user' || to === 'user'),
     );
     expect([...MEMBER_LEDGER_ENTRY_TYPES]).toEqual(withUser);
-    expect(memberLedgerEntryTypeSchema.safeParse('TREASURY_MINT').success).toBe(false);
-    expect(memberLedgerEntryTypeSchema.safeParse('BOT_ALLOCATION').success).toBe(false);
   });
 
   it('maps every word of the plan (N01 §2·§9) to its types', () => {
@@ -204,7 +201,7 @@ describe('ledgerEntryShapeError', () => {
   const other = '3f1a5b6c-1111-4222-8333-444455556667';
 
   it('accepts each type’s own shape', () => {
-    // 판정 오류 보상 (#144): a mint into a user's account that names its market (migration 0081).
+    // 판정 오류 보상 (#144): a mint into a user's account that names its market.
     expect(
       ledgerEntryShapeError({
         type: 'JUDGEMENT_COMPENSATION',

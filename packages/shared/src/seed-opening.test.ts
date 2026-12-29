@@ -22,7 +22,6 @@ const settings = {
   budgetCoin: '10000',
   maxLossCoin: '4000',
   b: 100,
-  levels: 5,
   quantity: 20,
   safetyTicks: 1,
 };
@@ -72,7 +71,7 @@ describe('the seed opening bodies (ADR-0213)', () => {
     ['a scheduled open that is no instant', { scheduledOpenAt: '2026-12-10' }, 'scheduledOpenAt'],
     ['no admin on screen', { expectedAccountId: undefined }, 'expectedAccountId'],
     ['an unknown key', { categoryId: 3 }, ''],
-    ['a client-supplied trial cap', { m15Rules: true, trialCap: 5 }, ''],
+    ['a client-supplied trial cap', { trialCap: 5 }, ''],
   ])('refuses a prepare with %s', (_name, overrides, path) => {
     const result = prepareSeedOpeningBodySchema.safeParse(prepare(overrides));
     expect(result.success).toBe(false);
@@ -158,56 +157,23 @@ describe('a batch’s review as the approving admin reads it', () => {
       liquidity: {
         version: 1,
         ...settings,
-        m15Rules: false,
-        supplyCaps: null,
-        trialCap: null,
+        preset: { id: uuid(7), version: 2, name: '표준', deviated: false },
+        supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+        trialCap: 5,
         reason: '시드 시장 일괄 개장 (ADR-0213)',
       },
       sameConditionCount: 0,
     };
-    expect(adminSeedOpeningReviewSchema.parse(review).liquidity?.reason).toBe(
-      '시드 시장 일괄 개장 (ADR-0213)',
-    );
-    const { reason: _reason, ...withoutReason } = review.liquidity;
-    expect(
-      issuesOf(adminSeedOpeningReviewSchema.safeParse({ ...review, liquidity: withoutReason })),
-    ).toContain('liquidity.reason');
-    // Its 'M15 운영 규칙' 표시 (#410, ADR-0232) is always there.
-    const { m15Rules: _m15Rules, ...unmarked } = review.liquidity;
-    expect(
-      issuesOf(adminSeedOpeningReviewSchema.safeParse({ ...review, liquidity: unmarked })),
-    ).toContain('liquidity.m15Rules');
-    // So are its 공급 상한 (#411, ADR-0235): null, or both on a marked version.
-    const { supplyCaps: _supplyCaps, ...uncapped } = review.liquidity;
-    expect(
-      issuesOf(adminSeedOpeningReviewSchema.safeParse({ ...review, liquidity: uncapped })),
-    ).toContain('liquidity.supplyCaps');
-    const { trialCap: _trialCap, ...withoutTrialCap } = review.liquidity;
-    expect(
-      issuesOf(adminSeedOpeningReviewSchema.safeParse({ ...review, liquidity: withoutTrialCap })),
-    ).toContain('liquidity.trialCap');
-    const trial = { ...review, liquidity: { ...review.liquidity, m15Rules: true, trialCap: 5 } };
-    expect(adminSeedOpeningReviewSchema.parse(trial).liquidity?.trialCap).toBe(5);
-    const capped = {
-      ...review,
-      liquidity: {
-        ...review.liquidity,
-        m15Rules: true,
-        supplyCaps: { increaseQty: 20, decreaseQty: 100 },
-      },
-    };
-    expect(adminSeedOpeningReviewSchema.parse(capped).liquidity?.supplyCaps).toEqual({
-      increaseQty: 20,
-      decreaseQty: 100,
-    });
-    expect(
-      issuesOf(
-        adminSeedOpeningReviewSchema.safeParse({
-          ...capped,
-          liquidity: { ...capped.liquidity, supplyCaps: { increaseQty: 20 } },
-        }),
-      ),
-    ).toContain('liquidity.supplyCaps.decreaseQty');
+    expect(adminSeedOpeningReviewSchema.parse(review)).toEqual(review);
+    for (const key of ['preset', 'supplyCaps', 'trialCap', 'reason'])
+      expect(
+        issuesOf(
+          adminSeedOpeningReviewSchema.safeParse({
+            ...review,
+            liquidity: { ...review.liquidity, [key]: undefined },
+          }),
+        ),
+      ).toContain(`liquidity.${key}`);
   });
 });
 

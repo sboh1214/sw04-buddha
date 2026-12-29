@@ -62,6 +62,12 @@ export const requestReconciliationCorrectionBodySchema = expectedAccountBodySche
 export type RequestReconciliationCorrectionBody = z.infer<
   typeof requestReconciliationCorrectionBodySchema
 >;
+export const decideReconciliationCorrectionBodySchema = expectedAccountBodySchema
+  .extend({ reason: approvalReasonSchema })
+  .meta({ id: 'DecideReconciliationCorrectionBody' });
+export type DecideReconciliationCorrectionBody = z.infer<
+  typeof decideReconciliationCorrectionBodySchema
+>;
 
 export const reconciliationCorrectionRequestSchema = z
   .object({

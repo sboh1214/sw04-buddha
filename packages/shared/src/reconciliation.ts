@@ -78,26 +78,18 @@ export const reconciliationHoldSchema = z
     marketId: z.uuid().nullable(),
     userId: z.string().nullable(),
     failureResultId: z.string().nullable(),
-    legacyPauseId: z.uuid().nullable(),
+    pauseId: z.uuid().nullable(),
     startedAt: z.iso.datetime(),
     recoveredAt: z.iso.datetime().nullable(),
   })
   .meta({ id: 'ReconciliationHold' });
 export type ReconciliationHold = z.infer<typeof reconciliationHoldSchema>;
 
-export const reconciliationRecoveryPayloadSchema = z.object({
-  holdId: z.uuid(),
-  failureResultId: z.string().nullable(),
-});
-export type ReconciliationRecoveryPayload = z.infer<typeof reconciliationRecoveryPayloadSchema>;
-
 export const RECONCILIATION_REFUSALS = [
   'not_found',
   'stale',
   'not_passed',
   'paused',
-  'requester',
   'approval',
-  'pending',
 ] as const;
 export type ReconciliationRefusal = (typeof RECONCILIATION_REFUSALS)[number];

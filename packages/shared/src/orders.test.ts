@@ -290,7 +290,7 @@ describe('protectedLimit (#177 2항)', () => {
         timeInForce: 'gtc',
         limitPriceCoin: 99,
         referencePriceCoin: 40,
-        widthTicks: null,
+        widthTicks: 5,
       }),
     ).toBe(99);
     expect(
@@ -298,13 +298,13 @@ describe('protectedLimit (#177 2항)', () => {
     ).toBe(99);
   });
 
-  it('refuses malformed prices and an immediate order with no width (a caller bug)', () => {
+  it('refuses malformed prices and an immediate order with a malformed width (a caller bug)', () => {
     const base = { side: 'buy' as const, timeInForce: 'ioc' as const, referencePriceCoin: 40 };
     expect(() => protectedLimit({ ...base, limitPriceCoin: 0, widthTicks: 5 })).toThrow(RangeError);
     expect(() =>
       protectedLimit({ ...base, limitPriceCoin: 50, referencePriceCoin: 100, widthTicks: 5 }),
     ).toThrow(RangeError);
-    for (const widthTicks of [null, 0, 99, 1.5]) {
+    for (const widthTicks of [0, 99, 1.5]) {
       expect(() => protectedLimit({ ...base, limitPriceCoin: 50, widthTicks })).toThrow(RangeError);
     }
   });

@@ -24,8 +24,7 @@
     "dev": "tsc -b tsconfig.build.json --watch --preserveWatchOutput",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
-    "test": "vitest run --coverage",
-    "test:watch": "vitest"
+    "test": "vitest run --coverage"
   },
   "dependencies": {
     "ipaddr.js": "catalog:",

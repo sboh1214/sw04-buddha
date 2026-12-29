@@ -77,8 +77,8 @@ export function isJudgementDelayStatus(status: MarketStatus): status is Judgemen
  * names, in this order after the body's own checks:
  * - `status` (`judgementDelayStatusRefusal`): a market neither CLOSED nor PROVISIONAL
  *   (`notAwaitingJudgement`); a CLOSED or PROVISIONAL one that does not read '판정 지연' on the
- *   database clock (`notDelayed` — before its scheduled judgement, or with none; before its 이의
- *   기한, or held by nothing);
+ *   database clock (`notDelayed` — before its scheduled judgement; before its 이의 기한, or held
+ *   by nothing);
  * - `nextReviewAt` (`judgementDelayNextReviewRefusal`, the database clock after the locks): not
  *   after now (`notAfterNow`), or later than JUDGEMENT_DELAY_REVIEW_MAX_DAYS × 24 hours from now
  *   (`tooFarAhead`; exactly that far is taken).
@@ -230,9 +230,9 @@ export function marketJudgementDelayOf(
  * Whether a CLOSED market's 장기 지연 기한 (`longDelayDeadline`: the scheduled judgement plus
  * `longDelayDays` × 24 hours, #172 item 10) has come at `nowMs` (owner answer 2026-11-03 (3)): its
  * admin 판정 panel then warns to apply the rule's 취소·연기·자료 미발표 처리 (`delayHandling`) through
- * 판정 등록 — VOID too needs #152's registration and another admin's approval. False on any other
- * status (a PROVISIONAL market has a result) and while either time is not filled in. Nothing
- * happens at the deadline (#173 item 11); records and a waiting registration change nothing.
+ * 판정 등록 — VOID too needs #152's registration and approval. False on any other status (a
+ * PROVISIONAL market has a result); the two times are null on a draft alone. Nothing happens at
+ * the deadline (#173 item 11); records and a waiting registration change nothing.
  */
 export function isLongDelayDeadlineReached(
   market: {

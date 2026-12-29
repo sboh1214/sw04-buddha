@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ORDER_QTY_MAX } from '../constants.js';
 import { CONTRACT_TERMS } from '../contract.js';
 import { type LadderSettings, type QuoteLevel, quoteLadder } from './ladder.js';
-import { planMarketMakerQuotes } from './m15-rules.js';
+import { planMarketMakerQuotes } from './plan.js';
 import {
   type BotBook,
   type BotOrder,
@@ -12,7 +12,6 @@ import {
   type QuoteDirection,
   type RiskLimits,
   orderPnlDelta,
-  planBotQuotes,
   reconcileBotQuotes,
   reservedPnl,
   resultPnl,
@@ -31,7 +30,7 @@ import {
 const T = CONTRACT_TERMS;
 const RUNS = { numRuns: 300 };
 const CAPS: SupplyCaps = { increaseQty: 20, decreaseQty: 100 };
-const SETTINGS: LadderSettings = { b: 20, safetyTicks: 0, levels: 5, quantity: 20 };
+const SETTINGS: LadderSettings = { b: 20, safetyTicks: 0, quantity: 20 };
 const LIMITS: RiskLimits = {
   maxLoss: 1_000_000n,
   reduceAtBp: 7_000,
@@ -169,16 +168,12 @@ describe('classifySupplyUnit and sideSupply (M15-D19)', () => {
 });
 
 describe('planCappedBotQuotes (M15-D19, ADR-0235)', () => {
-  it('posts at most 20 risk-increasing contracts a side from neutral, with no 호가 단계 limit', () => {
+  it('posts at most 20 risk-increasing contracts a side from neutral, over every price', () => {
     const book = holding(0, 0);
     const capped = plan(book);
     expect(total(capped.yesBids)).toBe(20);
     expect(total(capped.noBids)).toBe(20);
-    expect(capped.yesBids.length).toBeGreaterThan(SETTINGS.levels);
-    // Today's plan of the same version stops at five prices.
-    const ladder = quoteLadder(0, SETTINGS, T);
-    const today = planBotQuotes(ladder, book, [], SETTINGS.quantity, LIMITS, T);
-    expect(today.yesBids).toHaveLength(SETTINGS.levels);
+    expect(capped.yesBids.length).toBeGreaterThan(1);
     expect(sideSupply(book, asOrders(capped), T)).toEqual({
       yesBids: { decreasing: 0, increasing: 20 },
       noBids: { decreasing: 0, increasing: 20 },
@@ -353,12 +348,12 @@ describe('planCappedBotQuotes (M15-D19, ADR-0235)', () => {
     expect(supply.noBids.decreasing).toBe(100);
     expect(supply.yesBids.increasing).toBeLessThanOrEqual(10);
     // The ratio cuts the capped supply: an increase cap of 7 leaves 3 at reduce, not 7.
-    const short = holding(20, 0); // worst loss 1,000 of 1,400: reduce, with room under L
-    const smallCap = { caps: { increaseQty: 7, decreaseQty: 1 }, limits: { maxLoss: 1_400n } };
+    const short = holding(20, 0); // worst loss 1,000 and the planned bids: reduce, with room under L
+    const smallCap = { caps: { increaseQty: 7, decreaseQty: 1 }, limits: { maxLoss: 1_600n } };
     const reduceSmall = plan(short, [], smallCap);
     expect(reduceSmall.stage).toBe('reduce');
     expect(sideSupply(short, asOrders(reduceSmall), T).yesBids.increasing).toBe(3);
-    const wideCap = { ...smallCap, caps: { increaseQty: 20, decreaseQty: 1 } };
+    const wideCap = { caps: { increaseQty: 20, decreaseQty: 1 }, limits: { maxLoss: 1_600n } };
     expect(sideSupply(short, asOrders(plan(short, [], wideCap)), T).yesBids.increasing).toBe(10);
     // Past L with a resting order (결정 2): no risk-increasing contract.
     const resting = [order('YES', 'buy', 50, 10)];
@@ -437,33 +432,21 @@ describe('planMarketMakerQuotes with supply caps (#411)', () => {
     liveOrders: [],
     limits: LIMITS,
     terms: T,
+    supplyCaps: CAPS,
   });
-  const today = (book: BotBook) => {
-    const ladder = quoteLadder(book.noQty - book.yesQty, SETTINGS, T);
-    return { ladder, plan: planBotQuotes(ladder, book, [], SETTINGS.quantity, LIMITS, T) };
-  };
 
-  it('plans as today without the marker or without caps, and capped with both', () => {
+  it('extends the ladder to the caps and plans on it', () => {
     for (const book of [holding(0, 0), holding(40, 0), holding(0, 130)]) {
-      expect(planMarketMakerQuotes({ ...input(book), m15Rules: false, supplyCaps: CAPS })).toEqual(
-        today(book),
-      );
-      expect(planMarketMakerQuotes({ ...input(book), m15Rules: true, supplyCaps: null })).toEqual(
-        today(book),
-      );
-      expect(planMarketMakerQuotes({ ...input(book), m15Rules: true })).toEqual(today(book));
-      const capped = planMarketMakerQuotes({ ...input(book), m15Rules: true, supplyCaps: CAPS });
-      expect(capped.ladder).toEqual(
+      const { ladder, plan: capped, plannedWorstLoss } = planMarketMakerQuotes(input(book));
+      expect(ladder).toEqual(
         quoteLadder(book.noQty - book.yesQty, cappedLadderSettings(SETTINGS, CAPS), T),
       );
-      expect(capped.plan).toEqual(plan(book));
+      expect({ ...capped, plannedWorstLoss }).toEqual(plan(book));
     }
   });
 
   it('reads a version row’s pair of caps', () => {
-    expect(supplyCapsOf({ supplyIncreaseCap: null, supplyDecreaseCap: null })).toBeNull();
     expect(supplyCapsOf({ supplyIncreaseCap: 20, supplyDecreaseCap: 100 })).toEqual(CAPS);
-    expect(() => supplyCapsOf({ supplyIncreaseCap: 20, supplyDecreaseCap: null })).toThrow();
     expect(() => cappedLadderSettings(SETTINGS, { increaseQty: 0, decreaseQty: 1 })).toThrow(
       RangeError,
     );

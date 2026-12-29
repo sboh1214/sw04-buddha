@@ -118,6 +118,10 @@ const field = (limit: number) =>
 const rule = field(MARKET_TEXT_MAX);
 const oneLine = (limit: number) => field(limit).refine((text) => !/[\r\n\u2028\u2029]/u.test(text));
 const instant = storableInstantSchema.max(30);
+const sourceId = z.int().positive().max(INT4_MAX);
+
+/** The most fallback sources a generated question names. */
+export const DRAFT_FALLBACK_SOURCES_MAX = 2;
 
 // Keep the suggestion a single name, within THEME_NAME_MAX. Importing the
 // theme DTOs here would also load the market DTOs that render suggestions.
@@ -130,6 +134,11 @@ const fields = z.strictObject({
   noCondition: rule,
   judgementAsOf: rule,
   delayHandling: rule,
+  // The judgement sources by their id in the list the request offered. Never the article itself:
+  // null when no offered body publishes the result, and an admin names the source.
+  primarySourceId: sourceId.nullable(),
+  fallbackSourceIds: z.array(sourceId).max(DRAFT_FALLBACK_SOURCES_MAX),
+  fallbackCondition: rule.nullable(),
   themeSuggestion: oneLine(100).nullable(),
   tags: marketTagsSchema.min(MARKET_TAGS_MIN).refine((tags) => tags.every(suitable)),
   categoryId: z.int().positive().max(INT4_MAX),
@@ -163,6 +172,9 @@ const properties = {
   noCondition: string,
   judgementAsOf: string,
   delayHandling: string,
+  primarySourceId: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
+  fallbackSourceIds: { type: 'array', items: { type: 'integer' } },
+  fallbackCondition: nullable,
   themeSuggestion: nullable,
   tags: { type: 'array', items: string },
   categoryId: { type: 'integer' },

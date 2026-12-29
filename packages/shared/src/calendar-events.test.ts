@@ -9,6 +9,7 @@ import {
 const event: SaveCalendarEventBody = {
   title: '  수능    시행일  ',
   categoryId: 2,
+  respondFrom: '2027-11-03T14:30:00.000Z',
   startsAt: '2027-11-17T14:30:00.000Z',
   endsAt: '2027-11-17T15:30:00.000Z',
   memo: '  공지 확인  ',
@@ -30,6 +31,12 @@ describe('calendar events (#435, ADR-0239)', () => {
       schema.safeParse({ ...event, memo: '', sourceIds: [], keywords: [], adminIds: ['a'] })
         .success,
     ).toBe(true);
+  });
+
+  it('may start responding at the very start of the event, never after it', () => {
+    expect(schema.safeParse({ ...event, respondFrom: event.startsAt }).success).toBe(true);
+    const late = schema.safeParse({ ...event, respondFrom: event.endsAt });
+    expect(late.error?.issues.map((issue) => issue.path)).toEqual([['respondFrom']]);
   });
 
   it('requires distinct duty admins, sources and normalised keywords', () => {
@@ -89,6 +96,8 @@ describe('calendar events (#435, ADR-0239)', () => {
       { startsAt: '0099-12-31T23:59:59Z' },
       { endsAt: event.startsAt },
       { startsAt: event.endsAt },
+      { respondFrom: undefined },
+      { respondFrom: '2027-11-17T14:30:00.001Z' },
     ])
       expect(schema.safeParse({ ...event, ...invalid }).success).toBe(false);
   });

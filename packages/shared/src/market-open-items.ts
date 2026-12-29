@@ -32,10 +32,10 @@ export type TimeRelationItem = (typeof TIME_RELATION_ITEMS)[number];
  *   source, complete fallbacks (none is fine), the switch condition while there is a fallback, 판정
  *   기준 시점 (#400), the long-delay deadline and 취소·연기·자료 미발표 처리. The three #400 added
  *   (ADDED_RULE_ITEMS) are asked of a draft made by the new paths only (M15-D40, ADR-0221):
- *   `legacyOpenItems` — every market migration 0090 found and every seed draft — leaves them out.
+ *   `seedDraftExempt` — every seed draft — leaves them out.
  * - The required time items (`REQUIRED_TIME_ITEMS`, #22, ADR-0098), each missing while null: the
  *   scheduled judgement and the judgement time zone. The close is listed, never missing, as the
- *   title; so is the scheduled open since #404 (ADR-0226; M15-D11: a draft's choice, the approval
+ *   title; so is the scheduled open (ADR-0226; M15-D11: a draft's choice, the approval
  *   picks '즉시' or '예약' for a market with none). The announcement is optional ('없음', #172
  *   item 13).
  * - `timeOrder` 시각 순서: the order rules hold (`TIME_ORDER_RULES`: scheduled open < close ≤
@@ -44,7 +44,7 @@ export type TimeRelationItem = (typeof TIME_RELATION_ITEMS)[number];
  * - `leadClose` 선행 마감: with an announcement, the close leads it by the release setting
  *   `market.lead_close_gap` (`leadCloseGapMinutes`). While the setting is undecided a market with
  *   an announcement fails it, so it cannot be submitted for review (ADR-0098); one with '없음'
- *   passes. The open does not check it again (ADR-0098 7-6).
+ *   passes. The open checks it again at the stored gap (ADR-0228).
  * - `category`: one a new market may be filed under (`categorySelectable`): active, under an active
  *   parent, and a leaf — a sub-category, or a top-level category with no active sub-category
  *   (ADR-0093 decision 2 #172 item 1). `markets.category_id` is never null, so a market always has
@@ -57,15 +57,15 @@ export type TimeRelationItem = (typeof TIME_RELATION_ITEMS)[number];
  *   `leadClose`, ADR-0098 7-5). Not a form field: it comes last.
  *
  * - `liquidity`: an explicit complete market liquidity version (#72), including budget and
- *   maximum loss. Defaults and a legacy market's missing version never satisfy this item.
+ *   maximum loss. Defaults never satisfy this item.
  * - `assignedAdmin` 담당 관리자 (#401, ADR-0222; M15-D14, N07 §4.1 '운영 설정 | 봇 설정 버전·배정
  *   예산·담당자'): one admin account named on the market (`markets.assigned_admin_id`). Asked of a
- *   draft made by the new paths only (M15-D40): a `legacyOpenItems` market may go without — its
+ *   draft made by the new paths only (M15-D40): a `seedDraftExempt` market may go without — its
  *   approval names the approving admin (MarketAdminService.approve). The two close the list as the
  *   §4.1 row's 운영 설정. Not §3.3's 검토 담당 표시.
  *
  * The order is the form's, which is the order a refusal names them in; each relation item comes
- * after the time items it relates. `legacyOpenItems` (`markets.legacy_open_items`, M15-D40) leaves
+ * after the time items it relates. `seedDraftExempt` (`markets.seed_draft_exempt`, M15-D40) leaves
  * out #400's and #401's additions: ADDED_RULE_ITEMS and `assignedAdmin`.
  */
 export const OPEN_ITEMS = [
@@ -86,12 +86,11 @@ export type OpenItemsInput = MarketRuleItems &
   MarketTimes & {
     title: string;
     /**
-     * `markets.legacy_open_items` (#400, ADR-0221; M15-D40): the market is held to the open items
-     * as they stood before N07 §4.1's additions, so a blank ADDED_RULE_ITEMS item is no missing
-     * one (`missingRuleItems`).
+     * `markets.seed_draft_exempt` (#400, ADR-0221; M15-D40): a seed draft is not held to N07
+     * §4.1's additions, so a blank ADDED_RULE_ITEMS item is no missing one (`missingRuleItems`).
      */
-    legacyOpenItems: boolean;
-    /** Current explicit liquidity configuration, absent for legacy markets. */
+    seedDraftExempt: boolean;
+    /** The current liquidity configuration; null before a draft has one. */
     liquidityVersion: number | null;
     /** 담당 관리자 as stored (`markets.assigned_admin_id`, #401); null for none. */
     assignedAdminId: string | null;
@@ -118,7 +117,7 @@ export type OpenItemsInput = MarketRuleItems &
 export function missingOpenItems(input: OpenItemsInput): OpenItem[] {
   const missing: OpenItem[] = [];
   if (input.title.trim() === '') missing.push('title');
-  missing.push(...missingRuleItems(input, input.legacyOpenItems));
+  missing.push(...missingRuleItems(input, input.seedDraftExempt));
   missing.push(...missingTimeItems(input));
   const violations = timeRuleViolations(input, input.leadCloseGapMinutes);
   for (const item of TIME_RELATION_ITEMS) {
@@ -128,7 +127,7 @@ export function missingOpenItems(input: OpenItemsInput): OpenItem[] {
   if (input.tagCount < MARKET_TAGS_MIN || input.tagCount > MARKET_TAGS_MAX) missing.push('tags');
   if (input.priceProtectionTicks === null) missing.push('priceProtection');
   if (input.liquidityVersion == null) missing.push('liquidity');
-  if (input.assignedAdminId === null && !input.legacyOpenItems) missing.push('assignedAdmin');
+  if (input.assignedAdminId === null && !input.seedDraftExempt) missing.push('assignedAdmin');
   return missing;
 }
 

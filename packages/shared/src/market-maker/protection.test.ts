@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { CONTRACT_TERMS as terms } from '../contract.js';
-import { planMarketMakerQuotes, type MarketMakerPlanInput } from './m15-rules.js';
+import { planMarketMakerQuotes, type MarketMakerPlanInput } from './plan.js';
 import { protectionAllowance } from './protection.js';
 import {
   reconcileBotQuotes,
@@ -13,10 +13,10 @@ import {
 import { sideSupply, type SupplyCaps } from './supply-caps.js';
 
 const caps = { increaseQty: 20, decreaseQty: 12 };
-const input = (d: number, supplyCaps: SupplyCaps | null, loss = 1_000n): MarketMakerPlanInput => ({
-  m15Rules: true,
+const wide = { ...caps, decreaseQty: 100 };
+const input = (d: number, supplyCaps: SupplyCaps, loss = 1_000n): MarketMakerPlanInput => ({
   decreaseOnly: true,
-  settings: { b: 1_000, levels: 5, quantity: 20, safetyTicks: 1 },
+  settings: { b: 1_000, quantity: 20, safetyTicks: 1 },
   limits: { maxLoss: 10_000n, reduceAtBp: 7_000, haltAtBp: 9_000, reduceRatioBp: 5_000 },
   book: {
     yesQty: Math.max(0, -d),
@@ -34,12 +34,11 @@ const target = (request: MarketMakerPlanInput) =>
 
 describe('decreasing supply in protection (#417)', () => {
   it.each([
-    [0, null, null, 0],
     [0, caps, null, 0],
-    [7, null, 'yesBids', 7],
+    [7, wide, 'yesBids', 7],
     [-7, caps, 'noBids', 7],
     [30, caps, 'yesBids', 12],
-    [-30, null, 'noBids', 30],
+    [-30, wide, 'noBids', 30],
   ] as const)(
     'applies the neutral and version bounds from d=%i, caps=%j',
     (d, supplyCaps, direction, qty) => {
@@ -48,28 +47,24 @@ describe('decreasing supply in protection (#417)', () => {
       expect(protectionAllowance(request.book, supplyCaps)).toStrictEqual({ direction, qty });
       const orders = target(request);
       const supply = sideSupply(request.book, orders, terms);
-      const planned = supplyCaps ? qty : Math.min(qty, request.settings.quantity);
       expect(supply).toEqual({
-        yesBids: { decreasing: d > 0 ? planned : 0, increasing: 0 },
-        noBids: { decreasing: d < 0 ? planned : 0, increasing: 0 },
+        yesBids: { decreasing: d > 0 ? qty : 0, increasing: 0 },
+        noBids: { decreasing: d < 0 ? qty : 0, increasing: 0 },
       });
     },
   );
 
-  it('keeps the level limit only on uncapped versions and the full decrease cap otherwise', () => {
-    const base = input(30, null);
-    const request = { ...base, settings: { ...base.settings, b: 100, levels: 1 } };
-    const { ladder, plan } = planMarketMakerQuotes(request);
-    expect(plan.yesBids).toHaveLength(1);
-    expect(plan.yesBids).toStrictEqual(ladder.yesBids);
-    const orders = target({ ...request, supplyCaps: { ...caps, decreaseQty: 25 } });
-    expect(sideSupply(request.book, orders, terms).yesBids).toEqual({
+  it('posts the full decrease cap over every price', () => {
+    const base = input(30, { ...caps, decreaseQty: 25 });
+    const request = { ...base, settings: { ...base.settings, b: 100 } };
+    expect(planMarketMakerQuotes(request).plan.yesBids.length).toBeGreaterThan(1);
+    expect(sideSupply(request.book, target(request), terms).yesBids).toEqual({
       decreasing: 25,
       increasing: 0,
     });
   });
 
-  it.each([null, caps])(
+  it.each([wide, caps])(
     'counts pending sells and buys even behind new quotes, caps=%j',
     (supplyCaps) => {
       const request = input(7, supplyCaps);
@@ -93,7 +88,7 @@ describe('decreasing supply in protection (#417)', () => {
   ] as const)(
     'leaves the full #412 projection at %s Coin (%s) and protects only placement',
     (loss, stage) => {
-      const request = { ...input(4, { ...caps, decreaseQty: 100 }, loss), usePlannedRisk: true };
+      const request = input(4, wide, loss);
       const full = planMarketMakerQuotes({ ...request, decreaseOnly: false });
       const result = planMarketMakerQuotes(request);
       expect(result.plannedWorstLoss).toBe(full.plannedWorstLoss);
@@ -117,7 +112,7 @@ describe('decreasing supply in protection (#417)', () => {
         fc.boolean(),
         (d, voidPayoutYesCoin, loss, capped) => {
           const custom = { ...terms, voidPayoutYesCoin, voidPayoutNoCoin: 100 - voidPayoutYesCoin };
-          const request = { ...input(d, capped ? caps : null, BigInt(loss)), terms: custom };
+          const request = { ...input(d, capped ? caps : wide, BigInt(loss)), terms: custom };
           const orders = target(request);
           const supply = sideSupply(request.book, orders, custom);
           expect(supply.yesBids.increasing + supply.noBids.increasing).toBe(0);

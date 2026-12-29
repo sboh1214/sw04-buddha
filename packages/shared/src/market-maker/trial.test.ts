@@ -1,16 +1,16 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { CONTRACT_TERMS as terms } from '../contract.js';
-import { planMarketMakerQuotes, type MarketMakerPlanInput } from './m15-rules.js';
+import { planMarketMakerQuotes, type MarketMakerPlanInput } from './plan.js';
 import { makerFlowTotals, type MakerFlowGroup } from './protection-signals.js';
 import { reconcileBotQuotes, type BotBook, type BotOrder, type PlanBotOrder } from './risk.js';
 import { sideSupply } from './supply-caps.js';
 import { trialFilledQty, trialLiveQty, trialObservationPasses } from './trial.js';
 
 describe('trial observation (#421)', () => {
-  const pair = (incoming: bigint, resting: bigint): MakerFlowGroup[] => [
-    { outcome: 'YES', side: 'buy', makerIncoming: true, qty: incoming },
-    { outcome: 'YES', side: 'buy', makerIncoming: false, qty: resting },
+  const pair = (bought: bigint, sold: bigint): MakerFlowGroup[] => [
+    { outcome: 'YES', side: 'sell', qty: bought },
+    { outcome: 'YES', side: 'buy', qty: sold },
   ];
   it.each([
     [0n, 0n, false],
@@ -35,8 +35,8 @@ describe('trial observation (#421)', () => {
   it('includes converted sell directions and allows a zero bias ceiling only on exact balance', () => {
     const groups: MakerFlowGroup[] = [
       ...pair(4n, 2n),
-      { outcome: 'YES', side: 'sell', makerIncoming: true, qty: 3n },
-      { outcome: 'NO', side: 'sell', makerIncoming: true, qty: 1n },
+      { outcome: 'NO', side: 'sell', qty: 3n },
+      { outcome: 'NO', side: 'buy', qty: 1n },
     ];
     expect(trialObservationPasses(groups, 10, 0)).toBe(true);
     expect(trialObservationPasses([...groups, ...pair(0n, 1n)], 10, 0)).toBe(false);
@@ -70,9 +70,8 @@ const caps = { increaseQty: 20, decreaseQty: 100 };
 const input = (d: number): MarketMakerPlanInput => ({
   book: book(d),
   terms,
-  settings: { b: 1_000, levels: 5, quantity: 20, safetyTicks: 1 },
+  settings: { b: 1_000, quantity: 20, safetyTicks: 1 },
   limits: { maxLoss: 10_000n, reduceAtBp: 7_000, haltAtBp: 9_000, reduceRatioBp: 5_000 },
-  m15Rules: true,
   supplyCaps: caps,
   trialRemainingQty: 5,
   liveOrders: [],
@@ -140,17 +139,11 @@ describe('quantity used by one trial approval (#420)', () => {
 });
 
 describe('trial quote plan (#420)', () => {
-  it.each([caps, null])(
-    'shares one approval across both sides at neutral, caps %j',
-    (supplyCaps) => {
-      const request = { ...input(0), supplyCaps };
-      expect(target(request)).toEqual([bid(3), { ...bid(2), outcome: 'NO' }]);
-      expect(target({ ...request, trialRemainingQty: 0 })).toEqual([]);
-      const legacy = { ...request, m15Rules: false, trialRemainingQty: 0 };
-      expect(target(legacy)).toEqual(target({ ...legacy, trialRemainingQty: 5 }));
-      expect(trialLiveQty(legacy.book, target(legacy))).toBeGreaterThan(5);
-    },
-  );
+  it('shares one approval across both sides at neutral', () => {
+    const request = input(0);
+    expect(target(request)).toEqual([bid(3), { ...bid(2), outcome: 'NO' }]);
+    expect(target({ ...request, trialRemainingQty: 0 })).toEqual([]);
+  });
 
   it('reserves every pending cancel, releases a confirmed cancellation and never restores filled capacity', () => {
     const pending = { ...bid(4), cancelPending: true };
@@ -192,7 +185,6 @@ describe('trial quote plan (#420)', () => {
     const request = {
       ...base,
       book: { ...base.book, coin: 31_800n },
-      usePlannedRisk: true,
     };
     const result = planMarketMakerQuotes(request);
     expect(result.plannedWorstLoss).toBe(9_160n);
@@ -208,13 +200,11 @@ describe('trial quote plan (#420)', () => {
         fc.integer({ min: -15, max: 15 }),
         fc.integer({ min: 0, max: 10 }),
         fc.integer({ min: 1, max: 5 }),
-        fc.boolean(),
-        (d, remaining, qty, capped) => {
+        (d, remaining, qty) => {
           const liveOrders: PlanBotOrder[] = [{ ...bid(qty), cancelPending: true }];
           const request = {
             ...input(d),
             liveOrders,
-            supplyCaps: capped ? caps : null,
             trialRemainingQty: remaining,
           };
           const all = [...liveOrders, ...target(request)];

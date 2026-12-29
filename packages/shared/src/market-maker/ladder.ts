@@ -16,8 +16,8 @@ import { assertWhole } from './validate.js';
  * Each contract's cost is rounded down to the tick, then lowered by the safety ticks
  * (ADR-0058 결정 1의 3), so the bot never pays more than the curve for any prefix of a ladder,
  * however much of it fills (N01 §6). Contracts that land on one price form one level. A ladder
- * ends at the first contract priced outside the range (결정 1의 5), at `levels` prices (호가
- * 단계) or at `quantity` contracts (기본 물량, 결정 1의 4), whichever comes first.
+ * ends at the first contract priced outside the range (결정 1의 5) or at `quantity` contracts,
+ * whichever comes first.
  *
  * Nothing here follows the last trade (N01 §11): the input is the bot's d, b and the settings.
  * Risk limits — the utilization stages, L, the Coin to lock — trim the ladder in #128.
@@ -28,9 +28,7 @@ export interface LadderSettings {
   readonly b: number;
   /** 안전 간격: whole ticks every price is lowered by after rounding. */
   readonly safetyTicks: number;
-  /** 호가 단계: the most distinct prices one direction posts. */
-  readonly levels: number;
-  /** 기본 물량: the most contracts one direction posts. */
+  /** The most contracts one direction posts. */
   readonly quantity: number;
 }
 
@@ -66,7 +64,6 @@ export function assertLadderSettings(settings: LadderSettings): void {
     throw new RangeError(`b must be a positive number with a finite 1/b, got ${String(b)}`);
   }
   assertWhole('safetyTicks', settings.safetyTicks, 0);
-  assertWhole('levels', settings.levels, 1);
   assertWhole('quantity', settings.quantity, 1);
 }
 
@@ -90,7 +87,7 @@ function bidLadder(d: number, settings: LadderSettings, terms: ContractTerms): Q
   // The LMSR unit cost falls along the bid direction. Rounding keeps that order, so
   // each price occupies a single run. Find its end with the same unit cost and tick
   // rounding, without walking a million contracts at an unchanged price (#412).
-  for (let first = 1; first <= settings.quantity && levels.length < settings.levels;) {
+  for (let first = 1; first <= settings.quantity;) {
     const priceCoin = yesBidPriceCoin(d, first, settings, terms);
     if (!(priceCoin >= terms.priceMinCoin && priceCoin <= terms.priceMaxCoin)) break;
     let last = first;

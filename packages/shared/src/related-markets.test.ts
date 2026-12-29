@@ -9,7 +9,6 @@ import {
 } from './market.js';
 import {
   RELATED_MARKET_STATUSES,
-  isRelatedMarketShown,
   adminRelatedMarketSchema,
   linkRelatedMarketBodySchema,
   relatedMarketPair,
@@ -24,15 +23,6 @@ describe('RELATED_MARKET_STATUSES', () => {
     expect(PUBLIC_MARKET_STATUSES.filter((status) => !shown.includes(status))).toEqual([
       'cancelled',
     ]);
-  });
-
-  it('leaves out a market whose result is VOID, in any status, and a hidden one', () => {
-    expect(isRelatedMarketShown({ status: 'settled', resolvedResult: 'YES' })).toBe(true);
-    expect(isRelatedMarketShown({ status: 'open', resolvedResult: null })).toBe(true);
-    expect(isRelatedMarketShown({ status: 'provisional', resolvedResult: 'VOID' })).toBe(false);
-    expect(isRelatedMarketShown({ status: 'settled', resolvedResult: 'VOID' })).toBe(false);
-    expect(isRelatedMarketShown({ status: 'cancelled', resolvedResult: null })).toBe(false);
-    expect(isRelatedMarketShown({ status: 'review', resolvedResult: null })).toBe(false);
   });
 });
 

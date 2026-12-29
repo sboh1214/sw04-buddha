@@ -49,7 +49,6 @@ describe('jobs (PLAN 9)', () => {
       'market.finalize',
       'ledger.audit',
       'market.audit',
-      'market.trader_count',
       'start_grant.pay',
       'media.orphan_cleanup',
       'community.records_purge',
@@ -73,25 +72,19 @@ describe('jobs (PLAN 9)', () => {
   });
 
   it('restricts generation payloads to a run UUID, kind and trigger', () => {
-    for (const kind of ['classification', 'draft', 'validation', 'weekly']) {
+    for (const kind of ['validation', 'weekly']) {
       for (const trigger of ['scheduled', 'manual']) {
         const input = { runId: marketId, kind, trigger };
-        if (kind === 'weekly') {
-          expect(claudeGenerationJobDataSchema.safeParse(input).success).toBe(false);
-          const plan = { ...input, planVersion: 1 };
-          expect(claudeGenerationJobDataSchema.parse(plan)).toEqual(plan);
-        } else {
-          expect(claudeGenerationJobDataSchema.parse(input)).toEqual(input);
-          expect(
-            claudeGenerationJobDataSchema.safeParse({ ...input, planVersion: 1 }).success,
-          ).toBe(false);
-        }
+        expect(claudeGenerationJobDataSchema.parse(input)).toEqual(input);
       }
     }
-    const valid = { runId: marketId, kind: 'draft', trigger: 'manual' };
+    const valid = { runId: marketId, kind: 'validation', trigger: 'manual' };
     for (const extra of [
       { runId: 'invalid' },
       { kind: 'other' },
+      // These two need an article the worker has just read.
+      { kind: 'classification' },
+      { kind: 'draft' },
       { trigger: 'other' },
       { trigger: undefined },
       { prompt: 'untrusted' },

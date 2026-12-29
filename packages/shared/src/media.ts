@@ -20,7 +20,6 @@ import * as z from 'zod';
  * the profile's from its upload on and never waits to be taken (ADR-0079).
  */
 export const MEDIA_KINDS = ['post_image', 'profile_image'] as const;
-export type MediaKind = (typeof MEDIA_KINDS)[number];
 
 /** The image types a post takes (#45-3), as the stored object's `Content-Type`. */
 export const IMAGE_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'] as const;
@@ -90,9 +89,9 @@ export const ORPHAN_MEDIA_RETRY_MAX_HOURS = 24;
  * apart by the cron (`17 * * * *`, queues.ts), but each starts when the worker picks it up — a few
  * milliseconds after :17, sometimes sooner after it than the run before — and reaches a key only
  * after the queue's transaction, the deletes before it and the store's own retries. Counted from
- * the refusal itself, the next run always came a little before the key was due and every wait was
- * a run longer than it says (2, 3, 5 … 25 hours, review of the Codex-fix round). A run that starts
- * more than this late tries it an hour later.
+ * the refusal itself, the next run would always come a little before the key is due and every wait
+ * would be a run longer than it says (2, 3, 5 … 25 hours). A run that starts more than this late
+ * tries it an hour later.
  */
 export const ORPHAN_MEDIA_RETRY_SLACK_MINUTES = 5;
 

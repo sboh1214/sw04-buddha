@@ -15,10 +15,14 @@ export const DRAFT_REVIEW_TIMING = {
 
 export const draftReviewSchema = z
   .object({
-    runId: z.uuid(),
-    issueId: z.uuid(),
     marketId: z.uuid(),
     title: z.string(),
+    /** What the draft was made from: an issue, or a round of a series (its name as the title). */
+    origin: z.object({
+      kind: z.enum(['issue', 'series']),
+      id: z.uuid(),
+      title: z.string(),
+    }),
     status: z.enum(['draft', 'review']),
     urgent: z.boolean(),
     enteredAt: z.iso.datetime(),

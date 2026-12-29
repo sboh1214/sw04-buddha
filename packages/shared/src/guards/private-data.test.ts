@@ -29,11 +29,10 @@ describe('PRIVATE_DATA (#113)', () => {
       for (const word of [...(item.owned?.words ?? []), ...(item.owned?.whose ?? [])]) {
         expect(word, item.id).toMatch(/^[a-z]+$/);
       }
-      if (item.pending !== undefined) expect(item.pending.trim(), item.id).not.toBe('');
     }
   });
 
-  it('names the items #113 lists, the ones nothing stores yet included', () => {
+  it('names the items #113 lists', () => {
     expect(PRIVATE_DATA_IDS).toEqual(
       expect.arrayContaining([
         'email',
@@ -58,9 +57,6 @@ describe('PRIVATE_DATA (#113)', () => {
         'signup-allowlist',
       ]),
     );
-    expect(
-      PRIVATE_DATA.filter((item) => item.pending !== undefined).map((item) => item.id),
-    ).toEqual([]);
   });
 });
 
@@ -236,7 +232,6 @@ describe('findPrivateField', () => {
     ['reportHandling', 'observation-metrics'],
     ['afterSettlement', 'observation-metrics'],
     ['resultView', 'observation-metrics'],
-    ['visitsSince', 'observation-metrics'],
     ['visitsPurgedThrough', 'observation-metrics'],
     ['visitedAt', 'market-visits'],
     ['lastVisit', 'market-visits'],

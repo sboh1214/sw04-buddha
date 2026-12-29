@@ -7,7 +7,7 @@ import { expectedAccountIdSchema } from './expected-account.js';
  * the two-level tree on `/admin/categories`. They add a category (top-level, or a sub-category of
  * a top-level one), rename it, set its place among its siblings, and hide it or show it again —
  * each write recorded with the actor, the time and the value before and after (`category_*` in
- * ADMIN_ACTION_TYPES), with no reason and no second admin. A category is never deleted: one with
+ * ADMIN_ACTION_TYPES), with no reason asked. A category is never deleted: one with
  * markets must not be (#172 item 1), and one without is hidden like any other, so the record of
  * what existed stays whole and no member's interest pick or proposal loses its category.
  *
@@ -17,14 +17,12 @@ import { expectedAccountIdSchema } from './expected-account.js';
  * `is_active`, so showing it again brings back exactly the ones that were showing.
  *
  * 자동 생성 허용 and 범위 설명 (#407, ADR-0229; N07 §2.1, M15-D1·D6·Q6): each category says whether
- * the automatic generator may file questions under it — off for every category there before
- * migration 0095 and for every new one, until an admin turns it on — and what it covers (the
- * plan's 주요 대상, e.g. '선거, 정책 발표, 법안 처리, 공공기관 결정'). The admin toggles the one and
- * edits the other on `/admin/categories`, each change recorded like the others (actor, time, value
- * before and after; no reason, no second admin). Members never see either. Nothing generates
- * markets yet: the generator (#432 onward) reads the categories it may use through
- * `readAutoGenerationCategories` in @buddha/db — on, pickable for a new market, and not sports
- * (`isSportsCategory`, whose flag stays off).
+ * the automatic generator may file questions under it — off for every new category, until an admin
+ * turns it on — and what it covers (the plan's 주요 대상, e.g. '선거, 정책 발표, 법안 처리, 공공기관 결정'). The admin
+ * toggles the one and edits the other on `/admin/categories`, each change recorded like the others
+ * (actor, time, value before and after; no reason). Members never see either. The generator (#432
+ * onward) reads the categories it may use through `readAutoGenerationCategories` in @buddha/db —
+ * on, pickable for a new market, and not sports (`isSportsCategory`, whose flag stays off).
  */
 
 /** Chosen at creation and fixed: `?category=<slug>` links keep working after a rename. */
@@ -71,9 +69,9 @@ export const categoryScopeDescriptionSchema = z
 
 /**
  * 스포츠, left out of automatic generation (M15-D1 '생성기는 스포츠를 다루지 않음'; N07 §2.1 '스포츠는
- * 이번 초기 자동 상장 범위에서 제외한다'; ADR-0229 I-4): the legacy seed tree's sports category
- * (ADR-0209; the deployed site's until its reset — the seed's tree since ADR-0231 has none) and
- * every sub-category under it, known by slug — fixed at creation, so a rename keeps it out.
+ * 이번 초기 자동 상장 범위에서 제외한다'; ADR-0229 I-4): a category an operator makes under this slug
+ * (the seed's tree has none) and every sub-category under it, known by slug — fixed at creation,
+ * so a rename keeps it out.
  */
 export const SPORTS_CATEGORY_SLUG = 'sports';
 
@@ -121,10 +119,10 @@ export const adminCategorySchema = z
     /** Markets filed under this category itself, in any status (not its sub-categories'). */
     marketCount: z.number().int(),
     /**
-     * 자동 생성 허용 (#407): whether the automatic generator may file questions here. A new
-     * category starts off, and so does one there before migration 0095; the seed's five on a fresh
-     * or reset database start on (ADR-0231). The generator also skips a category no new market may
-     * be filed under (hidden, under a hidden parent, or with a shown sub-category).
+     * 자동 생성 허용 (#407): whether the automatic generator may file questions here. A new category
+     * starts off; the seed's five on a fresh or reset database start on (ADR-0231). The generator
+     * also skips a category no new market may be filed under (hidden, under a hidden parent, or
+     * with a shown sub-category).
      */
     autoGenerationAllowed: z.boolean(),
     /** 범위 설명 (#407): what the category covers (N07 §2.1 주요 대상), or null when none is written. */

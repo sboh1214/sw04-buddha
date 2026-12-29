@@ -19,7 +19,6 @@ import {
   adminMarketJudgementIncidentSchema,
   confirmJudgementIncidentBodySchema,
   dismissJudgementIncidentBodySchema,
-  judgementIncidentDecisionRefusal,
   judgementIncidentStatusRefusal,
   marketJudgementIncidentRequestPayloadSchema,
   registerJudgementIncidentBodySchema,
@@ -65,11 +64,9 @@ describe('the 판정 오류 사건 (#144, ADR-0165)', () => {
   it('names its refusals apart under each path, each a message a client maps', () => {
     expect(MARKET_JUDGEMENT_INCIDENT_REFUSALS).toEqual({
       status: { notResultConfirmed: 'not result confirmed', notSettled: 'not settled' },
-      judgement: { legacy: 'legacy' },
       correctedResult: { sameResult: 'same result' },
       evidence: { duplicateLink: 'duplicate', collectedAfterNow: 'after now' },
       incident: { confirmed: 'confirmed', pending: 'pending' },
-      decider: { registrant: 'registrant' },
       requestId: { unknown: 'unknown' },
     });
     for (const [path, messages] of Object.entries(MARKET_JUDGEMENT_INCIDENT_REFUSALS)) {
@@ -98,13 +95,6 @@ describe('the 판정 오류 사건 (#144, ADR-0165)', () => {
     expect(judgementIncidentStatusRefusal('settling', 'confirm')).toBe('not settled');
   });
 
-  it('refuses the paid version’s registrant as a decider, from one shared function (144-4)', () => {
-    expect(judgementIncidentDecisionRefusal('admin-1', 'admin-1')).toBe('registrant');
-    expect(judgementIncidentDecisionRefusal('admin-2', 'admin-1')).toBeNull();
-    // Exact: no trimming or case folding of an account id.
-    expect(judgementIncidentDecisionRefusal('Admin-1', 'admin-1')).toBeNull();
-  });
-
   it('stores and answers names no excluded feature reads', () => {
     for (const name of [
       'market_judgement_incidents',
@@ -113,7 +103,6 @@ describe('the 판정 오류 사건 (#144, ADR-0165)', () => {
       'originalResult',
       'corrected_result',
       'correctedResult',
-      'paid_registered_by',
       'confirmed_by',
       'confirmedBy',
       'confirmed_at',
@@ -335,6 +324,7 @@ describe('the incident records and read models', () => {
       requestedAt: at,
       accountCount: null,
       totalCoin: null,
+      conflicted: false,
     };
     expect(adminMarketJudgementIncidentQueueItemSchema.parse(item)).toEqual(item);
     // #144 part 2 (ADR-0166 T13): a compensation request waits in the same queue, with its count

@@ -12,6 +12,8 @@ export const CALENDAR_TITLE_MAX = 120;
 export const CALENDAR_MEMO_MAX = 1000;
 export const CALENDAR_KEYWORDS_MAX = 30;
 export const CALENDAR_LINKS_MAX = 100;
+/** 대응 시작 시각 as the form suggests it: this many days before the event starts. */
+export const CALENDAR_RESPOND_DAYS = 14;
 const instant = storableInstantSchema.refine(
   (value) => !/\.\d{4,}Z$/.test(value) && Number.isFinite(Date.parse(value)),
   'use a UTC instant with at most millisecond precision',
@@ -27,6 +29,8 @@ const calendarFields = z
       .transform((value) => value.normalize('NFC').trim().replace(/\s+/gu, ' '))
       .pipe(z.string().min(1).max(CALENDAR_TITLE_MAX).refine(storable)),
     categoryId: id,
+    /** 대응 시작 시각: news about the event is handled as urgent from here until `endsAt`. */
+    respondFrom: instant,
     startsAt: instant,
     endsAt: instant,
     memo: z.string().normalize('NFC').trim().max(CALENDAR_MEMO_MAX).refine(storable),
@@ -45,6 +49,10 @@ const calendarFields = z
   .refine((value) => Date.parse(value.endsAt) > Date.parse(value.startsAt), {
     path: ['endsAt'],
     message: 'end must be after start',
+  })
+  .refine((value) => Date.parse(value.respondFrom) <= Date.parse(value.startsAt), {
+    path: ['respondFrom'],
+    message: 'must be at or before the start',
   });
 
 export const saveCalendarEventBodySchema = calendarFields.meta({ id: 'SaveCalendarEventBody' });
@@ -67,6 +75,7 @@ export const adminCalendarEventSchema = z
     id: z.uuid(),
     title: z.string(),
     category: collectionCategorySchema,
+    respondFrom: z.iso.datetime(),
     startsAt: z.iso.datetime(),
     endsAt: z.iso.datetime(),
     memo: z.string(),

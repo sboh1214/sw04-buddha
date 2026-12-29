@@ -11,7 +11,7 @@ export type TermMatch = 'text' | 'meaning';
 
 /** One row of the term mapping (docs/TERMS.md). */
 export interface ReplacedTerm {
-  /** What a screen used to say (or must not say), as written. */
+  /** What a screen must not say, as written. */
   readonly unused: string;
   /**
    * What screens say instead: terms from the plan (docs/plan) or names the owner chose, and
@@ -27,8 +27,8 @@ export interface ReplacedTerm {
 }
 
 /**
- * The term mapping of #14 (ADR-0052): the expressions user and admin screens no longer use, and
- * the plan's term that replaces each. docs/TERMS.md is this list as a table, row for row
+ * The term mapping of #14 (ADR-0052): the expressions user and admin screens do not use, and the
+ * plan's term for each. docs/TERMS.md is this list as a table, row for row
  * (terms.test.ts compares the two), and the regression check of #113 imports it from here.
  * One run-time reader: the market-news title check (#82, 82-10, ADR-0184,
  * `marketNewsExcludedWords`) refuses a news title holding a `gambling` or `prediction-word` hit,

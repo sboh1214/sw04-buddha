@@ -185,7 +185,6 @@ export const PHONE_VERIFICATION_REFUSALS = [
   'phone_in_use',
   'not_listed',
 ] as const;
-export type PhoneVerificationRefusal = (typeof PHONE_VERIFICATION_REFUSALS)[number];
 export const phoneVerificationNotAllowedDetailsSchema = z.object({
   reason: z.enum(PHONE_VERIFICATION_REFUSALS),
 });
@@ -259,14 +258,6 @@ export type PhoneVerificationLimitedDetails = z.infer<typeof phoneVerificationLi
  * is not counted against it — owner decision 2026-10-18, ADR-0070), or the code does not match
  * (`mismatch`, with the entries the code has left).
  */
-export const VERIFICATION_CODE_REJECTIONS = [
-  'no_code',
-  'expired',
-  'attempts_exceeded',
-  'superseded',
-  'mismatch',
-] as const;
-export type VerificationCodeRejection = (typeof VERIFICATION_CODE_REJECTIONS)[number];
 export const verificationCodeRejectedDetailsSchema = z.discriminatedUnion('reason', [
   z.object({ reason: z.enum(['no_code', 'expired', 'attempts_exceeded', 'superseded']) }),
   z.object({
@@ -289,7 +280,6 @@ export type VerificationCodeRejectedDetails = z.infer<typeof verificationCodeRej
  * refused is not a recorded send at all (SMS_SEND_FAILED): only its time is kept, apart.
  */
 export const PHONE_VERIFICATION_SEND_OUTCOMES = ['accepted', 'unknown'] as const;
-export type PhoneVerificationSendOutcome = (typeof PHONE_VERIFICATION_SEND_OUTCOMES)[number];
 
 const sendCountSchema = z.number().int().min(0);
 

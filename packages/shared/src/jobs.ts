@@ -71,11 +71,6 @@ export const JOB_NAMES = {
   ledgerAudit: 'ledger.audit',
   marketAudit: 'market.audit',
   /**
-   * Reserved: nothing schedules it. `markets.trader_count` is kept exactly in the fill's own
-   * transaction by the intake (#121, ADR-0116), so no job recounts it.
-   */
-  marketTraderCount: 'market.trader_count',
-  /**
    * Pays every start grant still `pending` (#70, ADR-0071) once the release setting
    * `grant.start_coin` has a value: the worker's per-minute scan, so the accounts that finished
    * onboarding while the amount was undecided get it within a minute of an admin entering it.
@@ -104,17 +99,15 @@ export const JOB_NAMES = {
 } as const;
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 
-/** The worker constructs the provider input itself. No prompt, member data or key in Redis. */
-export const claudeGenerationJobDataSchema = z
-  .strictObject({
-    runId: uuidSchema,
-    kind: z.enum(['classification', 'draft', 'validation', 'weekly']),
-    trigger: z.enum(['scheduled', 'manual']),
-    // Older workers strictly reject this field. They must never spend the
-    // plan's run ID on the pre-#449 category-only weekly prompt.
-    planVersion: z.literal(1).optional(),
-  })
-  .refine((job) => (job.kind === 'weekly') === (job.planVersion === 1));
+/**
+ * The worker constructs the provider input itself. No prompt, member data or key in Redis.
+ * Classifications and drafts start only from an article the worker has just read, never here.
+ */
+export const claudeGenerationJobDataSchema = z.strictObject({
+  runId: uuidSchema,
+  kind: z.enum(['validation', 'weekly']),
+  trigger: z.enum(['scheduled', 'manual']),
+});
 export type ClaudeGenerationJobData = z.infer<typeof claudeGenerationJobDataSchema>;
 
 export const urgentIssueJobDataSchema = z.strictObject({ requestId: uuidSchema });
@@ -172,10 +165,10 @@ export function marketResolveJobId(marketId: string, disputeDeadline: Date): str
 
 /**
  * `resolvedAt` is the instant the result was confirmed (`markets.resolved_at`, → RESOLVED): the
- * worker's confirmation at the dispute deadline (#152, ADR-0103; before it, ADR-0046's interim
- * judgement) registers the job at once. A market is confirmed once, but the instant stays in the
- * id under the rule above, so a later confirmation would register a new job rather than collide
- * with a failed one kept by `removeOnFail`.
+ * worker's confirmation at the dispute deadline (#152, ADR-0103) registers the job at once. A
+ * market is confirmed once, but the instant stays in the id under the rule above, so a later
+ * confirmation would register a new job rather than collide with a failed one kept by
+ * `removeOnFail`.
  */
 export function marketFinalizeJobId(marketId: string, resolvedAt: Date): string {
   return `${JOB_NAMES.marketFinalize}.${marketId}.${String(resolvedAt.getTime())}`;

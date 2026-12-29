@@ -16,6 +16,7 @@ const other = { id: 'other', human: true };
 const snapshot: BotMatchSnapshot = {
   book: { coin: 1000n, invested: 1300n, recovered: 0n, yesQty: 6, noQty: 1 },
   limits: { maxLoss: 1000n },
+  supplyCaps: { increaseQty: 20, decreaseQty: 100 },
   decreaseOnly: true,
 };
 const buy: OrderTerms = {
@@ -157,22 +158,19 @@ describe('protected resting supply (#417)', () => {
 
 describe('protected bot admission (#417)', () => {
   const terms = { outcome: 'NO', timeInForce: 'gtc', limitPriceCoin: 50, qty: 3 } as const;
-  const seller = { ...ask(1, 1, 40), outcome: 'NO' as const, owner: other };
   const rejection = { kind: 'bot_risk_rejected', reason: 'loss_limit' };
 
-  it('reserves the entire incoming quantity including a GTC remainder and equivalent pending sells', () => {
+  it('reserves the entire quote with equivalent pending sells', () => {
     const state = { ...snapshot, liveOrders: [{ ...live(ask(3, 2)), cancelPending: true }] };
-    const accepted = planned(run([seller], state, terms, bot));
+    const accepted = planned(run([], state, terms, bot));
     expect(accepted.plan.result).toMatchObject({
-      filledQty: 1,
-      remainingQty: 2,
+      filledQty: 0,
+      remainingQty: 3,
       remainder: 'rest',
     });
-    for (const timeInForce of ['gtc', 'ioc'] as const) {
-      const refused = run([seller], state, { ...terms, timeInForce, qty: 4 }, bot);
-      expect(refused).toMatchObject(rejection);
-      expect(refused).not.toHaveProperty('plan');
-    }
+    const refused = run([], state, { ...terms, qty: 4 }, bot);
+    expect(refused).toMatchObject(rejection);
+    expect(refused).not.toHaveProperty('plan');
   });
 
   it('mirrors the allowance across outcomes and treats sales as the equivalent bid direction', () => {
@@ -183,32 +181,12 @@ describe('protected bot admission (#417)', () => {
     expect(run([], state, { ...terms, outcome: 'YES', qty: 2 }, bot).kind).toBe('planned');
   });
 
-  it('checks only actual IOC budget fills and atomically refuses an excess at a later price', () => {
-    const state = {
-      ...snapshot,
-      supplyCaps: { increaseQty: 10, decreaseQty: 3 },
-      liveOrders: [live(ask(3, 1))],
-    };
-    const budget = { outcome: 'NO', qty: null, budgetCoin: 200n } as const;
-    const second = { ...seller, id: '2', arrival: 2, priceCoin: 45 };
-    const fits = planned(run([seller, second], state, budget, bot));
-    expect(fits.plan.result).toMatchObject({ filledQty: 2, amountCoin: 85n, unspentCoin: 115n });
-    const excess = run([seller, { ...second, remainingQty: 2 }], state, budget, bot);
-    expect(excess).toMatchObject(rejection);
-    expect(excess).not.toHaveProperty('projectedBook');
-    expect(excess).not.toHaveProperty('plan');
-  });
-
   it('preserves asset refusals before the protection guard', () => {
-    for (const order of [{ qty: 30 }, { qty: null, budgetCoin: 1001n }]) {
-      const refusal = run([{ ...ask(1, 2), owner: other }], snapshot, order, bot);
-      expect(refusal).toMatchObject({
-        kind: 'bot_asset_rejected',
-        reason: 'insufficient_coin',
-        referencePriceCoin: 50,
-        protectedLimitPriceCoin: 70,
-      });
-    }
+    expect(run([], snapshot, { ...terms, outcome: 'YES', qty: 30 }, bot)).toMatchObject({
+      kind: 'bot_asset_rejected',
+      reason: 'insufficient_coin',
+      protectedLimitPriceCoin: 50,
+    });
     expect(run([], snapshot, { ...terms, side: 'sell', qty: 2 }, bot)).toMatchObject({
       kind: 'bot_asset_rejected',
       reason: 'insufficient_contracts',

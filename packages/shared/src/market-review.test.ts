@@ -3,10 +3,7 @@ import {
   APPROVAL_KIND_MAX_LENGTH,
   APPROVAL_KIND_PATTERN,
   APPROVAL_REASON_MAX_LENGTH,
-  APPROVAL_REFUSALS,
-  ONE_ADMIN_APPROVAL_KINDS,
   approvalReasonSchema,
-  requesterMayDecide,
 } from './approvals.js';
 import { MARKET_EVENT_TYPES, MARKET_STATUSES } from './enums.js';
 import { STORABLE_INSTANT_TOO_EARLY } from './market-rules.js';
@@ -15,13 +12,11 @@ import {
   MARKET_REVIEW_APPROVAL_KIND,
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_EVENT_TYPES,
-  MARKET_REVIEW_RECORDED_CHECKLIST,
   MARKET_REVIEW_RELEASE_REASON,
   MARKET_REVIEW_REQUEST_REASON,
   MARKET_REVIEW_UNFINISHED_STATUSES,
   OPEN_TIMINGS,
   CONTENT_VERSION_ITEMS,
-  LEGACY_CONTENT_VERSION,
   REVIEW_CHECKLIST_INCOMPLETE,
   REVIEW_VERSION_NOT_LATEST,
   adminMarketReviewItemSchema,
@@ -32,7 +27,7 @@ import {
   isCompleteReviewChecklist,
   marketReviewLogEntrySchema,
   rejectMarketReviewBodySchema,
-  recordedContentVersion,
+  recordedContentVersionSchema,
   rescheduleMarketOpenBodySchema,
   revertMarketBodySchema,
 } from './market-review.js';
@@ -65,22 +60,10 @@ describe('market review constants (#78, ADR-0093 decision 2 #172 items 4·5)', (
 
   it('lists the three items of meaning the admin judges (#402, M15-D9)', () => {
     expect(MARKET_REVIEW_CHECKLIST).toEqual(['knownResult', 'ambiguity', 'independence']);
-    // The server's checks took the mechanical ones (market-validation.ts); #72's are not here.
-    for (const gone of [
-      'duplicate',
-      'requiredItems',
-      'timeOrder',
-      'leadClose',
-      'liquidity',
-      'botBudget',
-      'configVersion',
-    ]) {
-      expect(MARKET_REVIEW_CHECKLIST as readonly string[]).not.toContain(gone);
-    }
   });
 
-  it('reads the eight items an approval recorded before #402, the three among them', () => {
-    expect(MARKET_REVIEW_RECORDED_CHECKLIST).toEqual([
+  it('rejects for one of the eight named reasons or another, the checklist items among them', () => {
+    expect(MARKET_REJECT_REASONS).toEqual([
       'knownResult',
       'ambiguity',
       'duplicate',
@@ -89,15 +72,9 @@ describe('market review constants (#78, ADR-0093 decision 2 #172 items 4·5)', (
       'leadClose',
       'independence',
       'liquidity',
+      'other',
     ]);
-    for (const item of MARKET_REVIEW_CHECKLIST) {
-      expect(MARKET_REVIEW_RECORDED_CHECKLIST).toContain(item);
-    }
-  });
-
-  it('rejects for one of the eight items or another reason, as before #402', () => {
-    expect(MARKET_REJECT_REASONS).toEqual([...MARKET_REVIEW_RECORDED_CHECKLIST, 'other']);
-    expect(new Set(MARKET_REJECT_REASONS).size).toBe(MARKET_REJECT_REASONS.length);
+    for (const item of MARKET_REVIEW_CHECKLIST) expect(MARKET_REJECT_REASONS).toContain(item);
   });
 
   it('counts a market unfinished from REVIEW until its result is confirmed (중복)', () => {
@@ -112,21 +89,6 @@ describe('market review constants (#78, ADR-0093 decision 2 #172 items 4·5)', (
     for (const status of MARKET_REVIEW_UNFINISHED_STATUSES) {
       expect(MARKET_STATUSES).toContain(status);
     }
-  });
-
-  it('permits a requester to decide a review or immediate bot switch (ADR-0219, #422)', () => {
-    expect(ONE_ADMIN_APPROVAL_KINDS).toEqual([
-      MARKET_REVIEW_APPROVAL_KIND,
-      'market_maker_operation',
-    ]);
-    expect(requesterMayDecide('market_maker_operation')).toBe(true);
-    expect(requesterMayDecide('market_maker_control')).toBe(false);
-    expect(requesterMayDecide(MARKET_REVIEW_APPROVAL_KIND)).toBe(true);
-    // A kind not listed — the rule supplement's, a judgement's, a new one — is two-person.
-    for (const kind of ['market_supplement', 'market_judgement', 'treasury_issue', 'test_kind'])
-      expect(requesterMayDecide(kind)).toBe(false);
-    // The refusals the review sent before keep their place in the shared list.
-    expect(APPROVAL_REFUSALS).toEqual(expect.arrayContaining(['creator', 'editor', 'requester']));
   });
 
   it('records eight market event types, each a market event type', () => {
@@ -171,6 +133,8 @@ describe('approveMarketReviewBodySchema', () => {
     version: 3,
     checklist: [...MARKET_REVIEW_CHECKLIST],
     reason: ' 기준과 출처가 분명함 ',
+    openTiming: 'immediate',
+    expectedScheduledOpenAt: null,
     expectedAccountId: account,
   };
 
@@ -232,11 +196,6 @@ describe('approveMarketReviewBodySchema', () => {
 
   it('takes an open timing, 예약 with its instant alone (#404, M15-D11)', () => {
     expect(OPEN_TIMINGS).toEqual(['immediate', 'scheduled']);
-    expect(approveMarketReviewBodySchema.parse({ ...body, openTiming: 'immediate' })).toEqual({
-      ...body,
-      reason: '기준과 출처가 분명함',
-      openTiming: 'immediate',
-    });
     const reserved = { ...body, openTiming: 'scheduled', scheduledOpenAt: at };
     expect(approveMarketReviewBodySchema.parse(reserved)).toEqual({
       ...reserved,
@@ -246,16 +205,14 @@ describe('approveMarketReviewBodySchema', () => {
     expect(
       issues(approveMarketReviewBodySchema.safeParse({ ...body, openTiming: 'scheduled' })),
     ).toEqual(['scheduledOpenAt: required']);
-    for (const openTiming of ['immediate', undefined]) {
-      expect(
-        issues(
-          approveMarketReviewBodySchema.safeParse({ ...body, openTiming, scheduledOpenAt: at }),
-        ),
-      ).toEqual(['scheduledOpenAt: only with a scheduled open timing']);
-    }
     expect(
-      paths(approveMarketReviewBodySchema.safeParse({ ...body, openTiming: 'later' })),
-    ).toEqual(['openTiming']);
+      issues(approveMarketReviewBodySchema.safeParse({ ...body, scheduledOpenAt: at })),
+    ).toEqual(['scheduledOpenAt: only with a scheduled open timing']);
+    for (const openTiming of ['later', undefined]) {
+      expect(paths(approveMarketReviewBodySchema.safeParse({ ...body, openTiming }))).toEqual([
+        'openTiming',
+      ]);
+    }
     expect(
       paths(
         approveMarketReviewBodySchema.safeParse({
@@ -273,10 +230,11 @@ describe('approveMarketReviewBodySchema', () => {
           .expectedScheduledOpenAt,
       ).toBe(expectedScheduledOpenAt);
     }
-    expect(approveMarketReviewBodySchema.parse(body)).not.toHaveProperty('expectedScheduledOpenAt');
-    expect(
-      paths(approveMarketReviewBodySchema.safeParse({ ...body, expectedScheduledOpenAt: 'now' })),
-    ).toEqual(['expectedScheduledOpenAt']);
+    for (const expectedScheduledOpenAt of ['now', undefined]) {
+      expect(
+        paths(approveMarketReviewBodySchema.safeParse({ ...body, expectedScheduledOpenAt })),
+      ).toEqual(['expectedScheduledOpenAt']);
+    }
   });
 
   it('names the request its admin reviewed (Codex review of #78)', () => {
@@ -330,12 +288,16 @@ describe('내용 버전 (#399, ADR-0220, M15-D10)', () => {
   const content: MarketRuleContent = {
     title: '코스피 3000?',
     description: '설명',
+    backgroundLinks: [],
+    yesExplanation: '',
+    noExplanation: '',
     yesCondition: '넘으면 YES',
     noCondition: '아니면 NO',
     eventDeadline: null,
     primarySource: { name: '거래소', url: '' },
     fallbackSources: [],
     fallbackCondition: '',
+    judgementAsOf: '',
     longDelayDays: null,
     delayHandling: '',
     scheduledOpenAt: '2026-11-02T00:00:00.000Z',
@@ -382,11 +344,10 @@ describe('내용 버전 (#399, ADR-0220, M15-D10)', () => {
     expect(contentItemsInOrder([])).toEqual([]);
   });
 
-  it('reads a submission or approval from before #399 as version 1', () => {
-    expect(LEGACY_CONTENT_VERSION).toBe(1);
-    expect(recordedContentVersion({ version: 4 })).toBe(4);
+  it('reads the version a submission or approval records, and refuses one that names none', () => {
+    expect(recordedContentVersionSchema.parse({ version: 4, requestId }).version).toBe(4);
     for (const payload of [null, undefined, {}, { version: 0 }, { version: '2' }, { version: 1.5 }])
-      expect(recordedContentVersion(payload)).toBe(LEGACY_CONTENT_VERSION);
+      expect(recordedContentVersionSchema.safeParse(payload).success).toBe(false);
     expect(REVIEW_VERSION_NOT_LATEST).toBe('not the latest version');
   });
 });
@@ -544,14 +505,10 @@ describe('the review read models', () => {
     // One that passed every check (#402): no warning, no reason.
     const clean = { ...approved, warnings: [], warningReason: null };
     expect(marketReviewLogEntrySchema.parse(clean)).toEqual(clean);
-    // Recorded before #402: the eight items of the checklist then, and no run.
-    const eight = {
-      ...approved,
-      checklist: [...MARKET_REVIEW_RECORDED_CHECKLIST],
-      warnings: null,
-      warningReason: null,
-    };
-    expect(marketReviewLogEntrySchema.parse(eight)).toEqual(eight);
+    // The checklist is the approval's three items; a reject reason is no item of it.
+    expect(
+      marketReviewLogEntrySchema.safeParse({ ...approved, checklist: ['duplicate'] }).success,
+    ).toBe(false);
     // #404 (M15-D11): the open timing the approval chose and the open it left.
     const reserved = {
       ...approved,
@@ -565,19 +522,9 @@ describe('the review read models', () => {
     expect(
       marketReviewLogEntrySchema.safeParse({ ...approved, warnings: ['sourceUrlTypo'] }).success,
     ).toBe(false);
-    // Its changes partly unrecorded (an edit from before #399): the version and the author.
-    const unrecorded = { ...approved, changedItems: null, editors: null };
-    expect(marketReviewLogEntrySchema.parse(unrecorded)).toEqual(unrecorded);
-    // An approval from before #399: version 1, its author and changes unrecorded.
-    const legacy = {
-      ...approved,
-      version: 1,
-      author: null,
-      sinceVersion: null,
-      changedItems: null,
-      editors: null,
-    };
-    expect(marketReviewLogEntrySchema.parse(legacy)).toEqual(legacy);
+    // A first approval: every item is new, so there is no version to compare with.
+    const first = { ...approved, sinceVersion: null, changedItems: [], editors: [] };
+    expect(marketReviewLogEntrySchema.parse(first)).toEqual(first);
     expect(
       marketReviewLogEntrySchema.safeParse({ ...approved, changedItems: ['tags'] }).success,
     ).toBe(false);
@@ -637,8 +584,8 @@ describe('the review read models', () => {
     expect(adminMarketReviewSchema.parse(review)).toEqual(review);
     const draft = {
       pending: null,
-      // Version 1 of a market from before #399: no record names its writer.
-      contentVersion: { version: 1, changedItems: [], by: null, at: null },
+      // Version 1 is the creation; its writer's account may be gone.
+      contentVersion: { version: 1, changedItems: [], by: null, at },
       createdBy: actor,
       editors: [],
       sameCondition: [],

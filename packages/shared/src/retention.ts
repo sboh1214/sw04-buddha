@@ -17,9 +17,8 @@ import { NICKNAME_HOLD_DAYS } from './nickname.js';
  *   withdrawn member's item still hidden goes when that item's content is emptied (owner decision
  *   2026-10-24 (2차) 2) — and a record still being processed is never deleted before its processing
  *   ends — its period then counts from the later of the withdrawal and the processing (decision
- *   7). What a pending report or a pending account restriction request is about keeps its deleted
- *   original and its edit history until it is processed, decided or retracted (owner decisions
- *   2026-10-24 4 and 12).
+ *   7). What a pending report is about keeps its deleted original and its edit history until it is
+ *   processed (owner decision 2026-10-24 4).
  * - The ledger and the operational records (`admin_actions`, the purge records below) are kept with
  *   no period (#57-18), and so are the watch events (ADR-0064), likes, posts that were not deleted
  *   and the start grants: nothing here names them.
@@ -62,13 +61,12 @@ export const RETENTION_PERIOD_MAX_DAYS = 7_300;
  *   is emptied, which goes with it (below).
  * - `moderation_records`: 신고·제재 기록 — the reports a withdrawn account sent or a withdrawn member
  *   received (owner decision 2026-10-24 1), the actions on a withdrawn member (with their end
- *   changes and their two-person approval requests), and the content of a withdrawn member's post
- *   or comment an operator still hides, emptied as its hiding goes (owner decision 2026-10-24 3) —
- *   its edit history and the images only that used deleted with it (owner decision 2026-10-24
- *   (2차) 2); #187's repeated-link review list, whoever wrote the items it names (owner
- *   decision 2026-10-24 13); and a withdrawn account's 판정 이의 once decided, retracted or closed by
- *   a correction (#175, #176, ADR-0087 (6), ADR-0069 #57-18), emptied in place so #24's count
- *   stays.
+ *   changes), and the content of a withdrawn member's post or comment an operator still hides,
+ *   emptied as its hiding goes (owner decision 2026-10-24 3) — its edit history and the images only
+ *   that used deleted with it (owner decision 2026-10-24 (2차) 2); #187's repeated-link review list,
+ *   whoever wrote the items it names (owner decision 2026-10-24 13); and a withdrawn account's 판정
+ *   이의 once decided, retracted or closed by a correction (#175, #176, ADR-0087 (6), ADR-0069
+ *   #57-18), emptied in place so #24's count stays.
  * - `removed_profile_items`: 운영자가 지운 프로필 항목 — the nickname, 소개 or image an operator took
  *   away (#37-10, `profile_item_removals`).
  * - `market_proposals`: 시장 제안 기록 — a withdrawn account's market proposals (#77,
@@ -102,15 +100,15 @@ export type RetentionPeriod = (typeof RETENTION_PERIODS)[number];
  * The retention periods the 개인정보처리방침 (/privacy) and the 개인정보 수집·이용 consent text state,
  * in days, one per RETENTION_PERIODS item (owner answers 133-8 and 137-5, #137, ADR-0176): the
  * value the owner approved for that item's release setting, written as a figure. The setting in
- * the production database is what deletes; this is what the documents promise, so the two are
- * kept equal by the order of work (docs/OPERATIONS.md '출시 운영'): a new value is a revision of the
- * policy, published first, and the setting is requested and approved after it.
+ * the production database is what deletes; this is what the documents promise. It is also the
+ * setting's launch value (release-settings.ts), so both start equal, and a later change is a
+ * revision of the policy, published first, with the setting changed after it (docs/OPERATIONS.md
+ * '출시 운영').
  *
  * `null` while the owner has approved no value: the documents then read '미정' in its place
  * (apps/web/src/legal/retention-periods.ts). The first eight are the values the owner approved on
  * #137 (owner answer 2, 2026-11-27, ADR-0176 결과 3), and the expired sessions' 30 days the one of
- * #339 (owner answer 339-1, ADR-0181): the production settings take the same values, entered
- * '승인됨' by two admins after the revision is deployed (ADR-0175).
+ * #339 (owner answer 339-1, ADR-0181).
  */
 export const POLICY_RETENTION_DAYS: Readonly<Record<RetentionPeriod, number | null>> = {
   consent_records: 1_095,
@@ -127,7 +125,7 @@ export const POLICY_RETENTION_DAYS: Readonly<Record<RetentionPeriod, number | nu
 /**
  * What a purge record counts (`retention_purges.kind`), in the order a run processes them — the
  * order the foreign keys ask for (a report before the action it names, a removed profile item and
- * an expired nickname hold before their action, an action before its approval requests):
+ * an expired nickname hold before their action):
  * - `nickname_holds`: nickname holds whose NICKNAME_HOLD_DAYS have passed — they hold nothing any
  *   more (#57-6 «30일 남는다»); a fixed period, no setting.
  * - `post_revisions`, `comment_revisions`: earlier versions of posts and comments — by their own
@@ -142,7 +140,6 @@ export const POLICY_RETENTION_DAYS: Readonly<Record<RetentionPeriod, number | nu
  *   (2차) 2): after the reports, which may name a hiding.
  * - `removed_profile_items`: what an operator took away from a profile.
  * - `moderation_actions`: actions on a withdrawn member (each with its end changes).
- * - `approval_requests`: the account restriction requests about a withdrawn member.
  * - `link_flags`: #187's repeated-link review list (ADR-0083), each entry once the 신고·제재 period
  *   has passed since the later of its flagging and the operator's '확인함' mark that covered it
  *   (owner decision 2026-10-24 13) — an entry nothing names; the mark, with the link, stays in
@@ -179,7 +176,6 @@ export const RETENTION_PURGE_KINDS = [
   'hidden_comments',
   'removed_profile_items',
   'moderation_actions',
-  'approval_requests',
   'link_flags',
   'market_disputes',
   'consent_records',
@@ -214,7 +210,6 @@ export const RETENTION_PURGE_KIND_PERIODS: Readonly<
   hidden_comments: 'moderation_records',
   removed_profile_items: 'removed_profile_items',
   moderation_actions: 'moderation_records',
-  approval_requests: 'moderation_records',
   link_flags: 'moderation_records',
   market_disputes: 'moderation_records',
   consent_records: 'consent_records',

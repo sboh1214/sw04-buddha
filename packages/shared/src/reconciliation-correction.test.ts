@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  decideReconciliationCorrectionBodySchema,
   memberReconciliationCorrectionSchema,
   requestReconciliationCorrectionBodySchema,
 } from './reconciliation-correction.js';
@@ -36,6 +37,13 @@ describe('reconciliation correction boundaries', () => {
   ])('rejects malformed monetary evidence %j', (change) => {
     expect(
       requestReconciliationCorrectionBodySchema.safeParse({ ...request, ...change }).success,
+    ).toBe(false);
+  });
+  it('decides with the screen account and a nonblank reason', () => {
+    const decision = { expectedAccountId: 'admin-a', reason: '다시 확인했다' };
+    expect(decideReconciliationCorrectionBodySchema.parse(decision)).toEqual(decision);
+    expect(
+      decideReconciliationCorrectionBodySchema.safeParse({ ...decision, reason: ' ' }).success,
     ).toBe(false);
   });
   it('keeps internal evidence, approval identities and private reasons out of the member DTO', () => {

@@ -3,8 +3,6 @@ import { adminAccountActorSchema } from './admin-accounts.js';
 import { approvalReasonSchema } from './approvals.js';
 import { expectedAccountBodySchema } from './expected-account.js';
 
-/** Every new judgement/correction/dispute decision explicitly confirms this; never default true. */
-export const noConflictConfirmationSchema = z.object({ noConflictConfirmed: z.literal(true) });
 export const declareMarketConflictBodySchema = expectedAccountBodySchema
   .extend({ reason: approvalReasonSchema })
   .meta({ id: 'DeclareMarketConflictBody' });

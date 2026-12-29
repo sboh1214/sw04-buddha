@@ -4,7 +4,6 @@ import {
   APPROVAL_KIND_MAX_LENGTH,
   APPROVAL_KIND_PATTERN,
   APPROVAL_REASON_MAX_LENGTH,
-  APPROVAL_REFUSALS,
 } from './approvals.js';
 import { MARKET_FALLBACK_SOURCES_MAX, MARKET_SOURCE_URL_MAX } from './constants.js';
 import { MARKET_RESULTS, MARKET_STATUSES } from './enums.js';
@@ -66,8 +65,6 @@ describe('the judgement and its approval (#152, ADR-0093 decision 1 #173, decisi
     expect(MARKET_JUDGEMENT_APPROVAL_KIND).toBe('market_judgement');
     expect(APPROVAL_KIND_PATTERN.test(MARKET_JUDGEMENT_APPROVAL_KIND)).toBe(true);
     expect(MARKET_JUDGEMENT_APPROVAL_KIND.length).toBeLessThanOrEqual(APPROVAL_KIND_MAX_LENGTH);
-    // The registration is refused when no other admin could decide it (as #80's and #114's).
-    expect(APPROVAL_REFUSALS).toContain('no_decider');
   });
 
   it('bounds the evidence, the window and the version', () => {
@@ -290,8 +287,6 @@ describe('the judgement helpers', () => {
         ),
       );
     }
-    // A market opened before #22 has no scheduled judgement: no warning, no confirmation.
-    expect(isBeforeScheduledJudgement(null, 0)).toBe(false);
   });
 
   it('tells a correction that changes neither the result nor its grounds (#176)', () => {
@@ -431,7 +426,7 @@ describe('the registration body', () => {
   });
 
   it('takes a 판정 정정 of a version with its reason, and none for a first judgement (#176)', () => {
-    // Left out or null: a first judgement, as every caller before #176 sends it.
+    // Left out or null: a first judgement.
     expect(registerJudgementBodySchema.parse(body).correction).toBeNull();
     expect(registerJudgementBodySchema.parse({ ...body, correction: null }).correction).toBeNull();
     // The version it corrects and the 정정 사유, trimmed; the other fields are the new version's.
@@ -652,25 +647,22 @@ describe('the judgement records and read models', () => {
   };
 
   it('store the request payload frozen at the insert, its source copied', () => {
-    const { description: _description, ...payload } = registration;
-    // A row written before #176 has no `correction`: a first judgement's, read as null.
-    expect(marketJudgementRequestPayloadSchema.parse(payload)).toEqual({
-      ...payload,
-      correction: null,
-    });
-    // A VOID with no source, on a market opened before #80 (no rule version).
+    const { description: _description, ...registered } = registration;
+    const payload = { noConflictConfirmed: true, ...registered, correction: null };
+    expect(marketJudgementRequestPayloadSchema.parse(payload)).toEqual(payload);
+    // A VOID with no source.
     const voided = {
       ...payload,
       result: 'VOID',
       source: null,
       fallbackReason: null,
       voidReason: '판정 불가',
-      ruleVersion: null,
     };
-    expect(marketJudgementRequestPayloadSchema.parse(voided)).toEqual({
-      ...voided,
-      correction: null,
-    });
+    expect(marketJudgementRequestPayloadSchema.parse(voided)).toEqual(voided);
+    // The judgement always names the rule version it follows.
+    expect(
+      marketJudgementRequestPayloadSchema.safeParse({ ...payload, ruleVersion: null }).success,
+    ).toBe(false);
     // A 판정 정정 (#176): the version it corrects, its reason and the accepted disputes it answers.
     const correction = {
       baseVersion: 1,
@@ -797,13 +789,18 @@ describe('the judgement records and read models', () => {
       title: '2026년 안에 코스피 3000?',
       status: 'closed',
       closeAt: at,
-      scheduledJudgementAt: null,
+      scheduledJudgementAt: at,
       result: 'VOID',
       correction: null,
       requestedBy: registrant,
       requestedAt: at,
+      conflicted: false,
     };
     expect(adminMarketJudgementQueueItemSchema.parse(item)).toEqual(item);
+    const { conflicted: _conflicted, ...withoutConflict } = item;
+    expect(paths(adminMarketJudgementQueueItemSchema.safeParse(withoutConflict))).toEqual([
+      'conflicted',
+    ]);
     // The queue marks a correction (#176): a PROVISIONAL market's.
     const queued = { ...item, status: 'provisional', result: 'NO', correction };
     expect(adminMarketJudgementQueueItemSchema.parse(queued)).toEqual(queued);
@@ -836,8 +833,6 @@ describe('the OpenAPI component ids of the judgement', () => {
     ]) {
       expect(ids.has(id), id).toBe(true);
     }
-    // The interim one-admin judgement's body is gone with its route.
-    expect(ids.has('ResolveMarketBody')).toBe(false);
     expect(() =>
       z.toJSONSchema(
         z.object({

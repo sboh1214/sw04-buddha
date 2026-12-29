@@ -22,7 +22,7 @@ it('keeps the opening budget separate from prior hold evidence and preserves exa
   const row = {
     id: '00000000-0000-4000-8000-000000000429',
     title: 'Scheduled',
-    scheduledOpenAt: null,
+    scheduledOpenAt: at(1).toISOString(),
     closeAt: at(60).toISOString(),
     openReadiness: { hold: null, knownResultHold: null, warnings: [] },
     budget,
@@ -42,21 +42,20 @@ const DUE: OpenHoldInput = {
   status: 'scheduled',
   scheduledOpenAt: at(-1),
   closeAt: at(7 * 24 * 60),
-  liquidityConfigured: true,
   statusEventAt: at(-60),
   attempt: null,
   knownResultHoldActive: false,
+  settingKeys: [],
 };
 
 const attempt = (
-  reasons: string[] | null,
+  reasons: string[],
   minutes = 0,
   extra: Partial<NonNullable<OpenHoldInput['attempt']>> = {},
 ): NonNullable<OpenHoldInput['attempt']> => ({
   lastAttemptAt: at(minutes),
-  reason: reasons?.[0] ?? 'treasury_insufficient',
   holdReasons: reasons,
-  recheckVersion: reasons === null ? null : OPEN_RECHECK_VERSION,
+  recheckVersion: OPEN_RECHECK_VERSION,
   requiredCoin: 10_000n,
   availableCoin: 400n,
   succeededAt: null,
@@ -84,6 +83,7 @@ describe('openHoldOf (#406, ADR-0228)', () => {
       recheckVersion: null,
       requiredCoin: null,
       availableCoin: null,
+      settingKeys: [],
     });
     // Due since the approval, not since the scheduled open, for one approved past it.
     expect(openHoldOf({ ...DUE, scheduledOpenAt: at(-60), statusEventAt: at(-1) }, NOW)).toBeNull();
@@ -107,6 +107,7 @@ describe('openHoldOf (#406, ADR-0228)', () => {
       recheckVersion: OPEN_RECHECK_VERSION,
       requiredCoin: null,
       availableCoin: null,
+      settingKeys: [],
     });
     // The hold is read live: active, it is a reason whatever the record says.
     expect(
@@ -116,53 +117,55 @@ describe('openHoldOf (#406, ADR-0228)', () => {
     expect(adminMarketOpenHoldSchema.safeParse(hold).success).toBe(true);
   });
 
-  it('keeps a generated issue review separate from a releasable result hold in v2 (#442)', () => {
-    const recorded = attempt(
-      ['liquidity_missing', 'issue_review_required', 'known_result_hold'],
-      0,
-      {
-        recheckVersion: 2,
-      },
-    );
-    const due = { ...DUE, liquidityConfigured: false, attempt: recorded };
+  it('keeps a generated issue review separate from a releasable result hold (#442)', () => {
+    const due = { ...DUE, attempt: attempt(['issue_review_required', 'known_result_hold']) };
     const hold = openHoldOf({ ...due, knownResultHoldActive: true }, NOW);
     expect(adminMarketOpenHoldSchema.parse(hold)).toMatchObject({
-      reasons: ['known_result_hold', 'issue_review_required', 'liquidity_missing'],
-      recheckVersion: 2,
+      reasons: ['known_result_hold', 'issue_review_required'],
+      recheckVersion: OPEN_RECHECK_VERSION,
     });
-    expect(openHoldOf(due, NOW)?.reasons).toEqual(['issue_review_required', 'liquidity_missing']);
+    expect(openHoldOf(due, NOW)?.reasons).toEqual(['issue_review_required']);
+  });
+
+  it('names the bot settings to decide or correct now, with a settings reason only', () => {
+    const settingKeys = ['market_maker.trial_window_seconds'];
+    for (const reason of ['risk_settings_missing', 'risk_settings_invalid']) {
+      const hold = openHoldOf({ ...DUE, attempt: attempt([reason]), settingKeys }, NOW);
+      expect(adminMarketOpenHoldSchema.parse(hold)).toMatchObject({
+        reasons: [reason],
+        settingKeys,
+      });
+    }
     expect(
-      openHoldOf({ ...DUE, attempt: attempt(['ledger_hold'], 0, { recheckVersion: 1 }) }, NOW),
-    ).toMatchObject({ reasons: ['ledger_hold'], recheckVersion: 1 });
+      openHoldOf({ ...DUE, attempt: attempt(['ledger_hold']), settingKeys }, NOW)?.settingKeys,
+    ).toEqual([]);
   });
 
   it.each(['market_count_limit', 'allocation_limit'])(
-    'reports the v3 %s hold separately from a treasury shortfall (#413)',
+    'reports the %s hold separately from a treasury shortfall (#413)',
     (reason) => {
-      const hold = openHoldOf(
-        { ...DUE, attempt: attempt([reason], 0, { recheckVersion: 3 }) },
-        NOW,
-      );
+      const hold = openHoldOf({ ...DUE, attempt: attempt([reason]) }, NOW);
       expect(adminMarketOpenHoldSchema.parse(hold)).toEqual({
         reasons: [reason],
         checkedAt: NOW.toISOString(),
-        recheckVersion: 3,
+        recheckVersion: OPEN_RECHECK_VERSION,
         requiredCoin: null,
         availableCoin: null,
+        settingKeys: [],
       });
     },
   );
 
-  it('reports a v4 loss-budget hold without treasury amounts or a manual release (#415)', () => {
-    expect(OPEN_RECHECK_VERSION).toBe(4);
+  it('reports a loss-budget hold without treasury amounts or a manual release (#415)', () => {
     const due = { ...DUE, attempt: attempt(['loss_budget', 'known_result_hold']) };
     const hold = openHoldOf(due, NOW);
     expect(adminMarketOpenHoldSchema.parse(hold)).toEqual({
       reasons: ['loss_budget'],
       checkedAt: NOW.toISOString(),
-      recheckVersion: 4,
+      recheckVersion: OPEN_RECHECK_VERSION,
       requiredCoin: null,
       availableCoin: null,
+      settingKeys: [],
     });
     expect(openHoldOf({ ...due, knownResultHoldActive: true }, NOW)?.reasons).toEqual([
       'known_result_hold',
@@ -179,12 +182,6 @@ describe('openHoldOf (#406, ADR-0228)', () => {
     });
   });
 
-  it('reads a pre-#406 attempt as its one reason with no version', () => {
-    expect(
-      openHoldOf({ ...DUE, attempt: attempt(null, 0, { reason: 'risk_settings_missing' }) }, NOW),
-    ).toMatchObject({ reasons: ['risk_settings_missing'], recheckVersion: null });
-  });
-
   it('ignores an attempt from before the market became due or before its approval', () => {
     const late = at(OPEN_CHECK_GRACE_MS / MINUTE + 1);
     expect(openHoldOf({ ...DUE, attempt: attempt(['ledger_hold'], -2) }, NOW)).toBeNull();
@@ -197,10 +194,7 @@ describe('openHoldOf (#406, ADR-0228)', () => {
     ).toEqual(['not_checked']);
   });
 
-  it('reads the liquidity and the hold live: a released hold waits for the next attempt', () => {
-    expect(openHoldOf({ ...DUE, liquidityConfigured: false }, NOW)?.reasons).toEqual([
-      'liquidity_missing',
-    ]);
+  it('reads the hold live: a released hold waits for the next attempt', () => {
     // Released: nothing holds it, and it waits from its last attempt, not from its due instant.
     const released = { ...DUE, scheduledOpenAt: at(-60), attempt: attempt(['known_result_hold']) };
     expect(openHoldOf(released, NOW)).toBeNull();

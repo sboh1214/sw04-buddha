@@ -36,15 +36,13 @@ export const TIME_ITEMS = [
   'judgementTimeZone',
 ] as const;
 export type TimeItem = (typeof TIME_ITEMS)[number];
-export const timeItemSchema = z.enum(TIME_ITEMS);
 
 /**
  * The time items the open-items check lists (N03 §2: 개장·거래 마감·예정 판정 시각, and the zone,
  * #22 AC 4), in TIME_ITEMS order. The close is listed although a market always has one, as the
  * title is (ADR-0097 7-10); the announcement is optional ('없음', #172 item 13). The scheduled open
- * is listed and, since #404 (ADR-0226; M15-D11 '예정 개장 시각은 초안의 선택 항목'), never missing:
- * the approval chooses the open ('즉시' or '예약') when the market has none (`missingTimeItems`).
- * It stays in the list, so OPEN_ITEMS and the records that name it are as before.
+ * is listed and never missing (ADR-0226; M15-D11 '예정 개장 시각은 초안의 선택 항목'): the approval
+ * chooses the open ('즉시' or '예약') when the market has none (`missingTimeItems`).
  */
 export const REQUIRED_TIME_ITEMS = [
   'scheduledOpenAt',
@@ -66,8 +64,7 @@ export const LEAD_CLOSE_GAP_MAX_MINUTES = 10_080;
 /**
  * The time items as a market carries them (`Market`, `AdminMarket`) beside its summary's `closeAt`.
  * Null is an item not filled in — a draft may save any of them blank and the open-items check
- * names the required ones (`missingTimeItems`); a market opened before #22 has them all null — and
- * for the announcement it is '없음'.
+ * names the required ones (`missingTimeItems`) — and for the announcement it is '없음'.
  */
 export const marketTimesSchema = z.object({
   /** 예정 개장 시각. */
@@ -125,8 +122,8 @@ export function ceilToMinute(ms: number): number {
  * them too; the lead close depends on a setting, so only the open-items check (`leadClose`) and a
  * supplement that changes an open market's close or announcement (#80) check it. Nothing orders
  * the announcement against the judgement, and there is no minimum trading period: #78's reviewer
- * looks (#172 item 12) — since #402 under the checklist's 결과 선공개 item (ADR-0224 I-14). The
- * 자동 검증 refuses a 사건 기한 or announcement at or before the open (`knownResultDates`).
+ * looks (#172 item 12), under the checklist's 결과 선공개 item (ADR-0224 I-14). The 자동 검증 refuses a 사건
+ * 기한 or announcement at or before the open (`knownResultDates`).
  */
 export const TIME_RULES = [
   'openBeforeClose',
@@ -292,7 +289,7 @@ export function timeRuleIssues(
 /**
  * The required time items `times` misses, in TIME_ITEMS order — the open-items check's share
  * (#22): a null judgement or zone. The close is never missing on a stored market, and a null
- * scheduled open is none since #404 (M15-D11: the draft's choice; the approval picks the open).
+ * scheduled open is none (M15-D11: the draft's choice; the approval picks the open).
  */
 export function missingTimeItems(
   times: MarketTimes & { closeAt: string | null },
@@ -341,11 +338,13 @@ const DAY_MS = 86_400_000;
 /**
  * 장기 지연 기한 as an instant (#172 item 10): `days` × 24 hours after the scheduled judgement, an
  * addition of instants, so across a daylight-saving change the wall clock of the judgement zone
- * moves by the hour. Null while either is not filled in. The public detail shows it, the admin
- * 판정 panel warns from it (`isLongDelayDeadlineReached`, #142, ADR-0106) and 운영 대기열's 판정
+ * moves by the hour. Null only on a draft with either not filled in. The public detail shows it,
+ * the admin 판정 panel warns from it (`isLongDelayDeadlineReached`, #142, ADR-0106) and 운영 대기열's 판정
  * 대기·지연 list computes the same instant in SQL, a test pinning the two equal (#145, ADR-0163), so
  * the instant the operators act on and the shown one are the same.
  */
+export function longDelayDeadline(judgementIso: string, days: number): string;
+export function longDelayDeadline(judgementIso: string | null, days: number | null): string | null;
 export function longDelayDeadline(judgementIso: string | null, days: number | null): string | null {
   if (judgementIso === null || days === null) return null;
   return new Date(Date.parse(judgementIso) + days * DAY_MS).toISOString();
@@ -362,6 +361,7 @@ export function longDelayDeadline(judgementIso: string | null, days: number | nu
  */
 export interface MarketDisplayState {
   status: MarketStatus;
+  /** Null on a draft alone, which reads no label by it. */
   scheduledJudgementAt: string | null;
   disputeDeadline: string | null;
   disputeHoldCount: number;

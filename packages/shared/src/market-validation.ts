@@ -17,15 +17,16 @@ import { SEMANTIC_WARNINGS, type SemanticWarning } from './semantic-review.js';
  * - An error (M15-D9 '오류(승인 버튼 비활성)') blocks the approval, whatever reason is given (N07
  *   §9 '승인 버튼은 필수 오류가 있으면 비활성화한다', '결과가 이미 확정됐거나 … 강제로 공개할 수는
  *   없다'): 필수 항목 누락 (`requiredItems`, the open-items check but its two relation items, with
- *   `legacyOpenItems` as it holds them — M15-D40), 시각 순서 (`timeOrder`) and 선행 마감
+ *   `seedDraftExempt` as it holds them — M15-D40), 시각 순서 (`timeOrder`) and 선행 마감
  *   (`leadClose`) 위반, 판정 출처 URL 누락 (`sourceUrl`) and 날짜로 확인되는 결과 선공개
  *   (`knownResultByDate`: the 사건 기한 or the 발표 예정 시각 passed by the check or by the scheduled
  *   open, `knownResultDates`).
  * - A warning (M15-D9 '경고(사유를 남기면 진행)') passes with the approving admin's reason: the
  *   title's comparison word against the YES condition's (`titleComparison`, N07 §4.1 '‘넘을까?’와
  *   ‘이상일까?’는 구분한다'), the 예외 칸 missing any of 취소·연기·자료 미발표 (`exceptionCases`,
- *   M15-D13), the 작성 기준 of 배경, 2~4 sentences (`backgroundSentences`, N07 §4.1), unreachable
- *   sources, missing publication times, similar markets and schedule conflicts (#437).
+ *   M15-D13), the 작성 기준 of 배경, 2~4 sentences (`backgroundSentences`, N07 §4.1), a 1차 출처
+ *   that is one of the 배경 근거 링크 (`sourceIsEvidence`), unreachable sources, missing publication
+ *   times, similar markets and schedule conflicts (#437).
  *
  * The server supplies the findings that need other records or a URL check and runs validation
  * again on the version it approves. A stored run records that decision (ADR-0224).
@@ -42,6 +43,7 @@ export const MARKET_VALIDATION_WARNING_CHECKS = [
   'titleComparison',
   'exceptionCases',
   'backgroundSentences',
+  'sourceIsEvidence',
   'sourceUnreachable',
   'evidenceTimeMissing',
   'similarMarkets',
@@ -170,7 +172,7 @@ export type KnownResultDate = (typeof KNOWN_RESULT_DATES)[number];
  * again at the open: `openScheduledMarket` calls this before it opens, and
  * `allocateMarketMakerInitial` again at the instant after its treasury lock, and a date passed by
  * then holds the market SCHEDULED as `known_result_by_date` (#406, N07 §4.4 '공개 직전에 … 결과
- * 선공개 여부를 다시 확인한다', ADR-0228 결정 1, which supersedes ADR-0224 I-15).
+ * 선공개 여부를 다시 확인한다', ADR-0228 결정 1).
  */
 export function knownResultDates(
   times: Pick<OpenItemsInput, KnownResultDate | 'scheduledOpenAt'>,
@@ -223,6 +225,7 @@ function scheduleConflicts(input: OpenItemsInput): string[] {
  *   `yesCondition:<kind>`;
  * - `exceptionCases`: the EXCEPTION_CASES the 예외 칸 names no word of;
  * - `backgroundSentences`: the sentence count;
+ * - `sourceIsEvidence`: `primarySource`;
  * - `sourceUnreachable`: `primarySource` or a fallback path such as `fallbackSources.0`;
  * - `evidenceTimeMissing`: zero-based evidence indexes, as strings;
  * - `similarMarkets`: candidate market ids;
@@ -264,6 +267,20 @@ function sourcesWithoutUrl(input: OpenItemsInput): string[] {
   return missing;
 }
 
+/** One page has one address here, whatever its host's case, trailing slash or fragment. */
+function pageOf(address: string): string {
+  if (!URL.canParse(address)) return address;
+  const { origin, pathname, search } = new URL(address);
+  return origin + pathname.replace(/\/+$/, '') + search;
+}
+
+/** Whether the result would be read from an article the question rests on, not from its source. */
+function sourceIsEvidence({ primarySource, backgroundLinks }: OpenItemsInput): boolean {
+  if (primarySource === null || blank(primarySource.url)) return false;
+  const source = pageOf(primarySource.url);
+  return (backgroundLinks ?? []).some((link) => pageOf(link) === source);
+}
+
 /** Each failing check's details, empty when it passes (see `marketValidationCheckSchema`). */
 function findings(
   input: OpenItemsInput,
@@ -299,6 +316,7 @@ function findings(
       (sentences >= BACKGROUND_SENTENCES_MIN && sentences <= BACKGROUND_SENTENCES_MAX)
         ? []
         : [String(sentences)],
+    sourceIsEvidence: sourceIsEvidence(input) ? ['primarySource'] : [],
     sourceUnreachable: [...(extra.sourceUnreachable ?? [])],
     evidenceTimeMissing: [...(extra.evidenceTimeMissing ?? [])],
     similarMarkets: [...(extra.similarMarkets ?? [])],

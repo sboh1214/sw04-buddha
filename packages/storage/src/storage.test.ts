@@ -243,7 +243,7 @@ describe('S3ObjectStorage', () => {
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(unread.destroyed).toBe(true);
     expect(transform).not.toHaveBeenCalled();
-    // Without a signal, the body is read whole as before.
+    // Without a signal, the body is read whole.
     const plain = {
       send: () =>
         Promise.resolve({

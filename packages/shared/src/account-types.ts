@@ -4,7 +4,7 @@ import type { AccountType } from './enums.js';
 /**
  * 사람 계정 판별 (#115, ADR-0107 결정 4 #115 and 결정 2 #73 11항, N04 §2·§5): the one rule that
  * says whether an account is a person's. Its SQL form is `is_human_account_type(type)` and, by
- * account id, `is_human_account(id)` (migration 0059), which `isHumanAccountTypeSql` and
+ * account id, `is_human_account(id)`, which `isHumanAccountTypeSql` and
  * `isHumanAccountSql` in @buddha/db write; the schema test keeps the three in agreement.
  */
 

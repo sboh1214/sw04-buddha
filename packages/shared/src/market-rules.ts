@@ -15,7 +15,7 @@ import {
  * field, the open-items check (`OPEN_ITEMS`), the `rules_edited` event's item list and #80's rule
  * versions — and the list is in the admin form's order:
  *
- * - `description` 배경: the column keeps its name and stays nullable for older rows (ADR-0097).
+ * - `description` 배경: null while a draft has none (ADR-0097).
  * - `backgroundLinks` 배경 근거 링크 (#401, ADR-0222; N07 §4.1 '배경 | 확인된 사실 위주 2~4문장,
  *   근거 링크 포함'): the http(s) addresses the background rests on, in the order entered
  *   (`backgroundLinkSchema`). Part of 배경, so a rule item as 배경 is — a rule version and a 내용
@@ -66,18 +66,10 @@ export const ruleItemSchema = z.enum(RULE_ITEMS);
 
 /**
  * The rule items N07 §4.1 added: the two 쉬운 설명 and 판정 기준 시점 (#400, ADR-0221), and the 배경
- * 근거 링크 (#401, ADR-0222). Two things set them apart from the others, each because markets and
- * records existed before them:
- *
- * - M15-D40 (the seed data's exception of §4.1): a market held to the open items as they stood
- *   before them (`markets.legacy_open_items` — every market migration 0090 found, and every seed
- *   draft) may leave them blank; the open-items check names them only on a draft made by the new
- *   paths — the admin's form (a proposal's 채택 included), and later the generator and the series
- *   (`missingRuleItems`' `legacyOpenItems`).
- * - A rule version recorded before them (`market_rule_versions.content`) and an admin record's
- *   market snapshot written before them hold no key for them, which reads as blank: so they are
- *   optional in `marketRuleItemsSchema`, and the content CHECK of migration 0053 still holds only
- *   the keys every version has.
+ * 근거 링크 (#401, ADR-0222). A seed draft (M15-D40, the seed data's exception of §4.1:
+ * `markets.seed_draft_exempt`) may leave them blank; the open-items check names them only on a
+ * draft made by the new paths — the admin's form (a proposal's 채택 included), the generator and
+ * the series (`missingRuleItems`' `seedDraftExempt`).
  */
 export const ADDED_RULE_ITEMS = [
   'backgroundLinks',
@@ -222,23 +214,21 @@ export const marketLongDelayDaysSchema = z
 /**
  * The rule items as a market carries them (`Market`, `AdminMarket`), in RULE_ITEMS order. A blank
  * text, a null and an empty list are items not filled in: a draft may save any of them, and the
- * open-items check names them (`missingRuleItems`). A market opened before #23 has them all blank.
- * ADDED_RULE_ITEMS are optional (#400, #401): the API sends them for every market ('' or [] when
- * not filled in), but a rule version recorded before them has none, and a client may meet an older
- * answer.
+ * open-items check names them (`missingRuleItems`). Every item is always there, '' or [] when not
+ * filled in.
  */
 export const marketRuleItemsSchema = z.object({
-  /** 배경. Null on a row that never had one. */
+  /** 배경. Null while a draft has none. */
   description: z.string().nullable(),
   /**
-   * 배경 근거 링크 (#401), in order. Empty or absent: none, and the detail shows 배경 without
-   * links. Read as stored: `backgroundLinksSchema` checks what a body sends.
+   * 배경 근거 링크 (#401), in order. Empty: none, and the detail shows 배경 without links. Read as
+   * stored: `backgroundLinksSchema` checks what a body sends.
    */
-  backgroundLinks: z.array(z.string()).optional(),
-  /** YES 쉬운 설명 (#400). Blank or absent: none, and the screens hide it. */
-  yesExplanation: z.string().optional(),
-  /** NO 쉬운 설명 (#400). Blank or absent: none, and the screens hide it. */
-  noExplanation: z.string().optional(),
+  backgroundLinks: z.array(z.string()),
+  /** YES 쉬운 설명 (#400). Blank: none, and the screens hide it. */
+  yesExplanation: z.string(),
+  /** NO 쉬운 설명 (#400). Blank: none, and the screens hide it. */
+  noExplanation: z.string(),
   yesCondition: z.string(),
   noCondition: z.string(),
   eventDeadline: storableInstantSchema.nullable(),
@@ -248,8 +238,8 @@ export const marketRuleItemsSchema = z.object({
   fallbackSources: z.array(marketSourceSchema).max(MARKET_FALLBACK_SOURCES_MAX),
   /** Blank, and not asked for, while there is no fallback. */
   fallbackCondition: z.string(),
-  /** 판정 기준 시점 (#400). Blank or absent: none, and the full rules hide its row. */
-  judgementAsOf: z.string().optional(),
+  /** 판정 기준 시점 (#400). Blank: none, and the full rules hide its row. */
+  judgementAsOf: z.string(),
   longDelayDays: marketLongDelayDaysSchema.nullable(),
   delayHandling: z.string(),
 });
@@ -263,14 +253,14 @@ export function isCompleteSource(source: MarketSource): boolean {
   return source.name.trim() !== '' && source.url.trim() !== '';
 }
 
-function isBlank(text: string | null | undefined): boolean {
-  return text === null || text === undefined || text.trim() === '';
+function isBlank(text: string | null): boolean {
+  return text === null || text.trim() === '';
 }
 
 /** When each rule item counts as missing (#23). */
 const MISSING: { readonly [K in RuleItem]: (items: MarketRuleItems) => boolean } = {
   description: (items) => isBlank(items.description),
-  backgroundLinks: (items) => (items.backgroundLinks ?? []).length === 0,
+  backgroundLinks: (items) => items.backgroundLinks.length === 0,
   yesExplanation: (items) => isBlank(items.yesExplanation),
   noExplanation: (items) => isBlank(items.noExplanation),
   yesCondition: (items) => isBlank(items.yesCondition),
@@ -292,20 +282,20 @@ const MISSING: { readonly [K in RuleItem]: (items: MarketRuleItems) => boolean }
  * or null text, no 배경 근거 링크 (#401), no event deadline, no primary source or one with a blank
  * name or address, a listed fallback with either blank, no switch condition while there is a
  * fallback, and no long-delay deadline. An empty fallback list is no missing item. With
- * `legacyOpenItems` (a market held to the open items as they stood before N07 §4.1's additions:
- * `markets.legacy_open_items`, M15-D40) a blank ADDED_RULE_ITEMS item is none either. A
- * supplement's RULES_REQUIRED compares two of these without it: an added item an open market had
- * may not be emptied, and one it never had blocks nothing, as any item missing before.
+ * `seedDraftExempt` (a seed draft, `markets.seed_draft_exempt`, M15-D40) a blank
+ * ADDED_RULE_ITEMS item is none either. A supplement's RULES_REQUIRED compares two of these
+ * without it: an added item an open market had may not be emptied, and one it never had blocks
+ * nothing, as any item missing before.
  */
-export function missingRuleItems(items: MarketRuleItems, legacyOpenItems = false): RuleItem[] {
+export function missingRuleItems(items: MarketRuleItems, seedDraftExempt = false): RuleItem[] {
   return RULE_ITEMS.filter(
     (item) =>
       MISSING[item](items) &&
-      !(legacyOpenItems && (ADDED_RULE_ITEMS as readonly RuleItem[]).includes(item)),
+      !(seedDraftExempt && (ADDED_RULE_ITEMS as readonly RuleItem[]).includes(item)),
   );
 }
 
-function sameText(a: string | null | undefined, b: string | null | undefined): boolean {
+function sameText(a: string | null, b: string | null): boolean {
   return (a ?? '').trim() === (b ?? '').trim();
 }
 
@@ -320,7 +310,7 @@ const SAME: {
 } = {
   description: sameText,
   // In order, as entered: the detail lists them so.
-  backgroundLinks: (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []),
+  backgroundLinks: (a, b) => JSON.stringify(a) === JSON.stringify(b),
   yesExplanation: sameText,
   noExplanation: sameText,
   yesCondition: sameText,
@@ -342,11 +332,10 @@ function sameItem<K extends RuleItem>(item: K, before: MarketRuleItems, after: M
 
 /**
  * The rule items whose value an edit changed, in RULE_ITEMS order (#23): a text by its trimmed
- * value, null, absent (an ADDED_RULE_ITEMS item of an older version) and blank alike; the event
- * deadline by its instant; the sources by name and address, in order, so a reordered fallback list
- * is a change; the 배경 근거 링크 in order too, absent and empty alike. The `rules_edited` event lists
- * them (`changedRulesEditedItems`, market-edits.ts), and so does a rule version among its changed
- * items (`changedRuleVersionItems`, market-supplement.ts, #80).
+ * value, null and blank alike; the event deadline by its instant; the sources by name and address,
+ * in order, so a reordered fallback list is a change; the 배경 근거 링크 in order too. The
+ * `rules_edited` event lists them (`changedRulesEditedItems`, market-edits.ts), and so does a rule
+ * version among its changed items (`changedRuleVersionItems`, market-supplement.ts, #80).
  */
 export function changedRuleItems(before: MarketRuleItems, after: MarketRuleItems): RuleItem[] {
   return RULE_ITEMS.filter((item) => !sameItem(item, before, after));

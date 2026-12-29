@@ -4,7 +4,6 @@ import {
   APPROVAL_KIND_MAX_LENGTH,
   APPROVAL_KIND_PATTERN,
   APPROVAL_REASON_MAX_LENGTH,
-  APPROVAL_REFUSALS,
 } from './approvals.js';
 import {
   INT4_MAX,
@@ -18,7 +17,7 @@ import { findExcludedIdentifier } from './guards/excluded.js';
 import { findPrivateField } from './guards/private-data.js';
 import * as shared from './index.js';
 import { RULES_EDITED_ITEMS } from './market-edits.js';
-import { ADDED_RULE_ITEMS, RULE_ITEMS, STORABLE_INSTANT_TOO_EARLY } from './market-rules.js';
+import { RULE_ITEMS, STORABLE_INSTANT_TOO_EARLY } from './market-rules.js';
 import {
   FIXED_AFTER_OPEN_ITEMS,
   MARKET_SUPPLEMENT_APPROVAL_KIND,
@@ -93,7 +92,7 @@ const content = {
   judgementTimeZone: 'Asia/Seoul',
 };
 
-/** A market opened with every item blank (the open checks nothing again, #21): its v1. */
+/** Every item blank, as a draft's text is compared (`changedContentItems`). */
 const blank = {
   title: '빈 시장',
   description: null,
@@ -197,15 +196,12 @@ describe('rule version items (#80, ADR-0093 decision 2 #172 items 7·14)', () =>
     expect(MARKET_SUPPLEMENT_STATUSES).toEqual(['open', 'paused']);
     for (const status of MARKET_SUPPLEMENT_STATUSES) expect(MARKET_STATUSES).toContain(status);
     expect(MARKET_SUPPLEMENT_REJECT_REASONS).toEqual(['meaning_change', 'other']);
-    // The request is refused when no other admin could decide it (#139's refusal, reused).
-    expect(APPROVAL_REFUSALS).toContain('no_decider');
   });
 
   it('names its refusals apart, each a message a client maps', () => {
     expect(MARKET_SUPPLEMENT_REFUSALS).toEqual({
       status: 'not open or paused',
       closeAt: 'closed',
-      ruleVersion: 'none',
       baseVersion: 'stale',
       supplement: 'pending',
       changes: 'unchanged',
@@ -252,17 +248,14 @@ describe('marketRuleContentSchema', () => {
     expect(marketRuleContentSchema.parse(content)).toEqual(content);
   });
 
-  it('keeps a blank item blank, as the market opened with it', () => {
+  it('keeps a blank item blank, as a draft has it', () => {
     expect(marketRuleContentSchema.parse(blank)).toEqual(blank);
   });
 
-  it('requires every item but #400’s, and an instant the database stores', () => {
-    const added: readonly string[] = ADDED_RULE_ITEMS;
+  it('requires every item, and an instant the database stores', () => {
     for (const item of RULE_VERSION_ITEMS) {
       const { [item]: _gone, ...without } = content;
-      expect(paths(marketRuleContentSchema.safeParse(without)), item).toEqual(
-        added.includes(item) ? [] : [item],
-      );
+      expect(paths(marketRuleContentSchema.safeParse(without)), item).toEqual([item]);
     }
     expect(paths(marketRuleContentSchema.safeParse({ ...content, closeAt: null }))).toEqual([
       'closeAt',

@@ -34,8 +34,8 @@ import {
  *   and never reaches the proposer.
  * - A 채택 may make a market draft filled from the proposal, or link an existing market; the
  *   proposer sees the market's link once it is public (not DRAFT or REVIEW). It grants no Coin and
- *   opens nothing: the market opens through the operators' own steps (#78's review by a second
- *   admin). A proposal adopted with no market may have one linked later, once, the same two ways
+ *   opens nothing: the market opens through the operators' own steps (the review, #78). A proposal
+ *   adopted with no market may have one linked later, once, the same two ways
  *   (`canLinkProposalMarket`, owner decision 2026-10-19); it stays 채택.
  * - Only the proposer and the operators see a proposal. A market never shows who proposed it, and
  *   a proposal is not something to report.
@@ -46,14 +46,13 @@ export const PROPOSAL_QUESTION_MAX = 100;
 /** The YES condition, the market's YES condition-to-be (owner decision: 1,000 characters). */
 export const PROPOSAL_YES_CONDITION_MAX = 1_000;
 /**
- * The expected sources. The owner set no length; this PR takes the length of the market field a
- * draft fills from it (the primary source's name since #23, MARKET_SOURCE_MAX), so an adopted
- * proposal always fits.
+ * The expected sources: the length of the market field a draft fills from it (the primary
+ * source's name, MARKET_SOURCE_MAX), so an adopted proposal always fits.
  */
 export const PROPOSAL_SOURCES_MAX = MARKET_SOURCE_MAX;
 /**
- * The background. The owner set no length; this PR takes the length of the market field a draft
- * fills from it (`description`, MARKET_TEXT_MAX), so an adopted proposal always fits.
+ * The background: the length of the market field a draft fills from it (`description`,
+ * MARKET_TEXT_MAX), so an adopted proposal always fits.
  */
 export const PROPOSAL_BACKGROUND_MAX = MARKET_TEXT_MAX;
 /** A 반려's explanation to the proposer, a 채택's memo, the operators' internal memo. */
@@ -82,7 +81,7 @@ export const PENDING_PROPOSAL_STATUSES = [
 /**
  * Where each status may go (ADR-0069 decision 4 #77): 접수 to 검토, 반려 or (by the proposer) 철회;
  * 검토 to 채택 or 반려; nothing out of 채택, 반려 or 철회. The database holds the same table
- * (migration 0046's trigger), whoever writes.
+ * (`market_proposals_keep_record`), whoever writes.
  */
 export const PROPOSAL_TRANSITIONS: Readonly<Record<ProposalStatus, readonly ProposalStatus[]>> = {
   submitted: ['reviewing', 'rejected', 'retracted'],
@@ -100,7 +99,7 @@ export function canMoveProposal(from: ProposalStatus, to: ProposalStatus): boole
  * Whether a market may be linked to a proposal now (owner decision 2026-10-19): only to a 채택
  * that has none — adopted with no market and not linked since. Once, so a proposal with a market
  * never takes another; the status stays 채택. Not a move of PROPOSAL_TRANSITIONS: the database
- * allows exactly this one change of a 채택 (migration 0046's trigger), whoever writes.
+ * allows exactly this one change of a 채택 (`market_proposals_keep_record`), whoever writes.
  */
 export function canLinkProposalMarket(status: ProposalStatus, hasMarket: boolean): boolean {
   return status === 'adopted' && !hasMarket;
@@ -398,7 +397,6 @@ export type ProposalInternalMemoBody = z.infer<typeof proposalInternalMemoBodySc
  * every account that verified the number). `limit` is the limit reached.
  */
 export const PROPOSAL_LIMIT_REASONS = ['pending', 'daily'] as const;
-export type ProposalLimitReason = (typeof PROPOSAL_LIMIT_REASONS)[number];
 export const proposalLimitedDetailsSchema = z.object({
   reason: z.enum(PROPOSAL_LIMIT_REASONS),
   limit: z.number().int().min(1),

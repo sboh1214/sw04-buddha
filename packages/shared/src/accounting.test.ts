@@ -111,7 +111,7 @@ describe('applySell', () => {
 
   it('realises per fill by the order of the fills: 100 over 3 at 40 each is +7, +6, +7', () => {
     // Path-dependent: the first sale releases round(100/3) = 33, the second round(67/2) = 34
-    // (half-up), the last what is left — so a backfill replays the fills in order (#124).
+    // (half-up), the last what is left — so the fills are applied in order (#124).
     const { rows, end } = sales({ qty: 3, costBasisCoin: 100n, realizedPnlCoin: 0n }, [
       [1, 40n],
       [1, 40n],

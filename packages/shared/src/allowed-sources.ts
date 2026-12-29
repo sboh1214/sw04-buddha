@@ -14,17 +14,16 @@ import { expectedAccountIdSchema } from './expected-account.js';
  * A source is one address the collector reads (`feedUrl`, none until an admin writes it; on the
  * source's host or under it, with no credential in it but the `{key}` slot; nothing here fetches
  * it) on a host (`domain`, lower-case, `www.` dropped) of an official body, a press outlet or a
- * wire service, read by RSS or by an API, with the category its items belong to (or none), whether
- * it is read at night (M15-D7: official items are kept at night) and how often it is expected to
- * publish something new (M15-D36: the monitor #450 calls a source stale past this). A host may
- * hold several sources — a gateway serving several bodies' APIs (apis.data.go.kr), a site with
- * several feeds — one per address, and at most one with no address yet (ADR-0233 I-4). The seed
- * puts the suggested list in turned off (M15-Q3: the owner confirms it before collection is turned
- * on).
+ * wire service, read as an RSS or Atom feed (no page crawling, ADR-0233 I-3), with the category its
+ * items belong to (or none), whether it is read at night (M15-D7: official items are kept at night)
+ * and how often it is expected to publish something new (M15-D36: the monitor #450 calls a source
+ * stale past this). A host may hold several sources — a site with several feeds — one per address,
+ * and at most one with no address yet (ADR-0233 I-4). The seed puts the suggested list in turned
+ * off (M15-Q3: the owner confirms it before collection is turned on).
  *
- * M15-Q3 allows official bodies (RSS or API) and one wire service read by RSS (ADR-0233 I-16): a
- * press outlet or a wire service read otherwise is listed but never collected (`outside_q3`), and
- * only one wire source — one feed — is on at a time (`allowed_sources_one_wire_on`).
+ * M15-Q3 allows official bodies and one wire service (ADR-0233 I-16): a press outlet is listed but
+ * never collected (`outside_q3`), and only one wire source — one feed — is on at a time
+ * (`allowed_sources_one_wire_on`).
  *
  * The collector (#436, schedule #438) and the classifier (#441) read the enabled ones
  * through `readCollectionSources` and `readCollectionKeywords` in @buddha/db — enabled, within
@@ -35,13 +34,6 @@ import { expectedAccountIdSchema } from './expected-account.js';
 /** How a source is known: 공식 기관, 언론 or 통신사 (#434 '공식·언론·통신'). */
 export const ALLOWED_SOURCE_KINDS = ['official', 'press', 'wire'] as const;
 export type AllowedSourceKind = (typeof ALLOWED_SOURCE_KINDS)[number];
-
-/**
- * How the collector reads it: an RSS (or Atom) feed or an official API (M15-Q3 '공식 보도자료
- * RSS/API와 통신사 1곳 RSS'). No page crawling: a source with neither is not one (ADR-0233 I-3).
- */
-export const ALLOWED_SOURCE_METHODS = ['rss', 'api'] as const;
-export type AllowedSourceMethod = (typeof ALLOWED_SOURCE_METHODS)[number];
 
 /** `allowed_sources.name` is varchar(60): the body's name, '한국은행'. */
 export const ALLOWED_SOURCE_NAME_MAX = 60;
@@ -63,8 +55,8 @@ export const INTEREST_KEYWORD_MAX = 40;
 /**
  * A host name as stored: lower-case ASCII labels (an IDN in its `xn--` form) joined by dots, two
  * or more, the last a top-level domain — so no IP address and no single-label name — and never
- * beginning `www.`. Mirrored by the CHECK on `allowed_sources.domain` (migration 0098: the same
- * expression and `left(domain, 4) <> 'www.'`).
+ * beginning `www.`. Mirrored by the CHECK on `allowed_sources.domain` (the same expression and
+ * `left(domain, 4) <> 'www.'`).
  */
 export const SOURCE_DOMAIN_PATTERN =
   /^(?!www\.)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
@@ -209,7 +201,7 @@ export function feedUrlCarriesCredential(text: string): boolean {
 }
 
 /**
- * 수집 주소 — the feed's or the API's address, an absolute http or https URL as written (trimmed)
+ * 수집 주소 — the feed's address, an absolute http or https URL as written (trimmed)
  * with no credential in it (feedUrlCarriesCredential), or null for none (a blank one too). Never
  * fetched here: the collector (#436) checks where it leads before it reads it. Its host must be
  * the source's domain or under it (`feedUrlOnDomain`) — the API checks that against the domain.
@@ -240,9 +232,8 @@ function isHttpUrl(text: string): boolean {
 /**
  * Whether a 수집 주소 reads the source's own host (ADR-0233 I-8, M15-Q3 '닫힌 목록'): its host,
  * as normalizeSourceDomain leaves it, is `domain` or a host under it — 'https://www.korea.kr/rss'
- * and 'https://news.korea.kr/rss' for korea.kr, never 'https://other.example/rss'. An API on
- * another host — 기상청's and 에어코리아's on apis.data.go.kr — is a source of that host: a host
- * holds as many sources as it has addresses (I-4).
+ * and 'https://news.korea.kr/rss' for korea.kr, never 'https://other.example/rss'. A feed on
+ * another host is a source of that host: a host holds as many sources as it has addresses (I-4).
  */
 export function feedUrlOnDomain(feedUrl: string, domain: string): boolean {
   const host = normalizeSourceDomain(feedUrl);
@@ -300,19 +291,18 @@ export const ALLOWED_SOURCE_REFUSALS = {
 } as const;
 
 /**
- * M15-Q3 '공식 기관+통신사 1곳 … 통신사 1곳 RSS' (ADR-0233 I-16): whether a source of this kind read
- * this way may be collected — an official body by RSS or API, a wire service by RSS. A press
- * outlet (the option '주요 언론 RSS 추가' the owner did not pick) and a wire service read by API
- * wait for the owner: listed and recorded, never collected (`outside_q3`).
+ * M15-Q3 '공식 기관+통신사 1곳' (ADR-0233 I-16): whether a source of this kind may be collected. A
+ * press outlet (the option '주요 언론 RSS 추가' the owner did not pick) waits for the owner: listed
+ * and recorded, never collected (`outside_q3`).
  */
-export function withinQ3(kind: AllowedSourceKind, method: AllowedSourceMethod): boolean {
-  return kind === 'official' || (kind === 'wire' && method === 'rss');
+export function withinQ3(kind: AllowedSourceKind): boolean {
+  return kind !== 'press';
 }
 
 /**
  * 수집 상태 (#434 AC2, ADR-0233 I-7·I-8·I-16): whether the collector reads a source or keyword now,
- * and why not — turned off; a source outside M15-Q3 (a press outlet, or a wire service read by
- * API: `withinQ3`); a source with no 수집 주소 yet (nothing to read); a source whose 수집 주소 the
+ * and why not — turned off; a source outside M15-Q3 (a press outlet: `withinQ3`); a source with
+ * no 수집 주소 yet (nothing to read); a source whose 수집 주소 the
  * API would not store (`feedUrlAllowed` — off its host or carrying a credential: only a row written
  * around the API has one); or filed under a category the generator may not use (자동 생성 허용 off,
  * hidden, under a hidden parent, with a shown sub-category, or sports:
@@ -343,6 +333,35 @@ const changeFields = {
   updatedBy: adminAccountActorSchema.nullable(),
 };
 
+/** Why a collection read nothing. Neither the response nor an error's own text is kept. */
+export const COLLECTION_FAILURES = [
+  'unsafe_url',
+  'unavailable',
+  'timeout',
+  'too_large',
+  'invalid_content',
+  'missing_key',
+  'persistence_error',
+] as const;
+export type CollectionFailure = (typeof COLLECTION_FAILURES)[number];
+
+/** `disabled`: the source was off, out of scope or without its key by the time it was read. */
+export const COLLECTION_RUN_STATUSES = ['succeeded', 'failed', 'disabled'] as const;
+
+/** The last time the collector read a source. */
+export const sourceRunSchema = z
+  .object({
+    at: z.iso.datetime(),
+    status: z.enum(COLLECTION_RUN_STATUSES),
+    failure: z.enum(COLLECTION_FAILURES).nullable(),
+    /** The entries that were usable, those collected before included. */
+    itemCount: z.number().int(),
+    /** The unusable entries. Those beyond the newest ones a reading takes are not counted. */
+    skippedCount: z.number().int(),
+  })
+  .meta({ id: 'SourceRun' });
+export type SourceRun = z.infer<typeof sourceRunSchema>;
+
 /** One row of `GET /admin/sources`: turned-off ones too, in the order they were added. */
 export const adminAllowedSourceSchema = z
   .object({
@@ -350,7 +369,6 @@ export const adminAllowedSourceSchema = z
     name: z.string(),
     kind: z.enum(ALLOWED_SOURCE_KINDS),
     domain: z.string(),
-    method: z.enum(ALLOWED_SOURCE_METHODS),
     feedUrl: z.string().nullable(),
     category: collectionCategorySchema.nullable(),
     /** 야간 수집: read outside 08:00–23:00 KST too (M15-D7). */
@@ -360,6 +378,8 @@ export const adminAllowedSourceSchema = z
     enabled: z.boolean(),
     /** One of the seed's suggested list (M15-Q3) rather than an admin's own. */
     suggested: z.boolean(),
+    /** Null while the collector has never read it. */
+    lastRun: sourceRunSchema.nullable(),
     ...changeFields,
   })
   .meta({ id: 'AdminAllowedSource' });
@@ -368,7 +388,6 @@ export type AdminAllowedSource = z.infer<typeof adminAllowedSourceSchema>;
 const sourceFields = {
   name: allowedSourceNameSchema,
   kind: z.enum(ALLOWED_SOURCE_KINDS),
-  method: z.enum(ALLOWED_SOURCE_METHODS),
   feedUrl: sourceFeedUrlSchema,
   categoryId: categoryIdSchema.nullable(),
   nightCollection: z.boolean(),

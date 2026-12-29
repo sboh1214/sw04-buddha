@@ -134,12 +134,10 @@ describe('realtime events (PLAN 8)', () => {
       { quantity: 0 },
     ])
       expect(marketTickEventSchema.safeParse({ ...tick, ...invalid }).success).toBe(false);
-    // A market with no fill has no price (N02 §5); the field is still required, and the AMM
-    // probability it once carried is stripped (#125).
+    // A market with no fill has no price (N02 §5); the field is still required.
     expect(realtimeEventSchema.parse({ ...tick, lastPrice: null }).type).toBe('market:tick');
     const { lastPrice: _price, ...tickWithoutPrice } = tick;
     expect(realtimeEventSchema.safeParse(tickWithoutPrice).success).toBe(false);
-    expect(marketTickEventSchema.parse({ ...tick, pYesBp: 5250 })).not.toHaveProperty('pYesBp');
     expect(realtimeEventSchema.safeParse({ ...trade, qty: 0 }).success).toBe(false);
     expect(realtimeEventSchema.safeParse({ ...trade, priceCoin: 100 }).success).toBe(false);
     expect(realtimeEventSchema.safeParse({ ...trade, yesPriceCoin: 0 }).success).toBe(false);
@@ -237,7 +235,13 @@ describe('ordering keys', () => {
     const level = { priceCoin: 52, qty: 7 };
     const yes = { outcome: 'YES', asks: [], bids: [level], bestAskCoin: null, bestBidCoin: 52 };
     const no = { outcome: 'NO', asks: [], bids: [], bestAskCoin: null, bestBidCoin: null };
-    const snapshot = { marketId, marketRejectReason: null, contracts: [yes, no] };
+    const snapshot = {
+      marketId,
+      readStartedAt: ts,
+      asOf: ts,
+      marketRejectReason: null,
+      contracts: [yes, no],
+    };
     const event = { ...book, snapshot, confirmedAt: ts };
     expect(marketRealtimeEventSchema.parse(event)).toEqual(event);
     expect(
@@ -284,7 +288,7 @@ describe('ordering keys', () => {
     // A NO fill at 37 carries its YES value 63; the row's owners, order and type never leave,
     // and neither does the taker direction (ADR-0107 결정 6 '남은 것'의 #60 3·6·17·20항).
     const event = marketTradeEvent(marketId, {
-      id: 8,
+      id: '8',
       outcome: 'NO',
       priceCoin: 37,
       yesPriceCoin: 63,

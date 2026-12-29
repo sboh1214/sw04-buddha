@@ -2,30 +2,28 @@ import * as z from 'zod';
 import { cursorQuerySchema } from './api/pagination.js';
 
 /**
- * Admin accounts (운영자 계정, #171). One admin role (`profiles.role = 'admin'`) plus the
- * two-person rule (approvals.ts) — no role split (owner decision 2026-10-13). An existing admin
- * grants or revokes the role on the admin screen with a reason and no other admin's approval;
- * every change appends an `admin_grant` / `admin_revoke` row to `admin_actions` in the
+ * Admin accounts (운영자 계정, #171). One admin role (`profiles.role = 'admin'`), no role split
+ * (owner decision 2026-10-13). An existing admin grants or revokes the role on the admin screen
+ * with a reason; every change appends an `admin_grant` / `admin_revoke` row to `admin_actions` in the
  * transaction that changes the role.
  *
  * - A grant goes only to an account with a verified email that has completed 본인확인, the SMS
- *   verification of its mobile number (ADR-0069 decision 4 #58, ADR-0070; it was a real name and
- *   number on file, ADR-0043, until the verified number replaced them). The seed's bootstrap
- *   admins are the one exception: it creates them before anyone could grant (packages/db
- *   seed.ts), and they verify at their first sign-in like every account.
- * - A revoke that would leave fewer than MIN_ADMINS admins is refused, the revoker's own
- *   included. It applies from the next request: every session of the account is deleted, so it
- *   is signed out everywhere, and AdminGuard takes an admin answer from Postgres only — never
- *   from the role cache, whatever it still holds.
+ *   verification of its mobile number (ADR-0069 decision 4 #58, ADR-0070). The seed's bootstrap
+ *   admin is the one exception: it is created before anyone could grant (packages/db seed.ts),
+ *   and verifies at its first sign-in like every account.
+ * - A revoke that would leave fewer than MIN_ADMINS admins is refused, the revoker's own included:
+ *   the last admin stays. It applies from the next request: every session of the account is
+ *   deleted, so it is signed out everywhere, and AdminGuard takes an admin answer from Postgres
+ *   only — never from the role cache, whatever it still holds.
  */
 
-/** The fewest admins a revoke may leave (owner decision 2026-10-13, #171). */
-export const MIN_ADMINS = 2;
+/** The fewest admins a revoke may leave: one admin runs every admin action. */
+export const MIN_ADMINS = 1;
 
 /** `AdminGrantBody.reason` / `AdminRevokeBody.reason`: stored in admin_actions. */
 export const ADMIN_ROLE_REASON_MAX_LENGTH = 500;
 
-/** The reason of the seed's `admin_grant` records (packages/db seed.ts). */
+/** The reason of the seed's `admin_grant` record (packages/db seed.ts). */
 export const SEED_ADMIN_GRANT_REASON = '시드';
 
 /**
@@ -68,7 +66,7 @@ export const adminAccountSchema = z
     nickname: z.string(),
     /**
      * The latest `admin_grant` naming it and who wrote it; null for an admin promoted without
-     * one (before #171, or by a test fixture).
+     * one, as a test fixture does.
      */
     grantedAt: z.iso.datetime().nullable(),
     grantedBy: adminAccountActorSchema.nullable(),

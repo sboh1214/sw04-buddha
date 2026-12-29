@@ -17,17 +17,13 @@ import { identifierWords } from './excluded.js';
  * owner decided they are recorded and shown to the member (#15, ADR-0061 decision 3), not who else
  * may see them. A member's notifications are their own MY tab's (#53, ADR-0157 53-1), with whether
  * they read them and how many they have not. A hidden post's or comment's mark and reason are its
- * author's (#45-5, ADR-0080).
- * Reports and the operators' actions are operators' (N04 §6, #45-13), the reporter's own reports
- * and the member's own actions theirs (#50, ADR-0081).
- * A market proposal and its proposer are the proposer's and the operators' alone (#77, ADR-0069
- * decision 4), and so are a 판정 이의's submitter and body (#175, ADR-0093 decision 1 #173 item 13).
- * Which market details an account opened, and when, is nobody's to see: the visit records feed
- * the admins' weekly counts only (#151, ADR-0167 결정 6, 95-10). Which numbers the closed test's
- * 가입 허용 목록 holds is the admins' alone (#330, ADR-0174 330-8).
- * Items nothing stores yet
- * are named ahead (`pending`), so the route or event that brings one is refused from its first
- * day.
+ * author's (#45-5, ADR-0080). Reports and the operators' actions are operators' (N04 §6, #45-13),
+ * the reporter's own reports and the member's own actions theirs (#50, ADR-0081). A market proposal
+ * and its proposer are the proposer's and the operators' alone (#77, ADR-0069 decision 4), and so
+ * are a 판정 이의's submitter and body (#175, ADR-0093 decision 1 #173 item 13). Which market details
+ * an account opened, and when, is nobody's to see: the visit records feed the admins' weekly counts
+ * only (#151, ADR-0167 결정 6, 95-10). Which numbers the closed test's 가입 허용 목록 holds is the admins'
+ * alone (#330, ADR-0174 330-8).
  *
  * A name is matched by its words (identifierWords): an item's field `['real', 'name']` matches
  * `realName`, `real_name` and `buyerRealName`, never `nameKo`. A public fill or price is not
@@ -87,8 +83,6 @@ export interface PrivateData {
    * `memberTradeHistory`). Lower case.
    */
   readonly owned?: { readonly words: readonly string[]; readonly whose: readonly string[] };
-  /** Why it is listed before anything stores it; absent once it exists. */
-  readonly pending?: string;
 }
 
 /** Words that say whose something is: a user's, an account's, one's own. */
@@ -650,7 +644,7 @@ export const PRIVATE_DATA: readonly PrivateData[] = [
     // 주·지표별 비율과 분자·분모 수만 본다 … 회원 화면에는 보이지 않는다"): no public or owner shape
     // carries the report-handling durations, the pending targets or the after-settlement cohort.
     // Runs of the answer's own field names (`medianMs`, `p90Ms`, `pendingTargets`,
-    // `reportHandling`, `afterSettlement`, and #151's `resultView`, `visitsSince`,
+    // `reportHandling`, `afterSettlement`, and #151's `resultView`,
     // `visitsPurgedThrough` — `revisit` and `revisited` are the `market-visits` item's); not
     // `first fill` (the public `firstFillAt`).
     fields: [
@@ -660,7 +654,6 @@ export const PRIVATE_DATA: readonly PrivateData[] = [
       ['report', 'handling'],
       ['after', 'settlement'],
       ['result', 'view'],
-      ['visits', 'since'],
       ['visits', 'purged'],
     ],
   },

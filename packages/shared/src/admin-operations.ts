@@ -90,8 +90,8 @@ export type OperationsJudgementFilter = (typeof OPERATIONS_JUDGEMENT_FILTERS)[nu
 
 /**
  * Where a listed market stands (145-2 단계, 145-11 "판정 등록 전, 승인 대기, 이의·정정 대기"): a
- * CLOSED market with no waiting registration, one whose registration waits for another admin's
- * approval, and a PROVISIONAL market a dispute or a correction holds past its 이의 기한.
+ * CLOSED market with no waiting registration, one whose registration waits for its approval, and a
+ * PROVISIONAL market a dispute or a correction holds past its 이의 기한.
  */
 export const OPERATIONS_JUDGEMENT_STAGES = [
   'unregistered',
@@ -151,7 +151,7 @@ export const adminClosingMarketSchema = z
     title: z.string(),
     status: z.enum(['open', 'paused']),
     closeAt: z.iso.datetime(),
-    scheduledJudgementAt: z.iso.datetime().nullable(),
+    scheduledJudgementAt: z.iso.datetime(),
     overdue: z.boolean(),
   })
   .meta({ id: 'AdminClosingMarket' });
@@ -172,14 +172,16 @@ export type AdminOperationsJudgementDelay = z.infer<typeof adminOperationsJudgem
 
 /**
  * One row of 판정 대기·지연 (145-2): every CLOSED market, and a PROVISIONAL one a dispute or a
- * correction holds past its 이의 기한 (always '판정 지연'), by scheduled judgement (none last).
+ * correction holds past its 이의 기한 (always '판정 지연'), by scheduled judgement.
  * - `judgementRequestId`: the waiting `market_judgement` request (a registration, or on PROVISIONAL
  *   a correction), else null;
  * - `holdingDisputes`: the current version's pending or accepted disputes (0 on CLOSED);
  * - `delay`: the current episode's record or null; `reviewOverdue` its 다음 검토 passed (갱신 대기);
  * - `longDelayDeadline`: 예정 판정 + N × 24 h (`longDelayDeadline`, one function's instant —
  *   ADR-0098 13), on every row; `longDelayReached` on CLOSED rows only (145-17);
- * - `delayed`: the row reads '판정 지연' (`isJudgementDelayed`), what '지연만' keeps.
+ * - `delayed`: the row reads '판정 지연' (`isJudgementDelayed`), what '지연만' keeps;
+ * - `conflicted`: the admin reading the list has a conflict on the market, so may not judge it
+ *   (market-conflicts.ts).
  */
 export const adminAwaitingJudgementMarketSchema = z
   .object({
@@ -189,16 +191,17 @@ export const adminAwaitingJudgementMarketSchema = z
     status: z.enum(['closed', 'provisional']),
     stage: z.enum(OPERATIONS_JUDGEMENT_STAGES),
     closeAt: z.iso.datetime(),
-    scheduledJudgementAt: z.iso.datetime().nullable(),
+    scheduledJudgementAt: z.iso.datetime(),
     disputeDeadline: z.iso.datetime().nullable(),
     judgementRequestId: z.uuid().nullable(),
     holdingDisputes: z.number().int().min(0),
     correctionPending: z.boolean(),
     delay: adminOperationsJudgementDelaySchema.nullable(),
     reviewOverdue: z.boolean(),
-    longDelayDeadline: z.iso.datetime().nullable(),
+    longDelayDeadline: z.iso.datetime(),
     longDelayReached: z.boolean(),
     delayed: z.boolean(),
+    conflicted: z.boolean(),
   })
   .meta({ id: 'AdminAwaitingJudgementMarket' });
 export type AdminAwaitingJudgementMarket = z.infer<typeof adminAwaitingJudgementMarketSchema>;

@@ -104,7 +104,7 @@ describe('response schemas', () => {
       const { [key]: _dropped, ...without } = entry as Record<string, unknown>;
       expect(ledgerEntrySchema.safeParse(without).success, key).toBe(false);
     }
-    // Every event names its source (#116, migration 0060: ref_type and ref_id NOT NULL).
+    // Every event names its source (#116: ref_type and ref_id NOT NULL).
     expect(ledgerEntrySchema.safeParse({ ...entry, refType: null, refId: null }).success).toBe(
       false,
     );
@@ -208,11 +208,11 @@ describe('response schemas', () => {
     expect(
       auditFailureSchema.parse({
         id: '1',
-        kind: 'ledger_balance_mismatch',
+        kind: 'account_reconciliation_mismatch',
         payload: { userId: 'u1' },
         createdAt,
       }).kind,
-    ).toBe('ledger_balance_mismatch');
+    ).toBe('account_reconciliation_mismatch');
   });
 
   it('takes an optional search term on the admin user query', () => {

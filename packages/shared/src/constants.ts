@@ -21,7 +21,7 @@ export const PAYOUT_PER_CONTRACT_COIN = 100n;
 
 /**
  * Basis points: probability 0..1 as 0..10000 — a chart point's `PriceTick.pYesBp`, a fill's
- * `yes_price_coin × 100` since #121 (ADR-0116; the retired `price_ticks.p_yes_bp` has the range).
+ * `yes_price_coin × 100` (#121, ADR-0116).
  */
 export const BP_MAX = 10_000;
 
@@ -74,7 +74,7 @@ export const MAX_COIN_AMOUNT = 10n ** 15n;
 // ---- orders (#119, ADR-0112; ADR-0107 결정 1 #177 2·3·9항) --------------------------------
 /**
  * The input cap of one order's quantity, 1 to this many contracts (#177 9항: no economic order or
- * holding cap, only this input cap — the old `ORDER_QTY_MAX`).
+ * holding cap, only this input cap).
  */
 export const ORDER_QTY_MAX = 1_000_000;
 
@@ -133,7 +133,6 @@ export const MARKET_IMAGE_URL_MAX = 500;
  * markets.slug: lower-case ASCII, digits, Hangul syllables and '-'; NFC-normalised before
  * matching so a decomposed (NFD) Korean title is not a second, distinct slug.
  */
-export const MARKET_SLUG_MIN = 3;
 export const MARKET_SLUG_MAX = 80;
 export const MARKET_SLUG_PATTERN = /^[a-z0-9가-힣-]{3,80}$/;
 /** `slugify()` keeps this much of the title, leaving room for the server's `-<tag>` suffix. */
@@ -179,11 +178,11 @@ export const MARKET_SCAN_BATCH_MAX = 500;
  * `order.accepting`, 331-2's emergency stop of every bot — changes are rare, so any one wakes every
  * idle bot once) or (d) its market's status changed (the status event's instant: a pause, a 재개);
  * otherwise only (e) once its last attempt is this old, less the worker's half-minute slack
- * (IDLE_REFRESH_SLACK_SECONDS in apps/worker), so at the tenth scan after it. Every cycle writes a permanent
- * `market_maker_runs` row (no pruning, migration 0069), so ~540 idle markets at one a minute would
- * fill the 10 GiB data volume in weeks. Unfinished work — a dirty generation, a stop's cleanup, an
- * error's retry — keeps the one-minute scan (ADR-0124 결정 7·8); a fill or a control enqueues at
- * once as before. What is left to this interval: a cycle that read a setting just before its
- * change committed but finished after the change's instant.
+ * (IDLE_REFRESH_SLACK_SECONDS in apps/worker), so at the tenth scan after it. Every cycle writes a
+ * permanent `market_maker_runs` row (no pruning, `market_maker_keep_record`), so ~540 idle markets
+ * at one a minute would fill the 10 GiB data volume in weeks. Unfinished work — a dirty generation,
+ * a stop's cleanup, an error's retry — keeps the one-minute scan (ADR-0124 결정 7·8); a fill or a
+ * control enqueues at once. What is left to this interval: a cycle that read a setting just before
+ * its change committed but finished after the change's instant.
  */
 export const MARKET_MAKER_IDLE_REFRESH_MINUTES = 10;

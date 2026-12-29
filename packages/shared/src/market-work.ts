@@ -32,17 +32,17 @@ export type MarketWorkKind = (typeof MARKET_WORK_KINDS)[number];
  * Every admin action type the history shows, and its kind — exactly 145-12's table:
  * - 수정: 초안 만들기·수정, 개장 뒤 카테고리·태그·이미지와 유동성 설정 (`market_update`), 규칙 보충, 가격
  *   보호 폭;
- * - 중단: 일시 중단, 재개·조기 마감의 요청과 결정;
- * - 판정: 판정 등록·승인·반려·철회(정정 포함), 이의 기각·수용, 판정 지연 기록, 이해충돌 신고, the
- *   retired interim judgement, and 판정 오류 사건의 등록·오류 확인·기각·철회 (#144, ADR-0165 —
- *   a judgement's review after the payout);
+ * - 중단: 일시 중단과 그 공지, 재개·조기 마감;
+ * - 판정: 판정 등록·승인·반려·철회(정정 포함), 이의 기각·수용, 판정 지연 기록, 이해충돌 신고, and
+ *   판정 오류 사건의 등록·오류 확인·기각·철회 (#144, ADR-0165 — a judgement's review after the
+ *   payout);
  * - 지급: 정산 다시 시도 (145-7), 대사 보류 복구 (145-12 "대사 보류 복구는 지급"), and 판정 오류
  *   보상의 요청·승인·반려·철회 (#144, ADR-0166 — Coin paid out of the market's outcome, the same
  *   parity);
  * - 그 밖: 개설 검수 (제출·승인·반려·되돌림·일정 변경), 담당 관리자 변경 (#401, ADR-0222 — with the
  *   일정 변경, as M15-D10 puts the two), '결과 선공개 의심' 보류와 해제 (#406, ADR-0228), 취소,
- *   관련 시장, 관련 소식 (#82, ADR-0184 — its 등록·수정·삭제), 대사 실행, 비정상 체결 분류, 시장
- *   제안 채택·연결, and the retired interim open and one-admin close.
+ *   관련 시장, 관련 소식 (#82, ADR-0184 — its 등록·수정·삭제), 대사 실행, 비정상 체결 분류 and
+ *   시장 제안 채택·연결.
  * Which of these are bound to a market by something other than their target (145-13: the other
  * end of a link, the market's reconciliation runs and hold recoveries, its fills'
  * classifications, a linked proposal) is the reader's (@buddha/db `market-work.ts`).
@@ -57,10 +57,7 @@ export const MARKET_WORK_ACTION_KIND = {
   market_price_protection_change: 'edit',
   market_pause: 'pause',
   market_pause_notice: 'pause',
-  market_pause_decision_request: 'pause',
-  market_pause_decision_approve: 'pause',
-  market_pause_decision_reject: 'pause',
-  market_pause_decision_retract: 'pause',
+  market_pause_decision: 'pause',
   market_judgement_request: 'judgement',
   market_judgement_approve: 'judgement',
   market_judgement_reject: 'judgement',
@@ -69,7 +66,6 @@ export const MARKET_WORK_ACTION_KIND = {
   market_dispute_accept: 'judgement',
   market_delay_record: 'judgement',
   market_conflict_declare: 'judgement',
-  market_resolve: 'judgement',
   market_judgement_incident_register: 'judgement',
   market_judgement_incident_confirm: 'judgement',
   market_judgement_incident_dismiss: 'judgement',
@@ -79,10 +75,7 @@ export const MARKET_WORK_ACTION_KIND = {
   market_judgement_compensation_approve: 'settlement',
   market_judgement_compensation_reject: 'settlement',
   market_judgement_compensation_retract: 'settlement',
-  reconciliation_recovery_request: 'settlement',
-  reconciliation_recovery_approve: 'settlement',
-  reconciliation_recovery_reject: 'settlement',
-  reconciliation_recovery_retract: 'settlement',
+  reconciliation_recovery: 'settlement',
   market_submit: 'other',
   market_approve: 'other',
   market_semantic_review: 'other',
@@ -94,10 +87,7 @@ export const MARKET_WORK_ACTION_KIND = {
   market_assigned_admin_change: 'other',
   market_known_result_hold_set: 'other',
   market_known_result_hold_release: 'other',
-  market_cancel_request: 'other',
-  market_cancel_approve: 'other',
-  market_cancel_reject: 'other',
-  market_cancel_retract: 'other',
+  market_cancel: 'other',
   market_link: 'other',
   market_unlink: 'other',
   market_recommendation_change: 'other',
@@ -105,14 +95,9 @@ export const MARKET_WORK_ACTION_KIND = {
   market_news_update: 'other',
   market_news_delete: 'other',
   reconciliation_run: 'other',
-  fill_classification_request: 'other',
-  fill_classification_approve: 'other',
-  fill_classification_reject: 'other',
-  fill_classification_retract: 'other',
+  fill_classification: 'other',
   proposal_adopt: 'other',
   proposal_link: 'other',
-  market_open: 'other',
-  market_close: 'other',
 } as const satisfies Partial<Record<AdminActionType, MarketWorkKind>>;
 export type MarketWorkActionType = keyof typeof MARKET_WORK_ACTION_KIND;
 
@@ -123,19 +108,14 @@ export type MarketWorkActionType = keyof typeof MARKET_WORK_ACTION_KIND;
 export const MARKET_WORK_EXCLUDED_ACTIONS: Readonly<
   Record<Exclude<AdminActionType, MarketWorkActionType>, string>
 > = {
-  market_maker_control_request: 'bot control: the market maker screen alone (145-5)',
-  market_maker_control_approve: 'bot control: the market maker screen alone (145-5)',
+  market_maker_control: 'bot control: the market maker screen alone (145-5)',
   market_maker_trial_expand: 'trial expansion: the market maker screen alone (#421)',
   market_maker_stop_all: 'all-market emergency stop: market maker screen (#422)',
+  market_maker_resume_all: 'the end of an all-market emergency stop: market maker screen',
   liquidity_preset_change: 'custom preset history, independent of any market (#427)',
   operations_daily_check: 'one review of the day across markets (#465)',
   market_maker_trial_approve: 'trial supply: the market maker screen alone (#420)',
-  market_maker_control_reject: 'bot control: the market maker screen alone (145-5)',
-  market_maker_control_retract: 'bot control: the market maker screen alone (145-5)',
-  treasury_issue_request: 'treasury issue: no market',
-  treasury_issue_approve: 'treasury issue: no market',
-  treasury_issue_reject: 'treasury issue: no market',
-  treasury_issue_retract: 'treasury issue: no market',
+  treasury_issue: 'treasury issue: no market',
   reconciliation_correction_request: "a correction of a person's ledger account, not a market",
   reconciliation_correction_approve: "a correction of a person's ledger account, not a market",
   reconciliation_correction_reject: "a correction of a person's ledger account, not a market",
@@ -183,6 +163,7 @@ export const MARKET_WORK_EXCLUDED_ACTIONS: Readonly<
   issue_stage_set: 'an evidence review without a market change (#442)',
   issue_urgent_request: 'an admin collection request without a market change (#443)',
   issue_question_dismiss: 'an issue match decision without a market change (#443)',
+  issue_draft_retry: 'one more draft attempt for an issue without a draft',
   draft_reviewer_change: 'a review marker, separate from publication ownership (#444)',
   series_create: 'series template (#446)',
   series_plan_request: 'series suggestion request (#449)',
@@ -213,37 +194,22 @@ export const MARKET_WORK_EXCLUDED_ACTIONS: Readonly<
   moderation_cancel: 'member moderation: a person, not a market (145-13)',
   report_dismiss: 'report handling stays in /admin/moderation (145-13)',
   moderation_writing_restriction: 'member moderation: a person, not a market (145-13)',
+  moderation_account_restriction: 'member moderation: a person, not a market (145-13)',
   moderation_restriction_shorten: 'member moderation: a person, not a market (145-13)',
   moderation_restriction_lift: 'member moderation: a person, not a market (145-13)',
   link_flag_review: 'a link review: no market',
-  account_restriction_request: 'an account restriction: a person, not a market',
-  account_restriction_shorten_request: 'an account restriction: a person, not a market',
-  account_restriction_lift_request: 'an account restriction: a person, not a market',
-  account_restriction_cancel_request: 'an account restriction: a person, not a market',
-  account_restriction_approve: 'an account restriction: a person, not a market',
-  account_restriction_reject: 'an account restriction: a person, not a market',
-  account_restriction_retract: 'an account restriction: a person, not a market',
   proposal_review: 'a proposal step that links no market (145-13 shows the linked proposal only)',
   proposal_reject: 'a proposal step that links no market (145-13 shows the linked proposal only)',
   proposal_memo: 'a proposal step that links no market (145-13 shows the linked proposal only)',
   signup_allowlist_add: 'the signup allowlist: no market',
   signup_allowlist_remove: 'the signup allowlist: no market',
-  signup_allowlist_clear_request: 'the signup allowlist: no market',
-  signup_allowlist_clear_approve: 'the signup allowlist: no market',
-  signup_allowlist_clear_reject: 'the signup allowlist: no market',
-  signup_allowlist_clear_retract: 'the signup allowlist: no market',
-  release_setting_change_request: 'a release setting: no market',
-  release_setting_change_reject: 'a release setting: no market',
-  release_setting_change_retract: 'a release setting: no market',
+  signup_allowlist_clear: 'the signup allowlist: no market',
 };
 
 /** The shown admin action types, in ADMIN_ACTION_TYPES order. */
 export const MARKET_WORK_ACTION_TYPES = ADMIN_ACTION_TYPES.filter(
   (type): type is MarketWorkActionType => Object.hasOwn(MARKET_WORK_ACTION_KIND, type),
 ) as unknown as readonly [MarketWorkActionType, ...MarketWorkActionType[]];
-
-export const isMarketWorkActionType = (type: string): type is MarketWorkActionType =>
-  Object.hasOwn(MARKET_WORK_ACTION_KIND, type);
 
 /**
  * When a market event is read, and its kind (145-6: the worker's processing, actor '시스템').
@@ -252,13 +218,11 @@ export const isMarketWorkActionType = (type: string): type is MarketWorkActionTy
  *   the same transaction (market-admin, market-pause, market-judgement, market-cancel services),
  *   and the history reads one source per fact — the action. With no actor: 예약 개장 `opened`,
  *   거래 마감 `closed` (a PAUSED market's too), 자동 취소 `cancelled`, 결과 확정 `resolved`, 지급
- *   시작·완료 `settling`/`finalized`, 원장 불일치 자동 중단 `paused` (`ledger_failure`), 시드 개장
- *   예정 시장의 마감 내림 `seed_withdrawn` (ADR-0210). The seed's own events — `created` and
- *   `seed_scheduled` (ADR-0210) — carry the seed admin as actor and no admin action: not read.
+ *   시작·완료 `settling`/`finalized`, 원장 불일치 자동 중단 `paused` (`ledger_failure`). The seed's
+ *   `created` carries the seed admin as actor and no admin action: not read.
  * - `always`: `opened` also with an admin actor when its `source` is `approval` or
  *   `reschedule` — an approval or a reschedule that found the scheduled open already come opens
- *   at once with no admin action of its own (#21). A pre-#21 `opened` (no `source`) is the twin of
- *   the retired `market_open` and is not read.
+ *   at once with no admin action of its own (#21).
  */
 export type MarketEventShown = 'system' | 'always';
 
@@ -290,11 +254,6 @@ export const MARKET_EVENT_WORK: Readonly<
   judgement_delay_recorded: { kind: 'judgement', shown: 'system' },
   price_protection_changed: { kind: 'edit', shown: 'system' },
   cancelled: { kind: 'other', shown: 'system' },
-  // ADR-0210: the worker's withdraw of a seed 개장 예정 market at its close (actor NULL, read as
-  // 시스템), and the seed's promotion of its own untouched draft — its actor the seed admin, as on
-  // the seed's 'created', which is read no more than that is.
-  seed_withdrawn: { kind: 'other', shown: 'system' },
-  seed_scheduled: { kind: 'other', shown: 'system' },
 };
 
 /** The `opened` sources an admin actor writes with no admin action of its own (#21). */
@@ -370,8 +329,7 @@ export type MarketWorkReasonBasis = (typeof MARKET_WORK_REASON_BASES)[number];
 /**
  * Each shown action's basis (145-16). `market_update` is `changed_items` for a snapshot edit and
  * `recorded` for a liquidity setting (payload `{liquidity, reason}`, no snapshots) —
- * `marketWorkReasonOf` tells them apart. The retired `market_open`/`market_close` took no reason
- * (ADR-0027): `actor_time`.
+ * `marketWorkReasonOf` tells them apart.
  */
 export const MARKET_WORK_ACTION_REASON: Readonly<
   Record<MarketWorkActionType, Exclude<MarketWorkReasonBasis, 'system'>>
@@ -385,10 +343,7 @@ export const MARKET_WORK_ACTION_REASON: Readonly<
   market_price_protection_change: 'recorded',
   market_pause: 'recorded',
   market_pause_notice: 'recorded',
-  market_pause_decision_request: 'recorded',
-  market_pause_decision_approve: 'recorded',
-  market_pause_decision_reject: 'recorded',
-  market_pause_decision_retract: 'retracted',
+  market_pause_decision: 'recorded',
   market_judgement_request: 'recorded',
   market_judgement_approve: 'recorded',
   market_judgement_reject: 'recorded',
@@ -397,7 +352,6 @@ export const MARKET_WORK_ACTION_REASON: Readonly<
   market_dispute_accept: 'recorded',
   market_delay_record: 'recorded',
   market_conflict_declare: 'recorded',
-  market_resolve: 'recorded',
   market_judgement_incident_register: 'recorded',
   market_judgement_incident_confirm: 'recorded',
   market_judgement_incident_dismiss: 'recorded',
@@ -407,10 +361,7 @@ export const MARKET_WORK_ACTION_REASON: Readonly<
   market_judgement_compensation_approve: 'recorded',
   market_judgement_compensation_reject: 'recorded',
   market_judgement_compensation_retract: 'retracted',
-  reconciliation_recovery_request: 'recorded',
-  reconciliation_recovery_approve: 'recorded',
-  reconciliation_recovery_reject: 'recorded',
-  reconciliation_recovery_retract: 'retracted',
+  reconciliation_recovery: 'recorded',
   market_submit: 'changed_items',
   market_approve: 'recorded',
   market_semantic_review: 'actor_time',
@@ -422,10 +373,7 @@ export const MARKET_WORK_ACTION_REASON: Readonly<
   market_assigned_admin_change: 'recorded',
   market_known_result_hold_set: 'recorded',
   market_known_result_hold_release: 'recorded',
-  market_cancel_request: 'recorded',
-  market_cancel_approve: 'recorded',
-  market_cancel_reject: 'recorded',
-  market_cancel_retract: 'retracted',
+  market_cancel: 'recorded',
   market_link: 'actor_time',
   market_unlink: 'actor_time',
   market_recommendation_change: 'actor_time',
@@ -433,27 +381,21 @@ export const MARKET_WORK_ACTION_REASON: Readonly<
   market_news_update: 'actor_time',
   market_news_delete: 'actor_time',
   reconciliation_run: 'actor_time',
-  fill_classification_request: 'recorded',
-  fill_classification_approve: 'recorded',
-  fill_classification_reject: 'recorded',
-  fill_classification_retract: 'retracted',
+  fill_classification: 'recorded',
   proposal_adopt: 'actor_time',
   proposal_link: 'actor_time',
-  market_open: 'actor_time',
-  market_close: 'actor_time',
 };
 
 /**
  * The payload key a `recorded` action keeps its reason under, where it is not `reason`: 판정
  * 등록's 설명 (145-16 "판정 등록은 그 설명") and a 판정 오류 사건 등록's 오류 내용 alike (#144), a
- * pause's note (its `reason` is the code), the retired interim judgement's note.
+ * pause's note (its `reason` is the code).
  */
 const RECORDED_REASON_KEY: Partial<Record<MarketWorkActionType, string>> = {
   market_judgement_request: 'description',
   market_judgement_incident_register: 'description',
   market_pause: 'note',
   market_pause_notice: 'note',
-  market_resolve: 'note',
 };
 
 export interface MarketWorkReason {
@@ -498,10 +440,9 @@ export function isJudgementCorrection(type: MarketWorkEntryType, payload: unknow
 }
 
 /**
- * An entry's reason and what stands for it (145-16). A `recorded` row whose reason is missing
- * (an old row) answers null with the basis kept. A 판정 등록 — a 판정 정정's (#176) too, the same
- * registration — stands on its 설명 (145-16 "판정 등록은 그 설명"); a correction's 정정 사유 is
- * one of its details.
+ * An entry's reason and what stands for it (145-16). A 판정 등록 — a 판정 정정's (#176) too, the same
+ * registration — stands on its 설명 (145-16 "판정 등록은 그 설명"); a correction's 정정 사유 is one of its
+ * details.
  */
 export function marketWorkReasonOf(type: MarketWorkEntryType, payload: unknown): MarketWorkReason {
   const fields = recordOf(payload);
@@ -604,18 +545,15 @@ const sameValue = (a: unknown, b: unknown): boolean =>
 
 /**
  * The compared fields that differ between two snapshots, in MARKET_SNAPSHOT_CHANGE_FIELDS order.
- * With no `before` (초안 만들기, 검수 제출: `{after}` alone) every compared field `after` fills in
+ * With no `before` (초안 만들기: `{after}` alone) every compared field `after` fills in
  * is a change from null. No `after` snapshot (a liquidity setting, a payload of scalars) → [].
- * A field `before` has no key for — #400's and #401's rule items (ADDED_RULE_ITEMS) or #401's
- * `assignedAdminId` in a snapshot written before them — is a change only once `after` fills it
- * in, as with no `before`.
  */
 export function marketSnapshotChanges(before: unknown, after: unknown): MarketWorkChange[] {
   if (!isSnapshot(after)) return [];
   const prior = isSnapshot(before) ? before : null;
   return MARKET_SNAPSHOT_CHANGE_FIELDS.flatMap((field) => {
     const next = after[field] ?? null;
-    if (prior === null || !(field in prior)) {
+    if (prior === null) {
       return isBlank(next) ? [] : [{ field, before: null, after: next }];
     }
     const previous = prior[field] ?? null;
@@ -704,7 +642,7 @@ export type AdminMarketWorkPage = z.infer<typeof adminMarketWorkPageSchema>;
 // ---- 카테고리 변경 기록 (145-10) --------------------------------------------------------
 /**
  * The category records `/admin/categories` lists (ADR-0096 결과 5): every `category_*` admin
- * action — since #407 (ADR-0229) 자동 생성 허용 on and off and 범위 설명 too.
+ * action, 자동 생성 허용 on and off and 범위 설명 (ADR-0229) among them.
  */
 export const CATEGORY_CHANGE_TYPES = [
   'category_create',
@@ -743,11 +681,10 @@ const categoryChangeBase = {
 const flagDetails = z.object({ before: z.boolean(), after: z.boolean() });
 
 /**
- * One category record (145-10 "추가·이름·순서·숨김의 담당자·시각·전후 값"): 추가 with its name and
- * parent, 이름 바꾸기 with the names as stored before and after, 순서 바꾸기 with the group's order
- * before and after (current names), 숨기기·다시 보이기 with the flag before and after, and since #407
- * 자동 생성 허용 켜기·끄기 with that flag before and after and 범위 설명 with the text before and after
- * (null for none).
+ * One category record (145-10 "추가·이름·순서·숨김의 담당자·시각·전후 값"): 추가 with its name and parent, 이름 바꾸기 with
+ * the names as stored before and after, 순서 바꾸기 with the group's order before and after (current
+ * names), 숨기기·다시 보이기 with the flag before and after, 자동 생성 허용 켜기·끄기 with that flag before and after
+ * and 범위 설명 with the text before and after (null for none).
  */
 export const adminCategoryChangeSchema = z
   .discriminatedUnion('type', [

@@ -1,14 +1,20 @@
 import * as z from 'zod';
 import { coinAmountSchema } from './api/coin-amount.js';
 import { marketLiquidityVersionSchema } from './market-liquidity.js';
-import { releaseSettingStatusSchema } from './enums.js';
+import {
+  marketMakerProtectionReasonSchema,
+  marketMakerProtectionSignalSchema,
+} from './market-maker-protection-signal.js';
 
 const generation = z.string().regex(/^(0|[1-9]\d*)$/);
-const stageReading = z.object({
-  key: z.string(),
-  status: releaseSettingStatusSchema,
-  value: z.number().nullable(),
-});
+/** Whether every required bot setting is usable, and the keys of the ones to decide or correct. */
+export const marketMakerSettingsStatusSchema = z
+  .object({
+    status: z.enum(['ready', 'undecided', 'invalid']),
+    keys: z.array(z.string()),
+  })
+  .meta({ id: 'MarketMakerSettingsStatus' });
+export type MarketMakerSettingsStatus = z.infer<typeof marketMakerSettingsStatusSchema>;
 /** A completion fact, not a command or an inferred failure of an unfinished recall. */
 const recallObservation = z.discriminatedUnion('status', [
   z.object({ status: z.literal('not_due') }),
@@ -28,7 +34,6 @@ const recallObservation = z.discriminatedUnion('status', [
 export const MARKET_MAKER_READINESS_BLOCKERS = [
   'market_not_open',
   'ledger_hold',
-  'liquidity_missing',
   'risk_settings_missing',
   'risk_settings_invalid',
   'intake_closed',
@@ -46,11 +51,20 @@ export const adminMarketMakerOperationSchema = z
       .nullable(),
     trialRequired: z.boolean(),
     /** #426. The latest trial has not been expanded, even if protection resumed. */
-    trialCapLocked: z.boolean().optional(),
+    trialCapLocked: z.boolean(),
+    /** The incident a trial approval names; null when none waits for one. */
     incidentKey: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
-      .optional(),
+      .nullable(),
+    /** The latest entry into protection, while the bot is still protected. */
+    protection: z
+      .object({
+        reason: marketMakerProtectionReasonSchema,
+        enteredAt: z.iso.datetime(),
+        signal: marketMakerProtectionSignalSchema,
+      })
+      .nullable(),
     trial: z
       .object({
         limitQty: z.number().int().positive(),
@@ -70,9 +84,9 @@ export const adminMarketMakerOperationSchema = z
             biasBp: z.number().int().min(0).max(10_000),
             windowSeconds: z.number().int().positive(),
           })
-          .optional(),
+          .nullable(),
       })
-      .optional(),
+      .nullable(),
   })
   .meta({ id: 'AdminMarketMakerOperation' });
 export type AdminMarketMakerOperation = z.infer<typeof adminMarketMakerOperationSchema>;
@@ -82,9 +96,9 @@ export const adminMarketMakerSchema = z
   .object({
     marketId: z.uuid(),
     /** DB time is before close, with the market open or paused. */
-    controlWindowOpen: z.boolean().optional(),
-    operation: adminMarketMakerOperationSchema.optional(),
-    operationAsOf: z.iso.datetime().optional(),
+    controlWindowOpen: z.boolean(),
+    operation: adminMarketMakerOperationSchema,
+    operationAsOf: z.iso.datetime(),
     config: marketLiquidityVersionSchema.nullable(),
     openedVersion: z.number().int().positive().nullable(),
     runtime: z
@@ -104,12 +118,7 @@ export const adminMarketMakerSchema = z
         updatedAt: z.iso.datetime(),
       })
       .nullable(),
-    stageSettings: z.object({
-      status: z.enum(['ready', 'undecided', 'invalid']),
-      reduceAtBp: stageReading,
-      haltAtBp: stageReading,
-      reduceRatioBp: stageReading,
-    }),
+    settings: marketMakerSettingsStatusSchema,
     readiness: z.object({ blockers: z.array(z.enum(MARKET_MAKER_READINESS_BLOCKERS)) }),
     recall: recallObservation,
     recallAttempt: z

@@ -14,30 +14,22 @@ import { expectedAccountIdSchema } from './expected-account.js';
  *   (`changeMarketAssignedAdminBodySchema`), never by the edit: no new review, no released
  *   approval, no 내용 버전 (M15-D10 leaves 담당자 out of both; ADR-0220 I-11).
  * - Only an account holding the admin role, not closed, is named (`ASSIGNED_ADMIN_NOT_ADMIN`) —
- *   the API refuses any other, and migration 0091's trigger does too. An admin who loses the role
- *   afterwards stays named, and a market before its open shows the 공개 준비 경고 for it (#406,
- *   ADR-0228: `assignedAdmin.isAdmin`, `openReadiness.warnings`).
- * - M15-D40 '담당자는 승인한 관리자로 채운다': a `legacy_open_items` market approved with none is
- *   named the approving admin by the approval. One approved before #401 has none stored and reads
- *   its last approver (`source: 'approver'`) — no row was rewritten (ADR-0222 I-3).
+ *   the API refuses any other, and the trigger `markets_assigned_admin_is_admin` does too. An admin
+ *   who loses the role afterwards stays named, and a market before its open shows the 공개 준비 경고 for
+ *   it (#406, ADR-0228: `assignedAdmin.isAdmin`, `openReadiness.warnings`).
+ * - M15-D40 '담당자는 승인한 관리자로 채운다': a `seed_draft_exempt` market approved with none is
+ *   named the approving admin by the approval, so every market from SCHEDULED on has one.
  */
 
-/** Where a market's 담당 관리자 comes from: stored, or read as its last review's approver. */
-export const MARKET_ASSIGNED_ADMIN_SOURCES = ['assigned', 'approver'] as const;
-export type MarketAssignedAdminSource = (typeof MARKET_ASSIGNED_ADMIN_SOURCES)[number];
-
 /**
- * `AdminMarket.assignedAdmin`: the account and its nickname (null for one closed since), where it
- * comes from — `assigned`, the stored one; `approver`, none stored on a market past its review,
- * read as the admin who approved its last review (ADR-0222 I-3) — and whether it holds the admin
- * role now, its account open (`isAdmin`: false is #406's '공개 준비 경고' before the open). Null:
- * none.
+ * `AdminMarket.assignedAdmin`: the account and its nickname (null for one closed since), and
+ * whether it holds the admin role now, its account open (`isAdmin`: false is #406's '공개 준비
+ * 경고' before the open). Null: none yet, on a market before its approval.
  */
 export const adminMarketAssignedAdminSchema = z
   .object({
     id: z.string(),
     nickname: z.string().nullable(),
-    source: z.enum(MARKET_ASSIGNED_ADMIN_SOURCES),
     isAdmin: z.boolean(),
   })
   .meta({ id: 'AdminMarketAssignedAdmin' });
@@ -65,13 +57,11 @@ export const changeMarketAssignedAdminBodySchema = z
 export type ChangeMarketAssignedAdminBody = z.infer<typeof changeMarketAssignedAdminBodySchema>;
 
 /**
- * The `market_assigned_admin_change` record's payload: the 담당 관리자 before — as the screen showed
- * it, the last approver of a market that stored none (`beforeSource`), null for none — the one
- * after and the reason.
+ * The `market_assigned_admin_change` record's payload: the 담당 관리자 before (null for a seed
+ * draft's in REVIEW, which has none yet), the one after and the reason.
  */
 export interface MarketAssignedAdminChangePayload {
   before: string | null;
-  beforeSource: MarketAssignedAdminSource | null;
   after: string;
   reason: string;
 }

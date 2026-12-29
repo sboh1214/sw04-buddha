@@ -256,7 +256,7 @@ describe('the title (82-5, 82-10)', () => {
     expect(body.error?.issues.map((issue) => issue.path)).toEqual([['title']]);
     const edit = updateMarketNewsBodySchema.safeParse({ title, expectedAccountId: ACCOUNT });
     expect(edit.error?.issues.map((issue) => issue.path)).toEqual([['title']]);
-    // At the bound the rules run as before: 200 code units of 예측 are 200 code points, over the
+    // At the bound the rules run: 200 code units of 예측 are 200 code points, over the
     // count, and hold the word.
     expect(issuesOf(marketNewsTitleSchema, '예측'.repeat(MARKET_NEWS_TITLE_MAX))).toEqual([
       'at most 100 characters',

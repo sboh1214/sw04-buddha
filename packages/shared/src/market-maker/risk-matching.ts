@@ -14,7 +14,6 @@ import {
   type IntakeMatchPreparation,
   type OrderTerms,
 } from '../orders.js';
-import type { MarketMakerPlanInput } from './m15-rules.js';
 import { protectionAllowance } from './protection.js';
 import {
   assertBotBook,
@@ -33,6 +32,7 @@ import {
   type LossLimits,
   type QuoteDirection,
 } from './risk.js';
+import type { SupplyCaps } from './supply-caps.js';
 import { trialFilledQty, trialOrderQty, type TrialOrders } from './trial.js';
 import { assertWhole } from './validate.js';
 
@@ -42,9 +42,9 @@ export interface BotMatchSnapshot {
   readonly limits: LossLimits;
   /** All locked bot remainders, including quotes already excluded from matching (#424). */
   readonly liveOrders?: readonly LiveBotOrder[];
-  /** #417. Only a protected, marked market restricts fills to decreasing supply. */
+  readonly supplyCaps: SupplyCaps;
+  /** #417. A protected market restricts fills to decreasing supply. */
   readonly decreaseOnly?: boolean;
-  readonly supplyCaps?: MarketMakerPlanInput['supplyCaps'];
   /** #420. Approval quantity less increasing fills, before live reservations. */
   readonly trialRemainingQty?: number;
 }
@@ -63,6 +63,8 @@ export type RiskIntakeMatchPlan =
       botCancellations: readonly BotRiskCancellation[];
       projectedBook: BotBook;
     }
+  /** The bot only posts quotes: one that would match at once writes nothing. */
+  | { kind: 'bot_post_only_rejected' }
   | ({ kind: 'bot_risk_rejected'; reason: 'loss_limit' } & IntakeMatchPreparation)
   | ({
       kind: 'bot_asset_rejected';
@@ -109,7 +111,7 @@ class BotProjection implements BotMatchRiskPolicy {
     this.snapshot = snapshot;
     this.book = { ...snapshot.book };
     if (snapshot.decreaseOnly) {
-      const { direction, qty } = protectionAllowance(this.book, snapshot.supplyCaps ?? null);
+      const { direction, qty } = protectionAllowance(this.book, snapshot.supplyCaps);
       this.protection = { direction, room: BigInt(qty) };
     } else if (snapshot.trialRemainingQty !== undefined) {
       assertWhole('trialRemainingQty', snapshot.trialRemainingQty, 0);
@@ -192,16 +194,6 @@ class BotProjection implements BotMatchRiskPolicy {
     if (this.protectedQty(order, false) < order.qty) throw new BotAdmissionRefusal('loss_limit');
   }
 
-  checkBudget(budget: bigint): void {
-    if (typeof budget !== 'bigint' || budget < 1n) throw new RangeError('Invalid bot budget');
-    const locked = [...this.orders.values()].reduce(
-      (sum, order) =>
-        sum + (order.side === 'buy' ? BigInt(order.priceCoin) * BigInt(order.qty) : 0n),
-      0n,
-    );
-    if (budget > this.book.coin - locked) throw new BotAdmissionRefusal('insufficient_coin');
-  }
-
   private apply(order: BotOrder): void {
     // A cancellation returns room. A fill spends it for this walk, including successive
     // budget fills, so the same decrease allowance cannot be used again at another price.
@@ -224,29 +216,17 @@ class BotProjection implements BotMatchRiskPolicy {
     }
   }
 
-  onFill: BotMatchRiskPolicy['onFill'] = (incoming, resting, fill) => {
-    if (!resting.owner.human) {
-      const current = this.requireOrder(resting.id);
-      this.addReservation(current, -1n);
-      this.apply({ ...current, priceCoin: fill.restingPriceCoin, qty: fill.qty });
-      const remaining = current.qty - fill.qty;
-      if (remaining === 0) this.orders.delete(resting.id);
-      else {
-        const next = { ...current, qty: remaining };
-        this.orders.set(resting.id, next);
-        this.addReservation(next, 1n);
-      }
-    } else if (incoming.owner !== null && !incoming.owner.human) {
-      const taken = {
-        outcome: incoming.outcome,
-        side: incoming.side,
-        priceCoin: fill.priceCoin,
-        qty: fill.qty,
-      };
-      // Quantity admission already reserved the whole request at its protected limit. Budget
-      // orders have no inferred quantity: every actual fill is checked, or the entire plan fails.
-      if (incoming.budgetCoin !== null) this.check(taken);
-      this.apply(taken);
+  onFill: BotMatchRiskPolicy['onFill'] = (_incoming, resting, fill) => {
+    if (resting.owner.human) return;
+    const current = this.requireOrder(resting.id);
+    this.addReservation(current, -1n);
+    this.apply({ ...current, priceCoin: fill.restingPriceCoin, qty: fill.qty });
+    const remaining = current.qty - fill.qty;
+    if (remaining === 0) this.orders.delete(resting.id);
+    else {
+      const next = { ...current, qty: remaining };
+      this.orders.set(resting.id, next);
+      this.addReservation(next, 1n);
     }
   };
 
@@ -298,20 +278,38 @@ export function executableRiskLine(
 }
 
 /**
+ * Whether an order would match at once: the best opposite supply, converted opposite-outcome bids
+ * included, stands within its limit. Any owner's order counts.
+ */
+export function crossesBook(
+  book: readonly BookOrder[],
+  { outcome, side, limitPriceCoin }: OrderTerms,
+): boolean {
+  const best = matchLine(book, outcome, side)[0]?.priceCoin;
+  if (best === undefined || limitPriceCoin === null) return false;
+  return side === 'buy' ? best <= limitPriceCoin : best >= limitPriceCoin;
+}
+
+/**
  * #128's internal intake plan, using the existing matcher. The reference probe owns a clone;
  * only the actual raw-line walk at the final limit produces cancellations. No input is mutated.
- * Incoming bot quantities pass checkBotOrder at the protected limit for the whole quantity.
- * A budget bot reserves its entire budget and checks actual fills, including all older orders;
- * one failed check discards every speculative fill/cancel. Refusals carry no executable plan.
- * DB callers keep asset-rejected rows, but a loss-limit refusal writes no order or assets.
+ * A bot's own order is a Post-only limit GTC: it never takes supply already on the book, and its
+ * whole quantity passes checkBotOrder. Refusals carry no executable plan. DB callers keep
+ * asset-rejected rows, but a Post-only or loss-limit refusal writes no order or assets.
  */
 export function planRiskIntakeMatch(
   book: readonly BookOrder[],
   terms: OrderTerms,
-  widthTicks: number | null,
+  widthTicks: number,
   owner: OrderOwner | null,
   snapshot: BotMatchSnapshot,
 ): RiskIntakeMatchPlan {
+  const bot = owner !== null && !owner.human;
+  if (bot) {
+    if (terms.timeInForce !== 'gtc' || terms.qty === null)
+      throw new RangeError('The bot posts limit GTC orders only');
+    if (crossesBook(book, terms)) return { kind: 'bot_post_only_rejected' };
+  }
   const reference = new BotProjection(book, snapshot);
   const actual = new BotProjection(book, snapshot);
   let prepared: IntakeMatchPreparation | undefined;
@@ -321,16 +319,9 @@ export function planRiskIntakeMatch(
       actual,
       beforeMatch(value) {
         prepared = value;
-        if (owner === null || owner.human) return;
-        const incoming = value.incoming;
-        if (incoming.budgetCoin !== null) actual.checkBudget(incoming.budgetCoin);
-        else
-          actual.check({
-            outcome: incoming.outcome,
-            side: incoming.side,
-            priceCoin: value.protectedLimitPriceCoin,
-            qty: incoming.qty,
-          });
+        const { outcome, side, qty } = value.incoming;
+        if (bot && qty !== null)
+          actual.check({ outcome, side, priceCoin: value.protectedLimitPriceCoin, qty });
       },
     });
     return {

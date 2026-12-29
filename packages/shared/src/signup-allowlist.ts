@@ -1,7 +1,5 @@
 import * as z from 'zod';
-import { adminAccountActorSchema } from './admin-accounts.js';
 import { approvalReasonSchema } from './approvals.js';
-import { approvalStatusSchema } from './enums.js';
 import { expectedAccountBodySchema } from './expected-account.js';
 import { phoneSchema } from './phone-verification.js';
 
@@ -16,9 +14,8 @@ import { phoneSchema } from './phone-verification.js';
  * - One admin adds numbers or removes one, with a reason (330-1). The last entry is never removed
  *   one by one (I2): only the clear empties the list, because an empty list opens the signup to
  *   everyone.
- * - The clear needs another admin's approval (330-2): one admin asks with a reason and the typed
- *   confirmation, another approves (or rejects) it, and its requester may retract it. Approving
- *   deletes every entry (330-4: the numbers go when the list is cleared at public launch).
+ * - The clear (330-2) takes one admin, a reason and the typed confirmation, and deletes every entry
+ *   at once (330-4: the numbers go when the list is cleared at public launch).
  * - Stored as the keyed hash of the number (330-8, ADR-0071): the screen shows an entry's id and
  *   when it was added, and the admin records name entry ids and counts — never a number.
  * - The confirmation refuses a number off a non-empty list after its code matched (330-5,
@@ -27,25 +24,21 @@ import { phoneSchema } from './phone-verification.js';
  *   looked at again (330-6).
  */
 
-/** approval_requests.kind of a request to empty the list (330-2). */
-export const SIGNUP_ALLOWLIST_CLEAR_APPROVAL_KIND = 'signup_allowlist_clear';
-
 /**
  * The numbers one add takes at most: a bound on a request's size, not on the list (I3 — the list
  * itself has no cap in code; the one sourced number is "20명 안팎", ADR-0171).
  */
 export const SIGNUP_ALLOWLIST_ADD_MAX = 500;
 
-/** What the requester of a clear types, exactly (I2), as 탈퇴 is typed for a closure. */
+/** What the admin who clears the list types, exactly (I2), as 탈퇴 is typed for a closure. */
 export const SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION = '목록 비우기';
 
 /**
  * Why a write of the list is refused (SIGNUP_ALLOWLIST_NOT_ALLOWED, 409, `details.reason`):
- * - `last_entry`: a removal of the list's one entry — only an approved clear empties it (I2);
- * - `empty`: a clear asked of a list with no entry;
- * - `clear_pending`: a clear asked while another waits for its decision.
+ * - `last_entry`: a removal of the list's one entry — only the clear empties it (I2);
+ * - `empty`: a clear of a list with no entry.
  */
-export const SIGNUP_ALLOWLIST_REFUSALS = ['last_entry', 'empty', 'clear_pending'] as const;
+export const SIGNUP_ALLOWLIST_REFUSALS = ['last_entry', 'empty'] as const;
 export type SignupAllowlistRefusal = (typeof SIGNUP_ALLOWLIST_REFUSALS)[number];
 export const signupAllowlistNotAllowedDetailsSchema = z.object({
   reason: z.enum(SIGNUP_ALLOWLIST_REFUSALS),
@@ -79,24 +72,15 @@ export const signupAllowlistRemoveBodySchema = expectedAccountBodySchema
   .meta({ id: 'SignupAllowlistRemoveBody' });
 export type SignupAllowlistRemoveBody = z.infer<typeof signupAllowlistRemoveBodySchema>;
 
-/** `POST /admin/signup-allowlist/clear-requests`: the reason and the typed confirmation. */
-export const signupAllowlistClearRequestBodySchema = expectedAccountBodySchema
+/** `POST /admin/signup-allowlist/clear`: the reason and the typed confirmation. */
+export const signupAllowlistClearBodySchema = expectedAccountBodySchema
   .extend({
     reason: approvalReasonSchema,
     confirmation: z.string().trim().pipe(z.literal(SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION)),
   })
   .strict()
-  .meta({ id: 'SignupAllowlistClearRequestBody' });
-export type SignupAllowlistClearRequestBody = z.infer<typeof signupAllowlistClearRequestBodySchema>;
-
-/** Another admin's approval or rejection of a clear, with a reason. */
-export const signupAllowlistClearDecisionBodySchema = expectedAccountBodySchema
-  .extend({ reason: approvalReasonSchema })
-  .strict()
-  .meta({ id: 'SignupAllowlistClearDecisionBody' });
-export type SignupAllowlistClearDecisionBody = z.infer<
-  typeof signupAllowlistClearDecisionBodySchema
->;
+  .meta({ id: 'SignupAllowlistClearBody' });
+export type SignupAllowlistClearBody = z.infer<typeof signupAllowlistClearBodySchema>;
 
 /** An entry as the screen shows it (330-8): its id and when it was added — never the number. */
 export const signupAllowlistEntrySchema = z
@@ -119,31 +103,11 @@ export const signupAllowlistSummarySchema = z
   .meta({ id: 'SignupAllowlistSummary' });
 export type SignupAllowlistSummary = z.infer<typeof signupAllowlistSummarySchema>;
 
-/** A request to empty the list: who asked, why and when, and its decision once there is one. */
-export const signupAllowlistClearRequestSchema = z
-  .object({
-    id: z.uuid(),
-    requestedBy: adminAccountActorSchema,
-    reason: z.string(),
-    requestedAt: z.iso.datetime(),
-    status: approvalStatusSchema,
-    decidedBy: adminAccountActorSchema.nullable(),
-    decisionReason: z.string().nullable(),
-    decidedAt: z.iso.datetime().nullable(),
-    retractedAt: z.iso.datetime().nullable(),
-  })
-  .meta({ id: 'SignupAllowlistClearRequest' });
-export type SignupAllowlistClearRequest = z.infer<typeof signupAllowlistClearRequestSchema>;
-
-/**
- * `GET /admin/signup-allowlist`: every entry, newest first, the summary and the clear request that
- * waits for a decision (at most one), or null.
- */
+/** `GET /admin/signup-allowlist`, and a write's answer: every entry, newest first, and the summary. */
 export const signupAllowlistSchema = z
   .object({
     entries: signupAllowlistEntrySchema.array(),
     summary: signupAllowlistSummarySchema,
-    pendingClear: signupAllowlistClearRequestSchema.nullable(),
   })
   .meta({ id: 'SignupAllowlist' });
 export type SignupAllowlist = z.infer<typeof signupAllowlistSchema>;
@@ -157,17 +121,6 @@ export const signupAllowlistAddResultSchema = z
   })
   .meta({ id: 'SignupAllowlistAddResult' });
 export type SignupAllowlistAddResult = z.infer<typeof signupAllowlistAddResultSchema>;
-
-/** A clear's request, decision or retraction: the request as it is now, and the list after it. */
-export const signupAllowlistClearWriteSchema = z
-  .object({ request: signupAllowlistClearRequestSchema, allowlist: signupAllowlistSchema })
-  .meta({ id: 'SignupAllowlistClearWrite' });
-export type SignupAllowlistClearWrite = z.infer<typeof signupAllowlistClearWriteSchema>;
-
-/** The payload of a clear's approval request: nothing but the count it saw (no number). */
-export const signupAllowlistClearPayloadSchema = z
-  .object({ entryCount: z.int().nonnegative() })
-  .strict();
 
 /**
  * The pasted lines of an add (I1), for the screen: every non-blank line must be a number

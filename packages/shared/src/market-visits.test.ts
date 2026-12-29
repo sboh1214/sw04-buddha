@@ -58,9 +58,7 @@ describe('RecordMarketVisitBody (#151, ADR-0170)', () => {
       '/me/market-visits',
       'market_visits',
       'visit_date',
-      'market_visit_collection',
       'marketVisits',
-      'marketVisitCollection',
       'retention.market_visits',
     ]) {
       for (const surface of ['api', 'route', 'storage'] as const) {

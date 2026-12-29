@@ -21,7 +21,7 @@ export type CursorQuery = z.infer<typeof cursorQuerySchema>;
  *
  * `epochMillis` is only a faithful cursor because every timestamptz column is declared
  * `timestamp(3)` — the `timestampTz` helper in packages/db, the matching local one in
- * `schema/auth.ts`, migrations 0005 and 0007: a JS Date cannot hold more, and drizzle
+ * `schema/auth.ts`: a JS Date cannot hold more, and drizzle
  * truncates the rest on the way in and out. Widen a column back to microseconds and the
  * comparison silently drops every row sharing the cursor row's millisecond — the loss is
  * one-directional, so it never repeats a row, only omits one.
@@ -120,7 +120,7 @@ const SORT_VALUE_SHAPES = {
    * database clock's day, so six digits (dates before 4707-11-29) are plenty.
    */
   epochDay: (value: string) => /^\d{1,6}$/.test(value),
-  /** Where a theme stands in that list: `0` 진행 중, `1` 예정, `2` 종료 (`THEME_LIST_STATUS_ORDER`). */
+  /** Where a theme stands in that list: `0` 진행 중, `1` 예정, `2` 종료. */
   themeRank: (value: string) => value === '0' || value === '1' || value === '2',
   /**
    * A theme's date key within its status, days since 1970-01-01: the end date for 진행 중, the
@@ -144,9 +144,7 @@ export type TupleCursorValueShape = keyof typeof SORT_VALUE_SHAPES;
  * on a list that can hold ended markets, on the market's group (진행 중 or ended), its close time
  * and the id (ADR-0066). The values are digits or `CURSOR_NULL`, never `_`, so every separator
  * before the id is one of theirs and the id itself may contain one (a `text` id). With one value
- * it is the `<value>_<id>` cursor the volume order of `GET /markets` paged on (`(volume_coin
- * DESC, id DESC)`, `int`) until ADR-0065 removed that order; #132 brings it back on this cursor
- * and `tupleKeysetPredicate`.
+ * it is a `<value>_<id>` cursor.
  */
 export interface TupleCursor {
   /** One decimal string (or `CURSOR_NULL`) per value shape the caller named, in order. */

@@ -38,7 +38,6 @@ describe('retention (#184)', () => {
     expect(RETENTION_PURGE_KIND_PERIODS.comment_revisions).toBe('deleted_posts');
     expect(RETENTION_PURGE_KIND_PERIODS.deleted_comments).toBe('deleted_posts');
     expect(RETENTION_PURGE_KIND_PERIODS.reports).toBe('moderation_records');
-    expect(RETENTION_PURGE_KIND_PERIODS.approval_requests).toBe('moderation_records');
     // A withdrawn member's items still hidden go with their hidings (owner decision 2026-10-24 3):
     // the 신고·제재 period, not the deleted originals'.
     expect(RETENTION_PURGE_KIND_PERIODS.hidden_posts).toBe('moderation_records');
@@ -66,7 +65,7 @@ describe('retention (#184)', () => {
     // kind of a run — no foreign key names a session.
     expect(RETENTION_PURGE_KIND_PERIODS.expired_sessions).toBe('expired_sessions');
     expect(RETENTION_PURGE_KINDS.at(-1)).toBe('expired_sessions');
-    expect(RETENTION_PURGE_KINDS).toHaveLength(19);
+    expect(RETENTION_PURGE_KINDS).toHaveLength(18);
     // Every period is applied to some kind.
     expect(new Set(Object.values(RETENTION_PURGE_KIND_PERIODS).filter(Boolean))).toEqual(
       new Set(RETENTION_PERIODS),

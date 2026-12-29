@@ -9,7 +9,6 @@ import {
   THEME_DATE_MIN,
   THEME_DATE_OUT_OF_RANGE,
   THEME_INTRO_MAX,
-  THEME_LIST_STATUS_ORDER,
   THEME_NAME_MAX,
   THEME_NOTICE_BODY_MAX,
   THEME_NOTICE_TITLE_MAX,
@@ -31,7 +30,6 @@ import {
   themeStatusAt,
   themeSummarySchema,
   featuredThemeShown,
-  representativeThemeId,
   updateFeaturedThemesBodySchema,
   updateThemeBodySchema,
   updateThemeNoticeBodySchema,
@@ -76,9 +74,8 @@ describe('themeStatusAt (#81 진행 기간, owner decision 2026-10-19)', () => {
     expect(themeStatusAt(oneDay, Date.parse('2026-10-21T00:00:00+09:00'))).toBe('ended');
   });
 
-  it('has the three statuses in the order a period passes them, and the list another order', () => {
+  it('has the three statuses in the order a period passes them', () => {
     expect(THEME_STATUSES).toEqual(['upcoming', 'ongoing', 'ended']);
-    expect(THEME_LIST_STATUS_ORDER).toEqual(['ongoing', 'upcoming', 'ended']);
   });
 });
 
@@ -475,28 +472,6 @@ describe('주제 with no period (#409, ADR-0230)', () => {
       ...account,
     });
     expect(lone.error?.issues.map((issue) => issue.path)).toEqual([['startDate']]);
-  });
-});
-
-describe('대표 주제 (#409, M15-D3)', () => {
-  const A = 'a1b2c3d4-0000-4000-8000-00000000000a';
-  const B = 'a1b2c3d4-0000-4000-8000-00000000000b';
-
-  it('is the set theme, else the one theme of a market in one, else none (I-4)', () => {
-    expect(representativeThemeId([])).toBeNull();
-    expect(representativeThemeId([{ themeId: A, representative: false }])).toBe(A);
-    expect(
-      representativeThemeId([
-        { themeId: A, representative: false },
-        { themeId: B, representative: false },
-      ]),
-    ).toBeNull();
-    expect(
-      representativeThemeId([
-        { themeId: A, representative: false },
-        { themeId: B, representative: true },
-      ]),
-    ).toBe(B);
   });
 });
 

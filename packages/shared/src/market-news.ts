@@ -17,11 +17,11 @@ import { codePointLength } from './post-document.js';
  * #60-19: the rules' sources are; news is a table and a type of its own), never a notification
  * (82-9).
  *
- * One admin adds, edits and deletes, recording the actor and the time only — no reason, no second
- * admin (82-6, as 관련 시장 #65) — and only while the market is public and before its close:
- * scheduled, open or paused, the database clock before `close_at` (82-7,
- * MARKET_NEWS_EDITABLE_STATUSES, `marketNewsWriteRefusal`). After the close the items are shown
- * and never changed, so that during judging news cannot read as grounds for the result (82-7).
+ * An admin adds, edits and deletes, recording the actor and the time only — no reason (82-6, as
+ * 관련 시장 #65) — and only while the market is public and before its close: scheduled, open or
+ * paused, the database clock before `close_at` (82-7, MARKET_NEWS_EDITABLE_STATUSES,
+ * `marketNewsWriteRefusal`). After the close the items are shown and never changed, so that during
+ * judging news cannot read as grounds for the result (82-7).
  *
  * The title may not hold a D21 or D22 word (82-10, `marketNewsExcludedWords`): the server refuses
  * it and the operator rewrites it. The genre name '예측시장' — spaced or not, D22's own example —
@@ -44,7 +44,6 @@ export const MARKET_NEWS_EDITABLE_STATUSES = [
   'open',
   'paused',
 ] as const satisfies readonly PublicMarketStatus[];
-export type MarketNewsEditableStatus = (typeof MARKET_NEWS_EDITABLE_STATUSES)[number];
 
 /** 82-10: D21 and D22, the two screen features a news title may not hold (`findExcludedText`). */
 export const MARKET_NEWS_EXCLUDED_FEATURES = [
@@ -296,7 +295,6 @@ export type AdminMarketNewsItem = z.infer<typeof adminMarketNewsItemSchema>;
 
 /** The four fields in the order the screens show them. */
 export const MARKET_NEWS_FIELDS = ['title', 'sourceName', 'sourceUrl', 'publishedAt'] as const;
-export type MarketNewsField = (typeof MARKET_NEWS_FIELDS)[number];
 
 /** The four fields as stored and recorded: `publishedAt` an ISO instant. */
 export const marketNewsFieldsSchema = z.object({

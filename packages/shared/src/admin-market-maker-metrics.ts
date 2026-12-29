@@ -14,6 +14,13 @@ const pnlByResult = z.object({
   VOID: coinAmountSchema,
 });
 const unavailable = z.object({ kind: z.enum(['unavailable', 'inconsistent']), reason: z.string() });
+const quote = z.object({ priceCoin: z.number().int().min(1).max(99), qty: count }).nullable();
+const bestQuotes = z.object({ bid: quote, ask: quote });
+/** The ratios at which planned loss reduces and halts the bot; null with an incomplete or invalid
+ * set of bot settings. */
+const stageLimits = z
+  .object({ reduceAtBp: z.number().int(), haltAtBp: z.number().int() })
+  .nullable();
 const readyRisk = z.object({
   kind: z.literal('ready'),
   assets: z.object({
@@ -25,13 +32,20 @@ const readyRisk = z.object({
     yesLockedQty: count,
     noLockedQty: count,
   }),
+  /** NO minus YES contracts, the curve's position. */
+  qDiff: z.string().regex(/^(0|-?[1-9]\d*)$/),
+  /** The YES price of the bot's curve at `qDiff`, in Coin. Not a trade price. */
+  referencePriceCoin: z.number().min(0).max(100),
+  /** What the pairs the bot still holds would return at any result. */
+  pairCollateralCoin: count,
   capital: z.object({ investedCoin: count, recoveredCoin: count }),
   maxLossCoin: count,
   worstLossCoin: count,
   reservedWorstLossCoin: count,
-  /** Present only when the unscaled plan determines the stage (#412).
-   * Utilization and actual open-order reservations stay on their existing bases. */
-  plannedWorstLossCoin: count.optional(),
+  /** The worst loss if the whole unscaled plan filled: it decides the stage (#412). Both are null
+   * while a bot setting is missing or invalid, and outside trading. */
+  plannedWorstLossCoin: count.nullable(),
+  /** Held worst loss against the market's limit. */
   utilizationBp: count,
   stage: z.enum(['normal', 'reduce', 'halt']).nullable(),
   stageStatus: z.enum(['ready', 'undecided', 'invalid']),
@@ -73,17 +87,20 @@ const concentrationSide = z.object({
 export const adminMarketMakerMetricsSchema = z
   .object({
     marketId: z.uuid(),
-    operation: adminMarketMakerOperationSchema.optional(),
-    operationControlGeneration: z
-      .string()
-      .regex(/^(0|[1-9]\d*)$/)
-      .optional(),
+    operation: adminMarketMakerOperationSchema,
+    /** The control generation `operation` was read at; null before the bot's first run. */
+    operationControlGeneration: count.nullable(),
     title: z.string(),
     status: marketStatusSchema,
     asOf: z.iso.datetime(),
     configVersion: z.number().int().positive().nullable(),
     openedVersion: z.number().int().positive().nullable(),
     risk: z.union([readyRisk, unavailable]),
+    stageLimits,
+    /** The bot's best live bid and ask of each contract. */
+    bestQuotes: z.object({ YES: bestQuotes, NO: bestQuotes }),
+    /** The last fill with the bot in it. */
+    lastFill: z.object({ id: count, at: z.iso.datetime() }).nullable(),
     depth: z.object({ bot: depth, human: depth }),
     period: marketMakerPeriodMetricsSchema,
     concentration: z.object({
@@ -103,12 +120,12 @@ export const adminMarketMakerMetricsListItemSchema = adminMarketMakerMetricsSche
   .omit({ depth: true, concentration: true, period: true })
   .extend({
     /** DB time is before close, with the market open or paused. */
-    controlWindowOpen: z.boolean().optional(),
+    controlWindowOpen: z.boolean(),
     /** Each live maker order counted once, even if it also quotes the opposite contract. */
     botOrders: z.object({ count, remainingQty: count }),
     runtime: z
       .object({
-        /** Every console action pins this generation, including unmarked markets. */
+        /** Every console action pins this generation. */
         controlGeneration: count,
         desiredEnabled: z.boolean(),
         state: z.enum(['ready', 'waiting', 'stopped', 'error']),
@@ -135,7 +152,7 @@ const limitReading = z.object({
   status: releaseSettingStatusSchema,
 });
 
-/** All actually funded markets, including legacy/terminal ones; never a page subtotal. */
+/** All funded markets, terminal ones included; never a page subtotal. */
 export const adminMarketMakerMetricsOverviewSchema = z
   .object({
     asOf: z.iso.datetime(),
@@ -152,7 +169,7 @@ export const adminMarketMakerMetricsOverviewSchema = z
       lossBudgetCoin: limitReading.extend({
         realizedCoin: count,
         reservedCoin: count,
-        /** The stop survives unsetting a limit, even though an unset limit is inactive. */
+        /** The stop survives unsetting the budget. */
         stopped: z.boolean(),
         stoppedBudgetCoin: cap,
       }),

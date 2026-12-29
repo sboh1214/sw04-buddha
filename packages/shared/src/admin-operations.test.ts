@@ -226,6 +226,7 @@ describe('운영 대기열 rows', () => {
       longDelayDeadline: AT,
       longDelayReached: false,
       delayed: true,
+      conflicted: true,
     } as const;
     expect(adminAwaitingJudgementMarketSchema.parse(row)).toEqual(row);
     expect(
@@ -235,7 +236,7 @@ describe('운영 대기열 rows', () => {
         title: 't',
         status: 'paused',
         closeAt: AT,
-        scheduledJudgementAt: null,
+        scheduledJudgementAt: AT,
         overdue: true,
       }).overdue,
     ).toBe(true);

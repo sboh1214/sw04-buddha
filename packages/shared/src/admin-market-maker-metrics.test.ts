@@ -91,7 +91,7 @@ describe('current market maker metric contracts', () => {
       expect(orders.safeParse({ count: '1', remainingQty: value }).success).toBe(false);
     }
   });
-  it('keeps a projected stage additive and exact on both risk surfaces (#412)', () => {
+  it('carries the planned loss, the curve position and the pair collateral on both risk surfaces', () => {
     const risk = {
       kind: 'ready',
       assets: {
@@ -103,10 +103,14 @@ describe('current market maker metric contracts', () => {
         yesLockedQty: '0',
         noLockedQty: '0',
       },
+      qDiff: '-3',
+      referencePriceCoin: 50.37,
+      pairCollateralCoin: '9007199254740993',
       capital: { investedCoin: '1000', recoveredCoin: '0' },
       maxLossCoin: '10000000000000000',
       worstLossCoin: '0',
       reservedWorstLossCoin: '0',
+      plannedWorstLossCoin: '9007199254740993',
       utilizationBp: '0',
       stage: 'normal',
       stageStatus: 'ready',
@@ -122,11 +126,22 @@ describe('current market maker metric contracts', () => {
       adminMarketMakerMetricsListItemSchema.shape.risk,
     ]) {
       expect(schema.parse(risk)).toEqual(risk);
-      const plan = { ...risk, stage: 'halt', plannedWorstLossCoin: '9007199254740993' };
-      expect(schema.parse(plan)).toEqual(plan);
-      for (const plannedWorstLossCoin of [0, '-1', '0.1', null]) {
-        expect(schema.safeParse({ ...risk, plannedWorstLossCoin }).success).toBe(false);
-      }
+      const undecided = {
+        ...risk,
+        stage: null,
+        stageStatus: 'undecided',
+        plannedWorstLossCoin: null,
+      };
+      expect(schema.parse(undecided)).toEqual(undecided);
+      for (const patch of [
+        { plannedWorstLossCoin: 0 },
+        { plannedWorstLossCoin: '-1' },
+        { plannedWorstLossCoin: undefined },
+        { qDiff: '-0' },
+        { referencePriceCoin: 101 },
+        { pairCollateralCoin: '-1' },
+      ])
+        expect(schema.safeParse({ ...risk, ...patch }).success).toBe(false);
     }
   });
   it('uses the existing bounded page convention without a metric time window', () => {

@@ -26,18 +26,17 @@ import { type PublicMarketStatus, marketSlugSchema, marketSummarySchema } from '
  *   not in it, and a CANCELLED market has none (ADR-0093 decision 3, the #174 row).
  * - A published theme can be unpublished and never deleted.
  * - Creating, editing, linking or unlinking a market and publishing or unpublishing record the
- *   admin and the time; no reason and no second admin (as 관련 시장, ADR-0068).
+ *   admin and the time, no reason (as 관련 시장, ADR-0068).
  *
  * And the owner's answers of 2026-10-19 (ADR-0088): the period is Korean dates, both days in it;
  * a notice is plain text whose addresses become links, hidden and shown again but never deleted,
  * and marked 수정됨 once edited; the public list runs 진행 중 → 예정 → 종료; the address is a slug
  * the operator chooses at creation and cannot change once the theme has been published; a voided
- * market is among the theme's cards (since #174 a cancelled one, and one whose result is VOID);
- * a theme is published only with a market in it. And of the second round the same day: that
- * market must be a public one — a draft (or since #174 a REVIEW one) does not count; the slug
- * stays fixed from the first publish on, through an unpublish; the introduction's addresses are
- * links too; the dates lie within 2000-01-01 and 2100-12-31; the name and introduction bounds
- * stand.
+ * market is among the theme's cards (a cancelled one, and one whose result is VOID); a theme is
+ * published only with a market in it. And of the second round the same day: that market must be a
+ * public one — a draft (or a REVIEW one) does not count; the slug stays fixed from the first
+ * publish on, through an unpublish; the introduction's addresses are links too; the dates lie
+ * within 2000-01-01 and 2100-12-31; the name and introduction bounds stand.
  *
  * A theme changes nothing of its markets: no rule, status, order, fill, position or settlement
  * path reads `themes` or `theme_markets` (N05 §7 "개별 시장의 거래·정산 규칙은 바꾸지 않는다").
@@ -51,14 +50,12 @@ import { type PublicMarketStatus, marketSlugSchema, marketSummarySchema } from '
  */
 
 /**
- * A theme's name: one line, as long as a notice's title. Chosen by this PR and kept by the owner
- * (2026-10-19, second round, ADR-0088).
+ * A theme's name: one line, as long as a notice's title (owner answer 2026-10-19, ADR-0088).
  */
 export const THEME_NAME_MAX = 100;
 /**
  * A theme's introduction: plain text, line breaks kept and web addresses linked on the page, as
- * long as a market's description (`MARKET_TEXT_MAX`). Chosen by this PR and kept by the owner, as
- * the name's bound is.
+ * long as a market's description (`MARKET_TEXT_MAX`; owner answer 2026-10-19).
  */
 export const THEME_INTRO_MAX = 5_000;
 /** A notice's title: one line, as long as a community post's title (owner decision 2026-10-18, #46). */
@@ -131,7 +128,7 @@ const themeDateSchema = z.iso
 /**
  * A theme's period as stored and sent: Korean dates, `YYYY-MM-DD` — or none, both null (#409,
  * ADR-0230: 기간 없음, a topic such as 'AI' that has no end). The two are set together or not at
- * all (`themes_period_halves_check`, migration 0096).
+ * all (`themes_period_halves_check`).
  */
 export interface ThemePeriod {
   startDate: string | null;
@@ -152,18 +149,6 @@ export function themeStatusAt(period: ThemePeriod, now: Date | number): ThemeSta
   if (today <= period.endDate) return 'ongoing';
   return 'ended';
 }
-
-/**
- * The order of the public list (owner decision 2026-10-19): 진행 중 first, the soonest to end
- * first; then 예정, the soonest to start first; then 종료, the most recently ended first. A
- * market detail's theme links follow it too. A theme with no period (#409) ends never, so it is
- * last among the 진행 중 ones (ADR-0230 I-1).
- */
-export const THEME_LIST_STATUS_ORDER = [
-  'ongoing',
-  'upcoming',
-  'ended',
-] as const satisfies readonly ThemeStatus[];
 
 /**
  * The statuses of a theme's results list (ADR-0069 decision 4, #81 '결과 목록', moved onto the new
@@ -267,7 +252,7 @@ export type ThemeResult = z.infer<typeof themeResultSchema>;
 
 /**
  * `GET /themes` (no `.meta`: query DTO, expanded per field like `marketListQuerySchema`): the
- * published themes in the list's order (`THEME_LIST_STATUS_ORDER`), or those of one status. The
+ * published themes in the list's order (진행 중, 예정, 종료), or those of one status. The
  * explore home reads the first few of all of them and keeps the leading status's (ADR-0088).
  */
 export const themeListQuerySchema = cursorQuerySchema.extend({
@@ -300,7 +285,7 @@ const themeFields = {
  * a slug another theme has, a slug change once the theme has been published, a publish of a
  * theme with no public market in it (owner decisions 2026-10-19: a theme goes public with one
  * market at least, and of the second round, a market that is not a draft — a draft is on no
- * public page, so a theme of drafts alone would be an empty page; since #174 a REVIEW market is
+ * public page, so a theme of drafts alone would be an empty page; a REVIEW market is
  * hidden as well; taking every market out afterwards is allowed), and a period that would end
  * before it starts, named by the half the request sent — the end when it sent both or the end
  * alone, the start when it sent the start alone (the end is then the stored one). The web reads
@@ -499,7 +484,7 @@ export const adminThemeMarketSchema = marketSummarySchema
     /**
      * The market's representative theme as an admin set it (대표 주제, #409) — this theme or
      * another — with who set it and when; null while none is set. A market in one theme alone
-     * has that theme for its representative without one (`representativeThemeId`).
+     * has that theme for its representative without one.
      */
     representative: z
       .object({
@@ -514,22 +499,6 @@ export const adminThemeMarketSchema = marketSummarySchema
 export type AdminThemeMarket = z.infer<typeof adminThemeMarketSchema>;
 
 // ---- 대표 주제 and 추천 주제 순서 (#409, ADR-0230) ---------------------------------------------
-
-/**
- * A market's representative theme (대표 주제, M15-D3: a market may be in several themes and has
- * one representative theme; the card and the path show it, #445): the theme an admin set, else
- * the market's one theme when it is in exactly one, else none — a market in several themes with
- * none set has no representative until an admin sets one (ADR-0230 I-4). `links` are the market's
- * `theme_markets` rows, to themes published or not (ADR-0230 I-10); at most one is set
- * (`theme_markets_representative_unique`).
- */
-export function representativeThemeId(
-  links: readonly { themeId: string; representative: boolean }[],
-): string | null {
-  const set = links.find((link) => link.representative);
-  if (set) return set.themeId;
-  return links.length === 1 ? links[0]!.themeId : null;
-}
 
 /**
  * How many themes one write of the recommended order may name: a bound on the request, not a

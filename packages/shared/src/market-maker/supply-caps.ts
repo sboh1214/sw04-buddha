@@ -1,6 +1,6 @@
 import type { ContractTerms } from '../contract.js';
 import { quoteLadder, type LadderSettings, type QuoteLadder, type QuoteLevel } from './ladder.js';
-import type { MarketMakerPlanInput } from './m15-rules.js';
+import type { MarketMakerPlanInput } from './plan.js';
 import type { ProtectionAllowance } from './protection.js';
 import {
   DIRECTION_OUTCOME,
@@ -48,17 +48,13 @@ import { assertWhole } from './validate.js';
  *   (M15-D19), walked in the order it would fill: the best bid first (a sell stands at P − price),
  *   the earlier order first on a tie, each contract judged after those ahead of it filled.
  *
- * The caps live on the market's immutable liquidity version (M15-D20, migration 0099) and apply
- * only to a market with the 'M15 운영 규칙' 표시 whose version has both (`planMarketMakerQuotes`).
+ * The caps live on the market's immutable liquidity version (M15-D20).
  */
 
 /** What one contract of supply does to the bot's risk. */
 export type SupplyRisk = 'decreasing' | 'increasing';
 
-/**
- * The supply caps of a liquidity version (`market_liquidity_versions.supply_*_cap`): both or
- * none.
- */
+/** The supply caps of a liquidity version (`market_liquidity_versions.supply_*_cap`). */
 export interface SupplyCaps {
   /** 위험 증가 공급 상한: risk-increasing contracts per side, never above the 기본 물량 (I-4 4). */
   readonly increaseQty: number;
@@ -136,25 +132,26 @@ export function sideSupply(
 }
 
 /**
- * The ladder settings of a capped version (M15-D19): no 호가 단계 limit, and room for every
- * contract the caps may let a side post — the decrease cap toward neutral and the increase cap
- * (at most the 기본 물량, I-4 4) past it. The version's own `levels` is not read.
+ * The ladder settings under the caps (M15-D19): room for every contract the caps may let a side
+ * post — the decrease cap toward neutral and the increase cap (at most the 기본 물량, I-4 4) past it.
  */
 export function cappedLadderSettings(settings: LadderSettings, caps: SupplyCaps): LadderSettings {
   assertSupplyCaps(caps);
   return {
     ...settings,
-    levels: Number.MAX_SAFE_INTEGER,
     quantity: caps.decreaseQty + Math.min(caps.increaseQty, settings.quantity),
   };
 }
 
 /**
- * `planBotQuotes` for a market whose liquidity version carries the supply caps (#411): the same
- * walk along each side's fill path — pending cancels on it by price, each new contract priced at
- * its curve position, the reservation within L, the Coin to the side whose first contract lowers
- * the worst loss — with the caps in place of the 기본 물량 bound:
+ * Trims a quote ladder (#127) to what the bot may post under the supply caps (#411). `liveOrders`
+ * are all the bot's live orders in this market; those whose cancel is pending stay live and the
+ * others are what the plan replaces. Each side is walked along the path its contracts would fill
+ * in, best price first:
  *
+ * - Pending cancels stay live (결정 1의 7). They take their place on the path by price (ahead of
+ *   a new contract at the same price, being older), and their quantity, Coin and reserved loss are
+ *   spent. So a new contract behind them is priced further down the curve, never above it.
  * - Each contract (pending ones included) is classified by `classifySupplyUnit` after everything
  *   ahead of it filled. A side holds at most the stage's share of risk-increasing contracts —
  *   min(증가 상한, 기본 물량) at `normal`, that times the ratio at `reduce` (20 → 10 at C5),
@@ -164,13 +161,18 @@ export function cappedLadderSettings(settings: LadderSettings, caps: SupplyCaps)
  *   contracts behind it are judged again from where it leaves the bot, since one that brings d to
  *   neutral turns those behind it risk-increasing. So whenever a side gets a new contract, its
  *   supply as `sideSupply` counts it — pending cancels included — is within the caps.
- * - The ladder comes without a 호가 단계 limit (`cappedLadderSettings`).
+ * - Every new contract is reserved; one that would take a result's reserved loss past L — or
+ *   further past a lowered L — is not posted (결정 1의 10, 결정 2).
+ * - The Coin goes first to the side whose first contract lowers the worst loss (or raises it
+ *   least; YES on a tie), best price first, so the far levels go first (결정 1의 6).
  *
- * A side ends at the first new contract it may not post.
+ * A side ends at the first new contract it may not post. `reconcileBotQuotes` sets the live orders
+ * not pending a cancel against the plan, and each order the bot places still passes
+ * `checkBotOrder` against everything live at that moment.
  *
- * #412 (M15-D24): when enabled, stage once from the normal plan with all other bounds in
- * force. Only pending cancels survive alongside that target. Other resting orders are
- * replaced by the target, including quantities retained at their current price.
+ * The stage follows the loss this plan would reserve at `normal` (M15-D24), with all other bounds
+ * in force. Only pending cancels survive alongside that target. Other resting orders are replaced
+ * by it, so a reduced quantity already on the book cannot change the next cycle's stage.
  */
 export function planCappedBotQuotes(
   ladder: QuoteLadder,
@@ -180,12 +182,11 @@ export function planCappedBotQuotes(
   caps: SupplyCaps,
   limits: RiskLimits,
   terms: ContractTerms,
-  usePlannedRisk = false,
   maxReservedLossCoin?: bigint,
   protection?: ProtectionAllowance,
   trial?: TrialLimits,
-): PlannedQuotes & { readonly plannedWorstLoss?: bigint } {
-  const { heldLoss, planAt, project } = cappedPlanner(
+): PlannedQuotes & { readonly plannedWorstLoss: bigint } {
+  const { planAt, project } = cappedPlanner(
     ladder,
     book,
     liveOrders,
@@ -194,10 +195,8 @@ export function planCappedBotQuotes(
     limits,
     terms,
   );
-  if (!usePlannedRisk)
-    return planAt(riskStage(heldLoss, limits), maxReservedLossCoin, protection, trial);
-  // Stage from the unrestricted local plan (#412). Reallocate Coin under the
-  // global allowance and protection only after the stage has been fixed.
+  // Stage from the unrestricted local plan. Reallocate Coin under the global allowance and
+  // protection only after the stage has been fixed.
   const { full, stage, plannedWorstLoss } = project();
   const fits = maxReservedLossCoin === undefined || plannedWorstLoss <= maxReservedLossCoin;
   const plan =
@@ -207,13 +206,15 @@ export function planCappedBotQuotes(
   return { ...plan, plannedWorstLoss };
 }
 
-/** Read-only stage for admin metrics (#412). Use the worker's normal target, then stop
- * before the reduced or halted placement pass. No projection for the holdings policy. */
+/** Read-only stage for the admin metrics: the worker's normal target, without the reduced or
+ * halted placement pass. */
 export function projectMarketMakerStage(
-  input: MarketMakerPlanInput,
-): { stage: RiskStage; plannedWorstLoss: bigint } | undefined {
+  input: Pick<
+    MarketMakerPlanInput,
+    'settings' | 'book' | 'liveOrders' | 'limits' | 'terms' | 'supplyCaps'
+  >,
+): { stage: RiskStage; plannedWorstLoss: bigint } {
   const { settings, book, liveOrders, limits, terms, supplyCaps } = input;
-  if (!input.m15Rules || !supplyCaps || input.usePlannedRisk !== true) return undefined;
   const ladder = quoteLadder(
     book.noQty - book.yesQty,
     cappedLadderSettings(settings, supplyCaps),
@@ -271,7 +272,7 @@ function cappedPlanner(
     const plannedWorstLoss = worstLoss(reservedPnl(book, [...pending, ...target], terms));
     return { full, plannedWorstLoss, stage: riskStage(plannedWorstLoss, limits) };
   };
-  return { planAt, project, heldLoss: risk.worstLoss };
+  return { planAt, project };
 }
 
 function takeLevels(levels: readonly QuoteLevel[], limit: number): QuoteLevel[] {
@@ -293,7 +294,8 @@ function walkCappedLadder(
   caps: SupplyCaps,
   limits: RiskLimits,
   terms: ContractTerms,
-  risk: Pick<BotRisk, 'pnl' | 'worstLoss' | 'reservedPnl' | 'stage'> & {
+  risk: Pick<BotRisk, 'pnl' | 'worstLoss' | 'reservedPnl'> & {
+    stage: RiskStage;
     overLimit: boolean;
     maxLoss: bigint;
     protection: ProtectionAllowance | undefined;
@@ -436,17 +438,10 @@ function walkCappedLadder(
   };
 }
 
-/** A liquidity version's two cap columns (`market_liquidity_versions`, migration 0099). */
-export interface SupplyCapColumns {
-  readonly supplyIncreaseCap: number | null;
-  readonly supplyDecreaseCap: number | null;
-}
-
-/** The caps a version's row carries: both, or null. The database keeps them a pair. */
-export function supplyCapsOf(row: SupplyCapColumns): SupplyCaps | null {
-  if (row.supplyIncreaseCap === null && row.supplyDecreaseCap === null) return null;
-  if (row.supplyIncreaseCap === null || row.supplyDecreaseCap === null) {
-    throw new Error('a liquidity version carries both supply caps or neither');
-  }
+/** The caps a liquidity version's row carries. */
+export function supplyCapsOf(row: {
+  readonly supplyIncreaseCap: number;
+  readonly supplyDecreaseCap: number;
+}): SupplyCaps {
   return { increaseQty: row.supplyIncreaseCap, decreaseQty: row.supplyDecreaseCap };
 }

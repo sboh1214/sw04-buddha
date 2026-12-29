@@ -25,16 +25,18 @@ import {
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
-  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
   MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
   MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
   MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
-  MARKET_MAKER_STAGE_SETTINGS,
+  MARKET_MAKER_PLAN_SETTINGS,
+  MARKET_MAKER_REQUIRED_SETTINGS,
+  MARKET_MAKER_TIMING_SETTINGS,
   MARKET_MAKER_PROTECTION_SETTINGS,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   RECONCILIATION_AUTO_PAUSE_SETTING,
+  ADMIN_ALERT_OUTBOUND_SETTING,
   ORDER_RATE_LIMIT_SETTING,
   PRICE_ALERT_INTERVAL_SETTING,
   PRICE_ALERT_SETTINGS,
@@ -48,6 +50,9 @@ import {
   defineReleaseSetting,
   defineReleaseSettings,
   isOrderIntakeOpen,
+  applyLaunchValuesBodySchema,
+  awaitsLaunchValue,
+  holdsLaunchValue,
   isReleaseSettingUnchanged,
   jsonbValueIssues,
   parseReleaseSettingChange,
@@ -55,6 +60,7 @@ import {
   releaseSettingChangeBodySchema,
   releaseSettingChangeListQuerySchema,
   releaseSettingKeySchema,
+  releaseSettingState,
   releaseSettingValueJsonSchema,
   type ReleaseSettingValue,
 } from './release-settings.js';
@@ -71,7 +77,11 @@ import {
   PRICE_ALERT_THRESHOLD_MAX_PP,
   PRICE_ALERT_THRESHOLD_MIN_PP,
 } from './price-alerts.js';
-import { RETENTION_PERIODS, RETENTION_PERIOD_MAX_DAYS } from './retention.js';
+import {
+  POLICY_RETENTION_DAYS,
+  RETENTION_PERIODS,
+  RETENTION_PERIOD_MAX_DAYS,
+} from './retention.js';
 import { START_GRANT_MAX_COIN } from './start-grant.js';
 
 /** U+0000: PostgreSQL's jsonb cannot hold it. */
@@ -83,7 +93,6 @@ const hours = defineReleaseSetting({
   unit: '시간',
   description: '시험용 항목',
   schema: z.number().int().min(1).max(720),
-  approval: { group: 'observation' },
 });
 
 const window = defineReleaseSetting({
@@ -92,54 +101,7 @@ const window = defineReleaseSetting({
   unit: null,
   description: '시험용 항목(객체 값)',
   schema: z.object({ from: z.number().int(), to: z.number().int() }).strict(),
-  approval: { group: 'observation' },
 });
-
-/**
- * The registry as #410 found it (ADR-0232 결정 6), never edited: a key outside it was registered
- * by an M15 rule's PR, and the test of the three risk stages below asks it to declare itself.
- */
-const REGISTERED_BEFORE_M15_RULES: readonly string[] = [
-  'grant.start_coin',
-  'grant.regrant_threshold_coin',
-  'grant.regrant_amount_coin',
-  'grant.regrant_wait_hours',
-  'grant.regrant_period_days',
-  'grant.regrant_period_limit',
-  'grant.regrant_total_cap_coin',
-  'market.lead_close_gap',
-  'market.dispute_window',
-  'order.accepting',
-  'order.rate_limit',
-  'order.price_protection_ticks',
-  'market_maker.default_budget_coin',
-  'market_maker.default_max_loss_coin',
-  'market_maker.default_b',
-  'market_maker.default_levels',
-  'market_maker.default_quantity',
-  'market_maker.default_safety_ticks',
-  'market_maker.reduce_at_bp',
-  'market_maker.halt_at_bp',
-  'market_maker.reduce_ratio_bp',
-  'market_maker.concentration_top_n',
-  'trading_anomaly.pair_min_fills',
-  'trading_anomaly.pair_window_seconds',
-  'trading_anomaly.pair_lookback_seconds',
-  'trading_anomaly.round_trip_min_pairs',
-  'trading_anomaly.round_trip_window_seconds',
-  'trading_anomaly.round_trip_lookback_seconds',
-  'price_alert.threshold_pp',
-  'price_alert.interval_hours',
-  'retention.consent_records',
-  'retention.phone_verification_records',
-  'retention.deleted_posts',
-  'retention.moderation_records',
-  'retention.removed_profile_items',
-  'retention.market_proposals',
-  'retention.notifications',
-  'retention.market_visits',
-  'retention.expired_sessions',
-];
 
 describe('release settings registry', () => {
   it('ships the items the issues that use them registered: the start grant (#70), the re-grant (#74), the lead-close gap (#22), the dispute window (#152), the order intake, rate limit and price-protection width (#119), the price alerts’ two (#146) and the retention periods (#184, #77)', () => {
@@ -159,19 +121,18 @@ describe('release settings registry', () => {
       // 주문 접수·주문 속도 제한·가격 보호 폭 표준값 (#119, ADR-0107 결정 1 #177 2·9항, 결정 3).
       'order.accepting',
       'reconciliation.auto_pause',
+      'admin_alert.outbound',
       'order.rate_limit',
       'order.price_protection_ticks',
       'market_maker.default_budget_coin',
       'market_maker.default_max_loss_coin',
       'market_maker.default_b',
-      'market_maker.default_levels',
       'market_maker.default_quantity',
       'market_maker.default_safety_ticks',
-      // 공급 상한 표준값 둘 (#411, ADR-0235): beside the six liquidity standard values they join.
+      // 공급 상한 표준값 둘 (#411, ADR-0235): beside the five liquidity standard values they join.
       'market_maker.default_supply_increase_cap',
       'market_maker.default_supply_decrease_cap',
       'market_maker.default_trial_cap',
-      'market_maker.use_planned_risk',
       'market_maker.max_funded_markets',
       'market_maker.max_allocated_coin',
       'market_maker.max_reserved_loss_coin',
@@ -248,17 +209,102 @@ describe('release settings registry', () => {
     ]);
   });
 
-  it('registers Claude generation without a switch, model or spending defaults (#432)', () => {
+  it('gives every item a launch value its schema takes, except the order intake', () => {
+    expect(
+      Object.fromEntries([...RELEASE_SETTINGS.values()].map((d) => [d.key, d.launch])),
+    ).toEqual({
+      'grant.start_coin': 1_000,
+      'grant.regrant_threshold_coin': 100,
+      'grant.regrant_amount_coin': 500,
+      'grant.regrant_wait_hours': 72,
+      'grant.regrant_period_days': 30,
+      'grant.regrant_period_limit': 2,
+      'grant.regrant_total_cap_coin': 2_000,
+      'market.lead_close_gap': 60,
+      'market.dispute_window': 1_440,
+      // Opened by an action of its own, last (docs/LAUNCH-CHECKLIST.md).
+      'order.accepting': undefined,
+      'reconciliation.auto_pause': true,
+      'admin_alert.outbound': true,
+      'order.rate_limit': 20,
+      'order.price_protection_ticks': 5,
+      'market_maker.default_budget_coin': '40000',
+      'market_maker.default_max_loss_coin': '10000',
+      'market_maker.default_b': 200,
+      'market_maker.default_quantity': 20,
+      'market_maker.default_safety_ticks': 1,
+      'market_maker.default_supply_increase_cap': 20,
+      'market_maker.default_supply_decrease_cap': 100,
+      'market_maker.default_trial_cap': 5,
+      'market_maker.max_funded_markets': 1,
+      'market_maker.max_allocated_coin': 120_000,
+      'market_maker.max_reserved_loss_coin': 30_000,
+      'market_maker.loss_budget_coin': 30_000,
+      'market_maker.protection_window_seconds': 60,
+      'market_maker.protection_min_qty': 30,
+      'market_maker.protection_bias_bp': 8_000,
+      'market_maker.protection_loss_coin': 3_500,
+      'market_maker.protection_hold_seconds': 3,
+      'market_maker.trial_window_seconds': 60,
+      'market_maker.trial_min_qty': 10,
+      'market_maker.trial_bias_bp': 4_000,
+      'market_maker.reduce_at_bp': 7_000,
+      'market_maker.halt_at_bp': 9_000,
+      'market_maker.reduce_ratio_bp': 5_000,
+      'market_maker.concentration_top_n': 5,
+      'realtime.bot_order_ttl_seconds': 10,
+      'realtime.bot_order_renew_seconds': 5,
+      'realtime.recalc_batch_ms': 250,
+      'trading_anomaly.pair_min_fills': 2,
+      'trading_anomaly.pair_window_seconds': 604_800,
+      'trading_anomaly.pair_lookback_seconds': 604_800,
+      'trading_anomaly.round_trip_min_pairs': 2,
+      'trading_anomaly.round_trip_window_seconds': 600,
+      'trading_anomaly.round_trip_lookback_seconds': 604_800,
+      'price_alert.threshold_pp': 10,
+      'price_alert.interval_hours': 24,
+      'claude.enabled': true,
+      'claude.model': 'claude-opus-5-5',
+      'claude.daily_usd': 5,
+      'claude.monthly_usd': 150,
+      'claude.daily_draft_limit': 10,
+      'retention.consent_records': 1_095,
+      'retention.phone_verification_records': 30,
+      'retention.deleted_posts': 90,
+      'retention.moderation_records': 90,
+      'retention.removed_profile_items': 90,
+      'retention.market_proposals': 30,
+      'retention.notifications': 30,
+      'retention.market_visits': 84,
+      'retention.expired_sessions': 30,
+    });
+    // The privacy policy states the same periods.
+    for (const period of RETENTION_PERIODS) {
+      expect(RETENTION_PERIOD_SETTINGS[period].launch, period).toBe(POLICY_RETENTION_DAYS[period]);
+    }
+  });
+
+  it('starts only the five Claude items with the launch value in force, all within the monthly cap (#432)', () => {
+    const inForce = [...RELEASE_SETTINGS.values()].filter((d) => d.inForceUnset);
+    expect(inForce).toEqual([
+      ...Object.values(CLAUDE_GENERATION_SETTINGS),
+      CLAUDE_DAILY_DRAFT_LIMIT,
+    ]);
+    const { dailyUsd, monthlyUsd } = CLAUDE_GENERATION_SETTINGS;
+    expect(dailyUsd.launch! * 30).toBe(monthlyUsd.launch);
+    for (const definition of RELEASE_SETTINGS.values()) {
+      const { key } = definition;
+      expect(readReleaseSetting(RELEASE_SETTINGS, definition, undefined), key).toEqual(
+        inForce.includes(definition)
+          ? { key, status: 'approved', value: definition.launch }
+          : { key, status: 'undecided', value: null },
+      );
+    }
+  });
+
+  it('registers the Claude switch, model and budgets (#432)', () => {
     for (const definition of Object.values(CLAUDE_GENERATION_SETTINGS)) {
       expect(RELEASE_SETTINGS.get(definition.key)).toBe(definition);
-      expect(
-        readReleaseSetting<ReleaseSettingValue>(RELEASE_SETTINGS, definition, undefined),
-      ).toEqual({
-        key: definition.key,
-        status: 'undecided',
-        value: null,
-      });
-      expect(definition.approval).toEqual({ group: 'claude' });
     }
     const { enabled, model } = CLAUDE_GENERATION_SETTINGS;
     for (const value of [true, false]) expect(enabled.schema.parse(value)).toBe(value);
@@ -269,16 +315,10 @@ describe('release settings registry', () => {
     expect(model.schema.safeParse('claude-sonnet-5-5').success).toBe(false);
   });
 
-  it('registers a separate, initially undecided count for general issue drafts (#441)', () => {
+  it('registers a separate count for general issue drafts (#441)', () => {
     const limit = CLAUDE_DAILY_DRAFT_LIMIT;
     expect(RELEASE_SETTINGS.get('claude.daily_draft_limit')).toBe(limit);
     expect(Object.values(CLAUDE_GENERATION_SETTINGS)).not.toContain(limit);
-    expect(readReleaseSetting(RELEASE_SETTINGS, limit, undefined)).toEqual({
-      key: limit.key,
-      status: 'undecided',
-      value: null,
-    });
-    expect(limit.approval).toEqual({ group: 'claude' });
     expect(releaseSettingValueJsonSchema(limit)).toMatchObject({
       type: 'integer',
       minimum: 1,
@@ -308,29 +348,6 @@ describe('release settings registry', () => {
       for (const value of ['1', true, 0, -1, 0.001, 1.001, 1_000_000_000.01, Infinity, NaN]) {
         expect(definition.schema.safeParse(value).success).toBe(false);
       }
-    }
-  });
-
-  it('keeps the planned-risk switch undecided until an explicit boolean is recorded (#412)', () => {
-    const definition = MARKET_MAKER_USE_PLANNED_RISK_SETTING;
-    expect(RELEASE_SETTINGS.get('market_maker.use_planned_risk')).toBe(definition);
-    expect(releaseSettingValueJsonSchema(definition)).toMatchObject({ type: 'boolean' });
-    expect(readReleaseSetting(RELEASE_SETTINGS, definition, undefined)).toEqual({
-      key: definition.key,
-      status: 'undecided',
-      value: null,
-    });
-    for (const status of ['proposal', 'test', 'approved'] as const) {
-      for (const value of [true, false]) {
-        expect(readReleaseSetting(RELEASE_SETTINGS, definition, { status, value })).toEqual({
-          key: definition.key,
-          status,
-          value,
-        });
-      }
-    }
-    for (const value of ['true', 'false', 0, 1, '', null]) {
-      expect(definition.schema.safeParse(value).success).toBe(false);
     }
   });
 
@@ -464,7 +481,6 @@ describe('release settings registry', () => {
     for (const value of [0, -1, 25, 1.5, '5', null]) {
       expect(accepts(PRICE_ALERT_INTERVAL_SETTING, value), String(value)).toBe(false);
     }
-    // Undecided until two admins enter both (146-13): no value anywhere in the code.
     for (const definition of Object.values(PRICE_ALERT_SETTINGS)) {
       expect(readReleaseSetting(RELEASE_SETTINGS, definition, undefined)).toEqual({
         key: definition.key,
@@ -517,7 +533,7 @@ describe('release settings registry', () => {
     }
   });
 
-  it('starts all six liquidity suggestions undecided and validates explicit values without numeric Coin rounding', () => {
+  it('starts all five liquidity suggestions undecided and validates explicit values without numeric Coin rounding', () => {
     const defs = MARKET_LIQUIDITY_DEFAULT_SETTINGS;
     for (const definition of Object.values(defs)) {
       expect(
@@ -539,10 +555,9 @@ describe('release settings registry', () => {
     for (const value of [0, -1, Number.MIN_VALUE, Number.MAX_VALUE, Infinity])
       expect(defs.b.schema.safeParse(value).success).toBe(false);
     expect(defs.safetyTicks.schema.parse(0)).toBe(0);
-    expect(defs.levels.schema.safeParse(0).success).toBe(false);
     expect(defs.quantity.schema.parse(1_000_000)).toBe(1_000_000);
     expect(defs.quantity.schema.safeParse(1_000_001).success).toBe(false);
-    for (const definition of [defs.levels, defs.quantity, defs.safetyTicks]) {
+    for (const definition of [defs.quantity, defs.safetyTicks]) {
       for (const value of [-1, 1.5, '2', Number.MAX_SAFE_INTEGER + 1])
         expect(definition.schema.safeParse(value).success).toBe(false);
     }
@@ -594,12 +609,10 @@ describe('release settings registry', () => {
     // 1: the reports a withdrawn member received go too; 3: a hidden item is emptied, kept hidden.
     expect(moderation.description).toContain('탈퇴한 회원이 받은 신고와 조치');
     expect(moderation.description).toContain('숨긴 채로 남은 것은 지운 원문처럼 내용을 비우고');
-    // 12: what a pending account restriction request cites waits for its decision — a condition of
-    // its own beside a pending report's (4), not a kind of request.
-    expect(deleted.description).toContain('결정을 기다리는 계정 제한 요청이 근거로 든');
-    expect(deleted.description).toContain('처리 중인 신고가 있는 글·댓글과 결정을 기다리는');
-    expect(deleted.description).toContain('신고가 처리되거나 요청이 결정·철회될 때까지');
-    expect(deleted.description).not.toContain('신고가 있거나 결정을 기다리는');
+    // 4: what a pending report is about waits for its processing.
+    expect(deleted.description).toContain(
+      '처리 중인 신고가 있는 글·댓글의 것은 신고가 처리될 때까지',
+    );
     // (2차) 2: the hidden item's edit history goes with its content, under the 신고·제재 period —
     // and the edit history's own item says so too, whatever its own status and value: the rule at
     // its end (only an approved value deletes) does not hold it back.
@@ -705,7 +718,7 @@ describe('release settings registry', () => {
     }
   });
 
-  it('names the expired sessions’ period as the owner set it: every account’s sessions, from their expiry, in the retention group’s rule (#339, ADR-0181, 339-1, 339-2)', () => {
+  it('names the expired sessions’ period as the owner set it: every account’s sessions, from their expiry, kept with the retention items (#339, ADR-0181, 339-1)', () => {
     const definition = RETENTION_PERIOD_SETTINGS.expired_sessions;
     expect(definition).toBe(EXPIRED_SESSIONS_RETENTION_SETTING);
     expect(definition).toMatchObject({
@@ -715,8 +728,6 @@ describe('release settings registry', () => {
     });
     expect(RELEASE_SETTINGS.get('retention.expired_sessions')).toBe(definition);
     expect([...RELEASE_SETTINGS.keys()].at(-1)).toBe('retention.expired_sessions');
-    // 339-2: the other retention periods' approval rule.
-    expect(definition.approval).toEqual(RETENTION_PERIOD_SETTINGS.notifications.approval);
     // Counted from the session's expiry (339-1); a sign-out and a closure delete at once.
     expect(definition.description).toContain(
       '모든 계정의 로그인 세션(접속 주소·브라우저)을 만료 시각부터 이 기간이 지나면 지운다(#339)',
@@ -777,7 +788,7 @@ describe('release settings registry', () => {
     });
     // Where the owner enters it, it says what an undecided gap does and that no draft is refused.
     const { description } = LEAD_CLOSE_GAP_SETTING;
-    expect(description).toContain('설계 제안 60분');
+    expect(description).toContain('출시 값 60분');
     expect(description).toContain(
       '미정이면 발표 예정 시각이 있는 시장은 선행 마감을 통과하지 못해 검수 제출할 수 없다',
     );
@@ -827,7 +838,7 @@ describe('release settings registry', () => {
     });
     // Where the owner enters it, it says what the value fixes and what an undecided one does.
     const { description } = DISPUTE_WINDOW_SETTING;
-    expect(description).toContain('설계 제안 1,440분 = 24시간');
+    expect(description).toContain('출시 값 1,440분 = 24시간');
     expect(description).toContain('모든 시장에 같은 값이다');
     expect(description).toContain('승인할 때 이 값을 읽어 그 시장의 이의 기한을 고정하고');
     expect(description).toContain('이미 공개한 시장의 기한은 그대로다');
@@ -888,7 +899,17 @@ describe('release settings registry', () => {
     const { description } = ORDER_ACCEPTING_SETTING;
     expect(description).toContain('미정이거나 거짓이면 새 주문을 운영 마켓메이커의 것까지');
     expect(description).toContain('주문 행 없이 거절');
-    expect(description).toContain('정산의 대기 주문 확인(#126)과 장부 대사(#93)');
+    expect(description).toContain('첫 시장이 열린 것을 확인한 뒤 마지막에 연다.');
+  });
+
+  it('sends admin alerts only on a value of true, whatever the status', () => {
+    const flag = ADMIN_ALERT_OUTBOUND_SETTING;
+    expect(RELEASE_SETTINGS.get('admin_alert.outbound')).toBe(flag);
+    expect(flag).toMatchObject({ label: '관리자 알림 발송', unit: null });
+    for (const value of ['true', 1, 0, null])
+      expect(flag.schema.safeParse(value).success, String(value)).toBe(false);
+    expect(flag.description).toContain('긴급 알림은 문자, 정기 알림은 이메일이다');
+    expect(flag.description).toContain('거짓이거나 미정이면 보내지 않고');
   });
 
   it('takes the order rate limit per account per minute, 1 to 1,000 (#119, #177 9항)', () => {
@@ -899,7 +920,7 @@ describe('release settings registry', () => {
       expect(accepts(value), String(value)).toBe(false);
     }
     const { description } = ORDER_RATE_LIMIT_SETTING;
-    expect(description).toContain('시험값 20');
+    expect(description).toContain('출시 값 20');
     expect(description).toContain('취소는 세지 않는다');
     expect(description).toContain('운영 마켓메이커는 세지 않는다');
     expect(description).toContain('미정이면 계정 제한 없이 접속 주소마다 1분 100회 제한만');
@@ -918,7 +939,7 @@ describe('release settings registry', () => {
       expect(accepts(value), String(value)).toBe(false);
     }
     const { description } = PRICE_PROTECTION_TICKS_SETTING;
-    expect(description).toContain('시험값 5');
+    expect(description).toContain('출시 값 5');
     expect(description).toContain('시장을 만들 때 이 값을 시장에 복사하고');
     expect(description).toContain('검수부터 그 시장의 값이 잠긴다');
     expect(description).toContain('미정이면 값이 없는 시장을 검수 제출할 수 없다');
@@ -946,17 +967,15 @@ describe('release settings registry', () => {
     expect(() => defineReleaseSetting({ ...hours, label: ' ' })).toThrow(/label/);
     expect(() => defineReleaseSetting({ ...hours, description: '' })).toThrow(/description/);
     expect(() => defineReleaseSetting({ ...hours, unit: '' })).toThrow(/unit/);
-    // Every item names who changes it (#331, ADR-0175).
-    for (const approval of [
-      undefined,
-      { group: 'economic' },
-      { group: 'observation', reduce: 'lower' },
-      { group: 'retention', reduce: 'down', undecided: 'stop' },
-    ]) {
-      expect(() => defineReleaseSetting({ ...hours, approval } as unknown as typeof hours)).toThrow(
-        /approval rule/,
-      );
+    // A launch value is used without a check of its own, so a bad one never registers.
+    for (const launch of [0, 1.5, '24', null, false]) {
+      const definition = { ...hours, launch } as unknown as typeof hours;
+      expect(() => defineReleaseSetting(definition)).toThrow(/launch value/);
+      expect(() => defineReleaseSettings([definition])).toThrow(/launch value/);
     }
+    expect(() => defineReleaseSetting({ ...hours, inForceUnset: true })).toThrow(
+      /no launch value to have in force/,
+    );
   });
 
   it('records an independent trial contract limit without a fallback (#420)', () => {
@@ -970,27 +989,15 @@ describe('release settings registry', () => {
       expect(def.schema.safeParse(value).success).toBe(false);
   });
 
-  it('holds the opening and stops the bot on a 미정 key of the three risk stages only (ADR-0124 결정 4, #410 ADR-0232)', () => {
-    // The keys whose 미정 or wrong combination holds the opening and stops bot quotes: the three.
-    const halting = [
+  it('lists every value a bot needs before it starts', () => {
+    const required = Object.values(MARKET_MAKER_REQUIRED_SETTINGS);
+    expect(required.map((definition) => definition.key)).toEqual([
       'market_maker.reduce_at_bp',
       'market_maker.halt_at_bp',
       'market_maker.reduce_ratio_bp',
-    ];
-    expect(MARKET_MAKER_STAGE_SETTINGS.map((definition) => definition.key)).toEqual(halting);
-    // Every key registered after #410 is an M15 key, whatever its name (ADR-0215 결정 7's names
-    // are working names), and keeps today's behaviour while 미정 (M15-D6): a PR that registers
-    // one adds it to M15_KEEPS_TODAY, never to the three — and a per-market or per-quote M15
-    // rule reads it only for a market with the M15 운영 규칙 표시 (`runsM15Rules`).
-    const M15_KEEPS_TODAY: readonly string[] = [
-      // #423: no additional pause while undecided. ADR-0119 remains in effect.
-      'reconciliation.auto_pause',
-      // #411 (ADR-0235): read only when a marked version is saved; 미정 → no caps, today's plan.
-      'market_maker.default_supply_increase_cap',
-      'market_maker.default_supply_decrease_cap',
-      'market_maker.default_trial_cap',
-      // #412: missing or disabled keeps the holdings-based stage.
-      'market_maker.use_planned_risk',
+      'realtime.bot_order_ttl_seconds',
+      'realtime.bot_order_renew_seconds',
+      'realtime.recalc_batch_ms',
       'market_maker.max_funded_markets',
       'market_maker.max_allocated_coin',
       'market_maker.max_reserved_loss_coin',
@@ -1003,50 +1010,31 @@ describe('release settings registry', () => {
       'market_maker.trial_window_seconds',
       'market_maker.trial_min_qty',
       'market_maker.trial_bias_bp',
-      // #424: a bot order has no expiry unless approved and its market marked (ADR-0215 I-6).
-      'realtime.bot_order_ttl_seconds',
-      'realtime.bot_order_renew_seconds',
-      'realtime.recalc_batch_ms',
-      // #432: missing generation controls disable only Claude, never market maker quotes.
-      'claude.enabled',
-      'claude.model',
-      'claude.daily_usd',
-      'claude.monthly_usd',
-      'claude.daily_draft_limit',
-    ];
+    ]);
+    for (const definition of required) {
+      expect(RELEASE_SETTINGS.get(definition.key), definition.key).toBe(definition);
+      expect(definition.launch, definition.key).toBeDefined();
+      expect(definition.description, definition.key).toContain(
+        '미정이면 개장·재개와 봇 호가를 멈춘다.',
+      );
+    }
+    // A change of any of them, or of the order intake, makes the bot plan again.
+    expect(MARKET_MAKER_PLAN_SETTINGS).toEqual([...required, ORDER_ACCEPTING_SETTING]);
+    for (const definition of MARKET_MAKER_TIMING_SETTINGS) expect(required).toContain(definition);
+    // The rest of the market maker's items fill a form or the metrics: each version has its own
+    // liquidity values, and the concentration is an observation.
     expect(
-      [...RELEASE_SETTINGS.keys()].filter((key) => !REGISTERED_BEFORE_M15_RULES.includes(key)),
-    ).toEqual([...M15_KEEPS_TODAY]);
-    expect([
-      RECONCILIATION_AUTO_PAUSE_SETTING.key,
-      ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map((d) => d.key),
-      MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING.key,
-      MARKET_MAKER_USE_PLANNED_RISK_SETTING.key,
-      MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING.key,
-      MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING.key,
-      MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING.key,
-      MARKET_MAKER_LOSS_BUDGET_COIN_SETTING.key,
-      ...Object.values(MARKET_MAKER_PROTECTION_SETTINGS).map((d) => d.key),
-      ...Object.values(MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS).map((d) => d.key),
-      BOT_ORDER_TTL_SECONDS_SETTING.key,
-      BOT_ORDER_RENEW_SECONDS_SETTING.key,
-      RECALC_BATCH_MS_SETTING.key,
-      ...Object.values(CLAUDE_GENERATION_SETTINGS).map((d) => d.key),
-      CLAUDE_DAILY_DRAFT_LIMIT.key,
-    ]).toEqual(M15_KEEPS_TODAY);
-    // Of the keys before it, the market maker ones other than the three keep today's behaviour
-    // too: the six liquidity suggestions fill only an empty form (#72) and the concentration is
-    // an observation (#182).
-    const keepsToday = [
-      ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS).map((definition) => definition.key),
-      MARKET_MAKER_CONCENTRATION_TOP_N_SETTING.key,
-    ];
-    expect(
-      REGISTERED_BEFORE_M15_RULES.filter(
-        (key) => /^(market_maker|realtime)\./.test(key) && !halting.includes(key),
-      ).sort(),
-    ).toEqual([...keepsToday].sort());
-    expect([...keepsToday, ...M15_KEEPS_TODAY].filter((key) => halting.includes(key))).toEqual([]);
+      [...RELEASE_SETTINGS.values()].filter(
+        ({ key }) =>
+          /^(market_maker|realtime)\./.test(key) &&
+          !required.some((definition) => definition.key === key),
+      ),
+    ).toEqual([
+      ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS),
+      ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS),
+      MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
+      MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
+    ]);
   });
 
   it('records the change as its own admin action type', () => {
@@ -1102,7 +1090,6 @@ describe('parseReleaseSettingChange', () => {
       unit: null,
       description: '시험용 항목(아무 JSON)',
       schema: z.json() as z.ZodType<ReleaseSettingValue>,
-      approval: { group: 'observation' },
     });
     for (const [value, path, message] of [
       [NUL, ['value'], JSONB_NUL_MESSAGE],
@@ -1250,21 +1237,104 @@ describe('readReleaseSetting', () => {
   });
 });
 
+describe('launch values', () => {
+  const waiting = defineReleaseSetting({ ...hours, key: 'test.waiting', launch: 24 });
+  const inForce = defineReleaseSetting({ ...waiting, key: 'test.in_force', inForceUnset: true });
+
+  it('waits for the launch action, unless the item has it in force from the start', () => {
+    const undecided = { status: 'undecided', value: null };
+    expect(releaseSettingState(hours, undefined)).toEqual(undecided);
+    expect(releaseSettingState(waiting, undefined)).toEqual(undecided);
+    expect(releaseSettingState(inForce, undefined)).toEqual({ status: 'approved', value: 24 });
+    // A key no longer registered.
+    expect(releaseSettingState(undefined, undefined)).toEqual(undecided);
+  });
+
+  it('never replaces a stored row, one set to 미정 included', () => {
+    const registry = defineReleaseSettings([inForce]);
+    for (const stored of [
+      { status: 'undecided', value: null },
+      { status: 'approved', value: 12 },
+      { status: 'test', value: 24 },
+    ] as const) {
+      expect(releaseSettingState(inForce, stored)).toEqual(stored);
+      expect(readReleaseSetting(registry, inForce, stored)).toEqual({
+        key: inForce.key,
+        ...stored,
+      });
+    }
+  });
+
+  it('refuses a first change that keeps a value in force, and takes any other', () => {
+    const before = releaseSettingState(inForce, undefined);
+    expect(isReleaseSettingUnchanged(before, { status: 'approved', value: 24 })).toBe(true);
+    for (const after of [
+      { status: 'approved', value: 25 },
+      { status: 'test', value: 24 },
+      { status: 'undecided', value: null },
+    ] as const) {
+      expect(isReleaseSettingUnchanged(before, after)).toBe(false);
+    }
+  });
+
+  it('tells a value in force from one an admin entered by its missing change time', () => {
+    const updatedAt = '2027-01-01T00:00:00.000Z';
+    expect(holdsLaunchValue({ status: 'approved', updatedAt: null })).toBe(true);
+    expect(holdsLaunchValue({ status: 'approved', updatedAt })).toBe(false);
+    expect(holdsLaunchValue({ status: 'undecided', updatedAt: null })).toBe(false);
+  });
+
+  it('is set by the launch action only while the item is 미정', () => {
+    expect(awaitsLaunchValue({ status: 'undecided', launchValue: 24 })).toBe(true);
+    // `false` and 0 are values.
+    expect(awaitsLaunchValue({ status: 'undecided', launchValue: false })).toBe(true);
+    expect(awaitsLaunchValue({ status: 'undecided', launchValue: null })).toBe(false);
+    for (const status of ['proposal', 'test', 'approved'] as const)
+      expect(awaitsLaunchValue({ status, launchValue: 24 })).toBe(false);
+  });
+
+  it('names each confirmed item once, with the revision on screen', () => {
+    const body = {
+      reason: '출시 값 입력',
+      expectedAccountId: 'admin-1',
+      settings: [
+        { key: 'grant.start_coin', expectedUpdatedAt: null },
+        { key: 'order.rate_limit', expectedUpdatedAt: '2027-01-01T00:00:00.000Z' },
+      ],
+    };
+    expect(applyLaunchValuesBodySchema.parse(body)).toEqual(body);
+    for (const bad of [
+      { ...body, settings: [] },
+      { ...body, settings: [body.settings[0], body.settings[0]] },
+      { ...body, settings: [{ key: 'grant.start_coin' }] },
+      { ...body, settings: [{ ...body.settings[0], value: 5 }] },
+      { ...body, reason: ' ' },
+      { ...body, expectedAccountId: undefined },
+    ])
+      expect(applyLaunchValuesBodySchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+  });
+});
+
 describe('DTO schemas', () => {
-  it('keeps the observed timing revision distinct from no row or an omitted revision', () => {
+  it('requires the revision on screen, null for an item never changed', () => {
     const body = { status: 'undecided', reason: '갱신 중지', expectedAccountId: 'admin-1' };
     for (const expectedUpdatedAt of [null, '2026-12-16T01:02:03.456Z'])
       expect(releaseSettingChangeBodySchema.parse({ ...body, expectedUpdatedAt })).toEqual({
         ...body,
         expectedUpdatedAt,
       });
-    expect(releaseSettingChangeBodySchema.parse(body)).toEqual(body);
-    expect(
-      releaseSettingChangeBodySchema.safeParse({ ...body, expectedUpdatedAt: '1' }).success,
-    ).toBe(false);
+    for (const bad of [body, { ...body, expectedUpdatedAt: '1' }])
+      expect(
+        releaseSettingChangeBodySchema.safeParse(bad).error?.issues.map(({ path }) => path),
+      ).toEqual([['expectedUpdatedAt']]);
   });
   it('requires a trimmed, non-empty reason of at most 500 characters', () => {
-    const body = { status: 'test', value: 24, expectedAccountId: 'admin-1' };
+    const body = {
+      status: 'test',
+      value: 24,
+      expectedAccountId: 'admin-1',
+      expectedUpdatedAt: null,
+    };
     expect(
       releaseSettingChangeBodySchema.parse({ ...body, reason: '  시뮬레이션 반영  ' }),
     ).toEqual({
@@ -1279,6 +1349,7 @@ describe('DTO schemas', () => {
         status: 'final',
         reason: 'x',
         expectedAccountId: 'admin-1',
+        expectedUpdatedAt: null,
       }).success,
     ).toBe(false);
   });
@@ -1288,12 +1359,18 @@ describe('DTO schemas', () => {
       status: 'test',
       value: 24,
       reason: '시뮬레이션 반영',
+      expectedUpdatedAt: null,
     });
     expect(parsed.error?.issues.map(({ path }) => path)).toEqual([['expectedAccountId']]);
   });
 
   it('refuses a reason jsonb cannot hold, naming the reason (Codex #201)', () => {
-    const body = { status: 'test', value: 24, expectedAccountId: 'admin-1' };
+    const body = {
+      status: 'test',
+      value: 24,
+      expectedAccountId: 'admin-1',
+      expectedUpdatedAt: null,
+    };
     for (const [reason, message] of [
       [NUL, JSONB_NUL_MESSAGE],
       [`  ${NUL}  `, JSONB_NUL_MESSAGE],

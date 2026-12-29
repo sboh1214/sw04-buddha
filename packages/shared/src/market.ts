@@ -50,10 +50,13 @@ import {
   marketTradingRejectReason,
   priceProtectionTicksSchema,
 } from './orders.js';
-import { adminMarketCancelStateSchema } from './market-cancel.js';
 import { adminMarketPauseStateSchema } from './market-pause.js';
 import { adminMarketReviewSchema } from './market-review.js';
-import { marketRuleItemsSchema } from './market-rules.js';
+import {
+  marketLongDelayDaysSchema,
+  marketRuleItemsSchema,
+  storableInstantSchema,
+} from './market-rules.js';
 import {
   adminMarketSupplementSchema,
   adminRuleVersionSchema,
@@ -62,6 +65,7 @@ import {
 } from './market-supplement.js';
 import { marketTimesSchema } from './market-times.js';
 import { marketTagsSchema } from './tags.js';
+import { TIME_ZONE_MAX_LENGTH } from './time-zone.js';
 import {
   type MarketStatus,
   type Outcome,
@@ -73,7 +77,6 @@ import {
   orderRejectReasonSchema,
   orderStatusSchema,
   outcomeSchema,
-  priceTickTriggerSchema,
   settlementStepSchema,
   settlementStepStatusSchema,
   timeInForceSchema,
@@ -95,6 +98,19 @@ import {
 const priceSchema = z.number().int().min(PRICE_MIN).max(PRICE_MAX);
 const bpSchema = z.number().int().min(0).max(BP_MAX);
 const countSchema = z.number().int().min(0);
+
+/**
+ * The rule items and times every market from SCHEDULED on has: the approval requires them and
+ * `markets_approved_terms_check` holds them, so a public read carries no null for one.
+ */
+const approvedTerms = {
+  description: z.string(),
+  eventDeadline: storableInstantSchema,
+  longDelayDays: marketLongDelayDaysSchema,
+  scheduledOpenAt: storableInstantSchema,
+  scheduledJudgementAt: storableInstantSchema,
+  judgementTimeZone: z.string().max(TIME_ZONE_MAX_LENGTH),
+};
 
 // ---- categories ---------------------------------------------------------------------
 /**
@@ -168,7 +184,7 @@ const marketSummaryFields = {
   /**
    * 시장가격의 갱신시각 (ADR-0107 결정 4 #121 '대표 시장가격'): the last fill's server time. Null
    * exactly when `lastPrice` is ('체결 없음'). Cards and the detail show '최근 체결 <절대 시각>'
-   * (the card since #61, ADR-0136; the detail header is #64's).
+   * (ADR-0136).
    */
   lastFillAt: z.iso.datetime().nullable(),
   /**
@@ -183,27 +199,24 @@ const marketSummaryFields = {
    * The 사용자 참여자 the card and the detail header show, 0 included (ADR-0061 decision 1, item
    * 4; #177 13항): the person accounts (the account-type rule, #115 — the 운영 마켓메이커 is out,
    * admins are in) with at least one fill in the market on either side, counted from the first
-   * one and never fewer — a full sell or a closure leaves it. The basis of 판정 이의's 자격
-   * (`hasMarketFill`, #173 6항): 0 is '사용자 체결 0건' only until #132 leaves abnormal fills out
-   * of it (#177 13항) — #20's CANCELLED counts every person's fill from the fills, abnormal or not
-   * (#177 14항, ADR-0107 결정 5), never this count.
+   * one — a full sell or a closure leaves it, and a fill an admin classified as abnormal is left
+   * out (#177 13항). So 0 is not '사용자 체결 0건': #20's CANCELLED counts every person's fill from
+   * the fills, abnormal or not (#177 14항, ADR-0107 결정 5), never this count.
    */
   traderCount: countSchema,
   statsRevision: statsRevisionSchema,
   closeAt: z.iso.datetime(),
   openAt: z.iso.datetime().nullable(),
   /**
-   * 예정 개장 시각 (#22, ADR-0098): the detail's own definition (`marketTimesSchema`), so a card
-   * and the detail read one value. Never changed by the open — `market-open.ts` writes `openAt`
-   * alone — so it stays the scheduled time after it. Null on a market made before #22 and on a
-   * draft saved without the times (a test factory's `blankTimes`). Carried in every public
-   * status, as the detail does; the card draws it only while the status is SCHEDULED (ADR-0135
-   * decision 2 A3, #61).
+   * 예정 개장 시각 (#22, ADR-0098): the detail's own definition (`approvedTerms`), so a card and
+   * the detail read one value. Never changed by the open — `market-open.ts` writes `openAt`
+   * alone — so it stays the scheduled time after it. Carried in every public status, as the detail
+   * does; the card draws it only while the status is SCHEDULED (ADR-0135 decision 2 A3, #61).
    */
-  scheduledOpenAt: marketTimesSchema.shape.scheduledOpenAt,
+  scheduledOpenAt: approvedTerms.scheduledOpenAt,
   /**
    * The judgement's result type (YES·NO·VOID, #174): null before a judgement publishes one and
-   * on a CANCELLED market (ADR-0093 decision 1 item 10). Set when another admin approves the
+   * on a CANCELLED market (ADR-0093 decision 1 item 10). Set when an admin approves the
    * judgement (CLOSED → PROVISIONAL, #152) — the provisional result is the judged one too
    * (ADR-0095 8-2) — and kept through its confirmation.
    */
@@ -212,9 +225,7 @@ const marketSummaryFields = {
    * The current judgement's version (#152, ADR-0103; `markets.judgement_version`): 1 from the
    * first approved judgement, one more per approved correction (#176, ADR-0105) — the one the
    * settlement follows (#126) and the one a 판정 이의 names (#175: refused as `stale_version`
-   * otherwise). Public since #175 (#173 item 13 makes the versions public). Null until a judgement
-   * is approved, and on a market the interim one-admin judgement resolved before #152 (D4: none
-   * was recorded for those).
+   * otherwise). Public (#173 item 13). Null until a judgement is approved.
    */
   judgementVersion: judgementVersionSchema.nullable(),
   /**
@@ -250,11 +261,10 @@ const marketSummaryFields = {
 };
 
 /**
- * List card: the row of `GET /markets` and of `GET /admin/markets`. No list-only DTO sits
- * beside it any more — the card sparkline that made one (`MarketListItem`, ADR-0030) is gone
- * (ADR-0062). The card (#61, ADR-0136) draws the price with `lastFillAt` ('최근 체결'), the
- * participants, the close and, while SCHEDULED, `scheduledOpenAt`. `volumeCoin` stays although
- * the card no longer shows it: the detail header and the admin screens do.
+ * List card: the row of `GET /markets` and of `GET /admin/markets`. The card (#61, ADR-0136) draws
+ * the price with `lastFillAt` ('최근 체결'), the participants, the close and, while SCHEDULED,
+ * `scheduledOpenAt`. `volumeCoin` is for the detail header and the admin screens: the card does not
+ * show it.
  */
 export const marketSummarySchema = z
   .object({
@@ -270,18 +280,14 @@ export const marketSummarySchema = z
   .meta({ id: 'MarketSummary' });
 export type MarketSummary = z.infer<typeof marketSummarySchema>;
 
-export const featuredMarketsSchema = z
-  .object({ items: z.array(marketSummarySchema).max(3) })
-  .meta({ id: 'FeaturedMarkets' });
-export type FeaturedMarkets = z.infer<typeof featuredMarketsSchema>;
-
 /** Home sections beside the paged list (#456, M15-D28). */
+export const HOME_FEATURED_LIMIT = 3;
 export const HOME_COMBINED_MARKET_LIMIT = 6;
 export const HOME_CLOSING_LIMIT = 6;
 export const HOME_SETTLED_LIMIT = 4;
 export const homeMarketsSchema = z
   .object({
-    featured: featuredMarketsSchema.shape.items,
+    featured: z.array(marketSummarySchema).max(HOME_FEATURED_LIMIT),
     closing: z.array(marketSummarySchema).max(HOME_CLOSING_LIMIT),
     settled: z.array(marketSummarySchema).max(HOME_SETTLED_LIMIT),
   })
@@ -301,7 +307,11 @@ export type MarketSuggestions = z.infer<typeof marketSuggestionsSchema>;
  * as badges. Admin-only.
  */
 export const adminMarketSummarySchema = marketSummarySchema
-  .extend({ openReadiness: adminMarketOpenReadinessSchema })
+  .extend({
+    /** The admin list holds drafts too, which may have none yet. */
+    scheduledOpenAt: marketTimesSchema.shape.scheduledOpenAt,
+    openReadiness: adminMarketOpenReadinessSchema,
+  })
   .meta({ id: 'AdminMarketSummary' });
 export type AdminMarketSummary = z.infer<typeof adminMarketSummarySchema>;
 
@@ -312,11 +322,10 @@ export type AdminMarketSummary = z.infer<typeof adminMarketSummarySchema>;
  */
 export const adminMarketOpeningBudgetSchema = z
   .object({
-    requiredCoin: coinAmountSchema.nullable(),
+    requiredCoin: coinAmountSchema,
     availableCoin: coinAmountSchema.nullable(),
     reason: z
       .enum([
-        'liquidity_missing',
         'treasury_missing',
         'treasury_inconsistent',
         'funds_inconsistent',
@@ -336,8 +345,11 @@ export const adminMarketOpeningsSchema = z
     asOf: z.iso.datetime(),
     markets: z.array(
       adminMarketSummarySchema
-        .pick({ id: true, title: true, scheduledOpenAt: true, closeAt: true, openReadiness: true })
-        .extend({ budget: adminMarketOpeningBudgetSchema }),
+        .pick({ id: true, title: true, closeAt: true, openReadiness: true })
+        .extend({
+          scheduledOpenAt: approvedTerms.scheduledOpenAt,
+          budget: adminMarketOpeningBudgetSchema,
+        }),
     ),
   })
   .meta({ id: 'AdminMarketOpenings' });
@@ -347,21 +359,21 @@ export type AdminMarketOpenings = z.infer<typeof adminMarketOpeningsSchema>;
  * Public detail (PLAN 7.1): no author, exposure or settlement steps — those are
  * `adminMarketSchema` only. The rule items (`marketRuleItemsSchema`, #23) and the market's times
  * and judgement time zone (`marketTimesSchema`, #22: the close is the summary's) are public in
- * every public status, signed in or not (N02 §2, N03 §4); cards carry only the scheduled open
- * (#61) and the close of them.
+ * every public status, signed in or not (N02 §2, N03 §4), those of `approvedTerms` never null;
+ * cards carry only the scheduled open (#61) and the close of them.
  */
 export const marketSchema = z
   .object({
     ...marketSummaryFields,
     ...marketRuleItemsSchema.shape,
     ...marketTimesSchema.shape,
+    ...approvedTerms,
     /**
      * The market's tags (#17), in the order the operator entered them, each as its tag's stored
      * spelling — the one it was first made with. The detail shows them, each a link to its
      * exact-match search; cards do not (ADR-0093 decision 2 #172 item 2). 1..5 once the
      * open-items check has passed (the review submission requires them, #78); a draft may have
-     * none, and so may a market opened before #17 deployed or a seed market an older seed
-     * inserted without them.
+     * none.
      */
     tags: z.array(z.string()),
     /**
@@ -373,8 +385,8 @@ export const marketSchema = z
     settledAt: z.iso.datetime().nullable(),
     /**
      * The current rule version (#80, ADR-0101; ADR-0093 decision 2 #172 items 6·7): 1 from the
-     * open, one more per approved supplement, and the version the judgement follows. Null before
-     * the open and on a market opened before #80 (D4: no versions were made for those).
+     * open, one more per approved supplement, and the version the judgement follows. Null exactly
+     * while the market has not opened (a SCHEDULED one, and one cancelled before its open).
      */
     ruleVersion: ruleVersionNumberSchema.nullable(),
     /**
@@ -396,9 +408,9 @@ export const marketSchema = z
     judgementDelay: marketJudgementDelaySchema.nullable(),
     /**
      * Before publication, the currently configured dispute window. Once published, the
-     * current judgement's fixed window. Null when unavailable, absent on older servers (#460).
+     * current judgement's fixed window. Null when unavailable (#460).
      */
-    disputeWindowMinutes: disputeWindowMinutesSchema.nullable().optional(),
+    disputeWindowMinutes: disputeWindowMinutesSchema.nullable(),
     /** Public judgement, pause, delay and dispute history, read in the detail snapshot (#24). */
     judgingRecord: marketJudgingRecordSchema,
     /**
@@ -440,8 +452,7 @@ export function isPublicMarketStatus(status: MarketStatus): status is PublicMark
 /**
  * `GET /markets?status=all`: every public status at once — the search screen's '모든 상태', which
  * it starts on (ADR-0061 decision 1, item 13; ADR-0066). A value of its own rather than an omitted
- * `status`, because omitted is `open` (the home's list, and every caller written before search):
- * the default stays what it was and "all" has to be asked for by name.
+ * `status`, because omitted is `open` (the home's list): "all" has to be asked for by name.
  */
 export const ALL_MARKET_STATUSES = 'all';
 export const MARKET_LIST_STATUSES = [...PUBLIC_MARKET_STATUSES, ALL_MARKET_STATUSES] as const;
@@ -644,9 +655,8 @@ export type PlaceOrderResult = z.infer<typeof placeOrderResultSchema>;
  * whether it was a pair mint or a trade (#177 4항).
  *
  * `realizedPnlCoin` (#124, ADR-0143): what this fill realised for the caller — net proceeds minus
- * the cost it released (N02 §8), negative for a sale below cost — on a sell whose record exists.
- * null on a buy, and on a sell with no record (one made before the records that the backfill
- * left out): never the other side's figure, and never a start grant or a regrant (N04 §3).
+ * the cost it released (N02 §8), negative for a sale below cost — on a sell; null on a buy. Never
+ * the other side's figure, and never a start grant or a regrant (N04 §3).
  */
 export const myFillSchema = z
   .object({
@@ -670,7 +680,6 @@ export type MyFill = z.infer<typeof myFillSchema>;
 
 /** `GET /me/orders`'s filter: the live ones (대기·부분 체결) or the ended ones; omitted = all. */
 export const MY_ORDER_STATES = ['live', 'ended'] as const;
-export type MyOrderState = (typeof MY_ORDER_STATES)[number];
 
 /**
  * `GET /me/orders` (no `.meta`: query DTO): newest first by arrival, rejected orders included;
@@ -765,11 +774,10 @@ export const fillSchema = z
   .meta({ id: 'Fill' });
 export type Fill = z.infer<typeof fillSchema>;
 
-/** What a public fill is made of: a `fills` row (@buddha/db `FillRow`) satisfies it. */
+/** What a public fill is made of: a `fills` row with its id as text. */
 export interface PublicFillFacts {
-  readonly id: number | bigint | string;
-  /** Exact bigserial projected beside the legacy number by the order intake. */
-  readonly idText?: string;
+  /** The bigserial as decimal text: as a number, two ids past 2^53 could read alike. */
+  readonly id: string;
   readonly outcome: Outcome;
   readonly priceCoin: number;
   readonly yesPriceCoin: number;
@@ -785,7 +793,7 @@ export interface PublicFillFacts {
  */
 export function publicFill(fill: PublicFillFacts): Fill {
   return {
-    id: fill.idText ?? String(fill.id),
+    id: fill.id,
     outcome: fill.outcome,
     priceCoin: fill.priceCoin,
     yesPriceCoin: fill.yesPriceCoin,
@@ -880,9 +888,9 @@ export const orderBookSchema = z
   .object({
     marketId: z.uuid(),
     /** DB transaction start, before the snapshot. Windows may overlap even on distinct reads. */
-    readStartedAt: z.iso.datetime().optional(),
-    /** DB clock used for this read's close and expiry checks. Absent on earlier servers. */
-    asOf: z.iso.datetime().optional(),
+    readStartedAt: z.iso.datetime(),
+    /** DB clock used for this read's close and expiry checks. */
+    asOf: z.iso.datetime(),
     marketRejectReason: z.enum(MARKET_STATUS_REJECT_REASONS).nullable(),
     contracts: z.array(orderBookContractSchema).length(2),
   })
@@ -893,15 +901,15 @@ export type OrderBook = z.infer<typeof orderBookSchema>;
  * The public book of a market from its trading facts and its live book (#179): every level when
  * it takes orders now, empty sides with the reason otherwise (ADR-0114 결정 2) — by the intake's
  * own check (`marketTradingRejectReason`), so an OPEN market past its `close_at` (#120) shows an
- * empty book as the quote and the order are refused. RangeError for a DRAFT or REVIEW market (the
- * caller answers NOT_FOUND) or a malformed book.
+ * empty book as the quote and the order are refused. The caller adds its read's two instants.
+ * RangeError for a DRAFT or REVIEW market (the caller answers NOT_FOUND) or a malformed book.
  */
 export function orderBookOf(
   marketId: string,
   market: MarketTradingFacts,
   book: readonly BookOrder[],
   risk?: BotMatchSnapshot | null,
-): OrderBook {
+): Omit<OrderBook, 'readStartedAt' | 'asOf'> {
   const reason = marketTradingRejectReason(market);
   const depth: ContractDepth[] = bookDepth(
     reason === null ? book : [],
@@ -973,7 +981,7 @@ export function orderQuoteOf(figures: OrderQuoteFigures): OrderQuote {
 /**
  * One contract of the caller's holding with its 매도 가능액 (#177 15항): what is held, the part in
  * resting sells (shown apart), the rest, and that rest quoted as an immediate sell with 가격 보호
- * (`quote`: null when nothing is unlocked or the market has no width; 'only part possible' is
+ * (`quote`: null exactly when nothing is unlocked; 'only part possible' is
  * `quote.filledQty < unlockedQty`).
  */
 export const sellableContractSchema = z
@@ -1020,7 +1028,6 @@ export const priceTickSchema = z
     quantity: z.number().int().positive(),
     ts: z.iso.datetime(),
     pYesBp: bpSchema,
-    trigger: priceTickTriggerSchema,
   })
   .meta({ id: 'PriceTick' });
 export type PriceTick = z.infer<typeof priceTickSchema>;
@@ -1142,6 +1149,11 @@ export const marketEventSchema = z
     /** Admin user id, or null for system transitions (worker close/settling/finalize). */
     actorId: z.string().nullable(),
     /**
+     * The actor's current nickname, '자동 생성' for the automation account; null for a system event
+     * and a closed account.
+     */
+    actorNickname: z.string().nullable(),
+    /**
      * The status change the event made (#174): both set on a transition, only `toStatus` on
      * `created`, both null on an event that changes no status (`rules_edited`,
      * `open_rescheduled`, `rules_supplemented`, `judgement_corrected`,
@@ -1174,11 +1186,13 @@ export type AdminSettlementStep = z.infer<typeof adminSettlementStepSchema>;
 /** Detail for `/admin/markets/:id`: the public shape plus author, exposure and settlement. */
 export const adminMarketSchema = marketSchema
   .extend({
+    /** The admin's detail serves drafts too, where each of `approvedTerms` may still be null. */
+    ...marketRuleItemsSchema.shape,
+    ...marketTimesSchema.shape,
     liquidity: adminMarketLiquiditySchema,
     /**
-     * 담당 관리자 (#401, ADR-0222; M15-D14): the stored one, else — on a market past its review that
-     * stores none, one approved before #401 — its last review's approver (M15-D40, `source`); null
-     * for none. With `liquidity` it is the §4.1 운영 설정. Admin-only: no member sees it.
+     * 담당 관리자 (#401, ADR-0222; M15-D14): null while a market before its approval names none.
+     * With `liquidity` it is the §4.1 운영 설정. Admin-only: no member sees it.
      */
     assignedAdmin: adminMarketAssignedAdminSchema.nullable(),
     /**
@@ -1205,8 +1219,7 @@ export const adminMarketSchema = marketSchema
      * order — on a draft, what the review submission (#78) refuses it for; in REVIEW, what the
      * approval refuses it for; empty once it may go on. The open (#21) does not check it again: the
      * approval was the last gate. Every status reports it, so a market whose category was hidden
-     * after its approval shows that too, and so does one opened before #23 or #22 with its rule
-     * items or times blank.
+     * after its approval shows that too.
      */
     missingOpenItems: z.array(openItemSchema),
     /**
@@ -1232,6 +1245,8 @@ export const adminMarketSchema = marketSchema
      */
     review: adminMarketReviewSchema,
     generatedDraft: generatedDraftSchema.optional(),
+    /** The series whose daily run made this draft, while the draft waits in 일반 대기함. */
+    seriesDraft: z.object({ seriesId: z.uuid(), name: z.string() }).optional(),
     /**
      * The rule versions as the public detail lists them (newest first), each with who asked for it,
      * who made it, its approval request and its 정산 영향 검토 (#80, ADR-0101): the admin's form of
@@ -1244,23 +1259,15 @@ export const adminMarketSchema = marketSchema
      */
     supplement: adminMarketSupplementSchema,
     /**
-     * 거래 일시 중단 (#114, ADR-0102), in every status: every pause with how it ended, the
-     * next-path request waiting and every request with how it ended — one still waiting at the
-     * close is shown for its 반려 or 철회. The public judgingRecord has anonymous pause facts
-     * (#24), without these pending requests and decision reasons (#173 item 13).
+     * 거래 일시 중단 (#114, ADR-0102), in every status: every pause with who ended it, how and why.
+     * The public judgingRecord has anonymous pause facts (#24), without the operators and the
+     * decision's reason (#173 item 13).
      */
     pause: adminMarketPauseStateSchema,
     /**
-     * 시장 취소 (#20, ADR-0117), in every status: the `market_cancel` request waiting on a
-     * SCHEDULED market and every request with how it ended — one still waiting once the market
-     * opened or went back to a draft is shown for its 반려 or 철회. The public `Market` carries none
-     * of it (#24 shows the cancel's reason).
-     */
-    cancel: adminMarketCancelStateSchema,
-    /**
      * 판정 (#152, ADR-0103), in every status: the current judgement, the versions a 판정 정정
-     * replaced (#176, ADR-0105), the registration waiting for another admin's approval — a first
-     * judgement or a correction — and every registration with how it ended — one still waiting
+     * replaced (#176, ADR-0105), the registration waiting for its approval — a first judgement or a
+     * correction — and every registration with how it ended — one still waiting
      * once the market left the status it needs is shown for its 반려 or 철회 — and whether the
      * dispute window is undecided. The public judgingRecord has the approved versions and grounds,
      * without registrations, approval reasons or identities (#24, #173 item 13).
@@ -1373,14 +1380,13 @@ export type CreateMarketBody = z.infer<typeof createMarketBodySchema>;
 /**
  * `PATCH /admin/markets/:id`: which fields a status admits is the service's decision — a draft's
  * every field, an OPEN or PAUSED market's category, tags and image (its version items by a
- * supplement alone, `requestMarketSupplementBodySchema`, #80; PAUSED since #114, ADR-0102, #172
- * item 14). Since #404 (ADR-0226; M15-D10) a market in REVIEW takes a draft's every field but the
- * 담당 관리자 (its pending review stays) — a change of a 내용 버전 item or of the scheduled open with
- * a reason (REVIEW_CHANGE_REASON_REQUIRED) — and an approved SCHEDULED one takes its 내용 버전
- * items — the edit releases its approval first (SCHEDULED → REVIEW), with a reason and
- * `releaseApproval` — and its category, tags and image, which release nothing; its scheduled open
- * moves by `rescheduleMarketOpenBodySchema`, with a reason (SCHEDULED_OPEN_CHANGE_WITH_REASON),
- * and its slug stays. A seed 개장 예정 market takes none (ADR-0210). At least one field beside the
+ * supplement alone, `requestMarketSupplementBodySchema`, #80, ADR-0102, #172 item 14). A market in
+ * REVIEW (ADR-0226; M15-D10) takes a draft's every field but the 담당 관리자 (its pending review stays)
+ * — a change of a 내용 버전 item or of the scheduled open with a reason (REVIEW_CHANGE_REASON_REQUIRED)
+ * — and an approved SCHEDULED one takes its 내용 버전 items — the edit releases its approval first
+ * (SCHEDULED → REVIEW), with a reason and `releaseApproval` — and its category, tags and image,
+ * which release nothing; its scheduled open moves by `rescheduleMarketOpenBodySchema`, with a
+ * reason (SCHEDULED_OPEN_CHANGE_WITH_REASON), and its slug stays. At least one field beside the
  * account, the reason and `releaseApproval`.
  */
 export const updateMarketBodySchema = z

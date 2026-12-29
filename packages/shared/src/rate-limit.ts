@@ -1,7 +1,6 @@
 /**
- * PLAN 7.5's table, in one place (M6). Its `/trades` row went with the direct AMM trade (#125);
- * the order limit is no bucket here but the release setting `order.rate_limit` (#119, ADR-0112:
- * per account per minute over every market), read per request.
+ * PLAN 7.5's table, in one place (M6). The order limit is no bucket here but the release setting
+ * `order.rate_limit` (#119, ADR-0112: per account per minute over every market), read per request.
  *
  * A limit is part of the contract, so it lives in `shared` beside the error codes rather than
  * in the API's environment: PLAN 7.5 states the numbers and `docs/API.md` renders this table
@@ -49,9 +48,9 @@ export interface RateLimitBucketSpec {
  * rather than replace it: a route that names one is bounded twice, and whichever bound it reaches
  * first refuses.
  *
- * Replacing was the first shape of this, and it took the address bound off precisely the routes
- * that most needed one — `POST /auth/register` counts the RECIPIENT's inbox, so a caller who
- * varied the address had no bound at all.
+ * Replacing it would take the address bound off precisely the routes that most need one — `POST
+ * /auth/register` counts the RECIPIENT's inbox, so a caller who varies the address would have no
+ * bound at all.
  */
 export const RATE_LIMIT_BUCKETS = {
   /** PLAN 7.5 default. Every request but an image read (`mediaRead`). */
@@ -94,7 +93,7 @@ export const RATE_LIMIT_BUCKETS = {
    * the optional marketing answer can be flipped at will, so with the address bucket alone one
    * account could grow its history as fast as it had addresses to send from. A member answers the
    * step once (again after a revision that asks for it) and sends one request per flip of the
-   * switch (ADR-0072 7-37), far below this. The number is this PR's choice (ADR-0072 7-26).
+   * switch (ADR-0072 7-37), far below this (ADR-0072 7-26).
    */
   consent: { scope: 'user', limit: 5 },
   /** Routes that mail an address the caller chose, counted per address (A-M2-10). */

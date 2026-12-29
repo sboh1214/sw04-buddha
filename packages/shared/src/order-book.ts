@@ -22,15 +22,15 @@ import {
   type MatchStop,
   type OrderOwner,
 } from './matching.js';
-import { intakeMarketGate, planIntakeMatch, type QuoteOrderBody } from './orders.js';
+import { marketTradingRejectReason, planIntakeMatch, type QuoteOrderBody } from './orders.js';
 
 /*
  * 공개 호가와 견적 (#179, ADR-0114; ADR-0107 결정 1 #177 2·3·4·10·12·15항, 결정 2 #73 15항, 결정 4
  * #179, 결정 5 '#179·#119'; ADR-0111 결정 8·11): the public book of one market, the quote of an
  * order on it and the sellable figures of a holding, all built on #117's line and walk — the
  * depth groups each direction's executable walk by price, the quote is the intake's own gate
- * and plan (`intakeMarketGate`, `planRiskIntakeMatch` when MM risk exists) with no owner — so a
- * quote on an unchanged book is the fill the intake makes. Aggregates only: no order, owner,
+ * and plan (`marketTradingRejectReason`, `planRiskIntakeMatch` when MM risk exists) with no owner —
+ * so a quote on an unchanged book is the fill the intake makes. Aggregates only: no order, owner,
  * arrival, account type or fill row
  * leaves these functions. Pure: no clock or I/O; Coin is bigint.
  */
@@ -107,8 +107,8 @@ export function bookDepth(
 }
 
 /**
- * What the intake, the quote and the public book read of the market: its status, its 가격 보호 폭
- * (null: none entered), its 거래 마감 시각 and the DB clock of the read, so
+ * What the intake, the quote and the public book read of the market: its status, its 가격 보호 폭,
+ * its 거래 마감 시각 and the DB clock of the read, so
  * `marketTradingRejectReason` refuses an OPEN market from its `close_at` on before the worker's
  * transition (#120, ADR-0114 10-16: every builder carries both).
  */
@@ -116,7 +116,7 @@ export interface MarketTradingFacts {
   readonly status: MarketStatus;
   /** A persistent market reconciliation hold blocks trading until an approved recovery. */
   readonly ledgerHeld?: boolean;
-  readonly widthTicks: number | null;
+  readonly widthTicks: number;
   /** The market's 거래 마감 시각 as stored now (a supplement only extends it, ADR-0093 #172 14항). */
   readonly closeAt: Date;
   /** The DB clock of the read: the snapshot's (book, quote), or the intake's under its locks. */
@@ -185,16 +185,11 @@ export interface OrderQuoteFigures {
   readonly cancelReason: OrderCancelReason | null;
 }
 
-/** A quote, or `closed`: an immediate order on a market with no width (as the intake answers). */
-export type QuoteAnswer =
-  | { readonly kind: 'quoted'; readonly figures: OrderQuoteFigures }
-  | { readonly kind: 'closed'; readonly why: 'price_protection' };
-
 /**
  * The quote of an order on `book`, the market's whole live book (#179; ADR-0111 결정 8: the
  * quote is `matchOrder` with no owner), in the intake's order: the market's gate
- * (`intakeMarketGate`: a market not OPEN answers a rejected order with its reason and nothing
- * filled, an immediate order on a market with no width `closed`), then the intake's plan
+ * (`marketTradingRejectReason`: a market that takes no order now answers a rejected order with its
+ * reason and nothing filled), then the intake's plan
  * (`planRiskIntakeMatch` with MM risk, otherwise `planIntakeMatch`: the reference, the protected
  * limit, the walk and the end state). It leaves
  * out what is not the public book's — the request id, `order.accepting` (a closed intake still
@@ -213,31 +208,27 @@ export function quoteOrder(
   terms: QuoteTerms,
   owner: OrderOwner | null,
   risk?: BotMatchSnapshot | null,
-): QuoteAnswer {
+): OrderQuoteFigures {
   if (terms.limitPriceCoin === null && terms.timeInForce === 'gtc') {
     throw new RangeError('a GTC order rests at its limit, so its quote needs one');
   }
   const limitPriceCoin =
     terms.limitPriceCoin ??
     (terms.side === 'buy' ? CONTRACT_TERMS.priceMaxCoin : CONTRACT_TERMS.priceMinCoin);
-  const refusal = intakeMarketGate(market, terms.timeInForce);
-  if (refusal?.kind === 'closed') return refusal;
-  if (refusal?.kind === 'reject') {
+  const refusal = marketTradingRejectReason(market);
+  if (refusal !== null) {
     // The intake's rejected row: nothing filled, matched or locked, the limit as sent.
     return {
-      kind: 'quoted',
-      figures: {
-        protectedLimitPriceCoin: limitPriceCoin,
-        filledQty: 0,
-        filledAmountCoin: 0n,
-        remainingQty: terms.qty,
-        unspentCoin: terms.budgetCoin,
-        maxSpendCoin: null,
-        stop: null,
-        status: 'rejected',
-        rejectReason: refusal.reason,
-        cancelReason: null,
-      },
+      protectedLimitPriceCoin: limitPriceCoin,
+      filledQty: 0,
+      filledAmountCoin: 0n,
+      remainingQty: terms.qty,
+      unspentCoin: terms.budgetCoin,
+      maxSpendCoin: null,
+      stop: null,
+      status: 'rejected',
+      rejectReason: refusal,
+      cancelReason: null,
     };
   }
   const risky = risk
@@ -263,19 +254,16 @@ export function quoteOrder(
         })
       : null;
   return {
-    kind: 'quoted',
-    figures: {
-      protectedLimitPriceCoin: plan.protectedLimitPriceCoin,
-      filledQty: result.filledQty,
-      filledAmountCoin: result.amountCoin,
-      remainingQty: result.remainingQty,
-      unspentCoin: end.unspentCoin,
-      maxSpendCoin: maxSpend?.kind === 'coin' ? maxSpend.amountCoin : null,
-      stop: result.stop,
-      status: end.status,
-      rejectReason: end.rejectReason,
-      cancelReason: end.cancelReason,
-    },
+    protectedLimitPriceCoin: plan.protectedLimitPriceCoin,
+    filledQty: result.filledQty,
+    filledAmountCoin: result.amountCoin,
+    remainingQty: result.remainingQty,
+    unspentCoin: end.unspentCoin,
+    maxSpendCoin: maxSpend?.kind === 'coin' ? maxSpend.amountCoin : null,
+    stop: result.stop,
+    status: end.status,
+    rejectReason: end.rejectReason,
+    cancelReason: end.cancelReason,
   };
 }
 
@@ -301,8 +289,7 @@ export interface SellableFigures {
    * An IOC sell of `unlockedQty` with no limit sent — 1, narrowed to max(best bid − width, 1)
    * (#177 2항). 'Only part possible' is `filledQty < unlockedQty`, its `stop` the why:
    * `price_limit` the rest of the bids lie below the limit, `no_quote` no bid is left,
-   * `self_trade` the holder's own bid. null when nothing is unlocked or the market takes no
-   * immediate order (no width).
+   * `self_trade` the holder's own bid. null when nothing is unlocked.
    */
   readonly quote: OrderQuoteFigures | null;
 }
@@ -333,7 +320,7 @@ export function sellableOf(
     );
   }
   const unlockedQty = holding.qty - holding.lockedQty;
-  const answer =
+  const quote =
     unlockedQty === 0
       ? null
       : quoteOrder(
@@ -355,6 +342,6 @@ export function sellableOf(
     qty: holding.qty,
     restingSellQty: holding.lockedQty,
     unlockedQty,
-    quote: answer?.kind === 'quoted' ? answer.figures : null,
+    quote,
   };
 }

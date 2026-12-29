@@ -23,6 +23,7 @@ const OPEN: MarketTradingFacts = {
 const RISK: BotMatchSnapshot = {
   book: { coin: 1000n, invested: 1000n, recovered: 0n, yesQty: 0, noQty: 0 },
   limits: { maxLoss: 100n },
+  supplyCaps: { increaseQty: 20, decreaseQty: 100 },
 };
 const bid = (id: string, priceCoin: number, remainingQty = 10, arrival = 1): BookOrder => ({
   id,
@@ -46,11 +47,7 @@ const quoted = (
   terms: Partial<QuoteTerms> = {},
   risk = RISK,
   owner: OrderOwner | null = null,
-) => {
-  const result = quoteOrder(book, OPEN, { ...TERMS, ...terms }, owner, risk);
-  if (result.kind !== 'quoted') throw new Error('Expected quote');
-  return result.figures;
-};
+) => quoteOrder(book, OPEN, { ...TERMS, ...terms }, owner, risk);
 
 describe('public executable risk depth and quotes (#128)', () => {
   it('virtually cancels a zero allowance before exposing the later executable converted price', () => {
@@ -125,10 +122,7 @@ describe('public executable risk depth and quotes (#128)', () => {
   it('uses the executable price as the protection reference without committing virtual cancellations', () => {
     const book = [bid('zero', 50), bid('later', 40, 10, 2)];
     const result = quoteOrder(book, { ...OPEN, widthTicks: 2 }, TERMS, null, RISK);
-    expect(result).toMatchObject({
-      kind: 'quoted',
-      figures: { protectedLimitPriceCoin: 62, filledQty: 2 },
-    });
+    expect(result).toMatchObject({ protectedLimitPriceCoin: 62, filledQty: 2 });
     expect(book.map((order) => order.remainingQty)).toEqual([10, 10]);
   });
 
@@ -169,8 +163,8 @@ describe('public executable risk depth and quotes (#128)', () => {
       ),
     ).toBe(true);
     expect(quoteOrder(book, market, TERMS, null, RISK)).toMatchObject({
-      kind: 'quoted',
-      figures: { filledQty: 0, status: 'rejected' },
+      filledQty: 0,
+      status: 'rejected',
     });
   });
 
@@ -178,7 +172,7 @@ describe('public executable risk depth and quotes (#128)', () => {
     const book = [bid('private-order', 40)];
     const depth = orderBookOf('00000000-0000-4000-8000-000000000001', OPEN, book, RISK);
     const quote = orderQuoteOf(quoted(book));
-    expect(depth).toEqual(orderBookSchema.parse(depth));
+    expect(depth).toEqual(orderBookSchema.omit({ readStartedAt: true, asOf: true }).parse(depth));
     expect(quote).toEqual(orderQuoteSchema.parse(quote));
     const keys = (value: unknown): string[] =>
       value !== null && typeof value === 'object'

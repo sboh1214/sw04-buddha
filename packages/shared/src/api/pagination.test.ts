@@ -75,16 +75,15 @@ describe('keyset cursors', () => {
   });
 
   it('rejects a timestamp past the Date range, which drizzle cannot encode', () => {
-    // Between 8.64e15 and Number.MAX_SAFE_INTEGER the old guard let the value through, and
-    // `new Date(ms).toISOString()` inside drizzle's timestamp encoder threw RangeError.
+    // Between 8.64e15 and Number.MAX_SAFE_INTEGER a number is a safe integer and still no Date:
+    // `new Date(ms).toISOString()` inside drizzle's timestamp encoder throws RangeError.
     expect(decodeKeyset('8640000000000001_x', 'text')).toBeUndefined();
     expect(decodeKeyset('9007199254740991_x', 'text')).toBeUndefined();
   });
 
   it('rejects a timestamp past year 9999, whose ISO form Postgres refuses (ADR-0065)', () => {
     // From year 10000 `toISOString()` writes '+010000-01-01T00:00:00.000Z', and `::timestamptz`
-    // answers 22009 — a 500. The bound used to be the Date range's end, 8.64e15, which let every
-    // value between the two through.
+    // answers 22009 — a 500. So the bound is lower than the Date range's end, 8.64e15.
     expect(new Date(253402300800000).toISOString()).toBe('+010000-01-01T00:00:00.000Z');
     expect(decodeKeyset('253402300800000_x', 'text')).toBeUndefined();
     expect(decodeKeyset('8640000000000000_x', 'text')).toBeUndefined();
@@ -119,7 +118,6 @@ describe('tuple cursors (ADR-0065)', () => {
   });
 
   it('round-trips one bigint value and a uuid id, the shape a volume order pages on', () => {
-    // What `encodeSortCursor` wrote for the volume order until ADR-0065; #132 brings it back.
     const cursor = encodeTupleCursor(['1234567890123456789'], uuid);
     expect(cursor).toBe(`1234567890123456789_${uuid}`);
     expect(decodeTupleCursor(cursor, ['int'], 'uuid')).toEqual({
