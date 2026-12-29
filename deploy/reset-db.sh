@@ -25,6 +25,7 @@
 # step has succeeded, kept — and its path printed — when any step fails or the run is interrupted,
 # for the restore in docs/RESET.md. Safe to re-run after a failure: a second run dumps, recreates
 # and seeds again, and deletes only its own dump; the failed run's stays until it is removed by hand.
+# If the failed run left no database at all, the second run has nothing to dump and only goes on.
 set -euo pipefail
 
 ROOT=/data/buddha
@@ -47,29 +48,64 @@ flock -w 600 9
 
 docker compose up -d --wait postgres redis
 
-# The api image .env names must run here and carry the migrations and the bucket's CLI. Checked
-# before anything is stopped, so a tag that cannot finish this leaves the site serving.
-if ! docker compose run --rm --no-deps migrate sh -c 'test -f packages/db/dist/migrate.js && test -f packages/storage/dist/empty-cli.js'; then
-  echo "reset-db.sh: the api image of IMAGE_TAG in $ROOT/.env does not run, or has no packages/db/dist/migrate.js or packages/storage/dist/empty-cli.js; deploy a tag that has them first" >&2
+# The api image .env names must run here and carry the migrator, the bucket's CLI and the baseline
+# migrations (0009_initial_rows is their last file). A deploy that failed before deploy.sh wrote
+# .env leaves this script beside the previous tag, whose image would rebuild the old schema.
+# Checked before anything is stopped, so a tag that cannot finish this leaves the site serving.
+if ! docker compose run --rm --no-deps migrate sh -c 'test -f packages/db/dist/migrate.js && test -f packages/storage/dist/empty-cli.js && grep -q "\"0009_initial_rows\"" packages/db/drizzle/meta/_journal.json'; then
+  echo "reset-db.sh: the api image of IMAGE_TAG in $ROOT/.env does not run, or has no packages/db/dist/migrate.js, packages/storage/dist/empty-cli.js or baseline migrations; nothing was changed. Deploy a tag that has them first" >&2
   exit 1
 fi
+
+# The migrate service must log in with its own two URLs: everything below but the migrations and
+# the seed runs as the local superuser and would not notice a stale password until the data is
+# gone. Asked of the database `postgres`, because `buddha` may be missing (below).
+if ! docker compose run --rm --no-deps -w /app/packages/db migrate node --input-type=module -e '
+import pg from "pg";
+for (const name of ["DATABASE_MIGRATE_URL", "DATABASE_URL"]) {
+  try {
+    const url = new URL(process.env[name]);
+    url.pathname = "/postgres";
+    const client = new pg.Client({ connectionString: url.href, connectionTimeoutMillis: 10000 });
+    await client.connect();
+    await client.end();
+  } catch (error) {
+    console.error(`${name}: ${error.message}`);
+    process.exit(1);
+  }
+}'; then
+  echo "reset-db.sh: the migrate service cannot log in to postgres; nothing was changed. Make the role's password and $ROOT/.env agree first (terraform/README.md)" >&2
+  exit 1
+fi
+
+# Empty when a run stopped between DROP and CREATE below, or inside the DROP (postgres then marks
+# the database invalid, datconnlimit -2, and nothing can connect to it).
+HAS_DATABASE=$(docker compose exec -T postgres psql -U postgres -d postgres -Atc \
+  "SELECT 1 FROM pg_database WHERE datname = 'buddha' AND datconnlimit <> -2")
 
 # The dump holds the testers' emails, names and phone numbers: owner-only. It sits on /data, so
 # the daily snapshots carry it while it exists.
 umask 077
-DUMP="$DUMPS/buddha-pre-reset-$(date +%Y%m%d-%H%M%S).dump"
-# A dump that did not finish restores nothing, and nothing has been touched yet: any way out of
-# this step, a failure or an interruption, drops it.
-trap 'rm -f "$DUMP"' EXIT
-if ! docker compose exec -T postgres pg_dump -U postgres -Fc buddha >"$DUMP"; then
-  echo "reset-db.sh: pg_dump failed; nothing was changed" >&2
-  exit 1
+DUMP=
+if [ -n "$HAS_DATABASE" ]; then
+  DUMP="$DUMPS/buddha-pre-reset-$(date +%Y%m%d-%H%M%S).dump"
+  # A dump that did not finish restores nothing, and nothing has been touched yet: any way out of
+  # this step, a failure or an interruption, drops it.
+  trap 'rm -f "$DUMP"' EXIT
+  if ! docker compose exec -T postgres pg_dump -U postgres -Fc buddha >"$DUMP"; then
+    echo "reset-db.sh: pg_dump failed; nothing was changed" >&2
+    exit 1
+  fi
+  echo "reset-db.sh: dump written to $DUMP"
+  WAY_BACK="the pre-reset dump is kept at $DUMP"
+else
+  echo "reset-db.sh: there is no database buddha to dump: an earlier run stopped while replacing it. Going on; that run's dump stays"
+  WAY_BACK="this run took no dump (no database buddha); the earlier run's is $DUMPS/buddha-pre-reset-*.dump"
 fi
-echo "reset-db.sh: dump written to $DUMP"
 
 # From here on the dump is the way back. EXIT rather than ERR: an interrupted run (Ctrl-C, a
 # dropped SSM session) keeps it too.
-trap 'echo "reset-db.sh: failed; the pre-reset dump is kept at $DUMP for the restore in docs/RESET.md. api and worker may be stopped: fix the cause and re-run. Do not start them by hand: $ROOT/.env may already name a release this database cannot run" >&2' EXIT
+trap 'echo "reset-db.sh: failed; $WAY_BACK, for the restore in docs/RESET.md. api and worker may be stopped: fix the cause and re-run. Do not start them by hand: $ROOT/.env may already name a release this database cannot run" >&2' EXIT
 
 docker compose stop api worker
 docker compose exec -T postgres psql -q -U postgres -d postgres -v ON_ERROR_STOP=1 \
@@ -85,9 +121,12 @@ docker compose up -d --wait --wait-timeout 300
 
 # Every step succeeded: the data the dump held is gone on purpose, so the dump goes too.
 trap - EXIT
-rm -f "$DUMP"
+if [ -n "$DUMP" ]; then
+  rm -f "$DUMP"
+  echo "reset-db.sh: deleted the pre-reset dump $DUMP"
+fi
 docker compose ps
-echo "reset-db.sh: done; deleted the pre-reset dump $DUMP. Check the site (docs/RESET.md)."
+echo "reset-db.sh: done. Check the site (docs/RESET.md)."
 # A failed run's dump outlives the re-run that finished its job; name it, never delete it here.
 for kept in "$DUMPS"/buddha-pre-reset-*.dump; do
   if [ -e "$kept" ]; then echo "reset-db.sh: an earlier run's dump is still on disk: $kept"; fi

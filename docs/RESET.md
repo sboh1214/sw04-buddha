@@ -66,8 +66,10 @@ sudo bash /data/buddha/reset-db.sh --yes
 `--yes`가 없으면 아무것도 하지 않는다. 하는 일은 차례로 다음과 같다.
 
 1. `/data`가 마운트되어 있는지 보고, `deploy.sh`와 같은 잠금을 잡는다. 배포와 겹치지 않는다.
-2. postgres와 redis를 띄우고, `.env`가 가리키는 api 이미지가 돌고 필요한 파일이 있는지 본다. 없으면 여기서 끝나고 사이트는 그대로다.
-3. 덤프를 `/data/buddha-pre-reset-<시각>.dump`로 뜬다. 덤프가 끝나지 못하면 아무것도 바꾸지 않고 끝난다.
+2. postgres와 redis를 띄우고 두 가지를 본다. 하나라도 어긋나면 여기서 끝나고 사이트는 그대로다.
+   - `.env`의 `IMAGE_TAG`가 가리키는 api 이미지가 돌고, 필요한 파일과 기준 마이그레이션이 들어 있다.
+   - `migrate` 서비스가 자기 접속 정보(`DATABASE_MIGRATE_URL`·`DATABASE_URL`)로 postgres에 로그인된다.
+3. 덤프를 `/data/buddha-pre-reset-<시각>.dump`로 뜬다. 덤프가 끝나지 못하면 아무것도 바꾸지 않고 끝난다. 앞 실행이 5에서 끊겨 DB가 없으면 덤프를 건너뛰고 계속한다.
 4. api와 worker를 멈춘다. 이때부터 9까지 화면은 오류를 낸다.
 5. 데이터베이스 `buddha`를 지우고 새로 만든 뒤 `01-roles.sql`의 권한을 준다.
 6. Redis를 비운다.
@@ -95,8 +97,10 @@ sudo bash /data/buddha/reset-db.sh --yes
 
 - **5 전에 멈췄으면** 데이터는 그대로다. 원인을 고치고 스크립트를 다시 돌린다. 초기화를 그만두려면 [그 DB를 쓰던 릴리스를 다시 배포](../terraform/README.md#롤백--같은-태그-재배포)한다. 기준 마이그레이션 전의 DB에서 `docker compose up -d`를 하지 않는다. `.env`의 `IMAGE_TAG`가 이미 새 sha라 새 코드가 옛 스키마 위에서 뜬다.
 - **5부터 멈췄으면** 원인을 고치고 스크립트를 다시 돌린다. 다시 돌려도 안전하다.
-- **덤프 단계에서 `database "buddha" does not exist`가 나오면** 앞 실행이 5의 가운데에서 끊긴 것이다. `sudo docker compose -f /data/buddha/compose.yaml exec -T postgres createdb -U postgres buddha`로 빈 DB를 만들고 다시 돌린다.
-- **초기화 전으로 되돌리려면** 덤프를 [terraform/README.md '수동 pg_dump'](../terraform/README.md#수동-pg_dump)의 복구 절차로 넣고, 그 DB를 쓰던 릴리스를 다시 배포한다. 7이 시작된 뒤라면 지운 이미지는 돌아오지 않는다.
+- **`the api image of IMAGE_TAG`로 시작하는 오류가 나오면** `.env`의 `IMAGE_TAG`가 아직 이전 릴리스인지 본다. 그렇다면 배포가 `migrate`까지 가지 못한 것이다. 원인을 고치고 다시 배포한 뒤 스크립트를 돌린다.
+- **`cannot log in`이 나오면** `.env`의 비밀번호와 DB 롤의 비밀번호가 다르다. 바로 위 줄에 어느 접속 정보인지 나온다. [terraform/README.md '시크릿 교체'](../terraform/README.md#시크릿-교체)의 `ALTER ROLE`로 맞추고 다시 돌린다.
+- **`there is no database buddha to dump`가 나오면** 앞 실행이 5의 가운데에서 끊긴 것이다. 할 일은 없다. 스크립트가 DB를 새로 만들며 계속하고, 앞 실행의 덤프는 그대로 둔다.
+- **초기화 전으로 되돌리려면** 맨 처음 실패한 실행의 덤프를 [terraform/README.md '수동 pg_dump'](../terraform/README.md#수동-pg_dump)의 복구 절차로 넣고, 그 DB를 쓰던 릴리스를 다시 배포한다. 7이 시작된 뒤라면 지운 이미지는 돌아오지 않는다.
 
 덤프에는 테스터의 이메일·실명·휴대전화가 들어 있다. 실패한 실행이 남긴 덤프는 일이 끝나면 손으로 지운다: `sudo rm /data/buddha-pre-reset-<시각>.dump`. 지우기 전까지는 매일 뜨는 스냅샷에도 들어간다.
 

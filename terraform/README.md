@@ -283,29 +283,34 @@ SES SMTP 자격증명은 `terraform apply -replace=aws_iam_access_key.ses_smtp` 
 DLM 스냅샷은 볼륨 단위다. 논리 백업이 필요할 때(마이그레이션 전, 복구 리허설):
 
 ```bash
-# 세션 안에서
+# 세션 안에서. 이름에 시각까지 넣어, 같은 날 다시 떠도 앞의 덤프를 덮어쓰지 않는다.
 sudo docker compose -f /data/buddha/compose.yaml exec -T postgres \
-  pg_dump -U postgres -Fc buddha | sudo tee /data/buddha-$(date +%F).dump >/dev/null
+  pg_dump -U postgres -Fc buddha | sudo tee /data/buddha-$(date +%F-%H%M%S).dump >/dev/null
 # 복원 리허설: 반드시 별도 DB 이름으로. 운영 DB `buddha`에 --clean으로 넣으면 현재 데이터가 지워진다.
 sudo docker compose -f /data/buddha/compose.yaml exec -T postgres createdb -U postgres buddha_restore
 sudo docker compose -f /data/buddha/compose.yaml exec -T postgres \
-  pg_restore -U postgres -d buddha_restore < /data/buddha-<date>.dump
+  pg_restore -U postgres -d buddha_restore < /data/buddha-<시각>.dump
 # 확인이 끝나면: sudo docker compose -f /data/buddha/compose.yaml exec -T postgres dropdb -U postgres buddha_restore
 ```
 
-실제 복구(운영 DB를 덤프 시점으로 되돌리기)는 DB를 새로 만들고 거기에 덤프를 넣는다. 지금 데이터는 사라지므로 직전에 한 번 더 `pg_dump`를 떠 둔다.
+실제 복구(운영 DB를 덤프 시점으로 되돌리기)는 DB를 새로 만들고 거기에 덤프를 넣는다. 지금 데이터는 사라지므로 직전에 한 번 더 `pg_dump`를 떠 둔다. 아래 블록은 `&&`로 이어져 있어, 덤프를 끝까지 읽을 수 있을 때만 DB를 지우고 한 단계가 실패하면 거기서 멈춘다.
 
 ```bash
 sudo -i          # /data/buddha는 root만 들어간다
 cd /data/buddha
-docker compose stop api worker
-docker compose exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -c 'DROP DATABASE IF EXISTS buddha WITH (FORCE)' -c 'CREATE DATABASE buddha OWNER buddha_migrate'
-docker compose exec -T postgres pg_restore -U postgres --exit-on-error -d buddha < /data/<덤프 파일>.dump
-docker compose up -d
+DUMP=/data/<덤프 파일>.dump
+# 첫 줄은 덤프를 끝까지 읽기만 한다. pg_restore --list는 목차만 읽어 잘린 덤프를 알아보지 못한다.
+docker compose exec -T postgres pg_restore -f /dev/null < "$DUMP" &&
+  docker compose stop api worker &&
+  docker compose exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+    -c 'DROP DATABASE IF EXISTS buddha WITH (FORCE)' -c 'CREATE DATABASE buddha OWNER buddha_migrate' &&
+  docker compose exec -T postgres pg_restore -U postgres --exit-on-error -d buddha < "$DUMP" &&
+  echo '복구 끝'
 ```
 
-덤프는 그것을 만든 릴리스와 짝이다. 호스트의 릴리스가 다르면 `up -d` 대신 그 릴리스를 다시 배포한다([롤백](#롤백--같은-태그-재배포)).
+`복구 끝`이 나온 뒤에만 서비스를 띄운다. 나오지 않았으면 DB가 비었거나 덜 찼을 수 있다. 원인을 고치고 블록을 처음부터 다시 돌린다.
+
+덤프는 그것을 만든 릴리스와 짝이다. `.env`의 `IMAGE_TAG`가 그 릴리스면 `docker compose up -d`로 띄우고, 다르면 그 릴리스를 다시 배포한다([롤백](#롤백--같은-태그-재배포)).
 
 `/data`에 두면 다음 스냅샷에 함께 들어간다. 이 머신 밖으로 꺼내는 길은 일부러 좁다 — 인스턴스 역할에 S3 권한이 없다. 필요하면 `iam.tf`에 버킷 하나짜리 `s3:PutObject`를 잠깐 더하거나, 작은 덤프는 세션에서 `base64 -w0`로 찍어 복사한다.
 
