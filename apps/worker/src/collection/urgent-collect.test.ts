@@ -780,6 +780,50 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     },
   );
 
+  it('names the USD cap for each issue whose draft does not fit', async () => {
+    // Enough to classify, but less than a draft of any size reserves.
+    const admin = await enable(0.3);
+    for (const domain of ['first.go.kr', 'second.go.kr']) await add(domain, admin);
+    plain.mockImplementation((address) => Promise.resolve(feed(address, 2)));
+    const result = await collect('keyword', 'HBM');
+    expect(result.issueIds).toHaveLength(2);
+    expect([...result.reasons!.values()]).toEqual(['budget_blocked', 'budget_blocked']);
+    const drafts = eq(schema.claudeRuns.kind, 'draft');
+    expect(await t.db.select().from(schema.claudeRuns).where(drafts)).toMatchObject([
+      { status: 'budget_blocked' },
+    ]);
+  });
+
+  it('asks for a stage review, not for money, where the stage is what holds the draft back', async () => {
+    const adminId = await enable(0.3);
+    for (const domain of ['first.go.kr', 'second.go.kr']) await add(domain, adminId);
+    plain.mockImplementation((address) => Promise.resolve(feed(address, 2)));
+    await collect('keyword', 'HBM');
+    const [dear, unclear] = await readIssueQueue(t.db);
+    // The last decision is older than the second report, so the stage is unclear again.
+    await t.db.insert(schema.issueStageDecisions).values({
+      issueId: unclear!.id,
+      adminId,
+      stage: 'reported',
+      resultKnown: false,
+      reason: '보도 확인',
+      reports: 1,
+    });
+    const [request] = await t.db
+      .insert(schema.urgentIssueRequests)
+      .values({ adminId, kind: 'keyword', input: 'HBM' })
+      .returning();
+    await run(request!.id);
+    const results = await t.db.select().from(schema.urgentIssueResults);
+    expect(Object.fromEntries(results.map((row) => [row.issueId, row.reason]))).toEqual({
+      [dear!.id]: 'budget_blocked',
+      [unclear!.id]: 'review_required',
+    });
+    const drafts = eq(schema.claudeRuns.kind, 'draft');
+    expect(await t.db.select().from(schema.claudeRuns).where(drafts)).toHaveLength(1);
+    expect(await t.db.select().from(schema.adminAlerts)).toHaveLength(1);
+  });
+
   it('does not claim a canonical link manually while the matching feed is down', async () => {
     const source = await add('first.go.kr', await enable());
     const link = 'https://first.go.kr/release/0';

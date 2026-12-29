@@ -426,7 +426,8 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
         { id, waitMinutes: 120, endedAt: null },
       ]);
       // Unlike an article or a draft, this plan is not tried again.
-      expect(await t.db.select().from(schema.adminAlerts)).toMatchObject([
+      const alerts = await t.db.select().from(schema.adminAlerts);
+      expect(alerts.filter((row) => row.type !== 'claude_unavailable')).toMatchObject([
         { type: 'generation_failed', params: { kind: 'weekly', reason: 'provider_error' } },
       ]);
     });

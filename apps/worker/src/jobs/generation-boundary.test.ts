@@ -58,7 +58,7 @@ const allowedImports = new Map([
       'SPORTS_CATEGORY_SLUG',
     ],
   ],
-  ['drizzle-orm', ['and', 'eq', 'gte', 'lt', 'sql']],
+  ['drizzle-orm', ['and', 'desc', 'eq', 'gte', 'lt', 'sql']],
   ['@buddha/shared/public-http', ['publicUrl']],
   ['node:crypto', ['randomUUID']],
 ]);

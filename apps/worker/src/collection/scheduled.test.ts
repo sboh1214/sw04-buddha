@@ -321,6 +321,70 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [0.01, ['newest', 'smallest']],
+    // Nothing is left for a draft of any size.
+    [0.45, ['newest']],
+  ] as const)('drafts what still fits once %s of 0.45 USD is spent', async (spent, tried) => {
+    const words = { newest: 10_000, larger: 12_000, smallest: 1 };
+    plain.mockImplementation((url) =>
+      Promise.resolve({
+        ...response(url),
+        ...rssOf(
+          Object.entries(words).map(([name, count], i) => ({
+            url: url + '/' + name,
+            title: '공식 발표 ' + name,
+            body: 'Public release ' + name + ' text'.repeat(count),
+            publishedAt: '2026-12-15T02:0' + String(9 - i) + ':00Z',
+          })),
+        ),
+      }),
+    );
+    await prepareDrafts(1);
+    // The queue takes the issue collected last first.
+    await t.asOwner('UPDATE collected_items SET collected_at = published_at');
+    const [approval] = await t.db.select().from(schema.sourceArticleApprovals);
+    await setReleaseSetting(t.db, {
+      adminId: approval!.approvedBy,
+      key: keys.dailyUsd.key,
+      value: 0.45,
+      status: 'approved',
+    });
+    const cost = BigInt(spent * 10_000_000);
+    const now = new Date();
+    await t.db.insert(schema.claudeRuns).values({
+      id: randomUUID(),
+      kind: 'validation',
+      trigger: 'manual',
+      model: 'claude-opus-5-5',
+      promptVersion: 'semantic-v1',
+      fake: true,
+      status: 'invalid_response',
+      reservedUsdE7: cost,
+      costUsdE7: cost,
+      inputTokens: 1,
+      outputTokens: 1,
+      startedAt: now,
+      finishedAt: now,
+    });
+    const attempt = vi.spyOn(generation, 'runIssueDraft');
+    await draftScan('12:00');
+    const items = await t.db.select().from(collectedItems);
+    const names = new Map(items.map(({ id, url }) => [id, url.split('/').at(-1)]));
+    expect(attempt.mock.calls.map(([, , , input]) => names.get(input.itemId))).toEqual(tried);
+    const drafts = await t.db.select().from(schema.issueDraftRuns);
+    expect(drafts.map(({ itemId }) => names.get(itemId))).toEqual(
+      tried.filter((name) => name === 'smallest'),
+    );
+    // Later scans try again with one more record at most, after that draft, and no other alert.
+    for (const time of ['12:15', '12:30', '12:45']) await draftScan(time);
+    const held = eq(schema.claudeRuns.status, 'budget_blocked');
+    expect(await t.db.select().from(schema.claudeRuns).where(held)).toHaveLength(1 + drafts.length);
+    expect(await t.db.select().from(adminAlerts)).toMatchObject([
+      { type: 'claude_budget_limit', params: { period: 'daily' } },
+    ]);
+  });
+
   it('drafts from the next approved observation after promotion, never from a stored excerpt', async () => {
     await approvedFeeds(1);
     const actor = await ensureAutomationAccount(t.db);
@@ -549,6 +613,42 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
       expect(await alerts()).toHaveLength(1);
     });
 
+    it('still groups what needs no call when an approved feed comes first', async () => {
+      await approvedFeeds(1);
+      plain.mockImplementation((url) => Promise.resolve(batch(url, 3)));
+      refuse(401);
+      await scan('12:00');
+      expect(fetch).toHaveBeenCalledOnce();
+      // The article of that call has waited for too long. The other two still need Claude.
+      const [failed] = await t.db.select().from(claudeRuns);
+      await t.asOwner(
+        `UPDATE collected_items SET collected_at = collected_at - interval '73 hours' WHERE id = $1`,
+        [failed!.itemId],
+      );
+      const local = await add({ feedUrl: feed + '/unapproved' });
+      const classify = vi.spyOn(generation, 'runArticleClassification');
+      plain.mockImplementation(async (url) => {
+        if (url.endsWith('/unapproved')) {
+          // Its articles arrive once the approved feed has met the outage.
+          await vi.waitFor(() => expect(classify).toHaveBeenCalled());
+          await classify.mock.results[0]!.value;
+        }
+        return batch(url, 3);
+      });
+      await scan('12:15');
+      expect(fetch).toHaveBeenCalledOnce();
+      const groups = await t.db
+        .select({ sourceId: collectedItems.sourceId, classification: issueEvidence.classification })
+        .from(issueEvidence)
+        .innerJoin(collectedItems, eq(collectedItems.id, issueEvidence.itemId));
+      expect(groups.filter(({ sourceId }) => sourceId === local)).toEqual(
+        Array(3).fill({ sourceId: local, classification: 'skipped_unapproved' }),
+      );
+      expect(groups.filter(({ sourceId }) => sourceId !== local)).toMatchObject([
+        { classification: 'failed' },
+      ]);
+    });
+
     it('stops after three provider errors in a row', async () => {
       await approvedFeeds(1);
       plain.mockImplementation((url) => Promise.resolve(batch(url, 20)));
@@ -697,17 +797,7 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
 
   describe('overnight', () => {
     const { claudeRuns, issueDraftRuns, issueEvidence } = schema;
-    async function setUp(keywords: string[], onDuty: boolean) {
-      const adminId = await approvedFeeds(2);
-      await ensureAutomationAccount(t.db);
-      // Collected at night like any official source, but not approved for Claude.
-      await add({ feedUrl: feed + '/archive', nightCollection: true });
-      await setReleaseSetting(t.db, {
-        adminId,
-        key: CLAUDE_DAILY_DRAFT_LIMIT.key,
-        value: 10,
-        status: 'approved',
-      });
+    async function addEvent(adminId: string, keywords: string[], onDuty: boolean) {
       const [category] = await t.db.select().from(schema.categories);
       const day = 86_400_000;
       const now = new Date().getTime();
@@ -727,6 +817,19 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
           .returning();
         await tx.insert(schema.calendarEventAdmins).values({ eventId: event!.id, adminId });
       });
+    }
+    async function setUp(keywords: string[], onDuty: boolean) {
+      const adminId = await approvedFeeds(2);
+      await ensureAutomationAccount(t.db);
+      // Collected at night like any official source, but not approved for Claude.
+      await add({ feedUrl: feed + '/archive', nightCollection: true });
+      await setReleaseSetting(t.db, {
+        adminId,
+        key: CLAUDE_DAILY_DRAFT_LIMIT.key,
+        value: 10,
+        status: 'approved',
+      });
+      await addEvent(adminId, keywords, onDuty);
       const other = {
         title: '다른 소식',
         body: 'Another public matter altogether.',
@@ -763,6 +866,32 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
       await draftScan('08:00');
       expect(await t.db.select().from(issueEvidence)).toHaveLength(6);
       expect(await t.db.select().from(issueDraftRuns)).toHaveLength(1);
+    });
+
+    it('moves the draft window on from one hour to the next, and from night to night', async () => {
+      plain.mockImplementation((url) => Promise.resolve(batch(url, 100, 'The HBM event')));
+      const items = await prepareDrafts(2);
+      const [approval] = await t.db.select().from(schema.sourceArticleApprovals);
+      await addEvent(approval!.approvedBy, ['HBM'], true);
+      const attempt = vi
+        .spyOn(generation, 'runIssueDraft')
+        .mockImplementation((_db, runId) =>
+          Promise.resolve({ runId, status: 'deferred' as const }),
+        );
+      const tried = async (scan: Promise<unknown>) => {
+        attempt.mockClear();
+        await scan;
+        return attempt.mock.calls.map(([, , , input]) => input.itemId);
+      };
+      const last = await tried(draftScan('07:00'));
+      expect(last).toHaveLength(128);
+      const first = await tried(draftScan('00:00'));
+      const second = await tried(draftScan('01:00'));
+      expect(new Set([...first, ...second])).toEqual(new Set(items.map(({ id }) => id)));
+      const midnight = new Date(at('00:00').getTime() + 86_400_000);
+      vi.spyOn(Date, 'now').mockReturnValue(midnight.getTime());
+      const next = await tried(runScheduledCollection(t.db, midnight, undefined, { fake: true }));
+      expect(new Set([...last, ...next])).toEqual(new Set(items.map(({ id }) => id)));
     });
 
     it.each([

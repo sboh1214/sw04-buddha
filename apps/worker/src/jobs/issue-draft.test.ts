@@ -46,13 +46,13 @@ const active = () => true;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const sourceName = '공공자료원';
 const privateNote = '운영자만 확인할 검토 사유';
-const reply = (candidate: IssueDraftCandidate) =>
+const reply = (candidate: IssueDraftCandidate, outputTokens = 150) =>
   Response.json({
     type: 'message',
     role: 'assistant',
     model: opus,
     stop_reason: 'end_turn',
-    usage: { input_tokens: 300, output_tokens: 150 },
+    usage: { input_tokens: 300, output_tokens: outputTokens },
     content: [{ type: 'text', text: JSON.stringify(candidate) }],
   });
 
@@ -128,7 +128,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
 
   // The initial collection is local. A subsequent scan has the same full body
   // in memory, plus explicit permission to send this particular version of the feed.
-  async function observe(title = '한국은행 정례 회의 일정 공고', promote = true) {
+  async function observe(title = '한국은행 정례 회의 일정 공고', promote = true, rest = '') {
     // Numeric UUID segments can resemble a contact number in a URL.
     // These fixtures exercise admission, not private-information rejection.
     const domain = randomUUID().replace(/[0-9]/g, 'x') + '.example.org';
@@ -147,7 +147,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
       })
       .returning();
     const body =
-      title + '에 관한 상세 자료입니다. 이 문장은 서버에 보관하지 않는 원문 뒷부분입니다.';
+      title + '에 관한 상세 자료입니다. 이 문장은 서버에 보관하지 않는 원문 뒷부분입니다.' + rest;
     const [item] = await t.db
       .insert(schema.collectedItems)
       .values({
@@ -549,6 +549,32 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
       expect((await receipts()).some((row) => row.reservedUsdE7 > 0n)).toBe(false);
     },
   );
+
+  it('tells a used-up cap from one too small for this draft, with one record until another starts', async () => {
+    await set(keys.dailyUsd.key, 0.45);
+    const large = (await observe('항만 운항시간 조정', true, ' 자료'.repeat(5_000))).observation;
+    const small = (await observe()).observation;
+    const next = (await observe('과학 위성 발사 예정')).observation;
+    const first = await run(large);
+    expect(first).toMatchObject({ status: 'budget_blocked', exhausted: false });
+    expect(await run(large)).toEqual(first);
+    expect(await receipts()).toMatchObject([{ id: first.runId, status: 'budget_blocked' }]);
+    // This answer costs just over 0.1 USD.
+    vi.mocked(fetch).mockResolvedValueOnce(reply(candidate(categoryId), 5_000));
+    expect((await run(small)).status).toBe('succeeded');
+    const second = await run(large);
+    expect(second).toMatchObject({ status: 'budget_blocked', exhausted: false });
+    expect(second.runId).not.toBe(first.runId);
+    await set(keys.dailyUsd.key, 0.1);
+    expect(await run(next)).toEqual({ ...second, exhausted: true });
+    expect(await receipts()).toHaveLength(3);
+    expect(fetch).toHaveBeenCalledOnce();
+    const alerts = await t.db.select().from(schema.adminAlerts);
+    expect(alerts.filter((row) => row.type === 'claude_budget_limit')).toMatchObject([
+      { params: { period: 'daily', reason: 'insufficient_headroom' } },
+      { params: { period: 'daily', reason: 'reached' } },
+    ]);
+  });
 
   it('reserves the last daily slot in flight and leaves deferred work available for a later scan', async () => {
     const first = (await observe()).observation;

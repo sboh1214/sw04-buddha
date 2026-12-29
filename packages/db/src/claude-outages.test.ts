@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ClaudeFailure } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claimClaudeRetry, claudeCallsStopped, settleClaudeOutage } from './claude-outages.js';
 import { recoverAbandonedRuns } from './draft-settlement.js';
 import {
@@ -36,19 +36,21 @@ describe.skipIf(!hasTestDb())('Claude outages', () => {
   ) {
     const { fake = false, scheduled = true, startedMinute = minute - 1 } = options;
     const call = { fake, startedAt: at(startedMinute), finishedAt: at(minute), failure };
-    await t.db.insert(claudeRuns).values({
-      id: randomUUID(),
-      kind: 'weekly',
-      trigger: 'scheduled',
-      model: 'claude-opus-5-5',
-      promptVersion: 'weekly-v1',
-      reservedUsdE7: 1n,
-      ...call,
-      ...(failure
-        ? { status: 'provider_error', costUsdE7: 0n }
-        : { status: 'invalid_response', costUsdE7: 1n, inputTokens: 1, outputTokens: 1 }),
+    return t.db.transaction(async (tx) => {
+      await tx.insert(claudeRuns).values({
+        id: randomUUID(),
+        kind: 'weekly',
+        trigger: 'scheduled',
+        model: 'claude-opus-5-5',
+        promptVersion: 'weekly-v1',
+        reservedUsdE7: 1n,
+        ...call,
+        ...(failure
+          ? { status: 'provider_error', costUsdE7: 0n }
+          : { status: 'invalid_response', costUsdE7: 1n, inputTokens: 1, outputTokens: 1 }),
+      });
+      return settleClaudeOutage(tx, { ...call, scheduled });
     });
-    return t.db.transaction((tx) => settleClaudeOutage(tx, { ...call, scheduled }));
   }
   const stopped = (minute: number, fake = false) =>
     t.db.transaction((tx) => claudeCallsStopped(tx, at(minute), fake));
@@ -130,6 +132,29 @@ describe.skipIf(!hasTestDb())('Claude outages', () => {
     // An admin who fixed the key ends the outage with a check of any market.
     expect(await settle(16, null, { scheduled: false })).toBe(false);
     expect(await outages()).toMatchObject([{ endedAt: at(16) }]);
+  });
+
+  it('keeps the settled call and the outage when the alert fails, and tells with the next failure', async () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await t.asOwner('ALTER TABLE admin_alerts ADD CONSTRAINT test_no_alert CHECK (false)');
+    try {
+      expect(await settle(1, 'auth')).toBe(true);
+      expect(warning.mock.calls).toEqual([['Claude outage alert could not be recorded']]);
+    } finally {
+      warning.mockRestore();
+      await t.asOwner('ALTER TABLE admin_alerts DROP CONSTRAINT test_no_alert');
+    }
+    expect(await t.db.select().from(claudeRuns)).toMatchObject([
+      { status: 'provider_error', failure: 'auth', costUsdE7: 0n },
+    ]);
+    expect(await stopped(2)).toBe(true);
+    expect(await t.db.select().from(adminAlerts)).toEqual([]);
+    // Still refused: the outage goes on, and this time the admins hear of it.
+    expect(await settle(32, 'billing')).toBe(true);
+    expect(await outages()).toMatchObject([{ cause: 'auth', waitMinutes: 60, endedAt: null }]);
+    expect(await t.db.select().from(adminAlerts)).toMatchObject([
+      { type: 'claude_unavailable', params: { cause: 'auth', fake: false } },
+    ]);
   });
 
   it('never emails about a simulated outage', async () => {

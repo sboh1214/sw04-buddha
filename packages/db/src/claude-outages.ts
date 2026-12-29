@@ -87,6 +87,25 @@ export async function claimClaudeRetry(tx: Tx, at: Date, fake: boolean) {
       .where(eq(outages.id, open.id));
 }
 
+// One alert for each outage. A failed outbox write must never undo the settled call or the outage.
+async function alertOutage(tx: Tx, { id, cause, fake }: typeof outages.$inferSelect) {
+  try {
+    await tx.transaction((savepoint) =>
+      enqueueAdminAlert(savepoint, {
+        type: 'claude_unavailable',
+        eventKey: `claude-outage:${id}`,
+        urgency: 'regular',
+        params: { cause, fake },
+        // Simulated runs exercise the outbox but never trigger email.
+        ...(fake ? { recipients: [] } : {}),
+      }),
+    );
+  } catch {
+    // Never log an exception containing recipient data.
+    console.warn('Claude outage alert could not be recorded');
+  }
+}
+
 type SettledCall = {
   fake: boolean;
   startedAt: Date;
@@ -99,7 +118,8 @@ type SettledCall = {
 
 /**
  * Opens, continues or ends an outage after a call was settled, and answers whether one is open.
- * One alert names the cause when it opens. Call it after the run itself was updated.
+ * One alert names the cause when it opens. If that could not be written, the next failure tries
+ * again. Call it after the run itself was updated.
  */
 export async function settleClaudeOutage(tx: Tx, call: SettledCall): Promise<boolean> {
   const { fake, startedAt, finishedAt: now, failure } = call;
@@ -120,6 +140,8 @@ export async function settleClaudeOutage(tx: Tx, call: SettledCall): Promise<boo
         .set({ failedAt: now, waitMinutes, retryAt: minutes(now, waitMinutes) })
         .where(eq(outages.id, open.id));
     }
+    // The same alert once more, in case the first write failed.
+    await alertOutage(tx, open);
     return true;
   }
   if (failure === null) return false;
@@ -154,14 +176,7 @@ export async function settleClaudeOutage(tx: Tx, call: SettledCall): Promise<boo
       waitMinutes,
       retryAt: minutes(now, waitMinutes),
     })
-    .returning({ id: outages.id });
-  await enqueueAdminAlert(tx, {
-    type: 'claude_unavailable',
-    eventKey: `claude-outage:${outage!.id}`,
-    urgency: 'regular',
-    params: { cause: failure, fake },
-    // Simulated runs exercise the outbox but never trigger email.
-    ...(fake ? { recipients: [] } : {}),
-  });
+    .returning();
+  await alertOutage(tx, outage!);
   return true;
 }

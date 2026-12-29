@@ -126,12 +126,18 @@ export function draftingPool(
       candidates.set(row.issueId, group);
     }
     const issues = await readDraftQueue(db, [...candidates.keys()]);
+    // Size of the last article whose draft was too dear for what is left of a cap.
+    let refusedSize = Infinity;
     for (const issue of issues) {
       const entries = candidates.get(issue.id)!;
       entries.sort((a, b) => b.observed.publishedAt.getTime() - a.observed.publishedAt.getTime());
       for (const input of entries) {
         if (!startable()) return;
         const { observed, review, body } = input;
+        const size = Buffer.byteLength(body) + Buffer.byteLength(observed.title);
+        // Drafts differ almost only by their article, so one as large would hardly fit either.
+        // An urgent request tries it all the same: its issue may be held back by something else.
+        if (!report && size >= refusedSize) continue;
         const result = await runIssueDraft(
           db,
           randomUUID(),
@@ -150,7 +156,11 @@ export function draftingPool(
           input.urgentRequest,
         );
         report?.(issue.id, result);
-        if (result.status === 'budget_blocked') return;
+        if (result.status === 'budget_blocked') {
+          if (result.exhausted) return;
+          refusedSize = size;
+          continue;
+        }
         if (result.status === 'deferred') {
           if (result.scope === 'scan') return;
           if (result.scope === 'issue') break;
@@ -195,30 +205,41 @@ export function generalCollectionOpen(now: number) {
 
 const archived = (source: CollectionSource) => source.kind === 'official' && source.nightCollection;
 
-// One consecutive index per general slot, including across nights.
-function generalSlot(scheduledAt: Date) {
+// One consecutive index per slot of a mode, across days: 61 general slots a day, 8 at night.
+function slotIndex(scheduledAt: Date, mode: Mode) {
   const local = scheduledAt.getTime() + KST;
-  const day = 24 * 60 * MINUTE;
-  const slot = ((local % day) - 8 * 60 * MINUTE) / (15 * MINUTE);
-  return Math.floor(local / day) * 61 + slot;
+  const hour = 60 * MINUTE;
+  const day = Math.floor(local / (24 * hour));
+  const time = local % (24 * hour);
+  return mode === 'archive' ? day * 8 + time / hour : day * 61 + (time - 8 * hour) / (15 * MINUTE);
 }
 
 /** Only the four collection responses and the two active classifications hold
  * full text outside this bounded buffer. Never hold a fetch slot waiting for
  * a classifier. Deferred items can use a fresh observation on the next scan. */
 function classificationPool(db: Db, active: () => boolean) {
-  const waiting: { input: Evidence; rank: number; round: number; bytes: number }[] = [];
+  type Job = { input: Evidence; rank: number; round: number; bytes: number; held?: true };
+  const waiting: Job[] = [];
   const running = new Map<number, Promise<unknown>>();
   let bytes = 0;
   let failed = false;
-  // Claude takes no article for now. The rest of the scan leaves them for a later one,
-  // unless a call that was still under way gets an answer.
+  // Claude takes no article for now. Those that need a call are held for a later scan, unless
+  // a call that was still under way gets an answer. The others are grouped without one.
   let stopped = false;
 
+  // A late feed's first article can displace an earlier feed's hundredth.
+  function enqueue(jobs: Job[]) {
+    for (const job of jobs) bytes += job.bytes;
+    waiting.push(...jobs);
+    waiting.sort((a, b) => a.round - b.round || a.rank - b.rank);
+  }
+
   function dispatch() {
-    while (running.size < CLASSIFIERS && !stopped && active()) {
+    while (running.size < CLASSIFIERS && active()) {
       // Preserve order within a feed and serve other feeds before its next round.
-      const index = waiting.findIndex(({ input }) => !running.has(input.source.id));
+      const index = waiting.findIndex(
+        ({ input, held }) => !running.has(input.source.id) && !(stopped && held),
+      );
       if (index < 0) return;
       const job = waiting.splice(index, 1)[0]!;
       bytes -= job.bytes;
@@ -227,8 +248,7 @@ function classificationPool(db: Db, active: () => boolean) {
         if (outcome === 'classified') stopped = false;
         if (outcome !== 'stopped') return;
         stopped = true;
-        waiting.unshift(job);
-        bytes += job.bytes;
+        enqueue([{ ...job, held: true }]);
       })
         .catch(() => {
           failed = true;
@@ -255,16 +275,14 @@ function classificationPool(db: Db, active: () => boolean) {
       .where(and(inArray(collectedItems.id, [...batch.keys()]), isNull(issueEvidence.itemId)))
       .orderBy(calls, collectedItems.collectedAt, collectedItems.id);
     if (!active()) return;
-    let round = 0;
+    const jobs: Job[] = [];
     for (const { id, sourceId } of rows) {
       const input = batch.get(id)!;
       if (input.source.id !== sourceId) continue;
       const size = Buffer.byteLength(input.body) + Buffer.byteLength(input.observed.title);
-      waiting.push({ input, rank, round: round++, bytes: size });
-      bytes += size;
+      jobs.push({ input, rank, round: jobs.length, bytes: size });
     }
-    // A late feed's first article can displace an earlier feed's hundredth.
-    waiting.sort((a, b) => a.round - b.round || a.rank - b.rank);
+    enqueue(jobs);
     while (waiting.length > MAX_WAITING || bytes > MAX_WAITING_BYTES) {
       bytes -= waiting.pop()!.bytes;
     }
@@ -366,7 +384,7 @@ export async function runScheduledCollection(
     const pool = classificationPool(db, active);
     const enabled =
       (day || duty.length > 0) && reviews.length > 0 && (await draftsEnabled(db, options));
-    const slot = day ? generalSlot(scheduledAt) : 0;
+    const slot = slotIndex(scheduledAt, mode);
     const drafts = draftingPool(db, enabled, active, slot, targets.length, () =>
       draftFits(scheduledAt, mode),
     );

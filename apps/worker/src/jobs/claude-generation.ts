@@ -31,7 +31,7 @@ import {
   RELEASE_SETTINGS,
   type ClaudeGenerationJobData,
 } from '@buddha/shared';
-import { and, eq, gte, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, lt, sql } from 'drizzle-orm';
 import * as z from 'zod';
 import {
   ARTICLE_PROMPT_VERSION,
@@ -75,7 +75,13 @@ type ArticleTask = (
   urgentRequest: boolean;
 };
 type RunInput = { runId: string; kind: ClaudeKind; trigger: 'manual' | 'scheduled' };
-type RunResult = { runId: string; status: Status; classification?: ClassificationResult };
+type RunResult = {
+  runId: string;
+  status: Status;
+  classification?: ClassificationResult;
+  /** Of a refused draft: whether a cap is used up, rather than too small for this one. */
+  exhausted?: boolean;
+};
 type DraftTask = { observation: DraftObservation; active: () => boolean; urgentRequest: boolean };
 const deferred = { status: 'deferred' } as const;
 type Deferred = typeof deferred & { scope?: DraftDeferral };
@@ -189,7 +195,25 @@ async function checkBudget(tx: Tx, budget: Budget, needed: bigint) {
       ...(budget.fake ? { recipients: [] } : {}),
     });
   }
-  return broken.length > 0;
+  return broken;
+}
+
+// A refused draft leaves a run without its issue, so a second one would say nothing new. The
+// refusals of a day share one until another draft starts, however many scans try.
+async function refusedDraft(tx: Tx, { at, fake }: Budget) {
+  const [latest] = await tx
+    .select({ runId: runs.id, status: runs.status })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.fake, fake),
+        eq(runs.kind, 'draft'),
+        gte(runs.startedAt, claudePeriods(at).startDay),
+      ),
+    )
+    .orderBy(desc(runs.startedAt), desc(runs.id))
+    .limit(1);
+  return latest?.status === 'budget_blocked' ? latest : undefined;
 }
 
 async function classificationSpend(tx: Tx, { at, fake }: Budget) {
@@ -216,7 +240,7 @@ async function admit(
   task?: ArticleTask,
   drafting?: DraftTask,
 ): Promise<
-  | { runId: string; status: Status }
+  | Omit<RunResult, 'classification'>
   | Deferred
   | {
       model: ClaudeModel;
@@ -372,10 +396,14 @@ async function admit(
     }
   }
   if (plan && !(await draftSlotAvailable(tx, budget.at, options.fake))) return stopScan;
-  if (await checkBudget(tx, budget, reservedUsdE7)) {
+  const broken = await checkBudget(tx, budget, reservedUsdE7);
+  if (broken.length) {
     // An article that waits for money keeps the receipt that says so.
     if (receipt?.status === 'budget_blocked') return { runId: receipt.id, status: receipt.status };
-    return skip('budget_blocked');
+    if (!plan) return skip('budget_blocked');
+    const refusal = (await refusedDraft(tx, budget)) ?? (await skip('budget_blocked'));
+    if (refusal.status === 'deferred') return refusal;
+    return { ...refusal, exhausted: broken.some(({ reason }) => reason === 'reached') };
   }
   if (inactive()) return deferred;
   if (scheduled) await claimClaudeRetry(tx, budget.at, options.fake);
