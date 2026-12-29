@@ -19,7 +19,6 @@ import {
   Textarea,
 } from '@chakra-ui/react';
 import {
-  MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_TIMING_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   RELEASE_SETTING_STATUSES,
@@ -637,10 +636,6 @@ export function FlagField({
   );
 }
 
-/** An admin turned the ratio back to 미정, as 전체 봇 끄기 does: a value for it ends that stop. */
-const holdsMakerStop = ({ key, status, updatedAt }: ReleaseSetting) =>
-  key === MARKET_MAKER_HALT_AT_BP_SETTING.key && status === 'undecided' && updatedAt !== null;
-
 function MakerResumeWarning({ testId }: { testId: string }) {
   return (
     <Alert.Root status="warning" role="note" data-testid={testId}>
@@ -688,7 +683,7 @@ export function ChangeReview({
           {copy.adminReleaseSettingOpensIntake}
         </Text>
       )}
-      {holdsMakerStop(item) && after.value !== null && (
+      {item.holdsMakerStop && after.value !== null && (
         <MakerResumeWarning testId="release-setting-review-resume-warning" />
       )}
       <Text fontSize="sm" wordBreak="break-word">
@@ -789,7 +784,9 @@ export function LaunchValuesDialog({
         items={left}
         hint={copy.adminLaunchValuesLeftHint}
       />
-      {applied.some(holdsMakerStop) && <MakerResumeWarning testId="launch-values-resume-warning" />}
+      {applied.some((item) => item.holdsMakerStop) && (
+        <MakerResumeWarning testId="launch-values-resume-warning" />
+      )}
       <SettingApplyNotice
         settingKey={(applied.find(({ key }) => isTiming(key)) ?? applied[0])?.key ?? ''}
         timingWarning={copy.adminLaunchValuesTimingWarning}

@@ -41,6 +41,26 @@ export function signupAllowlistPhoneError(phone: string): string | undefined {
   return phoneSchema.safeParse(phone).success ? undefined : copy.errSignupAllowlistPhone;
 }
 
+/** The clear's phrase as typed, and the revision of the list it confirms. */
+export interface ClearConfirmation {
+  phrase: string;
+  revision: string;
+}
+
+export const NO_CLEAR_CONFIRMATION: ClearConfirmation = { phrase: '', revision: '' };
+
+/**
+ * The phrase confirms the list on screen when its typing began (`revision`), and keeps that one
+ * whatever the list is refreshed to: the clear names it, and the server refuses another (`stale`).
+ */
+export function typedClearConfirmation(
+  held: ClearConfirmation,
+  phrase: string,
+  revision: string,
+): ClearConfirmation {
+  return { phrase, revision: held.phrase === '' ? revision : held.revision };
+}
+
 const REFUSAL_MESSAGE: Readonly<Record<SignupAllowlistRefusal, string>> = {
   last_entry: copy.errSignupAllowlistLastEntry,
   empty: copy.errSignupAllowlistEmpty,

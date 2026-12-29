@@ -29,10 +29,12 @@ import { useOperatorId } from '@/hooks/use-operator';
 import { isApiError, type SignupAllowlist } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import {
+  NO_CLEAR_CONFIRMATION,
   signupAllowlistFailure,
   signupAllowlistLines,
   signupAllowlistPhoneError,
   signupAllowlistReasonError,
+  typedClearConfirmation,
   type SignupAllowlistFailure,
 } from '@/lib/signup-allowlist';
 
@@ -355,7 +357,7 @@ function ClearForm({ allowlist }: { allowlist: SignupAllowlist }) {
   const clear = useClearSignupAllowlist();
   const operatorId = useOperatorId();
   const [reason, setReason] = useState('');
-  const [confirmation, setConfirmation] = useState('');
+  const [confirmation, setConfirmation] = useState(NO_CLEAR_CONFIRMATION);
   const [reasonError, setReasonError] = useState<string | undefined>();
   const [confirmationError, setConfirmationError] = useState<string | undefined>();
   const [failure, setFailure] = useState<string | null>(null);
@@ -365,7 +367,7 @@ function ClearForm({ allowlist }: { allowlist: SignupAllowlist }) {
     setFailure(null);
     const badReason = signupAllowlistReasonError(reason);
     const badConfirmation =
-      confirmation.trim() === SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION
+      confirmation.phrase.trim() === SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION
         ? undefined
         : copy.errSignupAllowlistConfirmation;
     setReasonError(badReason);
@@ -373,20 +375,22 @@ function ClearForm({ allowlist }: { allowlist: SignupAllowlist }) {
     if (badReason !== undefined || badConfirmation !== undefined) return;
     clear.mutate(
       {
-        expectedRevision: allowlist.revision,
+        expectedRevision: confirmation.revision,
         reason: reason.trim(),
-        confirmation: confirmation.trim(),
+        confirmation: confirmation.phrase.trim(),
         expectedAccountId: operatorId,
       },
       {
         onSuccess: () => {
           toaster.create({ type: 'success', title: copy.adminSignupAllowlistCleared });
           setReason('');
-          setConfirmation('');
+          setConfirmation(NO_CLEAR_CONFIRMATION);
         },
         onError: (error) => {
-          // Another list than the one on screen: the phrase confirmed that one, not the next.
-          if (isApiError(error, 'SIGNUP_ALLOWLIST_NOT_ALLOWED')) setConfirmation('');
+          // Another list than the one confirmed: the phrase is typed anew for the next.
+          if (isApiError(error, 'SIGNUP_ALLOWLIST_NOT_ALLOWED')) {
+            setConfirmation(NO_CLEAR_CONFIRMATION);
+          }
           const outcome = failureOf(error);
           if ('field' in outcome && outcome.field === 'reason') setReasonError(outcome.message);
           else if ('field' in outcome && outcome.field === 'confirmation') {
@@ -409,8 +413,12 @@ function ClearForm({ allowlist }: { allowlist: SignupAllowlist }) {
       <Field.Root invalid={confirmationError !== undefined} required>
         <Field.Label>{copy.adminSignupAllowlistConfirmation}</Field.Label>
         <Input
-          value={confirmation}
-          onChange={(event) => setConfirmation(event.target.value)}
+          value={confirmation.phrase}
+          onChange={(event) =>
+            setConfirmation(
+              typedClearConfirmation(confirmation, event.target.value, allowlist.revision),
+            )
+          }
           autoComplete="off"
           data-testid="signup-allowlist-clear-confirmation"
         />

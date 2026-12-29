@@ -202,6 +202,7 @@ const intake: ReleaseSetting = {
   status: 'approved',
   updatedAt: now,
   revision: now,
+  holdsMakerStop: false,
   updatedBy: null,
   launchValue: null,
 };

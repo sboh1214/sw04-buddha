@@ -56,8 +56,9 @@ export class AdminAccountRestrictionsController {
     required: true,
     description:
       'The request id: client-generated, unique per administrator. Re-sending one answers the ' +
-      'restriction it made, as that stands now, and restricts and notifies nothing more; with ' +
-      'another member or other terms it is DUPLICATE_REQUEST. A refusal records nothing, so its ' +
+      'restriction it made, while that stands as asked, and restricts and notifies nothing more; ' +
+      'with another member or other terms, or once that restriction was cancelled, lifted, ' +
+      'shortened or ran out, it is DUPLICATE_REQUEST. Any other refusal records nothing, so its ' +
       'id may be sent again.',
     schema: IDEMPOTENCY_KEY_SCHEMA,
   })

@@ -82,7 +82,9 @@ export type KeyNamespace =
  * sessionStorage keeps its exact name and stays replayable across a deploy.
  */
 export class IdempotencyKeys {
-  private storage: KeyStorage;
+  private readonly storage: KeyStorage;
+  /** The keys the storage refused, and those alone: what it holds already stays readable. */
+  private readonly memory = new MemoryStorage();
   private readonly prefix: string;
 
   /**
@@ -98,11 +100,19 @@ export class IdempotencyKeys {
     this.storage = storage ?? new MemoryStorage();
   }
 
+  /**
+   * A storage that refuses the key (private mode, quota) leaves it to this handle's memory: a key
+   * that lasts for the mounted form beats no key at all.
+   */
   take(intent: string): string {
     const kept = this.kept(intent);
     if (kept !== null) return kept;
     const key = crypto.randomUUID();
-    this.guard(() => this.storage.setItem(this.prefix + intent, key));
+    try {
+      this.storage.setItem(this.prefix + intent, key);
+    } catch {
+      this.memory.setItem(this.prefix + intent, key);
+    }
     return key;
   }
 
@@ -112,37 +122,29 @@ export class IdempotencyKeys {
   }
 
   settle(intent: string, status: number, expected?: string): void {
-    // A manual retry of an older queued plan must not spend a newer unanswered intent.
-    if (status < 500)
-      this.guard(() => {
-        const name = this.prefix + intent;
-        if (expected === undefined || this.storage.getItem(name) === expected)
-          this.storage.removeItem(name);
+    if (status >= 500) return;
+    const name = this.prefix + intent;
+    for (const store of [this.memory, this.storage])
+      attempt(() => {
+        // A manual retry of an older queued plan must not spend a newer unanswered intent.
+        if (expected === undefined || store.getItem(name) === expected) store.removeItem(name);
       });
   }
 
   private kept(intent: string): string | null {
-    const kept = this.guard(() => this.storage.getItem(this.prefix + intent));
+    const name = this.prefix + intent;
+    const kept = this.memory.getItem(name) ?? attempt(() => this.storage.getItem(name));
     // Storage is shared with whatever else runs on this origin: a value that is not a key the
     // server would accept is replaced rather than sent (and refused, and only then replaced).
     return kept && idempotencyKeySchema.safeParse(kept).success ? kept : null;
   }
+}
 
-  /**
-   * A storage that throws (private mode, quota) degrades to this tab's memory — a key that
-   * lasts for the mounted form beats no key at all. The op reads `this.storage` when it runs,
-   * so the retry sees the replacement.
-   */
-  private guard<T>(op: () => T): T | null {
-    try {
-      return op();
-    } catch {
-      this.storage = new MemoryStorage();
-      try {
-        return op();
-      } catch {
-        return null;
-      }
-    }
+/** What a storage answers, or null where it throws. */
+function attempt<T>(op: () => T): T | null {
+  try {
+    return op();
+  } catch {
+    return null;
   }
 }

@@ -419,6 +419,24 @@ describe.skipIf(!hasTestInfra)('global market maker stop and restart (#422)', ()
     }
   });
 
+  it('tells the screens which item holds the stop, with a ratio decided before or none', async () => {
+    const holding = async () =>
+      (await t.app.get(ReleaseSettingsService).list())
+        .filter((item) => item.holdsMakerStop)
+        .map((item) => item.key);
+    // Never stopped: 미정 alone is no stop.
+    expect(await holding()).toEqual([]);
+    for (let round = 0; round < 2; round += 1) {
+      await stopped();
+      expect(await holding()).toEqual([key]);
+      await resumed();
+      expect(await holding()).toEqual([]);
+    }
+    // The item's own change back to 미정 stops every bot too.
+    await setReleaseSetting(t.db, { key, status: 'undecided', value: null, adminId: admin.id });
+    expect(await holding()).toEqual([key]);
+  });
+
   it('restarts once when two admins do it together', async () => {
     const second = await makeAdmin();
     await setReleaseSetting(t.db, { key, status: 'approved', value: 9_000, adminId: admin.id });

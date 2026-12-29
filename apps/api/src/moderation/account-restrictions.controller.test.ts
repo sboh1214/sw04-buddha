@@ -343,7 +343,7 @@ describe.skipIf(!hasTestInfra)('/api/v1 account restriction (integration)', () =
       expect(await accountActions()).toEqual([]);
     });
 
-    it('restricts once per request id: a repeat answers the restriction it made, a new id gives another', async () => {
+    it('restricts once per request id: a repeat answers the restriction it made while that stands, a new id gives another', async () => {
       const key = randomUUID();
       const extra = { subject: { type: 'post', postId: post.id }, memo: '메모' };
       const ask = (days = 7, who = member, more = {}, by = admin) =>
@@ -364,15 +364,57 @@ describe.skipIf(!hasTestInfra)('/api/v1 account restriction (integration)', () =
         await ask(7, other, { subject: null }),
       ])
         errorOf(res, 409, 'DUPLICATE_REQUEST');
-      // Lifted since: the answer is the restriction as it stands, not a new one.
-      const lifted = await change(first!.id, 'lift');
-      expect(actionOf(await ask())).toEqual(lifted);
-      expect(await accountActions()).toHaveLength(1);
       // Another id, or another admin's same one, is another restriction.
       const again = await restrict(7, member, extra);
       const theirs = actionOf(await ask(7, member, {}, second));
       expect(new Set([first!.id, again.id, theirs.id]).size).toBe(3);
       expect(await accountActions()).toHaveLength(3);
+    });
+
+    it.each([
+      ['was cancelled', 'cancel', {}],
+      ['was lifted', 'lift', {}],
+      ['was shortened', 'shorten', { endsAt: new Date(Date.now() + DAY_MS).toISOString() }],
+    ] as const)(
+      'refuses a request id sent again once the restriction it made %s',
+      async (_name, kind, extra) => {
+        const key = randomUUID();
+        const { id } = actionOf(await restricting(7, member, {}, admin, key));
+        await change(id, kind, extra, second);
+        const before = { actions: await accountActions(), inbox: await inboxOf(member) };
+        errorOf(await restricting(7, member, {}, admin, key), 409, 'DUPLICATE_REQUEST');
+        expect({ actions: await accountActions(), inbox: await inboxOf(member) }).toEqual(before);
+      },
+    );
+
+    it('refuses a request id sent again once the restriction it made ran out', async () => {
+      // As the API recorded it two days ago, by the database clock's end alone.
+      const asked = { reason: 'multi_account' as const, note: NOTE };
+      const endsAt = new Date(Date.now() - DAY_MS);
+      const { id, requestId } = await createModerationAction(t.db, {
+        ...asked,
+        userId: member.id,
+        createdBy: admin.id,
+        type: 'account_restriction',
+        createdAt: new Date(endsAt.getTime() - DAY_MS),
+        endsAt,
+      });
+      await t.db.insert(schema.adminActions).values({
+        adminId: admin.id,
+        type: 'moderation_account_restriction',
+        targetType: 'moderation_action',
+        targetId: id,
+        payload: {
+          ...asked,
+          userId: member.id,
+          days: 1,
+          subject: null,
+          memo: null,
+          endsAt: endsAt.toISOString(),
+        },
+      });
+      errorOf(await restricting(1, member, {}, admin, requestId), 409, 'DUPLICATE_REQUEST');
+      expect(await accountActions()).toHaveLength(1);
     });
 
     it('takes one of two members restricted at once under one request id', async () => {

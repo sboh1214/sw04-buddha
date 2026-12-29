@@ -57,6 +57,7 @@ function item(overrides: Partial<ReleaseSetting> = {}): ReleaseSetting {
     value: null,
     updatedAt: null,
     revision: 'unset',
+    holdsMakerStop: false,
     updatedBy: null,
     launchValue: null,
     ...overrides,

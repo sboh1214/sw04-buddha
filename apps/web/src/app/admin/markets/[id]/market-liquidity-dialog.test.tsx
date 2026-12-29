@@ -79,6 +79,7 @@ const defaults: ReleaseSetting[] = Object.values(MARKET_LIQUIDITY_DEFAULT_SETTIN
     updatedAt: null,
     updatedBy: null,
     revision: 'unset',
+    holdsMakerStop: false,
     launchValue: null,
   }),
 );

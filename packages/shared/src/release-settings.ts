@@ -1373,6 +1373,11 @@ export const releaseSettingSchema = z
      * for the bots' halt ratio so does every stop of all bots, which changes nothing once it is 미정.
      */
     revision: z.string(),
+    /**
+     * Whether a value for it ends an admin's stop of every bot: only the halt ratio, while it is 미정
+     * after a stop of all bots or a change back to 미정. Never decided and nothing stopped, it is false.
+     */
+    holdsMakerStop: z.boolean(),
     /** Its launch value (`ReleaseSettingDefinition.launch`); null when it has none. */
     launchValue: z.unknown().nullable(),
   })

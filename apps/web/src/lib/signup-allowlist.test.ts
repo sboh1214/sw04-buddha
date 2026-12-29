@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
 import { ApiError } from './api';
 import {
+  NO_CLEAR_CONFIRMATION,
   signupAllowlistFailure,
   signupAllowlistLines,
   signupAllowlistPhoneError,
   signupAllowlistReasonError,
+  typedClearConfirmation,
 } from './signup-allowlist';
 
 const apiError = (status: number, code: string, details?: unknown) =>
@@ -35,6 +37,17 @@ describe('가입 허용 목록 helpers (#330, ADR-0174)', () => {
     expect(signupAllowlistReasonError('참여 취소')).toBeUndefined();
     expect(signupAllowlistPhoneError('010-1234-5678')).toBeUndefined();
     expect(signupAllowlistPhoneError('02-123-4567')).toBe(copy.errSignupAllowlistPhone);
+  });
+
+  it('keeps the typed phrase with the list it was typed for, through any refresh', () => {
+    const [seen, refilled] = ['a'.repeat(64), 'b'.repeat(64)];
+    const begun = typedClearConfirmation(NO_CLEAR_CONFIRMATION, '목록', seen);
+    // Another admin refilled the list meanwhile: the rest of the phrase confirms no new list.
+    const typed = typedClearConfirmation(begun, '목록 비우기', refilled);
+    expect(typed).toEqual({ phrase: '목록 비우기', revision: seen });
+    // Emptied and typed anew, it confirms the list on screen by then.
+    const emptied = typedClearConfirmation(typed, '', refilled);
+    expect(typedClearConfirmation(emptied, '목록 비우기', refilled).revision).toBe(refilled);
   });
 
   it('says why a write was refused', () => {

@@ -80,10 +80,8 @@ describe('IdempotencyKeys', () => {
   });
 
   it('degrades to memory when the storage throws, and still keeps the key for the mount', () => {
-    let calls = 0;
     const broken: KeyStorage = {
       getItem: () => {
-        calls += 1;
         throw new Error('SecurityError');
       },
       setItem: () => {
@@ -97,7 +95,8 @@ describe('IdempotencyKeys', () => {
     const first = keys.take('pack-1');
     expect(first).toMatch(UUID);
     expect(keys.take('pack-1')).toBe(first);
-    expect(calls).toBe(1); // replaced after the first throw, never consulted again
+    keys.settle('pack-1', 200);
+    expect(keys.take('pack-1')).not.toBe(first);
   });
 
   it('keeps the key for the mount when only writes fail', () => {
@@ -115,6 +114,32 @@ describe('IdempotencyKeys', () => {
     expect(keys.take('pack-1')).toBe(first);
     keys.settle('pack-1', 503);
     expect(keys.take('pack-1')).toBe(first);
+  });
+
+  it('still reads the keys the storage holds after it refused another', () => {
+    // The quota ran out between two intents: only the second key is this handle's own.
+    const storage = fakeStorage();
+    let full = false;
+    const keys = new IdempotencyKeys('user-a', {
+      ...storage,
+      setItem: (name, value) => {
+        if (full) throw new Error('QuotaExceededError');
+        storage.setItem(name, value);
+      },
+    });
+    const first = keys.take('pack-1');
+    full = true;
+    const second = keys.take('pack-2');
+    expect(keys.take('pack-2')).toBe(second);
+    expect(keys.take('pack-1')).toBe(first);
+    // Each is spent where it is kept, and the storage is asked again for the next one.
+    full = false;
+    keys.settle('pack-1', 200);
+    keys.settle('pack-2', 200);
+    expect(storage.size()).toBe(0);
+    expect(keys.has('pack-2')).toBe(false);
+    keys.take('pack-2');
+    expect(storage.size()).toBe(1);
   });
 
   it("keeps each account's keys apart in a shared tab", () => {

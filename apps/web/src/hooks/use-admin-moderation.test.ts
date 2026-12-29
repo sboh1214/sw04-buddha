@@ -39,14 +39,7 @@ const answer = (data: unknown, meta?: unknown) =>
     response: new Response(null, { status: 200 }),
   }) as never;
 
-/** An account restriction's answer, as far as the sender reads it: in force and never changed. */
-const restriction = (over: object = {}) => ({
-  type: 'account_restriction',
-  endsAt: null,
-  cancelledAt: null,
-  endChanges: [],
-  ...over,
-});
+const restriction = { id: ACTION, type: 'account_restriction' };
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -176,7 +169,7 @@ describe('the operators’ actions', () => {
   });
 
   it('restrict an account in one request; its changes are any restriction’s (#139)', async () => {
-    const post = vi.spyOn(api, 'POST').mockResolvedValue(answer(restriction()));
+    const post = vi.spyOn(api, 'POST').mockResolvedValue(answer(restriction));
     const { mutationFn } = moderationOptions(getQueryClient(), () => undefined);
     for (const days of [1, 3, 7, 30, null] as const) {
       const body = {
@@ -223,13 +216,14 @@ describe('the operators’ actions', () => {
         memo: null,
         expectedAccountId,
       });
+      /** One open dialog on `userId`: its handle on the tab's keys and the id it still waits on. */
+      const dialog = (userId = USER) => {
+        const keys = new IdempotencyKeys('admin-1', storage, 'account-restriction-key');
+        const sent = { key: null };
+        return (days: 7 | 30 = 7) => restrictAccount(userId, body('admin-1', days), keys, sent);
+      };
       /** A new handle each time, as a dialog opened again or a reloaded page has. */
-      const send = (userId = USER, days: 7 | 30 = 7) =>
-        restrictAccount(
-          userId,
-          body('admin-1', days),
-          new IdempotencyKeys('admin-1', storage, 'account-restriction-key'),
-        );
+      const send = (userId = USER, days: 7 | 30 = 7) => dialog(userId)(days);
       const keys = () =>
         post.mock.calls.map(
           (call) =>
@@ -237,7 +231,7 @@ describe('the operators’ actions', () => {
               'Idempotency-Key'
             ],
         );
-      return { post, body, send, keys };
+      return { post, body, dialog, send, keys };
     }
 
     it('is kept until the server judged that request', async () => {
@@ -253,13 +247,13 @@ describe('the operators’ actions', () => {
         await expect(send()).rejects.toMatchObject({ code });
       }
       // Another member's restriction is another request.
-      post.mockResolvedValueOnce(answer(restriction()));
+      post.mockResolvedValueOnce(answer(restriction));
       await send('another-member');
       // Other terms under the spent id: it had restricted, and the next one is new.
       post.mockResolvedValueOnce(refusal(409, 'DUPLICATE_REQUEST'));
       await expect(send(USER, 30)).rejects.toMatchObject({ code: 'DUPLICATE_REQUEST' });
       for (let sent = 0; sent < 2; sent += 1) {
-        post.mockResolvedValueOnce(answer(restriction()));
+        post.mockResolvedValueOnce(answer(restriction));
         await send(USER, 30);
       }
       const [first, second, third, other, fifth, sixth, seventh] = keys();
@@ -267,30 +261,8 @@ describe('the operators’ actions', () => {
       expect(new Set([first, other, sixth, seventh]).size).toBe(4);
     });
 
-    const PAST = '2026-12-01T00:00:00.000Z';
-    const AHEAD = '2999-01-01T00:00:00.000Z';
     it.each([
-      ['was cancelled', { endsAt: AHEAD, cancelledAt: PAST }],
-      ['ran out', { endsAt: PAST }],
-      // Lifted just now, by a server whose clock is ahead of this browser's.
-      ['was lifted', { endsAt: AHEAD, endChanges: [{ kind: 'lift' }] }],
-      ['was shortened', { endsAt: AHEAD, endChanges: [{ kind: 'shorten' }] }],
-    ])('is spent without a success when the restriction it made %s', async (_name, since) => {
-      const { post, send, keys } = setup();
-      post.mockRejectedValueOnce(new TypeError('fetch failed'));
-      await expect(send()).rejects.toThrow('fetch failed');
-      post.mockResolvedValueOnce(answer(restriction(since)));
-      await expect(send()).rejects.toMatchObject({ code: 'DUPLICATE_REQUEST' });
-      const made = restriction({ endsAt: AHEAD });
-      post.mockResolvedValueOnce(answer(made));
-      await expect(send()).resolves.toEqual(made);
-      const [first, repeated, next] = keys();
-      expect(repeated).toBe(first);
-      expect(next).not.toBe(first);
-    });
-
-    it.each([
-      ['the restriction it made', answer(restriction())],
+      ['the restriction it made', answer(restriction)],
       ['the refusal of other terms', refusal(409, 'DUPLICATE_REQUEST')],
     ])('outlives an older send of a spent id answered late with %s', async (_name, lateAnswer) => {
       const { post, send, keys } = setup();
@@ -303,18 +275,89 @@ describe('the operators’ actions', () => {
       );
       // The same id twice, from a page left while its send was out and the one opened after it.
       const older = send().catch(() => undefined);
-      post.mockResolvedValueOnce(answer(restriction()));
+      post.mockResolvedValueOnce(answer(restriction));
       await send();
       post.mockRejectedValueOnce(new TypeError('fetch failed'));
       await expect(send()).rejects.toThrow('fetch failed');
       late();
       await older;
-      post.mockResolvedValueOnce(answer(restriction()));
+      post.mockResolvedValueOnce(answer(restriction));
       await send();
       const [first, second, newer, repeated] = keys();
       expect(second).toBe(first);
       expect(newer).not.toBe(first);
       expect(repeated).toBe(newer);
+    });
+
+    it.each([
+      ['before', 'the restriction it made', answer(restriction)],
+      ['after', 'the refusal of a spent id', refusal(409, 'DUPLICATE_REQUEST')],
+    ] as const)(
+      'is repeated by an open dialog when another send of it succeeds %s its own answer is lost, until %s',
+      async (order, _name, judged) => {
+        const { post, dialog, keys } = setup();
+        let succeed!: () => void, lose!: () => void;
+        post
+          .mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                succeed = () => resolve(answer(restriction));
+              }),
+          )
+          .mockImplementationOnce(
+            () =>
+              new Promise((_resolve, reject) => {
+                lose = () => reject(new TypeError('fetch failed'));
+              }),
+          );
+        // A dialog left while its send was out, and the one opened after it on the same member.
+        const left = dialog()();
+        const open = dialog();
+        const own = expect(open()).rejects.toThrow('fetch failed');
+        if (order === 'before') {
+          succeed();
+          await left;
+          lose();
+          await own;
+        } else {
+          lose();
+          await own;
+          succeed();
+          await left;
+        }
+        // Its own send is not judged yet, so its next press repeats it.
+        post.mockResolvedValueOnce(judged);
+        await open().catch(() => undefined);
+        post.mockResolvedValueOnce(answer(restriction));
+        await open();
+        const [first, second, repeated, next] = keys();
+        expect([second, repeated]).toEqual([first, first]);
+        expect(next).not.toBe(first);
+      },
+    );
+
+    it('belongs to the dialog the mutation was made for', async () => {
+      const { post, body, keys } = setup();
+      const dialog = () => moderationOptions(getQueryClient(), () => undefined).mutationFn;
+      const send = (mutationFn: ReturnType<typeof dialog>) =>
+        mutationFn({ kind: 'account-restrict', userId: 'twice', body: body('admin-1') });
+      let succeed!: () => void;
+      post.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            succeed = () => resolve(answer(restriction));
+          }),
+      );
+      const left = send(dialog());
+      const open = dialog();
+      post.mockRejectedValueOnce(new TypeError('fetch failed'));
+      await expect(send(open)).rejects.toThrow('fetch failed');
+      succeed();
+      await left;
+      post.mockResolvedValueOnce(answer(restriction));
+      await send(open);
+      const [first, second, repeated] = keys();
+      expect([second, repeated]).toEqual([first, first]);
     });
 
     it('outlives the press without a session storage, for its admin alone', async () => {

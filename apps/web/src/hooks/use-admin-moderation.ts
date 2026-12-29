@@ -8,6 +8,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { useState } from 'react';
 import {
   type AccountRestrictionBody,
   type AdminCommentModeration,
@@ -23,7 +24,6 @@ import {
   type ShortenRestrictionBody,
   type WarningBody,
   type WritingRestrictionBody,
-  ApiError,
   api,
   isApiError,
   isForAnotherAccount,
@@ -38,7 +38,6 @@ import {
   adminProfileModerationKey,
   adminReportQueueKey,
   adminUserModerationKey,
-  restrictionStanding,
 } from '@/lib/moderation';
 import { IdempotencyKeys } from '@/lib/idempotency';
 import { useSession } from '@/lib/use-session';
@@ -212,6 +211,7 @@ export type ModerationVariables =
 
 async function moderate(
   variables: ModerationVariables,
+  sent: SentKey,
 ): Promise<AdminModerationAction | DismissedReports> {
   switch (variables.kind) {
     case 'hide-post':
@@ -287,7 +287,7 @@ async function moderate(
     case 'dismiss':
       return unwrap(await api.POST('/api/v1/admin/reports/dismiss', { body: variables.body })).data;
     case 'account-restrict':
-      return restrictAccount(variables.userId, variables.body);
+      return restrictAccount(variables.userId, variables.body, undefined, sent);
   }
 }
 
@@ -301,37 +301,40 @@ function restrictionKeysOf(account: string): IdempotencyKeys {
   return keys;
 }
 
+/** The request id an open dialog sent and no answer has judged: its next press repeats it. */
+type SentKey = { key: string | null };
+
 /**
  * An account restriction (#139) under one request id per member, kept until the server judged that
  * request, as a 금고 발행's is (`issueTreasury`): sent again after a lost answer, by the same dialog,
  * another one or a reloaded page, it restricts once. An answer spends the id it was sent under
- * alone: a late one must not drop the id of a newer restriction.
+ * alone: a late one must not drop the id of a newer restriction, and another send of the id may
+ * have spent the kept one while this dialog (`sent`) still waits on it.
  *
- * A repeat is answered with the restriction the first send made, as it stands now. One cancelled,
- * over or brought forward since is not the restriction asked for, so it is refused as a spent id
- * is, never told as a success; the next press sends a new id.
+ * The server judges a repeat: the restriction the first send made while that stands as asked, or
+ * DUPLICATE_REQUEST, a spent id — the next press sends a new one.
  */
 export async function restrictAccount(
   userId: string,
   body: AccountRestrictionBody,
   keys = restrictionKeysOf(body.expectedAccountId),
+  sent: SentKey = { key: null },
 ): Promise<AdminModerationAction> {
-  const key = keys.take(userId);
+  const key = (sent.key ??= keys.take(userId));
+  const settle = (status: number) => {
+    keys.settle(userId, status, key);
+    sent.key = null;
+  };
   const result = await api.POST('/api/v1/admin/moderation/users/{userId}/account-restriction', {
     params: { path: { userId }, header: { 'Idempotency-Key': key } },
     body,
   });
   try {
     const { data } = unwrap(result);
-    if (data.endChanges.length > 0 || !restrictionStanding(data))
-      throw new ApiError(409, {
-        code: 'DUPLICATE_REQUEST',
-        message: 'The restriction this request made has changed since',
-      });
-    keys.settle(userId, result.response.status, key);
+    settle(result.response.status);
     return data;
   } catch (error) {
-    if (isApiError(error, 'DUPLICATE_REQUEST')) keys.settle(userId, result.response.status, key);
+    if (isApiError(error, 'DUPLICATE_REQUEST')) settle(result.response.status);
     throw error;
   }
 }
@@ -342,12 +345,16 @@ export async function restrictAccount(
  * hidden, cancelled or processed it first and the page should show what is so. The cookie of
  * another account (`isForAnotherAccount`) asks for the session again instead, so SessionCacheGuard
  * empties the cache and the screen shows who is really signed in. Toasts and dialogs are the
- * caller's.
+ * caller's: one call is one dialog's, which holds `sent` while it is open.
  */
-export function moderationOptions(queryClient: QueryClient, onSessionChanged: () => void) {
+export function moderationOptions(
+  queryClient: QueryClient,
+  onSessionChanged: () => void,
+  sent: SentKey = { key: null },
+) {
   const refresh = () => queryClient.invalidateQueries({ queryKey: ADMIN_MODERATION_KEY });
   return {
-    mutationFn: moderate,
+    mutationFn: (variables: ModerationVariables) => moderate(variables, sent),
     onSuccess: refresh,
     onError: async (error: Error) => {
       if (isForAnotherAccount(error)) {
@@ -362,5 +369,6 @@ export function moderationOptions(queryClient: QueryClient, onSessionChanged: ()
 export function useModerate() {
   const queryClient = useQueryClient();
   const { refetch: refetchSession } = useSession();
-  return useMutation(moderationOptions(queryClient, () => void refetchSession()));
+  const [sent] = useState<SentKey>(() => ({ key: null }));
+  return useMutation(moderationOptions(queryClient, () => void refetchSession(), sent));
 }

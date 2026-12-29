@@ -139,6 +139,7 @@ const setting = (
   value,
   updatedAt: null,
   revision: 'unset',
+  holdsMakerStop: false,
   updatedBy: null,
   launchValue: null,
 });

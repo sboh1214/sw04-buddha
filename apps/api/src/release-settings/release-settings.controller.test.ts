@@ -242,6 +242,7 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
       updatedAt: null,
       updatedBy: null,
       revision: 'unset',
+      holdsMakerStop: false,
       launchValue: 48,
     });
     expect(items.slice(1).map((item) => item.launchValue)).toEqual([null, null, null, null]);
@@ -1709,7 +1710,13 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         definition.launch ?? null,
       ]),
     );
-    expect(listed.map(({ launchValue: _launch, revision: _revision, ...item }) => item)).toEqual([
+    // Nothing was stopped yet: no value ends a stop of the bots.
+    expect(listed.filter((item) => item.holdsMakerStop)).toEqual([]);
+    expect(
+      listed.map(
+        ({ launchValue: _launch, revision: _revision, holdsMakerStop: _stop, ...item }) => item,
+      ),
+    ).toEqual([
       {
         key: 'grant.start_coin',
         label: '시작 지급액',

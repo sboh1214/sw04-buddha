@@ -34,7 +34,8 @@ const AUDIT_TYPE = 'moderation_account_restriction';
 
 function requestReused(): AppError {
   return new AppError('DUPLICATE_REQUEST', {
-    message: 'The Idempotency-Key was used for another restriction',
+    message:
+      'The Idempotency-Key was used for another restriction, or for one that has changed since',
   });
 }
 
@@ -77,8 +78,9 @@ export class AccountRestrictionService {
    * never who, why nor the memo.
    *
    * One request restricts once: `requestId` sent again (a retry after a lost answer) answers the
-   * action it recorded, as that stands now, and tells nobody again. With another member or other
-   * terms it is DUPLICATE_REQUEST. Another restriction of the same member takes an id of its own.
+   * action it recorded while that stands as asked, and tells nobody again. With another member or
+   * other terms, or once that action was cancelled, lifted, shortened or ran out, it is
+   * DUPLICATE_REQUEST. Another restriction of the same member takes an id of its own.
    *
    * One transaction, its locks in this order: the admin roles, shared, under which the operator
    * must still be an admin (FORBIDDEN), at every attempt; the member's profile FOR UPDATE — every
@@ -174,7 +176,8 @@ export class AccountRestrictionService {
 
   /**
    * The restriction `requestId` made, or null; read under the member's profile lock, so that two
-   * sends of one request never both find nothing. What it asked is its audit row's.
+   * sends of one request never both find nothing. What it asked, and the end that gave, is its
+   * audit row's; whether it still stands is asked as of any restriction (restrictions.ts).
    */
   private async replay(
     tx: Tx,
@@ -185,7 +188,13 @@ export class AccountRestrictionService {
   ) {
     const { adminActions, moderationActions: actions } = schema;
     const [prior] = await tx
-      .select({ id: actions.id, at: actions.createdAt, payload: adminActions.payload })
+      .select({
+        id: actions.id,
+        at: actions.createdAt,
+        endsAt: actions.endsAt,
+        standing: sql<boolean>`${actions.cancelledAt} IS NULL AND (${actions.endsAt} IS NULL OR ${actions.endsAt} > clock_timestamp())`,
+        payload: adminActions.payload,
+      })
       .from(actions)
       .innerJoin(
         adminActions,
@@ -194,8 +203,12 @@ export class AccountRestrictionService {
       .where(and(eq(actions.createdBy, adminId), eq(actions.requestId, requestId)));
     if (!prior) return null;
     const { reason, note, days, subject, memo } = body;
-    const asked = { userId, reason, note, days, subject, memo };
-    if (!Object.entries(asked).every(([k, v]) => isDeepStrictEqual(prior.payload?.[k], v)))
+    const endsAt = prior.endsAt?.toISOString() ?? null;
+    const asked = { userId, reason, note, days, subject, memo, endsAt };
+    if (
+      !prior.standing ||
+      !Object.entries(asked).every(([k, v]) => isDeepStrictEqual(prior.payload?.[k], v))
+    )
       throw requestReused();
     return { id: prior.id, at: prior.at, notified: [], marketIds: [] };
   }

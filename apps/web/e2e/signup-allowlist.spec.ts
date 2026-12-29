@@ -27,8 +27,8 @@ import {
  *   with the owner's sentence (330-5) — back to the number, still held by the onboarding gate; one
  *   on a listed number goes on to the nickname step;
  * - one number is taken off with a reason; the last one is not (I2);
- * - the clear of public launch: one admin, with a reason and the typed confirmation, and the list
- *   is empty at once — everyone signs up again.
+ * - the clear of public launch: one admin, with a reason and the typed confirmation, which holds
+ *   for the list it was typed for, and the list is empty at once — everyone signs up again.
  *
  * A social sign-up has no route here (the providers' callbacks need their consoles); it meets the
  * same confirmation, which `apps/api/src/signup-allowlist/signup-allowlist.controller.test.ts`
@@ -192,8 +192,23 @@ test.describe('가입 허용 목록 (#330)', () => {
       );
       await expect(page.getByTestId('signup-allowlist-count')).toHaveText('1');
 
-      // --- the clear: one admin, once the confirmation is typed as it stands; every entry goes.
+      // --- the phrase confirms the list it was typed for: one changed since is not cleared.
       await page.getByTestId('signup-allowlist-clear-reason').fill('공개 출시');
+      await page
+        .getByTestId('signup-allowlist-clear-confirmation')
+        .fill(SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION);
+      await phones.fill(other);
+      await page.getByTestId('signup-allowlist-add-reason').fill('다시 참여');
+      await page.getByTestId('signup-allowlist-add-submit').click();
+      await expect(page.getByTestId('signup-allowlist-count')).toHaveText('2');
+      await page.getByTestId('signup-allowlist-clear-submit').click();
+      await expect(page.getByTestId('signup-allowlist-clear-error')).toHaveText(
+        copy.errSignupAllowlistStale,
+      );
+      await expect(page.getByTestId('signup-allowlist-clear-confirmation')).toHaveValue('');
+      await expect(page.getByTestId('signup-allowlist-count')).toHaveText('2');
+
+      // --- the clear: one admin, once the confirmation is typed as it stands; every entry goes.
       await page.getByTestId('signup-allowlist-clear-confirmation').fill('비우기');
       await page.getByTestId('signup-allowlist-clear-submit').click();
       await expect(page.getByText(copy.errSignupAllowlistConfirmation)).toBeVisible();

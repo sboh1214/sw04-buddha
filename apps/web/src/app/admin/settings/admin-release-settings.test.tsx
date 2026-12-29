@@ -51,6 +51,7 @@ function shipped(key: string, overrides: Partial<ReleaseSetting> = {}): ReleaseS
     value: null,
     updatedAt: null,
     revision: 'unset',
+    holdsMakerStop: false,
     updatedBy: null,
     launchValue: null,
     ...overrides,
@@ -153,23 +154,21 @@ describe('출시 설정 screen', () => {
   });
 
   it('warns before a value for the halt ratio alone turns the bots back on after 전체 봇 끄기', () => {
-    const warning = (key: string, state: Partial<ReleaseSetting>) =>
+    const warning = (holdsMakerStop: boolean, status: 'approved' | 'undecided' = 'approved') =>
       byTestId(
         renderWithQueries(
           <ChangeReview
-            item={shipped(key, state)}
-            values={{ status: 'approved', value: '9000', reason: '다시 공급' }}
+            item={shipped(MARKET_MAKER_HALT_AT_BP_SETTING.key, { holdsMakerStop })}
+            values={{ status, value: '9000', reason: '다시 공급' }}
           />,
         ),
         'release-setting-review-resume-warning',
       )?.text;
-    const { key } = MARKET_MAKER_HALT_AT_BP_SETTING;
-    const stopped = { updatedAt: '2026-12-23T00:00:00.000Z' };
-    expect(warning(key, stopped)).toBe(copy.adminLaunchValuesResumeWarning);
-    // Never decided yet, in force already, or another item turned back to 미정: no stop ends.
-    expect(warning(key, {})).toBeUndefined();
-    expect(warning(key, { ...stopped, status: 'approved', value: 8500 })).toBeUndefined();
-    expect(warning('claude.daily_usd', stopped)).toBeUndefined();
+    // Whether the ratio was ever decided before the stop is no matter.
+    expect(warning(true)).toBe(copy.adminLaunchValuesResumeWarning);
+    // Nothing was stopped, or no value is given: no stop ends.
+    expect(warning(false)).toBeUndefined();
+    expect(warning(true, 'undecided')).toBeUndefined();
   });
 
   it('marks a launch value in force from the start until an admin changes it', () => {
@@ -239,20 +238,23 @@ describe('출시 설정 screen', () => {
   });
 
   it('warns in the launch values dialog that they turn the bots back on after 전체 봇 끄기', () => {
-    const warning = (updatedAt: string | null) =>
+    const warning = (holdsMakerStop: boolean) =>
       byTestId(
         renderWithQueries(
           <LaunchValuesDialog
             operatorId="admin-a"
             onClose={() => {}}
-            items={[shipped('market_maker.halt_at_bp', { launchValue: 9000, updatedAt })]}
+            items={[
+              shipped(START_COIN_SETTING.key, { launchValue: 1000 }),
+              shipped('market_maker.halt_at_bp', { launchValue: 9000, holdsMakerStop }),
+            ]}
           />,
         ),
         'launch-values-resume-warning',
       )?.text;
-    expect(warning('2026-12-23T00:00:00.000Z')).toBe(copy.adminLaunchValuesResumeWarning);
-    // Never decided yet: nothing was stopped.
-    expect(warning(null)).toBeUndefined();
+    expect(warning(true)).toBe(copy.adminLaunchValuesResumeWarning);
+    // Nothing was stopped.
+    expect(warning(false)).toBeUndefined();
   });
 
   it('records who changed what, from which value and why', () => {

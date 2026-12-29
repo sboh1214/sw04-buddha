@@ -516,20 +516,26 @@ export class ReleaseSettingsService {
     row: SettingRow | undefined,
     stops: number,
   ): ReleaseSetting {
+    // As stored, not re-parsed: a value a changed definition no longer accepts stays visible here
+    // so an admin can replace it (`get` refuses to hand it to server code).
+    const state = releaseSettingState(definition, row);
     return {
       key: definition.key,
       label: definition.label,
       unit: definition.unit,
       description: definition.description,
       valueSchema: releaseSettingValueJsonSchema(definition),
-      // As stored, not re-parsed: a value a changed definition no longer accepts stays visible
-      // here so an admin can replace it (`get` refuses to hand it to server code).
-      ...releaseSettingState(definition, row),
+      ...state,
       updatedAt: row?.updatedAt.toISOString() ?? null,
       // Every account has a profile (`create_profile_for_user`); the join is LEFT only so that a
       // missing one could never hide a stored value behind `undecided`.
       updatedBy: row ? { id: row.updatedBy, nickname: row.nickname } : null,
       revision: revisionOf(definition.key, row?.updatedAt, stops),
+      // A stop before any ratio was decided changes no setting, and leaves no row.
+      holdsMakerStop:
+        definition.key === MARKET_MAKER_HALT_AT_BP_SETTING.key &&
+        state.status === 'undecided' &&
+        (row !== undefined || stops > 0),
       launchValue: definition.launch ?? null,
     };
   }

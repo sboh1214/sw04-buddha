@@ -10222,6 +10222,7 @@ export type components = {
         };
         ReleaseSetting: {
             description: string;
+            holdsMakerStop: boolean;
             key: string;
             label: string;
             launchValue: unknown;
@@ -21709,7 +21710,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description The request id: client-generated, unique per administrator. Re-sending one answers the restriction it made, as that stands now, and restricts and notifies nothing more; with another member or other terms it is DUPLICATE_REQUEST. A refusal records nothing, so its id may be sent again. */
+                /** @description The request id: client-generated, unique per administrator. Re-sending one answers the restriction it made, while that stands as asked, and restricts and notifies nothing more; with another member or other terms, or once that restriction was cancelled, lifted, shortened or ran out, it is DUPLICATE_REQUEST. Any other refusal records nothing, so its id may be sent again. */
                 "Idempotency-Key": string;
             };
             path: {
