@@ -104,7 +104,7 @@ describe('the operators’ actions', () => {
 
   it('go to the route of each action', async () => {
     const post = vi.spyOn(api, 'POST').mockResolvedValue(answer({}));
-    const { mutationFn } = moderationOptions(getQueryClient(), () => undefined);
+    const { mutationFn } = moderationOptions(getQueryClient(), () => undefined, { key: null });
     await mutationFn({ kind: 'hide-post', postId: POST.toUpperCase(), body: reason });
     expect(post).toHaveBeenLastCalledWith('/api/v1/admin/moderation/posts/{postId}/hide', {
       params: { path: { postId: POST } },
@@ -141,7 +141,7 @@ describe('the operators’ actions', () => {
 
   it('give a writing restriction on the member, and lift or shorten it on the action (#185)', async () => {
     const post = vi.spyOn(api, 'POST').mockResolvedValue(answer({}));
-    const { mutationFn } = moderationOptions(getQueryClient(), () => undefined);
+    const { mutationFn } = moderationOptions(getQueryClient(), () => undefined, { key: null });
     for (const days of [1, 3, 7, 30, null] as const) {
       const restriction = { ...reason, days, subject: { type: 'post' as const, postId: POST } };
       await mutationFn({ kind: 'restrict', userId: USER, body: restriction });
@@ -170,7 +170,7 @@ describe('the operators’ actions', () => {
 
   it('restrict an account in one request; its changes are any restriction’s (#139)', async () => {
     const post = vi.spyOn(api, 'POST').mockResolvedValue(answer(restriction));
-    const { mutationFn } = moderationOptions(getQueryClient(), () => undefined);
+    const { mutationFn } = moderationOptions(getQueryClient(), () => undefined, { key: null });
     for (const days of [1, 3, 7, 30, null] as const) {
       const body = {
         reason: 'multi_account' as const,
@@ -338,7 +338,8 @@ describe('the operators’ actions', () => {
 
     it('belongs to the dialog the mutation was made for', async () => {
       const { post, body, keys } = setup();
-      const dialog = () => moderationOptions(getQueryClient(), () => undefined).mutationFn;
+      const dialog = () =>
+        moderationOptions(getQueryClient(), () => undefined, { key: null }).mutationFn;
       const send = (mutationFn: ReturnType<typeof dialog>) =>
         mutationFn({ kind: 'account-restrict', userId: 'twice', body: body('admin-1') });
       let succeed!: () => void;
@@ -379,7 +380,7 @@ describe('the operators’ actions', () => {
       for (const key of keys) queryClient.setQueryData(key, {});
     };
     const stale = () => keys.map((key) => queryClient.getQueryState(key)?.isInvalidated);
-    const options = moderationOptions(queryClient, () => undefined);
+    const options = moderationOptions(queryClient, () => undefined, { key: null });
 
     seed();
     await options.onSuccess();
@@ -404,7 +405,7 @@ describe('the operators’ actions', () => {
 
   it('asks for the session again when the cookie is another account’s', async () => {
     const onSessionChanged = vi.fn();
-    await moderationOptions(getQueryClient(), onSessionChanged).onError(
+    await moderationOptions(getQueryClient(), onSessionChanged, { key: null }).onError(
       new ApiError(403, {
         code: 'FORBIDDEN',
         message: 'forbidden',

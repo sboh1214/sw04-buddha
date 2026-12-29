@@ -350,7 +350,7 @@ export async function restrictAccount(
 export function moderationOptions(
   queryClient: QueryClient,
   onSessionChanged: () => void,
-  sent: SentKey = { key: null },
+  sent: SentKey,
 ) {
   const refresh = () => queryClient.invalidateQueries({ queryKey: ADMIN_MODERATION_KEY });
   return {
