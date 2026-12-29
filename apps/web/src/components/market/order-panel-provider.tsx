@@ -81,7 +81,6 @@ import {
   bookSideOf,
   bookWatch,
   coinShortfall,
-  noWidthRefusal,
   orderBlock,
   orderPanelReducer,
   orderTermsOf,
@@ -101,6 +100,7 @@ import {
   stepBusy,
   withoutSellIntent,
 } from '@/lib/order-panel';
+import type { BookSide } from '@/lib/order-book-view';
 import {
   clearSessionOrderRequest,
   keepSessionOrderRequest,
@@ -127,8 +127,6 @@ import { dismissAccountToasts } from './order-toasts';
  * `market:status` takes the area away, and a request sent before it still ends — in a toast.
  */
 
-export type { AccountBlock } from '@/hooks/use-account-block';
-
 export interface OrderPanelContextValue {
   marketId: string;
   market: Market | undefined;
@@ -142,8 +140,16 @@ export interface OrderPanelContextValue {
   mdUp: boolean | null;
   sheet: OrderSheetState;
   openSheet: (contract: Outcome) => void;
-  /** A public level fills the chosen contract's limit field only (#452). */
-  pickBookPrice: (contract: Outcome, priceCoin: number, origin: HTMLButtonElement) => void;
+  /**
+   * A public level of the chosen contract (#452): an ask starts a 매수 지정가 at its price, a bid a
+   * 매도 지정가. It fills the input only and sends nothing.
+   */
+  pickBookPrice: (
+    contract: Outcome,
+    bookSide: BookSide,
+    priceCoin: number,
+    origin: HTMLButtonElement,
+  ) => void;
   /**
    * A holding's '매도' (#67, ADR-0142; ADR-0135 F6): the contract and 매도 chosen — below md in
    * the sheet, which gives the focus back to `origin` when it closes; from md up in the column,
@@ -190,6 +196,8 @@ export interface OrderPanelContextValue {
   discard: () => void;
   recheck: () => void;
   newOrder: () => void;
+  /** '시장으로 돌아가기': the sheet closes and its result ends. */
+  backToMarket: () => void;
 }
 
 const OrderPanelContext = createContext<OrderPanelContextValue | null>(null);
@@ -422,8 +430,7 @@ export function OrderPanelProvider({
   const quoteQuery = useQuote(marketId, settledTerms, orderArea && gap === null && editing);
   const current = settledKey !== null && settledKey === termsKey;
   const quote = current ? quoteQuery.data : undefined;
-  const noWidth = current && noWidthRefusal(quoteQuery.error);
-  const quoteFailed = current && quoteQuery.isError && !noWidth;
+  const quoteFailed = current && quoteQuery.isError;
   const quoteLoading = terms !== null && (!current || quoteQuery.isFetching) && gap === null;
   const refetchQuote = quoteQuery.refetch;
   const retryQuote = useCallback(() => {
@@ -447,7 +454,6 @@ export function OrderPanelProvider({
   const block = orderBlock({
     input: state.input,
     quote,
-    noWidth,
     bestOpposite: bestPriceOf(book, state.input.outcome, state.input.side),
     account,
     unlockedQty: sellable?.unlockedQty,
@@ -611,9 +617,7 @@ export function OrderPanelProvider({
         : undefined,
   );
   const lastBookUpdate =
-    book?.marketId === marketId && book.asOf && !bookQuery.isPlaceholderData
-      ? format(book.asOf)
-      : null;
+    book?.marketId === marketId && !bookQuery.isPlaceholderData ? format(book.asOf) : null;
 
   // Whether this sign-in cycle's draft was looked for (로그인 뒤 복원, below): once per cycle.
   const restoreChecked = useRef(false);
@@ -635,7 +639,7 @@ export function OrderPanelProvider({
   // The session and `me` a refusal says are out of date (`authRefreshOf`), read again.
   const refetchSession = session.refetch;
   // A different cookie owner can be detected by a read before a session
-  // broadcast arrives. Refresh once per mismatch, never on an old API's response.
+  // broadcast arrives. Refresh once per mismatch.
   const lastMismatch = useRef<unknown>(null);
   useEffect(() => {
     const error = sellableQuery.error;
@@ -863,10 +867,11 @@ export function OrderPanelProvider({
   }, []);
 
   const pickBookPrice = useCallback(
-    (outcome: Outcome, priceCoin: number, origin: HTMLButtonElement) => {
+    (outcome: Outcome, bookSide: BookSide, priceCoin: number, origin: HTMLButtonElement) => {
       const wide = mdUpNow();
       sheetOrigin.current = wide ? null : origin;
-      dispatch({ type: 'bookPrice', outcome, priceCoin, sheet: !wide });
+      const side = bookSide === 'asks' ? 'buy' : 'sell';
+      dispatch({ type: 'bookPrice', outcome, side, priceCoin, sheet: !wide });
       if (wide) focusColumnLimit();
     },
     [],
@@ -1083,6 +1088,9 @@ export function OrderPanelProvider({
   const newOrder = useCallback(() => {
     dispatch({ type: 'newOrder' });
   }, []);
+  const backToMarket = useCallback(() => {
+    dispatch({ type: 'backToMarket' });
+  }, []);
 
   const value: OrderPanelContextValue = {
     marketId,
@@ -1128,6 +1136,7 @@ export function OrderPanelProvider({
     discard,
     recheck,
     newOrder,
+    backToMarket,
   };
   return <OrderPanelContext value={value}>{children}</OrderPanelContext>;
 }

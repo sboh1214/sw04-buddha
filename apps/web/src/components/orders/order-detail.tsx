@@ -44,9 +44,15 @@ import {
   timelineStale,
   watchedReading,
 } from '@/lib/my-orders';
-import { averagePriceText, formatContractPrice, kindLabel } from '@/lib/order-confirm';
+import {
+  averagePriceText,
+  formatContractPrice,
+  kindLabel,
+  restingLockRow,
+} from '@/lib/order-confirm';
 import { detailReasonText, orderStatusLabel } from '@/lib/order-reasons';
 import { listSection, refreshFailed } from '@/lib/query-client';
+import { fillLedgerPath } from '@/lib/wallet';
 import { OrderCancelDialog } from './order-cancel-dialog';
 
 /**
@@ -139,8 +145,9 @@ export function OrderDetailBody({
   const queryClient = useQueryClient();
   const formatDateTime = useFormatDateTime();
   const live = isLiveOrder(order);
+  const lock = restingLockRow(order);
   // Its market's room while it rests: a fill, a pause and the book's signal reach it there. An
-  // ended order changes no more (0062 `orders_keep_record`), so the room is left.
+  // ended order changes no more (`orders_keep_record`), so the room is left.
   useMarketSocket(live ? [order.marketId] : []);
   const fills = useOrderFills(order.id, accountId, true);
   const fillRows: MyFill[] = fills.data?.pages.flatMap((page) => page.items) ?? [];
@@ -306,6 +313,11 @@ export function OrderDetailBody({
               {live && remaining !== null && (
                 <Item label={copy.orderRemainingQty} testId="order-detail-remaining">
                   {formatContracts(remaining)}
+                </Item>
+              )}
+              {lock !== null && (
+                <Item label={lock.label} testId="order-detail-locked">
+                  {lock.value}
                 </Item>
               )}
               {order.qty !== null && (
@@ -475,17 +487,18 @@ export function OrderDetailBody({
         </Card.Body>
       </Card.Root>
 
-      <Button
-        asChild
-        size="sm"
-        variant="outline"
-        alignSelf="flex-start"
-        data-testid="order-detail-back"
-      >
-        <NextLink href={live ? MY_ORDERS_PATH : MY_HISTORY_PATH}>
-          {live ? copy.orderBackToPending : copy.orderBackToHistory}
-        </NextLink>
-      </Button>
+      <HStack gap="2" flexWrap="wrap">
+        <Button asChild size="sm" minH="11" variant="outline" data-testid="order-detail-back">
+          <NextLink href={live ? MY_ORDERS_PATH : MY_HISTORY_PATH}>
+            {live ? copy.orderBackToPending : copy.orderBackToHistory}
+          </NextLink>
+        </Button>
+        {order.filledQty > 0 && (
+          <Button asChild size="sm" minH="11" variant="outline" data-testid="order-detail-ledger">
+            <NextLink href={fillLedgerPath(order)}>{copy.walletRecords}</NextLink>
+          </Button>
+        )}
+      </HStack>
 
       <OrderCancelDialog
         orderId={confirming ? order.id : null}

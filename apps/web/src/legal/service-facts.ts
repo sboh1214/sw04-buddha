@@ -68,9 +68,12 @@ export const SERVICE_FACTS = {
   /** S18 (N03 §4; ADR-0093 결정 1 #173 11항). */
   judgingDelay:
     "예정한 판정 시각이 지나도 결과가 없으면 '판정 지연'으로 표시하며, 늦었다는 이유만으로 NO로 판정하지 않습니다.",
-  /** S19: another admin approves; an admin never orders while holding the role (#173 1·15항). */
+  /**
+   * S19: an admin registers and approves, never one with a fill or a declared interest in the
+   * market (#143); an admin never orders while holding the role (#173 15항).
+   */
   judgingApproval:
-    '판정은 등록한 관리자와 다른 관리자가 승인합니다. 관리자는 관리자 권한이 있는 동안 어느 시장에서도 주문할 수 없습니다.',
+    '판정은 관리자가 출처와 증거를 등록하고 승인합니다. 그 시장에서 체결한 적이 있거나 이해충돌이 있는 관리자는 판정하지 않습니다. 관리자는 관리자 권한이 있는 동안 어느 시장에서도 주문할 수 없습니다.',
   /** S20 (N03 §5; ADR-0093 결정 1 #173 5·6항). */
   provisionalResult:
     '판정은 먼저 잠정 결과로 공개됩니다. 이의 기간(화면에 표시한 값을 따릅니다) 동안 그 시장에서 체결한 적이 있는 회원은 근거 링크와 사유를 붙여 판정 이의를 낼 수 있고, 이의를 검토하는 동안에는 지급하지 않습니다.',

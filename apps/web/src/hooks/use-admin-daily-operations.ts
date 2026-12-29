@@ -73,7 +73,7 @@ function adminPresent(client: QueryClient, operator: string) {
   const me = client.getQueryState<Me>(ME_QUERY_KEY);
   return (
     me?.data?.id === operator &&
-    me.data.profile?.role === 'admin' &&
+    me.data.profile.role === 'admin' &&
     me.status === 'success' &&
     !readRefusal(client, ME_QUERY_KEY)
   );

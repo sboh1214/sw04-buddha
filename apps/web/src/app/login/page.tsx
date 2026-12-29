@@ -2,7 +2,8 @@ import type { Metadata, Route } from 'next';
 import { redirect } from 'next/navigation';
 import { AuthCard } from '@/components/auth/auth-card';
 import { copy } from '@/copy';
-import { authNoticeFor, safeNextPath } from '@/lib/auth-client';
+import { authNoticeFor } from '@/lib/auth-client';
+import { safeNextPath } from '@/lib/next-path';
 import { getServerSession } from '@/lib/session.server';
 import { LoginForm } from './login-form';
 
@@ -21,8 +22,8 @@ export default async function LoginPage({
   return (
     <AuthCard title={copy.loginTitle} subtitle={copy.loginSubtitle}>
       {/* ?error= is a failed social round-trip, a bad link from the login resend (its
-          callbackURL is /login), or one /set-password handed over — since ADR-0024 the
-          sign-up mail lands there, and a broken link leaves no session to show it with. */}
+          callbackURL is /login), or one /set-password handed over — the sign-up mail lands there
+          (ADR-0024), and a broken link leaves no session to show it with. */}
       <LoginForm next={nextPath} notice={authNoticeFor(error, copy.socialUnavailable)} />
     </AuthCard>
   );

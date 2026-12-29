@@ -17,7 +17,6 @@ import {
   MARKET_BACKGROUND_LINKS_MAX,
   MARKET_CANCEL_SOURCES,
   MARKET_FALLBACK_SOURCES_MAX,
-  MARKET_REVIEW_RECORDED_CHECKLIST,
   MARKET_SUPPLEMENT_STATUSES,
   MARKET_VALIDATION_WARNING_CHECKS,
   MINUS_SIGN,
@@ -28,7 +27,6 @@ import {
   type MarketRejectReason,
   type MarketResult,
   type MarketReviewEventType,
-  type MarketReviewRecordedChecklistItem,
   type MarketSource,
   type MarketStatus,
   type MarketValidationCheck,
@@ -118,15 +116,14 @@ export const MARKET_STATUS_LABEL: Record<MarketStatus, string> = {
 
 /**
  * Chakra colorPalette per status, never the state alone (the label is always beside it, PLAN
- * 11.2). ADR-0093 sets no colours, so these keep the old meanings (#174's choice):
+ * 11.2). ADR-0093 sets no colours; these are #174's choice:
  * - `brand` while it trades: OPEN alone.
  * - `orange` while it waits for something to happen to it — a time (SCHEDULED opens, PAUSED still
  *   closes on schedule, PROVISIONAL is confirmed at its dispute deadline, #152, or after the last
  *   판정 이의 is dismissed past it, #175), the admins (CLOSED
- *   waits for the 판정 and another admin's approval) or the worker (RESOLVED and SETTLING for the
+ *   waits for the 판정 and its approval) or the worker (RESOLVED and SETTLING for the
  *   payout).
- * - `gray` when nothing is coming: over (SETTLED, CANCELLED), or not public yet (DRAFT, REVIEW),
- *   which is where a draft always was.
+ * - `gray` when nothing is coming: over (SETTLED, CANCELLED), or not public yet (DRAFT, REVIEW).
  *
  * `no` is left to a refusal or a failure (a failed settlement step, a failed payment): VOID is a
  * result now, not a status, and a cancelled market is ended, not failed.
@@ -160,22 +157,17 @@ export const MARKET_RESULT_LABEL: Record<MarketResult, string> = {
 
 /**
  * Each market event's name in the admin's 이벤트 로그; the five of the 개설 검수 (#78, ADR-0099) are the
- * 검수 기록's names too (lib/market-review.ts). 규칙 수정 is a draft's since #80; after the open the
- * rules change by an approved supplement alone, which writes 규칙 보충 (ADR-0101). 일시 중단 and 재개
- * are #114's (ADR-0102); its approved early close is a `closed` event, named by `marketEventLabel`.
- * 잠정 결과 공개 and 결과 확정 are #152's (ADR-0103): the approved judgement's CLOSED → PROVISIONAL, and
- * the worker's PROVISIONAL → RESOLVED at the dispute deadline — named, as the payout's two, by the
- * status each leads to; a `resolved` row written before #152 is the one-admin 판정, final at once.
- * 판정 정정 is #176's (ADR-0105): an approved correction, which changes no status. 판정 지연 기록 is
- * #142's (ADR-0106): one admin's record of a delay's reason and next review time, which changes no
- * status either. 가격 보호 폭 변경 is #119's (ADR-0112): one admin's change of an open or paused
+ * 검수 기록's names too (lib/market-review.ts). 규칙 수정 is an edit's before the open; after it the rules
+ * change by an approved supplement alone, which writes 규칙 보충 (ADR-0101). 일시 중단 and 재개 are #114's
+ * (ADR-0102); its approved early close is a `closed` event, named by `marketEventLabel`. 잠정 결과 공개
+ * and 결과 확정 are #152's (ADR-0103): the approved judgement's CLOSED → PROVISIONAL, and the worker's
+ * PROVISIONAL → RESOLVED at the dispute deadline — named, as the payout's two, by the status each
+ * leads to. 판정 정정 is #176's (ADR-0105): an approved correction, which changes no status. 판정 지연 기록
+ * is #142's (ADR-0106): one admin's record of a delay's reason and next review time, which changes
+ * no status either. 가격 보호 폭 변경 is #119's (ADR-0112): one admin's change of an open or paused
  * market's width, with the reason, which changes no status. 취소 is #20's (ADR-0117): the worker's
- * close or an approved early close with no fill of a person's account, or an approved cancel of a
- * SCHEDULED market — named, as the payout's two, by the status it leads to. 시드 개장 예정 공개 and
- * 시드 개장 예정 내림 are ADR-0210's: the seed's move of a seed draft nobody had touched to a public
- * SCHEDULED market with no review, and the worker's move of a seed's SCHEDULED market back to a
- * draft at its close (no actor, no notice); a market of the seed's 개장 예정 list is born SCHEDULED
- * with its 생성 alone.
+ * close or an early close with no fill of a person's account, or an admin's cancel of a SCHEDULED
+ * market — named, as the payout's two, by the status it leads to.
  */
 export const MARKET_EVENT_LABEL: Record<MarketEventType, string> = {
   created: copy.eventCreated,
@@ -187,8 +179,6 @@ export const MARKET_EVENT_LABEL: Record<MarketEventType, string> = {
   approval_released: copy.eventApprovalReleased,
   known_result_hold_set: copy.eventKnownResultHoldSet,
   known_result_hold_released: copy.eventKnownResultHoldReleased,
-  seed_scheduled: copy.eventSeedScheduled,
-  seed_withdrawn: copy.eventSeedWithdrawn,
   opened: copy.eventOpened,
   closed: copy.eventClosed,
   provisional: copy.eventProvisional,
@@ -208,7 +198,7 @@ export const MARKET_EVENT_LABEL: Record<MarketEventType, string> = {
 /**
  * An event's name in the 이벤트 로그: MARKET_EVENT_LABEL's, but 조기 마감 for the `closed` an
  * approved early close writes (`source: 'early_close'`, #114, ADR-0102) — the worker's close at
- * `close_at` (`source: 'job'`) and older rows stay 마감.
+ * `close_at` (`source: 'job'`) stays 마감.
  */
 export function marketEventLabel(type: MarketEventType, payload: unknown): string {
   if (type === 'closed' && EARLY_CLOSED_PAYLOAD.safeParse(payload).success) {
@@ -237,7 +227,7 @@ export const PAUSE_REVIEW_RESULT_LABEL: Record<MarketPauseReviewResult, string> 
 
 /**
  * How a market came to 취소 (#20, ADR-0117), the `cancelled` row's 취소 경로: the worker's close at
- * `close_at`, an approved early close, an approved cancel of a SCHEDULED market.
+ * `close_at`, an early close, an admin's cancel of a SCHEDULED market.
  */
 export const MARKET_CANCEL_SOURCE_LABEL: Record<MarketCancelSource, string> = {
   job: copy.eventCancelSourceJob,
@@ -289,7 +279,6 @@ export const PAYMENT_STATUS_PALETTE: Record<PaymentStatus, string> = {
 };
 
 export const AUDIT_FAILURE_KIND_LABEL: Record<AuditFailureKind, string> = {
-  ledger_balance_mismatch: copy.auditKindLedgerMismatch,
   market_reconciliation_mismatch: copy.auditKindMarketReconciliation,
   account_reconciliation_mismatch: copy.auditKindAccountReconciliation,
   supply_reconciliation_mismatch: copy.auditKindSupplyReconciliation,
@@ -325,9 +314,9 @@ export function isClosingSoon(
 }
 
 /**
- * 판정 대기 (ADR-0046): trading has stopped and the market waits for its 판정 — registered by one
- * admin and approved by another since #152 (ADR-0103); the detail's 판정 panel says which step it
- * waits for. A PROVISIONAL market waits for its dispute deadline instead, which that panel shows.
+ * 판정 대기 (ADR-0046): trading has stopped and the market waits for its 판정 — registered, then
+ * approved (#152, ADR-0103); the detail's 판정 panel says which step it waits for. A PROVISIONAL
+ * market waits for its dispute deadline instead, which that panel shows.
  */
 export function isAwaitingResolution(status: MarketStatus): boolean {
   return status === 'closed';
@@ -382,10 +371,10 @@ export const SCHEDULED_OPEN_POLL_MS = 5_000;
  *   once a read from at or after the close has come back: nothing opens the market any more.
  * A row read before the close and asked after it is read again every SCHEDULED_OPEN_POLL_MS, not
  * at once: a failed read leaves `readAt` where it was (query-core moves only `errorUpdatedAt`), so
- * an immediate delay would refire on every failure — a request loop on a 401 (verification of the
- * Codex fix). False for any other status, a row read after its close, or an unreadable close. A
- * null scheduled open never comes (the open waits for one), so only the close is read. Capped at
- * MAX_TIMEOUT_MS, the next read waiting again; never 0, which query-core takes for no interval.
+ * an immediate delay would refire on every failure — a request loop on a 401. False for any other
+ * status, a row read after its close, or an unreadable close. A null scheduled open never comes
+ * (the open waits for one), so only the close is read. Capped at MAX_TIMEOUT_MS, the next read
+ * waiting again; never 0, which query-core takes for no interval.
  */
 export function scheduledMarketPollDelay(
   market: { status: MarketStatus; scheduledOpenAt: string | null; closeAt: string } | undefined,
@@ -410,8 +399,8 @@ export const TRADING_CLOSE_POLL_MS = 5_000;
 /**
  * The admin detail's re-read of a market OPEN or PAUSED (#114, ADR-0102), from the clock `now`.
  * Nothing else tells this screen that the worker closed it at `close_at` — the admin query joins no
- * realtime room — and a paused market closes on schedule too (ADR-0093 decision 1 #173 items 1·3),
- * which makes a next-path request still waiting moot: its 승인 must go off without a reload. So the
+ * realtime room — and a paused market closes on schedule too (ADR-0093 decision 1 #173 items 1·3):
+ * its 재개·조기 마감 must go off without a reload. So the
  * detail reads it again at its close and every TRADING_CLOSE_POLL_MS after it until it is neither
  * (the close job closes it at once, the per-minute scan within a minute, a stopped worker when it
  * is back). Past the close the delay is the poll, never 0 — which query-core takes for no interval
@@ -531,12 +520,11 @@ export function editsAfterOpen(status: MarketStatus): boolean {
 }
 
 /**
- * Which statuses the edit form saves in (design 3.4): a draft every field, and since #404 (M15-D10)
- * a market in review (each save a new version) or SCHEDULED (a change of its content releases the
- * approval; its scheduled open changes by the reschedule alone) — but for a seed's SCHEDULED
- * market (ADR-0210), which the server refuses, so the caller checks `isSeedScheduled` too; a market
- * OPEN or PAUSED its category, tags and image (`editsAfterOpen`) — its version items change by a
- * supplement alone, so the edit form draws them off (`MarketFormFields`' `versionItemsLocked`).
+ * Which statuses the edit form saves in (design 3.4): a draft every field, and a market in review
+ * (each save a new version) or SCHEDULED (#404, M15-D10: a change of its content releases the
+ * approval; its scheduled open changes by the reschedule alone); a market OPEN or PAUSED its
+ * category, tags and image (`editsAfterOpen`) — its version items change by a supplement alone, so
+ * the edit form draws them off (`MarketFormFields`' `versionItemsLocked`).
  */
 export function isEditable(status: MarketStatus): boolean {
   return (
@@ -676,18 +664,14 @@ const kstInstant = z.string().refine((iso) => formatKst(iso) !== '');
 
 /**
  * The payloads the API (and the worker's `market-resolve` and `market-finalize`) write for each
- * event, as the web reads them. `.nullish()` where the writer may omit or null a field: the
- * one-admin 판정 before #152 nulled a blank note.
+ * event, as the web reads them. `.nullish()` where the writer may omit or null a field.
  */
-// The rules text a `rules_edited` row written before #23 holds, before and after the edit.
-const LEGACY_RULES_EDITED_PAYLOAD = z.object({ before: z.string(), after: z.string() });
 const EVENT_SOURCE = z.object({ name: z.string(), url: z.string() });
 /**
  * One item's value in a `rules_edited` row (#23, ADR-0097; #22, ADR-0098), as the API writes it
  * (`rulesEditedPayload`): a text, a nullable 배경, the event deadline as an instant or null, a source
- * as `{name, url}` or null, the fallbacks as their ordered list, the long-delay days or null — and
- * since #22 the announcement time as an instant or null ('없음') and the judgement time zone as its
- * name or null.
+ * as `{name, url}` or null, the fallbacks as their ordered list, the long-delay days or null, the
+ * announcement time as an instant or null ('없음') and the judgement time zone as its name or null.
  */
 const RULES_EDITED_VALUE: {
   readonly [K in RulesEditedItem]: z.ZodType<RulesEditedValues[K]>;
@@ -709,10 +693,10 @@ const RULES_EDITED_VALUE: {
   judgementTimeZone: z.string().nullable(),
 };
 /**
- * `rules_edited` since #23: the items the edit changed, in RULES_EDITED_ITEMS order — the rule
- * items, and since #22 the announcement time and the judgement time zone — and each one's value
- * before and after it. Every listed item must carry both values of its own shape, or the row is
- * not read (`compactJson` instead).
+ * `rules_edited`: the items the edit changed, in RULES_EDITED_ITEMS order — the rule items, the
+ * announcement time and the judgement time zone — and each one's value before and after it. Every
+ * listed item must carry both values of its own shape, or the row is not read (`compactJson`
+ * instead).
  */
 const RULES_EDITED_PAYLOAD = z
   .object({
@@ -728,10 +712,9 @@ const RULES_EDITED_PAYLOAD = z
     ),
   );
 /**
- * The open (#21, ADR-0100: scheduled → open; rows before it are the interim open's draft → open):
- * `{openAt, closeAt}`, and since #21 the `source` — `job`, `approval` or `reschedule` — which no
- * row repeats: the actor beside it says it (시스템 for the worker), and an admin's open follows the
- * 승인 or the 예정 개장 시각 변경 that made it, at the same instant.
+ * The open (#21, ADR-0100: scheduled → open): `{openAt, closeAt}`, and the `source` — `job`,
+ * `approval` or `reschedule` — which no row repeats: the actor beside it says it (시스템 for the
+ * worker), and an admin's open follows the 승인 or the 예정 개장 시각 변경 that made it, at the same instant.
  */
 const OPENED_PAYLOAD = z.object({ openAt: kstInstant, closeAt: kstInstant });
 /**
@@ -748,11 +731,10 @@ const RULES_SUPPLEMENTED_PAYLOAD = z.object({
 const CLOSED_PAYLOAD = z.object({ closedAt: kstInstant });
 /**
  * 취소 (#20, ADR-0117: `cancelled`, `marketCancelledPayloadSchema`'s shape): the instant, the path
- * (`source`: the worker's close at `close_at`, an approved early close, an approved operator's
- * cancel of a SCHEDULED market), the reason — the system sentence for the first two, the request's
- * reason for the third — and an early close's review result. The pause, the request and its
- * requester are ids, which no row of this log prints: the 일시 중단 기록 and the 시장 취소 기록 show
- * them, the requester by nickname.
+ * (`source`: the worker's close at `close_at`, an early close, an operator's cancel of a SCHEDULED
+ * market), the reason — the system sentence for the first two, the operator's for the third — and
+ * an early close's review result. The pause and the approval request are ids, which no row of this
+ * log prints: the actor beside it is who cancelled, and the 일시 중단 기록 shows an early close whole.
  */
 const CANCELLED_PAYLOAD = z.object({
   cancelledAt: kstInstant,
@@ -761,10 +743,10 @@ const CANCELLED_PAYLOAD = z.object({
   reviewResult: marketPauseReviewResultSchema.nullable().optional(),
 });
 /**
- * An approved early close (#114, ADR-0102: `closed` with `source: 'early_close'`, the actor the
- * approver): the actual close instant and the review result (null but for a 실질 기준 변경 pause).
- * The pause, the request and its requester are ids, which no row of this log prints: the detail's
- * 일시 중단 기록 shows them, the requester by nickname (ADR-0101 9-11's way).
+ * An early close (#114, ADR-0102: `closed` with `source: 'early_close'`, the actor the admin who
+ * closed it): the actual close instant and the review result (null but for a 실질 기준 변경 pause).
+ * The pause and the approval request are ids, which no row of this log prints: the detail's 일시 중단
+ * 기록 shows the pause whole, with why it ended (ADR-0101 9-11's way).
  */
 const EARLY_CLOSED_PAYLOAD = z.object({
   closedAt: kstInstant,
@@ -779,11 +761,10 @@ const PAUSED_PAYLOAD = z.object({
 /** 재개 (#114): the review result (null but for a 실질 기준 변경 pause); the ids as above. */
 const RESUMED_PAYLOAD = z.object({ reviewResult: marketPauseReviewResultSchema.nullable() });
 /**
- * 가격 보호 폭 변경 (#119, ADR-0112): the width before (null for a market submitted before #119)
- * and after, in ticks, and the reason.
+ * 가격 보호 폭 변경 (#119, ADR-0112): the width before and after, in ticks, and the reason.
  */
 const PRICE_PROTECTION_CHANGED_PAYLOAD = z.object({
-  before: priceProtectionTicksSchema.nullable(),
+  before: priceProtectionTicksSchema,
   after: priceProtectionTicksSchema,
   reason: z.string(),
 });
@@ -803,13 +784,6 @@ function reviewResultRows(reviewResult: MarketPauseReviewResult | null): EventRo
 }
 /** The worker's resolved → settling (#174): `{source: 'job'}`, which the 시스템 actor already says. */
 const SETTLING_PAYLOAD = z.object({ source: z.string() });
-/**
- * The seed's 개장 예정 records (ADR-0210): the seed's `seed_scheduled` (`{source: 'seed', decision}`,
- * the seed admin as its actor) and the worker's `seed_withdrawn` at the close (`{source: 'job',
- * reason: 'close_passed', decision}`, 시스템) — nothing their label and the actor beside it do not
- * already say.
- */
-const SEED_EVENT_PAYLOAD = z.object({ source: z.enum(['seed', 'job']), decision: z.string() });
 /**
  * 잠정 결과 공개 (#152, ADR-0103: closed → provisional, the actor the approver): the judgement
  * version the approval published, its result and the dispute deadline it fixed. The approved
@@ -848,30 +822,19 @@ const JUDGEMENT_DELAY_RECORDED_PAYLOAD = z.object({
   judgementVersion: z.number().int().min(1).nullable(),
 });
 /**
- * 결과 확정 since #152 (provisional → resolved, the worker at the dispute deadline): the version
+ * 결과 확정 (#152: provisional → resolved, the worker at the dispute deadline): the version
  * confirmed and its result; its `source` ('deadline') is what the 시스템 actor already says.
  */
-const RESOLVED_BY_DEADLINE_PAYLOAD = z.object({
+const RESOLVED_PAYLOAD = z.object({
   version: z.number().int().min(1),
   result: marketResultSchema,
 });
-/**
- * 결과 확정 before #152 (ADR-0046: the one-admin 판정, closed → resolved at once): `{result, note,
- * evidenceUrl}`, YES or NO — read as the stored result type, so a VOID reads 무효 rather than
- * falling back to JSON. Nothing writes it now; old rows keep it.
- */
-const INTERIM_RESOLVED_PAYLOAD = z.object({
-  result: marketResultSchema,
-  note: z.string().nullish(),
-  evidenceUrl: z.string().nullish(),
-});
-// The counts and the total are what the worker writes today; optional so an older row (or a
-// leaner writer) still reads as "지급 완료 · 결과 YES" rather than falling back to JSON.
+// What the payout writes (settleSettlingMarket, @buddha/db); its `positions` is not shown.
 const FINALIZED_PAYLOAD = z.object({
   result: marketResultSchema,
-  settledAccounts: z.number().int().nonnegative().optional(),
-  paidAccounts: z.number().int().nonnegative().optional(),
-  paidCoin: coinAmountSchema.optional(),
+  settledAccounts: z.number().int().nonnegative(),
+  paidAccounts: z.number().int().nonnegative(),
+  paidCoin: coinAmountSchema,
 });
 
 /** A judgement version as the rows name it ('v1', the rule versions' way). */
@@ -898,41 +861,28 @@ export function judgementVersionMove(from: number, to: number = from + 1): strin
   return `${judgementVersionName(from)} → ${judgementVersionName(to)}`;
 }
 
-/** The one-admin 판정's note and evidence rows (before #152); blanks are left out. */
-function interimResolveRows(detail: {
-  note?: string | null;
-  evidenceUrl?: string | null;
-}): EventRow[] {
-  return [
-    ...(detail.note ? [{ label: copy.eventResolveNote, value: detail.note }] : []),
-    ...(detail.evidenceUrl
-      ? [{ label: copy.eventResolveEvidence, value: detail.evidenceUrl }]
-      : []),
-  ];
-}
-
 /**
  * An event's payload as label/value rows in Korean, for the shapes the API and the worker
- * write (design 3.4's 이벤트 로그, 5.5): the rules diff (each changed rule item since #23, the one
- * rules text before it), a supplement's approval (#80: the version, the items and the reason), the
- * open and close instants — an early close's with its review result (#114) —, a pause's reason and
- * early result's publication instant, a resume's review result (#114, ADR-0102: no account id,
- * ADR-0101 9-11), the 잠정 결과 공개 with its version, result and dispute deadline and the 결과 확정
- * with its version and result (#152) — a 결과 확정 before #152 with its note and evidence — a 판정
- * 정정 with the version and result before and after it, the new deadline and the disputes it
+ * write (design 3.4's 이벤트 로그, 5.5): the rules diff (each changed rule item, #23), a
+ * supplement's approval (#80: the version, the items and the reason), the open and close instants —
+ * an early close's with its review result (#114) —, a pause's reason and early result's publication
+ * instant, a resume's review result (#114, ADR-0102: no account id, ADR-0101 9-11), the 잠정 결과 공개
+ * with its version, result and dispute deadline and the 결과 확정 with its version and result (#152) —
+ * a 판정 정정 with the version and result before and after it, the new deadline and the disputes it
  * closed (#176) — a 판정 지연 기록 with its reason, next review time and the status it was made on
  * (#142) — a 가격 보호 폭 변경 with the width before and after and the reason (#119) — a 취소 with
  * its path, instant and reason and an early close's review result (#20) — the
  * finalize summary, the 개설 검수's records
  * (#78, `reviewDetailRows`) — and no row at all for the start of the payout, whose only field is
- * the `source` the 시스템 actor beside it already says, nor for a resume without a review result,
- * nor for the seed's 개장 예정 records (ADR-0210), whose label says all there is.
+ * the `source` the 시스템 actor beside it already says, nor for a resume without a review result.
  * The payload is `unknown` on the wire (jsonb), so each shape is checked before it is read;
- * `created` (the whole create body) and anything that does not match are `undefined`, and the
- * screen shows those as `compactJson` instead of a half-read row.
+ * `created` has no row: the detail table and 작업 이력 show what was created. Anything that does not
+ * match is `undefined`, and the screen shows it as `compactJson` instead of a half-read row.
  */
 export function marketEventRows(type: MarketEventType, payload: unknown): EventRow[] | undefined {
   switch (type) {
+    case 'created':
+      return [];
     case 'provisional': {
       const parsed = PROVISIONAL_PAYLOAD.safeParse(payload);
       if (!parsed.success) return undefined;
@@ -977,55 +927,31 @@ export function marketEventRows(type: MarketEventType, payload: unknown): EventR
       ];
     }
     case 'resolved': {
-      const confirmed = RESOLVED_BY_DEADLINE_PAYLOAD.safeParse(payload);
-      if (confirmed.success) {
-        const { version, result } = confirmed.data;
-        return [
-          { label: copy.eventJudgementVersion, value: judgementVersionName(version) },
-          { label: copy.marketResolvedResult, value: MARKET_RESULT_LABEL[result] },
-        ];
-      }
-      // A row written before #152: the one-admin 판정.
-      const interim = INTERIM_RESOLVED_PAYLOAD.safeParse(payload);
-      if (!interim.success) return undefined;
+      const parsed = RESOLVED_PAYLOAD.safeParse(payload);
+      if (!parsed.success) return undefined;
+      const { version, result } = parsed.data;
       return [
-        { label: copy.marketResolvedResult, value: MARKET_RESULT_LABEL[interim.data.result] },
-        ...interimResolveRows(interim.data),
+        { label: copy.eventJudgementVersion, value: judgementVersionName(version) },
+        { label: copy.marketResolvedResult, value: MARKET_RESULT_LABEL[result] },
       ];
     }
     case 'settling':
       return SETTLING_PAYLOAD.safeParse(payload).success ? [] : undefined;
-    case 'seed_scheduled':
-    case 'seed_withdrawn':
-      return SEED_EVENT_PAYLOAD.safeParse(payload).success ? [] : undefined;
     case 'finalized': {
       const parsed = FINALIZED_PAYLOAD.safeParse(payload);
       if (!parsed.success) return undefined;
       const { result, settledAccounts, paidAccounts, paidCoin } = parsed.data;
       return [
         { label: copy.marketResolvedResult, value: MARKET_RESULT_LABEL[result] },
-        ...(settledAccounts === undefined
-          ? []
-          : [{ label: copy.eventSettledAccounts, value: String(settledAccounts) }]),
-        ...(paidAccounts === undefined
-          ? []
-          : [{ label: copy.eventPaidAccounts, value: String(paidAccounts) }]),
-        ...(paidCoin === undefined
-          ? []
-          : [{ label: copy.eventPaidTotal, value: formatCoin(parseCoinAmount(paidCoin)) }]),
+        { label: copy.eventSettledAccounts, value: String(settledAccounts) },
+        { label: copy.eventPaidAccounts, value: String(paidAccounts) },
+        { label: copy.eventPaidTotal, value: formatCoin(parseCoinAmount(paidCoin)) },
       ];
     }
     case 'rules_edited': {
       const parsed = RULES_EDITED_PAYLOAD.safeParse(payload);
       // The event deadline and the announcement in KST, as every time in these rows.
-      if (parsed.success) return rulesEditedRows(parsed.data, (iso) => formatKst(iso));
-      // A row written before #23: the one rules text.
-      const legacy = LEGACY_RULES_EDITED_PAYLOAD.safeParse(payload);
-      if (!legacy.success) return undefined;
-      return [
-        { label: copy.eventRulesBefore, value: legacy.data.before || '—' },
-        { label: copy.eventRulesAfter, value: legacy.data.after || '—' },
-      ];
+      return parsed.success ? rulesEditedRows(parsed.data, (iso) => formatKst(iso)) : undefined;
     }
     case 'rules_supplemented': {
       const parsed = RULES_SUPPLEMENTED_PAYLOAD.safeParse(payload);
@@ -1120,13 +1046,13 @@ export function marketEventRows(type: MarketEventType, payload: unknown): EventR
 }
 
 /**
- * 검수 체크리스트의 이름 (#78, ADR-0093 decision 2 #172 item 4), in MARKET_REVIEW_RECORDED_CHECKLIST
- * order: the plan's three bans, then 필수 항목, 시각 순서 and 선행 마감 (the open-items check's own
- * names for the last two, OPEN_ITEM_LABEL), 독립 판정 and the liquidity. The approval dialog draws
- * the three of MARKET_REVIEW_CHECKLIST since #402 (ADR-0224), each with its line of what to confirm
- * (lib/market-review.ts); the 반려 사유 list is the eight and 기타.
+ * 반려 사유의 이름 (#78, ADR-0093 decision 2 #172 item 4), in MARKET_REJECT_REASONS order: the plan's
+ * three bans, then 필수 항목, 시각 순서 and 선행 마감 (the open-items check's own names for the last
+ * two, OPEN_ITEM_LABEL), 독립 판정, the liquidity and 기타. The approval dialog draws the three of
+ * MARKET_REVIEW_CHECKLIST (#402, ADR-0224) by the same names, each with its line of what to confirm
+ * (lib/market-review.ts).
  */
-export const REVIEW_CHECK_LABEL: Record<MarketReviewRecordedChecklistItem, string> = {
+export const REJECT_REASON_LABEL: Record<MarketRejectReason, string> = {
   knownResult: copy.reviewCheckKnownResult,
   ambiguity: copy.reviewCheckAmbiguity,
   duplicate: copy.reviewCheckDuplicate,
@@ -1135,12 +1061,13 @@ export const REVIEW_CHECK_LABEL: Record<MarketReviewRecordedChecklistItem, strin
   leadClose: copy.reviewCheckLeadClose,
   independence: copy.reviewCheckIndependence,
   liquidity: copy.reviewCheckLiquidity,
+  other: copy.reviewRejectOther,
 };
 
 /**
  * 자동 검증의 검사 이름 (#402, ADR-0224; M15-D9), in MARKET_VALIDATION_CHECKS order: the five errors,
- * then the three warnings — the 자동 검증 card's line and rows (#403), the approval's refusal and the
- * 검수 기록's 넘긴 경고 name them so.
+ * then the three warnings — the 자동 검증 card's line and failed rows (#403), the approval's refusal
+ * and the 검수 기록's 넘긴 경고 name them so.
  */
 export const VALIDATION_CHECK_LABEL: Record<MarketValidationCheckCode, string> = {
   requiredItems: copy.validationCheckRequiredItems,
@@ -1151,6 +1078,7 @@ export const VALIDATION_CHECK_LABEL: Record<MarketValidationCheckCode, string> =
   titleComparison: copy.validationCheckTitleComparison,
   exceptionCases: copy.validationCheckExceptionCases,
   backgroundSentences: copy.validationCheckBackgroundSentences,
+  sourceIsEvidence: copy.validationCheckSourceIsEvidence,
   sourceUnreachable: copy.validationCheckSourceUnreachable,
   evidenceTimeMissing: copy.validationCheckEvidenceTimeMissing,
   similarMarkets: copy.validationCheckSimilarMarkets,
@@ -1160,10 +1088,23 @@ export const VALIDATION_CHECK_LABEL: Record<MarketValidationCheckCode, string> =
   claudeResultKnown: copy.validationCheckClaudeResultKnown,
 };
 
-/** 반려 사유 (#172 item 4): the checklist item the market fails, or 기타 (MARKET_REJECT_REASONS). */
-export const REJECT_REASON_LABEL: Record<MarketRejectReason, string> = {
-  ...REVIEW_CHECK_LABEL,
-  other: copy.reviewRejectOther,
+/**
+ * A passed check's name on the 자동 검증 card, for the checks whose name above says the failure:
+ * '통과' beside '유사한 시장이 있음' would read as its opposite. A check not here keeps the one above.
+ */
+export const VALIDATION_PASSED_LABEL: Partial<Record<MarketValidationCheckCode, string>> = {
+  requiredItems: copy.validationPassedRequiredItems,
+  timeOrder: copy.validationPassedTimeOrder,
+  leadClose: copy.validationPassedLeadClose,
+  sourceUrl: copy.validationPassedSourceUrl,
+  knownResultByDate: copy.validationPassedKnownResultByDate,
+  titleComparison: copy.validationPassedTitleComparison,
+  exceptionCases: copy.validationPassedExceptionCases,
+  sourceIsEvidence: copy.validationPassedSourceIsEvidence,
+  sourceUnreachable: copy.validationPassedSourceUnreachable,
+  evidenceTimeMissing: copy.validationPassedEvidenceTimeMissing,
+  similarMarkets: copy.validationPassedSimilarMarkets,
+  scheduleConflict: copy.validationPassedScheduleConflict,
 };
 
 /**
@@ -1174,7 +1115,7 @@ export const REJECT_REASON_LABEL: Record<MarketRejectReason, string> = {
  */
 export interface ReviewDetail {
   type: MarketReviewEventType;
-  /** An approval's 공개 방식 (#404, M15-D11); absent or null on one that chose none. */
+  /** An approval's 공개 방식 (#404, M15-D11); null on a seed batch's, which chooses none. */
   openTiming?: OpenTiming | null;
   leadCloseGapMinutes?: number | null;
   rejectReason?: MarketRejectReason | null;
@@ -1182,7 +1123,7 @@ export interface ReviewDetail {
   scheduledOpenBefore?: string | null;
   scheduledOpenAfter?: string | null;
   reason?: string | null;
-  /** An approval's warnings passed and their 경고 무시 사유 (#402); absent or null before it. */
+  /** An approval's warnings passed and their 경고 무시 사유 (#402). */
   warnings?: readonly string[] | null;
   warningReason?: string | null;
   resultUnconfirmedReason?: string | null;
@@ -1191,7 +1132,7 @@ export interface ReviewDetail {
 /**
  * A review record's rows, shared by the 이벤트 로그 (`marketEventRows`, from the event's payload) and
  * the 검수 기록 (lib/market-review.ts, from `AdminMarket.review.log`): '반려 사유 모호한 기준', '체크리스트
- * 7개 항목 확인', '이전 예정 개장 …' and '이후 예정 개장 …' as `time` renders an instant (the
+ * 3개 항목 확인', '이전 예정 개장 …' and '이후 예정 개장 …' as `time` renders an instant (the
  * callers' KST), then '사유 …' (a 반려's '설명 …').
  */
 export function reviewDetailRows(detail: ReviewDetail, time: (iso: string) => string): EventRow[] {
@@ -1213,13 +1154,9 @@ export function reviewDetailRows(detail: ReviewDetail, time: (iso: string) => st
     });
   }
   if (detail.checklist) {
-    // Three items since #402, eight in an approval from before it (ADR-0224).
-    const confirmed = MARKET_REVIEW_RECORDED_CHECKLIST.filter((item) =>
-      detail.checklist?.includes(item),
-    );
     rows.push({
       label: copy.reviewLogChecklist,
-      value: `${String(confirmed.length)}${copy.reviewLogChecklistTail}`,
+      value: `${String(detail.checklist.length)}${copy.reviewLogChecklistTail}`,
     });
   }
   const at = (iso: string | null | undefined) => (iso ? time(iso) || '—' : '—');
@@ -1269,7 +1206,7 @@ export function reviewDetailRows(detail: ReviewDetail, time: (iso: string) => st
 /**
  * The review events' payloads as the API writes them (#78; `MarketSubmittedPayload` … in
  * @buddha/shared market-review.ts): the request each names is not shown — the 검수 기록 above says who
- * and when — and a reschedule's earlier time may be null (a market made by a test factory).
+ * and when.
  */
 const REVIEW_PAYLOADS: {
   readonly [T in MarketReviewEventType]: z.ZodType<Omit<ReviewDetail, 'type'>>;
@@ -1279,22 +1216,22 @@ const REVIEW_PAYLOADS: {
     .object({
       checklist: z.array(z.string()),
       reason: z.string(),
-      // #402: the warnings the approval passed and their reason; none before it.
-      warnings: z.array(z.string()).optional(),
-      warningReason: z.string().nullable().optional(),
+      // #402: the warnings the approval passed and their reason, null with none.
+      warnings: z.array(z.string()),
+      warningReason: z.string().nullable(),
       resultUnconfirmedReason: z.string().nullable().optional(),
-      // #404 (M15-D11): the 공개 방식 and the 예약 time; none on an approval that chose none.
-      openTiming: openTimingSchema.optional(),
-      scheduledOpenAt: kstInstant.optional(),
+      // #404 (M15-D11): the 공개 방식 (null for a seed batch's) and the scheduled open it left.
+      openTiming: openTimingSchema.nullable(),
+      scheduledOpenAt: kstInstant,
     })
     .transform(({ scheduledOpenAt, ...rest }) => ({
       ...rest,
-      scheduledOpenAfter: scheduledOpenAt ?? null,
+      scheduledOpenAfter: scheduledOpenAt,
     })),
   rejected: z.object({ rejectReason: marketRejectReasonSchema, reason: z.string() }),
   reverted: z.object({ reason: z.string() }),
   open_rescheduled: z
-    .object({ before: kstInstant.nullable(), after: kstInstant, reason: z.string() })
+    .object({ before: kstInstant, after: kstInstant, reason: z.string() })
     .transform(({ before, after, reason }) => ({
       scheduledOpenBefore: before,
       scheduledOpenAfter: after,
@@ -1407,7 +1344,7 @@ const RULES_EDITED_LABEL: Record<RulesEditedItem, string> = {
 /**
  * The names of the rule-version items (RULE_VERSION_ITEMS, #80, ADR-0101): the open-items check's
  * for every item it has and the announcement time's own, as RULES_EDITED_LABEL. The 규칙 보충 rows,
- * the supplement panel and the 규칙 보충 대기 queue say them.
+ * the supplement panel and the 규칙 보충 승인 대기 queue say them.
  */
 export const RULE_VERSION_ITEM_LABEL: Record<RuleVersionItem, string> = {
   title: OPEN_ITEM_LABEL.title,
@@ -1472,7 +1409,7 @@ const RULES_EDITED_TEXT: {
 } = {
   description: textOrDash,
   // One address a line, in order, as the form takes them; none '—'.
-  backgroundLinks: (links) => (links === undefined || links.length === 0 ? '—' : links.join('\n')),
+  backgroundLinks: (links) => (links.length === 0 ? '—' : links.join('\n')),
   yesExplanation: textOrDash,
   noExplanation: textOrDash,
   yesCondition: textOrDash,
@@ -1538,8 +1475,8 @@ export function ruleVersionItemText(
 }
 
 /**
- * The rows of a `rules_edited` event since #23: '바뀐 항목 YES 조건 · 1차 출처', then each item's
- * value before and after the edit, in RULES_EDITED_ITEMS order.
+ * The rows of a `rules_edited` event: '바뀐 항목 YES 조건 · 1차 출처', then each item's value before and
+ * after the edit, in RULES_EDITED_ITEMS order.
  */
 function rulesEditedRows(
   payload: z.infer<typeof RULES_EDITED_PAYLOAD>,
@@ -1603,9 +1540,8 @@ function leadCloseLine(undecided: boolean, gapMinutes: number | null): string {
  * The admin draft's notice (#17): '검수 제출 전에 채우거나 고칠 항목: YES 조건 · 1차 출처 · 태그
  * 1~5개' while the open-items check finds something missing (`AdminMarket.missingOpenItems`),
  * `undefined` when nothing is. A draft only — the check is what leaving the draft takes, by the
- * review's submission (#78; the interim open went with #21, ADR-0100); a market past it whose
- * category was hidden later keeps it (#172 item 1) and gets no notice — an approval meets it as a
- * refusal, and the open does not check it again.
+ * review's submission (#78); a market past it whose category was hidden later keeps it (#172 item
+ * 1) and gets no notice — an approval meets it as a refusal, and the open does not check it again.
  *
  * 시각 순서 and 선행 마감 (#22, ADR-0098) name a relation, not a field, so each adds a line per rule
  * it breaks, one under another — '시각 순서: 거래 마감 시각이 예정 판정 시각보다 늦습니다', '선행
@@ -1751,6 +1687,8 @@ export function validationDetailsText(
         .join(' / ');
     case 'exceptionCases':
       return labelled(details, EXCEPTION_CASE_LABEL).join(' · ');
+    case 'sourceIsEvidence':
+      return copy.validationSourceIsEvidence;
     case 'sourceUnreachable':
       return labelled(details, UNREACHABLE_SOURCE_LABEL).join(' · ');
     case 'evidenceTimeMissing':
@@ -1812,20 +1750,19 @@ export function issueStageRefusal(error: ApiError): string | undefined {
  * submission (#17, #78 — '검수 제출 전에 채우거나 고칠 항목이 있습니다: …' naming what the refusal
  * names, or the line alone when it names nothing this screen knows), a close already passed naming
  * `closeAt`, VALIDATION_ERROR naming `status` for any other state-machine violation — the "refresh
- * the screen" message, since the state on screen is what is stale. There is no one-admin 판정 to
- * refuse since #152 (ADR-0103: a judgement is registered and another admin approves it, whose
- * refusals are its own — `judgementFailure`, lib/market-judgement.ts), no admin close since #114
- * (ADR-0102: an early end is a pause and another admin's approved early close, whose refusals are
- * the pause's — `pauseFailure`, lib/market-pause.ts), nor an admin open since #21 (ADR-0100): a
- * market opens from 개장 예정 by itself, or by its approval or a reschedule, whose refusals are the
- * review's (`reviewFailure`, lib/market-review.ts).
- * RULES_REQUIRED is no transition's: it is the supplement that leaves an open market without a rule
- * item it had (#23, #80), which `marketFormError` puts on that item's field.
- * NOT_FOUND is the market itself (every admin write answers 404 for an unknown id): not a "try
- * again". A NOT_FOUND naming `categoryId` never reaches here — the form callers hand it to
- * `marketFormError` first. The cookie of another account (`isForAnotherAccount` — every market
- * write names the admin on screen, ADR-0092) is `copy.sessionChanged`: nothing was done, and the
- * caller asks for the session again (`useSessionChanged`).
+ * the screen" message, since the state on screen is what is stale. A 판정 is no transition here
+ * (#152, ADR-0103: it is registered and approved, whose refusals are its own — `judgementFailure`,
+ * lib/market-judgement.ts), nor is there an admin close (ADR-0102: an early end is a pause and its
+ * early close, whose refusals are the pause's — `pauseFailure`, lib/market-pause.ts), nor an admin
+ * open (ADR-0100): a market opens from 개장 예정 by itself, or by its approval or a reschedule, whose
+ * refusals are the review's (`reviewFailure`, lib/market-review.ts). RULES_REQUIRED is no
+ * transition's: it is the supplement that leaves an open market without a rule item it had (#23,
+ * #80), which `marketFormError` puts on that item's field. NOT_FOUND is the market itself (every
+ * admin write answers 404 for an unknown id): not a "try again". A NOT_FOUND naming `categoryId`
+ * never reaches here — the form callers hand it to `marketFormError` first. The cookie of another
+ * account (`isForAnotherAccount` — every market write names the admin on screen, ADR-0092) is
+ * `copy.sessionChanged`: nothing was done, and the caller asks for the session again
+ * (`useSessionChanged`).
  */
 export function transitionErrorMessage(error: unknown): string {
   if (isForAnotherAccount(error)) return copy.sessionChanged;
@@ -1977,10 +1914,10 @@ function isTimeField(field: unknown): field is TimeRuleField | 'judgementTimeZon
 }
 
 /**
- * Where an open market's RULES_REQUIRED lands (#23 — a supplement's since #80): the item's field,
- * or for a source, when the form's values do not show its blank input (`blankSourceInput`), the
- * primary's name or the fallback list itself. Each detail names one item; the first is placed, as
- * for any refusal.
+ * Where an open market's RULES_REQUIRED lands (a supplement's, #23, #80): the item's field, or for
+ * a source, when the form's values do not show its blank input (`blankSourceInput`), the primary's
+ * name or the fallback list itself. Each detail names one item; the first is placed, as for any
+ * refusal.
  */
 const RULE_ITEM_FIELD: { readonly [K in RuleItem]: MarketFormField } = {
   description: 'description',

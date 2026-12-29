@@ -25,7 +25,7 @@ import { marketPriceCoin } from '@/lib/market-price';
 export const CHART_VIEWBOX = { w: 1000, h: 300 } as const;
 
 /**
- * Smallest y span the axis may show, in basis points (10 Coin). A-M4-1: neither
+ * Smallest y span the axis may show, in basis points (10 Coin). A-M4-15: neither
  * a fixed 0..100 Coin axis (a move from 61 to 66 would look flat at mid-height) nor
  * a free min/max fit (small movements could fill the frame, against PLAN 11.1-5).
  */
@@ -100,14 +100,10 @@ export interface ChartGeometry {
 export interface ChartGeometryOptions {
   /** The window the axes describe; the points' own span when absent. */
   readonly domain?: ChartDomain;
-  /** The last fill's instant, which may precede the window; the last point's when absent. */
-  readonly lastFillT?: number;
   /** A price already in effect before this window, used only when there are no points. */
   readonly prior?: ChartPoint;
   /** The market is ahead of the series. Do not claim the missing trades never happened. */
   readonly catchingUp?: boolean;
-  /** The window's end, where the dotted hold stops; `domain.t1` when absent. */
-  readonly end?: number;
 }
 
 /** One gridline: where it sits in the box, and the price it names. */
@@ -257,7 +253,7 @@ export function chartLayout(
 /**
  * The window the axes describe: the given time window — the series' own, `chartLayout` — or else
  * the points' own time span, and their price span widened to at least `CHART_MIN_SPAN_BP`
- * (A-M4-1).
+ * (A-M4-15).
  *
  * At the 0 and 10000 edges the widened window slides back inside rather than being squashed,
  * so `hi - lo` stays at the floor whatever the data. That is why `yFraction` cannot divide by
@@ -348,12 +344,11 @@ export function chartGeometry(
   }
   // The outline closed down to the baseline and back, so the fill is one path with no seam.
   const area = !first || solid === '' ? '' : `${solid} V${String(h)} H${coord(first.x * w)} Z`;
-  const lastFillT = options.lastFillT ?? lastPoint.t;
-  const end = options.end ?? domain.t1;
+  const lastFillT = lastPoint.t;
   // Decided on the unrounded fractions, so a fill seconds before the window's end still has its
   // hold — a path too short to see — and written rounded, as every other coordinate.
   const holdFrom = xFraction(Math.max(lastFillT, domain.t0), domain);
-  const holdTo = xFraction(end, domain);
+  const holdTo = xFraction(domain.t1, domain);
   const startX = round(round(holdFrom, FRACTION_DP) * w, PATH_DP);
   const endX = round(round(holdTo, FRACTION_DP) * w, PATH_DP);
   const quiet = !options.catchingUp && holdTo > holdFrom;
@@ -476,10 +471,10 @@ export type ReadoutMove = { kind: 'move'; index: number } | { kind: 'clear' } | 
  * readout past the end, and both the reading and the crosshair vanish with nothing said.
  *
  * Clamped at READ rather than reset in state, twice over: `set-state-in-effect` and
- * `set-state-in-render` are both errors here, and a reset would be worse than the bug — the
- * count changes by one on ordinary refetches, so it would routinely discard a still-valid
- * selection. The last index is exactly where End and ArrowRight already put the readout, so
- * clamping keeps it naming a real point instead of blanking.
+ * `set-state-in-render` are both errors here, and a reset would be worse still — the count changes
+ * by one on ordinary refetches, so it would routinely discard a still-valid selection. The last
+ * index is exactly where End and ArrowRight already put the readout, so clamping keeps it naming a
+ * real point instead of blanking.
  *
  * A NEGATIVE held index stays -1: it means nothing was selected, and lifting it to 0 would
  * invent a selection the reader never made.
@@ -494,10 +489,10 @@ export function readoutIndex(held: number | null, length: number): number {
  *
  * `held === null` enters at the right edge — the newest reading, which is the one a chart is
  * usually asked about. A held index past the end is clamped BEFORE it is stepped, and that
- * ordering is the whole point: ArrowLeft used to decrement a number the series no longer had,
- * one press at a time, so a shrink of a few dozen points left the readout blank for that many
- * dead presses. Every other handled key already recovered in one (ArrowRight and End clamp to
- * the last index, Home to 0, Escape clears), which is why only ArrowLeft showed the symptom.
+ * ordering is the whole point: stepped first, ArrowLeft would decrement a number the series no
+ * longer has, one press at a time, so a shrink of a few dozen points would leave the readout blank
+ * for that many dead presses. Every other handled key recovers in one (ArrowRight and End clamp to
+ * the last index, Home to 0, Escape clears).
  *
  * An empty series answers `ignore`, not a clamp to -1: -1 would LATCH in state and kill the
  * readout for the rest of the mount even once the series arrived, and the arrow keys must still

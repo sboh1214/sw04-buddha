@@ -21,7 +21,7 @@ import { copy } from '@/copy';
 import { marketSearchInfiniteQueryOptions } from '@/hooks/use-markets';
 import { type MarketSummary } from '@/lib/api';
 import { MARKET_STATUS_PALETTE } from '@/lib/market-admin';
-import { DEFAULT_SEARCH_FILTERS, type MarketSearch } from '@/lib/market-keys';
+import { DEFAULT_SEARCH_FILTERS } from '@/lib/market-keys';
 import { SEARCH_INPUT_MAX_LENGTH, searchErrorMessage } from '@/lib/market-search';
 import { marketStatusLabel } from '@/lib/market-status';
 
@@ -48,7 +48,7 @@ export function MarketPicker({
   const [typed, setTyped] = useState('');
   const [term, setTerm] = useState<string | undefined>(undefined);
   // A hook needs a key even before a term exists; the query is off until one does.
-  const search: MarketSearch = { ...DEFAULT_SEARCH_FILTERS, q: term ?? '' };
+  const search = { ...DEFAULT_SEARCH_FILTERS, q: term };
   const results = useInfiniteQuery({
     ...marketSearchInfiniteQueryOptions(search),
     enabled: term !== undefined,

@@ -22,13 +22,12 @@ it('previews only the applied dispute period in the unsaved draft (#460)', () =>
         key: 'market.dispute_window',
         status,
         value,
-        pendingRequest: { value: 60, reason: '비공개사유' },
+        launchValue: 1440,
       },
     ];
     const html = renderWithQueries(<DraftForm />, [
       [[...ADMIN_RELEASE_SETTINGS_KEY, 'list'], settings],
     ]);
-    expect(html).not.toContain('비공개사유');
     return byTestId(html, 'market-preview-rules-dispute-window')?.text;
   };
   expect(period('proposal', 90)).toContain('현재 설정은 1시간 30분');

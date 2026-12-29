@@ -1,18 +1,12 @@
 import { Box, type BoxProps, Image } from '@chakra-ui/react';
-import {
-  CATEGORY_SLUGS,
-  type CategorySlug,
-  LEGACY_CATEGORY_SLUGS,
-  type LegacyCategorySlug,
-} from '@buddha/shared';
+import { CATEGORY_SLUGS, type CategorySlug } from '@buddha/shared';
 
 /**
  * The small picture at the head of a card and beside a sidebar row (Kalshi draws its series
  * image there, 28px in a 6px-rounded tile with a hairline border). A market has no image of its
- * own unless an admin typed one, and a category has none at all, so the tile shows one of eight
- * hand-drawn glyphs — one per TOP-LEVEL category of the two seeded trees, which a leaf inherits —
- * on that category's tint: the seed's five (ADR-0231) and the legacy seven the deployed site keeps
- * until its reset (M15-Q6), four slugs shared. The repo draws its own icons
+ * own unless an admin typed one, and a category has none at all, so the tile shows one of five
+ * hand-drawn glyphs — one per seeded TOP-LEVEL category (ADR-0231), which a leaf inherits — on
+ * that category's tint, or the neutral tag. The repo draws its own icons
  * (components/ui/password-input.tsx); no icon package.
  *
  * `aria-hidden` throughout: the label beside the tile carries the name, and a glyph that meant
@@ -24,25 +18,18 @@ import {
  * as 정치's orange under 돌맹, so it is green now.
  */
 
-/** A top-level slug of either seeded tree: the seed's five or the legacy seven. */
-type SeededTopLevelSlug = CategorySlug | LegacyCategorySlug;
-
-/** Which glyph and tint a category takes; a slug the trees do not know gets the neutral pair. */
-export const CATEGORY_PALETTE: Readonly<Record<SeededTopLevelSlug, string>> = {
-  economy: 'green',
-  culture: 'purple',
-  entertainment: 'pink',
-  tech: 'blue',
-  weather: 'cyan',
+/** Which glyph and tint a category takes; a slug the seed does not know gets the neutral pair. */
+export const CATEGORY_PALETTE: Readonly<Record<CategorySlug, string>> = {
   politics: 'orange',
-  sports: 'yellow',
-  // 사회·교육 (ADR-0231), the one new slug: 날씨's cyan, whose markets it took over — never teal,
-  // the YES hue (theme/system.ts). The two never stand in one seeded tree.
+  economy: 'green',
+  // Never teal, the YES hue (theme/system.ts).
   society: 'cyan',
+  tech: 'blue',
+  culture: 'purple',
 };
 
-function isTopLevel(slug: string): slug is SeededTopLevelSlug {
-  return ([...CATEGORY_SLUGS, ...LEGACY_CATEGORY_SLUGS] as readonly string[]).includes(slug);
+function isTopLevel(slug: string): slug is CategorySlug {
+  return (CATEGORY_SLUGS as readonly string[]).includes(slug);
 }
 
 export interface CategoryIconProps extends Omit<BoxProps, 'children'> {
@@ -131,30 +118,12 @@ function CategoryGlyph({ slug, size }: { slug: string; size: number }) {
           <path d="M12 6v14" />
         </svg>
       );
-    case 'entertainment':
-      // A clapperboard.
-      return (
-        <svg {...common}>
-          <rect x="3" y="8" width="18" height="12" rx="2" />
-          <path d="M3 8l2-4h14l2 4" />
-          <path d="M8 4l2 4M13 4l2 4" />
-          <path d="M10 12v5l4-2.5z" />
-        </svg>
-      );
     case 'tech':
       // A chip.
       return (
         <svg {...common}>
           <rect x="7" y="7" width="10" height="10" rx="1.5" />
           <path d="M10 2v3M14 2v3M10 19v3M14 19v3M2 10h3M2 14h3M19 10h3M19 14h3" />
-        </svg>
-      );
-    case 'weather':
-      // A cloud with a sun peeking out.
-      return (
-        <svg {...common}>
-          <path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.3 1.5A3.5 3.5 0 0 0 7 18z" />
-          <path d="M17 5l1.5-1.5M20 9h2" />
         </svg>
       );
     case 'society':
@@ -176,17 +145,8 @@ function CategoryGlyph({ slug, size }: { slug: string; size: number }) {
           <path d="M3 8l9-5 9 5z" />
         </svg>
       );
-    case 'sports':
-      // A ball with its seams.
-      return (
-        <svg {...common}>
-          <circle cx="12" cy="12" r="9" />
-          <path d="M3 12h18M12 3v18" />
-          <path d="M6 5.6c2.4 3.6 2.4 9.2 0 12.8M18 5.6c-2.4 3.6-2.4 9.2 0 12.8" />
-        </svg>
-      );
     default:
-      // A tag, for a slug the tree does not know.
+      // A tag, for a slug the seed does not know.
       return (
         <svg {...common}>
           <path d="M3 12V4h8l9 9-8 8z" />

@@ -201,11 +201,10 @@ function readAsDataUrl(file: File): Promise<string> {
  * (`previewSize`) — WebP, or JPEG on white where the browser does not write WebP (Safari) — never
  * the file picked itself: the file is read as a `data:` URL (the page's CSP takes `data:` images,
  * not `blob:`) only to be drawn into the copy, and let go once drawn. A photo of a few MB decodes
- * to tens of MB, and the editor drew each upload from its whole file for its life (Codex review of
- * #219, round 2): a few large photos could freeze or end a phone's tab. The first frame of an
- * animation (a GIF moves once the post is saved). Undefined when the browser cannot draw it: the
- * image then shows as the saved post would before it is served — not at all — rather than from its
- * whole file.
+ * to tens of MB: drawn from their whole files for the editor's life, a few large photos could
+ * freeze or end a phone's tab. The first frame of an animation (a GIF moves once the post is
+ * saved). Undefined when the browser cannot draw it: the image then shows as the saved post would
+ * before it is served — not at all — rather than from its whole file.
  */
 async function boundedPreviewOf(file: File): Promise<string | undefined> {
   const image = new Image();

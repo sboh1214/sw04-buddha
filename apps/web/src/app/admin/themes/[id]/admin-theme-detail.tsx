@@ -86,10 +86,10 @@ import { ThemeFormFields } from '../theme-form-fields';
  * notices. Owner decisions (ADR-0069 decision 4, the #81 rows, and of 2026-10-19): every admin may
  * do all of it at any time; a theme is unpublished and never deleted, and a notice hidden and
  * never deleted; publishing needs a market in the theme that is public — neither a draft nor in
- * review since #174 (the second round's answer); the address is fixed once published, through an
- * unpublish too; every change records the admin and the time and asks no reason (the API's). Times
- * are in Korean time (`formatKst`, ADR-0063); the period is Korean dates as they are, or 기간
- * 없음 for a theme with none (#409, ADR-0230 — 주제 on the admin screens).
+ * review (#174); the address is fixed once published, through an unpublish too; every change
+ * records the admin and the time and asks no reason (the API's). Times are in Korean time
+ * (`formatKst`, ADR-0063); the period is Korean dates as they are, or 기간 없음 for a theme with none
+ * (#409, ADR-0230 — 주제 on the admin screens).
  */
 export function AdminThemeDetail({ id }: { id: string }) {
   // A malformed id is a wrong address, so it is 찾을 수 없습니다 without a request.

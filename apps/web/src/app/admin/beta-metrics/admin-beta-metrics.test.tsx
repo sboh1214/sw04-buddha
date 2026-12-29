@@ -48,9 +48,11 @@ const data: AdminBetaMetrics = {
     timedQuotes: '6',
     expiredWithoutRenewal: '2',
     botQuotes: '8',
-    protectionEntries: '5',
+    protectionEntries: { directional_flow: '3', cumulative_risk: '1', trial_timeout: '1' },
     trialApprovals: '3',
     expandedTrials: '1',
+    failedTrials: '2',
+    falseAlarms: '4',
   },
   latency: {
     trade: { count: 100, p95Ms: 8, maxMs: 60 },
@@ -66,6 +68,7 @@ const data: AdminBetaMetrics = {
   risk: {
     maxHeldLossCoin: '0',
     maxReservedLossCoin: '9007199254740993',
+    slowLossMarkets: '6',
     observations: '12',
     missed: '1',
   },
@@ -166,6 +169,7 @@ describe('베타 운영 지표 (#466)', () => {
     expect(metric('approval')).toContain('3.061초승인 2건 · 총 소요 시간 6.122초');
     expect(metric('risk-held')).toContain('0 Coin');
     expect(metric('risk-reserved')).toContain('9,007,199,254,740,993 Coin');
+    expect(metric('risk-slow')).toContain('6개');
     expect(metric('risk-samples')).toContain('관측 12회 · 집계 누락 1회');
     expect(html).toContain(copy.adminBetaMissed);
     expect(metric('mismatch-assets')).toContain('확인 필요1건');
@@ -194,6 +198,7 @@ describe('베타 운영 지표 (#466)', () => {
             missed: '0',
             maxHeldLossCoin: null,
             maxReservedLossCoin: null,
+            slowLossMarkets: '0',
           },
         }}
       />,
@@ -241,7 +246,15 @@ describe('generation, bot quality and latency (#467)', () => {
     expect(metric('bot-expiry')).toContain('25.0%2건 / 8건');
     expect(metric('bot-expiry')).toContain('만료 시각이 있는 호가 6건');
     expect(metric('bot-protection')).toContain('5건');
+    for (const [label, n] of [
+      [copy.marketMakerDirectionalFlow, 3],
+      [copy.marketMakerCumulativeRisk, 1],
+      [copy.marketMakerTrialTimeout, 1],
+    ] as const)
+      expect(metric('bot-protection')).toContain(`${label} ${n}건`);
     expect(metric('bot-resume')).toContain('33.3%1건 / 3건');
+    expect(metric('bot-failed-trials')).toContain('2건');
+    expect(metric('bot-false-alarms')).toContain('4건');
   });
 
   it('keeps server and both synthetic p95s distinct and identifies the published release test', () => {
@@ -282,37 +295,73 @@ describe('generation, bot quality and latency (#467)', () => {
     expect(byTestId(html, 'beta-latency-cancel')?.text).toContain('p95 14ms');
   });
 
-  it('distinguishes a disabled provider or missing CI run from a zero denominator', () => {
+  it('says when no draft was made, still showing edits, and keeps a missing CI run from a zero denominator', () => {
     const html = renderWithQueries(
       <BetaReport
         data={{
           ...data,
           quality: {
-            generation: null,
+            generation: {
+              attempts: '0',
+              succeeded: '0',
+              duplicates: '0',
+              editedDrafts: '2',
+              edits: '3',
+              changedItems: '4',
+            },
             timedQuotes: '0',
             expiredWithoutRenewal: '0',
             botQuotes: '0',
             trialApprovals: '0',
             expandedTrials: '0',
-            protectionEntries: '0',
+            failedTrials: '0',
+            falseAlarms: '0',
+            protectionEntries: { directional_flow: '0', cumulative_risk: '0', trial_timeout: '0' },
           },
           latency: { trade: null, cancel: null, screen: null },
         }}
       />,
     );
-    expect(byTestId(html, 'beta-generation')?.text).toContain('데이터 없음');
+    expect(byTestId(html, 'beta-generation')?.text).toContain(
+      '이 기간에 완료된 초안 생성이 없습니다.',
+    );
     expect(byTestId(html, 'beta-generation-success')).toBeUndefined();
+    expect(byTestId(html, 'beta-generation-duplicates')).toBeUndefined();
+    expect(byTestId(html, 'beta-generation-edits')?.text).toContain('초안 2건 수정');
     expect(byTestId(html, 'beta-bot-expiry')?.text).toContain('대상 없음');
     expect(byTestId(html, 'beta-bot-resume')?.text).toContain('대상 없음');
     expect(byTestId(html, 'beta-latency-screen')?.text).toContain('데이터 없음');
     expect(byTestId(html, 'beta-screen-result')).toBeUndefined();
   });
 
-  it('keeps the #466 aggregate report when an older server omits quality and latency', () => {
-    const { quality: _quality, latency: _latency, ...original } = data;
-    const html = view((client) => client.setQueryData(options.queryKey, { data: original }));
-    expect(byTestId(html, 'beta-bot-fill')?.text).toContain('66.7%');
-    expect(byTestId(html, 'beta-generation')).toBeUndefined();
-    expect(byTestId(html, 'beta-latency-screen')).toBeUndefined();
+  it('shows the safety result apart from the user-experience one, with no goal where none is set', () => {
+    const draw = (changes: Partial<AdminBetaMetrics>) => {
+      const html = renderWithQueries(<BetaReport data={{ ...data, ...changes }} />);
+      return (id: string) => byTestId(html, `beta-${id}`)?.text;
+    };
+    const review = draw({});
+    expect(review('safety')).toContain(copy.adminBetaReview);
+    expect(review('experience-screen')).toBe(copy.adminBetaPassed);
+    expect(review('experience')).toContain('p95 123ms');
+    for (const [label, value] of [
+      [copy.adminBetaMemberSell, '6.3%'],
+      [copy.adminBetaTwoSided, '75.0%'],
+    ] as const)
+      expect(review('experience')).toContain(`${label} ${value}${copy.adminBetaNoGoal}`);
+
+    const clean = {
+      ...data.activity,
+      assetMismatches: '0',
+      collateralMismatches: '0',
+      settlementMismatches: '0',
+    };
+    const missed = draw({
+      activity: clean,
+      latency: { ...data.latency, screen: { ...data.latency.screen!, passed: false } },
+    });
+    expect(missed('safety')).toContain(copy.adminBetaPassed);
+    expect(missed('experience-screen')).toBe(copy.adminBetaMissedTarget);
+    const unmeasured = draw({ activity: clean, latency: { ...data.latency, screen: null } });
+    expect(unmeasured('experience-screen')).toBe(copy.adminBetaUnavailable);
   });
 });

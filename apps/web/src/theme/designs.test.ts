@@ -57,11 +57,8 @@ function resolved(token: string, condition: string): string {
   return value;
 }
 
-/**
- * What theme/system.ts painted before #396 (at c7de8b62), each token resolved as Chakra resolved
- * it then, light and dark. `surface.header` is new: the header and the tab bar drew `bg`.
- */
-const BEFORE: Readonly<Record<DesignColorToken, readonly [string, string]>> = {
+/** The `current` design's values, each token as Chakra resolves it, light and dark. */
+const CURRENT_COLORS: Readonly<Record<DesignColorToken, readonly [string, string]>> = {
   bg: ['#ffffff', '#0a0c0f'],
   'bg.subtle': ['#f7f7f7', '#13161a'],
   'bg.muted': ['#f4f4f5', '#1b2029'],
@@ -105,8 +102,8 @@ const BEFORE: Readonly<Record<DesignColorToken, readonly [string, string]>> = {
   'no.border': ['#dc2626', '#f87171'],
 };
 
-/** The font stack before #396, both fonts. */
-const BEFORE_FONT =
+/** The `current` design's font stack, both fonts. */
+const CURRENT_FONT =
   'Pretendard Variable, Pretendard, -apple-system, BlinkMacSystemFont, system-ui, Roboto, ' +
   'Helvetica Neue, Segoe UI, Apple SD Gothic Neo, Noto Sans KR, Malgun Gothic, sans-serif';
 
@@ -250,11 +247,11 @@ describe('the designs', () => {
     }
   });
 
-  it('keeps the look before #396 as `current`, value for value', () => {
+  it('keeps `current` value for value', () => {
     for (const token of DESIGN_COLOR_TOKENS) {
       COLOR_MODES.forEach((mode, index) => {
         expect(resolved(token, conditionOf('current', mode)), `${token} ${mode}`).toBe(
-          BEFORE[token][index],
+          CURRENT_COLORS[token][index],
         );
       });
     }
@@ -264,12 +261,12 @@ describe('the designs', () => {
       row: '8px',
       card: '16px',
       pill: '100px',
-      // Chakra's own l2/l3, which the look before #396 never changed.
+      // Chakra's own l2/l3.
       l2: '{radii.sm}',
       l3: '{radii.md}',
     });
-    expect(current.fonts.body.join(', ')).toBe(BEFORE_FONT);
-    expect(current.fonts.heading.join(', ')).toBe(BEFORE_FONT);
+    expect(current.fonts.body.join(', ')).toBe(CURRENT_FONT);
+    expect(current.fonts.heading.join(', ')).toBe(CURRENT_FONT);
     expect(current.borderWidths.card).toBe('1px');
     expect(current.shadows.card).toEqual({ light: 'none', dark: 'none' });
     expect(current.shadows.button).toBe('none');

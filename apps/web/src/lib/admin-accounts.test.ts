@@ -39,7 +39,7 @@ const refused = (reason: string) =>
   apiError(409, 'ROLE_CHANGE_NOT_ALLOWED', [{ path: ['userId'], message: reason }]);
 
 describe('the copy and the shared rules', () => {
-  it('names the two-admin floor the server enforces', () => {
+  it('names the least number of admins the server keeps', () => {
     const floor = `${String(MIN_ADMINS)}명`;
     expect(copy.adminAccountsRevokeRule).toContain(floor);
     expect(copy.adminAccountsRevokeNotice).toContain(floor);
@@ -77,7 +77,7 @@ describe('refusals', () => {
     expect(new Set(Object.values(ADMIN_ROLE_REFUSAL_MESSAGE)).size).toBe(
       ADMIN_GRANT_REFUSALS.length + ADMIN_REVOKE_REFUSALS.length,
     );
-    expect(isAdminRoleChangeRefusal('requester')).toBe(false);
+    expect(isAdminRoleChangeRefusal('unknown')).toBe(false);
     expect(isAdminRoleChangeRefusal(undefined)).toBe(false);
   });
 
@@ -186,7 +186,7 @@ describe('how a grant reads', () => {
     expect(formatAdminGrant({ grantedAt: at, grantedBy: null })).toBe(
       `${copy.adminAccountsGrantedAt} ${formatKst(at)}`,
     );
-    // An admin promoted before #171 (or by a test fixture) has no grant on record.
+    // An admin promoted without a grant record, as a test fixture does.
     expect(formatAdminGrant({ grantedAt: null, grantedBy: null })).toBe(
       copy.adminAccountsGrantUnknown,
     );
@@ -330,7 +330,6 @@ describe('the admin the operator writes name (ADR-0091)', () => {
     '../app/admin/moderation/user-moderation.tsx',
     '../app/admin/moderation/item-moderation.tsx',
     '../app/admin/moderation/actions/admin-moderation-actions.tsx',
-    '../app/admin/moderation/account-restriction-requests/admin-account-requests.tsx',
   ];
 
   it('is the admin of the `Me` the screen is drawn from, never the session’s', () => {
@@ -364,7 +363,7 @@ describe('the admin the operator writes name (ADR-0091)', () => {
     expect(accounts.match(/revokesSelf\([\w.]+, operatorId\)/g)).toHaveLength(2);
     const parts = source('../app/admin/moderation/moderation-parts.tsx');
     expect(parts).toContain("import { useOperatorId } from '@/hooks/use-operator';");
-    expect(parts.match(/expectedAccountId: operatorId\b/g)).toHaveLength(4);
+    expect(parts.match(/expectedAccountId: operatorId\b/g)).toHaveLength(3);
   });
 
   it('holds what a screen picked for the admin it was picked by', () => {
@@ -379,8 +378,8 @@ describe('the admin the operator writes name (ADR-0091)', () => {
     const held = MODERATION_PAGES.flatMap(
       (file) => source(file).match(/= useHeldForOperator<DialogSpec>\(\);/g) ?? [],
     );
-    // The member's page, a post's and a comment's, the action log and the requests.
-    expect(held).toHaveLength(5);
+    // The member's page, a post's and a comment's, and the action log.
+    expect(held).toHaveLength(4);
     for (const file of MODERATION_PAGES) {
       expect(source(file), file).not.toMatch(/useState<DialogSpec/);
     }

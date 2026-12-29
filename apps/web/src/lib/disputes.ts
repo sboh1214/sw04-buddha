@@ -137,7 +137,7 @@ export function openDisputeDeadline(
  * come, the
  * account is an admin's (#173 item 15), it has no fill on the market (#173 item 6), it disputed
  * this version already (a retracted one counts); a retraction's — decided, retracted; and a
- * decision's registrant, which no member meets.
+ * decision's own submitter, which no member meets.
  */
 export const DISPUTE_REFUSAL_TEXT: Readonly<Record<DisputeNotAllowedReason, string>> = {
   not_provisional: copy.disputeRefusalNotProvisional,
@@ -148,7 +148,6 @@ export const DISPUTE_REFUSAL_TEXT: Readonly<Record<DisputeNotAllowedReason, stri
   duplicate: copy.disputeRefusalDuplicate,
   decided: copy.disputeRefusalDecided,
   retracted: copy.disputeRefusalRetracted,
-  registrant: copy.errUnknown,
   own: copy.errUnknown,
 };
 
@@ -192,8 +191,6 @@ export function disputeScreenView(input: {
   }
   const { eligibility, judgementVersion } = input.standing;
   if (eligibility !== 'eligible') return { kind: 'closed', reason: eligibility };
-  // `eligible` is read for a version; none would be a market with no judgement, not eligible.
-  if (judgementVersion === null) return { kind: 'closed', reason: 'not_provisional' };
   return { kind: 'form', judgementVersion };
 }
 

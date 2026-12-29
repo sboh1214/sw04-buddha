@@ -41,13 +41,13 @@ import { copy } from '@/copy';
 import { nicknameShown } from '@/lib/account-closure';
 import { SEARCH_INPUT_MAX_LENGTH } from '@/lib/market-search';
 import { listSection, listView } from '@/lib/query-client';
+import { useCategories } from '@/hooks/use-categories';
 import {
   applyRelatedMarkets,
   refreshAfterMarketFormRefusal,
   useAdminMarket,
   useAdminRelatedMarkets,
   useAdminRelatedSearch,
-  useCategories,
   useApplyMarket,
   useMarketFills,
 } from '@/hooks/use-admin-markets';
@@ -60,7 +60,6 @@ import {
   type AdminMarket,
   type AdminRelatedMarket,
   type Category,
-  type MarketSummary,
   type UpdateMarketBody,
   type UpdateMarketFields,
   api,
@@ -113,7 +112,7 @@ import {
   relatedSearchSubmit,
 } from '@/lib/related-markets';
 import { LONG_DELAY_SEPARATOR, longDelayText } from '@/lib/market-detail';
-import { isSeedScheduled, reviewReasonDraft } from '@/lib/market-review';
+import { reviewReasonDraft } from '@/lib/market-review';
 import { generatedDraftLocked } from '@/lib/generated-draft';
 import { marketWorkPath } from '@/lib/market-work';
 import { timeZoneLabel } from '@/lib/time-zone';
@@ -224,6 +223,13 @@ export function AdminMarketDetail({ id }: { id: string }) {
               {copy.adminMarketWorkHistory}
             </NextLink>
           </ChakraLink>
+          {isPublicMarketStatus(data.status) && (
+            <ChakraLink asChild fontSize="sm" colorPalette="brand" color="colorPalette.fg">
+              <NextLink href={`/markets/${data.slug}`} data-testid="market-detail-view-public">
+                {copy.adminMarketViewPublic}
+              </NextLink>
+            </ChakraLink>
+          )}
         </HStack>
         <Text fontSize="sm" color="fg.muted" fontFamily="mono">
           {data.slug}
@@ -232,23 +238,25 @@ export function AdminMarketDetail({ id }: { id: string }) {
 
       <TransitionButtons market={data} />
       <OpenItemsNotice market={data} />
+      {/* 거래 일시 중단 (#114, ADR-0102): first of the panels, as stopping the market is what cannot
+          wait. Keyed and prefixed as the 질문 검토 card is — its dialogs name the market and the pause
+          they were opened on. `readAt` judges the close: a pause and a next path are refused once it
+          has come, and the detail re-reads an OPEN or PAUSED market at its close
+          (`tradingMarketPollDelay`), so their buttons go on screen too. */}
+      <MarketPausePanel key={`pause-${data.id}`} market={data} readAt={market.dataUpdatedAt} />
       {/* 운영 설정 (#401, ADR-0222; N07 §4.1): 봇 설정 버전·배정 예산·담당 관리자 as one card, keyed
           and prefixed as the panels are — its dialog names the market it was opened on. */}
       <MarketOperationsSettings key={`operations-${data.id}`} market={data} />
-      <MarketLiquidityPanel key={`liquidity-${data.id}`} market={data} />
-      <MarketMakerPanel key={`maker-${data.id}`} marketId={data.id}>
-        <MarketMakerControlsPanel market={data} />
-      </MarketMakerPanel>
+      <MarketConflictPanel key={`conflicts-${data.id}`} marketId={data.id} />
       {/* 판정 (#152, ADR-0103): keyed and prefixed as the 질문 검토 card is — its form and dialogs name
-          the market and the registration they were opened on. First of the panels: from the close
-          on, the judgement is what the market waits for. `readAt` judges 'before the scheduled
+          the market and the registration they were opened on. Above the review and the bot: from the
+          close on, the judgement is what the market waits for. `readAt` judges 'before the scheduled
           judgement' on the row as read, and a correction's dialogs its dispute deadline; the
           detail re-reads a 잠정 결과 market at its dispute deadline (`provisionalMarketPollDelay`),
           so its confirmation comes on screen by itself — not while a 판정 이의 holds it (#175: the
           panel's '판정 이의' block, whose last 기각 starts the re-reads again) nor while a 판정 정정
           waits for its approval (#176: its 반려 or 철회 starts them again when nothing else holds
           it). */}
-      <MarketConflictPanel key={`conflicts-${data.id}`} marketId={data.id} />
       <MarketJudgementPanel
         key={`judgement-${data.id}`}
         market={data}
@@ -260,26 +268,20 @@ export function AdminMarketDetail({ id }: { id: string }) {
       <MarketJudgementIncidentPanel key={`judgement-incident-${data.id}`} market={data} />
       {/* 판정 오류 보상 (#144 part 2, ADR-0166): once the incident above is confirmed. */}
       <MarketJudgementCompensationPanel key={`judgement-compensation-${data.id}`} market={data} />
-      {/* 질문 검토 (#403, ADR-0225): the 검수 칸 (#78, ADR-0099) moved to the 질문 검토 화면, which this
-          card opens. Prefixed: a sibling below (RelatedMarketsPanel) is keyed by the id too, and
-          two equal keys in one list leave the stale card in the page on every render. `readAt` is
-          when this row was read: a 개장 예정 market's close-passed warning, which stays on this
-          card, judges the row read after the close, not a stale one (#21, ADR-0100 7-13). */}
+      {/* 질문 검토 (#403, ADR-0225): the 검수 칸 (#78, ADR-0099) is on the 질문 검토 화면, which this card
+          opens. Prefixed: a sibling below (RelatedMarketsPanel) is keyed by the id too, and two
+          equal keys in one list leave the stale card in the page on every render. `readAt` is when
+          this row was read: a 개장 예정 market's close-passed warning, which stays on this card, judges
+          the row read after the close, not a stale one (#21, ADR-0100 7-13). */}
       <MarketReviewScreenCard
         key={`review-${data.id}`}
         market={data}
         readAt={market.dataUpdatedAt}
       />
-      {/* 시장 취소 (#20, ADR-0117): keyed and prefixed as the 질문 검토 card is — its dialogs name the
-          market and the request they were opened on. Beside the review: a SCHEDULED market is what
-          it offers to cancel. */}
+      {/* 시장 취소 (#20, ADR-0117): keyed and prefixed as the 질문 검토 card is — its dialog names the
+          market and the SCHEDULED state it was opened on. Beside the review: a SCHEDULED market is
+          what it offers to cancel. */}
       <MarketCancelPanel key={`cancel-${data.id}`} market={data} />
-      {/* 거래 일시 중단 (#114, ADR-0102): keyed and prefixed as the 질문 검토 card is — its dialogs
-          name the market and the request they were opened on. `readAt` judges the close: a pause
-          and a next path are refused once it has come, and the detail re-reads an OPEN or PAUSED
-          market at its close (`tradingMarketPollDelay`), so a request waiting turns moot on
-          screen. */}
-      <MarketPausePanel key={`pause-${data.id}`} market={data} readAt={market.dataUpdatedAt} />
       {/* 규칙 보충 (#80, ADR-0101): keyed and prefixed as the 질문 검토 card is, for the same reasons —
           its form and dialogs name the market they were opened on. */}
       <MarketSupplementPanel
@@ -287,6 +289,13 @@ export function AdminMarketDetail({ id }: { id: string }) {
         market={data}
         readAt={market.dataUpdatedAt}
       />
+      <MarketLiquidityPanel key={`liquidity-${data.id}`} market={data} />
+      {/* 봇의 실행·운영·지표: from 개장 예정 on. A draft and a market in review have no bot to show. */}
+      {data.status !== 'draft' && data.status !== 'review' && (
+        <MarketMakerPanel key={`maker-${data.id}`} marketId={data.id}>
+          <MarketMakerControlsPanel market={data} />
+        </MarketMakerPanel>
+      )}
 
       <Card.Root
         id={showsJudgementPanel(data) ? undefined : MARKET_JUDGEMENT_ANCHOR}
@@ -321,7 +330,7 @@ export function AdminMarketDetail({ id }: { id: string }) {
               {adminResultText(data)}
             </Item>
             {/* The current judgement's version and dispute deadline, fixed at its approval (#152,
-                #173 item 5); none for a market judged before #152. */}
+                #173 item 5); none before a judgement. */}
             {data.judgementVersion !== null && (
               <Item
                 label={copy.adminMarketJudgementVersion}
@@ -338,7 +347,7 @@ export function AdminMarketDetail({ id }: { id: string }) {
                 {formatKst(data.disputeDeadline)}
               </Item>
             )}
-            {/* When the result was confirmed: the worker's at the dispute deadline since #152. */}
+            {/* When the result was confirmed: the worker's at the dispute deadline. */}
             {data.resolvedAt && (
               <Item label={copy.marketResolvedAt} testId="market-detail-resolved-at">
                 {formatKst(data.resolvedAt)}
@@ -435,7 +444,7 @@ function Item({
 }) {
   return (
     <DataList.Item data-testid={testId}>
-      <DataList.ItemLabel>{label}</DataList.ItemLabel>
+      <DataList.ItemLabel minW="8.5rem">{label}</DataList.ItemLabel>
       <DataList.ItemValue whiteSpace="pre-wrap" wordBreak="break-word">
         {children}
       </DataList.ItemValue>
@@ -444,16 +453,14 @@ function Item({
 }
 
 /** A rule text as written, or '—' while it is blank. */
-const textOrDash = (text: string | null | undefined) =>
-  text === null || text === undefined || text.trim() === '' ? '—' : text;
+const textOrDash = (text: string | null) => (text === null || text.trim() === '' ? '—' : text);
 
 /**
  * The market's rule items (#23, ADR-0097; #400's YES·NO 쉬운 설명 and 판정 기준 시점, ADR-0221; #401's
- * 배경 근거 링크, ADR-0222), one row each in the form's order, '—' for one not filled in — a draft's, any
- * of a market opened before #23, or #400's of a market made before it (the admin sees every item,
- * blank ones too). The admin reads them in KST like every admin time; the sources as their name,
- * linked to the address when it is http(s), and the address itself, so a half-filled one shows what
- * it has; the fallbacks numbered, or 없음.
+ * 배경 근거 링크, ADR-0222), one row each in the form's order, '—' for one not filled in (the admin
+ * sees every item, blank ones too). The admin reads them in KST like every admin time; the sources
+ * as their name, linked to the address when it is http(s), and the address itself, so a half-filled
+ * one shows what it has; the fallbacks numbered, or 없음.
  */
 function RuleItemRows({ market }: { market: AdminMarket }) {
   return (
@@ -463,11 +470,11 @@ function RuleItemRows({ market }: { market: AdminMarket }) {
       </Item>
       {/* #401: the addresses as text, one a line — the admin checks them before the approval. */}
       <Item label={copy.adminMarketBackgroundLinks} testId="market-detail-background-links">
-        {(market.backgroundLinks ?? []).length === 0 ? (
+        {market.backgroundLinks.length === 0 ? (
           '—'
         ) : (
           <Stack gap="0">
-            {(market.backgroundLinks ?? []).map((link) => (
+            {market.backgroundLinks.map((link) => (
               <Text key={link} as="span" wordBreak="break-all">
                 {link}
               </Text>
@@ -540,8 +547,9 @@ const kstOr = (iso: string | null, none = '—') => (iso === null ? none : forma
 /**
  * The market's times (#22, ADR-0098), one row each in the form's order, in KST like every admin
  * time (ADR-0093 decision 3 '#22 시간대'): 예정 개장, 거래 마감, 발표 예정 ('없음' for an event with no
- * scheduled release) and 예정 판정 시각, then 판정 기준 시간대 by its IANA and Korean names, '—' for
- * any not filled in — a draft's, or a market's opened before #22. Then the 선행 마감 gap the market
+ * scheduled release) and 예정 판정 시각. 거래 마감 stays the scheduled close, so a market closed early
+ * has its 조기 마감 시각 in the row after it, as the public detail says it. Then 판정 기준 시간대 by its
+ * IANA and Korean names, '—' for any not filled in — a draft's. Then the 선행 마감 gap the market
  * is held to (`leadCloseGapMinutes`: the one its lead close was last checked against, which the
  * review's submission stores and the open keeps, else the release setting's reading), or 미정; and,
  * once its scheduled judgement has passed while it is closed, 판정 지연 — what visitors read in place
@@ -549,6 +557,9 @@ const kstOr = (iso: string | null, none = '—') => (iso === null ? none : forma
  */
 function TimeRows({ market }: { market: AdminMarket }) {
   const gap = market.leadCloseGapMinutes;
+  const earlyClosedAt = market.pause.history.find(
+    (pause) => pause.endKind === 'early_closed',
+  )?.endedAt;
   return (
     <>
       <Item label={copy.adminMarketScheduledOpenAt} testId="market-detail-scheduled-open-at">
@@ -557,6 +568,11 @@ function TimeRows({ market }: { market: AdminMarket }) {
       <Item label={copy.adminMarketCloseAt} testId="market-detail-close-at">
         {formatKst(market.closeAt)}
       </Item>
+      {earlyClosedAt && (
+        <Item label={copy.judgingEarlyClosedAt} testId="market-detail-early-closed-at">
+          {formatKst(earlyClosedAt)}
+        </Item>
+      )}
       <Item
         label={copy.adminMarketScheduledAnnouncementAt}
         testId="market-detail-scheduled-announcement-at"
@@ -620,17 +636,16 @@ function SourceLine({ source }: { source: MarketSource }) {
 }
 
 /**
- * 검수 제출 (#78, ADR-0099: `SubmitReviewButton`, the way a draft leaves for review and then, approved
- * by another admin, for 개장 예정). There is no 열기: a market opens only from 개장 예정, by itself at its
+ * 검수 제출 (#78, ADR-0099: `SubmitReviewButton`, the way a draft leaves for review and then, once
+ * approved, for 개장 예정). There is no 열기: a market opens only from 개장 예정, by itself at its
  * scheduled open, or at once when its approval or a reschedule finds that time come (#21, ADR-0100;
  * ADR-0093 decision 1 #173 item 1, decision 2 #172 item 6) — to open sooner an admin moves the
  * scheduled open earlier (decision 3 '#21 앞당긴 개장'). There is no 마감: a market closes by itself at
- * its close, or early once another admin approves a paused market's early close (#114, ADR-0102;
- * ADR-0093 decision 1 #173 items 2·4, decision 2 #172 item 14) — the 거래 일시 중단 panel below. There is
- * no 판정 here: a closed market's judgement is registered by one admin and approved by another, and
- * its result is confirmed by itself at the dispute deadline (#152, ADR-0103; #173 items 1·5) — the
- * 판정 panel below. There is no 무효 either: the admin void and its cost refund went with #125 (N03
- * §6), and a VOID is a judgement's result.
+ * its close, or early by a paused market's 조기 마감 (#114, ADR-0102; ADR-0093 decision 1 #173 items
+ * 2·4, decision 2 #172 item 14) — the 거래 일시 중단 panel below. There is no 판정 here: a closed
+ * market's judgement is registered and then approved, and its result is confirmed by itself at the
+ * dispute deadline (#152, ADR-0103; #173 items 1·5) — the 판정 panel below. There is no 무효 either: a
+ * VOID is a judgement's result (N03 §6).
  */
 function TransitionButtons({ market }: { market: AdminMarket }) {
   return (
@@ -647,24 +662,21 @@ function TransitionButtons({ market }: { market: AdminMarket }) {
  * (`editsAfterOpen`: 'after the open' takes a pause in, #114, ADR-0102; ADR-0093 decision 2 #172
  * item 14) the category, the tags and the image, its version items — the question, the rule items
  * and the times — drawn but off with the note that they change by a supplement alone (#80,
- * ADR-0101: the 규칙 보충 panel above), or, on one opened before #80 with no rule version (ADR-0101
- * 9-2), that they stay as they are to the close — it takes no supplement. Since #404 (M15-D10) a
- * market in review takes every field as a draft does, each save a new 내용 버전 the approval names,
- * and an approved (SCHEDULED) one too but its scheduled open (the 검수 칸's reschedule, with a
- * reason): a change of its content releases the approval and sends it back to review, which its
- * note and its save's "경고 후 허용" dialog say; a seed's SCHEDULED market (ADR-0210) is locked, the
- * server refusing it. Saving an opened market first shows PLAN 12's dialog too, in the words of its
- * status. The body is the diff against the loaded values, so an untouched field — a past close
- * time on a draft included — is never sent.
+ * ADR-0101: the 규칙 보충 panel above). A market in review takes every field as a draft does (#404,
+ * M15-D10), each save a new 내용 버전 the approval names, and an approved (SCHEDULED) one too but its
+ * scheduled open (the 검수 칸's reschedule, with a reason): a change of its content releases the
+ * approval and sends it back to review, which its note and its save's "경고 후 허용" dialog say. Saving
+ * an opened market first shows PLAN 12's dialog too, in the words of its status. The body is the
+ * diff against the loaded values, so an untouched field — a past close time on a draft included —
+ * is never sent.
  */
 function EditMarketCard({ market }: { market: AdminMarket }) {
   const categories = useCategories();
   // The form is drawn for the admin on screen (ADR-0092 answer 1, `OperatorFieldset`): `['me']`
   // turning from A to B in place drops what A typed, and the open market's confirmation with it.
   const operatorId = useOperatorId();
-  const seed = isSeedScheduled(market);
   const locked = generatedDraftLocked(market);
-  const editable = isEditable(market.status) && !seed && !locked;
+  const editable = isEditable(market.status) && !locked;
 
   return (
     <Card.Root>
@@ -673,11 +685,7 @@ function EditMarketCard({ market }: { market: AdminMarket }) {
           <Text fontWeight="semibold">{copy.adminMarketEdit}</Text>
           {!editable && (
             <Text fontSize="sm" color="fg.muted" data-testid="market-edit-locked">
-              {locked
-                ? copy.adminGeneratedLocked
-                : seed
-                  ? copy.adminMarketEditLockedSeed
-                  : copy.adminMarketEditLocked}
+              {locked ? copy.adminGeneratedLocked : copy.adminMarketEditLocked}
             </Text>
           )}
           {editable && (market.status === 'review' || market.status === 'scheduled') && (
@@ -693,15 +701,8 @@ function EditMarketCard({ market }: { market: AdminMarket }) {
             </Text>
           )}
           {editsAfterOpen(market.status) && (
-            <Text
-              fontSize="sm"
-              color="fg.muted"
-              data-testid="market-edit-supplement-only"
-              data-reason={market.ruleVersion === null ? 'none' : 'supplement'}
-            >
-              {market.ruleVersion === null
-                ? copy.adminMarketEditNoVersion
-                : copy.adminMarketEditSupplementOnly}
+            <Text fontSize="sm" color="fg.muted" data-testid="market-edit-supplement-only">
+              {copy.adminMarketEditSupplementOnly}
             </Text>
           )}
         </HStack>
@@ -738,8 +739,7 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
   // past the open keeps its '—': nothing could confirm the zone there, its zone being a version
   // item a supplement alone changes (#80).
   const original = useMemo(() => marketToFormValues(market, categories), [market, categories]);
-  const editable =
-    isEditable(market.status) && !isSeedScheduled(market) && !generatedDraftLocked(market);
+  const editable = isEditable(market.status) && !generatedDraftLocked(market);
   const draft = market.status === 'draft';
   // #404 (M15-D10): an approved market's save is confirmed first — a change of its content
   // releases the approval — and it may not be edited down to no tags, as the API holds.
@@ -749,10 +749,9 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
     [original, draft],
   );
   // A market OPEN or PAUSED saves its category, tags and image alone (#80, ADR-0101; #172 item 14;
-  // a paused one alike since #114, ADR-0102): its version items are off here, and change by the 규칙
-  // 보충 panel's request and another admin's approval, where an emptied rule item (#23) and the
-  // close's rules (#22, owner answer 2026-10-31 A2) are checked. It may not be edited down to no
-  // tags (#17): the API refuses it; one opened before #17 with none keeps its other fields editable
+  // #114, ADR-0102): its version items are off here, and change by the 규칙 보충 panel's request and
+  // its approval, where an emptied rule item (#23) and the close's rules (#22, owner answer
+  // 2026-10-31 A2) are checked. It may not be edited down to no tags (#17): the API refuses it
   // (`marketFormSchema`).
   const openMarket = editsAfterOpen(market.status);
   const gap = market.leadCloseGapMinutes;
@@ -879,7 +878,7 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
               disabled={!editable}
               versionItemsLocked={openMarket}
               showAssignedAdmin={draft}
-              timesFixed={openMarket}
+              timesFixed={market.openAt !== null}
               openFixed={scheduled}
               leadCloseGapMinutes={gap}
               // The row itself, so the 미리보기 of a market that has opened shows the price and volume
@@ -1059,12 +1058,12 @@ function SettlementStepsPanel({ market }: { market: AdminMarket }) {
  * holds what the API takes as a term (`SEARCH_INPUT_MAX_LENGTH`), and 찾기 on the term already
  * searched asks again (`relatedSearchSubmit`) — the way back from a search that failed. A newly
  * submitted term shows a skeleton until its own answer arrives, never the last term's rows with
- * their 연결 (`relatedSearchSection`, Codex review on #214).
+ * their 연결 (`relatedSearchSection`).
  *
  * Both lists take the other lists' ladder (`listSection`): a refresh that failed after rows exist
  * keeps them under a notice with 다시 시도, instead of passing for current — an empty list that
- * could not be re-read after a link made from the other market's page would otherwise go on
- * saying 연결된 관련 시장이 없습니다 (review on #65).
+ * could not be re-read after a link made from the other market's page would otherwise go on saying
+ * 연결된 관련 시장이 없습니다.
  *
  * The unlink's confirmation is held for the admin who opened it (`useHeldForOperator`): it closes
  * once `['me']` turns from A to B in place (ADR-0092 answer 1). The search is not: it reads the
@@ -1342,7 +1341,7 @@ function RelatedMarketsPanel({ market }: { market: AdminMarket }) {
  * rows stay, and this says they are the last ones read, with 다시 시도 — the reading RecentFills
  * and the card above already take (`adminMarketRefreshFailed`). Exported with `RelatedMarketLine`
  * for the admin theme screen (#81), whose market panel is this one's twin (its `ConfirmDialog` is
- * the shared one, components/ui/confirm-dialog.tsx, since #77).
+ * the shared one, components/ui/confirm-dialog.tsx).
  */
 export function RefreshFailedNotice({ testId, onRetry }: { testId: string; onRetry: () => void }) {
   return (
@@ -1363,7 +1362,7 @@ export function RelatedMarketLine({
   market,
   children,
 }: {
-  market: MarketSummary;
+  market: Pick<AdminMarket, 'id' | 'title' | 'status'>;
   children?: ReactNode;
 }) {
   return (
@@ -1382,12 +1381,9 @@ export function RelatedMarketLine({
 }
 
 /**
- * 거래 현황: what fills and positions say about this market. The direct AMM's own state (q, b,
- * 준비금) and its probability went with #125; 미결제 stays because it is read off the positions,
- * not the curve. 순 수취 went with #121 (ADR-0116): incoming buys less incoming sells was the
- * AMM's take, and a CLOB market takes nothing (a pair mint and a direct sell are both an incoming
- * buy); the collateral view is #93's. 현재가 is 체결 없음 until the first fill (N02 §5), and the
- * volume, trade and participant counts are the ones the intake writes with each fill.
+ * 거래 현황: what fills and positions say about this market. 미결제 is read off the positions. The
+ * collateral view is #93's. 현재가 is 체결 없음 until the first fill (N02 §5), and the volume, trade and
+ * participant counts are the ones the intake writes with each fill.
  */
 function TradeStatsPanel({ market }: { market: AdminMarket }) {
   return (
@@ -1424,8 +1420,8 @@ function EventLog({ market }: { market: AdminMarket }) {
               <Stack key={event.id} gap="0.5" data-testid={`market-event-${event.id}`}>
                 <HStack gap="2" flexWrap="wrap">
                   <Badge variant="subtle">{marketEventLabel(event.type, event.payload)}</Badge>
-                  <Text fontSize="xs" color="fg.muted" fontFamily="mono">
-                    {event.actorId ?? copy.eventSystem}
+                  <Text fontSize="xs" color="fg.muted">
+                    {event.actorId === null ? copy.eventSystem : nicknameShown(event.actorNickname)}
                   </Text>
                   <Text fontSize="xs" color="fg.muted">
                     {formatKst(event.createdAt)}
@@ -1444,7 +1440,7 @@ function EventLog({ market }: { market: AdminMarket }) {
 /**
  * The known payloads (rules diff, open/close instants, a pause's reason, a resume's or an early
  * close's review result, 판정, a 판정 지연 기록's reason and next review time, 정산) as Korean rows;
- * the create body and anything unexpected stay one JSON line (`marketEventRows`).
+ * a creation draws none, and anything unexpected stays one JSON line (`marketEventRows`).
  */
 function EventPayload({ type, payload }: { type: MarketEventType; payload: unknown }) {
   if (payload === null || payload === undefined) return null;

@@ -1,7 +1,11 @@
 'use client';
 
-import { MARKET_CONFLICTS_KEY, useMarketConflicts } from '@/hooks/use-market-conflicts';
-import { NoConflictConfirmation } from './market-conflict-panel';
+import {
+  MARKET_CONFLICTS_KEY,
+  useJudgingBlocked,
+  useMarketConflicts,
+} from '@/hooks/use-market-conflicts';
+import { JudgingBlocked, NoConflictConfirmation } from './market-conflict-panel';
 
 import {
   Alert,
@@ -66,7 +70,6 @@ import {
   judgementFormDefaults,
   judgementFormUnavailableNote,
   judgementLogRows,
-  judgementRuleVersionText,
   judgementSourceChoices,
   judgementSourceLabel,
   judgementSourceText,
@@ -77,6 +80,7 @@ import {
   scheduledJudgementWait,
   showsJudgementPanel,
 } from '@/lib/market-judgement';
+import { ruleVersionName } from '@/lib/rule-versions';
 import { MarketDisputes } from './market-dispute-panel';
 import { JudgementLongDelay, MarketJudgementDelays } from './market-judgement-delay-panel';
 import { type JudgementDialogKind, JudgementDialog } from './market-judgement-dialogs';
@@ -113,6 +117,7 @@ export function MarketJudgementPanel({ market, readAt }: { market: AdminMarket; 
   const operatorId = useOperatorId();
   const [action, setAction] = useHeldForOperator<JudgementAction>();
   const refocus = useJudgementRefocus(market, action);
+  const blocked = useJudgingBlocked(market.id);
   if (!showsJudgementPanel(market)) return null;
   const open = (next: JudgementAction) => {
     if (isFormAction(next)) refocus.opened();
@@ -128,6 +133,7 @@ export function MarketJudgementPanel({ market, readAt }: { market: AdminMarket; 
         market={market}
         readAt={readAt}
         operatorId={operatorId}
+        blocked={blocked}
         onOpen={open}
         registerForm={
           isFormAction(action) ? (
@@ -142,6 +148,7 @@ export function MarketJudgementPanel({ market, readAt }: { market: AdminMarket; 
         disputes={
           <MarketDisputes
             market={market}
+            blocked={blocked}
             formOpen={isFormAction(action)}
             onCorrect={() => open('correct')}
           />
@@ -234,10 +241,13 @@ function useJudgementRefocus(market: AdminMarket, action: JudgementAction | null
  *   automatic;
  * - while the dispute window is undecided on a CLOSED market, why nothing can be registered or
  *   approved, and where to decide it (`/admin/settings`);
- * - the waiting registration, in any status: what it says, who registered it and when; 승인 and 반려
- *   for any other admin (승인 only while it can be approved, `judgementUnapprovable`, with the note
- *   why not), off for its registrant with the note why, and 철회 for the registrant alone — and,
- *   before the scheduled judgement, the warning that the approver confirms the event deadline;
+ * - while the market can be judged or corrected, for an admin with an interest in it (`blocked`,
+ *   #143), that they may not judge it and where to add one who may: nothing is registered or
+ *   approved by them, and a 반려 or their own 철회 stays theirs;
+ * - the waiting registration, in any status: what it says, who registered it and when; 승인 for any
+ *   admin, its registrant included (only while it can be approved, `judgementUnapprovable`, with
+ *   the note why not), then 철회 for its registrant and 반려 for anyone else — and, before the
+ *   scheduled judgement, the warning that the approver confirms the event deadline;
  * - 판정 등록 on a CLOSED market with none waiting (off while the window is undecided), and 판정 정정
  *   on a PROVISIONAL one with none waiting (`judgementCorrectionBase`, #176), which open the form
  *   in their place (`registerForm`); the form, once open, stays while it is held, whatever a
@@ -259,6 +269,7 @@ export function JudgementPanelBody({
   market,
   readAt,
   operatorId,
+  blocked = false,
   onOpen,
   registerForm,
   disputes,
@@ -268,6 +279,8 @@ export function JudgementPanelBody({
   market: AdminMarket;
   readAt: number;
   operatorId: string | undefined;
+  /** The admin on screen has an interest in the market (#143) and may not judge it. */
+  blocked?: boolean;
   onOpen: (action: JudgementAction) => void;
   registerForm: ReactNode;
   /** The current version's 판정 이의 (`MarketDisputes`, #175), after the current judgement. */
@@ -304,6 +317,9 @@ export function JudgementPanelBody({
       <Card.Body>
         <Stack gap="5">
           <JudgementLongDelay market={market} readAt={readAt} />
+          {blocked && (market.status === 'closed' || market.status === 'provisional') && (
+            <JudgingBlocked testId="market-judgement-blocked" />
+          )}
           {market.status === 'closed' && market.judgement.disputeWindowUndecided && (
             <WindowUndecided testId="market-judgement-window-undecided" />
           )}
@@ -311,6 +327,7 @@ export function JudgementPanelBody({
             market={market}
             readAt={readAt}
             operatorId={operatorId}
+            blocked={blocked}
             onOpen={onOpen}
             headingRef={targets?.pending}
           />
@@ -322,7 +339,7 @@ export function JudgementPanelBody({
                 size="sm"
                 variant="outline"
                 alignSelf="flex-start"
-                disabled={operatorId === undefined}
+                disabled={operatorId === undefined || blocked}
                 onClick={() => onOpen('correct')}
                 data-testid="market-judgement-correct"
               >
@@ -335,7 +352,7 @@ export function JudgementPanelBody({
                   ref={targets?.register}
                   size="sm"
                   alignSelf="flex-start"
-                  disabled={operatorId === undefined || unavailable !== null}
+                  disabled={operatorId === undefined || blocked || unavailable !== null}
                   onClick={() => onOpen('register')}
                   data-testid="market-judgement-register"
                 >
@@ -501,7 +518,7 @@ function RegistrationLines({
     voidReason: string | null;
     evidence: { links: string[]; collectedAt: string };
     description: string;
-    ruleVersion: number | null;
+    ruleVersion: number;
   };
   prefix: string;
 }) {
@@ -536,7 +553,7 @@ function RegistrationLines({
         {registration.description}
       </Line>
       <Line label={copy.adminMarketJudgementRuleVersion} testId={`${prefix}-rule-version`}>
-        {judgementRuleVersionText(registration.ruleVersion)}
+        {ruleVersionName(registration.ruleVersion)}
       </Line>
     </Stack>
   );
@@ -544,23 +561,26 @@ function RegistrationLines({
 
 /**
  * The waiting registration (`judgement.pending`), in any status, and what may be done with it:
- * the reviewer reads the result, the source, the evidence and what was confirmed before deciding
- * — never a market price (#152 AC 8). A correction (#176) says so in its heading and adds the
- * version it replaces and the one its approval makes ('v1 → v2') and its reason. 승인 is off with
- * the note why while it cannot be approved (`judgementUnapprovable`). The scheduled judgement's
- * warning is a first judgement's on a CLOSED market and a correction's on a PROVISIONAL one (its
- * approver confirms the event deadline as a first judgement's does, decision 3 '등록 시점').
+ * the approver, who may be its registrant, reads the result, the source, the evidence and what was
+ * confirmed before deciding — never a market price (#152 AC 8). A correction (#176) says so in its
+ * heading and adds the version it replaces and the one its approval makes ('v1 → v2') and its
+ * reason. 승인 is off with the note why while it cannot be approved (`judgementUnapprovable`). The
+ * scheduled judgement's warning is a first judgement's on a CLOSED market and a correction's on a
+ * PROVISIONAL one (its approver confirms the event deadline as a first judgement's does, decision 3
+ * '등록 시점').
  */
 function PendingJudgement({
   market,
   readAt,
   operatorId,
+  blocked,
   onOpen,
   headingRef,
 }: {
   market: AdminMarket;
   readAt: number;
   operatorId: string | undefined;
+  blocked: boolean;
   onOpen: (action: JudgementAction) => void;
   headingRef?: RefObject<HTMLParagraphElement | null>;
 }) {
@@ -580,7 +600,7 @@ function PendingJudgement({
   }, [early, scheduledJudgementAt, clock]);
   const pending = market.judgement.pending;
   if (pending === null) return null;
-  const requester = isJudgementRegistrant(pending, operatorId);
+  const own = isJudgementRegistrant(pending, operatorId);
   const unapprovable = judgementUnapprovable(market);
   const approvable = unapprovable === null;
   const unapprovableNote =
@@ -639,14 +659,6 @@ function PendingJudgement({
           testId="market-judgement-pending-early"
         />
       )}
-      {requester === true && (
-        <Alert.Root status="warning" role="status" data-testid="market-judgement-requester-note">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{copy.adminMarketJudgementExcludedRequester}</Alert.Description>
-          </Alert.Content>
-        </Alert.Root>
-      )}
       {unapprovableNote !== null && (
         <Alert.Root
           status="warning"
@@ -663,22 +675,13 @@ function PendingJudgement({
       <HStack gap="2" flexWrap="wrap" data-testid="market-judgement-actions">
         <Button
           size="sm"
-          disabled={operatorId === undefined || requester !== false || !approvable}
+          disabled={operatorId === undefined || blocked || !approvable}
           onClick={() => onOpen('approve')}
           data-testid="market-judgement-approve"
         >
           {copy.adminMarketJudgementApprove}
         </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={operatorId === undefined || requester !== false}
-          onClick={() => onOpen('reject')}
-          data-testid="market-judgement-reject"
-        >
-          {copy.adminMarketJudgementReject}
-        </Button>
-        {requester === true && (
+        {own === true ? (
           <Button
             size="sm"
             variant="outline"
@@ -687,6 +690,16 @@ function PendingJudgement({
             data-testid="market-judgement-retract"
           >
             {copy.adminMarketJudgementRetract}
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={operatorId === undefined}
+            onClick={() => onOpen('reject')}
+            data-testid="market-judgement-reject"
+          >
+            {copy.adminMarketJudgementReject}
           </Button>
         )}
       </HStack>
@@ -1216,7 +1229,7 @@ function VoidOnlyNote({ market }: { market: AdminMarket }) {
  * `datetime-local` and the description. Each radio's test id is on its label element, so a click
  * on it is the click that picks. No market price, volume or count (#152 AC 8).
  */
-export function JudgementFields({
+function JudgementFields({
   market,
   values,
   onValues,

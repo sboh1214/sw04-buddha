@@ -1,6 +1,13 @@
 import { type MarketStatus, isPublicMarketStatus } from '@buddha/shared';
 import { copy } from '@/copy';
-import { type Category, type CreateMarketFields, type Market, type MarketSummary } from '@/lib/api';
+import {
+  type Category,
+  type CreateMarketFields,
+  type Market,
+  type MarketCardRow,
+  type MarketSummary,
+  type PreviewTerms,
+} from '@/lib/api';
 import { isHttpUrl } from '@/lib/market-form';
 
 /**
@@ -10,8 +17,8 @@ import { isHttpUrl } from '@/lib/market-form';
  * at all. Constants, not something derived from the form, so the markup does not churn on every
  * keystroke.
  */
-export const PREVIEW_ID = '00000000-0000-0000-0000-000000000000';
-export const PREVIEW_SLUG = 'preview';
+const PREVIEW_ID = '00000000-0000-0000-0000-000000000000';
+const PREVIEW_SLUG = 'preview';
 
 /**
  * The form's values as the row a visitor's card is drawn from. `toCreateMarketBody` does the
@@ -36,15 +43,15 @@ export const PREVIEW_SLUG = 'preview';
  * `lastPrice` but hides that `openAt` and `resolvedResult` are legitimately null on a live row,
  * which would silently take the placeholder for a market that has one.
  *
- * The card draws nothing else (ADR-0062 removed its trend line, the one element a preview could
- * not have), so the preview is the home grid's card in full: the 수정 card shows the market's
- * own 참여자, and the 시장 만들기 card '참여자 0'.
+ * The card draws nothing else (no trend line, which a preview could not have, ADR-0062), so the
+ * preview is the home grid's card in full: the 수정 card shows the market's own 참여자, and the 시장 만들기
+ * card '참여자 0'.
  */
 export function toPreviewMarket(
   body: CreateMarketFields,
   categories: Category[],
-  base?: MarketSummary,
-): MarketSummary {
+  base?: MarketCardRow,
+): MarketCardRow {
   // An unchosen category is `Number('')`, i.e. 0, which no serial id matches — the placeholder
   // path below. The field is a select, so there is no half-typed id to worry about.
   const category = categories.find((c) => c.id === body.categoryId);
@@ -99,7 +106,7 @@ type PreviewHistory = Pick<
  * The history a preview card draws: `base`'s own while visitors can see it, else the placeholders
  * true of a market that has never been public (`toPreviewMarket` says why each is what it is).
  */
-function previewHistory(base: MarketSummary | undefined): PreviewHistory {
+function previewHistory(base: MarketCardRow | undefined): PreviewHistory {
   return base !== undefined && isPublicMarketStatus(base.status)
     ? {
         lastPrice: base.lastPrice,
@@ -145,34 +152,31 @@ function previewHistory(base: MarketSummary | undefined): PreviewHistory {
  * the 개장 예정 card members see first after an approval, and the rules drawn beside it are the
  * pre-open ones (with the 예정 개장 시각 row): a reading the owner may change (ADR-0225 I-4).
  */
-export function toReviewPreviewMarket(market: MarketSummary): MarketSummary {
+export function toReviewPreviewMarket(market: MarketCardRow): MarketCardRow {
   return { ...market, statusEventId: null, ...previewHistory(market) };
 }
 
 /**
  * What the detail's rules area (`RulesSection`) draws (#23, #22): the rule items but 배경, which is
  * its own section before it, and the 쉬운 설명 (ADR-0221), the times and the judgement time zone, and
- * the status, which says whether it draws the 예정 개장 시각 row (only before the market opens).
+ * the status, which says whether it draws the 예정 개장 시각 row (only before the market opens). The
+ * form may be a draft's, so its terms may still be blank (`PreviewTerms`).
  */
-export type PreviewRules = Pick<
-  Market,
-  | 'disputeWindowMinutes'
-  | 'judgementAsOf'
-  | 'yesCondition'
-  | 'noCondition'
-  | 'eventDeadline'
-  | 'primarySource'
-  | 'fallbackSources'
-  | 'fallbackCondition'
-  | 'longDelayDays'
-  | 'delayHandling'
-  | 'scheduledOpenAt'
-  | 'closeAt'
-  | 'scheduledAnnouncementAt'
-  | 'scheduledJudgementAt'
-  | 'judgementTimeZone'
-  | 'status'
->;
+export type PreviewRules = Omit<PreviewTerms, 'description'> &
+  Pick<
+    Market,
+    | 'disputeWindowMinutes'
+    | 'judgementAsOf'
+    | 'yesCondition'
+    | 'noCondition'
+    | 'primarySource'
+    | 'fallbackSources'
+    | 'fallbackCondition'
+    | 'delayHandling'
+    | 'closeAt'
+    | 'scheduledAnnouncementAt'
+    | 'status'
+  >;
 
 /**
  * The form's rule items and times as the detail's rules area draws them (#23, #22), for the 상세
@@ -187,7 +191,7 @@ export type PreviewRules = Pick<
 export function toPreviewRules(
   body: CreateMarketFields,
   status: MarketStatus = 'draft',
-  disputeWindowMinutes?: number | null,
+  disputeWindowMinutes: number | null = null,
 ): PreviewRules {
   return {
     disputeWindowMinutes,

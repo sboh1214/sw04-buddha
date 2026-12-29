@@ -36,7 +36,8 @@ export const MARKET_FILLS_KEY = ['market-fills'] as const;
 /**
  * 공개 호가 (#179, ADR-0114): `GET /markets/:id/book`, the same for every reader (no cookie), so
  * public and dehydratable. The detail's 호가창 reads it (`useOrderBook`, #122, ADR-0138) in the
- * browser only. Snapshots update it directly. Status, resync and legacy signals restart it.
+ * browser only. Snapshots update it directly. A status, a resync and a signal without a snapshot
+ * restart it.
  */
 export const MARKET_BOOK_KEY = ['market-book'] as const;
 /** `_QUERY_KEY` rather than `_KEY` because the admin screens already import it under that name. */
@@ -341,10 +342,11 @@ export const MARKET_SEARCH_KEY = [...MARKETS_KEY, 'search'] as const;
 
 /**
  * The search screen's URL, normalised once on the server (`searchFiltersFromSearchParams`,
- * lib/market-search.ts) and handed to the client as a prop, as the home's filters are. `q` absent
- * is the screen with no search yet: the member's recent searches or a prompt (ADR-0061 decision
- * 3, the #15 rows), and no list at all. The status starts on every public status (`all`, decision
- * 1, item 13) and the order on 추천 (item 14, the home's orders).
+ * lib/market-search.ts) and handed to the client as a prop, as the home's filters are. A term or
+ * any picked filter is a search (`isMarketSearch`); with neither, the screen shows the member's
+ * recent searches or a prompt (ADR-0061 decision 3, the #15 rows), and no list at all. The status
+ * starts on every public status (`all`, decision 1, item 13) and the order on 추천 (item 14, the
+ * home's orders).
  */
 export interface SearchFilters {
   q?: string;
@@ -355,16 +357,14 @@ export interface SearchFilters {
 
 export const DEFAULT_SEARCH_FILTERS: SearchFilters = { status: 'all', sort: 'recommended' };
 
-/** A search the screen lists: its filters with a term. The list's cache key. */
-export type MarketSearch = SearchFilters & { q: string };
-
-export const marketSearchKey = (search: MarketSearch) => [...MARKET_SEARCH_KEY, search] as const;
+/** One search's list, by its filters, with a term or without. */
+export const marketSearchKey = (search: SearchFilters) => [...MARKET_SEARCH_KEY, search] as const;
 
 /** The query of one page of results, as `GET /markets` takes it (`searchListQuery`). */
 export interface SearchListQuery {
   status: MarketListStatus;
   sort: MarketSort;
-  q: string;
+  q?: string;
   category?: string;
   cursor?: string;
 }
@@ -372,14 +372,14 @@ export interface SearchListQuery {
 /**
  * One page of results as `GET /markets` is asked for it. The status and the order are always
  * written out — the API's own default status is the home's `open`, so a search that lost its
- * status would quietly hide every ended market — and the category and cursor only when there is
- * one. Pinned per status and order by market-keys.test.ts, as `publicListQuery` is.
+ * status would quietly hide every ended market — and the term, category and cursor only when
+ * there is one. Pinned per status and order by market-keys.test.ts, as `publicListQuery` is.
  */
-export function searchListQuery(search: MarketSearch, cursor?: string): SearchListQuery {
+export function searchListQuery(search: SearchFilters, cursor?: string): SearchListQuery {
   return {
     status: search.status,
     sort: search.sort,
-    q: search.q,
+    ...(search.q === undefined ? {} : { q: search.q }),
     ...(search.category === undefined ? {} : { category: search.category }),
     ...(cursor === undefined ? {} : { cursor }),
   };

@@ -5,12 +5,13 @@ import { copy } from '@/copy';
 import { adminMarketKey } from '@/hooks/use-admin-markets';
 import { refreshDraftReviewMarket } from '@/hooks/use-draft-reviews';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
-import { ApiError } from '@/lib/api';
+import { type AdminMarket, ApiError } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import {
   draftQueueKey,
   draftReviewerKey,
   draftReviewElapsed,
+  inDraftReview,
   reviewerChange,
   reviewerFailure,
   sameReviewer,
@@ -22,8 +23,11 @@ import { AdminDraftReviews } from './admin-draft-reviews';
 const me = { id: 'operator', profile: { role: 'admin' } };
 const entry: DraftReview = {
   marketId: '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
-  issueId: 'e522ef75-f951-4f3b-9ff6-74b74df14a5b',
-  runId: 'ee5f3644-2ae6-4143-b5ac-48e4b8c9a235',
+  origin: {
+    kind: 'issue',
+    id: 'e522ef75-f951-4f3b-9ff6-74b74df14a5b',
+    title: '이사회 일정 논의',
+  },
   urgent: true,
   title: '이사회가 연내에 일정을 발표할까?',
   status: 'draft',
@@ -50,14 +54,14 @@ const general: DraftReview = {
   urgent: false,
   targetAt: null,
   marketId: '7c5c8fbe-332b-426d-abe4-80829398d66e',
-  runId: '7018e8a5-85fb-42e8-a55a-ec9e688c8b3c',
+  origin: { kind: 'series', id: '7018e8a5-85fb-42e8-a55a-ec9e688c8b3c', title: '월간 일정' },
 };
 const urgentKey = draftQueueKey(me.id, 'urgent', 0);
 const generalKey = draftQueueKey(me.id, 'general', 0);
-const markerKey = draftReviewerKey(me.id, entry.runId);
+const markerKey = draftReviewerKey(me.id, entry.marketId);
 const marker = (review: DraftReview, role = 'admin', error?: ApiError) =>
   renderWithQueries(
-    <DraftReviewMarker marketId={entry.marketId} runId={entry.runId} />,
+    <DraftReviewMarker marketId={entry.marketId} />,
     [
       [ME_QUERY_KEY, { ...me, profile: { role } }],
       [markerKey, review],
@@ -72,10 +76,10 @@ const marker = (review: DraftReview, role = 'admin', error?: ApiError) =>
   );
 
 describe('polled draft status (#444)', () => {
-  const target = { operator: me.id, marketId: entry.marketId, runId: entry.runId };
+  const target = { operator: me.id, marketId: entry.marketId };
   const detailKey = adminMarketKey(entry.marketId);
   const otherKey = adminMarketKey(general.marketId);
-  const held = { status: 'draft', generatedDraft: { runId: entry.runId, state: 'draft' } };
+  const held = { status: 'draft', generatedDraft: { state: 'draft' } };
   const submitted: DraftReview = { ...entry, status: 'review' };
   const gone = new ApiError(404, { code: 'NOT_FOUND', message: 'gone' });
 
@@ -95,7 +99,7 @@ describe('polled draft status (#444)', () => {
       staleTime: Infinity,
       queryFn: () => {
         reads++;
-        return { status, generatedDraft: { runId: entry.runId, state } };
+        return { status, generatedDraft: { state } };
       },
     });
     const unsubscribe = observer.subscribe(() => undefined);
@@ -140,17 +144,11 @@ describe('polled draft status (#444)', () => {
     }
   });
 
-  it('ignores reviewer-only updates, other runs, transient failures and account switches', () => {
+  it('ignores reviewer-only updates, other markets, transient failures and account switches', () => {
     const client = new QueryClient();
     client.setQueryData(ME_QUERY_KEY, me);
     client.setQueryData(detailKey, held);
-    for (const review of [
-      undefined,
-      entry,
-      claimed,
-      general,
-      { ...submitted, runId: general.runId },
-    ]) {
+    for (const review of [undefined, entry, claimed, general]) {
       expect(refreshDraftReviewMarket(client, target, review, null)).toBeUndefined();
     }
     for (const status of [401, 403, 503]) {
@@ -158,9 +156,9 @@ describe('polled draft status (#444)', () => {
         refreshDraftReviewMarket(client, target, submitted, new ApiError(status, undefined)),
       ).toBeUndefined();
     }
-    expect(
-      refreshDraftReviewMarket(client, { ...target, runId: general.runId }, undefined, gone),
-    ).toBeUndefined();
+    // A market whose draft is no longer waiting needs no refresh.
+    client.setQueryData(detailKey, { status: 'draft', generatedDraft: { state: 'discarded' } });
+    expect(refreshDraftReviewMarket(client, target, undefined, gone)).toBeUndefined();
     client.setQueryData(ME_QUERY_KEY, { ...me, id: other.id });
     expect(refreshDraftReviewMarket(client, target, submitted, null)).toBeUndefined();
     expect(client.getQueryState(detailKey)?.isInvalidated).toBe(false);
@@ -169,11 +167,24 @@ describe('polled draft status (#444)', () => {
 });
 
 describe('검토 대기함과 담당 표시 (#444)', () => {
+  it('waits on an automatic draft of an issue or of a series until it is decided', () => {
+    const seriesDraft = { seriesId: general.origin.id, name: general.origin.title };
+    const generated = (state: string) =>
+      ({ state }) as unknown as NonNullable<AdminMarket['generatedDraft']>;
+    for (const status of ['draft', 'review'] as const) {
+      expect(inDraftReview({ status, seriesDraft })).toBe(true);
+      expect(inDraftReview({ status, generatedDraft: generated('draft') })).toBe(true);
+      expect(inDraftReview({ status, generatedDraft: generated('submitted') })).toBe(true);
+      expect(inDraftReview({ status, generatedDraft: generated('discarded') })).toBe(false);
+      expect(inDraftReview({ status })).toBe(false);
+    }
+    expect(inDraftReview({ status: 'scheduled', seriesDraft })).toBe(false);
+  });
   it('keeps each queue, page and operator separate and links to the same admin review screen', () => {
     expect(urgentKey).not.toEqual(generalKey);
     expect(urgentKey).not.toEqual(draftQueueKey(me.id, 'urgent', 30));
     expect(urgentKey).not.toEqual(draftQueueKey(other.id, 'urgent', 0));
-    expect(markerKey).not.toEqual(draftReviewerKey(other.id, entry.runId));
+    expect(markerKey).not.toEqual(draftReviewerKey(other.id, entry.marketId));
     const html = renderWithQueries(<AdminDraftReviews />, [
       [ME_QUERY_KEY, me],
       [urgentKey, { reviews: [entry], hasMore: true } satisfies DraftReviews],
@@ -183,6 +194,8 @@ describe('검토 대기함과 담당 표시 (#444)', () => {
     const second = byTestId(html, 'draft-queue-general')?.text;
     expect(first).toContain(entry.title);
     expect(first).not.toContain(general.title);
+    expect(first).toContain('이슈 · ' + entry.origin.title);
+    expect(second).toContain('시리즈 · ' + general.origin.title);
     expect(first).toContain(copy.adminDraftReviewNext);
     expect(first).toContain(copy.adminDraftReviewOverdue);
     expect(second).toContain(general.title);
@@ -229,7 +242,6 @@ describe('검토 대기함과 담당 표시 (#444)', () => {
   it('hides controls and stale reviewer data after loss of access, replacement or a failed refresh', () => {
     for (const html of [
       marker(claimed, 'user'),
-      marker({ ...claimed, runId: general.runId }),
       marker({ ...claimed, marketId: general.marketId }),
       marker(claimed, 'admin', new ApiError(403, undefined)),
       marker(claimed, 'admin', new ApiError(404, undefined)),

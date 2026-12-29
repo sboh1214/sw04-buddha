@@ -13,7 +13,7 @@ export const ADMIN_SOURCES_KEY = ['admin', 'sources'] as const;
 export const ADMIN_INTEREST_KEYWORDS_KEY = ['admin', 'interest-keywords'] as const;
 
 /** `GET /admin/sources`: every source, turned-off and suggested ones too, in the order added. */
-export const adminSourcesQueryOptions = () => ({
+const adminSourcesQueryOptions = () => ({
   queryKey: ADMIN_SOURCES_KEY,
   queryFn: async (): Promise<AdminAllowedSource[]> =>
     unwrap(await api.GET('/api/v1/admin/sources')).data,
@@ -24,7 +24,7 @@ export function useAdminSources() {
 }
 
 /** `GET /admin/interest-keywords`: every keyword, turned-off ones too, in the order added. */
-export const adminInterestKeywordsQueryOptions = () => ({
+const adminInterestKeywordsQueryOptions = () => ({
   queryKey: ADMIN_INTEREST_KEYWORDS_KEY,
   queryFn: async (): Promise<AdminInterestKeyword[]> =>
     unwrap(await api.GET('/api/v1/admin/interest-keywords')).data,
@@ -35,7 +35,7 @@ export function useAdminInterestKeywords() {
 }
 
 /** A list with `row` in its place, or last when it is new (the API lists in id order). */
-export function withRow<T extends { id: number }>(rows: readonly T[] | undefined, row: T): T[] {
+function withRow<T extends { id: number }>(rows: readonly T[] | undefined, row: T): T[] {
   const list = rows ?? [];
   return list.some((each) => each.id === row.id)
     ? list.map((each) => (each.id === row.id ? row : each))

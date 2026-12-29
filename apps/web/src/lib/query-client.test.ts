@@ -298,10 +298,9 @@ describe('profileView', () => {
 
   it('tests pending FIRST, so a sign-in prompt never flashes on an ordinary load', () => {
     // `useSession` pins `isPending` through hydration and `isLoggedIn` is false there too, so a
-    // bare `!isLoggedIn` would show the prompt on EVERY load — an always-on regression worse
-    // than the bug. `isFetching` covers the other half: the tab that signs out clears `['me']`
-    // while better-auth's atom still holds the old session (DECISIONS.md, M1 PR #2 round 3,
-    // where its absence flashed a false error on every ordinary logout, reproduced 3/3).
+    // bare `!isLoggedIn` would show the prompt on EVERY load. `isFetching` covers the other half:
+    // the tab that signs out clears `['me']` while better-auth's atom still holds the old session:
+    // without it every ordinary logout flashes a false error.
     expect(
       profileView({ isLoggedIn: false, isPending: true, isFetching: false, hasProfile: false }),
     ).toBe('pending');
@@ -707,12 +706,12 @@ describe('ME_KEY', () => {
 });
 
 /**
- * A reconnect used to read each snapshot key TWICE (#67, ADR-0142 결정 2-21, measured: 98 market
- * rows for 50 held on `/my/positions`): the browser's `online` refetched every observer past its
- * `staleTime`, and the socket's `connect` then restarted all of them (`resnapshot()`), the first
- * answer already landed and so joined by nothing. While the provider says a resnapshot is owed
- * (`setResnapshotOwed`), `online` leaves those keys to it. Driven through the real client: the
- * `refetchOnReconnect` default is the client's, and the restart is the provider's `restartQueries`.
+ * Left to themselves, a reconnect's two signals would read each snapshot key TWICE (ADR-0142 결정
+ * 2-21): the browser's `online` refetches every observer past its `staleTime`, and the socket's
+ * `connect` then restarts all of them (`resnapshot()`), the first answer already landed and so
+ * joined by nothing. While the provider says a resnapshot is owed (`setResnapshotOwed`), `online`
+ * leaves those keys to it. Driven through the real client: the `refetchOnReconnect` default is the
+ * client's, and the restart is the provider's `restartQueries`.
  */
 describe('a reconnect reads a snapshot key once (ADR-0142 결정 2-21)', () => {
   const OWED = [MARKET_KEY, POSITIONS_KEY, ME_QUERY_KEY] as const;
@@ -772,7 +771,7 @@ describe('a reconnect reads a snapshot key once (ADR-0142 결정 2-21)', () => {
       expect(market.reads.count).toBe(0);
       await restartQueries(client, MARKET_KEY);
       await settle();
-      // Two before this change: the `online` read had landed, so the restart read once more.
+      // Once: `online` left the key to the restart.
       expect(market.reads.count).toBe(1);
     } finally {
       market.unsubscribe();

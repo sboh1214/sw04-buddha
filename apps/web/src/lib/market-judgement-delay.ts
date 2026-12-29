@@ -80,8 +80,6 @@ export function judgementDelayDisplayState(
  * Why 지연 기록 등록 is not offered at `now`, in the API's order (MARKET_JUDGEMENT_DELAY_REFUSALS
  * `status`, `judgementDelayStatusRefusal` — the server checks it again on its database clock):
  * - `status`: neither CLOSED nor PROVISIONAL — no button at all, the history alone;
- * - `unscheduled`: a CLOSED market with no scheduled judgement (opened before #22), which never
- *   reads '판정 지연';
  * - `early`: a CLOSED market before its scheduled judgement (#173 item 11: from it on, with no
  *   record needed);
  * - `unheld`: a PROVISIONAL market before its 이의 기한, or past it with nothing holding the
@@ -91,7 +89,7 @@ export function judgementDelayDisplayState(
  * detail is not polled, so the section draws again at the instant (`judgementDelayStartsAt`). A
  * waiting judgement registration refuses nothing.
  */
-export type JudgementDelayUnavailable = 'status' | 'unscheduled' | 'early' | 'unheld';
+export type JudgementDelayUnavailable = 'status' | 'early' | 'unheld';
 
 export function judgementDelayUnavailable(
   market: Pick<
@@ -108,8 +106,7 @@ export function judgementDelayUnavailable(
   if (market.status !== 'closed' && market.status !== 'provisional') return 'status';
   if (market.judgementDelayed) return null;
   if (judgementDelayStatusRefusal(judgementDelayDisplayState(market), now) === null) return null;
-  if (market.status === 'provisional') return 'unheld';
-  return market.scheduledJudgementAt === null ? 'unscheduled' : 'early';
+  return market.status === 'provisional' ? 'unheld' : 'early';
 }
 
 /** What the section says under 지연 기록 등록, turned off (`judgementDelayUnavailable`). */
@@ -117,7 +114,6 @@ export const JUDGEMENT_DELAY_UNAVAILABLE_NOTE: Record<
   Exclude<JudgementDelayUnavailable, 'status'>,
   string
 > = {
-  unscheduled: copy.adminMarketJudgementDelayUnscheduled,
   early: copy.adminMarketJudgementDelayEarly,
   unheld: copy.adminMarketJudgementDelayUnheld,
 };
@@ -174,8 +170,8 @@ export function judgementDelayLate(
 
 /**
  * The 장기 지연 기한 the 판정 panel warns at (owner answer 2026-11-03 (3)): a CLOSED market's
- * `longDelayDeadline` (its scheduled judgement plus `longDelayDays` × 24 hours), or null — another
- * status (a PROVISIONAL market has a result), or either time not filled in.
+ * `longDelayDeadline` (its scheduled judgement plus `longDelayDays` × 24 hours), or null in another
+ * status (a PROVISIONAL market has a result).
  */
 export function judgementLongDelayDeadline(
   market: Pick<AdminMarket, 'status' | 'scheduledJudgementAt' | 'longDelayDays'>,
@@ -187,7 +183,7 @@ export function judgementLongDelayDeadline(
 /**
  * Whether the long-delay warning stands at `now` (`isLongDelayDeadlineReached`): the panel tells
  * the admin to apply the rule's 취소·연기·자료 미발표 처리 through 판정 등록 — VOID too needs #152's
- * registration and another admin's approval; nothing happens by itself. Records and a waiting
+ * registration and its approval; nothing happens by itself. Records and a waiting
  * registration change nothing of it.
  */
 export function judgementLongDelayWarned(

@@ -8,10 +8,9 @@ import {
   useQuery,
 } from '@tanstack/react-query';
 import { api, unwrap } from '@/lib/api';
-import { consoleRead } from './use-admin-market-maker';
+import { MARKET_MAKER_METRICS_KEY, consoleRead } from './use-admin-market-maker';
 import { useOperatorId } from './use-operator';
 
-export const MARKET_MAKER_METRICS_KEY = ['admin', 'market-maker-metrics'] as const;
 export const makerMetricsKey = (operatorId: string | undefined, marketId: string) =>
   [...MARKET_MAKER_METRICS_KEY, operatorId, 'market', marketId] as const;
 export const makerOverviewKey = (operatorId: string | undefined) =>

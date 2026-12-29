@@ -242,7 +242,7 @@ describe('what a post page says instead of a post (#45-5)', () => {
   });
 });
 
-describe('a post gone while its page is open (postGoneAfter, Codex review of #219, round 5)', () => {
+describe('a post gone while its page is open (postGoneAfter)', () => {
   const failed = (error: unknown) => ({ isError: true, error });
   const read = { isError: false, error: null };
 
@@ -485,14 +485,13 @@ describe('an edit screen whose post is gone (postEditGoneAfter, 오너 결정 20
   });
 
   it('puts an upload landing in the form it holds in after the selection, and sends no more files: the held state, not the lock (오너 결정 2026-10-25 (2차), 9-53)', () => {
-    // Locking stops the writer, not `insertContentAt`: an upload landing after the post went put
-    // its image over a line selected when it was picked (Codex review of #219, round 6). Now it
-    // goes in after what is selected, the selection kept to what it held (`insertHeldImage`,
-    // post-editor.test.ts), and no file leaves after it; `uploadImageBatch` tells `insert` whether
-    // the form is held and stops the turns (post-editor.test.ts). Here, that the editor's `held`
-    // is the form's `readOnly` — never `isEditable`, which a send in flight sets too — that a
-    // send again after a 429 asks only whether the editor is there (the upload on its way), and
-    // that the inserts go through `place`.
+    // Locking stops the writer, not `insertContentAt`: an upload landing after the post went would
+    // put its image over a selected line. It goes in after what is selected instead, the selection
+    // kept to what it held (`insertHeldImage`, post-editor.test.ts), and no file leaves after it;
+    // `uploadImageBatch` tells `insert` whether the form is held and stops the turns
+    // (post-editor.test.ts). Here, that the editor's `held` is the form's `readOnly` — never
+    // `isEditable`, which a send in flight sets too — that a send again after a 429 asks only
+    // whether the editor is there (the upload on its way), and that the inserts go through `place`.
     const editor = readFileSync(
       new URL('../components/post/post-editor.tsx', import.meta.url),
       'utf8',
@@ -1166,7 +1165,7 @@ describe('the market the write screen’s form shows (writeMarketAfter)', () => 
     expect(writeMarketAfter(shown, { kind: 'none' })).toBeNull();
   });
 
-  it('keeps the form shown, and its draft, when the read failed (Codex review of #219, round 2)', () => {
+  it('keeps the form shown, and its draft, when the read failed', () => {
     // The market just picked shows already; the read of its address failed for a moment.
     expect(writeMarketAfter(other, { kind: 'failed', marketId: other.id })).toBe(other);
     // No form yet: none to keep (the screen offers to read again).
@@ -1216,7 +1215,7 @@ describe('the write screen’s market (writeScreenMarket, writeScreenView)', () 
     expect(writeScreenView(after(failed(a)))).toEqual({ kind: 'failed', back: writePath(a.id) });
   });
 
-  it('keeps the form, under the market picked, when the read of its address fails (Codex review of #219, round 2)', () => {
+  it('keeps the form, under the market picked, when the read of its address fails', () => {
     expect(writeScreenView(after(found(a), picked(b), read(failed(b))))).toEqual({
       kind: 'form',
       market: b,
@@ -1239,8 +1238,8 @@ describe('the write screen’s market (writeScreenMarket, writeScreenView)', () 
   });
 
   it('holds of a market picked its title and what its status badge reads, 판정 지연 included (#22)', () => {
-    // The picker hands over the search's whole card; the screen keeps the write screen's share —
-    // since #175 its address and its 판정 이의 deadline too, for the note under it.
+    // The picker hands over the search's whole card; the screen keeps the write screen's share, its
+    // address and its 판정 이의 deadline included, for the note under it.
     const card = { ...b, lastPrice: 63, traderCount: 4, closeAt: '2026-10-01T00:00:00.000Z' };
     expect(after(found(a), picked(card)).shown).toEqual(b);
     const open = {

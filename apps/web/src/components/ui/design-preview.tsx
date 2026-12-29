@@ -18,7 +18,7 @@ import { BOTTOM_TABS_HEIGHT_PX, ORDER_ENTRY_BAR_HEIGHT_PX } from '@/lib/nav';
 import { DESIGN_ATTRIBUTE } from '@/theme/designs';
 
 /** The admin screen the preview is picked on. */
-export const DESIGN_PREVIEW_PATH = '/admin/design';
+const DESIGN_PREVIEW_PATH = '/admin/design';
 
 /**
  * Below md, the mark's distance from the bottom of the viewport: over the tab bar and the market

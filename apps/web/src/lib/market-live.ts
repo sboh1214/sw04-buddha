@@ -75,9 +75,9 @@ export interface LiveMarket {
   /** The last fill's price, 1..99, or `null` before the first fill (N02 §5's 체결 없음). */
   lastPrice: number | null;
   /**
-   * That fill's server time (#121, ADR-0116: the 시장가격's 갱신시각; the card draws it as '최근
-   * 체결 <시각>' since #61, ADR-0136, and the detail header's is #64's), `null` exactly when
-   * `lastPrice` is. It moves with the price under `tradeCount`.
+   * That fill's server time (#121, ADR-0116: the 시장가격's 갱신시각, which the card and the detail header
+   * draw as '최근 체결 <시각>'), `null` exactly when `lastPrice` is. It moves with the price under
+   * `tradeCount`.
    */
   lastFillAt: string | null;
   volumeCoin: string;
@@ -115,7 +115,7 @@ export interface LiveMarket {
    * (`applyStatus`) and moves with the status group (`joinMarket`).
    */
   judgementDelay?: MarketJudgementDelay | null;
-  /** Detail only. The published version fixes this period (#460). */
+  /** Detail only, as the record above. The published version fixes this period (#460). */
   disputeWindowMinutes?: number | null;
   /** Public history and completion instants are read with the same status snapshot (#24). */
   judgingRecord?: Market['judgingRecord'];
@@ -158,7 +158,7 @@ export type MarketTickPatch = Pick<
  * The status ORDER, in two forms.
  *
  * `statusSupersedes` (@buddha/shared realtime.ts) is what every writer of a market ROW compares
- * on since M5: `market:status` carries `statusEventId` — the `market_events.id` of the
+ * on: `market:status` carries `statusEventId` — the `market_events.id` of the
  * transition, drawn under the market row lock — and every market DTO carries the same key, so a
  * REST snapshot seeds the comparison the way `tradeCount` does for a tick. That is what keeps
  * the deliberate repeat an admin edit publishes (A-M4-36) a drop — same id, not newer — so only
@@ -207,19 +207,18 @@ export function applyTick<T extends LiveMarket>(
  * Whether a `market:tick` may become a REQUEST for `['market', id]` — the whole of that decision,
  * so the handler holds none of it.
  *
- * Not the only place this app answers an event by asking, which an earlier draft of this line
- * claimed: `realtime-provider.tsx` states the rule and enumerates all of them. This is the
- * strictest of them, because a tick arrives many times a second while the others are rare.
+ * Not the only place this app answers an event by asking: `realtime-provider.tsx` states the rule
+ * and enumerates all of them. This is the strictest of them, because a tick arrives many times a
+ * second while the others are rare.
  *
- * THE HAZARD: an UNSEEDED entry whose rooms are already joined — MY opened one `['market', id]`
- * per held market (`useQueries`, app/my/portfolio.tsx) until #300, and its holdings chunks are
- * unseeded the same way (`holdingMarketsFirstReads` applies this rule to them) — so a
- * tick can arrive while the opening GET is on the wire. `applyTick` above answers `undefined` for a
- * cache with no row — it will not invent one — and the request, whose snapshot predates the trade,
- * then lands with the old price and STANDS: `staleTime` is 30s, the next tick on a quiet market may
- * be an hour away, and `markToLiveMarket` (use-portfolio.ts) gives that row precedence, so 현재가 ·
- * 평가 금액 · 총 평가 금액 are all marked to a price the market has left. The detail screen never
- * meets this, because `seedMarketDetail` fills the entry before the client renders.
+ * THE HAZARD: an UNSEEDED entry whose rooms are already joined, such as MY's holdings chunks
+ * (`holdingMarketsFirstReads` applies this rule to them), so a tick can arrive while the opening
+ * GET is on the wire. `applyTick` above answers `undefined` for a cache with no row — it will not
+ * invent one — and the request, whose snapshot predates the trade, then lands with the old price
+ * and STANDS: `staleTime` is 30s, the next tick on a quiet market may be an hour away,
+ * and `markToLiveMarket` (use-portfolio.ts) gives that row precedence, so 현재가 · 평가 금액 · 총 평가 금액 are
+ * all marked to a price the market has left. The detail screen never meets this, because
+ * `seedMarketDetail` fills the entry before the client renders.
  *
  * Four tests, each refusing a different way of turning an event into a request (PLAN 11.5's
  * "refetch 남발 금지"):
@@ -231,10 +230,10 @@ export function applyTick<T extends LiveMarket>(
  *    become a request. Restarting on "not superseded" would buy one per late or duplicate tick.
  *  - it is FETCHING: an ERRORED query holds no data either, and restarting it per tick would
  *    fight both the retry rule and the error UI. The hazard is an answer ON THE WIRE.
- *  - the WINDOW is free, and this bound is on the FIX rather than on the bug. The three tests
- *    above stay true for as long as the row is absent, and `restartQueries` CANCELS the request
- *    in flight — so a market ticking faster than its own request answers restarts it once per
- *    tick and never settles. Measured: ten ticks cost eleven requests unthrottled, two throttled.
+ *  - the WINDOW is free, a bound on this rule's own requests. The three tests above stay true for
+ *    as long as the row is absent, and `restartQueries` CANCELS the request in flight — so a market
+ *    ticking faster than its own request answers restarts it once per tick and never settles.
+ *    Measured: ten ticks cost eleven requests unthrottled, two throttled.
  *
  * `throttle.take` is deliberately LAST: it is a short circuit, so a tick the cache could apply
  * never spends a market's window and cannot block a real race a moment later.
@@ -367,14 +366,14 @@ export function holdingMarketsFirstReads(client: QueryClient, marketId: string):
 }
 
 /**
- * The rows a NEW holdings chunk starts from (#300, codex review): the held set changed (a market
- * bought or sold out), so the chunk has a new key and a new observer — `keepPreviousData` never
- * reaches it, and every holding would fall back to its positions snapshot (price, and the '판정
- * 지연'·'이의 검토 중' flags) until the answer. Its markets' rows are already in the cache, in the
- * chunks of the sets before; each is taken through `joinMarket` (the newest by trade count,
- * statistics revision and status key — what every card write keeps), so the answer that lands
- * next joins over them without rolling anything back. Undefined when no cached chunk names any
- * of `marketIds`: the chunk then starts empty, as the first one does.
+ * The rows a NEW holdings chunk starts from (#300): the held set changed (a market bought or sold
+ * out), so the chunk has a new key and a new observer — `keepPreviousData` never reaches it, and
+ * every holding would fall back to its positions snapshot (price, and the '판정 지연'·'이의 검토 중' flags)
+ * until the answer. Its markets' rows are already in the cache, in the chunks of the sets before;
+ * each is taken through `joinMarket` (the newest by trade count, statistics revision and status key
+ * — what every card write keeps), so the answer that lands next joins over them without rolling
+ * anything back. Undefined when no cached chunk names any of `marketIds`: the chunk then starts
+ * empty, as the first one does.
  */
 export function seedHoldingChunk(
   client: QueryClient,
@@ -384,8 +383,8 @@ export function seedHoldingChunk(
   const rows = new Map<string, MarketSummary>();
   // Oldest answer first: `joinMarket` lets the incoming row win a tie (the same trade count,
   // statistics revision or status key — a same-key repeat such as a dispute's decision only a
-  // read brings), so the chunk answered last must come last (codex review: an inactive chunk
-  // holding older flags under the same status key would otherwise overwrite fresher ones).
+  // read brings), so the chunk answered last must come last (an inactive chunk holding older flags
+  // under the same status key would otherwise overwrite fresher ones).
   const chunks = client
     .getQueryCache()
     .findAll({ queryKey: HOLDING_MARKETS_KEY })
@@ -411,9 +410,9 @@ export function seedHoldingChunk(
 /**
  * Calls `again` once after the read of `query` in flight ANSWERS (`holdingMarketsFirstReads`),
  * with the chunk's read time forgotten — the provider restarts it by its own hash there. A read
- * that fails or is cancelled owes nothing (codex review): a cancelled one was replaced by a newer
- * read, and a failed one is the retry policy's and the stale notice's (`priceIsStale`) — reading
- * again at once would bypass both, a 429 included.
+ * that fails or is cancelled owes nothing: a cancelled one was replaced by a newer read, and a
+ * failed one is the retry policy's and the stale notice's (`priceIsStale`) — reading again at once
+ * would bypass both, a 429 included.
  */
 export function afterHoldingFirstRead(query: Query, again: () => void): void {
   const done = () => {
@@ -586,9 +585,9 @@ export function joinMarket<T extends LiveMarket>(held: T | undefined, incoming: 
       disputeOpen: held.disputeOpen,
       judgementVersion: held.judgementVersion,
       disputeDeadline: held.disputeDeadline,
-      ...('disputeWindowMinutes' in held || 'disputeWindowMinutes' in incoming
-        ? { disputeWindowMinutes: held.disputeWindowMinutes }
-        : {}),
+      ...(held.disputeWindowMinutes === undefined
+        ? {}
+        : { disputeWindowMinutes: held.disputeWindowMinutes }),
       ...(held.judgementDelay === undefined ? {} : { judgementDelay: held.judgementDelay }),
       ...(held.judgingRecord === undefined
         ? {}
@@ -648,13 +647,11 @@ export type PositionPatch =
  * `user:position` — ordered by the row's `version`, which the REST snapshot carries too, so a
  * snapshot seeds the comparison.
  *
- * A list that holds NOTHING answers `refetch`, not `none`. It used to answer `none`, reasoning
- * that "the next mount fetches the change anyway" — but the caller only ever asks about a query
- * the cache already HOLDS (the handler walks `findAll`, which visits no key a screen has not
- * asked for), so an empty one is not an absent screen. It is a screen whose FIRST
- * `GET /me/positions` is in flight right now, and that request left before the trade this event
- * announces: its answer is about to land and stand. The mount that was supposed to fix it is the
- * mount already doing the fetching.
+ * A list that holds NOTHING answers `refetch`, not `none`. No later mount would fetch the change:
+ * the caller only ever asks about a query the cache already HOLDS (the handler walks `findAll`,
+ * which visits no key a screen has not asked for), so an empty one is not an absent screen. It is a
+ * screen whose FIRST `GET /me/positions` is in flight right now, and that request left before the
+ * trade this event announces: its answer is about to land and stand.
  *
  * That is why the handler must CANCEL before it invalidates (`restartQueries`,
  * query-client.ts): an invalidation alone waits on the request already running rather than
@@ -665,7 +662,7 @@ export type PositionPatch =
  *
  * `listStatus` — which of the two lists is being asked about — is what lets it tell an absence
  * that is a GAP from one that is the list's own definition. Optional: an unsuffixed
- * `['positions']` root would answer `undefined` and keep the old, safe reading.
+ * `['positions']` root would answer `undefined` and keep the safe reading.
  */
 export function applyPositionEvent(
   held: Position[] | undefined,
@@ -851,11 +848,10 @@ export function positionReopensMarket(
  * a `user:position` event writes are kept from the held row, and only while its `version` is
  * strictly newer. Monotone, idempotent and order-independent, exactly like `joinMarket`.
  *
- * The pair above is all it matches on. Since #67 each list is keyed by the account it is read
- * for (`positionsKey`, ADR-0142), so one entry only ever holds one account's rows; before that it
- * was correct only because `SessionCacheGuard` answers an account change with `resetQueries()`,
- * which still puts every positions query back to `data === undefined` and makes the next answer
- * win whole.
+ * The pair above is all it matches on. Each list is keyed by the account it is read for
+ * (`positionsKey`, ADR-0142), so one entry only ever holds one account's rows; and
+ * `SessionCacheGuard` answers an account change with `resetQueries()`, which puts every positions
+ * query back to `data === undefined` and makes the next answer win whole.
  */
 export function joinPositions(held: Position[] | undefined, incoming: Position[]): Position[] {
   if (held === undefined) return incoming;
@@ -926,16 +922,14 @@ export function applyBalanceEvent(held: Me | undefined, event: UserBalanceEvent)
  * a late delivery is dropped, while a `GET /me` answer is a queryFn result and always wins the
  * write (the socket handler narrows that race with `cancelQueries` instead).
  *
- * There is deliberately NO `reset()`, and the absence is the guard. It used to have one, called
- * from `resnapshot()` on every reconnect and every `realtime:resync`, on the reading that "the
- * events it has seen belong to the connection that delivered them". That reading was wrong:
- * The ledger id sequence is drawn while the ACCOUNT's balance row is held FOR UPDATE;
- * #93 restoration reserves a correction event id from the same sequence without a ledger row.
- * Wallet, admin and settlement writers lock before allocation, so this is that account's commit order and has nothing to do with which socket carried
- * it. Clearing it discarded a bound that was still true and re-opened the one window this class
- * cannot order — its FIRST event, which `supersedes(x, null)` takes whatever it says — on every
- * reconnect. A new tab or a new identity still starts clean, because the provider builds a fresh
- * one; nothing else may.
+ * There is deliberately NO `reset()`, and the absence is the guard, on a reconnect and a
+ * `realtime:resync` too. The ledger id sequence is drawn while the ACCOUNT's balance row is held
+ * FOR UPDATE; a restoration (#93) reserves a correction event id from the same sequence without a
+ * ledger row. Wallet, admin and settlement writers lock before allocation, so this is that
+ * account's commit order and has nothing to do with which socket carried it. Clearing it would
+ * discard a bound that is still true and re-open the one window this class cannot order — its FIRST
+ * event, which `supersedes(x, null)` takes whatever it says — on every reconnect. A new tab or a
+ * new identity still starts clean, because the provider builds a fresh one; nothing else may.
  */
 export class BalanceOrder {
   private last: string | null = null;
@@ -981,8 +975,8 @@ export const ORDER_HISTORY_INVALIDATE_MS = 10_000;
  * `ORDERS_KEY` with this predicate. Not a restart per key: a key matches by prefix, and a filter
  * object `{}` (the MY summary's unfiltered preview) or `{ market }` is a prefix of
  * `{ market, period }`, so a filtered list on screen would be read once per cached broader entry
- * (codex review: 12 reads for 3 pages). One on screen is read; one off screen was already marked
- * stale by the fill's own `ORDERS_KEY` restart. None without an account.
+ * (12 reads for 3 pages). One on screen is read; one off screen was already marked stale by the
+ * fill's own `ORDERS_KEY` restart. None without an account.
  */
 export function ownHistoryQuery(
   accountId: string | undefined,
@@ -1271,7 +1265,7 @@ export class SellableRotation {
  * Whether a `market:book` in `marketId` puts the account's 매도 가능액 there in the read-again window
  * (#67, ADR-0142): the tab holds the account's sellable of that market with a contract it holds —
  * unlocked, which a book change can price differently, or locked in resting sells, which a book
- * change can UNLOCK. An account restriction's approval and an admin grant cancel the account's
+ * change can UNLOCK. An account restriction and an admin grant cancel the account's
  * resting orders and publish `market:book` alone (no `market:status`; the only `user:` event is the
  * inbox signal `user:notification`, #134, which re-reads the inbox alone), so a holding all in
  * resting sells read again only on its own change would keep its 매도 잠금 after those sells were gone.

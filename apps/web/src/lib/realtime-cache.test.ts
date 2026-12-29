@@ -39,7 +39,7 @@ import {
   marketsKey,
   ticksKey,
 } from './market-keys';
-import { DEFAULT_TICK_RANGE, appendTick, applyLiveFill, isClosedWindow } from './ticks';
+import { DEFAULT_TICK_RANGE, appendTickToSeries, applyLiveFill, isClosedWindow } from './ticks';
 import {
   type MarketPages,
   applyBalanceEvent,
@@ -107,25 +107,28 @@ const summary: MarketSummary = {
 const snapshot: Market = {
   ...summary,
   lastPrice24hAgo: null,
-  description: null,
+  description: '배경',
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
+  disputeWindowMinutes: null,
   yesCondition: '한국은행 발표 기준.',
   noCondition: '',
-  eventDeadline: null,
+  eventDeadline: '2026-11-30T00:00:00.000Z',
   primarySource: null,
   fallbackSources: [],
   fallbackCondition: '',
-  longDelayDays: null,
+  longDelayDays: 14,
   delayHandling: '',
-  // #22's times: none, as on a market opened before them.
-  scheduledOpenAt: null,
+  scheduledOpenAt: '2026-10-01T00:00:00.000Z',
   scheduledAnnouncementAt: null,
-  scheduledJudgementAt: null,
-  judgementTimeZone: null,
+  scheduledJudgementAt: '2026-12-01T00:00:00.000Z',
+  judgementTimeZone: 'Asia/Seoul',
   resolvedAt: null,
   settledAt: null,
   tags: [],
-  // No rule version (#80): not opened yet, or opened before #80 (D4).
-  ruleVersion: null,
+  ruleVersion: 1,
   judgingRecord: {
     versions: [],
     pauses: [],
@@ -222,9 +225,7 @@ const seriesBeforeTrade: PriceSeries = {
   tradeCount: 10,
   // Read where its window ends: open, so live points join it (`isClosedWindow`).
   asOf: '2026-09-06T23:00:00.000Z',
-  points: [
-    { ts: '2026-09-06T23:00:00.000Z', pYesBp: 5000, trigger: 'trade', fillId: '10', quantity: 2 },
-  ],
+  points: [{ ts: '2026-09-06T23:00:00.000Z', pYesBp: 5000, fillId: '10', quantity: 2 }],
 };
 
 /** The row as a snapshot taken before the trade carries it. */
@@ -398,6 +399,8 @@ describe('live card asks (#453)', () => {
     ts: '2026-09-07T00:01:00.000Z',
     snapshot: {
       marketId: ID,
+      readStartedAt: '2026-09-07T00:01:00.000Z',
+      asOf: '2026-09-07T00:01:00.000Z',
       marketRejectReason: null,
       contracts: (['YES', 'NO'] as const).map((outcome) => {
         const price = outcome === 'YES' ? yes : no;
@@ -1173,7 +1176,7 @@ describe('the tick series cache', () => {
     const unsubscribe = observer.subscribe(() => undefined);
     try {
       await observer.refetch();
-      queryClient.setQueryData<PriceSeries>(key, (held) => appendTick(held, tick()));
+      queryClient.setQueryData<PriceSeries>(key, (held) => appendTickToSeries(held, tick()));
       expect(queryClient.getQueryData<PriceSeries>(key)?.points.at(-1)?.pYesBp).toBe(6300);
 
       // The in-flight answer: the same pre-trade window, with news only about the head.
@@ -1213,7 +1216,7 @@ describe('the tick series cache', () => {
     try {
       await observer.refetch();
       queryClient.setQueryData<PriceSeries>(key, (held) =>
-        appendTick(held, tick({ ts: '2026-09-06T23:00:00.000Z' })),
+        appendTickToSeries(held, tick({ ts: '2026-09-06T23:00:00.000Z' })),
       );
       expect(queryClient.getQueryData<PriceSeries>(key)?.points.at(-1)?.pYesBp).toBe(6300);
 
@@ -1247,7 +1250,7 @@ describe('the tick series cache', () => {
       const first = observer.refetch();
       expect(queryClient.getQueryState(key)?.data).toBeUndefined();
 
-      queryClient.setQueryData<PriceSeries>(key, (held) => appendTick(held, tick()));
+      queryClient.setQueryData<PriceSeries>(key, (held) => appendTickToSeries(held, tick()));
       // Nothing was written: the discard is deliberate, not a lost write.
       expect(queryClient.getQueryData(key)).toBeUndefined();
       await first;
@@ -1276,7 +1279,10 @@ describe('the tick series cache', () => {
 
       // And the next event still appends normally, so the series heals on its own.
       queryClient.setQueryData<PriceSeries>(key, (h) =>
-        appendTick(h, tick({ tradeCount: 12, lastPrice: 64, ts: '2026-09-07T00:00:00.000Z' })),
+        appendTickToSeries(
+          h,
+          tick({ tradeCount: 12, lastPrice: 64, ts: '2026-09-07T00:00:00.000Z' }),
+        ),
       );
       expect(queryClient.getQueryData<PriceSeries>(key)?.points.at(-1)).toMatchObject({
         fillId: '12',
@@ -1344,7 +1350,7 @@ describe('the tick series cache', () => {
       tradeCount: count,
       points: [
         ...seriesBeforeTrade.points,
-        { fillId: String(count), ts: tick().ts, quantity: 5, pYesBp: 6300, trigger: 'trade' },
+        { fillId: String(count), ts: tick().ts, quantity: 5, pYesBp: 6300 },
       ],
     };
     const queryFn = vi.fn().mockResolvedValueOnce(seriesBeforeTrade).mockResolvedValue(after);
@@ -1406,7 +1412,7 @@ describe('the tick series cache', () => {
     }
   });
 
-  it('takes that trade in the other arrival order, where it used to be refused outright', () => {
+  it('takes that trade in the other arrival order too', () => {
     // A fetch can end after the fill's timestamp but before its transaction commits.
     const queryClient = getQueryClient();
     const key = ticksKey(ID, DEFAULT_TICK_RANGE);
@@ -1418,7 +1424,7 @@ describe('the tick series cache', () => {
       });
 
       queryClient.setQueryData<PriceSeries>(key, (held) =>
-        appendTick(held, tick({ ts: '2026-09-06T23:00:00.000Z' })),
+        appendTickToSeries(held, tick({ ts: '2026-09-06T23:00:00.000Z' })),
       );
 
       expect(queryClient.getQueryData<PriceSeries>(key)?.points.at(-1)?.pYesBp).toBe(6300);
@@ -1556,7 +1562,7 @@ describe('the positions caches', () => {
     const onScreen = new QueryObserver<MarketPages>(queryClient, onlyOther);
     const leave = onScreen.subscribe(() => undefined);
     try {
-      // The bug, measured: a mount inside `staleTime` asks nothing and keeps the old price.
+      // Left alone, a mount inside `staleTime` asks nothing and keeps the old price.
       const stale = new QueryObserver<MarketPages>(queryClient, both);
       stale.subscribe(() => undefined)();
       expect(reads.both).toBe(0);
@@ -1642,7 +1648,7 @@ describe('the realtime provider’s re-reads for the 호가창 (#122)', () => {
     expect(snapshot).toContain('MARKET_FILLS_KEY');
   });
 
-  it('applies snapshots, keeps private effects and refetches on status or a legacy signal', () => {
+  it('applies snapshots, keeps private effects and refetches on status or a signal without a snapshot', () => {
     const book = handler('market:book', 'user:balance');
     expect(book).toContain('applyBookSnapshot(queryClient, parsed.data);');
     expect(book).toMatch(

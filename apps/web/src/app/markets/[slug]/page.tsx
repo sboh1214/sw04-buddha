@@ -75,9 +75,9 @@ export async function generateMetadata({
   // The same React-cached call the body makes, so metadata costs no second round trip.
   const market = await fetchMarketServer(routeSlugParam(slug));
   if (market === null) return { title: `${copy.marketNotFound} | ${copy.appName}` };
-  // The 배경 the detail draws (null and blank are none, as `backgroundText`), else the YES 조건.
+  // The 배경 the detail draws (blank is none, as `backgroundText`), else the YES 조건.
   // lib/market-detail uses the browser's Chakra system, unavailable in this server component.
-  const background = market.description?.trim() ?? '';
+  const background = market.description.trim();
   return {
     title: `${market.title} | ${copy.appName}`,
     description: (background === '' ? market.yesCondition : background).slice(

@@ -13,6 +13,10 @@ const ID = 'versions';
 const V1: MarketRuleContent = {
   title: '첫눈이 올까?',
   description: '서울 관측소 기준 배경',
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
   yesCondition: '관측되면 YES',
   noCondition: '아니면 NO',
   eventDeadline: '2026-11-30T14:59:00.000Z',
@@ -66,7 +70,7 @@ const kst = (iso: string) => formatInTimeZone(iso, SEOUL_TIME_ZONE);
  * (rule-versions.spec.ts) drives a supplement from the admin screens to this card.
  */
 describe('RuleVersionsSection', () => {
-  it('draws nothing for a market with no version: not opened, or opened before #80 (D4)', () => {
+  it('draws nothing for a market with no version: not opened yet', () => {
     expect(draw({ ruleVersion: null, ruleVersions: [] })).toBe('');
     expect(draw({ ruleVersion: null, ruleVersions: [v1] })).toBe('');
   });

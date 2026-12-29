@@ -15,12 +15,16 @@ import {
 import {
   createSeriesBodySchema,
   feedUrlOnDomain,
+  MARKET_LONG_DELAY_DAYS_MAX,
+  MARKET_LONG_DELAY_DAYS_MIN,
+  type MarketRuleItems,
+  type MarketSource,
   type SeriesIdea,
   type SeriesRule,
   type SeriesSummary,
   THEME_NAME_MAX,
 } from '@buddha/shared';
-import { useForm, useWatch } from 'react-hook-form';
+import { useForm, type UseFormReturn, useWatch } from 'react-hook-form';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
 import { OperatorFieldset } from '@/components/ui/operator-fieldset';
 import { toaster } from '@/components/ui/toaster';
@@ -30,23 +34,60 @@ import type { SeriesWrite } from '@/hooks/use-admin-series';
 import { calendarSourceLabel } from '@/lib/admin-calendar';
 import type { AdminAllowedSource, Category } from '@/lib/api';
 import { groupCategories } from '@/lib/category-tree';
+import { backgroundLinksOf, backgroundLinksText, type MarketFormValues } from '@/lib/market-form';
 import { refreshFailed } from '@/lib/query-client';
+import { MarketSourcesField } from '../markets/market-sources-field';
 import { SeriesAlert, SeriesRefreshWarning, writeError } from './access';
 import { labels } from './series-copy';
 
-const textFields = [
-  'title',
-  'yesCondition',
-  'noCondition',
-  'sourceName',
-  'sourceUrl',
-  'tags',
-] as const;
+/** The rule's inputs in the market form's order, around the fallback sources. */
+const RULE_FIELDS = {
+  title: { label: labels.title },
+  description: { label: copy.adminMarketDescription, rows: 3 },
+  backgroundLinks: {
+    label: copy.adminMarketBackgroundLinks,
+    rows: 3,
+    hint: labels.linksHint,
+  },
+  yesExplanation: { label: copy.adminMarketYesExplanation, rows: 2 },
+  noExplanation: { label: copy.adminMarketNoExplanation, rows: 2 },
+  yesCondition: { label: copy.adminMarketYesCondition, rows: 3 },
+  noCondition: { label: copy.adminMarketNoCondition, rows: 3 },
+  sourceName: { label: labels.sourceName },
+  sourceUrl: { label: labels.sourceUrl, hint: labels.sourceHint },
+  fallbackCondition: { label: copy.adminMarketFallbackCondition, rows: 2 },
+  judgementAsOf: {
+    label: copy.adminMarketJudgementAsOf,
+    rows: 2,
+    hint: copy.adminMarketJudgementAsOfHint,
+  },
+  longDelayDays: {
+    label: `${copy.adminMarketLongDelayDays} · ${copy.adminMarketLongDelayDaysSuffix}`,
+  },
+  delayHandling: {
+    label: copy.adminMarketDelayHandling,
+    rows: 3,
+    hint: copy.adminMarketDelayHandlingHint,
+  },
+  tags: { label: copy.adminMarketTags, hint: labels.tagHint },
+} as const;
+type RuleField = keyof typeof RULE_FIELDS;
 
-type Fields = Record<
-  (typeof textFields)[number] | 'name' | 'categoryId' | 'themeId' | 'sourceId',
-  string
->;
+type Fields = Record<RuleField | 'name' | 'categoryId' | 'themeId' | 'sourceId', string> & {
+  fallbackSources: MarketSource[];
+};
+const FIELD_LABELS: Readonly<Record<Exclude<keyof Fields, RuleField>, string>> = {
+  name: labels.name,
+  categoryId: copy.adminCollectionCategory,
+  themeId: labels.theme,
+  sourceId: labels.source,
+  fallbackSources: copy.openItemFallbackSources,
+};
+const labelOf = (field: keyof Fields) =>
+  field in RULE_FIELDS
+    ? RULE_FIELDS[field as RuleField].label
+    : FIELD_LABELS[field as Exclude<keyof Fields, RuleField>];
+
 type Options =
   | {
       kind: 'create';
@@ -74,10 +115,19 @@ function defaults(options: Options): Fields {
     sourceId: series ? String(series.sourceId) : '',
     themeId: series?.themeId ?? idea?.themeId ?? '',
     title: rule?.title ?? idea?.suggestion.question ?? '',
+    description: rule?.description ?? '',
+    backgroundLinks: backgroundLinksText(rule?.backgroundLinks ?? []),
+    yesExplanation: rule?.yesExplanation ?? '',
+    noExplanation: rule?.noExplanation ?? '',
     yesCondition: rule?.yesCondition ?? '',
     noCondition: rule?.noCondition ?? '',
     sourceName: rule?.primarySource.name ?? '',
     sourceUrl: rule?.primarySource.url ?? '',
+    fallbackSources: rule?.fallbackSources ?? [],
+    fallbackCondition: rule?.fallbackCondition ?? '',
+    judgementAsOf: rule?.judgementAsOf ?? '',
+    longDelayDays: rule ? String(rule.longDelayDays) : '',
+    delayHandling: rule?.delayHandling ?? '',
     tags: rule?.tags.join(', ') ?? '',
   };
 }
@@ -96,9 +146,19 @@ export function seriesRuleBody(
     name: values.name,
     rule: {
       title: values.title,
+      description: values.description,
+      backgroundLinks: backgroundLinksOf(values.backgroundLinks),
+      yesExplanation: values.yesExplanation,
+      noExplanation: values.noExplanation,
       yesCondition: values.yesCondition,
       noCondition: values.noCondition,
       primarySource: { name: values.sourceName, url: values.sourceUrl },
+      fallbackSources: values.fallbackSources,
+      fallbackCondition: values.fallbackCondition,
+      judgementAsOf: values.judgementAsOf,
+      // A blank input reads as 0 days, which the schema refuses.
+      longDelayDays: Number(values.longDelayDays),
+      delayHandling: values.delayHandling,
       tags: values.tags.split(',').filter((tag) => tag.trim()),
     },
   });
@@ -115,6 +175,7 @@ export function RuleForm({
   account: string;
   save: SeriesWrite;
 }) {
+  const form = useForm<Fields>({ defaultValues: defaults(options) });
   const {
     register,
     control,
@@ -123,10 +184,11 @@ export function RuleForm({
     setValue,
     setError,
     formState: { errors },
-  } = useForm<Fields>({ defaultValues: defaults(options) });
+  } = form;
   const idea = options.kind === 'create' ? options.idea : undefined;
   const themes = options.kind === 'create' ? options.themes : null;
   const category = useWatch({ control, name: 'categoryId' });
+  const hasFallback = useWatch({ control, name: 'fallbackSources' }).length > 0;
   const categoryId = idea?.suggestion.categoryId ?? Number(category);
   const available = sources.filter(
     (source) => !source.category || source.category.id === categoryId,
@@ -136,14 +198,26 @@ export function RuleForm({
     const source = available.find((source) => source.id === Number(values.sourceId));
     const parsed = seriesRuleBody(account, values, idea);
     if (!parsed.success || !source) {
+      const invalid = new Set<keyof Fields>();
       for (const { path } of parsed.error?.issues ?? []) {
-        const key = path[0] === 'rule' ? path[1] : path[0];
+        const [key, index, part] = path[0] === 'rule' ? path.slice(1) : path;
+        if (key === 'fallbackSources' && typeof index === 'number') {
+          invalid.add(key);
+          if (part === 'url') setError(`${key}.${index}.url`, { message: labels.invalidSourceUrl });
+          else setError(`${key}.${index}.name`, { message: labels.invalidSourceName });
+          continue;
+        }
         const field =
-          key === 'primarySource' ? (path[2] === 'url' ? 'sourceUrl' : 'sourceName') : key;
-        if (typeof field === 'string' && Object.hasOwn(values, field))
-          setError(field as keyof Fields, { type: 'invalid' });
+          key === 'primarySource' ? (index === 'url' ? 'sourceUrl' : 'sourceName') : key;
+        if (typeof field !== 'string' || !Object.hasOwn(values, field)) continue;
+        invalid.add(field as keyof Fields);
+        setError(field as keyof Fields, { type: 'invalid' });
       }
-      setError('root', { message: labels.invalidRule });
+      if (!source) {
+        invalid.add('sourceId');
+        setError('sourceId', { type: 'invalid' });
+      }
+      setError('root', { message: labels.invalidRule([...invalid].map(labelOf).join(', ')) });
       return;
     }
     if (!feedUrlOnDomain(parsed.data.rule.primarySource.url, source.domain)) {
@@ -174,6 +248,31 @@ export function RuleForm({
       });
     }
   });
+
+  const field = (key: RuleField) => {
+    const { label, rows, hint }: { label: string; rows?: number; hint?: string } = RULE_FIELDS[key];
+    return (
+      <Field.Root key={key} required invalid={!!errors[key]}>
+        <Field.Label>{label}</Field.Label>
+        {rows ? (
+          <Textarea rows={rows} data-testid={`series-${key}`} {...register(key)} />
+        ) : key === 'longDelayDays' ? (
+          <Input
+            type="number"
+            inputMode="numeric"
+            min={MARKET_LONG_DELAY_DAYS_MIN}
+            max={MARKET_LONG_DELAY_DAYS_MAX}
+            step={1}
+            data-testid={`series-${key}`}
+            {...register(key)}
+          />
+        ) : (
+          <Input data-testid={`series-${key}`} {...register(key)} />
+        )}
+        {hint && <Field.HelperText>{hint}</Field.HelperText>}
+      </Field.Root>
+    );
+  };
 
   return (
     <form noValidate onSubmit={(e) => void submit(e)}>
@@ -296,19 +395,30 @@ export function RuleForm({
           <Text fontSize="sm" color="fg.muted">
             {labels.template}
           </Text>
+          {field('title')}
           <SimpleGrid columns={{ base: 1, md: 2 }} gap="3">
-            {textFields.map((key) => (
-              <Field.Root key={key} required={key !== 'tags'} invalid={!!errors[key]}>
-                <Field.Label>{labels[key]}</Field.Label>
-                {key === 'yesCondition' || key === 'noCondition' ? (
-                  <Textarea rows={3} data-testid={`series-${key}`} {...register(key)} />
-                ) : (
-                  <Input data-testid={`series-${key}`} {...register(key)} />
-                )}
-                {key === 'tags' && <Field.HelperText>{labels.tagHint}</Field.HelperText>}
-                {key === 'sourceUrl' && <Field.HelperText>{labels.sourceHint}</Field.HelperText>}
-              </Field.Root>
-            ))}
+            {(
+              [
+                'description',
+                'backgroundLinks',
+                'yesExplanation',
+                'noExplanation',
+                'yesCondition',
+                'noCondition',
+                'sourceName',
+                'sourceUrl',
+              ] as const
+            ).map(field)}
+          </SimpleGrid>
+          <MarketSourcesField
+            // It reads and writes only `fallbackSources` and `fallbackCondition`, which both
+            // forms hold.
+            form={form as unknown as UseFormReturn<MarketFormValues>}
+            disabled={save.isPending}
+          />
+          {hasFallback && field('fallbackCondition')}
+          <SimpleGrid columns={{ base: 1, md: 2 }} gap="3">
+            {(['judgementAsOf', 'delayHandling', 'longDelayDays', 'tags'] as const).map(field)}
           </SimpleGrid>
           {errors.root?.message ? (
             <SeriesAlert message={errors.root.message} />
@@ -342,27 +452,41 @@ export function RuleForm({
   );
 }
 
-export function RuleSummary({
-  rule,
-}: {
-  rule: Omit<SeriesRule, 'primarySource'> & { primarySource: SeriesRule['primarySource'] | null };
-}) {
+/** What a rule says, of a template, a rendered draft or a market. */
+export type RuleView = Pick<SeriesRule, 'title' | 'tags'> & Omit<MarketRuleItems, 'eventDeadline'>;
+
+export function RuleSummary({ rule }: { rule: RuleView }) {
+  const source = (value: MarketSource | null) => (value ? `${value.name} · ${value.url}` : '');
+  const rows: [label: string, value: string | null | undefined][] = [
+    [copy.adminMarketDescription, rule.description],
+    [copy.adminMarketBackgroundLinks, backgroundLinksText(rule.backgroundLinks)],
+    [copy.adminMarketYesExplanation, rule.yesExplanation],
+    [copy.adminMarketNoExplanation, rule.noExplanation],
+    [copy.adminMarketYesCondition, rule.yesCondition],
+    [copy.adminMarketNoCondition, rule.noCondition],
+    [copy.adminMarketPrimarySource, source(rule.primarySource)],
+    [copy.openItemFallbackSources, rule.fallbackSources.map(source).join('\n')],
+    ...(rule.fallbackSources.length
+      ? [[copy.adminMarketFallbackCondition, rule.fallbackCondition] satisfies [string, string]]
+      : []),
+    [copy.adminMarketJudgementAsOf, rule.judgementAsOf],
+    [
+      copy.adminMarketLongDelayDays,
+      rule.longDelayDays === null
+        ? null
+        : `${rule.longDelayDays}${copy.adminMarketLongDelayDaysSuffix}`,
+    ],
+    [copy.adminMarketDelayHandling, rule.delayHandling],
+    [copy.adminMarketTags, rule.tags.join(', ')],
+  ];
   return (
     <Stack gap="1" fontSize="sm" whiteSpace="pre-wrap" overflowWrap="anywhere">
       <Text fontWeight="semibold">{rule.title}</Text>
-      <Text>
-        {labels.yesCondition} · {rule.yesCondition}
-      </Text>
-      <Text>
-        {labels.noCondition} · {rule.noCondition}
-      </Text>
-      <Text>
-        {copy.adminMarketPrimarySource} ·{' '}
-        {rule.primarySource ? `${rule.primarySource.name} · ${rule.primarySource.url}` : '—'}
-      </Text>
-      <Text>
-        {labels.tags} · {rule.tags.join(', ') || '—'}
-      </Text>
+      {rows.map(([label, value]) => (
+        <Text key={label}>
+          {label} · {value || '—'}
+        </Text>
+      ))}
     </Stack>
   );
 }

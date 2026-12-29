@@ -19,52 +19,45 @@ import {
   Textarea,
 } from '@chakra-ui/react';
 import {
+  MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_TIMING_SETTINGS,
+  ORDER_ACCEPTING_SETTING,
   RELEASE_SETTING_STATUSES,
   type ReleaseSettingStatus,
+  applyLaunchValuesBodySchema,
+  holdsLaunchValue,
   releaseSettingStatusSchema,
 } from '@buddha/shared';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import {
+  useApplyLaunchValues,
   useChangeReleaseSetting,
-  useDecideReleaseSettingChange,
-  useReleaseSettingChangeRequests,
   useReleaseSettingChanges,
   useReleaseSettings,
-  useRetractReleaseSettingChange,
 } from '@/hooks/use-admin-release-settings';
 import { MakerControlOffline } from '@/hooks/use-market-maker-controls';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { nicknameShown } from '@/lib/account-closure';
-import {
-  type ReleaseSetting,
-  type ReleaseSettingChange,
-  type ReleaseSettingChangeRequest,
-} from '@/lib/api';
+import { type ReleaseSetting, type ReleaseSettingChange } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { readFailed } from '@/lib/query-client';
 import {
   NO_VALUE,
-  RELEASE_SETTING_BASIS_TEXT,
-  RELEASE_SETTING_REQUEST_STATUS,
   RELEASE_SETTING_STATUS_BADGE,
   RELEASE_SETTING_STATUS_HINT,
   type ReleaseSettingFormValues,
-  changeRequestActions,
   formatReleaseSettingState,
   formatReleaseSettingValue,
+  formatReleaseSettingWithUnit,
   intakeCloseForm,
-  releaseSettingApprovalSummary,
-  releaseSettingChangePreview,
+  launchValuePlan,
+  parseReleaseSettingValueText,
   releaseSettingChangeRefusal,
-  releaseSettingDecisionReasonError,
-  releaseSettingPathBadge,
-  releaseSettingRequestFailure,
   releaseSettingFormDefaults,
   releaseSettingFormSchema,
   releaseSettingFormUnchanged,
@@ -72,21 +65,21 @@ import {
   releaseSettingStatusLabel,
   releaseSettingValueInput,
   releaseSettingsView,
+  toApplyLaunchValuesBody,
   toReleaseSettingChangeBody,
 } from '@/lib/release-settings';
+import { ReasonField, ReviewDialogShell } from '../markets/[id]/market-review-dialogs';
 
 /**
  * 출시 설정 (#170, ADR-0055, docs/SETTINGS.md): every registered item with its unit, meaning,
- * value, status and approval rule, the undecided-only view #149's launch check reads, a change with
- * a required reason — applied at once or asked of another admin, as the item's rule says (#331,
- * ADR-0175) — the change requests with their approval, 반려 and 철회, and the change log (who, when,
- * before → after, why, one admin or two).
+ * value, status and launch value, the undecided-only view #149's launch check reads, one admin's
+ * change with a required reason, the launch values in one action, and the change log (who, when,
+ * before → after, why).
  */
 export function AdminReleaseSettings() {
   return (
     <Stack gap="8" data-testid="release-settings">
       <SettingsList />
-      <ChangeRequests />
       <ChangeLog />
     </Stack>
   );
@@ -115,9 +108,6 @@ function StatusLegend() {
           </Text>
         </HStack>
       ))}
-      <Text color="fg.muted" data-testid="release-settings-approved-rule">
-        {copy.adminReleaseSettingsApprovedRule}
-      </Text>
     </Stack>
   );
 }
@@ -142,6 +132,7 @@ function SettingsList() {
         {copy.adminReleaseSettingsIntro}
       </Text>
       <StatusLegend />
+      {settings.data !== undefined && <LaunchValues items={settings.data} />}
       <HStack justify="space-between" gap="3" flexWrap="wrap">
         <Switch.Root
           checked={undecidedOnly}
@@ -181,18 +172,16 @@ function SettingsList() {
         </Stack>
       )}
 
-      {editing !== null && (
-        <ChangeDialog item={editing} items={settings.data ?? []} onClose={() => setEditing(null)} />
-      )}
+      {editing !== null && <ChangeDialog item={editing} onClose={() => setEditing(null)} />}
     </Stack>
   );
 }
 
 /**
  * One item: its name and key, the status badge beside the name, what it controls, the value and
- * the unit as two labelled cells (never joined into one figure), and the last change. 변경 waits for
- * the admin on screen (`GET /me`): its dialog is held for that admin, and nothing is held for
- * nobody (`operatorHold`).
+ * the unit as two labelled cells (never joined into one figure), its launch value or that it has
+ * none, and the last change. 변경 waits for the admin on screen (`GET /me`): its dialog is held for
+ * that admin, and nothing is held for nobody (`operatorHold`).
  */
 function SettingRow({ item, onEdit }: { item: ReleaseSetting; onEdit: () => void }) {
   const operatorId = useOperatorId();
@@ -204,14 +193,14 @@ function SettingRow({ item, onEdit }: { item: ReleaseSetting; onEdit: () => void
       gap="2"
       data-testid={`release-setting-${item.key}`}
     >
-      <HStack justify="space-between" align="start" gap="3" flexWrap="wrap">
+      <HStack justify="space-between" align="start" gap="3">
         <Stack gap="0.5" minW="0">
           <HStack gap="2" flexWrap="wrap">
             <Text fontWeight="semibold">{item.label}</Text>
             <StatusBadge status={item.status} testId="release-setting-status" />
-            {item.pendingRequest !== null && (
-              <Badge colorPalette="orange" variant="outline" data-testid="release-setting-pending">
-                {copy.adminReleaseSettingPendingBadge}
+            {holdsLaunchValue(item) && (
+              <Badge variant="outline" data-testid="release-setting-launch">
+                {copy.adminReleaseSettingLaunchBadge}
               </Badge>
             )}
           </HStack>
@@ -222,6 +211,7 @@ function SettingRow({ item, onEdit }: { item: ReleaseSetting; onEdit: () => void
         <Button
           size="xs"
           variant="outline"
+          flexShrink="0"
           disabled={operatorId === undefined}
           onClick={onEdit}
           data-testid={`release-setting-edit-${item.key}`}
@@ -230,9 +220,6 @@ function SettingRow({ item, onEdit }: { item: ReleaseSetting; onEdit: () => void
         </Button>
       </HStack>
       <Text fontSize="sm">{item.description}</Text>
-      <Text fontSize="xs" color="fg.muted" data-testid="release-setting-approval">
-        {copy.adminReleaseSettingApprovalLabel} · {releaseSettingApprovalSummary(item.approval)}
-      </Text>
       <HStack gap="6" flexWrap="wrap" fontSize="sm">
         <HStack gap="2" minW="0">
           <Text color="fg.muted">{copy.adminReleaseSettingValue}</Text>
@@ -243,6 +230,14 @@ function SettingRow({ item, onEdit }: { item: ReleaseSetting; onEdit: () => void
         <HStack gap="2">
           <Text color="fg.muted">{copy.adminReleaseSettingUnit}</Text>
           <Text>{item.unit ?? NO_VALUE}</Text>
+        </HStack>
+        <HStack gap="2" minW="0">
+          <Text color="fg.muted">{copy.adminReleaseSettingLaunchValue}</Text>
+          <Text wordBreak="break-all" data-testid="release-setting-launch-value">
+            {item.launchValue === null
+              ? copy.adminReleaseSettingNoLaunchValue
+              : formatReleaseSettingValue(item.launchValue)}
+          </Text>
         </HStack>
       </HStack>
       {item.updatedAt !== null && (
@@ -255,23 +250,25 @@ function SettingRow({ item, onEdit }: { item: ReleaseSetting; onEdit: () => void
   );
 }
 
-/** #426. A candidate edit alone keeps existing orders. Explain the effect
- * of approval, including a status-only change, before either admin acts. */
+const isTiming = (settingKey: string) =>
+  MARKET_MAKER_TIMING_SETTINGS.some(({ key }) => key === settingKey);
+
+/** A new timing takes every bot order down. Say so before the admin acts. */
 export function SettingApplyNotice({
   settingKey,
-  decision = false,
+  timingWarning = copy.adminReleaseSettingTimingWarning,
 }: {
   settingKey: string;
-  decision?: boolean;
+  timingWarning?: string;
 }) {
-  if (MARKET_MAKER_TIMING_SETTINGS.some(({ key }) => key === settingKey))
+  if (isTiming(settingKey))
     return (
       <Alert.Root status="warning" role="note" data-testid="release-setting-timing-warning">
         <Alert.Indicator />
-        <Alert.Description>{copy.adminReleaseSettingTimingWarning}</Alert.Description>
+        <Alert.Description>{timingWarning}</Alert.Description>
       </Alert.Root>
     );
-  return decision ? null : (
+  return (
     <Text fontSize="sm" color="fg.muted">
       {copy.adminReleaseSettingApplyNotice}
     </Text>
@@ -279,25 +276,25 @@ export function SettingApplyNotice({
 }
 
 /**
- * The change: status by radio, the value (typed as the item's shape asks, hidden while 미정 —
- * which drops it), and the required reason that goes into the record. 저장 is off while the
- * status and value are the item's own (`releaseSettingFormUnchanged`, owner decision: such a
- * change is refused), with 바뀐 내용이 없습니다 beside it. Pinned while the request runs, as the
- * admin confirmation dialogs are: the admin must see how the change ended. A refused reason or
- * value is shown under its field and the dialog stays; any other answer closes it over a
- * refreshed list (`releaseSettingChangeRefusal`). The change names the admin on screen
- * (`useOperatorId`, ADR-0092), so 저장 waits for `GET /me`; the cookie of another account is
+ * The change in two steps. First the form: status by radio, the value (typed or picked as the
+ * item's shape asks, hidden while 미정 — which drops it), and the required reason that goes into the
+ * record. 다음 is off while the status and value are the item's own (`releaseSettingFormUnchanged`, owner
+ * decision: such a change is refused), with 바뀐 내용이 없습니다 beside it. Then what will change,
+ * before → after with the reason, and 변경 적용. `closeIntake` starts from its one fixed change, so
+ * it is the confirmation itself. Pinned while the request runs, as the admin confirmation dialogs
+ * are: the admin must see how the change ended. A refused reason or value is shown under its field
+ * and the dialog stays; any other answer closes it over a refreshed list
+ * (`releaseSettingChangeRefusal`). The change names the admin on screen
+ * (`useOperatorId`, ADR-0092), so both buttons wait for `GET /me`; the cookie of another account is
  * refused and closes the dialog with `copy.sessionChanged`.
  */
 export function ChangeDialog({
   item,
-  items,
   onClose,
   closeIntake = false,
   onAccessDenied,
 }: {
   item: ReleaseSetting;
-  items: readonly ReleaseSetting[];
   onClose: () => void;
   closeIntake?: boolean;
   onAccessDenied?: () => void;
@@ -320,13 +317,12 @@ export function ChangeDialog({
   const status = useWatch({ control, name: 'status' });
   const valueText = useWatch({ control, name: 'value' });
   const unchanged = releaseSettingFormUnchanged({ status, value: valueText }, item);
-  // #331: the path the change would take, as the server will judge it.
-  const preview = releaseSettingChangePreview({ status, value: valueText }, item, items);
-  const twoAdmins = preview?.path === 'two_admin';
+  // The values the form accepted, while their change is being confirmed.
+  const [reviewed, setReviewed] = useState<ReleaseSettingFormValues | null>(null);
   const unchangedId = useId();
   const loading = change.isPending;
 
-  const submit = handleSubmit((values) => {
+  const send = (values: ReleaseSettingFormValues) => {
     if (operatorId === undefined) return;
     if (
       closeIntake &&
@@ -336,15 +332,10 @@ export function ChangeDialog({
     change.mutate(
       { key: item.key, body: toReleaseSettingChangeBody(values, item, operatorId) },
       {
-        onSuccess: (result) => {
+        onSuccess: () => {
           toaster.create({
             type: 'success',
-            title:
-              result.outcome === 'requested'
-                ? copy.adminReleaseSettingRequested
-                : closeIntake
-                  ? copy.adminIntakeSaved
-                  : copy.adminReleaseSettingSaved,
+            title: closeIntake ? copy.adminIntakeSaved : copy.adminReleaseSettingSaved,
           });
           onClose();
         },
@@ -355,6 +346,7 @@ export function ChangeDialog({
           }
           const refusal = releaseSettingChangeRefusal(error);
           if ('field' in refusal) {
+            setReviewed(null);
             setError(refusal.field, { message: refusal.message });
             return;
           }
@@ -363,7 +355,8 @@ export function ChangeDialog({
         },
       },
     );
-  });
+  };
+  const submit = handleSubmit((values) => (closeIntake ? send(values) : setReviewed(values)));
 
   const valueLabel =
     item.unit === null
@@ -421,7 +414,8 @@ export function ChangeDialog({
                 ) : (
                   <SettingApplyNotice settingKey={item.key} />
                 )}
-                {!closeIntake && (
+                {reviewed !== null && <ChangeReview item={item} values={reviewed} />}
+                {!closeIntake && reviewed === null && (
                   <>
                     <Field.Root invalid={!!errors.status} required>
                       <Controller
@@ -470,6 +464,15 @@ export function ChangeDialog({
                       >
                         {copy.adminReleaseSettingValueUndecided}
                       </Text>
+                    ) : input.kind === 'flag' ? (
+                      <Field.Root invalid={!!errors.value} required>
+                        <Controller
+                          name="value"
+                          control={control}
+                          render={({ field }) => <FlagField field={field} label={valueLabel} />}
+                        />
+                        <Field.ErrorText>{errors.value?.message}</Field.ErrorText>
+                      </Field.Root>
                     ) : (
                       // A string item's blank field is a value (""), which its schema takes or refuses.
                       <Field.Root invalid={!!errors.value} required={input.kind === 'json'}>
@@ -512,40 +515,25 @@ export function ChangeDialog({
                     )}
                   </>
                 )}
-                {preview !== null && (
-                  <Stack gap="1" data-testid="release-setting-path" data-path={preview.path}>
-                    <Text
-                      fontSize="sm"
-                      color={twoAdmins ? 'orange.fg' : 'fg'}
-                      data-testid="release-setting-path-message"
-                    >
-                      {preview.message}
-                    </Text>
-                    {preview.approvedHint && (
-                      <Text fontSize="xs" color="fg.muted">
-                        {copy.adminReleaseSettingApprovedNeedsTwo}
-                      </Text>
+                {reviewed === null && (
+                  <Field.Root invalid={!!errors.reason} required>
+                    <Field.Label>{copy.adminReleaseSettingReason}</Field.Label>
+                    <Textarea
+                      rows={3}
+                      data-testid="release-setting-reason"
+                      {...register('reason')}
+                    />
+                    {errors.reason ? (
+                      <Field.ErrorText>{errors.reason.message}</Field.ErrorText>
+                    ) : (
+                      <Field.HelperText>{copy.adminReleaseSettingReasonHint}</Field.HelperText>
                     )}
-                    {preview.blocked && (
-                      <Text fontSize="xs" color="red.fg" data-testid="release-setting-path-blocked">
-                        {copy.adminReleaseSettingPendingBlocks}
-                      </Text>
-                    )}
-                  </Stack>
+                  </Field.Root>
                 )}
-                <Field.Root invalid={!!errors.reason} required>
-                  <Field.Label>{copy.adminReleaseSettingReason}</Field.Label>
-                  <Textarea rows={3} data-testid="release-setting-reason" {...register('reason')} />
-                  {errors.reason ? (
-                    <Field.ErrorText>{errors.reason.message}</Field.ErrorText>
-                  ) : (
-                    <Field.HelperText>{copy.adminReleaseSettingReasonHint}</Field.HelperText>
-                  )}
-                </Field.Root>
               </Stack>
             </Dialog.Body>
             <Dialog.Footer flexWrap="wrap">
-              {unchanged && (
+              {unchanged && reviewed === null && (
                 <Text
                   fontSize="sm"
                   color="fg.muted"
@@ -565,30 +553,297 @@ export function ChangeDialog({
               >
                 {copy.cancel}
               </Button>
-              <Button
-                size="sm"
-                loading={loading}
-                disabled={
-                  unchanged ||
-                  operatorId === undefined ||
-                  preview?.blocked === true ||
-                  (closeIntake && !target)
-                }
-                aria-describedby={unchanged ? unchangedId : undefined}
-                onClick={() => void submit()}
-                data-testid="release-setting-submit"
-              >
-                {twoAdmins
-                  ? copy.adminReleaseSettingRequestSubmit
-                  : closeIntake
-                    ? copy.adminIntakeClose
-                    : copy.adminReleaseSettingSubmit}
-              </Button>
+              {reviewed !== null && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={loading}
+                  onClick={() => setReviewed(null)}
+                  data-testid="release-setting-back"
+                >
+                  {copy.adminReleaseSettingBack}
+                </Button>
+              )}
+              {reviewed === null && !closeIntake ? (
+                <Button
+                  key="next"
+                  size="sm"
+                  disabled={unchanged || operatorId === undefined}
+                  aria-describedby={unchanged ? unchangedId : undefined}
+                  onClick={() => void submit()}
+                  data-testid="release-setting-next"
+                >
+                  {copy.adminReleaseSettingNext}
+                </Button>
+              ) : (
+                <Button
+                  key="apply"
+                  size="sm"
+                  loading={loading}
+                  disabled={operatorId === undefined || (closeIntake && !target)}
+                  onClick={(event) => {
+                    // The second click of a double click on 다음 lands here: not a confirmation.
+                    if (event.detail > 1) return;
+                    if (reviewed !== null) send(reviewed);
+                    else void submit();
+                  }}
+                  data-testid="release-setting-submit"
+                >
+                  {closeIntake ? copy.adminIntakeClose : copy.adminReleaseSettingSubmit}
+                </Button>
+              )}
             </Dialog.Footer>
           </Dialog.Content>
         </Dialog.Positioner>
       </Portal>
     </Dialog.Root>
+  );
+}
+
+/** A flag's value: 참 or 거짓, carried as the 'true' or 'false' the form parses; neither while unset. */
+export function FlagField({
+  field,
+  label,
+}: {
+  field: { name: string; value: string; onChange: (value: string) => void; onBlur: () => void };
+  label: string;
+}) {
+  return (
+    <RadioGroup.Root
+      name={field.name}
+      value={field.value === '' ? null : field.value}
+      onValueChange={(details) => {
+        if (details.value !== null) field.onChange(details.value);
+      }}
+      colorPalette="brand"
+    >
+      <RadioGroup.Label fontWeight="medium" mb="1">
+        {label}
+      </RadioGroup.Label>
+      <HStack gap="4" flexWrap="wrap">
+        {[true, false].map((flag) => (
+          <RadioGroup.Item
+            key={String(flag)}
+            value={String(flag)}
+            data-testid={`release-setting-value-${String(flag)}`}
+          >
+            <RadioGroup.ItemHiddenInput onBlur={field.onBlur} />
+            <RadioGroup.ItemIndicator />
+            <RadioGroup.ItemText>{formatReleaseSettingValue(flag)}</RadioGroup.ItemText>
+          </RadioGroup.Item>
+        ))}
+      </HStack>
+    </RadioGroup.Root>
+  );
+}
+
+/**
+ * The second step: what the item turns into and why, focused so it is read before 변경 적용. 주문
+ * 접수 turned to 참 also says that new orders are taken from then on.
+ */
+export function ChangeReview({
+  item,
+  values,
+}: {
+  item: ReleaseSetting;
+  values: ReleaseSettingFormValues;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  const parsed = parseReleaseSettingValueText(values.value, item.valueSchema);
+  const after = {
+    status: values.status,
+    value: values.status === 'undecided' || !parsed.ok ? null : parsed.value,
+  };
+  return (
+    <Stack
+      ref={ref}
+      tabIndex={-1}
+      role="group"
+      aria-label={copy.adminReleaseSettingReview}
+      gap="2"
+      data-testid="release-setting-review"
+    >
+      <Text fontWeight="medium">{copy.adminReleaseSettingReview}</Text>
+      <Text wordBreak="break-all" data-testid="release-setting-review-diff">
+        {formatReleaseSettingState(item)} → {formatReleaseSettingState(after)}
+        {after.value !== null && item.unit !== null && ` ${item.unit}`}
+      </Text>
+      {item.key === ORDER_ACCEPTING_SETTING.key && item.value !== true && after.value === true && (
+        <Text data-testid="release-setting-review-opens-intake">
+          {copy.adminReleaseSettingOpensIntake}
+        </Text>
+      )}
+      <Text fontSize="sm" wordBreak="break-word">
+        <Text as="span" color="fg.muted">
+          {copy.adminReleaseSettingReason}
+        </Text>{' '}
+        {values.reason}
+      </Text>
+    </Stack>
+  );
+}
+
+/**
+ * `출시 값 한 번에 적용`: every 미정 item that has a launch value takes it, as 승인됨, with one
+ * reason. The dialog is held for the admin who opened it, over the list as it was then: exactly
+ * those items at those revisions are sent, and the server refuses them if anything moved since.
+ */
+function LaunchValues({ items }: { items: readonly ReleaseSetting[] }) {
+  const operatorId = useOperatorId();
+  const [held, hold] = useHeldForOperator<readonly ReleaseSetting[]>();
+  const count = launchValuePlan(items).applied.length;
+  return (
+    <HStack gap="3" flexWrap="wrap">
+      <Button
+        size="sm"
+        disabled={operatorId === undefined || count === 0}
+        onClick={() => hold(items)}
+        data-testid="launch-values-open"
+      >
+        {copy.adminLaunchValues}
+      </Button>
+      <Text fontSize="sm" color="fg.muted" data-testid="launch-values-hint">
+        {count === 0
+          ? copy.adminLaunchValuesNone
+          : copy.adminLaunchValuesHint.replace('{count}', String(count))}
+      </Text>
+      {held !== null && operatorId !== undefined && (
+        <LaunchValuesDialog items={held} operatorId={operatorId} onClose={() => hold(null)} />
+      )}
+    </HStack>
+  );
+}
+
+export function LaunchValuesDialog({
+  items,
+  operatorId,
+  onClose,
+}: {
+  items: readonly ReleaseSetting[];
+  operatorId: string;
+  onClose: () => void;
+}) {
+  const apply = useApplyLaunchValues();
+  const [reason, setReason] = useState('');
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const { applied, left } = launchValuePlan(items);
+  // An admin turned the ratio back to 미정, as 전체 봇 끄기 does: its launch value ends that stop.
+  const resumesMakers = applied.some(
+    ({ key, updatedAt }) => key === MARKET_MAKER_HALT_AT_BP_SETTING.key && updatedAt !== null,
+  );
+  const body = applyLaunchValuesBodySchema.safeParse(
+    toApplyLaunchValuesBody(applied, reason, operatorId),
+  );
+  return (
+    <ReviewDialogShell
+      testId="launch-values-dialog"
+      title={copy.adminLaunchValuesTitle}
+      body={copy.adminLaunchValuesBody}
+      confirmLabel={copy.adminLaunchValuesSubmit}
+      pending={apply.isPending}
+      confirmDisabled={!body.success}
+      refusal={refusal}
+      onClose={onClose}
+      onConfirm={() => {
+        if (!body.success) return;
+        setRefusal(null);
+        apply.mutate(body.data, {
+          onSuccess: () => {
+            toaster.create({ type: 'success', title: copy.adminLaunchValuesDone });
+            onClose();
+          },
+          onError: (error) => {
+            if (error instanceof MakerControlOffline) return setRefusal(copy.makerControlOffline);
+            const outcome = releaseSettingChangeRefusal(error);
+            if ('field' in outcome) return setRefusal(outcome.message);
+            if (outcome.keepDialog) return setRefusal(outcome.toast);
+            toaster.create({ type: outcome.tone, title: outcome.toast });
+            onClose();
+          },
+        });
+      }}
+    >
+      <LaunchValueList
+        testId="launch-values-applied"
+        title={copy.adminLaunchValuesApplied.replace('{count}', String(applied.length))}
+        items={applied}
+      />
+      <LaunchValueList
+        testId="launch-values-left"
+        title={copy.adminLaunchValuesLeft.replace('{count}', String(left.length))}
+        items={left}
+        hint={copy.adminLaunchValuesLeftHint}
+      />
+      {resumesMakers && (
+        <Alert.Root status="warning" role="note" data-testid="launch-values-resume-warning">
+          <Alert.Indicator />
+          <Alert.Description>{copy.adminLaunchValuesResumeWarning}</Alert.Description>
+        </Alert.Root>
+      )}
+      <SettingApplyNotice
+        settingKey={(applied.find(({ key }) => isTiming(key)) ?? applied[0])?.key ?? ''}
+        timingWarning={copy.adminLaunchValuesTimingWarning}
+      />
+      <ReasonField
+        testId="launch-values-reason"
+        label={copy.adminLaunchValuesReason}
+        hint={copy.makerActionReasonHint}
+        value={reason}
+        onChange={setReason}
+        error={null}
+        disabled={apply.isPending}
+      />
+    </ReviewDialogShell>
+  );
+}
+
+/** The items by name with their launch values, in a box that scrolls by keyboard too. */
+function LaunchValueList({
+  testId,
+  title,
+  items,
+  hint,
+}: {
+  testId: string;
+  title: string;
+  items: readonly ReleaseSetting[];
+  hint?: string;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <Stack gap="1" data-testid={testId}>
+      <Text fontWeight="medium">{title}</Text>
+      {hint !== undefined && (
+        <Text fontSize="sm" color="fg.muted">
+          {hint}
+        </Text>
+      )}
+      <Box
+        role="region"
+        aria-label={title}
+        tabIndex={0}
+        maxH="40vh"
+        overflowY="auto"
+        borderWidth="1px"
+        borderRadius="l2"
+        px="3"
+        py="2"
+      >
+        <Stack as="ul" listStyleType="none" gap="1" fontSize="sm">
+          {items.map((item) => (
+            <HStack as="li" key={item.key} justify="space-between" gap="3" align="baseline">
+              <Text>{item.label}</Text>
+              {item.launchValue !== null && (
+                <Text fontWeight="medium" textAlign="end" wordBreak="break-all">
+                  {formatReleaseSettingWithUnit(item.launchValue, item.unit)}
+                </Text>
+              )}
+            </HStack>
+          ))}
+        </Stack>
+      </Box>
+    </Stack>
   );
 }
 
@@ -599,7 +854,7 @@ function ChangeLog() {
 
   return (
     <Stack gap="3" data-testid="release-setting-changes">
-      <Heading as="h3" size="lg">
+      <Heading as="h4" size="md">
         {copy.adminReleaseSettingChanges}
       </Heading>
       {changes.isPending ? (
@@ -661,15 +916,6 @@ function ChangeRow({ entry }: { entry: ReleaseSettingChange }) {
           <Text fontSize="xs" fontFamily="mono" color="fg.muted" wordBreak="break-all">
             {entry.key}
           </Text>
-          {entry.path !== null && (
-            <Badge
-              colorPalette={entry.path === 'two_admin' ? 'purple' : 'gray'}
-              variant="subtle"
-              data-testid="release-setting-change-path"
-            >
-              {releaseSettingPathBadge(entry.path)}
-            </Badge>
-          )}
         </HStack>
         <Text fontSize="sm" color="fg.muted">
           {formatKst(entry.createdAt)}
@@ -684,265 +930,9 @@ function ChangeRow({ entry }: { entry: ReleaseSettingChange }) {
         </Text>{' '}
         {entry.reason}
       </Text>
-      {entry.requestedBy !== null ? (
-        <Stack gap="0.5" fontSize="xs" color="fg.muted">
-          <Text data-testid="release-setting-change-people">
-            {copy.adminReleaseSettingChangeRequester} {nicknameShown(entry.requestedBy.nickname)} ·{' '}
-            {copy.adminReleaseSettingChangeApprover} {nicknameShown(entry.actor.nickname)}
-          </Text>
-          {entry.approvalReason !== null && (
-            <Text wordBreak="break-word">
-              {copy.adminReleaseSettingChangeApprovalReason} {entry.approvalReason}
-            </Text>
-          )}
-        </Stack>
-      ) : (
-        <Text fontSize="xs" color="fg.muted" data-testid="release-setting-change-people">
-          {copy.adminReleaseSettingChangeActor} {nicknameShown(entry.actor.nickname)}
-        </Text>
-      )}
-    </Stack>
-  );
-}
-
-/**
- * The two-admin change requests (#331, ADR-0175): waiting ones by default, or all of them. A
- * request's requester retracts it; any other admin approves it — which writes the change — or
- * rejects it, with a reason. A `stale` one (the item changed since) cannot be approved.
- */
-function ChangeRequests() {
-  const [pendingOnly, setPendingOnly] = useState(true);
-  const requests = useReleaseSettingChangeRequests(pendingOnly);
-  const rows = requests.data?.pages.flatMap((page) => page.items) ?? [];
-
-  return (
-    <Stack gap="3" data-testid="release-setting-requests">
-      <Heading as="h3" size="lg">
-        {copy.adminReleaseSettingRequests}
-      </Heading>
-      <Text fontSize="sm" color="fg.muted">
-        {copy.adminReleaseSettingRequestsIntro}
+      <Text fontSize="xs" color="fg.muted" data-testid="release-setting-change-people">
+        {copy.adminReleaseSettingChangeActor} {nicknameShown(entry.actor.nickname)}
       </Text>
-      <Switch.Root
-        checked={pendingOnly}
-        onCheckedChange={(details) => setPendingOnly(details.checked)}
-        colorPalette="brand"
-        data-testid="release-setting-requests-pending-only"
-      >
-        <Switch.HiddenInput />
-        <Switch.Control />
-        <Switch.Label>{copy.adminReleaseSettingRequestsPendingOnly}</Switch.Label>
-      </Switch.Root>
-      {requests.isPending ? (
-        <Skeleton height="16" />
-      ) : readFailed(requests) ? (
-        <Alert.Root status="error" role="alert">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{copy.errUnknown}</Alert.Description>
-          </Alert.Content>
-        </Alert.Root>
-      ) : rows.length === 0 ? (
-        <Text color="fg.muted" data-testid="release-setting-requests-empty">
-          {copy.adminReleaseSettingRequestsEmpty}
-        </Text>
-      ) : (
-        <Stack gap="2">
-          {rows.map((request) => (
-            <RequestRow key={request.id} request={request} />
-          ))}
-          {requests.hasNextPage && (
-            <>
-              <LoadMoreFailed
-                list={requests}
-                message={copy.errUnknown}
-                data-testid="release-setting-requests-more-failed"
-              />
-              <Button
-                alignSelf="center"
-                size="sm"
-                variant="ghost"
-                loading={requests.isFetchingNextPage}
-                onClick={() => void requests.fetchNextPage()}
-                data-testid="release-setting-requests-more"
-              >
-                {copy.loadMore}
-              </Button>
-            </>
-          )}
-        </Stack>
-      )}
-    </Stack>
-  );
-}
-
-/**
- * One request: the item, before → after, why it needs the approval, the request's reason, who
- * asked and when, and its decision. The decision box is held for the admin who typed into it
- * (`useHeldForOperator`, ADR-0091/0092): a reason typed for A is never sent as B's.
- */
-function RequestRow({ request }: { request: ReleaseSettingChangeRequest }) {
-  const decide = useDecideReleaseSettingChange(request.key);
-  const retract = useRetractReleaseSettingChange();
-  const operatorId = useOperatorId();
-  const actions = changeRequestActions(request, operatorId);
-  const [held, setHeld] = useHeldForOperator<{ reason: string }>();
-  const reason = held?.reason ?? '';
-  const [reasonError, setReasonError] = useState<string | undefined>();
-  const loading = decide.isPending || retract.isPending;
-
-  const onError = (error: unknown) => {
-    if (error instanceof MakerControlOffline) {
-      toaster.create({ type: 'error', title: copy.makerControlOffline });
-      return;
-    }
-    const outcome = releaseSettingRequestFailure(error);
-    if ('field' in outcome) setReasonError(outcome.message);
-    else toaster.create({ type: 'error', title: outcome.message });
-  };
-  // `mutateAsync`, not `mutate`'s per-call callbacks: a decision re-reads the list, and under
-  // '대기만 보기' the request leaves it — this row unmounts before a per-call callback would run,
-  // and its toast with it. The promise settles either way.
-  const onDecide = (decision: 'approve' | 'reject') => {
-    if (operatorId === undefined) return;
-    const bad = releaseSettingDecisionReasonError(reason);
-    setReasonError(bad);
-    if (bad !== undefined) return;
-    void decide
-      .mutateAsync({
-        requestId: request.id,
-        decision,
-        reason: reason.trim(),
-        expectedAccountId: operatorId,
-      })
-      .then(() => {
-        toaster.create({
-          type: 'success',
-          title:
-            decision === 'approve'
-              ? copy.adminReleaseSettingApprovedToast
-              : copy.adminReleaseSettingRejectedToast,
-        });
-        setHeld(null);
-      }, onError);
-  };
-  const onRetract = () => {
-    if (operatorId === undefined) return;
-    void retract.mutateAsync({ requestId: request.id, expectedAccountId: operatorId }).then(() => {
-      toaster.create({ type: 'success', title: copy.adminReleaseSettingRetractedToast });
-    }, onError);
-  };
-
-  return (
-    <Stack
-      borderWidth="1px"
-      borderRadius="l2"
-      p="3"
-      gap="2"
-      data-testid={`release-setting-request-${request.id}`}
-      data-key={request.key}
-      data-status={request.status}
-    >
-      <HStack justify="space-between" gap="3" flexWrap="wrap">
-        <HStack gap="2" flexWrap="wrap" minW="0">
-          <Text fontWeight="semibold">{request.label ?? copy.adminReleaseSettingUnregistered}</Text>
-          <Text fontSize="xs" fontFamily="mono" color="fg.muted" wordBreak="break-all">
-            {request.key}
-          </Text>
-          <Badge
-            colorPalette={request.status === 'pending' ? 'orange' : 'gray'}
-            data-testid="release-setting-request-status"
-          >
-            {RELEASE_SETTING_REQUEST_STATUS[request.status]}
-          </Badge>
-        </HStack>
-        <Text fontSize="sm" color="fg.muted">
-          {formatKst(request.requestedAt)}
-        </Text>
-      </HStack>
-      <Text fontSize="sm" wordBreak="break-all" data-testid="release-setting-request-diff">
-        {formatReleaseSettingState(request.before)} → {formatReleaseSettingState(request.after)}
-      </Text>
-      <Stack gap="0.5" fontSize="sm">
-        <Text color="fg.muted">
-          {copy.adminReleaseSettingRequestBasis} {RELEASE_SETTING_BASIS_TEXT[request.basis]}
-        </Text>
-        <Text wordBreak="break-word">
-          <Text as="span" color="fg.muted">
-            {copy.adminReleaseSettingRequestReason}
-          </Text>{' '}
-          {request.reason}
-        </Text>
-        <Text fontSize="xs" color="fg.muted" data-testid="release-setting-request-requester">
-          {copy.adminReleaseSettingRequestRequester} {nicknameShown(request.requestedBy.nickname)}
-          {request.decidedBy !== null &&
-            ` · ${copy.adminReleaseSettingRequestDecider} ${nicknameShown(request.decidedBy.nickname)}`}
-        </Text>
-        {request.decisionReason !== null && (
-          <Text fontSize="xs" color="fg.muted" wordBreak="break-word">
-            {copy.adminReleaseSettingRequestDecisionReason} {request.decisionReason}
-          </Text>
-        )}
-      </Stack>
-      {request.stale && (
-        <Badge alignSelf="start" colorPalette="red" data-testid="release-setting-request-stale">
-          {copy.adminReleaseSettingRequestStale}
-        </Badge>
-      )}
-      {request.status === 'pending' &&
-        (actions.own ? (
-          <Stack gap="2">
-            <Text fontSize="sm" color="fg.muted">
-              {copy.adminReleaseSettingRequestOwn}
-            </Text>
-            <Button
-              alignSelf="start"
-              size="sm"
-              variant="outline"
-              loading={retract.isPending}
-              disabled={!actions.canRetract || loading}
-              onClick={onRetract}
-              data-testid="release-setting-request-retract"
-            >
-              {copy.adminReleaseSettingRetract}
-            </Button>
-          </Stack>
-        ) : (
-          <Stack gap="2">
-            {actions.canApprove && <SettingApplyNotice settingKey={request.key} decision />}
-            <Field.Root invalid={reasonError !== undefined} required>
-              <Field.Label>{copy.adminReleaseSettingRequestDecisionReason}</Field.Label>
-              <Textarea
-                rows={2}
-                value={reason}
-                onChange={(event) => setHeld({ reason: event.target.value })}
-                data-testid="release-setting-request-reason"
-              />
-              {reasonError !== undefined && <Field.ErrorText>{reasonError}</Field.ErrorText>}
-            </Field.Root>
-            <HStack gap="2" flexWrap="wrap">
-              <Button
-                size="sm"
-                loading={decide.isPending && decide.variables?.decision === 'approve'}
-                disabled={!actions.canApprove || loading}
-                onClick={() => onDecide('approve')}
-                data-testid="release-setting-request-approve"
-              >
-                {copy.adminReleaseSettingApprove}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                loading={decide.isPending && decide.variables?.decision === 'reject'}
-                disabled={!actions.canReject || loading}
-                onClick={() => onDecide('reject')}
-                data-testid="release-setting-request-reject"
-              >
-                {copy.adminReleaseSettingReject}
-              </Button>
-            </HStack>
-          </Stack>
-        ))}
     </Stack>
   );
 }

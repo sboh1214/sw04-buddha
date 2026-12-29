@@ -37,8 +37,6 @@ export type SellableCell =
   | { kind: 'rejected'; reason: OrderRejectReason }
   /** Every contract in resting sells: '매도 가능 0계약(대기 매도 잠금 K계약)'. */
   | { kind: 'allLocked'; restingSellQty: number }
-  /** The market takes no immediate order now (no 가격 보호 폭): a GTC sell still can. */
-  | { kind: 'noWidth' }
   /** An immediate sell would fill nothing, for this reason. */
   | { kind: 'none'; reason: QuoteStopReason }
   /** It would fill part of the unlocked holding: N contracts for M Coin, stopped for a reason. */
@@ -78,10 +76,9 @@ function trades(status: MarketStatus): boolean {
  * 4. 일시 중단, or a quote refused for the market or the account, is that refusal's name;
  * 5. nothing unlocked is '매도 가능 0계약(대기 매도 잠금 K계약)' — an OPEN market past its close
  *    the worker has not closed yet comes here too, its quote being null, and the lock is real;
- * 6. no quote with something unlocked is a market with no 가격 보호 폭: 즉시 거래 is off, 지정가 on;
- * 7. a quote filling nothing says why (`quoteStopReason`) — 호가 없음, 가격 한도, 자기 체결;
- * 8. one filling part is '일부 수량만 가능' with its figures and its stop;
- * 9. the rest is all of it.
+ * 6. a quote filling nothing says why (`quoteStopReason`) — 호가 없음, 가격 한도, 자기 체결;
+ * 7. one filling part is '일부 수량만 가능' with its figures and its stop;
+ * 8. the rest is all of it.
  * The lock follows 2·3 and is shown in every status: a market closed while held by a ledger
  * failure keeps its resting sells locked (market-close.ts).
  */
@@ -111,10 +108,10 @@ export function sellableView(facts: {
   if (quote !== null && quote.rejectReason !== null && !WALK_REASONS.includes(quote.rejectReason)) {
     return view({ kind: 'rejected', reason: quote.rejectReason });
   }
-  if (contract.unlockedQty === 0) {
+  // The API quotes every contract with something unlocked (`quote` is null for none alone).
+  if (contract.unlockedQty === 0 || quote === null) {
     return view({ kind: 'allLocked', restingSellQty: contract.restingSellQty });
   }
-  if (quote === null) return view({ kind: 'noWidth' });
   if (quote.filledQty === 0) return view({ kind: 'none', reason: quoteStopReason(quote) });
   const amountCoin = parseCoinAmount(quote.filledAmountCoin);
   if (quote.filledQty < contract.unlockedQty) {
@@ -128,7 +125,7 @@ export function sellableView(facts: {
   return view({ kind: 'full', qty: quote.filledQty, amountCoin });
 }
 
-/** A walk's stop as the cell's main line, when it filled nothing (7). */
+/** A walk's stop as the cell's main line, when it filled nothing (6). */
 function noneText(reason: QuoteStopReason): string {
   switch (reason) {
     case 'no_quote':
@@ -140,7 +137,7 @@ function noneText(reason: QuoteStopReason): string {
   }
 }
 
-/** A walk's stop as the small line under '일부 수량만 가능' (8): 호가 부족, 가격 한도, 자기 체결. */
+/** A walk's stop as the small line under '일부 수량만 가능' (7): 호가 부족, 가격 한도, 자기 체결. */
 function partialReasonText(reason: QuoteStopReason): string {
   switch (reason) {
     case 'no_quote':
@@ -172,8 +169,6 @@ export function sellableCellText(cell: SellableCell): { line: string; reason?: s
       return { line: rejectReasonName(cell.reason) };
     case 'allLocked':
       return { line: sellableLine(0, cell.restingSellQty) };
-    case 'noWidth':
-      return { line: copy.orderBlockNoWidth };
     case 'none':
       return { line: noneText(cell.reason) };
     case 'partial':

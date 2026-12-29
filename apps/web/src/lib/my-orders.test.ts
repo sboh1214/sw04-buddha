@@ -25,8 +25,6 @@ import {
   endedCandidates,
   endedManyText,
   endedNotice,
-  joinOrder,
-  joinOrderPages,
   liveRowsOnly,
   noticeOnce,
   orderTimeline,
@@ -37,6 +35,7 @@ import {
   timelineStale,
   withOrderInPages,
 } from './my-orders';
+import { joinOrder, joinOrderPages } from './order-join';
 import { getQueryClient } from './query-client';
 
 /**

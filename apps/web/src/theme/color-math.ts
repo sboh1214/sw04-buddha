@@ -17,7 +17,7 @@ export function channels(hex: string): [number, number, number] {
 }
 
 /** Three 0..255 channels (rounded and clamped) → `#rrggbb`, lower case. */
-export function toHex([red, green, blue]: readonly [number, number, number]): string {
+function toHex([red, green, blue]: readonly [number, number, number]): string {
   const part = (value: number) =>
     Math.round(Math.min(255, Math.max(0, value)))
       .toString(16)
@@ -26,7 +26,7 @@ export function toHex([red, green, blue]: readonly [number, number, number]): st
 }
 
 /** WCAG 2.1 relative luminance. */
-export function luminance(hex: string): number {
+function luminance(hex: string): number {
   const linear = (value: number) => {
     const c = value / 255;
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;

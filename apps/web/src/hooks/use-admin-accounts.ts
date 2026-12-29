@@ -25,7 +25,7 @@ import { useSession } from '@/lib/use-session';
  * 운영자 계정 (#171). Under the `admin` root (`PRIVATE_QUERY_ROOTS`); the list, the record and
  * the grant search share this prefix, so one invalidation refreshes all three.
  */
-export const ADMIN_ACCOUNTS_KEY = ['admin', 'admins'] as const;
+const ADMIN_ACCOUNTS_KEY = ['admin', 'admins'] as const;
 export function useAdminGrantPreview(userId: string | undefined) {
   return useQuery({
     queryKey: [...ADMIN_ACCOUNTS_KEY, 'grant-preview', userId],

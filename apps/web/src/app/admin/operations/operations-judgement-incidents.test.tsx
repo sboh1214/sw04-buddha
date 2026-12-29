@@ -7,7 +7,7 @@ import {
 import { type AdminMarketJudgementIncidentQueueItem } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
-import { AdminMarketJudgementIncidents } from './admin-market-judgement-incidents';
+import { OperationsJudgementIncidents } from './operations-judgement-incidents';
 
 const MARKET = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 const FIRST = 'a1b2c3d4-0000-4000-8000-000000000001';
@@ -29,12 +29,13 @@ const row = (
   requestedAt: '2026-11-30T02:00:00.000Z',
   accountCount: null,
   totalCoin: null,
+  conflicted: false,
   ...fields,
 });
 
 /** The queue as the server answered it, page by page. */
 const drawn = (pages: AdminMarketJudgementIncidentPage[]) =>
-  renderWithQueries(<AdminMarketJudgementIncidents />, [
+  renderWithQueries(<OperationsJudgementIncidents />, [
     [
       ADMIN_MARKET_JUDGEMENT_INCIDENTS_KEY,
       { pages, pageParams: pages.map((_, at) => (at === 0 ? undefined : `c${String(at)}`)) },
@@ -46,7 +47,7 @@ const drawn = (pages: AdminMarketJudgementIncidentPage[]) =>
  * answers — the oldest first (admin-market-judgement-incidents.controller.test.ts) — one row each,
  * the question to its market's admin detail, 더 보기 while a page follows.
  */
-describe('AdminMarketJudgementIncidents', () => {
+describe('OperationsJudgementIncidents', () => {
   it('draws one row per incident in the order answered: status, both results, by nickname, KST', () => {
     const html = drawn([
       {
@@ -64,7 +65,6 @@ describe('AdminMarketJudgementIncidents', () => {
     ]);
     const section = byTestId(html, 'admin-market-judgement-incidents');
     expect(section?.text).toContain(copy.adminMarketJudgementIncidents);
-    expect(section?.attributes.id).toBe('market-judgement-incidents');
     expect(
       testIdsStartingWith(html, 'admin-market-judgement-incident-').filter((id) =>
         /^admin-market-judgement-incident-[0-9a-f-]{36}$/.test(id),
@@ -145,6 +145,16 @@ describe('AdminMarketJudgementIncidents', () => {
     expect(byTestId(html, 'admin-market-judgement-incidents')?.text).toContain(
       copy.adminMarketJudgementCompensationQueueIntro,
     );
+  });
+
+  it('marks a market the admin on screen may not judge (#143)', () => {
+    const html = drawn([
+      { items: [row(FIRST, { conflicted: true }), row(SECOND)], nextCursor: null },
+    ]);
+    expect(byTestId(html, `admin-market-judgement-incident-blocked-${FIRST}`)?.text).toBe(
+      copy.marketConflictBlockedBadge,
+    );
+    expect(byTestId(html, `admin-market-judgement-incident-blocked-${SECOND}`)).toBeUndefined();
   });
 
   it('offers 더 보기 while another page follows', () => {

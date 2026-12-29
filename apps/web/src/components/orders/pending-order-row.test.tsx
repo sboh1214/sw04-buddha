@@ -61,6 +61,9 @@ describe('PendingOrderRow', () => {
     expect(byTestId(html, 'order-row-qty')?.text).toBe('2계약');
     expect(byTestId(html, 'order-row-filled')?.text).toBe('1계약');
     expect(byTestId(html, 'order-row-remaining')?.text).toBe('1계약');
+    // What the rest still locks: 40 × 1 for a buy, the contracts themselves for a sell.
+    expect(byTestId(html, 'order-row-locked')?.text).toBe('40 Coin');
+    expect(byTestId(row({ ...ORDER, side: 'sell' }), 'order-row-locked')?.text).toBe('1계약');
     expect(byTestId(html, 'order-row-avg')?.text).toBe('40.00 Coin');
     expect(byTestId(html, 'order-row-at')?.text).not.toBe('');
     expect(byTestId(html, 'order-row-gtc')?.text).toBe(copy.orderUnfilledGtc);

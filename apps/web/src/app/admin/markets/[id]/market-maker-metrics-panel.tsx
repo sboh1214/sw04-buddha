@@ -18,6 +18,7 @@ import type { AdminMarketMakerMetrics } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import {
   MakerConcentration,
+  MakerCurveFacts,
   MakerDepth,
   MakerRiskFacts,
   MetricsFields,
@@ -34,7 +35,7 @@ export function MarketMakerMetricsFacts({
 }) {
   return (
     <Stack gap="5" data-testid="market-maker-current-metrics">
-      {showOperation && data.operation && <MakerOperation operation={data.operation} />}
+      {showOperation && <MakerOperation operation={data.operation} />}
       <Text fontSize="sm">
         {copy.makerMetricsAsOf}: {formatKst(data.asOf)}
       </Text>
@@ -44,6 +45,7 @@ export function MarketMakerMetricsFacts({
           [copy.marketMakerOpenedVersion, data.openedVersion ?? '—'],
         ]}
       />
+      {data.risk.kind === 'ready' && <MakerCurveFacts {...data} risk={data.risk} />}
       <MakerRiskFacts risk={data.risk} />
       <MakerDepth depth={data.depth} />
       <MakerPeriodFacts period={data.period} />
@@ -72,7 +74,7 @@ export function MarketMakerMetricsPanel({
             loading={query.isFetching}
             onClick={() => void query.refetch()}
           >
-            {copy.retry}
+            {copy.refresh}
           </Button>
         </HStack>
         <Link asChild>

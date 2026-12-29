@@ -4,8 +4,10 @@ import {
   regrantNotAllowedDetailsSchema,
   type RegrantRefusal,
 } from '@buddha/shared';
+import type { Route } from 'next';
 import { copy } from '@/copy';
 import {
+  ApiError,
   type ApplyRegrantResult,
   isApiError,
   isApiUnreachable,
@@ -13,6 +15,7 @@ import {
   type Regrant,
   type RegrantStatus,
 } from './api';
+import { MY_ORDERS_PATH, MY_POSITIONS_PATH } from './my';
 import { type Refusal, refusalOf, restrictionOf, restrictionTermText } from './restriction';
 
 /**
@@ -203,10 +206,19 @@ export function regrantRefusalText(
   }
 }
 
-/** A refusal as the card lists it: the reason, its sentence, and whether a restriction gave it. */
+/**
+ * A refusal as the card lists it: the reason, its sentence, whether a restriction gave it, and for
+ * a waiting order or a held contract the list where the member ends it (N04 §5).
+ */
 export interface RegrantRefusalLine extends Refusal {
   readonly reason: RegrantRefusal;
+  readonly link?: { readonly href: Route; readonly label: string };
 }
+
+const REFUSAL_LINK: Partial<Record<RegrantRefusal, RegrantRefusalLine['link']>> = {
+  live_orders: { href: MY_ORDERS_PATH, label: copy.regrantToOrders },
+  unsettled_positions: { href: MY_POSITIONS_PATH, label: copy.walletHoldingsOpen },
+};
 
 /**
  * What keeps a re-grant from being given now, in the order the server asks them — every one, not
@@ -225,6 +237,7 @@ export function regrantRefusals(
     reason,
     message: regrantRefusalText(reason, status, formatDate, restrictionEndsAt),
     restricted: reason === 'restricted',
+    link: REFUSAL_LINK[reason],
   }));
 }
 
@@ -316,6 +329,15 @@ export function regrantDetailsOf(error: unknown): RegrantStatus | undefined {
 }
 
 /**
+ * Whether a press ended with no word on what it did: no answer came, or a 5xx, which may have
+ * acted first. The re-grant may have been given, so this is no refusal; the request id is kept and
+ * '다시 확인' sends it again (`RegrantPressFailure`).
+ */
+export function regrantOutcomeUnknown(error: unknown): boolean {
+  return isApiUnreachable(error) || (error instanceof ApiError && error.status >= 500);
+}
+
+/**
  * What a refused 재지급 신청 says under the button (role="alert"):
  * - REGRANT_NOT_ALLOWED with its details: every reason from them (`regrantRefusedText`) — the
  *   hook also puts the details in the status's place, and the card lists every reason from them
@@ -327,8 +349,8 @@ export function regrantDetailsOf(error: unknown): RegrantStatus | undefined {
  *   sentence — nothing was given, and the hook asks for the session again;
  * - ONBOARDING_REQUIRED: a step left (a revision asked for the consent again);
  * - UNAUTHENTICATED: the session is gone;
- * - a request that never reached the API, and anything else (the request id is kept for those
- *   that may have acted — no answer, a 5xx — so the next click is answered for this one).
+ * - an unknown outcome (`regrantOutcomeUnknown`): that it could not be confirmed;
+ * - anything else, the common sentence.
  */
 export function regrantFailure(error: unknown, formatDate: (iso: string) => string): Refusal {
   const details = regrantDetailsOf(error);
@@ -341,7 +363,7 @@ export function regrantFailure(error: unknown, formatDate: (iso: string) => stri
   if (isForAnotherAccount(error)) return refusalOf(error, copy.sessionChanged);
   if (isApiError(error, 'ONBOARDING_REQUIRED')) return refusalOf(error, copy.errPostOnboarding);
   if (isApiError(error, 'UNAUTHENTICATED')) return refusalOf(error, copy.errUnauthenticated);
-  if (isApiUnreachable(error)) return refusalOf(error, copy.errNetwork);
+  if (regrantOutcomeUnknown(error)) return refusalOf(error, copy.regrantUnknown);
   return refusalOf(error, copy.errUnknown);
 }
 
@@ -349,10 +371,12 @@ export function regrantFailure(error: unknown, formatDate: (iso: string) => stri
  * A refused 재지급 신청 as the card keeps it under the button: its line (`regrantFailure`) and, for
  * REGRANT_NOT_ALLOWED with its details, the status reading those details became (`readingAt`: the
  * status's `dataUpdatedAt` once the hook wrote them in its place) — null for any other refusal.
+ * `unknown`: whether the re-grant was given is not known, and the card offers '다시 확인'.
  */
 export interface RegrantPressFailure {
   readonly refusal: Refusal;
   readonly readingAt: number | null;
+  readonly unknown: boolean;
 }
 
 /**
@@ -369,6 +393,7 @@ export function regrantPressFailure(
   return {
     refusal: regrantFailure(error, formatDate),
     readingAt: fromDetails ? statusReadAt : null,
+    unknown: regrantOutcomeUnknown(error),
   };
 }
 

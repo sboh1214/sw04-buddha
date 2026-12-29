@@ -18,8 +18,8 @@ export const metadata: Metadata = { title: `${copy.myTitle} | ${copy.appName}` }
  * page told to come back to the MY page they asked for. This layout calls it and so does every
  * MY page: the layout runs only on a hard load or a navigation INTO MY, the page on every
  * navigation to it. A session that ends while a MY screen stays open is that screen's own
- * business until the next navigation, as it was before the move: the lists and the balance draw
- * their signed-out rung (`useSessionEnded`, `profileView`), 설정's cards stay skeletons.
+ * business until the next navigation: the lists and the balance draw their signed-out rung
+ * (`useSessionEnded`, `profileView`), 설정's cards stay skeletons.
  *
  * 관리자 and 로그아웃 live here (`AccountActions`), in one place for every tab: the header has no
  * profile menu (owner decision 2026-10-13).

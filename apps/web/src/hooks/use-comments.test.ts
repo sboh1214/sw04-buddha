@@ -436,7 +436,7 @@ describe('the writes', () => {
     await write.mutate({ parentId: COMMENT, body: '답글', expectedAccountId: 'user-1' });
     expect(commentDraftLandedSince(replyBox, 'user-1', before)).toBe(true);
     expect(commentDraftLandedSince(newBox, 'user-1', before)).toBe(false);
-    // The account that sent it, not another the tab may show by now (Codex review on PR #220).
+    // The account that sent it, not another the tab may show by now.
     expect(commentDraftLandedSince(replyBox, 'user-2', before)).toBe(false);
 
     vi.spyOn(api, 'PUT').mockResolvedValueOnce(answer(published(commentId, null, '고친 댓글')));
@@ -1060,7 +1060,7 @@ describe('the 대댓글 after the first 50 (오너 결정 2026-10-21: 답글 더
     expect(repliesHeld(queryClient)).toEqual([[...replyIds(0, 7), MINE, ...LATER], null]);
   });
 
-  it('a new 대댓글 the read of its thread does not meet before the thread’s end was deleted meanwhile (in another tab): it is not put back (Codex review on PR #220)', async () => {
+  it('a new 대댓글 the read of its thread does not meet before the thread’s end was deleted meanwhile (in another tab): it is not put back', async () => {
     // Its author deleted it in another tab while this tab read the thread: the read reaches the
     // thread's end (no cursor after the second page) without it. That is the server's word, not a
     // read that failed — the pages read are kept, and no 대댓글 shows whose edit and deletion could
@@ -2704,7 +2704,7 @@ describe('a read of the pages on its way when an answer lands', () => {
   }
 });
 
-describe('writes that land while a read toward a place reads (Codex review on PR #220, round 4 — ADR-0074 7-34)', () => {
+describe('writes that land while a read toward a place reads (ADR-0074 7-34)', () => {
   // A new 댓글's read of its page, a new 대댓글's read of its thread and '답글 더 보기' read pages
   // themselves, not through the query, so no write cancels them: what they read can be older than
   // a write that lands meanwhile, and is put in with every such write done again over it.

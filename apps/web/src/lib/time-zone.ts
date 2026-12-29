@@ -156,7 +156,7 @@ export function sameTimeZone(a: string, b: string): boolean {
  * The zone a market time's second line is read in (#22, ADR-0098; ADR-0061 decision 1 item 8,
  * ADR-0093 decision 3 '#22 시간대': both zones, only when they differ): the market's 판정 기준
  * 시간대 when it is another zone than `displayZone`, the one the time is read in. `null` for no
- * second line — no zone set (a market opened before #22), the same zone under any spelling
+ * second line — no zone set (a draft's), the same zone under any spelling
  * (`sameTimeZone`), or one this browser cannot read (`isKnownTimeZone`: stored from a browser with
  * newer tzdata), which it could not format.
  */

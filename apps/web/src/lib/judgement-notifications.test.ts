@@ -159,7 +159,12 @@ describe('the eight sentences (188-1)', () => {
     ).toBe(`첫눈이 올까 잠정 결과: NO · 이의 기한 <${DEADLINE}>`);
     expect(
       judgementCorrectedTitle(
-        { marketTitle: TITLE, result: 'YES', disputeDeadline: DEADLINE, judgementTimeZone: null },
+        {
+          marketTitle: TITLE,
+          result: 'YES',
+          disputeDeadline: DEADLINE,
+          judgementTimeZone: 'Asia/Seoul',
+        },
         marked,
       ),
     ).toBe(`첫눈이 올까 판정 정정 · 잠정 결과: YES · 새 이의 기한 <${DEADLINE}>`);
@@ -286,7 +291,7 @@ describe('a free-text reason (52-15, 188-3)', () => {
       marketTitle: TITLE,
       reason,
       nextReviewAt: NEXT_DAY,
-      judgementTimeZone: null,
+      judgementTimeZone: 'Asia/Seoul',
     });
     expect(judgementDelayedTitle(delayed, formatKst)).toBe(
       `첫눈이 올까 판정 지연 · 다음 검토 2026. 9. 8. 오후 3:00 · 사유: ${reason}`,
@@ -303,7 +308,7 @@ describe('a free-text reason (52-15, 188-3)', () => {
         marketTitle: TITLE,
         reason: `${reason}가`,
         nextReviewAt: NEXT_DAY,
-        judgementTimeZone: null,
+        judgementTimeZone: 'Asia/Seoul',
       }).success,
     ).toBe(false);
     expect(
@@ -321,19 +326,19 @@ describe('the market title', () => {
     const marketTitle = '{market} $& 𝕏';
     expect(
       judgementDelayedTitle(
-        { marketTitle, reason: '$1', nextReviewAt: NEXT_DAY, judgementTimeZone: null },
+        { marketTitle, reason: '$1', nextReviewAt: NEXT_DAY, judgementTimeZone: 'Asia/Seoul' },
         marked,
       ),
     ).toBe(`{market} $& 𝕏 판정 지연 · 다음 검토 <${NEXT_DAY}> · 사유: $1`);
     expect(
       provisionalResultTitle(
-        { marketTitle, result: 'VOID', disputeDeadline: DEADLINE, judgementTimeZone: null },
+        { marketTitle, result: 'VOID', disputeDeadline: DEADLINE, judgementTimeZone: 'Asia/Seoul' },
         marked,
       ),
     ).toBe(`{market} $& 𝕏 잠정 결과: 무효 · 이의 기한 <${DEADLINE}>`);
     expect(
       judgementCorrectedTitle(
-        { marketTitle, result: 'NO', disputeDeadline: DEADLINE, judgementTimeZone: null },
+        { marketTitle, result: 'NO', disputeDeadline: DEADLINE, judgementTimeZone: 'Asia/Seoul' },
         marked,
       ),
     ).toBe(`{market} $& 𝕏 판정 정정 · 잠정 결과: NO · 새 이의 기한 <${DEADLINE}>`);
@@ -342,7 +347,7 @@ describe('the market title', () => {
     );
     expect(
       disputeClosedByCorrectionTitle(
-        { marketTitle, disputeDeadline: DEADLINE, judgementTimeZone: null },
+        { marketTitle, disputeDeadline: DEADLINE, judgementTimeZone: 'Asia/Seoul' },
         marked,
       ),
     ).toBe(`{market} $& 𝕏 판정 이의 정정으로 종결 · 새 이의 기한 <${DEADLINE}>`);

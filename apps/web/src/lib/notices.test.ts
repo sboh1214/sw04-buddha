@@ -367,7 +367,7 @@ describe('the copy', () => {
     expect(titleTooLong('가'.repeat(NOTICE_TITLE_MAX_LENGTH + 1))).toBe(true);
   });
 
-  it('tells the admin that only a pinned notice is public, and no longer that an unpinned one is', () => {
+  it('tells the admin that only a pinned notice is public', () => {
     // Owner decision 2026-10-21: «고정하지 않았거나 푼 공지 → 공개 안 함». The intro is on the list
     // and on the write screen, so it names the list rather than 'here'.
     expect(copy.adminNoticesIntro).toContain('고정한 공지만 누구나 읽을 수 있');

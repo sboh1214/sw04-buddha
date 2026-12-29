@@ -43,7 +43,7 @@ export type JudgingRecordMarket = Pick<
 >;
 type Judgement = Market['judgingRecord']['versions'][number];
 type Pause = Market['judgingRecord']['pauses'][number];
-type PauseNotice = NonNullable<Pause['notices']>[number];
+type PauseNotice = Pause['notices'][number];
 type Correction = NonNullable<Market['judgingRecord']['correction']>;
 
 // The notice and timeline must name the same published source (#461).
@@ -215,20 +215,11 @@ export function MarketJudgingRecord({
               <CorrectionEntry value={record.correction} zone={zone} id={`${testId}-correction`} />
             )}
             {!record || record.versions.length === 0 ? (
-              <Stack gap="2" data-testid={`${testId}-empty`}>
-                {market?.resolvedResult != null && (
-                  <Text>
-                    {copy.judgingResult}: {MARKET_RESULT_LABEL[market.resolvedResult]}
-                  </Text>
-                )}
-                <Text color="fg.muted">
-                  {market?.status === 'cancelled'
-                    ? copy.judgingCancelledNoJudgement
-                    : market?.resolvedResult != null
-                      ? copy.judgingLegacyNoGrounds
-                      : copy.judgingNoVersion}
-                </Text>
-              </Stack>
+              <Text color="fg.muted" data-testid={`${testId}-empty`}>
+                {market?.status === 'cancelled'
+                  ? copy.judgingCancelledNoJudgement
+                  : copy.judgingNoVersion}
+              </Text>
             ) : (
               record.versions.map((version, index) =>
                 index === 0 ? (
@@ -466,7 +457,7 @@ function JudgementEntry({
           {value.description}
         </TextRow>
         <TextRow label={copy.judgingRuleVersion} id={`${id}-rule-version`}>
-          {value.ruleVersion === null ? copy.judgingNoRuleVersion : `v${String(value.ruleVersion)}`}
+          {`v${String(value.ruleVersion)}`}
         </TextRow>
         <TimeRow
           label={copy.judgingPublishedAt}
@@ -599,9 +590,9 @@ export function PauseNoticeTimes({
 }
 
 function PauseEntry({ value, zone, id }: { value: Pause; zone: string | null; id: string }) {
-  // A new pause publishes its note as revision 1 at pausedAt. A legacy pause
-  // may first acquire a public notice much later. Keep the original once.
-  const original = value.notices?.find(
+  // An admin's pause publishes its note as revision 1 at pausedAt. A pause the server made
+  // itself gets its first notice later, if any. Say the pause's own note once.
+  const original = value.notices.find(
     (notice) =>
       notice.revision === 1 && notice.confirmedAt === value.pausedAt && notice.note === value.note,
   );
@@ -618,7 +609,7 @@ function PauseEntry({ value, zone, id }: { value: Pause; zone: string | null; id
           ? copy.pauseReasonTradeCheck
           : PAUSE_REASON_LABEL[value.reason]}
       </TextRow>
-      {value.note !== null && !original && (
+      {!original && (
         <TextRow label={copy.judgingPauseNote} id={`${id}-note`}>
           {value.note}
         </TextRow>
@@ -632,7 +623,7 @@ function PauseEntry({ value, zone, id }: { value: Pause; zone: string | null; id
           id={`${id}-result-published`}
         />
       )}
-      {value.notices?.map((notice) => {
+      {value.notices.map((notice) => {
         const noticeId = `${id}-notice-${String(notice.revision)}`;
         return (
           <Fragment key={notice.revision}>

@@ -24,7 +24,7 @@ import {
   debouncer,
   digitsOf,
   initialOrderInput,
-  noWidthRefusal,
+  nextInput,
   orderBlock,
   orderPanelReducer,
   orderTermsOf,
@@ -201,6 +201,40 @@ describe('the input (ADR-0140 결정 2-18: digits only, in range, one place)', (
   });
 });
 
+describe('nextInput: a new choice clears what was typed for the old one (plan 02 §6.1)', () => {
+  const typed = input({ kind: 'gtc', size: 'qty', qty: '7', budget: '', limit: '42' });
+
+  it('keeps the draft while no choice changes', () => {
+    expect(nextInput(typed, {})).toEqual(typed);
+    expect(nextInput(typed, { outcome: typed.outcome, side: typed.side })).toEqual(typed);
+    expect(nextInput(typed, { qty: '8' })).toEqual({ ...typed, qty: '8' });
+  });
+
+  it('clears price, amount and quantity for another contract or direction', () => {
+    const other = typed.outcome === 'YES' ? 'NO' : 'YES';
+    const cleared = { ...typed, qty: '', budget: '', limit: '' };
+    expect(nextInput(typed, { outcome: other })).toEqual({ ...cleared, outcome: other });
+    expect(nextInput(typed, { side: 'sell' })).toEqual({ ...cleared, side: 'sell' });
+    // What comes with the choice itself stands.
+    expect(nextInput(typed, { side: 'sell', limit: '61' })).toEqual({
+      ...cleared,
+      side: 'sell',
+      limit: '61',
+    });
+  });
+
+  it('clears only what the other kind or size has no place for', () => {
+    expect(nextInput(typed, { kind: 'ioc' })).toEqual({ ...typed, kind: 'ioc', limit: '' });
+    const byQty = input({ kind: 'ioc', size: 'qty', qty: '7', budget: '', limit: '' });
+    expect(nextInput(byQty, { kind: 'gtc' })).toEqual({ ...byQty, kind: 'gtc' });
+    const byBudget = nextInput(byQty, { size: 'budget' });
+    expect(byBudget).toEqual({ ...byQty, size: 'budget', qty: '' });
+    const budget = nextInput(byBudget, { budget: '400' });
+    expect(nextInput(budget, { size: 'qty' })).toEqual({ ...byQty, qty: '' });
+    expect(nextInput(budget, { kind: 'gtc' })).toEqual({ ...byQty, kind: 'gtc', qty: '' });
+  });
+});
+
 describe('quoteBodyOf: no account, no request id', () => {
   it('leaves an immediate order without a limit (the server narrows 99 or 1)', () => {
     expect(quoteBodyOf(terms())).toEqual({
@@ -339,12 +373,6 @@ describe('placeOutcomeOf: what an answer settles (ADR-0140 결정 2-5)', () => {
       });
       expect(placeOutcomeOf(apiError(404, 'NOT_FOUND'), phase)).toMatchObject({ next: 'failed' });
     }
-    expect(
-      placeOutcomeOf(
-        apiError(409, 'ORDER_INTAKE_CLOSED', [{ path: ['priceProtection'], message: 'undecided' }]),
-        'first',
-      ),
-    ).toEqual({ next: 'failed', failure: { code: 'ORDER_INTAKE_CLOSED', noWidth: true } });
   });
 
   it('settles a first send’s guard refusals, and keeps an unknown one’s request', () => {
@@ -405,16 +433,6 @@ describe('placeOutcomeOf: what an answer settles (ADR-0140 결정 2-5)', () => {
       next: 'failed',
       failure: { code: 'FORBIDDEN' },
     });
-  });
-
-  it('knows the no-width refusal by its path', () => {
-    expect(
-      noWidthRefusal(
-        apiError(409, 'ORDER_INTAKE_CLOSED', [{ path: ['priceProtection'], message: 'undecided' }]),
-      ),
-    ).toBe(true);
-    expect(noWidthRefusal(apiError(409, 'ORDER_INTAKE_CLOSED'))).toBe(false);
-    expect(noWidthRefusal(new Error('x'))).toBe(false);
   });
 });
 
@@ -564,26 +582,22 @@ describe('orderPanelReducer: the steps (ADR-0140 결정 2-2)', () => {
     }
   });
 
-  it('picks a limit only, retaining the contract, side and typed size without confirmation (#452)', () => {
+  it('takes a book price as a 지정가 of the side that trades with it, without confirmation (#452)', () => {
     for (const sheet of [false, true]) {
       for (const side of ['buy', 'sell'] as const) {
         const current = {
           ...editing,
-          input: input({
-            outcome: 'NO',
-            kind: 'ioc',
-            side,
-            qty: '7',
-            budget: '400',
-            size: 'budget',
-          }),
+          input: input({ outcome: 'NO', kind: 'ioc', side, qty: '7', limit: '' }),
         };
-        const picked = orderPanelReducer(current, {
-          type: 'bookPrice',
-          outcome: 'NO',
-          priceCoin: 42,
-          sheet,
-        });
+        const pick = (pressed: 'buy' | 'sell') =>
+          orderPanelReducer(current, {
+            type: 'bookPrice',
+            outcome: 'NO',
+            side: pressed,
+            priceCoin: 42,
+            sheet,
+          });
+        const picked = pick(side);
         expect(picked.input).toEqual({ ...current.input, kind: 'gtc', limit: '42' });
         expect(picked.step).toEqual({ name: 'editing' });
         expect(picked.sheet.open).toBe(sheet);
@@ -591,12 +605,36 @@ describe('orderPanelReducer: the steps (ADR-0140 결정 2-2)', () => {
           ok: true,
           terms: { outcome: 'NO', side, timeInForce: 'gtc', qty: 7, limitPriceCoin: 42 },
         });
+        // The other side of the book is the other direction: the quantity typed for this one goes.
+        const turned = side === 'buy' ? 'sell' : 'buy';
+        expect(pick(turned).input).toEqual({
+          ...current.input,
+          side: turned,
+          kind: 'gtc',
+          qty: '',
+          limit: '42',
+        });
       }
     }
+    // A budget has no place in a 지정가.
+    const budget = {
+      ...editing,
+      input: input({ side: 'buy', size: 'budget', qty: '', budget: '400' }),
+    };
+    expect(
+      orderPanelReducer(budget, {
+        type: 'bookPrice',
+        outcome: budget.input.outcome,
+        side: 'buy',
+        priceCoin: 42,
+        sheet: false,
+      }).input,
+    ).toMatchObject({ kind: 'gtc', size: 'qty', qty: '', budget: '', limit: '42' });
     const visitor = orderPanelReducer(editing, { type: 'signIn' });
     const action = {
       type: 'bookPrice',
       outcome: editing.input.outcome,
+      side: 'buy',
       priceCoin: 61,
       sheet: true,
     } as const;
@@ -606,10 +644,36 @@ describe('orderPanelReducer: the steps (ADR-0140 결정 2-2)', () => {
     expect(orderPanelReducer(picked, { ...action, priceCoin: 62 }).input.limit).toBe('62');
   });
 
+  it('says a book price switched 즉시 거래 to 지정가 until the next edit or step', () => {
+    const ioc = { ...editing, input: input({ kind: 'ioc' }) };
+    const action = {
+      type: 'bookPrice',
+      outcome: ioc.input.outcome,
+      side: 'buy',
+      priceCoin: 61,
+      sheet: false,
+    } as const;
+    const picked = orderPanelReducer(ioc, action);
+    expect(picked.switchedToLimit).toBe(true);
+    // Another price of the same switched order, not a new 지정가 the member chose.
+    expect(orderPanelReducer(picked, { ...action, priceCoin: 62 }).switchedToLimit).toBe(true);
+    const gtc = { ...editing, input: input({ kind: 'gtc', limit: '50' }) };
+    expect(orderPanelReducer(gtc, action).switchedToLimit).toBe(false);
+    for (const next of [
+      { type: 'edit', patch: { qty: '3' } },
+      { type: 'openSheet', outcome: 'NO' },
+      { type: 'openSell', outcome: 'YES', sheet: false },
+      { type: 'openConfirm', frozen: frozen(), requestId: ID_A, accountId: ACCOUNT },
+      { type: 'restore', input: input({ kind: 'gtc', limit: '40' }), openSheet: false },
+    ] as const)
+      expect(orderPanelReducer(picked, next).switchedToLimit, next.type).toBe(false);
+  });
+
   it('ignores stale contract rows, invalid prices and picks during confirmation or submission', () => {
     const action = {
       type: 'bookPrice',
       outcome: editing.input.outcome,
+      side: 'buy',
       priceCoin: 41,
       sheet: true,
     } as const;
@@ -639,6 +703,33 @@ describe('orderPanelReducer: the steps (ADR-0140 결정 2-2)', () => {
         attempt: 'a',
       }),
     ).toBe(placed);
+  });
+
+  it('goes back to the market from a result: the sheet closes and the next price is taken', () => {
+    const placed = orderPanelReducer(
+      orderPanelReducer(sent, { type: 'openSheet', outcome: 'YES' }),
+      { type: 'placed', requestId: ID_A, order: order(), replayed: false },
+    );
+    expect(placed).toMatchObject({ step: { name: 'result' }, sheet: { open: true } });
+    const price = {
+      type: 'bookPrice',
+      outcome: placed.input.outcome,
+      side: 'buy',
+      priceCoin: 41,
+      sheet: true,
+    } as const;
+    // The sheet's own 닫기 keeps the result, which no price undoes.
+    const closed = orderPanelReducer(placed, { type: 'closeSheet' });
+    expect(orderPanelReducer(closed, price)).toBe(closed);
+    const back = orderPanelReducer(placed, { type: 'backToMarket' });
+    expect(back).toMatchObject({ step: { name: 'editing' }, sheet: { open: false } });
+    expect(orderPanelReducer(back, price)).toMatchObject({
+      input: { kind: 'gtc', limit: '41' },
+      sheet: { open: true },
+    });
+    // Nothing else has a result to leave.
+    for (const state of [editing, confirm, sent])
+      expect(orderPanelReducer(state, { type: 'backToMarket' })).toBe(state);
   });
 
   it('ends a first send’s refusal, and reads back an unknown one with the same request', () => {
@@ -917,7 +1008,6 @@ describe('orderBlock: the line that keeps 주문 확인 off (ADR-0140 결정 2-9
   const facts = {
     input: input(),
     quote: undefined,
-    noWidth: false,
     bestOpposite: 60,
     account: null,
     unlockedQty: undefined,
@@ -925,15 +1015,8 @@ describe('orderBlock: the line that keeps 주문 확인 off (ADR-0140 결정 2-9
   const none = quote({ filledQty: 0, filledAmountCoin: '0', status: 'rejected' });
 
   it('names the account first (D13)', () => {
-    expect(orderBlock({ ...facts, account: 'admin', noWidth: true })).toBe('admin');
+    expect(orderBlock({ ...facts, account: 'admin' })).toBe('admin');
     expect(orderBlock({ ...facts, account: 'restricted' })).toBe('restricted');
-  });
-
-  it('blocks an IOC on a market with no width, never a GTC', () => {
-    expect(orderBlock({ ...facts, noWidth: true })).toBe('no_width');
-    expect(
-      orderBlock({ ...facts, input: input({ kind: 'gtc', limit: '40' }), noWidth: true }),
-    ).toBe(null);
   });
 
   it('says 호가 없음 from the book before a quote, then follows the quote', () => {
@@ -1015,6 +1098,8 @@ describe('the book beside the panel (D2, D7)', () => {
   };
   const bookOf = (first: OrderBookContract): OrderBook => ({
     marketId: '22222222-2222-4222-8222-222222222222',
+    readStartedAt: '2026-12-01T00:00:00.000Z',
+    asOf: '2026-12-01T00:00:00.000Z',
     marketRejectReason: null,
     contracts: [first, no],
   });
@@ -1184,8 +1269,13 @@ describe('a holding’s sell entry (#67, ADR-0142; ADR-0135 F6)', () => {
     const column = orderPanelReducer(editing, { type: 'openSell', outcome: 'YES', sheet: false });
     expect(column.input).toMatchObject({ outcome: 'YES', side: 'sell' });
     expect(column.sheet.open).toBe(false);
-    // The quantity is not filled in: only the contract and the direction were chosen.
-    expect(column.input.qty).toBe(editing.input.qty);
+    // The quantity is not filled in, and the one typed for the buy does not become a sale's.
+    expect(editing.input.qty).not.toBe('');
+    expect(column.input.qty).toBe('');
+    // The same choice again leaves the draft.
+    const typed = orderPanelReducer(column, { type: 'edit', patch: { qty: '2' } });
+    const again = orderPanelReducer(typed, { type: 'openSell', outcome: 'YES', sheet: false });
+    expect(again.input).toEqual(typed.input);
   });
 
   it('follows `openSheet`’s rules: 확인 goes back to 입력, a request in flight keeps its terms', () => {
@@ -1250,7 +1340,6 @@ describe('quoteStopReason: one mapping for the panel and MY’s 매도 가능 (#
   const facts = {
     input: input(),
     quote: undefined,
-    noWidth: false,
     bestOpposite: 60,
     account: null,
     unlockedQty: undefined,

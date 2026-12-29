@@ -166,7 +166,7 @@ describe('HoldingRow', () => {
     expect(byTestId(pending, 'position-sell')?.attributes.disabled).toBe('');
   });
 
-  it('keeps 매도 on for an all-locked and a no-width holding: the panel says what is possible', () => {
+  it('keeps 매도 on for an all-locked holding: the panel says what is possible', () => {
     const allLocked = row(HELD, {
       sellable: {
         state: 'ready',
@@ -176,11 +176,6 @@ describe('HoldingRow', () => {
     expect(byTestId(allLocked, 'position-sell')?.attributes.href).toBeDefined();
     expect(text(allLocked, 'position-sellable')).toBe('매도 가능 0계약(대기 매도 잠금 2계약)');
     expect(text(allLocked, 'position-locked')).toBe('2계약');
-    const noWidth = row(HELD, {
-      sellable: { state: 'ready', contract: contract({ quote: null }) },
-    });
-    expect(byTestId(noWidth, 'position-sell')?.attributes.href).toBeDefined();
-    expect(text(noWidth, 'position-sellable')).toBe(copy.orderBlockNoWidth);
   });
 
   /** The element a '매도' turned off points at, and that it sits in the row's 매도 가능 cell. */

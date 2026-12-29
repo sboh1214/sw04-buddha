@@ -14,7 +14,6 @@ export const api = createApiClient({ baseUrl: '', credentials: 'include' });
  * renamed or dropped schema has to break in this file rather than in every screen that named it.
  */
 export type Me = components['schemas']['Me'];
-export type LinkedAccount = components['schemas']['LinkedAccount'];
 /**
  * 본인확인 (ADR-0070): the verified number, real name and time — `Me.verification`, and the answer
  * to the confirmation and to `PUT /me/real-name`.
@@ -48,16 +47,13 @@ export type AnswerInterestsStepBody = components['schemas']['AnswerInterestsStep
 export type SetInterestCategoriesBody = components['schemas']['SetInterestCategoriesBody'];
 export type LedgerEntry = components['schemas']['LedgerEntry'];
 export type Payment = components['schemas']['Payment'];
-export type Balance = components['schemas']['Balance'];
 export type AdminUser = components['schemas']['AdminUser'];
 export type TradingAnomalyReport = components['schemas']['TradingAnomalyReport'];
 export type TradingAnomalyCandidate = components['schemas']['TradingAnomalyCandidate'];
 export type AdminTreasury = components['schemas']['AdminTreasury'];
-export type TreasuryIssueRequest = components['schemas']['TreasuryIssueRequest'];
 export type TreasuryIssueWrite = components['schemas']['TreasuryIssueWrite'];
 export type TreasuryIssuance = components['schemas']['TreasuryIssuance'];
 export type AdminMarketMaker = components['schemas']['AdminMarketMaker'];
-export type MarketMakerControlRequest = components['schemas']['MarketMakerControlRequest'];
 export type MarketMakerControlWrite = components['schemas']['MarketMakerControlWrite'];
 export type MarketMakerControlExecution = components['schemas']['MarketMakerControlExecution'];
 export type AdminMarketMakerMetrics = components['schemas']['AdminMarketMakerMetrics'];
@@ -67,7 +63,6 @@ export type AdminMarketMakerMetricsOverview =
   components['schemas']['AdminMarketMakerMetricsOverview'];
 export type ReconciliationResult = components['schemas']['ReconciliationResult'];
 export type ReconciliationHoldDetail = components['schemas']['ReconciliationHoldDetail'];
-export type ReconciliationRecoveryRequest = components['schemas']['ReconciliationRecoveryRequest'];
 export type ReconciliationRun = components['schemas']['ReconciliationRun'];
 export type ReconciliationCorrectionDetail =
   components['schemas']['ReconciliationCorrectionDetail'];
@@ -88,10 +83,28 @@ export type Market = components['schemas']['Market'] & {
   /** Client-only: the public detail returned NOT_FOUND after this row was read. */
   publicReadRejected?: boolean;
 };
-/** A list row — `GET /markets` and `GET /admin/markets` — and what a market card draws. */
+/** A list row of `GET /markets`. */
 export type MarketSummary = components['schemas']['MarketSummary'];
+/** A list row of `GET /admin/markets`, a draft among them: it may have no scheduled open yet. */
+export type AdminMarketSummary = components['schemas']['AdminMarketSummary'];
+/** What a market card draws: a public row, or an admin's preview of a draft. */
+export type MarketCardRow = Omit<MarketSummary, 'scheduledOpenAt'> &
+  Pick<AdminMarketSummary, 'scheduledOpenAt'>;
 export type HomeMarkets = components['schemas']['HomeMarkets'];
 export type AdminMarket = components['schemas']['AdminMarket'];
+/**
+ * The terms every public market has and a draft may still lack, as the admin's previews draw a
+ * draft through the public detail's own components.
+ */
+export type PreviewTerms = Pick<
+  AdminMarket,
+  | 'description'
+  | 'eventDeadline'
+  | 'longDelayDays'
+  | 'scheduledOpenAt'
+  | 'scheduledJudgementAt'
+  | 'judgementTimeZone'
+>;
 /** One of a market's 관련 시장 on the admin detail (#65): the list row, who linked it and when. */
 export type AdminRelatedMarket = components['schemas']['AdminRelatedMarket'];
 /**
@@ -114,16 +127,14 @@ export type MarketReviewLogEntry = components['schemas']['MarketReviewLogEntry']
 export type AdminMarketReviewItem = components['schemas']['AdminMarketReviewItem'];
 /**
  * 시드 시장 일괄 개장 (ADR-0213): the summary (`GET /admin/seed-opening` — the counts by state, what
- * the excluded ones miss, the creators and the batches), one batch, one seed market the tool takes
- * by state (ADR-0227: an unedited seed draft, or a seed 개장 예정 market of a seed before it), one
- * pending review of a batch, and each write's body and per-market result.
+ * the excluded ones miss and the batches), one batch, one seed market the tool takes by state
+ * (ADR-0227: an unedited seed draft), one pending review of a batch, and each write's per-market
+ * result.
  */
 export type AdminSeedOpening = components['schemas']['AdminSeedOpening'];
 export type AdminSeedOpeningBatch = components['schemas']['AdminSeedOpeningBatch'];
 export type AdminSeedOpeningCandidate = components['schemas']['AdminSeedOpeningCandidate'];
 export type AdminSeedOpeningReview = components['schemas']['AdminSeedOpeningReview'];
-export type PrepareSeedOpeningBody = components['schemas']['PrepareSeedOpeningBody'];
-export type ApproveSeedOpeningBody = components['schemas']['ApproveSeedOpeningBody'];
 export type SeedOpeningPrepareResult = components['schemas']['SeedOpeningPrepareResult'];
 export type SeedOpeningApproveResult = components['schemas']['SeedOpeningApproveResult'];
 export type SeedOpeningError = components['schemas']['SeedOpeningError'];
@@ -131,45 +142,25 @@ export type SeedOpeningError = components['schemas']['SeedOpeningError'];
  * 규칙 버전과 보충 (#80, ADR-0101): one rule version as the public detail lists it
  * (`Market.ruleVersions`: its full text, changed items, reason and time) and as the admin's
  * (`AdminMarket.ruleVersions`, with who asked for it and made it and the 정산 영향 검토), a version's
- * full text, `AdminMarket.supplement` — the waiting request and one entry of its log — a row of the
- * 규칙 보충 대기 queue (`GET /admin/market-supplements`) and a request's 보충 문구.
+ * full text, the waiting request and one log entry of `AdminMarket.supplement`, a row of the
+ * 규칙 보충 승인 대기 queue (`GET /admin/market-supplements`) and a request's 보충 문구.
  */
 export type MarketRuleVersion = components['schemas']['MarketRuleVersion'];
 export type AdminRuleVersion = components['schemas']['AdminRuleVersion'];
 export type MarketRuleContent = components['schemas']['MarketRuleContent'];
-export type AdminMarketSupplement = components['schemas']['AdminMarketSupplement'];
 export type MarketSupplementPending = components['schemas']['MarketSupplementPending'];
 export type MarketSupplementLogEntry = components['schemas']['MarketSupplementLogEntry'];
 export type AdminMarketSupplementItem = components['schemas']['AdminMarketSupplementItem'];
 export type MarketSupplementChanges = components['schemas']['MarketSupplementChanges'];
-/**
- * 거래 일시 중단·재개·조기 마감 (#114, ADR-0102): `AdminMarket.pause` — every pause, the next-path
- * request waiting on the market and one entry of their log — one pause, and a row of the 일시 중단
- * 결정 대기 queue (`GET /admin/market-pause-decisions`).
- */
-export type AdminMarketPauseState = components['schemas']['AdminMarketPauseState'];
+/** 거래 일시 중단·재개·조기 마감 (#114, ADR-0102): one pause of `AdminMarket.pause`. */
 export type AdminMarketPause = components['schemas']['AdminMarketPause'];
-export type MarketPauseDecisionPending = components['schemas']['MarketPauseDecisionPending'];
-export type MarketPauseDecisionLogEntry = components['schemas']['MarketPauseDecisionLogEntry'];
-export type AdminMarketPauseDecisionItem = components['schemas']['AdminMarketPauseDecisionItem'];
 /**
- * 시장 취소 (#20, ADR-0117): `AdminMarket.cancel` — the cancel request waiting on a SCHEDULED market
- * and every request of the market — one request, one entry of the log, and a row of the 시장 취소
- * 대기 queue (`GET /admin/market-cancel-requests`).
+ * 판정 등록과 승인 (#152, ADR-0103): the parts of `AdminMarket.judgement` — one judgement (the current
+ * one, or a version a correction replaced: #176, ADR-0105), a registration waiting and one entry of
+ * the log, what a correction's registration says (`correction`: the version it replaces, its reason
+ * and the accepted disputes registered with it), a source as a judgement names it, the
+ * registration's body and a row of the 판정 승인 대기 queue (`GET /admin/market-judgements`).
  */
-export type AdminMarketCancelState = components['schemas']['AdminMarketCancelState'];
-export type MarketCancelRequest = components['schemas']['MarketCancelRequest'];
-export type MarketCancelLogEntry = components['schemas']['MarketCancelLogEntry'];
-export type AdminMarketCancelItem = components['schemas']['AdminMarketCancelItem'];
-/**
- * 판정 등록과 별도 검토자 승인 (#152, ADR-0103): `AdminMarket.judgement` — the current judgement,
- * the versions a correction replaced (`history`, #176, ADR-0105), the registration waiting on the
- * market and every registration — one judgement, a registration waiting and one entry of the log,
- * what a correction's registration says (`correction`: the version it replaces, its reason and
- * the accepted disputes registered with it), a source as a judgement names it, the registration's
- * body and a row of the 판정 승인 대기 queue (`GET /admin/market-judgements`).
- */
-export type AdminMarketJudgementState = components['schemas']['AdminMarketJudgementState'];
 export type AdminMarketJudgement = components['schemas']['AdminMarketJudgement'];
 export type MarketJudgementPending = components['schemas']['MarketJudgementPending'];
 export type MarketJudgementLogEntry = components['schemas']['MarketJudgementLogEntry'];
@@ -178,49 +169,35 @@ export type JudgementSource = components['schemas']['JudgementSource'];
 export type RegisterJudgementBody = components['schemas']['RegisterJudgementBody'];
 export type AdminMarketJudgementQueueItem = components['schemas']['AdminMarketJudgementQueueItem'];
 /**
- * 판정 오류 사건 (#144, ADR-0165): the admin detail's state (`AdminMarket.judgementIncident` — the
- * waiting incident, the confirmed one and the log) and a row of the 판정 오류 사건 검토 대기 queue
+ * 판정 오류 사건 (#144, ADR-0165): the waiting incident of the admin detail's state
+ * (`AdminMarket.judgementIncident`) and a row of the 판정 오류 사건 검토 대기 queue
  * (`GET /admin/market-judgement-incidents`); the public 판정 정정 (`Market.judgingRecord.correction`).
  */
-export type AdminMarketJudgementIncident = components['schemas']['AdminMarketJudgementIncident'];
 export type MarketJudgementIncidentPending =
   components['schemas']['MarketJudgementIncidentPending'];
-export type MarketJudgementIncidentConfirmed =
-  components['schemas']['MarketJudgementIncidentConfirmed'];
-export type MarketJudgementIncidentLogEntry =
-  components['schemas']['MarketJudgementIncidentLogEntry'];
 export type AdminMarketJudgementIncidentQueueItem =
   components['schemas']['AdminMarketJudgementIncidentQueueItem'];
 export type PublicMarketJudgementCorrection =
   components['schemas']['PublicMarketJudgementCorrection'];
 /**
- * 판정 오류 보상 (#144 part 2, ADR-0166): the admin detail's state
- * (`AdminMarket.judgementIncident.compensation` — the preview, the waiting request, the payout and
- * the log) and a row of its recipients list (`GET /admin/markets/:id/judgement-compensations/
- * recipients`, admins only); the public figures are `PublicMarketJudgementCorrection.compensation`.
+ * 판정 오류 보상 (#144 part 2, ADR-0166): the waiting request of the admin detail's state
+ * (`AdminMarket.judgementIncident.compensation`) and a row of its recipients list
+ * (`GET /admin/markets/:id/judgement-compensations/recipients`, admins only); the public figures
+ * are `PublicMarketJudgementCorrection.compensation`.
  */
-export type AdminMarketJudgementCompensation =
-  components['schemas']['AdminMarketJudgementCompensation'];
 export type MarketJudgementCompensationPending =
   components['schemas']['MarketJudgementCompensationPending'];
-export type MarketJudgementCompensationPaid =
-  components['schemas']['MarketJudgementCompensationPaid'];
-export type MarketJudgementCompensationLogEntry =
-  components['schemas']['MarketJudgementCompensationLogEntry'];
 export type AdminJudgementCompensationRecipient =
   components['schemas']['AdminJudgementCompensationRecipient'];
 /**
  * 운영 대기열 (#145, ADR-0163): a row of 마감 예정 (`GET /admin/operations/closing`), of 판정 대기·지연
  * (`…/judgements`, with its current-episode delay record) and of 정산 실패 (`…/failures`: a failed
- * payout, a 처리 멈춤 or a failed bot recall, told apart by `kind`), and the 정산 다시 시도 body and
- * answer (`POST /admin/markets/:id/settlement-retries`: `settled` or `failed`, 145-7).
+ * payout, a 처리 멈춤 or a failed bot recall, told apart by `kind`), and the 정산 다시 시도 answer
+ * (`POST /admin/markets/:id/settlement-retries`: `settled` or `failed`, 145-7).
  */
 export type AdminClosingMarket = components['schemas']['AdminClosingMarket'];
 export type AdminAwaitingJudgementMarket = components['schemas']['AdminAwaitingJudgementMarket'];
-export type AdminOperationsJudgementDelay = components['schemas']['AdminOperationsJudgementDelay'];
 export type AdminOperationsFailure = components['schemas']['AdminOperationsFailure'];
-export type AdminOperationsSettlement = components['schemas']['AdminOperationsSettlement'];
-export type AdminSettlementRetryBody = components['schemas']['AdminSettlementRetryBody'];
 export type AdminSettlementRetryResult = components['schemas']['AdminSettlementRetryResult'];
 /**
  * 시장별 작업 이력 (#145 part 2, ADR-0164): one entry of `GET /admin/markets/:id/work-history` — an
@@ -235,16 +212,11 @@ export type AdminCategoryRef = components['schemas']['AdminCategoryRef'];
 /**
  * 판정 지연 기록 (#142, ADR-0106): the current record as every detail reads it while the market reads
  * '판정 지연' (`Market.judgementDelay`: the reason, the next review time and whether it has passed —
- * nobody's name, no record time), one record as the admin's history lists it
- * (`AdminMarket.judgementDelays`, newest first, with who recorded it, when and on what) and the
- * record's body.
+ * nobody's name, no record time) and one record as the admin's history lists it
+ * (`AdminMarket.judgementDelays`, newest first, with who recorded it, when and on what).
  */
 export type MarketJudgementDelay = components['schemas']['MarketJudgementDelay'];
 export type AdminJudgementDelay = components['schemas']['AdminJudgementDelay'];
-export type RecordJudgementDelayBody = components['schemas']['RecordJudgementDelayBody'];
-/** One row of `AdminMarket.settlementSteps` (ADR-0046): a judged market's settlement step. */
-export type AdminSettlementStep = components['schemas']['AdminSettlementStep'];
-export type MarketEvent = components['schemas']['MarketEvent'];
 export type Category = components['schemas']['Category'];
 /**
  * 카테고리 관리 (#17, ADR-0093) for admins: a row of `GET /admin/categories` (hidden ones too, with
@@ -309,8 +281,6 @@ export type UpdatePriceAlertBody = components['schemas']['UpdatePriceAlertBody']
 export type PriceAlertRule = components['schemas']['PriceAlertRule'];
 /** One row of `GET /me/watchlist` (#146): the market card's row and the watch's switch. */
 export type WatchlistItem = components['schemas']['WatchlistItem'];
-/** The meta of a `GET /me/watchlist` page (#146): the cursor and the rule in force. */
-export type WatchlistPageMeta = components['schemas']['WatchlistPageMeta'];
 /** One term of the recent searches (#15, ADR-0066): `GET /me/search-history` and its writes. */
 export type RecentSearch = components['schemas']['RecentSearch'];
 /** `POST /me/search-history`: the submitted term and the account on screen (ADR-0066). */
@@ -355,11 +325,10 @@ export type UpdateLikeBody = components['schemas']['UpdateLikeBody'];
 export type MyPostLikes = components['schemas']['MyPostLikes'];
 /**
  * 공개 프로필 (#41, ADR-0078): what `GET /profiles/:publicId` answers of a member — the public face
- * (`ProfileMember`, the `member` face of PostAuthor), the 소개, the interest categories with their
- * parents, the month joined and the three counts — and the body of `PUT /me/bio`.
+ * (the `member` face of PostAuthor), the 소개, the interest categories with their parents, the month
+ * joined and the three counts — one of those categories, and the body of `PUT /me/bio`.
  */
 export type PublicProfile = components['schemas']['PublicProfile'];
-export type ProfileMember = components['schemas']['ProfileMember'];
 export type ProfileInterestCategory = components['schemas']['ProfileInterestCategory'];
 export type UpdateBioBody = components['schemas']['UpdateBioBody'];
 /** `POST /me/profile-image/delete` (#141, ADR-0079): the account the screen shows. */
@@ -369,13 +338,11 @@ export type DeleteProfileImageBody = components['schemas']['DeleteProfileImageBo
  * the comment, its post as the public sees it and its market; the 글 tab's items are
  * `PostSummary`), and MY '내 글''s items (`GET /me/posts`, `/me/comments`), which add `hidden` —
  * the mark and the reason of an operator's hiding, the member's alone (#45-5): a report reason
- * (`ReportReason`, #45-10) and the operator's note, if any (owner decision 2026-10-22).
+ * (#45-10) and the operator's note, if any (owner decision 2026-10-22).
  */
 export type AuthoredComment = components['schemas']['AuthoredComment'];
 export type CommentedPost = components['schemas']['CommentedPost'];
 export type HiddenNotice = components['schemas']['HiddenNotice'];
-export type HiddenReason = components['schemas']['HiddenReason'];
-export type ReportReason = components['schemas']['ReportReason'];
 /**
  * The reason an action carries (#139): a report reason, or one of the two only an account
  * restriction takes (이상 거래, 다계정).
@@ -411,8 +378,6 @@ export type AdminPostModeration = components['schemas']['AdminPostModeration'];
 export type AdminPostComment = components['schemas']['AdminPostComment'];
 export type AdminCommentModeration = components['schemas']['AdminCommentModeration'];
 export type AdminUserModeration = components['schemas']['AdminUserModeration'];
-export type AdminPostRevision = components['schemas']['AdminPostRevision'];
-export type AdminCommentRevision = components['schemas']['AdminCommentRevision'];
 export type ModerationTarget = components['schemas']['ModerationTarget'];
 export type ModerationUser = components['schemas']['ModerationUser'];
 export type ModerationItemState = components['schemas']['ModerationItemState'];
@@ -431,20 +396,11 @@ export type ShortenRestrictionBody = components['schemas']['ShortenRestrictionBo
 export type LiftRestrictionBody = components['schemas']['LiftRestrictionBody'];
 export type RestrictionEndChange = components['schemas']['RestrictionEndChange'];
 /**
- * 계정 제한 (#139, ADR-0085): the body of a request to restrict a member's account (one of the
- * owner's eight reasons, the explanation the member reads — required — the term, what it is
- * about, and the operators' memo — optional), one request as operators read it (what it asks, who
- * asked, its decision or its retraction, and what would refuse its approval now — `moot`), the
- * answer of a decision (the request and the restriction as it stands), the body of a decision (the
- * deciding admin's reason) and of a retraction (the screen's admin alone), and another admin's
- * approval as a restriction, its cancellation and each change of its end carry it.
+ * 계정 제한 (#139): the body that restricts a member's account — one of the owner's eight reasons,
+ * the explanation the member reads (required), the term, what it is about and the operators' memo
+ * (optional). A shortening, an early lift and a cancellation take the writing restriction's bodies.
  */
 export type AccountRestrictionBody = components['schemas']['AccountRestrictionBody'];
-export type AccountRestrictionRequest = components['schemas']['AccountRestrictionRequest'];
-export type AccountRestrictionDecision = components['schemas']['AccountRestrictionDecision'];
-export type ApprovalDecisionBody = components['schemas']['ApprovalDecisionBody'];
-export type ApprovalRetractionBody = components['schemas']['ApprovalRetractionBody'];
-export type ModerationApproval = components['schemas']['ModerationApproval'];
 export type DismissReportsBody = components['schemas']['DismissReportsBody'];
 export type DismissedReports = components['schemas']['DismissedReports'];
 /**
@@ -462,21 +418,18 @@ export type AccountClosureResult = components['schemas']['AccountClosureResult']
  * before), and one record of `GET /admin/regrants`.
  */
 export type RegrantStatus = components['schemas']['RegrantStatus'];
-export type RegrantRefusal = components['schemas']['RegrantRefusal'];
 export type Regrant = components['schemas']['Regrant'];
 export type ApplyRegrantResult = components['schemas']['ApplyRegrantResult'];
 export type AdminRegrant = components['schemas']['AdminRegrant'];
 /**
  * 알림함 (#53, ADR-0157): one notification of the member's inbox as `GET /me/notifications` answers
  * it — `InboxNotification`, so the name does not shadow the DOM's global `Notification` — its
- * category, its flat params and its typed target, the unread count (`GET
+ * category, the unread count (`GET
  * /me/notifications/unread-count` and `POST /me/notifications/read-all`; the cap, 100, means "100
  * or more") and a read's answer (the notification as it now stands and the count after it).
  */
 export type InboxNotification = components['schemas']['Notification'];
 export type NotificationCategory = components['schemas']['NotificationCategory'];
-export type NotificationParams = components['schemas']['NotificationParams'];
-export type NotificationTarget = components['schemas']['NotificationTarget'];
 export type NotificationUnreadCount = components['schemas']['NotificationUnreadCount'];
 export type NotificationReadResult = components['schemas']['NotificationReadResult'];
 /**
@@ -509,7 +462,6 @@ export type AdminNoticeRevision = components['schemas']['AdminNoticeRevision'];
 export type AdminPayment = components['schemas']['AdminPayment'];
 /** `POST /admin/payments/{id}/refund`: why the admin refunds (required, audited). */
 export type RefundPaymentBody = components['schemas']['RefundPaymentBody'];
-export type AuditFailure = components['schemas']['AuditFailure'];
 export type CreateMarketBody = components['schemas']['CreateMarketBody'];
 export type UpdateMarketBody = components['schemas']['UpdateMarketBody'];
 /**
@@ -527,18 +479,12 @@ export type ReleaseSettingChange = components['schemas']['ReleaseSettingChange']
 export type ReleaseSettingChangeBody = components['schemas']['ReleaseSettingChangeBody'];
 /** A status and value, before or after a change: `value` is null exactly while `undecided`. */
 export type ReleaseSettingState = components['schemas']['ReleaseSettingState'];
-// 출시 설정 변경의 묶음별 승인 (#331, ADR-0175): the PATCH's answer, a two-admin change request and
-// a decision's answer.
-export type ReleaseSettingChangeResult = components['schemas']['ReleaseSettingChangeResult'];
-export type ReleaseSettingChangeRequest = components['schemas']['ReleaseSettingChangeRequest'];
-export type ReleaseSettingChangeRequestWrite =
-  components['schemas']['ReleaseSettingChangeRequestWrite'];
+/** `POST /admin/release-settings/launch-values`: the 미정 items to set at once, and why. */
+export type ApplyLaunchValuesBody = components['schemas']['ApplyLaunchValuesBody'];
 /** An account that holds the admin role now, with its latest grant (#171). */
 export type AdminAccount = components['schemas']['AdminAccount'];
 // 가입 허용 목록 (#330, ADR-0174): `/admin/signup-allowlist`.
 export type SignupAllowlist = components['schemas']['SignupAllowlist'];
-export type SignupAllowlistClearRequest = components['schemas']['SignupAllowlistClearRequest'];
-export type SignupAllowlistSummary = components['schemas']['SignupAllowlistSummary'];
 /** One admin grant or revoke as recorded: account, admin, reason and time (#171). */
 export type AdminRoleChange = components['schemas']['AdminRoleChange'];
 export type AdminMarketConflictWrite = components['schemas']['AdminMarketConflictWrite'];
@@ -563,21 +509,10 @@ export type AdminAlertDelivery = components['schemas']['AdminAlertDelivery'];
  * `GET /admin/observation-metrics` (#96, ADR-0169; #151, ADR-0170): the six weekly service-wide
  * metrics in one snapshot — 첫 체결 전환, 정산 후 재참여, 유효 토론, 신고 처리 시간, 관심 등록 후
  * 재방문 and 결과 조회, OBSERVATION_WEEKS_SHOWN KST weeks each, newest first — with the instant
- * read (`asOf`), the earliest account (`dataStart`), when the visits began to be collected
- * (`visitsSince`) and the latest Korean date the visit purge may have reached
- * (`visitsPurgedThrough`). Counts and durations only (95-10).
+ * read (`asOf`), the earliest account (`dataStart`) and the latest Korean date the visit purge may
+ * have reached (`visitsPurgedThrough`). Counts and durations only (95-10).
  */
 export type AdminObservationMetrics = components['schemas']['AdminObservationMetrics'];
-export type AdminObservationFirstFillWeek = components['schemas']['AdminObservationFirstFillWeek'];
-export type AdminObservationAfterSettlementWeek =
-  components['schemas']['AdminObservationAfterSettlementWeek'];
-export type AdminObservationDiscussionWeek =
-  components['schemas']['AdminObservationDiscussionWeek'];
-export type AdminObservationReportHandlingWeek =
-  components['schemas']['AdminObservationReportHandlingWeek'];
-export type AdminObservationRevisitWeek = components['schemas']['AdminObservationRevisitWeek'];
-export type AdminObservationResultViewWeek =
-  components['schemas']['AdminObservationResultViewWeek'];
 /**
  * One entry of `GET /admin/link-flags/items` (#187, ADR-0083): a post or a comment a repeated-link
  * rule caught — the link as compared, the rule, when, and the item as it is now.
@@ -606,7 +541,7 @@ export type Theme = components['schemas']['Theme'];
 export type ThemeNotice = components['schemas']['ThemeNotice'];
 export type ThemeResult = components['schemas']['ThemeResult'];
 /**
- * 테마 for admins (주제 on their screens since #409): a list row with its publication and its place
+ * 테마 for admins (주제 on their screens): a list row with its publication and its place
  * in the recommended order, one theme with who made it and every notice (hidden ones too), a notice
  * as the admin sees it, and a market of the theme with who put it in, how many themes it is in and
  * its representative theme.
@@ -620,8 +555,6 @@ export type UpdateThemeBody = components['schemas']['UpdateThemeBody'];
 /** A theme write's fields without the admin it names, which the press adds (ADR-0092). */
 export type CreateThemeFields = Omit<CreateThemeBody, 'expectedAccountId'>;
 export type UpdateThemeFields = Omit<UpdateThemeBody, 'expectedAccountId'>;
-export type CreateThemeNoticeBody = components['schemas']['CreateThemeNoticeBody'];
-export type UpdateThemeNoticeBody = components['schemas']['UpdateThemeNoticeBody'];
 /**
  * 추천 주제 순서 (#409, ADR-0230): a theme of the recommended order as the admin sees it — its
  * place and how many public markets it holds, so the screen says whether the public read shows it —
@@ -629,7 +562,6 @@ export type UpdateThemeNoticeBody = components['schemas']['UpdateThemeNoticeBody
  */
 export type AdminFeaturedTheme = components['schemas']['AdminFeaturedTheme'];
 export type UpdateFeaturedThemesBody = components['schemas']['UpdateFeaturedThemesBody'];
-export type UpdateFeaturedThemesFields = Omit<UpdateFeaturedThemesBody, 'expectedAccountId'>;
 /**
  * 시장 제안 (#77, ADR-0089): one of the caller's proposals as 내 제안 shows it — no operator, no
  * internal memo, a market only once it is public.
@@ -637,8 +569,6 @@ export type UpdateFeaturedThemesFields = Omit<UpdateFeaturedThemesBody, 'expecte
 export type Proposal = components['schemas']['Proposal'];
 /** `POST /me/proposals`: the form and the account on screen. */
 export type CreateProposalBody = components['schemas']['CreateProposalBody'];
-/** `POST /me/proposals/{id}/retract`: the account on screen. */
-export type ProposalWriteBody = components['schemas']['ProposalWriteBody'];
 /** A proposal on the admin screen: the proposer, who reviewed and decided it and when, the memo. */
 export type AdminProposal = components['schemas']['AdminProposal'];
 /** `POST /admin/proposals/{id}/adopt`: the memo and the market (a draft, an existing one, none). */
@@ -799,5 +729,3 @@ export function isForAnotherAccount(error: unknown): boolean {
 
 export type AdminClassifiableFill = components['schemas']['AdminClassifiableFill'];
 export type FillClassification = components['schemas']['FillClassification'];
-export type FillClassificationRequest = components['schemas']['FillClassificationRequest'];
-export type FillClassificationWrite = components['schemas']['FillClassificationWrite'];

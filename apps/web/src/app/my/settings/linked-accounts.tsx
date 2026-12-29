@@ -39,9 +39,9 @@ const PROVIDER_LABEL: Record<string, string> = {
  * asked for again. So the card waits for `GET /me`, as every other MY 설정 card does, and shows
  * what they show while it is read and when it fails (`ProfileUnavailable` — the skeleton, then
  * `copy.errProfileLoad` with 다시 시도; owner decision 2026-10-26 17:21 answer 6 «다른 카드처럼
- * 보임», as the password card since ADR-0091): before, the rows and 해제 stood while 연결 stayed off
- * with no reason and no retry. 해제 needs no account: it names a login method by its row id, which
- * better-auth looks up among the cookie's account's rows only.
+ * 보임», as the password card, ADR-0091), so 연결 is never off with no reason and no retry. 해제 needs no
+ * account: it names a login method by its row id, which better-auth looks up among the cookie's
+ * account's rows only.
  */
 export function LinkedAccounts() {
   const queryClient = useQueryClient();

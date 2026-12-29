@@ -33,8 +33,8 @@ import { settlementHistoryQueryOptions } from './use-my-history';
  * - `staleTime` (`recordsStaleTime`): stale until a list is written on this mount, so a query that
  *   turns on when the market pays out while the detail is open also reads once, however fresh the
  *   cached list; never stale after it — a paid-out market's records neither grow nor change (no
- *   UPDATE or DELETE on `position_settlements`, migration 0064), so a focus does not ask again
- *   while an event and a reconnect still do (`restartQueries` invalidates).
+ *   UPDATE or DELETE on `position_settlements`, `position_settlements_keep_record`), so a focus
+ *   does not ask again while an event and a reconnect still do (`restartQueries` invalidates).
  *
  * One page: an account holds at most two records in a market (YES and NO), and a page is 20.
  * Without `gated`: while the session is looked up the positions list is pending and the card

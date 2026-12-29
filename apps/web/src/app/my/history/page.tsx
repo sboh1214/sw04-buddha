@@ -12,8 +12,8 @@ import { HistoryScreen } from './history-screen';
 export const metadata: Metadata = { title: `${copy.myHistory} | ${copy.appName}` };
 
 /**
- * `/my/history`: MY's 거래·정산 이력 tab (#16; the three lists and their filters since #124,
- * ADR-0143). Gated on every navigation to it (`requireMySession`); the layout draws the tabs.
+ * `/my/history`: MY's 거래·정산 이력 tab (#16; the three lists and their filters, #124, ADR-0143). Gated
+ * on every navigation to it (`requireMySession`); the layout draws the tabs.
  *
  * The address is normalised ONCE, here, and handed down (the home's rule) — the client never
  * derives the filters a second time. No row of the history is read on the server: the lists are

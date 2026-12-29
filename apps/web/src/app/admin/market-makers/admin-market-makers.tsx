@@ -38,11 +38,9 @@ import { isAccessRefusal, readFailed, readRefusal, refreshFailed } from '@/lib/q
 import type { AdminMarketMakerMetricsListItem, AdminMarketMakerMetricsOverview } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { MARKET_STATUS_LABEL } from '@/lib/market-admin';
-import { MARKET_MAKER_STATE_LABEL, marketMakerReason } from '@/lib/market-maker';
 import { metricsCount, metricsReason } from '@/lib/market-maker-metrics';
 import { TreasuryBalance } from '../treasury/admin-treasury';
-import { MarketMakerControlInbox } from '../markets/[id]/market-maker-controls';
-import { MakerRiskFacts, MetricsFields } from './metrics-facts';
+import { MakerCurveFacts, MakerRiskFacts, MetricsFields } from './metrics-facts';
 import { MakerOperation } from './maker-operation';
 import { StopAllMarketMakers } from './stop-all-market-makers';
 import { MakerLimits, ReservedLossMeter, ConsoleInventory } from './console-metrics';
@@ -56,7 +54,7 @@ export function MakerOverview({ data }: { data: AdminMarketMakerMetricsOverview 
         {copy.makerMetricsAsOf}: {formatKst(data.asOf)}
       </Text>
       <MakerLimits limits={data.limits} />
-      <Heading as="h3" size="lg">
+      <Heading as="h4" size="md">
         {copy.makerMetricsAllFunded}
       </Heading>
       <Text fontWeight="medium" data-testid="maker-overview-completeness">
@@ -96,11 +94,10 @@ export function MakerOverview({ data }: { data: AdminMarketMakerMetricsOverview 
           ))}
         </Stack>
       )}
-      <Heading as="h3" size="lg">
+      <Heading as="h4" size="md">
         {copy.adminTreasury}
       </Heading>
       <TreasuryBalance treasury={data.treasury} />
-      <MarketMakerControlInbox />
       <HStack gap="4" flexWrap="wrap">
         <Link asChild>
           <NextLink href="/admin/treasury">{copy.adminTreasury}</NextLink>
@@ -128,29 +125,26 @@ export function MakerMetricsRow({
         </Link>
         <HStack flexWrap="wrap">
           <Badge>{MARKET_STATUS_LABEL[data.status]}</Badge>
-          {data.runtime && !data.operation && (
-            <Badge>{MARKET_MAKER_STATE_LABEL[data.runtime.state]}</Badge>
-          )}
         </HStack>
-        {data.operation && <MakerOperation operation={data.operation} runtime={data.runtime} />}
+        <MakerOperation operation={data.operation} runtime={data.runtime} />
         <Text fontSize="sm">
           {copy.makerMetricsAsOf}: {formatKst(data.asOf)}
         </Text>
         {data.runtime === null ? (
           <Text fontSize="sm">{copy.marketMakerNoRuntime}</Text>
         ) : (
-          <>
-            {!data.runtime.desiredEnabled && <Text fontSize="sm">{copy.marketMakerDisabled}</Text>}
-            {!data.operation && data.runtime.reason && (
-              <Text fontSize="sm">{marketMakerReason(data.runtime.reason)}</Text>
-            )}
-          </>
+          !data.runtime.desiredEnabled && <Text fontSize="sm">{copy.marketMakerDisabled}</Text>
         )}
         {children}
         <SimpleGrid columns={{ base: 1, lg: 2 }} gap="4">
           <ConsoleInventory data={data} />
           <Stack gap="3" minW="0">
-            {data.risk.kind === 'ready' && <ReservedLossMeter risk={data.risk} />}
+            {data.risk.kind === 'ready' && (
+              <>
+                <ReservedLossMeter risk={data.risk} limits={data.stageLimits} />
+                <MakerCurveFacts {...data} risk={data.risk} />
+              </>
+            )}
             <MakerRiskFacts risk={data.risk} compact />
           </Stack>
         </SimpleGrid>
@@ -206,7 +200,7 @@ export function AdminMarketMakersScreen() {
         operator &&
         account?.isSuccess &&
         account.data?.id === operator &&
-        account.data.profile?.role === 'admin' &&
+        account.data.profile.role === 'admin' &&
         totals?.isSuccess &&
         markets?.isSuccess &&
         client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id === operator &&
@@ -239,7 +233,7 @@ export function AdminMarketMakersScreen() {
   const items = list.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <Stack gap="6" data-testid="admin-market-makers">
-      <Heading as="h2" size="xl">
+      <Heading as="h3" size="lg">
         {copy.adminMarketMakers}
       </Heading>
       <Text color="fg.muted">{copy.makerMetricsIntro}</Text>
@@ -253,7 +247,7 @@ export function AdminMarketMakersScreen() {
             loading={overview.isFetching}
             onClick={() => void overview.refetch()}
           >
-            {copy.retry}
+            {copy.refresh}
           </Button>
           {overview.isPending ? (
             <Skeleton height="24" />
@@ -276,7 +270,7 @@ export function AdminMarketMakersScreen() {
       </Card.Root>
       <LiquidityPresets />
       <HStack justify="space-between" flexWrap="wrap">
-        <Heading as="h3" size="lg">
+        <Heading as="h4" size="md">
           {copy.makerMetricsMarkets}
         </Heading>
         <Button
@@ -287,7 +281,7 @@ export function AdminMarketMakersScreen() {
           data-testid="maker-metrics-refresh"
           onClick={() => void list.refetch({ cancelRefetch: false })}
         >
-          {copy.retry}
+          {copy.refresh}
         </Button>
       </HStack>
       {list.isPending ? (

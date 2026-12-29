@@ -23,9 +23,10 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: `${copy.searchTitle} | ${copy.appName}` };
 
 /**
- * 시장 검색 (#15, ADR-0066): the results of a term on a screen of their own (ADR-0061 decision 1,
- * item 14), with a status filter that starts on every public status (item 13), a category filter
- * and the home's orders. Public (item 18); the header's search box comes here.
+ * 시장 검색 (#15, ADR-0066): the results of a term, or of the filters alone, on a screen of their
+ * own (ADR-0061 decision 1, item 14), with a status filter that starts on every public status
+ * (item 13), a category filter and the home's orders. Public (item 18); the header's search box
+ * comes here.
  *
  * The URL is normalised ONCE, here (`searchFiltersFromSearchParams`), and the result handed down as
  * a prop — the home's rule: a client that re-derived it from `useSearchParams` would be one

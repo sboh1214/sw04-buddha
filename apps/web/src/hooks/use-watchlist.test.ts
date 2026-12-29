@@ -517,7 +517,7 @@ describe('updateWatchOptions', () => {
     // The press names the account whose state the toggle drew, and every write of it — the
     // optimistic state, the answer, the rollback — goes into that account's entry: B's, read
     // after `['me']` turned to B (in place, or after SessionCacheGuard's reset), is left alone.
-    // One entry for both — the key before ADR-0091 — would carry A's press into B's toggle.
+    // One entry for both would carry A's press into B's toggle.
     const queryClient = getQueryClient();
     queryClient.setQueryData(ME_QUERY_KEY, me('user-1'));
     queryClient.setQueryData(watchStateKey(MARKET, 'user-1'), stateOf(false));
@@ -658,6 +658,7 @@ describe('card watches and mounted private lists (#454)', () => {
             ts: other.createdAt,
             snapshot: {
               marketId: other.id,
+              readStartedAt: other.createdAt,
               asOf: other.createdAt,
               marketRejectReason: null,
               contracts: (['YES', 'NO'] as const).map((outcome) => ({

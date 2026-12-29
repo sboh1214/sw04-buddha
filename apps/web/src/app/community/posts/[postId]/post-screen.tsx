@@ -75,13 +75,13 @@ import { useSession } from '@/lib/use-session';
  * last comment under a deleted post is deleted, or a comment write is refused because the post is
  * gone. A read of it after that — the read after the write, or a window's focus — answers
  * NOT_FOUND, while the query keeps the post it read before: the placeholder, a count and a box that
- * no longer hold (ADR-0073 9-50, Codex review of #219, round 5). From then on (`postGoneAfter`, the
- * edit screen's rule too) the page says '없거나 삭제된 글입니다.' in place of the post and its market,
- * and the comment section shows only the texts it holds apart — a write refused because the post
- * is gone, every box with a changed text, each with why — until the writer has closed them all
- * (오너 결정 2026-10-21 답 1; leaving asks while they are shown). Then — at once when there is
- * none — the server page is drawn again (`router.refresh`): it answers what a reload does, the 404
- * (`notFound()`, page.tsx). A read that fails otherwise keeps the post on screen.
+ * no longer hold (ADR-0073 9-50). From then on (`postGoneAfter`, the edit screen's rule too) the
+ * page says '없거나 삭제된 글입니다.' in place of the post and its market, and the comment section shows only
+ * the texts it holds apart — a write refused because the post is gone, every box with a changed
+ * text, each with why — until the writer has closed them all (오너 결정 2026-10-21 답 1; leaving asks
+ * while they are shown). Then — at once when there is none — the server page is drawn again
+ * (`router.refresh`): it answers what a reload does, the 404 (`notFound()`, page.tsx). A read that
+ * fails otherwise keeps the post on screen.
  *
  * A post deleted with comments under it (#48) or hidden by an operator (#50) has not left: a read
  * answers its placeholder, drawn at once in the post's place as a reload draws it, its market and

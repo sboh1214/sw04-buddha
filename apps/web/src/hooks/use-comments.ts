@@ -96,8 +96,8 @@ import { afterRefusal } from './use-posts';
  * and '답글 더 보기' — are not the query's, and no write cancels them. What they read can be older
  * than a write that lands while they read: an edit or a deletion of a comment on those pages, a
  * new 대댓글 or '답글 더 보기' of a thread on them. Each logs the writes from the moment it starts
- * reading and does them again over its pages as it puts them in (`putReadPages`, Codex review on PR
- * #220, round 4 — ADR-0074 7-34), so the pages keep every write that landed before them.
+ * reading and does them again over its pages as it puts them in (`putReadPages`, ADR-0074 7-34), so
+ * the pages keep every write that landed before them.
  *
  * The post's count moves with the write at once (`moveCommentCount`) and the post and the
  * community list's cards are then read again, which only confirms it — or finds the post gone,
@@ -174,7 +174,7 @@ export function commentsInfiniteQueryOptions(postId: string) {
  * `GET /comments/:commentId/replies`: the 50 대댓글 of the 댓글 `threadId` after `cursor` — the
  * request aborted with `signal`, when given.
  */
-export async function fetchReplyPage(
+async function fetchReplyPage(
   threadId: string,
   cursor: string,
   signal?: AbortSignal,
@@ -372,11 +372,11 @@ export function useMoreReplies(postId: string, threadId: string) {
  * 대댓글 under what they were reading, and a later read of the pages has less to read on
  * (`threadsReadOn`). A read that goes through the thread to its end without meeting the answer is
  * the server's word, not a fallback: the 대댓글 was deleted meanwhile — by its author in another tab
- * — so the pages read are written as they are and the answer is not put back (Codex review on PR
- * #220): put back, it would show again, with an edit and a deletion the server can only answer
- * NOT_FOUND, until a later read. Whatever is put in, the writes that landed while the thread was
- * read are done again over it (`putReadPages`, 7-34): the pages read can hold the writer's own
- * 대댓글 placed at the end of the thread as it was before an edit or a deletion of it.
+ * — so the pages read are written as they are and the answer is not put back: put back, it would
+ * show again, with an edit and a deletion the server can only answer NOT_FOUND, until a later read.
+ * Whatever is put in, the writes that landed while the thread was read are done again over it
+ * (`putReadPages`, 7-34): the pages read can hold the writer's own 대댓글 placed at the end of the
+ * thread as it was before an edit or a deletion of it.
  */
 async function readOnReplies(
   queryClient: QueryClient,
@@ -535,9 +535,8 @@ export async function writePages(queryClient: QueryClient, postId: string, write
  * as it was read — the writer's own 대댓글 placed at the end of its thread, which the reply page
  * brings into place, as it was before an edit or a deletion that landed while it read — and, done
  * again over another read's pages after that write (which that read's log holds before it), would
- * bring it back as it was (the review of the Codex round-4 fix, 2026-10-24 — ADR-0074 7-34). A
- * read of every page held that it cancels to put them in is made again after, as `writePages`
- * makes it (7-28).
+ * bring it back as it was (ADR-0074 7-34). A read of every page held that it cancels to put them in
+ * is made again after, as `writePages` makes it (7-28).
  */
 async function putReadPages(
   queryClient: QueryClient,
@@ -579,24 +578,23 @@ async function putReadPages(
  * then, the screen left as the reader had it, save the last page held read again (when that read
  * came back): its cursor goes on where the read did, while the one held may say there is nothing
  * after it — read when the reader had the whole list open, before others wrote past the five
- * pages — and leave no 더 보기 to bring the 댓글 into place (Codex review on PR #220). Until 더 보기
- * brings it, every read of the pages (a focus 30 seconds on, a reconnect, a stale thread's read
- * again) puts it back at the end of them, and a box open on it stays — placed for `accountId`, the
- * account that wrote it, while it is the one on screen as the 댓글 is put in, the read done (오너
- * 결정 2026-10-24, `keepPlacedComments`, `writerOnScreen`; ADR-0074 7-14). A read that reaches the
- * end without it — the 댓글 deleted meanwhile, in another tab — is the server's word: the pages
- * read are written as they are, and the answer is not put back. The pages read take the place of
- * the held ones from the last on — the last page held read again alone, when the read failed or
- * stopped — each comment held at the like count held (`withHeldLikeCounts`, #49, ADR-0076 7-27):
- * this read calls the query's function itself, so a like pressed while it is out sees no read of
- * the pages on its way and reads none after it — the count it wrote stays. A count held can be one
- * a failed press put back while its read again of the pages, for the server's word, is on its way;
- * putting the pages in cancels that read and makes it again (`putReadPages`, as `writePages`,
- * 7-28), so the screen still ends on the server's count. Either way — the pages read, or the last
- * page held read again — the reader's writes that landed while this read are done again over them
- * as they go in (`putReadPages`, Codex review on PR #220, round 4 — ADR-0074 7-34): an edit or a
- * deletion of a comment on them, a new 대댓글 or '답글 더 보기' of a thread on them, which the
- * pages, read before, would otherwise undo.
+ * pages — and leave no 더 보기 to bring the 댓글 into place. Until 더 보기 brings it, every read of the
+ * pages (a focus 30 seconds on, a reconnect, a stale thread's read again) puts it back at the end
+ * of them, and a box open on it stays — placed for `accountId`, the account that wrote it, while it
+ * is the one on screen as the 댓글 is put in, the read done (오너 결정 2026-10-24, `keepPlacedComments`,
+ * `writerOnScreen`; ADR-0074 7-14). A read that reaches the end without it — the 댓글 deleted
+ * meanwhile, in another tab — is the server's word: the pages read are written as they are, and the
+ * answer is not put back. The pages read take the place of the held ones from the last on — the
+ * last page held read again alone, when the read failed or stopped — each comment held at the like
+ * count held (`withHeldLikeCounts`, #49, ADR-0076 7-27): this read calls the query's function
+ * itself, so a like pressed while it is out sees no read of the pages on its way and reads none
+ * after it — the count it wrote stays. A count held can be one a failed press put back while its
+ * read again of the pages, for the server's word, is on its way; putting the pages in cancels that
+ * read and makes it again (`putReadPages`, as `writePages`, 7-28), so the screen still ends on the
+ * server's count. Either way — the pages read, or the last page held read again — the reader's
+ * writes that landed while this read are done again over them as they go in (`putReadPages`,
+ * ADR-0074 7-34): an edit or a deletion of a comment on them, a new 대댓글 or '답글 더 보기' of a thread on
+ * them, which the pages, read before, would otherwise undo.
  */
 async function readOnToTheEnd(
   queryClient: QueryClient,

@@ -421,8 +421,8 @@ describe('the balance-history round (#69, ADR-0144 결정 6)', () => {
     }).subscribe(() => undefined);
     try {
       balanceHistoryRound(client);
-      // The query's own fetch (and `retry`), as every event did before: the round's update is
-      // not left missing until a focus.
+      // The query's own fetch (and `retry`), so the round's update is not left missing until a
+      // focus.
       await vi.waitFor(() => {
         expect(full).toHaveBeenCalledTimes(1);
       });

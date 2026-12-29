@@ -42,8 +42,7 @@ export type Notifications = Pick<
  * '모두 읽음' at the heading's right marks every unread one read. Opening the list marks nothing.
  * Beside it '수신 설정' opens MY › 설정's '알림 수신' card (#56, ADR-0162; 56-4) — a link, no
  * read: the settings are not drawn here.
- * #53 shipped no type (52-20); since #134 (ADR-0158) the 거래 three fill it, and a member with
- * none sees '알림이 없습니다.'. Personal and client-only like every MY list.
+ * A member with no notification sees '알림이 없습니다.'. Personal and client-only like every MY list.
  */
 export function MyNotifications() {
   const ended = useSessionEnded();
@@ -103,7 +102,7 @@ export function MyNotifications() {
 }
 
 /** '수신 설정' (56-4): MY › 설정's '알림 수신' card, at its anchor. */
-export function NotificationsSettingsLink() {
+function NotificationsSettingsLink() {
   return (
     <ChakraLink asChild fontSize="sm" colorPalette="brand" color="colorPalette.fg">
       <NextLink href={NOTIFICATION_SETTINGS_PATH} data-testid="my-notifications-settings-link">

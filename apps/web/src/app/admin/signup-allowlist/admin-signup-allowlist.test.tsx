@@ -13,18 +13,6 @@ const listed: SignupAllowlist = {
     { id: ENTRY_B, createdAt: '2026-11-26T00:00:00.000Z' },
   ],
   summary: { entryCount: 2, outsideVerifiedMembers: 0, outsideVerifiedAdmins: 2 },
-  pendingClear: null,
-};
-const pending = {
-  id: '33333333-3333-4333-8333-333333333333',
-  requestedBy: { id: 'admin-a', nickname: '운영자A' },
-  reason: '공개 출시',
-  requestedAt: '2026-11-26T02:00:00.000Z',
-  status: 'pending' as const,
-  decidedBy: null,
-  decisionReason: null,
-  decidedAt: null,
-  retractedAt: null,
 };
 
 const draw = (allowlist: SignupAllowlist, operatorId?: string) =>
@@ -40,13 +28,15 @@ describe('가입 허용 목록 screen (#330, ADR-0174)', () => {
     expect(byTestId(html, 'signup-allowlist-count')?.text).toBe('2');
     expect(byTestId(html, 'signup-allowlist-outside-members')?.text).toContain('0');
     expect(byTestId(html, 'signup-allowlist-outside-admins')?.text).toContain('2');
-    const empty = draw(
-      { entries: [], summary: { ...listed.summary, entryCount: 0 }, pendingClear: null },
-      'admin-a',
+    expect(byTestId(html, 'signup-allowlist-outside-hint')?.text).toBe(
+      copy.adminSignupAllowlistOutsideHint,
     );
+    const empty = draw({ entries: [], summary: { ...listed.summary, entryCount: 0 } }, 'admin-a');
     expect(byTestId(empty, 'signup-allowlist-status')?.text).toBe(copy.adminSignupAllowlistOff);
     expect(byTestId(empty, 'signup-allowlist-entries-empty')).toBeDefined();
-    // Nothing to clear: the request waits for an entry.
+    // Anyone may sign up while no list applies: members outside it are no reason for a reset.
+    expect(byTestId(empty, 'signup-allowlist-outside-hint')).toBeUndefined();
+    // Nothing to clear.
     expect(byTestId(empty, 'signup-allowlist-clear-submit')?.attributes).toHaveProperty('disabled');
   });
 
@@ -69,17 +59,16 @@ describe('가입 허용 목록 screen (#330, ADR-0174)', () => {
     }
   });
 
-  it('offers the waiting clear to another admin to decide, and to its requester to retract (330-2)', () => {
-    const withRequest = { ...listed, pendingClear: pending };
-    const other = draw(withRequest, 'admin-b');
-    expect(byTestId(other, 'signup-allowlist-pending')?.text).toContain('공개 출시');
-    expect(byTestId(other, 'signup-allowlist-approve')?.attributes).not.toHaveProperty('disabled');
-    expect(byTestId(other, 'signup-allowlist-reject')).toBeDefined();
-    expect(byTestId(other, 'signup-allowlist-retract')).toBeUndefined();
-    expect(byTestId(other, 'signup-allowlist-clear-submit')).toBeUndefined();
-    const own = draw(withRequest, 'admin-a');
-    expect(own).toContain(copy.adminSignupAllowlistClearOwn);
-    expect(byTestId(own, 'signup-allowlist-retract')).toBeDefined();
-    expect(byTestId(own, 'signup-allowlist-approve')).toBeUndefined();
+  it('offers the clear with a reason and the typed phrase, and says that it is final (330-2)', () => {
+    const html = draw(listed, 'admin-a');
+    expect(byTestId(html, 'signup-allowlist-clear-submit')?.text).toBe(
+      copy.adminSignupAllowlistClear,
+    );
+    expect(byTestId(html, 'signup-allowlist-clear-submit')?.attributes).not.toHaveProperty(
+      'disabled',
+    );
+    expect(byTestId(html, 'signup-allowlist-clear-reason')).toBeDefined();
+    expect(byTestId(html, 'signup-allowlist-clear-confirmation')).toBeDefined();
+    expect(html).toContain(copy.adminSignupAllowlistClearIntro);
   });
 });

@@ -1,3 +1,4 @@
+import { RELEASE_SETTINGS } from '@buddha/shared';
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
 import { formatKst } from '@/lib/datetime';
@@ -79,7 +80,7 @@ describe('private market maker execution observations', () => {
       expect(recall.text).not.toContain('987654321');
       expect(html).not.toContain('<button');
       expect(byTestId(html, 'market-maker-readiness')?.text).toContain(copy.marketMakerLedgerHold);
-      expect(byTestId(html, 'market-maker-state')?.text).toBe(copy.marketMakerError);
+      expect(byTestId(html, 'market-maker-run')?.text).toBe(copy.marketMakerError);
       expect(byTestId(html, 'market-maker-last-error')?.text).toContain(
         copy.marketMakerUnknownError,
       );
@@ -132,8 +133,6 @@ describe('private market maker execution observations', () => {
       copy.marketMakerNoBlockers,
     );
     expect(byTestId(html, 'market-maker-pending')?.text).toBe(copy.marketMakerPending);
-    expect(html).toContain('시험값 7,000');
-    expect(html).not.toContain(`${copy.adminReleaseSettingApprovedHint} 7,000`);
     expect(html).not.toContain('<button');
   });
   it('keeps a missing runtime as unobserved, without inventing allocation or choosing risk defaults', () => {
@@ -145,20 +144,10 @@ describe('private market maker execution observations', () => {
           openedVersion: null,
           runtime: null,
           lastOpenAttempt: null,
-          readiness: { blockers: ['liquidity_missing', 'not_allocated', 'risk_settings_missing'] },
-          stageSettings: {
+          readiness: { blockers: ['not_allocated', 'risk_settings_missing'] },
+          settings: {
             status: 'undecided',
-            reduceAtBp: {
-              ...marketMaker.stageSettings.reduceAtBp,
-              status: 'undecided',
-              value: null,
-            },
-            haltAtBp: { ...marketMaker.stageSettings.haltAtBp, status: 'undecided', value: null },
-            reduceRatioBp: {
-              ...marketMaker.stageSettings.reduceRatioBp,
-              status: 'undecided',
-              value: null,
-            },
+            keys: ['market_maker.halt_at_bp', 'realtime.bot_order_ttl_seconds'],
           },
         }}
       />,
@@ -166,7 +155,10 @@ describe('private market maker execution observations', () => {
     expect(html).toContain(copy.marketMakerNoRuntime);
     expect(html).toContain(copy.marketMakerNotAllocated);
     expect(html).not.toContain(copy.marketMakerOpenSucceeded);
-    expect(html).not.toContain('7000');
+    const stage = byTestId(html, 'market-maker-settings')?.text;
+    expect(stage).toContain(RELEASE_SETTINGS.get('market_maker.halt_at_bp')!.label);
+    expect(stage).toContain(RELEASE_SETTINGS.get('realtime.bot_order_ttl_seconds')!.label);
+    expect(html).not.toContain('market_maker.halt_at_bp');
     expect(byTestId(html, 'market-maker-state')).toBeUndefined();
   });
   it('uses a neutral fallback for unknown past reasons and keeps raw failure details off the page', () => {
@@ -185,7 +177,7 @@ describe('private market maker execution observations', () => {
       />,
     );
     expect(html).toContain(copy.marketMakerUnknownReason);
-    expect(byTestId(html, 'market-maker-state')?.text).toBe(copy.marketMakerError);
+    expect(byTestId(html, 'market-maker-run')?.text).toBe(copy.marketMakerError);
     expect(byTestId(html, 'market-maker-last-error')?.text).toContain(copy.marketMakerUnknownError);
     expect(html).not.toContain('SELECT');
     expect(html).not.toContain('secret_column');
@@ -207,8 +199,8 @@ describe('private market maker execution observations', () => {
     ['loss_budget_limit', copy.marketMakerLossBudgetLimit],
     ['reservation_unavailable', copy.marketMakerReservationUnavailable],
     ['reservation_limit', copy.marketMakerReservationLimit],
+    ['post_only', copy.marketMakerPostOnly],
     ['admission_refused', copy.marketMakerAdmissionRefused],
-    ['missing_config', copy.marketMakerLiquidityMissing],
     ['missing_market_maker', copy.marketMakerAccountMissing],
     ['missing_funds', copy.marketMakerNotAllocated],
     ['treasury_missing', copy.marketMakerTreasuryMissing],

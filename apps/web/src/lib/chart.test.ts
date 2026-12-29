@@ -107,7 +107,7 @@ describe('chartGeometry', () => {
       const last = points.at(-1)!;
       // A window wider than the points on both sides: the first fill is not on the left edge.
       const domain = chartDomain(points, { t0: BASE - 10 * MINUTE, t1: last.t + 10 * MINUTE });
-      const geometry = chartGeometry(points, { domain, lastFillT: last.t });
+      const geometry = chartGeometry(points, { domain });
       const size = String(points.length);
       // SVG silently discards a whole `d` that carries one, so the chart would go blank.
       for (const d of [geometry.solid, geometry.dotted, geometry.area]) {
@@ -194,7 +194,6 @@ describe('chartGeometry', () => {
         const own = chartGeometry(points);
         const windowed = chartGeometry(points, {
           domain: chartDomain(points, window),
-          lastFillT: a,
         });
         return [own, windowed].every(
           (g) => !/NaN|Infinity/.test(`${g.solid}|${g.dotted}|${g.area}`),
@@ -490,18 +489,17 @@ describe('readoutIndex', () => {
 });
 
 describe('readoutMove', () => {
-  it('clamps a stale index BEFORE stepping it, which is the whole repair', () => {
-    // THE REGRESSION: the component computed `current - 1` from the index it was still holding,
-    // so after a 218 -> 182 shrink ArrowLeft walked 211, 210, 209 … — 31 presses that each moved
-    // a number the series no longer had and left the readout blank. Clamping first means one
-    // press moves one point, from the right edge where the readout actually is.
+  it('clamps a stale index BEFORE stepping it', () => {
+    // THE HAZARD: with `current - 1` computed from the index still held, after a 218 -> 182 shrink
+    // ArrowLeft walks 211, 210, 209 … — 31 presses that each move a number the series no longer has
+    // and leave the readout blank. Clamping first means one press moves one point, from the right
+    // edge where the readout actually is.
     expect(readoutMove('ArrowLeft', 212, 182)).toEqual({ kind: 'move', index: 180 });
     expect(readoutMove('ArrowLeft', 0, 182)).toEqual({ kind: 'move', index: 0 });
   });
 
-  it('recovers in one press on every other handled key, as it always did', () => {
-    // These three already clamped, which is why only ArrowLeft showed the symptom — worth
-    // pinning so the repair cannot regress them into the same walk.
+  it('recovers in one press on every other handled key', () => {
+    // The other keys clamp too, so none walks the same way.
     expect(readoutMove('ArrowRight', 212, 182)).toEqual({ kind: 'move', index: 181 });
     expect(readoutMove('End', 212, 182)).toEqual({ kind: 'move', index: 181 });
     expect(readoutMove('Home', 212, 182)).toEqual({ kind: 'move', index: 0 });

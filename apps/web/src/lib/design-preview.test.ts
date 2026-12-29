@@ -9,7 +9,6 @@ import {
   designName,
   designPreviewFor,
   parseDesignPreview,
-  readDesignPreview,
   subscribeDesignPreview,
   writeDesignPreview,
 } from './design-preview';
@@ -50,14 +49,13 @@ describe('design preview (#396, ADR-0217)', () => {
   const kept = (design: string, account: string) => JSON.stringify({ design, account });
 
   it('reads only a design other than the default, with the account that picked it', () => {
-    const storage = (value: string | null) => ({ getItem: () => value });
-    expect(readDesignPreview(storage(kept('dolmaeng', 'admin-1')))).toEqual({
+    expect(parseDesignPreview(kept('dolmaeng', 'admin-1'))).toEqual({
       design: 'dolmaeng',
       account: 'admin-1',
     });
-    expect(readDesignPreview(storage(kept('current', 'admin-1')))?.design).toBe('current');
+    expect(parseDesignPreview(kept('current', 'admin-1'))?.design).toBe('current');
     // The default is no preview; anything else is not a pick.
-    expect(readDesignPreview(storage(kept('clean', 'admin-1')))).toBeNull();
+    expect(parseDesignPreview(kept('clean', 'admin-1'))).toBeNull();
     for (const value of [
       null,
       '',
@@ -71,17 +69,19 @@ describe('design preview (#396, ADR-0217)', () => {
       JSON.stringify({ design: 'dolmaeng', account: 1 }),
       '<script>',
     ]) {
-      expect(readDesignPreview(storage(value)), String(value)).toBeNull();
+      expect(parseDesignPreview(value), String(value)).toBeNull();
     }
-    expect(parseDesignPreview(null)).toBeNull();
-    expect(readDesignPreview(null)).toBeNull();
-    // A browser that refuses the storage has no preview rather than an error.
+  });
+
+  it('reads no preview without a browser, or where the storage is refused', () => {
+    expect(currentDesignPreview()).toBeNull();
     const refusing = {
       getItem: () => {
         throw new Error('SecurityError');
       },
     };
-    expect(readDesignPreview(refusing)).toBeNull();
+    vi.stubGlobal('window', { sessionStorage: refusing });
+    expect(currentDesignPreview()).toBeNull();
   });
 
   it('draws a pick only for the admin account that made it', () => {

@@ -1,7 +1,5 @@
 import {
   APPROVAL_REASON_MAX_LENGTH,
-  APPROVAL_REFUSALS,
-  type ApprovalRefusal,
   type ApproveMarketReviewBody,
   MARKET_REJECT_REASONS,
   MARKET_REVIEW_CHECKLIST,
@@ -17,7 +15,6 @@ import {
   KNOWN_RESULT_HOLD_CHANGED,
   KNOWN_RESULT_HOLD_NOT_ACTIVE,
   OPEN_AFTER_KNOWN_RESULT,
-  OPEN_TIMING_REQUIRED,
   type OpenTiming,
   REVIEW_VERSION_NOT_LATEST,
   SCHEDULED_OPEN_MOVED,
@@ -50,6 +47,7 @@ import { isoToKstLocal, kstLocalToIso } from './datetime';
 import {
   type EventRow,
   VALIDATION_CHECK_LABEL,
+  VALIDATION_PASSED_LABEL,
   approvalReleasedRows,
   contentVersionItemList,
   issueStageRefusal,
@@ -64,9 +62,9 @@ import {
  * 만든·수정한·제출한 관리자 record (any one admin decides, ADR-0219), the 검수 기록's rows, what each
  * dialog may send, what a refusal says, what a write that went through says (#21, ADR-0100) and
  * whether a 개장 예정 market's close has passed before it opened. The 질문 검토 화면's panel and
- * dialogs (app/admin/markets/[id]/market-review-*.tsx, drawn by app/admin/markets/reviews/[id]/
- * since #403) draw them; the names of the checklist items and of
- * the 반려 사유 are lib/market-admin.ts's, which the 이벤트 로그 reads too.
+ * dialogs (app/admin/markets/[id]/market-review-*.tsx, drawn by app/admin/markets/reviews/[id]/)
+ * draw them; the names of the checklist items and of the 반려 사유 are lib/market-admin.ts's, which the
+ * 이벤트 로그 reads too.
  */
 
 /**
@@ -79,9 +77,9 @@ export function marketReviewScreenPath(id: string): Route {
 
 /**
  * What to confirm for each checklist item, one line under its name in the approval dialog (#172
- * item 4): since #402 (ADR-0224, M15-D9) the three items of meaning — a result already known,
- * an ambiguous criterion and independent judgement (item 3). The server's 자동 검증 checks the
- * rest (`validationLine`).
+ * item 4): the three items of meaning (#402, ADR-0224, M15-D9) — a result already known, an
+ * ambiguous criterion and independent judgement (item 3). The server's 자동 검증 checks the rest
+ * (`validationLine`).
  */
 export const REVIEW_CHECK_HINT: Record<MarketReviewChecklistItem, string> = {
   knownResult: copy.reviewCheckKnownResultHint,
@@ -220,7 +218,9 @@ export function validationCheckRows(
 function validationRow(check: MarketValidationCheck, gap: number | null): ValidationCheckRow {
   return {
     check: check.check,
-    label: VALIDATION_CHECK_LABEL[check.check],
+    label:
+      (check.passed ? VALIDATION_PASSED_LABEL[check.check] : undefined) ??
+      VALIDATION_CHECK_LABEL[check.check],
     severity: check.severity,
     passed: check.passed,
     details: validationDetailsText(check, gap),
@@ -366,7 +366,7 @@ export function resultConfirmation(
 /**
  * The places an admin holds in a market's review, in this order: made it, edited its content,
  * submitted the pending request. A record (ADR-0219): none of them keeps the admin from deciding
- * it, as #172 item 5 did before.
+ * it.
  */
 const REVIEW_ROLES = ['creator', 'editor', 'requester'] as const;
 type ReviewRole = (typeof REVIEW_ROLES)[number];
@@ -393,10 +393,9 @@ export interface ReviewParty {
 }
 
 /**
- * Who made, edited and submitted the market (#78; a record since ADR-0219): the creator, every
- * admin who edited the content (the first edit first) and the submitter while a request is
- * pending — one row per account, the places it holds joined, in the order an account first
- * appears there.
+ * Who made, edited and submitted the market (#78; a record, ADR-0219): the creator, every admin who
+ * edited the content (the first edit first) and the submitter while a request is pending — one row
+ * per account, the places it holds joined, in the order an account first appears there.
  */
 export function reviewParties(
   review: ReviewParties,
@@ -435,9 +434,8 @@ export function contentVersionName(version: number): string {
 }
 
 /**
- * The 승인 칸's one line of the 내용 버전 (#399, ADR-0220; on the 질문 검토 화면 since #403):
- * '내용 버전 v3 · 바뀐 항목: 질문 · 거래 마감' — the items the version changed against the one before,
- * '처음 버전' for version 1, nothing more for a version no record names.
+ * The 승인 칸's one line of the 내용 버전 (#399, ADR-0220; on the 질문 검토 화면, #403): '내용 버전 v3 · 바뀐 항목: 질문 ·
+ * 거래 마감' — the items the version changed against the one before, '처음 버전' for version 1.
  */
 export function contentVersionLine(current: AdminMarketContentVersion): string {
   const head = `${copy.adminMarketReviewContentVersion} ${contentVersionName(current.version)}`;
@@ -450,12 +448,9 @@ export function contentVersionLine(current: AdminMarketContentVersion): string {
 
 /**
  * A 검수 기록 entry's 내용 버전 rows (#399, ADR-0220): a submission's '제출 버전 v2'; an approval's
- * '승인 버전 v3', then — recorded since #399 — the version its market's previous approval approved
- * ('이전 승인 버전', on a market approved before), its author ('작성자': the creator, who wrote
- * version 1; N07 §4.3), the items changed since ('바뀐 항목', '없음' for none) and the admins who
- * changed them ('고친 관리자'). An approval from before #399 says its version, 1, and nothing of
- * its author or changes, which it did not record; one whose changes an edit from before #399 left
- * unrecorded says no 바뀐 항목 or 고친 관리자 — never '없음'.
+ * '승인 버전 v3', then the version its market's previous approval approved ('이전 승인 버전', on a
+ * market approved before), its author ('작성자': the creator, who wrote version 1; N07 §4.3), the
+ * items changed since ('바뀐 항목', '없음' for none) and the admins who changed them ('고친 관리자').
  */
 function contentVersionRows(entry: MarketReviewLogEntry): EventRow[] {
   if (entry.version === null) return [];
@@ -555,12 +550,11 @@ export function reviewActorName(actor: MarketReviewLogEntry['actor']): string {
  * Judged at `readAt`, the instant the row was read (the admin query's `dataUpdatedAt`), not at the
  * instant it is drawn: a row read before the close says nothing of what the worker did since — it
  * may have opened the market, and the close job closed it — so only the server's own answer from
- * after the close, still 개장 예정, is a market that will not open (Codex review on #21). The
- * detail re-reads a SCHEDULED market at its close for that answer (`scheduledMarketPollDelay` in
- * market-admin.ts). At the close itself, as the open's rule reads it (`close_at > now` to open), on
- * the browser's clock — as the browser received the row, so a clock running ahead of the
- * database's, or an answer crossing the close in flight, can call lapsed a row the server read a
- * moment before (ADR-0100 7-13).
+ * after the close, still 개장 예정, is a market that will not open. The detail re-reads a SCHEDULED
+ * market at its close for that answer (`scheduledMarketPollDelay` in market-admin.ts). At the close
+ * itself, as the open's rule reads it (`close_at > now` to open), on the browser's clock — as the
+ * browser received the row, so a clock running ahead of the database's, or an answer crossing the
+ * close in flight, can call lapsed a row the server read a moment before (ADR-0100 7-13).
  */
 export function scheduledCloseLapsed(
   market: { status: MarketStatus; closeAt: string },
@@ -569,27 +563,6 @@ export function scheduledCloseLapsed(
   if (market.status !== 'scheduled') return false;
   const closeAt = new Date(market.closeAt).getTime();
   return !Number.isNaN(closeAt) && closeAt <= readAt;
-}
-
-/**
- * A 개장 예정 market the seed made public with no review (ADR-0210): one of the seed's 개장 예정
- * list, inserted straight into SCHEDULED, or a seed draft nobody had touched, which the seed moved
- * there (`seed_scheduled`). Told by its empty 검수 기록: every other way into SCHEDULED is an
- * approval, which leaves its submission and its approval in the record, and the record keeps the
- * newest REVIEW_LOG_LIMIT entries, never fewer. Neither seed event is a review event
- * (MARKET_REVIEW_EVENT_TYPES), and a seed market gains none while it stays SCHEDULED: the
- * reschedule refuses it, and a 되돌리기 makes it a draft. A row built straight into SCHEDULED by a
- * test fixture reads the same, which costs nothing (the note is all that changes).
- *
- * Such a market has no liquidity and no scheduled open, so it never opens as it is, and the
- * worker sends it back to a draft at its close; the panel says so in place of the 개장 예정 note
- * and the lapsed-close warning, and offers no reschedule.
- */
-export function isSeedScheduled(market: {
-  status: MarketStatus;
-  review: { log: readonly unknown[] };
-}): boolean {
-  return market.status === 'scheduled' && market.review.log.length === 0;
 }
 
 // ---- what each dialog may send ---------------------------------------------------------------
@@ -634,8 +607,8 @@ export function approveDraft(
 
 /**
  * The 공개 방식 a 승인 dialog opens on (#404, M15-D11): 예약 at the market's own scheduled open while
- * that is ahead of `now`, 즉시 once it has passed (an approval past it opened at once before #404),
- * and none for a market with no scheduled open — the admin picks one.
+ * that is ahead of `now`, 즉시 once it has passed, and none for a market with no scheduled open —
+ * the admin picks one.
  */
 export function initialOpenChoice(
   scheduledOpenAt: string | null,
@@ -818,19 +791,10 @@ export function reviewWriteSuccess(
 
 // ---- what a refusal says ---------------------------------------------------------------------
 
-/**
- * The approval refusals as the review says them, every approval screen's words. A review meets
- * `decided` and `retracted` alone since ADR-0219 made it one admin's: `requester`, `creator` and
- * `editor` are an API from before it; `no_decider` is a supplement request's (#80).
- */
-const REVIEW_REFUSAL_MESSAGES: Readonly<Record<ApprovalRefusal, string>> = {
-  requester: copy.errApprovalRequester,
-  creator: copy.errApprovalCreator,
-  editor: copy.errApprovalEditor,
+/** The refusals a review decision meets (APPROVAL_NOT_ALLOWED), as every approval screen says them. */
+const REVIEW_APPROVAL_REFUSALS: Readonly<Partial<Record<string, string>>> = {
   decided: copy.errApprovalDecided,
   retracted: copy.errApprovalRetracted,
-  not_requester: copy.errApprovalNotRequester,
-  no_decider: copy.errApprovalNoDecider,
 };
 
 /** The fields of the review dialogs a refusal can land under. */
@@ -840,8 +804,7 @@ export type ReviewField =
   | 'scheduledOpenAt'
   | 'checklist'
   | 'warningReason'
-  | 'resultUnconfirmedReason'
-  | 'openTiming';
+  | 'resultUnconfirmedReason';
 
 /**
  * Where a refused review write is said (#78):
@@ -882,8 +845,7 @@ export function reviewFailure(error: unknown): ReviewFailure {
   // Not the account check above: AdminGuard's, once another admin revoked this one's role.
   if (isApiError(error, 'FORBIDDEN')) return alert(copy.adminOnly);
   if (isApiError(error, 'APPROVAL_NOT_ALLOWED')) {
-    const refusal = APPROVAL_REFUSALS.find((reason) => reason === validationMessage(error));
-    return alert(refusal === undefined ? copy.errUnknown : REVIEW_REFUSAL_MESSAGES[refusal], true);
+    return alert(REVIEW_APPROVAL_REFUSALS[validationMessage(error) ?? ''] ?? copy.errUnknown, true);
   }
   if (isApiError(error, 'OPEN_ITEMS_MISSING')) {
     const items = openItemsRefused(error);
@@ -934,8 +896,8 @@ export function reviewFailure(error: unknown): ReviewFailure {
           : alert(copy.errMarketInvalid, true);
       case 'closeAt':
         return alert(copy.errMarketReviewCloseAtPassed, true);
-      // #406 (Codex review): the hold the release dialog showed was released and another set
-      // since — read it again before releasing it.
+      // #406: the hold the release dialog showed was released and another set since — read it again
+      // before releasing it.
       case 'holdId':
         return validationMessage(error) === KNOWN_RESULT_HOLD_CHANGED
           ? alert(copy.errKnownResultHoldChanged, true)
@@ -958,11 +920,6 @@ export function reviewFailure(error: unknown): ReviewFailure {
       case 'resultUnconfirmed':
       case 'resultUnconfirmedReason':
         return field('resultUnconfirmedReason', copy.errSemanticResult, true);
-      // #404 (M15-D11): a market with no scheduled open is approved with a 공개 방식.
-      case 'openTiming':
-        return validationMessage(error) === OPEN_TIMING_REQUIRED
-          ? field('openTiming', copy.errMarketReviewOpenTiming, true)
-          : alert(copy.errMarketInvalid);
       case 'scheduledOpenAt': {
         const message = validationMessage(error);
         if (message === 'unchanged') {

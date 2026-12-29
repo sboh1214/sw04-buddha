@@ -25,14 +25,10 @@ import { PresetDefaultsRecovery, PresetRecord, PresetSelector } from '../liquidi
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { useTreasury } from '@/hooks/use-treasury';
 import { type SeedOpeningPrepareResult, api, unwrap } from '@/lib/api';
-import {
-  type LiquidityInitialForm,
-  liquidityInitialForm,
-  m15RulesText,
-} from '@/lib/market-liquidity';
+import { type LiquidityInitialForm, liquidityInitialForm } from '@/lib/market-liquidity';
 import {
   SEED_OPENING_PREPARE_CONFIRMATION,
-  seedOpeningReserve,
+  SEED_OPENING_RESERVE,
   defaultOpenAtLocal,
   fillText,
   prepareEndToast,
@@ -47,9 +43,9 @@ import {
   summarizePrepare,
 } from '@/lib/seed-opening';
 import {
+  LiquidityCapsHint,
   LiquidityDefaultNotice,
   LiquidityFields,
-  LiquidityM15RulesField,
 } from '../[id]/market-liquidity-panel';
 import { ReasonField, ReviewDialogShell } from '../[id]/market-review-dialogs';
 import {
@@ -67,8 +63,6 @@ interface PrepareInput {
   scheduledOpenAt: string;
   settings: MarketLiquiditySettings;
   preset: LiquidityPresetRef;
-  /** Every version 1's 'M15 운영 규칙' 표시 (#410, ADR-0232), sent as chosen. */
-  m15Rules: boolean;
   reason: string;
   /** The admin on screen when it was confirmed (ADR-0092): every chunk names it. */
   by: string;
@@ -148,8 +142,6 @@ function PrepareForm({
   const labels = defaults.isSuccess ? defaults.data : undefined;
   if (form === null && selected && (!selected.standard || defaults.isSuccess))
     setForm(presetForm(selected, labels));
-  // #410 (ADR-0232; ADR-0215 I-13 2): unchecked unless the admin checks it.
-  const [m15Rules, setM15Rules] = useState(false);
   const [reasonText, setReasonText] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [run, setRun] = useState<PrepareRun | null>(null);
@@ -164,7 +156,7 @@ function PrepareForm({
   }, []);
 
   const text = form?.text ?? liquidityInitialForm(null, []).text;
-  const draft = seedOpeningPrepareDraft(local, text, reasonText);
+  const draft = seedOpeningPrepareDraft(local, text, reasonText, selected);
   const running = seedOpeningRunActive(run?.phase);
   useLeaveGuard(running, copy.adminSeedOpeningLeaveConfirm);
   useEffect(() => {
@@ -178,15 +170,14 @@ function PrepareForm({
     /^\d+$/.test(budgetText) && draft.liquidity.errors.budgetCoin === undefined
       ? BigInt(budgetText)
       : null;
-  const reserve = seedOpeningReserve(m15Rules, defaults.isError ? undefined : defaults.data);
-  const need = budget === null ? null : requiredTreasury(eligible, budget, reserve);
+  const need = budget === null ? null : requiredTreasury(eligible, budget);
   const available = seedOpeningTreasuryAvailable(treasury.data);
 
   const send = async (from: PrepareRun) => {
     stop.current = false;
     setStopping(false);
     setRun({ ...from, phase: 'sending', failure: null, waitMs: null });
-    const { batchId, scheduledOpenAt, settings, m15Rules, reason, by } = from.input;
+    const { batchId, scheduledOpenAt, settings, reason, by } = from.input;
     // The run's own tally: the state's updaters may run after this function reads them.
     const results = [...from.results];
     const end = await runChunks({
@@ -202,7 +193,6 @@ function PrepareForm({
               preset: from.input.preset,
               scheduledOpenAt,
               settings,
-              m15Rules,
               reason,
               expectedAccountId: by,
             },
@@ -332,7 +322,6 @@ function PrepareForm({
               <PresetSelector
                 selection={selection}
                 settings={draft.liquidity.settings}
-                m15Rules={m15Rules}
                 disabled={running || confirming !== null}
                 standardDisabled={!defaults.isSuccess}
                 testId="seed-opening-preset"
@@ -361,31 +350,12 @@ function PrepareForm({
               disabled={form === null || running}
               errorOf={(field) => draft.liquidity.errors[field] ?? null}
             />
-            <LiquidityM15RulesField
-              checked={m15Rules}
-              onChange={setM15Rules}
-              disabled={form === null || running}
-              testId="seed-opening-prepare-m15-rules"
-              hint={copy.adminSeedOpeningM15RulesHint}
-            />
-            {m15Rules && (
-              <Text
-                fontSize="sm"
-                color="fg.muted"
-                data-testid="seed-opening-prepare-supply-caps-hint"
-              >
-                {copy.marketLiquiditySupplyCapsHint}
+            {draft.liquidity.capsUndecided && (
+              <Text role="alert" fontSize="sm" color="fg.error" data-testid="seed-opening-caps">
+                {copy.marketLiquidityCapsUndecided}
               </Text>
             )}
-            {m15Rules && (
-              <Text
-                fontSize="sm"
-                color="fg.muted"
-                data-testid="seed-opening-prepare-trial-cap-hint"
-              >
-                {copy.marketLiquidityTrialCapHint}
-              </Text>
-            )}
+            <LiquidityCapsHint prefix="seed-opening-prepare" />
             <ReasonField
               testId="seed-opening-prepare-reason"
               label={copy.adminMarketReviewReason}
@@ -401,7 +371,7 @@ function PrepareForm({
                   {fillText(copy.adminSeedOpeningTreasuryNeed, {
                     need: formatCoin(need),
                     n: eligible,
-                    reserve: formatCoin(reserve),
+                    reserve: formatCoin(SEED_OPENING_RESERVE),
                   })}
                 </Text>
               )}
@@ -501,7 +471,6 @@ function PrepareForm({
               preset: presetRef(selected),
               scheduledOpenAt,
               settings,
-              m15Rules,
               reason: draft.reason,
               by: operatorId,
             });
@@ -518,9 +487,6 @@ function PrepareForm({
               reason={draft.reason}
             />
           )}
-          <Text fontSize="sm" data-testid="seed-opening-prepare-confirm-m15-rules">
-            {copy.marketLiquidityM15Rules}: {m15RulesText(m15Rules)}
-          </Text>
           <Field.Root required>
             <Field.Label>{copy.adminSeedOpeningConfirmation}</Field.Label>
             <Input

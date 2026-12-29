@@ -5,7 +5,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { ConnectionRetryContext } from '@/components/realtime/connection';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
 import { panelHoldingSnapshot, sellableQueryOptions } from '@/hooks/use-orders-place';
-import { ApiError, api, isForAnotherAccount, type SellableContract } from '@/lib/api';
+import { copy } from '@/copy';
+import {
+  ApiError,
+  type Me,
+  type Order,
+  api,
+  isForAnotherAccount,
+  type SellableContract,
+} from '@/lib/api';
 import { getQueryClient } from '@/lib/query-client';
 import {
   INITIAL_ORDER_PANEL,
@@ -45,7 +53,6 @@ describe('owner-bound sellable reads (#463)', () => {
 
   it.each([
     ['b', 'm', true],
-    [undefined, 'm', false],
     ['a', 'other', false],
   ] as const)(
     'refuses owner %s and market %s before writing the cache',
@@ -100,7 +107,6 @@ describe('owner-bound sellable reads (#463)', () => {
       const block = orderBlock({
         input: { ...INITIAL_ORDER_PANEL.input, side: 'sell', kind: 'gtc', qty: '3' },
         quote: undefined,
-        noWidth: false,
         bestOpposite: null,
         account: null,
         unlockedQty: snapshot?.find((row) => row.outcome === 'YES')?.unlockedQty,
@@ -250,6 +256,11 @@ describe('order panel holdings (#463)', () => {
       const manual = vi.fn();
       const html = draw(offline, place, manual);
       const bar = byTestId(html, 'order-review-actions')!;
+      // The amount rides in the bar with the buttons, once.
+      const total = byTestId(html, 'order-review-total')!.text;
+      expect(total.replaceAll('\u00a0', ' ')).toBe(`${copy.orderPayFull} 46 Coin`);
+      expect(bar.text).toContain(total);
+      expect(testIdsStartingWith(html, 'order-review-total')).toHaveLength(1);
       expect(bar.text).toContain('호가 마지막 갱신 13:42:01');
       expect(bar.text).toContain('연결 다시 확인');
       expect(testIdsStartingWith(html, 'order-disconnected')).toEqual(['order-disconnected']);
@@ -409,9 +420,123 @@ describe('order panel holdings (#463)', () => {
     expect(byTestId(html, 'order-contract-no')?.attributes['aria-pressed']).toBe('true');
     expect(byTestId(html, 'order-limit')?.attributes.value).toBe('40');
     const sell = orderPanelReducer(buy, { type: 'edit', patch: { outcome: 'YES', side: 'sell' } });
-    expect(sell.input).toEqual({ ...buy.input, outcome: 'YES', side: 'sell' });
+    // The card's price was the NO buy's: another contract and direction starts without it.
+    expect(sell.input).toEqual({ ...buy.input, outcome: 'YES', side: 'sell', limit: '' });
     expect(sell.sheet).toEqual(buy.sheet);
     expect(sell.step.name).toBe('editing');
     expect(orderPanelReducer(sell, { ...card, expectedInput: buy.input })).toBe(sell);
+  });
+});
+
+describe('what stands beside the inputs (plan 02 §6.1)', () => {
+  const me = { balance: { availableCoin: '1200', lockedCoin: '300' } } as Me;
+  const selling = orderPanelReducer(INITIAL_ORDER_PANEL, { type: 'edit', patch: { side: 'sell' } });
+
+  it('shows a buy what can be spent and what other orders lock, and a sale neither', () => {
+    expect(byTestId(draw({ me }), 'order-balance')?.text.replace(/\u00a0/g, ' ')).toBe(
+      `${copy.walletBalance} 1,200 Coin · ${copy.walletLocked} 300 Coin`,
+    );
+    expect(byTestId(draw({ me, state: selling }), 'order-balance')).toBeUndefined();
+    // Not read yet: no figure, never 0.
+    expect(byTestId(draw({ me: undefined }), 'order-balance')).toBeUndefined();
+  });
+
+  it('offers 전량 for a held contract only, off while nothing can be sold or it is read again', () => {
+    const all = (overrides: Partial<OrderPanelContextValue>) =>
+      byTestId(draw({ state: selling, ...overrides }), 'order-qty-all');
+    const button = all({ sellable: yes });
+    expect(button?.text).toBe(copy.orderSellAll);
+    expect(button?.attributes).not.toHaveProperty('disabled');
+    expect(button?.attributes).not.toHaveProperty('aria-disabled');
+    const html = draw({ state: selling, sellable: yes });
+    const note = byId(html, byTestId(html, 'order-qty-all')!.attributes['aria-describedby']!);
+    expect(note?.text).toBe(copy.orderSellAllNote);
+    expect(all({ holdings: [{ ...yes, unlockedQty: 0 }] })?.attributes).toHaveProperty('disabled');
+    // Read again: the keyboard's place stays, the button does nothing.
+    const reading = all({ holdings: undefined, pendingHoldings: ['YES'] });
+    expect(reading?.attributes['aria-disabled']).toBe('true');
+    expect(reading?.attributes).not.toHaveProperty('disabled');
+    expect(all({ holdings: [no] })).toBeUndefined();
+    expect(byTestId(draw({}), 'order-qty-all')).toBeUndefined();
+  });
+
+  it('announces that a book price switched the order to 지정가', () => {
+    const switched = orderPanelReducer(INITIAL_ORDER_PANEL, {
+      type: 'bookPrice',
+      outcome: 'YES',
+      side: 'buy',
+      priceCoin: 60,
+      sheet: false,
+    });
+    const html = draw({ state: switched });
+    expect(byTestId(html, 'order-switched-to-limit')?.text).toBe(copy.orderSwitchedToLimit);
+    expect(html).toMatch(/role="status"[^>]*><p[^>]*data-testid="order-switched-to-limit"/);
+    expect(byTestId(draw({}), 'order-switched-to-limit')).toBeUndefined();
+  });
+});
+
+describe('where a result leads (plan 02 §6.2, §7.1)', () => {
+  const order: Order = {
+    id: '11111111-1111-4111-8111-111111111111',
+    requestId: '6f9619ff-8b86-4011-b42d-00c04fc964ff',
+    marketId: '22222222-2222-4222-8222-222222222222',
+    marketSlug: 'm',
+    marketTitle: 'M',
+    outcome: 'YES',
+    side: 'buy',
+    timeInForce: 'gtc',
+    limitPriceCoin: 65,
+    protectedLimitPriceCoin: 65,
+    qty: 2,
+    budgetCoin: null,
+    filledQty: 1,
+    filledAmountCoin: '60',
+    cancelledQty: 0,
+    unspentCoin: null,
+    status: 'partially_filled',
+    rejectReason: null,
+    cancelReason: null,
+    createdAt: '2026-11-16T00:00:00.000Z',
+    endedAt: null,
+    awaitingRecovery: false,
+  };
+  const result = (over: Partial<Order>, open = false) =>
+    draw(
+      {
+        state: {
+          ...INITIAL_ORDER_PANEL,
+          step: { name: 'result', order: { ...order, ...over }, replayed: false },
+        },
+        sheet: { open, contract: 'YES' },
+      },
+      open ? 'sheet' : 'column',
+    );
+
+  it('leads to the resting rest, the holding and the wallet’s rows of the fill', () => {
+    const html = result({});
+    expect(byTestId(html, 'order-result-detail')).toMatchObject({
+      text: copy.orderRestOrCancel,
+      attributes: { href: `/my/orders/${order.id}` },
+    });
+    expect(byTestId(html, 'order-result-holding')?.attributes.href).toBe('/my/positions');
+    expect(byTestId(html, 'order-result-ledger')?.attributes.href).toBe(
+      `/my/wallet?kind=buy-fill&market=${order.marketId}`,
+    );
+    expect(byTestId(result({ side: 'sell' }), 'order-result-ledger')?.attributes.href).toBe(
+      `/my/wallet?kind=sell-fill&market=${order.marketId}`,
+    );
+  });
+
+  it('leads to the detail alone when nothing filled or rests', () => {
+    const none = { filledQty: 0, filledAmountCoin: '0', status: 'rejected' } as const;
+    const html = result({ ...none, rejectReason: 'insufficient_coin' });
+    expect(byTestId(html, 'order-result-detail')?.text).toBe(copy.orderDetail);
+    expect(byTestId(html, 'order-result-holding')).toBeUndefined();
+    expect(byTestId(html, 'order-result-ledger')).toBeUndefined();
+  });
+
+  it('goes back to the market from the sheet that covers it', () => {
+    expect(byTestId(result({}, true), 'order-back-to-market')?.text).toBe(copy.orderBackToMarket);
+    expect(byTestId(result({}), 'order-back-to-market')).toBeUndefined();
   });
 });

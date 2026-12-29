@@ -7,7 +7,7 @@ import {
 import { type AdminMarketSupplementItem } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
-import { AdminMarketSupplements } from './admin-market-supplements';
+import { OperationsSupplements } from './operations-supplements';
 
 const MARKET = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 const FIRST = 'a1b2c3d4-0000-4000-8000-000000000001';
@@ -32,7 +32,7 @@ const row = (
 
 /** The queue as the server answered it, page by page. */
 const drawn = (pages: AdminMarketSupplementPage[]) =>
-  renderWithQueries(<AdminMarketSupplements />, [
+  renderWithQueries(<OperationsSupplements />, [
     [
       ADMIN_MARKET_SUPPLEMENTS_KEY,
       { pages, pageParams: pages.map((_, at) => (at === 0 ? undefined : `c${String(at)}`)) },
@@ -40,11 +40,11 @@ const drawn = (pages: AdminMarketSupplementPage[]) =>
   ]);
 
 /**
- * 규칙 보충 대기 as drawn (#80, ADR-0101): every waiting supplement request in the order the API
+ * 규칙 보충 승인 대기 as drawn (#80, ADR-0101): every waiting supplement request in the order the API
  * answers — the oldest first (admin-markets-supplement.controller.test.ts) — one row each, the
- * question to its market's admin detail, 더 보기 while a page follows.
+ * question to its market's 규칙 보충 panel, 더 보기 while a page follows.
  */
-describe('AdminMarketSupplements', () => {
+describe('OperationsSupplements', () => {
   it('draws one row per request in the order answered, every column in KST and by nickname', () => {
     const html = drawn([
       {
@@ -56,6 +56,9 @@ describe('AdminMarketSupplements', () => {
       },
     ]);
     expect(byTestId(html, 'admin-market-supplements')?.text).toContain(copy.adminMarketSupplements);
+    expect(byTestId(html, 'admin-market-supplements-intro')?.text).toBe(
+      copy.adminMarketSupplementsIntro,
+    );
     expect(
       testIdsStartingWith(html, 'admin-market-supplement-').filter((id) =>
         /^admin-market-supplement-[0-9a-f-]{36}$/.test(id),
@@ -78,7 +81,7 @@ describe('AdminMarketSupplements', () => {
     expect(first?.text).toContain('v1');
     expect(first?.text).toContain(formatKst('2026-11-29T15:00:00.000Z'));
     expect(byTestId(html, `admin-market-supplement-link-${FIRST}`)?.attributes.href).toBe(
-      `/admin/markets/${MARKET}`,
+      `/admin/markets/${MARKET}#market-supplement`,
     );
     expect(byTestId(html, `admin-market-supplement-requested-by-${FIRST}`)?.text).toBe('요청한이');
     // In RULE_VERSION_ITEMS order whatever order they came in.

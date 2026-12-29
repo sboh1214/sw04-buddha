@@ -30,7 +30,7 @@ import { RuleLongDelay, RuleRow, RuleSourceLink, RuleTime } from './rules-sectio
  * its disclosure is the owner's to confirm (ADR-0101 오너 확인). Nobody's name and no 정산 영향 검토:
  * the API sends neither (#172 item 15, #173 item 13's analogue).
  *
- * Nothing for a market with no version — before the open, or opened before #80 (D4). No directive:
+ * Nothing for a market with no version yet, before its open. No directive:
  * it renders in the server's HTML, as 규칙 does, for a signed-out visitor and on a closed market
  * alike (N02 §2, N05 §3), and the disclosure is a native `details` that needs no script. Live
  * through `LiveRulesSection`, which reads the `['market', id]` row an approval's `market:status`
@@ -50,7 +50,7 @@ export function RuleVersionsSection({
   market: RuleVersionsMarket;
   'data-testid': string;
 }) {
-  if (market.ruleVersion === null || market.ruleVersions.length === 0) return null;
+  if (market.ruleVersion === null) return null;
   const views = ruleVersionViews(market.ruleVersions);
   return (
     <Card.Root data-testid={testId}>
@@ -186,9 +186,8 @@ function VersionEntry({ view, testId }: { view: RuleVersionView; testId: string 
 /**
  * Whether a version's full text has a row for `item`: every item, but the switch condition only
  * while there is a fallback to switch to — as the rules area draws it (#172 item 9) — and the
- * items added since #400 (ADDED_RULE_ITEMS) only when the version has one: a version recorded
- * before them holds none, and a blank one is hidden as the rules area hides 판정 기준 시점
- * (ADR-0221) and 배경 its empty 근거 링크 (#401, ADR-0222).
+ * optional items (ADDED_RULE_ITEMS) only when they are filled in, as the rules area hides a blank
+ * 판정 기준 시점 (ADR-0221) and 배경 its empty 근거 링크 (#401, ADR-0222).
  */
 function shownInFullText(item: RuleVersionItem, content: MarketRuleContent): boolean {
   if (item === 'fallbackCondition') return content.fallbackSources.length > 0;
@@ -196,7 +195,7 @@ function shownInFullText(item: RuleVersionItem, content: MarketRuleContent): boo
     return backgroundLinksShown(content.backgroundLinks).length > 0;
   }
   if ((ADDED_RULE_ITEMS as readonly RuleVersionItem[]).includes(item)) {
-    return ruleText(content[item as Exclude<AddedRuleItem, 'backgroundLinks'>] ?? '') !== null;
+    return ruleText(content[item as Exclude<AddedRuleItem, 'backgroundLinks'>]) !== null;
   }
   return true;
 }
@@ -221,20 +220,17 @@ function VersionItemValue({
     case 'description':
       return backgroundText(content.description) ?? EMPTY;
     case 'backgroundLinks': {
-      // Absent from a version recorded before #401: as none.
       const links = backgroundLinksShown(content.backgroundLinks);
       return links.length === 0 ? EMPTY : <BackgroundLinkList links={links} testId={testId} />;
     }
     case 'yesCondition':
     case 'noCondition':
-    case 'fallbackCondition':
-    case 'delayHandling':
-      return ruleText(content[item]) ?? EMPTY;
     case 'yesExplanation':
     case 'noExplanation':
+    case 'fallbackCondition':
     case 'judgementAsOf':
-      // Absent from a version recorded before #400: as blank.
-      return ruleText(content[item] ?? '') ?? EMPTY;
+    case 'delayHandling':
+      return ruleText(content[item]) ?? EMPTY;
     case 'eventDeadline':
     case 'scheduledOpenAt':
     case 'closeAt':

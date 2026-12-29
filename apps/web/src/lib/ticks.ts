@@ -46,10 +46,9 @@ export const LIVE_REFRESH_MS = 5 * 60_000;
 /**
  * Whether the server closed this answer's window before it read it (`asOf > to`, ADR-0139):
  * trading had ended, so no fill can join the window and the answer is whole. An open window ends
- * where it was read (`asOf === to`); a series without `asOf` (an older API) reads as open.
+ * where it was read (`asOf === to`).
  */
-export function isClosedWindow(series: Pick<PriceSeries, 'to'> & { asOf?: string }): boolean {
-  if (series.asOf === undefined) return false;
+export function isClosedWindow(series: Pick<PriceSeries, 'to' | 'asOf'>): boolean {
   return Date.parse(series.asOf) > Date.parse(series.to);
 }
 
@@ -86,19 +85,17 @@ export function tickRangeWindowSeconds(range: TickRange): number | undefined {
 /**
  * The whole query for a range: a DURATION and nothing else.
  *
- * Neither end is an instant this client names, and that is the fix rather than a simplification.
- * `to` is not sent so the server closes the window on its own clock and the right edge is live by
- * construction. `from` is not sent either — it used to be `Date.now()` minus the range, which
- * measured one end of the window on the visitor's machine and the other on the database's, so a
- * skewed clock got a span wrong by the skew: measured, 25 hours at an hour slow, 23 at an hour
- * fast, and past a full day fast the request inverted and the server clamped it to a single
- * instant. That last case was not merely a short chart — the accessible summary then asserted
- * `시작 61%, 최고 61%, 최저 61%` on a day that opened at 41%, a false reading delivered silently.
+ * Neither end is an instant this client names. `to` is not sent so the server closes the window on
+ * its own clock and the right edge is live by construction. `from` is not sent either: `Date.now()`
+ * minus the range would measure one end of the window on the visitor's machine and the other on the
+ * database's, so a skewed clock would get a span wrong by the skew — measured, 25 hours at an hour
+ * slow, 23 at an hour fast, and past a full day fast the request inverts and the server clamps it
+ * to a single instant. That last case is not merely a short chart: the accessible summary then
+ * asserts `시작 61%, 최고 61%, 최저 61%` on a day that opened at 41%, a false reading delivered silently.
  *
  * `windowSeconds` is the same principle A-M4-23 settled for the close gate: the browser is asked
  * only for a DURATION, which its clock measures correctly. It needs no `nowMs`, so it also cannot
- * differ between a server render and its hydration — the reason the old bound was floored onto a
- * stride, now unnecessary.
+ * differ between a server render and its hydration.
  */
 export function ticksQueryFor(range: TickRange): TicksQuery {
   const resolution = RANGE_RESOLUTION[range];
@@ -264,9 +261,7 @@ export function appendTickToSeries(
     return undefined;
   const edge = serverEdge(held);
   if (event.type === 'market:tick') {
-    if (typeof held.tradeCount === 'number') {
-      if (!supersedes(event.tradeCount, held.tradeCount)) return undefined;
-    } else if (at <= Date.parse(held.to)) return undefined;
+    if (!supersedes(event.tradeCount, held.tradeCount)) return undefined;
   } else {
     // Comparing against the LIVE last fill would discard every other fill
     // in an intake when the summary arrives first.
@@ -282,7 +277,6 @@ export function appendTickToSeries(
     fillId,
     quantity,
     pYesBp: price * 100,
-    trigger: 'trade',
     ...(event.type === 'market:tick' ? { tradeCount: event.tradeCount } : { fromTrade: true }),
   };
   const to = at > Date.parse(held.to) ? ts : held.to;
@@ -298,8 +292,6 @@ export function appendTickToSeries(
   if (event.type === 'market:tick') next.latestTickId = fillId;
   return next;
 }
-
-export { appendTickToSeries as appendTick };
 
 /**
  * React Query calls this for local writes and HTTP responses alike. A local

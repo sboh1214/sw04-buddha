@@ -33,7 +33,6 @@ import {
   NOTIFICATION_SETTINGS_PATH,
   NOTIFICATION_UNREAD_KEY,
   type NotificationPages,
-  UNREAD_COUNT_CAP,
   isUnread,
   notificationCategoryLabel,
   notificationFallbackTitle,
@@ -154,7 +153,6 @@ describe('the unread count (53-1, 53-11 ①)', () => {
     expect(unreadCountLabel(100)).toBe('99+');
     expect(unreadCountLabel(1_000)).toBe('99+');
     // The server's cap means "100 or more": it is what the web shows as 99+.
-    expect(UNREAD_COUNT_CAP).toBe(NOTIFICATION_UNREAD_COUNT_CAP);
     expect(unreadCountLabel(NOTIFICATION_UNREAD_COUNT_CAP)).toBe('99+');
   });
 
@@ -298,10 +296,9 @@ describe('a notification’s words and its link', () => {
   });
 
   it('has one renderer per type, its words the guard registry’s text (#113)', () => {
-    // #53 shipped none (52-20); #134 the 거래 three (ADR-0158), #54 the 시장 five (ADR-0159), #188
-    // the 판정·정산 six (ADR-0160), #135 the 커뮤니티 six (ADR-0161), #144 the 판정 오류 보상's one
-    // (ADR-0166), #146 the 가격 변동 one (ADR-0183). Each producer adds the definition, the guard
-    // entry and the renderer.
+    // #134 the 거래 three (ADR-0158), #54 the 시장 five (ADR-0159), #188 the 판정·정산 six (ADR-0160), #135
+    // the 커뮤니티 six (ADR-0161), #144 the 판정 오류 보상's one (ADR-0166), #146 the 가격 변동 one (ADR-0183).
+    // Each producer adds the definition, the guard entry and the renderer.
     const types = NOTIFICATION_DEFINITIONS.map((definition: { type: string }) => definition.type);
     expect(types).toEqual([
       'order_filled',
@@ -557,7 +554,12 @@ describe('a notification’s words and its link', () => {
       ],
       [
         'market_provisional_result',
-        { marketTitle: '첫눈', result: 'YES', disputeDeadline: deadline, judgementTimeZone: null },
+        {
+          marketTitle: '첫눈',
+          result: 'YES',
+          disputeDeadline: deadline,
+          judgementTimeZone: 'Asia/Seoul',
+        },
       ],
       [
         'market_judgement_corrected',
@@ -578,15 +580,30 @@ describe('a notification’s words and its link', () => {
     for (const [type, params] of [
       [
         'market_provisional_result',
-        { marketTitle: '첫눈', result: 'void', disputeDeadline: deadline, judgementTimeZone: null },
+        {
+          marketTitle: '첫눈',
+          result: 'void',
+          disputeDeadline: deadline,
+          judgementTimeZone: 'Asia/Seoul',
+        },
       ],
       [
         'market_judgement_corrected',
-        { marketTitle: '첫눈', result: 'NO', disputeDeadline: '내일', judgementTimeZone: null },
+        {
+          marketTitle: '첫눈',
+          result: 'NO',
+          disputeDeadline: '내일',
+          judgementTimeZone: 'Asia/Seoul',
+        },
       ],
       [
         'market_judgement_delayed',
-        { marketTitle: '첫눈', reason: '', nextReviewAt: deadline, judgementTimeZone: null },
+        {
+          marketTitle: '첫눈',
+          reason: '',
+          nextReviewAt: deadline,
+          judgementTimeZone: 'Asia/Seoul',
+        },
       ],
       [
         'market_dispute_closed_by_correction',

@@ -136,7 +136,7 @@ async function postRetract({ id, expectedAccountId }: RetractVariables): Promise
  * not 접수 any more. Only into the account's own cache (`meBelongsTo`): an answer that lands after
  * the tab switched accounts writes nothing.
  */
-export function storeProposal(queryClient: QueryClient, proposal: Proposal, account: string) {
+function storeProposal(queryClient: QueryClient, proposal: Proposal, account: string) {
   if (!meBelongsTo(queryClient, account)) return;
   queryClient.setQueryData<{ pages: ProposalPage[]; pageParams: unknown[] }>(
     MY_PROPOSALS_KEY,

@@ -56,7 +56,7 @@ export function AdminBetaMetricsScreen() {
   }
   if (me.isError)
     return <BetaError message={copy.errProfileLoad} retry={() => void me.refetch()} />;
-  if (me.data?.profile?.role !== 'admin') return <BetaError message={copy.adminOnly} />;
+  if (me.data?.profile.role !== 'admin') return <BetaError message={copy.adminOnly} />;
   if (session.data.user.id !== me.data.id) return <BetaError message={copy.sessionChanged} />;
   return <ReportSelection key={me.data.id} operator={me.data.id} />;
 }

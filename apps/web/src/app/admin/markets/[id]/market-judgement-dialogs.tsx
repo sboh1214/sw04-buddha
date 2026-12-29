@@ -12,7 +12,7 @@ import { adminMarketKey, useApplyMarket } from '@/hooks/use-admin-markets';
 import { useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { type AdminMarket, type MarketJudgementPending, api, unwrap } from '@/lib/api';
-import { formatKst } from '@/lib/datetime';
+import { formatKst, minutesText } from '@/lib/datetime';
 import { MARKET_RESULT_LABEL, judgementVersionMove } from '@/lib/market-admin';
 import {
   type JudgementDecision,
@@ -29,7 +29,7 @@ import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
 
 /**
  * The 판정's dialogs (#152, ADR-0103; ADR-0093 decision 1 #173 items 1·5·9, decision 3 the #152
- * rows '역할'·'등록 시점'): the waiting registration's 승인 (an admin other than its registrant: the
+ * rows '역할'·'등록 시점'): the waiting registration's 승인 (any admin, its registrant included: the
  * reason and — before the scheduled judgement — the confirmation of the NO condition's event
  * deadline, with that condition and deadline shown), 반려 (the reason) and 철회 (the registrant's:
  * nothing to fill in). No market price, volume or count is drawn: the judgement follows the rule's
@@ -213,8 +213,7 @@ function CorrectionWindowLine({ market }: { market: AdminMarket }) {
       <Text as="span" fontWeight="medium">
         {copy.adminMarketJudgementCorrectionWindow}
       </Text>{' '}
-      {current.disputeWindowMinutes.toLocaleString('ko-KR')}
-      {copy.adminMarketJudgementWindowMinutes}
+      {minutesText(current.disputeWindowMinutes)}
     </Text>
   );
 }
@@ -316,7 +315,7 @@ export function ApproveJudgementFields({
 }
 
 /**
- * 승인 (CLOSED → PROVISIONAL, an admin other than the registrant, #173 item 1): the result is
+ * 승인 (CLOSED → PROVISIONAL, any admin, the registrant included): the result is
  * published as 잠정 결과 at once and the dispute window runs from then (#173 item 5). A correction's
  * (#176) moves the version on a PROVISIONAL market, with the new window's length shown. Before the
  * scheduled judgement — as the dialog opened, or as the server said — the approver confirms the
@@ -424,7 +423,7 @@ function ApproveJudgementDialog({
 }
 
 /**
- * 반려 (an admin other than the registrant, in any status): the market stays CLOSED and a judgement
+ * 반려 (in any status; its registrant has 철회 instead): the market stays CLOSED and a judgement
  * is registered again — by any admin, this one included (#173 item 1). A correction's (#176) leaves
  * the current version, its deadline and its disputes' results as they were, and the accepted
  * disputes it carried go back to 검토 중 (owner answer 2026-11-02); past the deadline as read at

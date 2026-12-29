@@ -1,27 +1,23 @@
 import type { LegalDocument } from './document';
 import { PRIVACY } from './privacy';
-import { PRIVACY_2026_11_28 } from './privacy-2026-11-28';
-import { PRIVACY_2026_11_29 } from './privacy-2026-11-29';
-import { PRIVACY_2026_11_30 } from './privacy-2026-11-30';
 import { REFUND } from './refund';
 import { TERMS } from './terms';
-import { TERMS_2026_11_28 } from './terms-2026-11-28';
 
 /**
- * Every version of the three legal documents that took effect (owner answer 137-2c, #137,
- * ADR-0176): a consent record names the version — the 시행일 — a member agreed to (#57-5), so the
- * text of that version stays readable. `/terms` shows the current version and the list; each
- * version is also at `/terms/<시행일>` (and `/privacy/…`, `/refund/…`), generated at build time.
+ * Every version of the three legal documents that took effect (owner answer 137-2c, ADR-0176): a
+ * consent record names the version — the 시행일 — a member agreed to (#57-5), so the text of that
+ * version stays readable. `/terms` shows the current version, and the list once there is more than
+ * one; each version is also at `/terms/<시행일>` (and `/privacy/…`, `/refund/…`), generated at build
+ * time.
  *
- * Oldest first; the last one is in force. A revision adds a version and never rewrites one: the
- * version in force is frozen into a module of its own named by its date (`terms-2026-11-28.ts`)
- * as a literal `LegalDocument` — its strings as they read now (`JSON.stringify` of the document),
- * every shared sentence, constant and retention figure written out and only the `{{business
- * facts}}` left as placeholders — and listed here before the new one. A copy of the module that
- * still imported service-facts.ts, copy.ts or POLICY_RETENTION_DAYS would change with them.
- * legal.test.ts pins the words of every listed version (`VERSION_FINGERPRINTS`). The drafts of
- * 2026-10-18 never took effect (their 시행일 was 미정) and are not listed — their text is in the
- * repository's history.
+ * Oldest first; the last one is in force. The first takes effect on the launch day
+ * (LEGAL_FIRST_EFFECTIVE_DATE, @buddha/shared). A revision after that adds a version and never
+ * rewrites one: the version in force is frozen into a module of its own named by its date
+ * (`terms-<시행일>.ts`) as a literal `LegalDocument` — its strings as they read now
+ * (`JSON.stringify` of the document), every shared sentence, constant and retention figure written
+ * out and only the `{{business facts}}` left as placeholders — and listed here before the new one.
+ * A copy of the module that still imported service-facts.ts, copy.ts or POLICY_RETENTION_DAYS would
+ * change with them. legal.test.ts pins the words of every listed version (`VERSION_FINGERPRINTS`).
  */
 export const LEGAL_DOCUMENT_KINDS = ['terms', 'privacy', 'refund'] as const;
 export type LegalDocumentKind = (typeof LEGAL_DOCUMENT_KINDS)[number];
@@ -29,12 +25,8 @@ export type LegalDocumentKind = (typeof LEGAL_DOCUMENT_KINDS)[number];
 export const LEGAL_VERSIONS: Readonly<
   Record<LegalDocumentKind, readonly [LegalDocument, ...LegalDocument[]]>
 > = {
-  // #137's version, then #357's revision (ADR-0200), which adds the request procedure.
-  terms: [TERMS_2026_11_28, TERMS],
-  // #137's version, then #339's (ADR-0181), which states the expired sessions' period, then #137's
-  // mail service revision (ADR-0182), which adds the customer-centre mail and its transfer abroad,
-  // then #357's revision (ADR-0200), which adds the early-result tips and the requests to hide.
-  privacy: [PRIVACY_2026_11_28, PRIVACY_2026_11_29, PRIVACY_2026_11_30, PRIVACY],
+  terms: [TERMS],
+  privacy: [PRIVACY],
   refund: [REFUND],
 };
 

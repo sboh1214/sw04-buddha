@@ -1,14 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import {
-  MARKET_LIQUIDITY_DEFAULT_SETTINGS,
-  MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
-  MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
-  MARKET_MAKER_STAGE_SETTINGS,
+  MARKET_MAKER_REQUIRED_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   SEED_OPENING_NOT_IN_BATCH,
   SEED_OPENING_OTHER_ADMIN_BATCH,
-  SEED_OPENING_STATES,
   SEMANTIC_REVIEW_PENDING,
   START_COIN_SETTING,
 } from '@buddha/shared';
@@ -16,7 +12,6 @@ import {
   ApiError,
   type AdminSeedOpeningBatch,
   type AdminTreasury,
-  type ReleaseSetting,
   type SeedOpeningApproveResult,
   type SeedOpeningPrepareResult,
 } from './api';
@@ -25,16 +20,12 @@ import {
   SEED_OPENING_PREPARE_CONFIRMATION,
   SEED_OPENING_RATE_LIMIT_DEFAULT_WAIT_MS,
   SEED_OPENING_READINESS_KEYS,
-  SEED_OPENING_SHOWN_STATES,
   SEED_OPENING_STATE_LABEL,
-  seedOpeningReserve,
   approveEndToast,
   approveResultsLeft,
-  chunk,
   defaultBatchId,
   defaultOpenAtLocal,
   fillText,
-  liquidityOffDefaults,
   prepareEndToast,
   rateLimitWaitMs,
   requiredTreasury,
@@ -67,7 +58,6 @@ const liquidity = {
   budgetCoin: '10000',
   maxLossCoin: '5000',
   b: '100',
-  levels: '3',
   quantity: '10',
   safetyTicks: '1',
 };
@@ -99,38 +89,19 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
     expect(fillText(copy.adminSeedOpeningProgress, { done: 25, total: 499 })).toBe('25/499개 처리');
   });
 
-  it('cuts a list into runs of the chunk size, in order', () => {
-    expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
-    expect(chunk([], 25)).toEqual([]);
-  });
-
   it('lists the release settings the open and the trading after it read', () => {
     expect(SEED_OPENING_READINESS_KEYS).toContain(ORDER_ACCEPTING_SETTING.key);
     expect(SEED_OPENING_READINESS_KEYS).toContain(START_COIN_SETTING.key);
     expect(new Set(SEED_OPENING_READINESS_KEYS).size).toBe(SEED_OPENING_READINESS_KEYS.length);
-    // Of the market maker keys, only the three risk stages whose 미정 holds the bot (ADR-0124
-    // 결정 4): a 미정 M15 key is never shown as missing (#410, ADR-0232 결정 6).
-    expect(
-      SEED_OPENING_READINESS_KEYS.filter((key) => /^(market_maker|realtime)\./.test(key)),
-    ).toEqual(MARKET_MAKER_STAGE_SETTINGS.map((definition) => definition.key));
+    // Every setting without which no bot opens, so an undecided one is seen here first.
+    for (const { key } of Object.values(MARKET_MAKER_REQUIRED_SETTINGS))
+      expect(SEED_OPENING_READINESS_KEYS).toContain(key);
   });
 
   it('sums the treasury the approval needs: the budgets and the 예비분 after them', () => {
-    const demo = seedOpeningReserve(false, []);
-    expect(demo).toBe(4_000n);
-    expect(requiredTreasury(472, 10_000n, demo)).toBe(4_724_000n);
-    expect(requiredTreasury(0, 10_000n, demo)).toBe(0n);
-    expect(seedOpeningReserve(false, undefined)).toBe(10_000n);
-    expect(requiredTreasury(1, 40_000n, seedOpeningReserve(true, []))).toBe(50_000n);
-    for (const { key } of [
-      MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
-      MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
-    ]) {
-      expect(seedOpeningReserve(false, [{ key, status: 'undecided' }])).toBe(demo);
-      for (const status of ['test', 'proposal', 'approved'] as const) {
-        expect(seedOpeningReserve(false, [{ key, status }])).toBe(10_000n);
-      }
-    }
+    expect(requiredTreasury(0, 10_000n)).toBe(0n);
+    expect(requiredTreasury(1, 40_000n)).toBe(50_000n);
+    expect(requiredTreasury(3, 40_000n)).toBe(130_000n);
   });
 
   describe('the prepare form', () => {
@@ -139,7 +110,17 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
     });
 
     it('is ready once the open time, the liquidity and the reason are whole', () => {
-      const ready = seedOpeningPrepareDraft('2026-12-10T09:00', liquidity, '  시드 일괄 개장 ');
+      const preset = {
+        id: 'standard',
+        version: 1,
+        settings: { supplyCaps: { increaseQty: 20, decreaseQty: 100 }, trialCap: 5 },
+      };
+      const ready = seedOpeningPrepareDraft(
+        '2026-12-10T09:00',
+        liquidity,
+        '  시드 일괄 개장 ',
+        preset,
+      );
       expect(ready.ready).toBe(true);
       expect(ready.scheduledOpenAt).toBe('2026-12-10T00:00:00.000Z');
       expect(ready.reason).toBe('시드 일괄 개장');
@@ -147,7 +128,6 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
         budgetCoin: '10000',
         maxLossCoin: '5000',
         b: 100,
-        levels: 3,
         quantity: 10,
         safetyTicks: 1,
       });
@@ -160,6 +140,12 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       const short = seedOpeningPrepareDraft('2026-12-10T09:00', { ...liquidity, b: '' }, '사유');
       expect(short.ready).toBe(false);
       expect(short.liquidity.settings).toBeNull();
+      const undecided = seedOpeningPrepareDraft('2026-12-10T09:00', liquidity, '사유', {
+        ...preset,
+        settings: { ...preset.settings, trialCap: null },
+      });
+      expect(undecided.liquidity.capsUndecided).toBe(true);
+      expect(undecided.ready).toBe(false);
     });
 
     it('asks for its phrase as it is', () => {
@@ -501,34 +487,6 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       });
     });
 
-    it('points out the liquidity values off the release settings’ 표준값, not the undecided', () => {
-      const setting = (key: string, status: ReleaseSetting['status'], value: unknown) =>
-        ({ key, status, value }) as unknown as ReleaseSetting;
-      const defaults = [
-        setting(MARKET_LIQUIDITY_DEFAULT_SETTINGS.budgetCoin.key, 'approved', '10000'),
-        setting(MARKET_LIQUIDITY_DEFAULT_SETTINGS.maxLossCoin.key, 'approved', '4000'),
-        setting(MARKET_LIQUIDITY_DEFAULT_SETTINGS.b.key, 'test', 100),
-        setting(MARKET_LIQUIDITY_DEFAULT_SETTINGS.levels.key, 'approved', 5),
-        setting(MARKET_LIQUIDITY_DEFAULT_SETTINGS.quantity.key, 'approved', 20),
-        setting(MARKET_LIQUIDITY_DEFAULT_SETTINGS.safetyTicks.key, 'undecided', null),
-      ];
-      const standard = {
-        budgetCoin: '10000',
-        maxLossCoin: '4000',
-        b: 100,
-        levels: 5,
-        quantity: 20,
-        safetyTicks: 1,
-      };
-      expect(liquidityOffDefaults(standard, defaults)).toEqual([]);
-      // 100 times the quantity and another curve; the safety ticks have no 표준값 to weigh.
-      expect(
-        liquidityOffDefaults({ ...standard, quantity: 2000, b: 50, safetyTicks: 9 }, defaults),
-      ).toEqual(['b', 'quantity']);
-      // The settings not read: nothing claimed.
-      expect(liquidityOffDefaults({ ...standard, quantity: 2000 }, undefined)).toEqual([]);
-    });
-
     it('lists the approval’s scheduled and refused markets as unopened, never an already approved one', () => {
       const result = (
         marketId: string,
@@ -607,21 +565,8 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       );
     });
 
-    it('shows every state but no_approver, which no server counts since ADR-0227', () => {
-      expect(SEED_OPENING_SHOWN_STATES).toEqual(
-        SEED_OPENING_STATES.filter((state) => state !== 'no_approver'),
-      );
-      // Kept in the contract (as ADR-0219 I-2 kept its refusals), its words say the screen's old
-      // turn, never a server refusal: the single review takes the preparer's approval (ADR-0219).
-      expect(seedOpeningSkipText('no_approver')).toMatch(
-        /^이 화면에서 승인할, .+ 다른 관리자가 없습니다\.$/,
-      );
-      expect(SEED_OPENING_STATE_LABEL.no_approver).toMatch(/^이 화면에서 /);
-    });
-
-    it('says a skipped market is neither a seed draft as the seed left it nor the seed’s 개장 예정', () => {
-      expect(seedOpeningSkipText('not_seed_scheduled')).toContain('시드가 넣은 그대로의 초안');
-      expect(seedOpeningSkipText('not_seed_scheduled')).toContain('시드의 개장 예정');
+    it('says a skipped market is no seed draft as the seed left it', () => {
+      expect(seedOpeningSkipText('not_seed_draft')).toContain('시드가 넣은 그대로의 초안');
     });
 
     it('says one market’s refusal in the single review’s words, the bulk route’s own apart', () => {
@@ -641,19 +586,18 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
           missingItems: [],
         }),
       ).toBe(copy.adminSeedOpeningOtherAdminBatch);
-      // An approval refusal reads as the single review says it (`creator`: an API from before
-      // ADR-0219, which made the review one admin's).
-      const creator = seedOpeningRefusalText({
+      // An approval refusal reads as the single review says it.
+      const decided = seedOpeningRefusalText({
         code: 'APPROVAL_NOT_ALLOWED',
         field: null,
-        reason: 'creator',
+        reason: 'decided',
         missingItems: [],
       });
-      expect(creator).toBe(
-        reviewFailure(refused(409, 'APPROVAL_NOT_ALLOWED', [{ path: [], message: 'creator' }]))
+      expect(decided).toBe(
+        reviewFailure(refused(409, 'APPROVAL_NOT_ALLOWED', [{ path: [], message: 'decided' }]))
           .message,
       );
-      expect(creator).not.toBe(copy.errUnknown);
+      expect(decided).not.toBe(copy.errUnknown);
       expect(
         seedOpeningRefusalText({
           code: 'VALIDATION_ERROR',
@@ -722,18 +666,6 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       );
       expect(text.startsWith(`${copy.errMarketReviewOpenItems}: `)).toBe(true);
       expect(text.split(' · ')).toHaveLength(3);
-      // None named (an older answer): the field alone, as before.
-      expect(
-        seedOpeningRefusalText({
-          code: 'OPEN_ITEMS_MISSING',
-          field: 'tags',
-          reason: 'required',
-          missingItems: [],
-        }),
-      ).toBe(
-        reviewFailure(refused(409, 'OPEN_ITEMS_MISSING', [{ path: ['tags'], message: 'required' }]))
-          .message,
-      );
     });
 
     it('says why an approved market waits: before its open, its job not run, or the last attempt', () => {

@@ -1,8 +1,13 @@
-import { type AdminBetaMetrics, formatCoin } from '@buddha/shared';
+import {
+  type AdminBetaMetrics,
+  formatCoin,
+  marketMakerProtectionReasonSchema,
+} from '@buddha/shared';
 import { Badge, Heading, HStack, SimpleGrid, Stack, Text } from '@chakra-ui/react';
 import { copy } from '@/copy';
 import { observationAsOf } from '@/lib/admin-observation-metrics';
 import { isoToKstLocal } from '@/lib/datetime';
+import { PROTECTION_REASON_LABEL } from '../market-makers/protection';
 
 const number = (n: string | bigint | number) => BigInt(n).toLocaleString('ko-KR');
 const count = (value: string) => copy.adminBetaCount.replace('{n}', number(value));
@@ -119,6 +124,8 @@ function Ratio({
   );
 }
 
+const reasons = marketMakerProtectionReasonSchema.options;
+
 function Quality({ quality }: { quality: AdminBetaMetrics['quality'] }) {
   const { generation } = quality;
   return (
@@ -127,39 +134,37 @@ function Quality({ quality }: { quality: AdminBetaMetrics['quality'] }) {
         <Heading as="h4" size="md">
           {copy.adminBetaGeneration}
         </Heading>
-        {generation ? (
-          <>
-            <SimpleGrid columns={{ base: 1, md: 2 }} gap="3">
-              <Ratio
-                id="generation-success"
-                label={copy.adminBetaSuccess}
-                part={generation.succeeded}
-                total={generation.attempts}
-                hint={copy.adminBetaSuccessHint}
-                format={count}
-              />
-              <Ratio
-                id="generation-duplicates"
-                label={copy.adminBetaDuplicates}
-                part={generation.duplicates}
-                total={generation.attempts}
-                hint={copy.adminBetaDuplicatesHint}
-                format={count}
-              />
-            </SimpleGrid>
-            <Metric
-              id="generation-edits"
-              label={copy.adminBetaEdits}
-              value={copy.adminBetaEditedDrafts.replace('{n}', number(generation.editedDrafts))}
-              detail={copy.adminBetaEditedItems
-                .replace('{edits}', number(generation.edits))
-                .replace('{items}', number(generation.changedItems))}
-              hint={copy.adminBetaEditsHint}
-            />
-          </>
+        {generation.attempts === '0' ? (
+          <Text color="fg.muted">{copy.adminBetaNoAttempts}</Text>
         ) : (
-          <Text color="fg.muted">{copy.adminBetaUnavailable}</Text>
+          <SimpleGrid columns={{ base: 1, md: 2 }} gap="3">
+            <Ratio
+              id="generation-success"
+              label={copy.adminBetaSuccess}
+              part={generation.succeeded}
+              total={generation.attempts}
+              hint={copy.adminBetaSuccessHint}
+              format={count}
+            />
+            <Ratio
+              id="generation-duplicates"
+              label={copy.adminBetaDuplicates}
+              part={generation.duplicates}
+              total={generation.attempts}
+              hint={copy.adminBetaDuplicatesHint}
+              format={count}
+            />
+          </SimpleGrid>
         )}
+        <Metric
+          id="generation-edits"
+          label={copy.adminBetaEdits}
+          value={copy.adminBetaEditedDrafts.replace('{n}', number(generation.editedDrafts))}
+          detail={copy.adminBetaEditedItems
+            .replace('{edits}', number(generation.edits))
+            .replace('{items}', number(generation.changedItems))}
+          hint={copy.adminBetaEditsHint}
+        />
       </Stack>
 
       <Stack as="section" gap="2">
@@ -181,7 +186,16 @@ function Quality({ quality }: { quality: AdminBetaMetrics['quality'] }) {
           <Metric
             id="bot-protection"
             label={copy.adminBetaProtection}
-            value={count(quality.protectionEntries)}
+            value={count(
+              String(
+                reasons.reduce((sum, key) => sum + BigInt(quality.protectionEntries[key]), 0n),
+              ),
+            )}
+            detail={reasons
+              .map(
+                (key) => `${PROTECTION_REASON_LABEL[key]} ${count(quality.protectionEntries[key])}`,
+              )
+              .join(' · ')}
           />
           <Ratio
             id="bot-resume"
@@ -190,6 +204,18 @@ function Quality({ quality }: { quality: AdminBetaMetrics['quality'] }) {
             total={quality.trialApprovals}
             hint={copy.adminBetaResumeHint}
             format={count}
+          />
+          <Metric
+            id="bot-failed-trials"
+            label={copy.adminBetaFailedTrials}
+            value={count(quality.failedTrials)}
+            hint={copy.adminBetaFailedTrialsHint}
+          />
+          <Metric
+            id="bot-false-alarms"
+            label={copy.adminBetaFalseAlarms}
+            value={count(quality.falseAlarms)}
+            hint={copy.adminBetaFalseAlarmsHint}
           />
         </SimpleGrid>
       </Stack>
@@ -303,6 +329,77 @@ function Timings({ latency }: { latency: Latency }) {
   );
 }
 
+/** The safety result and the user-experience one stand apart: neither can hide the other. */
+function Results({ activity, latency }: Pick<AdminBetaMetrics, 'activity' | 'latency'>) {
+  const safe = [
+    activity.assetMismatches,
+    activity.collateralMismatches,
+    activity.settlementMismatches,
+  ].every((incidents) => incidents === '0');
+  const { screen } = latency;
+  const delays = [screen?.mobile, screen?.desktop].flatMap((sample) =>
+    sample ? [sample.p95Ms] : [],
+  );
+  const experience = [
+    ['sell', copy.adminBetaMemberSell, percent(activity.memberSoldQty, activity.memberSellQty)],
+    ['two-sided', copy.adminBetaTwoSided, percent(activity.twoSidedMs, activity.openMs)],
+  ] as const;
+  return (
+    <Stack as="section" gap="2" data-testid="beta-results">
+      <Heading as="h4" size="md">
+        {copy.adminBetaResults}
+      </Heading>
+      <SimpleGrid columns={{ base: 1, md: 2 }} gap="3">
+        <Stack gap="1" borderWidth="1px" borderRadius="md" p="3" data-testid="beta-safety">
+          <HStack justify="space-between" flexWrap="wrap">
+            <Heading as="h5" size="sm">
+              {copy.adminBetaSafety}
+            </Heading>
+            <Badge colorPalette={safe ? 'green' : 'red'}>
+              {safe ? copy.adminBetaPassed : copy.adminBetaReview}
+            </Badge>
+          </HStack>
+          <Text fontSize="sm" color="fg.muted">
+            {copy.adminBetaSafetyHint}
+          </Text>
+        </Stack>
+        <Stack gap="1" borderWidth="1px" borderRadius="md" p="3" data-testid="beta-experience">
+          <Heading as="h5" size="sm">
+            {copy.adminBetaExperience}
+          </Heading>
+          {experience.map(([id, label, value]) => (
+            <HStack key={id} justify="space-between" flexWrap="wrap" fontSize="sm">
+              <Text>
+                {label} {value}
+              </Text>
+              <Badge>{copy.adminBetaNoGoal}</Badge>
+            </HStack>
+          ))}
+          <HStack justify="space-between" flexWrap="wrap" fontSize="sm">
+            <Text>
+              {copy.adminBetaScreenTarget}{' '}
+              {delays.length > 0 && copy.adminBetaP95.replace('{ms}', number(Math.max(...delays)))}
+            </Text>
+            <Badge
+              colorPalette={screen ? (screen.passed ? 'green' : 'red') : undefined}
+              data-testid="beta-experience-screen"
+            >
+              {screen
+                ? screen.passed
+                  ? copy.adminBetaPassed
+                  : copy.adminBetaMissedTarget
+                : copy.adminBetaUnavailable}
+            </Badge>
+          </HStack>
+          <Text fontSize="sm" color="fg.muted">
+            {copy.adminBetaExperienceHint}
+          </Text>
+        </Stack>
+      </SimpleGrid>
+    </Stack>
+  );
+}
+
 export function BetaReport({ data }: { data: AdminBetaMetrics }) {
   const { activity, risk } = data;
   const approvals = BigInt(activity.approvalCount);
@@ -328,6 +425,8 @@ export function BetaReport({ data }: { data: AdminBetaMetrics }) {
           {observationAsOf(data.asOf)}
         </Text>
       </Stack>
+
+      <Results activity={activity} latency={data.latency} />
 
       <Stack as="section" gap="2">
         <Heading as="h4" size="md">
@@ -381,6 +480,12 @@ export function BetaReport({ data }: { data: AdminBetaMetrics }) {
             label={copy.adminBetaReserved}
             value={loss(risk.maxReservedLossCoin)}
           />
+          <Metric
+            id="risk-slow"
+            label={copy.adminBetaSlowLoss}
+            value={copy.adminBetaMarkets.replace('{n}', number(risk.slowLossMarkets))}
+            hint={copy.adminBetaSlowLossHint}
+          />
         </SimpleGrid>
         <Text fontSize="sm" data-testid="beta-risk-samples">
           {copy.adminBetaSamples
@@ -425,9 +530,8 @@ export function BetaReport({ data }: { data: AdminBetaMetrics }) {
           .replace('{n}', number(approvals))
           .replace('{duration}', duration(activity.approvalMs))}
       />
-      {/* An earlier API can still serve the original #466 report during rollout. */}
-      {data.quality && <Quality quality={data.quality} />}
-      {data.latency && <Timings latency={data.latency} />}
+      <Quality quality={data.quality} />
+      <Timings latency={data.latency} />
     </Stack>
   );
 }

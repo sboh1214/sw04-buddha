@@ -1,14 +1,21 @@
 'use client';
 
 import { Alert, Box, Button, DataList, HStack, Skeleton, Stack, Text } from '@chakra-ui/react';
-import { type MarketStatusRejectReason, type OrderSide, type Outcome } from '@buddha/shared';
+import {
+  type MarketStatusRejectReason,
+  ORDER_QTY_MAX,
+  type OrderSide,
+  type Outcome,
+  formatCoin,
+  parseCoinAmount,
+} from '@buddha/shared';
 import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from 'react';
 import { SignInPrompt } from '@/components/market/sign-in-prompt';
 import { AccountBlockLine } from '@/components/position/account-block-line';
 import { copy } from '@/copy';
 import { formatContracts } from '@/lib/market-admin';
 import { orderEntryPrice } from '@/lib/market-detail';
-import { immediateFillNotice, quoteRows } from '@/lib/order-confirm';
+import { immediateFillNotice, quoteRows, unbroken } from '@/lib/order-confirm';
 import { bookReasonMessage } from '@/lib/order-book-view';
 import {
   type OrderInput,
@@ -256,6 +263,10 @@ function OrderForm({
   // A previous answer can still block an oversell while a refresh is underway.
   // Only the current snapshot may put private figures on the screen.
   const sellable = panel.holdings?.find((contract) => contract.outcome === input.outcome);
+  // '전량' stays drawn while a held quantity is read again, as a holding's 중도 매도 does.
+  const offersAll =
+    input.side === 'sell' && (sellable !== undefined || panel.pendingHoldings !== undefined);
+  const sellAllNoteId = useId();
   const blockId = useId();
   const quoteFailedId = useId();
   const confirmRef = useRef<HTMLButtonElement>(null);
@@ -329,7 +340,8 @@ function OrderForm({
         <PanelHoldings
           disabledBy={off ? closedId : account !== null ? accountLineId(place) : undefined}
           onSell={(outcome) => {
-            // An edit keeps the quantity and the original mobile drawer trigger.
+            // Another contract or direction clears the fields (`nextInput`); the drawer keeps its
+            // own trigger.
             set({ outcome, side: 'sell' });
             sellRef.current?.focus();
           }}
@@ -376,19 +388,44 @@ function OrderForm({
           },
         ]}
       />
-      <Choice
-        label={copy.orderKind}
-        value={input.kind}
-        disabled={off}
-        describedBy={closedId}
-        onChange={(kind) => {
-          set({ kind });
-        }}
-        options={[
-          { value: 'ioc', label: copy.orderKindIoc, testId: 'order-kind-ioc' },
-          { value: 'gtc', label: copy.orderKindGtc, testId: 'order-kind-gtc' },
-        ]}
-      />
+      <Box>
+        <Choice
+          label={copy.orderKind}
+          value={input.kind}
+          disabled={off}
+          describedBy={closedId}
+          onChange={(kind) => {
+            set({ kind });
+          }}
+          options={[
+            { value: 'ioc', label: copy.orderKindIoc, testId: 'order-kind-ioc' },
+            { value: 'gtc', label: copy.orderKindGtc, testId: 'order-kind-gtc' },
+          ]}
+        />
+        {/* Always there, so its words are read when a book price brings them. In the sheet that
+            same press opens, the dialog's description says them (order-entry-bar.tsx). */}
+        <Box role="status">
+          {state.switchedToLimit && (
+            <Text mt="2" fontSize="sm" color="fg.muted" data-testid="order-switched-to-limit">
+              {copy.orderSwitchedToLimit}
+            </Text>
+          )}
+        </Box>
+      </Box>
+      {/* What a buy can spend, and what other orders hold: the wallet's two figures (02 §6.1). */}
+      {input.side === 'buy' && panel.me !== undefined && (
+        <Text
+          fontSize="sm"
+          color="fg.muted"
+          fontVariantNumeric="tabular-nums"
+          data-testid="order-balance"
+        >
+          {copy.walletBalance}{' '}
+          {unbroken(formatCoin(parseCoinAmount(panel.me.balance.availableCoin)))}
+          {' · '}
+          {copy.walletLocked} {unbroken(formatCoin(parseCoinAmount(panel.me.balance.lockedCoin)))}
+        </Text>
+      )}
       {input.side === 'buy' && input.kind === 'ioc' && (
         <Choice
           label={copy.orderSizeGroup}
@@ -430,7 +467,33 @@ function OrderForm({
           onChange={(qty) => {
             set({ qty });
           }}
+          action={
+            offersAll && (
+              <Button
+                type="button"
+                variant="outline"
+                flexShrink={0}
+                disabled={off || account !== null || sellable?.unlockedQty === 0}
+                // Native disabled would drop keyboard focus during every background read.
+                aria-disabled={sellable === undefined || undefined}
+                aria-describedby={sellAllNoteId}
+                onClick={() => {
+                  if (sellable !== undefined) {
+                    set({ qty: String(Math.min(sellable.unlockedQty, ORDER_QTY_MAX)) });
+                  }
+                }}
+                data-testid="order-qty-all"
+              >
+                {copy.orderSellAll}
+              </Button>
+            )
+          }
         />
+      )}
+      {offersAll && (
+        <Text id={sellAllNoteId} mt="-2" fontSize="xs" color="fg.muted">
+          {copy.orderSellAllNote}
+        </Text>
       )}
       {input.kind === 'gtc' && (
         <OrderNumberField

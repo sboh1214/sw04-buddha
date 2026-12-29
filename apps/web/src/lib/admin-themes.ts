@@ -40,10 +40,9 @@ import { formatThemePeriod } from './themes';
  * chooses at creation and cannot change once the theme has been published; a theme is published
  * with a market in it; a notice is plain text, title up to 100 and body up to 5,000 characters.
  * And of the second round the same day: the dates lie within 2000-01-01 and 2100-12-31, and the
- * market a publish needs is one that is not a draft — since #174 a public one, neither a draft nor
- * in review (ADR-0093 decision 1, item 12). And of M15-D3 (#409, ADR-0230): the period is optional
- * — both dates, or neither for a theme with no period, which reads as 진행 중 (I-1, I-2) — and the
- * screens call a theme 주제.
+ * market a publish needs is a public one, neither a draft nor in review (ADR-0093 decision 1, item
+ * 12). And of M15-D3 (#409, ADR-0230): the period is optional — both dates, or neither for a theme
+ * with no period, which reads as 진행 중 (I-1, I-2) — and the screens call a theme 주제.
  */
 
 /** The theme form's values: the strings the inputs hold. Dates are `<input type="date">`'s. */

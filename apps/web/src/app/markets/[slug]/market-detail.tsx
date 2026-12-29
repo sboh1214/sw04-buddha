@@ -10,6 +10,7 @@ import {
   Grid,
   HStack,
   Link as ChakraLink,
+  SegmentGroup,
   Skeleton,
   Stack,
   Tag,
@@ -26,7 +27,7 @@ import { MarketTimeline } from '@/components/market/market-timeline';
 import { MarketSeriesOrTheme } from '@/components/market/market-series-or-theme';
 import { MarketShareButton } from '@/components/market/market-share-button';
 import { CountdownBadge } from '@/components/market/countdown-badge';
-import { MarketPayout } from '@/components/market/market-payout';
+import { MarketPayout, PayoutWalletLink } from '@/components/market/market-payout';
 import { MyPosition, useMarketPosition } from '@/components/market/my-position';
 import { OrderBookSection } from '@/components/market/order-book';
 import { OrderEntryBar } from '@/components/market/order-entry-bar';
@@ -46,13 +47,14 @@ import { copy } from '@/copy';
 import { useDisputeOpen } from '@/hooks/use-disputes';
 import { useInstantReached } from '@/hooks/use-instant-reached';
 import { useMarketSocket } from '@/hooks/use-market-socket';
-import { useCategories, useMarket, useMarketBaselineRefresh } from '@/hooks/use-markets';
+import { useCategories } from '@/hooks/use-categories';
+import { useMarket, useMarketBaselineRefresh } from '@/hooks/use-markets';
 import { useRecordMarketVisit } from '@/hooks/use-record-market-visit';
 import { type Market } from '@/lib/api';
 import { marketReadiness } from '@/lib/card-order-intent';
 import { CATEGORY_TRAIL_SEPARATOR, categoryBreadcrumb } from '@/lib/category-label';
 import { disputePath } from '@/lib/disputes';
-import { MARKET_RESULT_LABEL, PAUSE_REASON_LABEL } from '@/lib/market-admin';
+import { MARKET_RESULT_LABEL } from '@/lib/market-admin';
 import {
   judgingRecordFragment,
   ORDER_COLUMN_MAX_H,
@@ -354,7 +356,14 @@ export function MarketDetail({
                     <MarketNews marketId={marketId} />
                   </Stack>
                 ),
-                payout: <MarketPayout testId="market-payout" viewer={viewer} reading={position} />,
+                payout: (
+                  <MarketPayout
+                    testId="market-payout"
+                    viewer={viewer}
+                    reading={position}
+                    marketId={marketId}
+                  />
+                ),
                 timeline: <MarketTimeline market={data} now={now} />,
                 discussion: <MarketDiscussion marketId={marketId} now={now} />,
               }}
@@ -395,7 +404,17 @@ function PersonalArea({ viewer, children }: { viewer: PersonalAreaView; children
   );
 }
 
-/** Keep the public book and recent fills visible, independently of the information tabs. */
+type ActivityView = 'book' | 'fills';
+const ACTIVITY_VIEWS: { value: ActivityView; label: string }[] = [
+  { value: 'book', label: copy.marketActivityBook },
+  { value: 'fills', label: copy.marketActivityFills },
+];
+
+/**
+ * The public book and the fills under the chart, independently of the information tabs. A phone
+ * shows one at a time by the switch; from md up both are stacked. Both stay mounted, so a switch
+ * reads nothing again and keeps what is open in each.
+ */
 function MarketActivity({
   marketId,
   market,
@@ -407,12 +426,31 @@ function MarketActivity({
   now?: number;
   member: boolean;
 }) {
+  const [view, setView] = useState<ActivityView>('book');
+  const shownFor = (pane: ActivityView, display: 'block' | 'flex') => ({
+    base: view === pane ? display : 'none',
+    md: display,
+  });
   return (
     <Stack gap={{ base: '4', md: '6' }} minW="0" data-testid="market-activity">
-      <Box data-testid="market-activity-book">
+      <SegmentGroup.Root
+        hideFrom="md"
+        w="full"
+        value={view}
+        onValueChange={({ value }) => {
+          const next = ACTIVITY_VIEWS.find((item) => item.value === value);
+          if (next) setView(next.value);
+        }}
+        aria-label={copy.marketActivity}
+        data-testid="market-activity-switch"
+      >
+        <SegmentGroup.Indicator />
+        <SegmentGroup.Items items={ACTIVITY_VIEWS} flex="1" h="44px" />
+      </SegmentGroup.Root>
+      <Box display={shownFor('book', 'block')} data-testid="market-activity-book">
         <OrderBookSection marketId={marketId} market={market} now={now} />
       </Box>
-      <Stack gap="6" data-testid="market-activity-history">
+      <Stack gap="6" display={shownFor('fills', 'flex')} data-testid="market-activity-history">
         <RecentFills marketId={marketId} />
         {member && <MyMarketTrades marketId={marketId} />}
       </Stack>
@@ -517,9 +555,8 @@ export function MarketHeaderRow({
           (ADR-0093 decision 1, item 3) — the time left to the close; after it, the status says it. */}
         {isPreCloseMarketStatus(market.status) && <CountdownBadge market={market} now={now} />}
         {/* 관심 등록 (#89): the end of the first row, above the question, on every public status
-          (ADR-0061 decision 3) — where ADR-0064 put it and the owner kept it from this PR's
-          screenshots (owner decision 2026-10-17). Client-only state behind a placeholder, so this
-          row's HTML is the same for every visitor (watch-button.tsx). */}
+          (ADR-0061 decision 3; ADR-0064, owner decision 2026-10-17). Client-only state behind a
+          placeholder, so this row's HTML is the same for every visitor (watch-button.tsx). */}
         <HStack ms="auto" gap="1">
           {shareable && <MarketShareButton slug={market.slug} title={market.title} />}
           <WatchButton marketId={market.id} />
@@ -672,7 +709,7 @@ export function StatusNotice({
     market.status === 'paused' && current
       ? market.judgingRecord.pauses.find((item) => item.endKind === null && item.endedAt === null)
       : undefined;
-  const latest = pause?.notices?.[0];
+  const latest = pause?.notices[0];
   const nextNoticeAt = latest?.nextNoticeAt ?? null;
   // An already overdue notice needs no additional read on hydration. While
   // the page stays open, check once at its deadline, as for a delayed result.
@@ -775,7 +812,21 @@ export function StatusNotice({
             {copy.marketPayoutPaid} +{formatCoin(payout.amount)}
           </Text>
         )}
+        {payout?.kind === 'paid' && (
+          <PayoutWalletLink
+            marketId={market.id}
+            amount={payout.amount}
+            testId="market-detail-payout-wallet"
+          />
+        )}
         <Alert.Description>{notice.message}</Alert.Description>
+        {pause && (
+          <Alert.Description data-testid="market-detail-pause-orders">
+            {pause.reason === 'ledger_failure'
+              ? copy.marketPauseOrdersHeld
+              : copy.marketPauseOrdersCancelled}
+          </Alert.Description>
+        )}
         {pause && (
           <DataList.Root
             orientation={{ base: 'vertical', md: 'horizontal' }}
@@ -783,11 +834,7 @@ export function StatusNotice({
             data-testid="market-detail-pause-rows"
           >
             <RuleRow label={copy.judgingPauseReason} testId="market-detail-pause-reason">
-              {latest?.note ??
-                pause.note ??
-                (pause.reason === 'ledger_failure' && pause.tradeCheck
-                  ? copy.pauseReasonTradeCheck
-                  : PAUSE_REASON_LABEL[pause.reason])}
+              {latest?.note ?? pause.note}
             </RuleRow>
             {latest && (
               <PauseNoticeTimes

@@ -26,9 +26,8 @@ import { authorView } from '@/lib/posts';
  * and 대댓글 read so far (thousands, once threads are opened to their end), and every write to the
  * comment pages draws the whole list again; the query client keeps an unchanged 댓글's `author` the
  * same object (structural sharing, lib/query-client.ts), so its byline — the link above — is
- * skipped. Without it a new 댓글's read of the pages on a post with 1,900 of them missed its 15 s
- * on CI (PR #224, ADR-0078 7-31). The time zone reaches `DateTimeText` through its context, past
- * the memo.
+ * skipped. Without it a new 댓글 on a post with thousands of them is slow to show (ADR-0078 7-31).
+ * The time zone reaches `DateTimeText` through its context, past the memo.
  *
  * No directive: it renders inside the post page's client component and the cards alike; the time
  * is `DateTimeText`'s, whose hook lives in its own client module.

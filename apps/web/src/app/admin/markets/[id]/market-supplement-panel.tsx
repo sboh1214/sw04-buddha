@@ -11,6 +11,7 @@ import { copy } from '@/copy';
 import { adminMarketKey, useApplyMarket } from '@/hooks/use-admin-markets';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
+import { ANCHOR_SCROLL_MARGIN_TOP, MARKET_SUPPLEMENT_ANCHOR } from '@/lib/admin-operations';
 import { type AdminMarket, type MarketSupplementChanges, api, unwrap } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import {
@@ -26,6 +27,7 @@ import {
   SUPPLEMENT_STATUS_LABEL,
   SUPPLEMENT_UNAPPROVABLE_NOTE,
   SUPPLEMENT_UNAVAILABLE_NOTE,
+  type VersionedMarket,
   adminRuleVersionRows,
   isSupplementRequester,
   showsSupplementPanel,
@@ -51,10 +53,10 @@ export type SupplementAction = 'request' | SupplementDialogKind;
 
 /**
  * 규칙 보충 (#80, ADR-0101; ADR-0093 decision 2 #172 items 14·15, decision 3 '#80 보충의 형태'), on a
- * market OPEN or PAUSED and on any that has a version or a request (`showsSupplementPanel`): what
- * it asks of the admin on screen (`SupplementPanelBody`) and what it opened — the request form or
- * a dialog — held for that admin (`useHeldForOperator`, ADR-0092 answer 1): once `['me']` turns
- * from A to B in place, it closes with what A typed. The form is drawn again for each admin on
+ * market from its open on (`showsSupplementPanel`): what it asks of the admin on screen
+ * (`SupplementPanelBody`) and what it opened — the request form or a dialog — held for that admin
+ * (`useHeldForOperator`, ADR-0092 answer 1): once `['me']` turns from A to B in place, it closes
+ * with what A typed. The form is drawn again for each admin on
  * screen (`key`), its fields off until that admin is known (`OperatorFieldset`). Held, the form
  * stays until the admin closes it (`SupplementPanelBody`), and focus comes back to the panel then
  * (`useSupplementRefocus`).
@@ -140,15 +142,15 @@ function useSupplementRefocus(market: AdminMarket, action: SupplementAction | nu
 /**
  * The panel as drawn for `operatorId` (undefined until `GET /me` answers), read at `readAt` (the
  * query's `dataUpdatedAt`, what a close is judged at):
- * - the current version ('현재 규칙 버전 v3', or 규칙 버전 없음 for a market opened before #80);
+ * - the current version ('현재 규칙 버전 v3');
  * - 보충 요청 while one may be asked for (`supplementUnavailable`), which opens the form in its place
- *   (`requestForm`) — or why not: not OPEN or PAUSED, no version, its close come. The form, once
- *   open, stays while it is held, whatever a refetch reads: it says itself why it cannot be sent
- *   now, and with what was typed in it goes only when the admin closes it;
+ *   (`requestForm`) — or why not: not OPEN or PAUSED, its close come. The form, once open, stays
+ *   while it is held, whatever a refetch reads: it says itself why it cannot be sent now, and with
+ *   what was typed in it goes only when the admin closes it;
  * - the waiting request: who asked and when, the version it was written against, each item's text
- *   now and after it, the reason and the 정산 영향 검토; 승인 and 반려 for any other admin (승인 only
- *   while it can still be approved, `supplementUnapprovable`, with the note why not), off for its
- *   requester with the note why, and 철회 for the requester alone;
+ *   now and after it, the reason and the 정산 영향 검토; 승인 and 반려 for any admin, its requester
+ *   included (승인 only while it can still be approved, `supplementUnapprovable`, with the note why
+ *   not), and 철회 for the requester alone;
  * - the 보충 기록, newest first, and the 규칙 버전 기록 with who asked for and made each version.
  * No button is live until the admin on screen is known. `targets` are what focus comes back to
  * (`useSupplementRefocus`).
@@ -161,7 +163,7 @@ export function SupplementPanelBody({
   requestForm,
   targets,
 }: {
-  market: AdminMarket;
+  market: VersionedMarket;
   readAt: number;
   operatorId: string | undefined;
   onOpen: (action: SupplementAction) => void;
@@ -170,7 +172,12 @@ export function SupplementPanelBody({
 }) {
   const unavailable = supplementUnavailable(market, readAt);
   return (
-    <Card.Root data-testid="market-supplement" data-status={market.status}>
+    <Card.Root
+      id={MARKET_SUPPLEMENT_ANCHOR}
+      scrollMarginTop={ANCHOR_SCROLL_MARGIN_TOP}
+      data-testid="market-supplement"
+      data-status={market.status}
+    >
       <Card.Header>
         <Stack gap="1">
           <HStack gap="2" flexWrap="wrap" align="baseline">
@@ -183,9 +190,7 @@ export function SupplementPanelBody({
               {copy.adminMarketSupplement}
             </Text>
             <Badge variant="subtle" data-testid="market-supplement-version">
-              {market.ruleVersion === null
-                ? copy.adminMarketSupplementNoVersion
-                : `${copy.adminMarketSupplementVersion} ${ruleVersionName(market.ruleVersion)}`}
+              {copy.adminMarketSupplementVersion} {ruleVersionName(market.ruleVersion)}
             </Badge>
           </HStack>
           <Text fontSize="sm" color="fg.muted">
@@ -230,7 +235,7 @@ export function SupplementPanelBody({
               )
             ))}
           <SupplementLog market={market} />
-          {market.ruleVersions.length > 0 && <AdminRuleVersions market={market} />}
+          <AdminRuleVersions market={market} />
         </Stack>
       </Card.Body>
     </Card.Root>
@@ -277,10 +282,10 @@ function Rows({ rows, testId }: { rows: readonly EventRow[]; testId: string }) {
 }
 
 /**
- * The waiting request (`supplement.pending`) and what may be done with it: the reviewer reads every
+ * The waiting request (`supplement.pending`) and what may be done with it: the admin reads every
  * item's text now and after it (`supplementChangeRows`), the reason and the 정산 영향 검토 (#172 item
- * 15) before deciding. 승인 is off with the note why while it cannot be approved
- * (`supplementUnapprovable`: the close come, or a close change on a PAUSED market).
+ * 15) before deciding, their own request included. 승인 is off with the note why while it cannot be
+ * approved (`supplementUnapprovable`: the close come, or a close change on a PAUSED market).
  */
 function PendingSupplement({
   market,
@@ -374,14 +379,6 @@ function PendingSupplement({
           </Text>
         </Text>
       </Stack>
-      {requester === true && (
-        <Alert.Root status="warning" role="status" data-testid="market-supplement-requester-note">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{copy.adminMarketSupplementExcludedRequester}</Alert.Description>
-          </Alert.Content>
-        </Alert.Root>
-      )}
       {unapprovable !== null && (
         <Alert.Root
           status="warning"
@@ -397,7 +394,7 @@ function PendingSupplement({
       <HStack gap="2" flexWrap="wrap" data-testid="market-supplement-actions">
         <Button
           size="sm"
-          disabled={operatorId === undefined || requester !== false || !approvable}
+          disabled={operatorId === undefined || !approvable}
           onClick={() => onOpen('approve')}
           data-testid="market-supplement-approve"
         >
@@ -406,7 +403,7 @@ function PendingSupplement({
         <Button
           size="sm"
           variant="outline"
-          disabled={operatorId === undefined || requester !== false}
+          disabled={operatorId === undefined}
           onClick={() => onOpen('reject')}
           data-testid="market-supplement-reject"
         >
@@ -554,7 +551,7 @@ export function SupplementRequestForm({
   readAt,
   onClose,
 }: {
-  market: AdminMarket;
+  market: VersionedMarket;
   readAt: number;
   onClose: (sent: boolean) => void;
 }) {
@@ -654,9 +651,7 @@ export function SupplementRequestForm({
       setTried(true);
       setRefusal(null);
       const { baseVersion } = opened;
-      if (operatorId === undefined || baseVersion === null || stale || unavailable !== null) {
-        return;
-      }
+      if (operatorId === undefined || stale || unavailable !== null) return;
       const changes = toSupplementChanges(values, opened.original);
       if (Object.keys(changes).length === 0) {
         setRefusal(copy.adminMarketNoChanges);
@@ -691,8 +686,7 @@ export function SupplementRequestForm({
                 {copy.adminMarketSupplementFormTitle}
               </Text>
               <Badge variant="subtle" data-testid="market-supplement-form-base">
-                {copy.adminMarketSupplementBase}{' '}
-                {opened.baseVersion === null ? '—' : ruleVersionName(opened.baseVersion)}
+                {copy.adminMarketSupplementBase} {ruleVersionName(opened.baseVersion)}
               </Badge>
             </HStack>
             <Text fontSize="sm" color="fg.muted">

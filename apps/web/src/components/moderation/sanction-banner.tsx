@@ -28,7 +28,7 @@ const RESTRICTION_TITLES: Readonly<Record<RestrictionKind, string>> = {
  * the guidance above the list and its card's '이의 기한' (#186) — are 조치·신고 내역's, so several
  * restrictions standing at once (#185 keeps each as an action; a writing and an account
  * restriction may run together, #45-12·#57-12) never make it give one's deadline for another's,
- * and the operators who asked for or approved an account restriction are nowhere (#139). One
+ * and the operator who gave a restriction is nowhere (#139). One
  * banner for both, as one sanction notice with one link (ADR-0085 7-10). An information banner
  * (blue), not the app's caution yellow (ADR-0070): it reports a state, it asks nothing.
  *

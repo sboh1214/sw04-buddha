@@ -32,12 +32,10 @@ const CELL_LINE_HEIGHT = '1.15';
 export interface RollingNumberProps {
   /** Already formatted by `@buddha/shared` or `market-admin.ts` — nothing is formatted here. */
   text: string;
-  /** Read aloud in place of the digit stacks. Defaults to `text`. */
-  label?: string;
   'data-testid'?: string;
 }
 
-export function RollingNumber({ text, label, 'data-testid': testId }: RollingNumberProps) {
+export function RollingNumber({ text, 'data-testid': testId }: RollingNumberProps) {
   return (
     <Box as="span" display="inline-flex" lineHeight={CELL_LINE_HEIGHT} data-testid={testId}>
       {/*
@@ -45,7 +43,7 @@ export function RollingNumber({ text, label, 'data-testid': testId }: RollingNum
         which a screen reader would spell out and a copy would paste as '0123456789'. A live
         region never goes on the animating node — it would announce on every tick.
       */}
-      <VisuallyHidden>{label ?? text}</VisuallyHidden>
+      <VisuallyHidden>{text}</VisuallyHidden>
       <Box
         as="span"
         aria-hidden="true"

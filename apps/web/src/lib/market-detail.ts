@@ -18,22 +18,28 @@ import { BOTTOM_TABS_HEIGHT_PX, HEADER_HEIGHT_PX, ORDER_ENTRY_BAR_HEIGHT_PX } fr
 /** Common fragment links used by history, the result notice and the holder's correction recap. */
 export const JUDGING_RECORD_ANCHOR = 'judging-record';
 
-// Keep the app router's history state via its native History API integration.
-// Build from the live path, since the cached route may already have a hash.
-// Modified clicks still open the real link. pushState never fires hashchange.
-export const REVEAL_JUDGING_RECORD = 'market:reveal-judging-record';
-export const judgingRecordFragment = {
-  href: `#${JUDGING_RECORD_ANCHOR}`,
-  scroll: false,
-  prefetch: false,
-  onNavigate: (event: { preventDefault(): void }) => {
-    event.preventDefault();
-    const { pathname, search, hash } = window.location;
-    const fragment = `#${JUDGING_RECORD_ANCHOR}`;
-    if (hash !== fragment) window.history.pushState(null, '', pathname + search + fragment);
-    window.dispatchEvent(new Event(REVEAL_JUDGING_RECORD));
-  },
-} as const;
+// A link to a place on this page: a tab, or the record inside one. Keep the app router's history
+// state via its native History API integration. Build from the live path, since the cached route
+// may already have a hash. Modified clicks still open the real link. pushState never fires
+// hashchange, so the tabs are told by an event, which a second press with the same hash sends too.
+export const REVEAL_FRAGMENT = 'market:reveal-fragment';
+function detailFragment(anchor: typeof JUDGING_RECORD_ANCHOR | 'rules' | 'payout') {
+  const fragment = `#${anchor}` as const;
+  return {
+    href: fragment,
+    scroll: false,
+    prefetch: false,
+    onNavigate: (event: { preventDefault(): void }) => {
+      event.preventDefault();
+      const { pathname, search, hash } = window.location;
+      if (hash !== fragment) window.history.pushState(null, '', pathname + search + fragment);
+      window.dispatchEvent(new Event(REVEAL_FRAGMENT));
+    },
+  } as const;
+}
+export const judgingRecordFragment = detailFragment(JUDGING_RECORD_ANCHOR);
+export const rulesFragment = detailFragment('rules');
+export const payoutFragment = detailFragment('payout');
 
 export function judgingRecordPath(slug: string): string {
   return `/markets/${slug}#${JUDGING_RECORD_ANCHOR}`;
@@ -123,12 +129,10 @@ export interface StatusNotice {
 
 /**
  * What a status other than 거래 중 leaves a reader able to do (PLAN 11.3), one notice per public
- * status (ADR-0093 decision 1, item 12), each saying only what is so in that status — nothing
- * about what a later issue brings (a pause's reason and times #24 — #114 keeps them admin-only) —
- * and no notice of a correction (#176, ADR-0105: the new result and deadline read as any; its
- * previous versions and reason are #24's). 개장 예정 promises no
- * open even since the scheduled open opens it (#21, ADR-0100): the time can move, and a close
- * passed first keeps it shut. `open`, `draft` and `review` are absent on purpose: an open market's
+ * status (ADR-0093 decision 1, item 12), each saying only what is so in that status, and no notice
+ * of a correction (#176, ADR-0105: the new result and deadline read as any; its previous versions
+ * and reason are in the 판정 기록, #24). 개장 예정 promises no open though the scheduled open opens it
+ * (#21, ADR-0100): the time can move, and a close passed first keeps it shut. `open`, `draft` and `review` are absent on purpose: an open market's
  * state is its countdown, and a draft or a market in review never reaches the detail route — the
  * API answers NOT_FOUND for both, so the page 404s before the detail renders.
  *
@@ -400,17 +404,16 @@ export function backgroundText(description: string | null): string | null {
  * 배경's 근거 링크 (#401, ADR-0222), in the order the admin wrote them: each an `href` only when it is
  * still an absolute http(s) address with no credentials (`isBackgroundLink`, the API's own rule
  * and the database's, restated as the second lock before an `href`); any other is left out rather
- * than drawn as text. `[]` for a market without any — then 배경 shows no list. A market served
- * before #401 carries none (`undefined`).
+ * than drawn as text. `[]` for a market without any — then 배경 shows no list.
  */
-export function backgroundLinksShown(links: readonly string[] | undefined): string[] {
-  return (links ?? []).filter((link) => isBackgroundLink(link));
+export function backgroundLinksShown(links: readonly string[]): string[] {
+  return links.filter((link) => isBackgroundLink(link));
 }
 
 /**
  * A rule text of 규칙 (#23: YES·NO 조건, 전환 조건, 취소·연기·자료 미발표 처리; #400: 판정 기준 시점)
- * as written, or `null` while it is blank — a draft's, or a market's opened before #23 — which the
- * section shows as '—' (판정 기준 시점: no row, ADR-0221).
+ * as written, or `null` while it is blank — a draft's — which the section shows as '—' (판정 기준
+ * 시점: no row, ADR-0221).
  */
 export function ruleText(text: string): string | null {
   return text.trim() === '' ? null : text;
@@ -453,8 +456,8 @@ export function httpHrefOf(url: string): string | null {
  * A source as 규칙 draws it (#23, ADR-0093 decision 3 '#23 출처 주소': the name opens the address):
  * the name, linked to the address when that is an http(s) one; the name alone when the address is
  * blank or not one; the address alone, as text, when the name is blank. `null` for no source, or
- * one with neither — the section shows '—'. A half-filled source is a draft's, or one an admin set
- * on a market opened before #23: the open-items check names it, and the reader still sees it.
+ * one with neither — the section shows '—'. A half-filled source is a draft's: the open-items check
+ * names it, and the preview still shows it.
  */
 export function sourceView(source: RuleSource | null): SourceView | null {
   if (source === null) return null;

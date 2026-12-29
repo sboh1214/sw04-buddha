@@ -1,6 +1,7 @@
 import { isPreCloseMarketStatus, longDelayDeadline } from '@buddha/shared';
 import { copy } from '@/copy';
 import { type Market } from './api';
+import { minutesText } from './datetime';
 import { shownJudgementDelay } from './market-detail';
 
 type DisputeRules = Pick<
@@ -12,22 +13,14 @@ export function disputeWindowText(market: DisputeRules): string {
   if (market.judgingRecordStale || market.publicReadRejected) return copy.judgingRecordStale;
   if (market.status === 'cancelled') return copy.judgingCancelledNoJudgement;
   const minutes = market.disputeWindowMinutes;
-  if (minutes == null) return copy.rulesDisputeWindowUnknown;
-  const hours = Math.floor(minutes / 60);
-  const remainder = minutes % 60;
-  const duration = [
-    hours && `${hours}${copy.unitHour}`,
-    remainder && `${remainder}${copy.unitMinute}`,
-  ]
-    .filter(Boolean)
-    .join(' ');
+  if (minutes === null) return copy.rulesDisputeWindowUnknown;
   // The setting may change up to the first publication. Corrections retain
   // that version's duration but count it from their own publication.
   const text =
     isPreCloseMarketStatus(market.status) || market.status === 'closed'
       ? copy.rulesDisputeWindowCurrent
       : copy.rulesDisputeWindowFixed;
-  return text.replace('{duration}', duration);
+  return text.replace('{duration}', minutesText(minutes));
 }
 
 export type TimelineMarket = Pick<
@@ -134,8 +127,7 @@ export function marketTimeline(market: TimelineMarket, now?: number): Milestone[
   const waiting = isPreCloseMarketStatus(status) || status === 'closed';
   const confirmed = status === 'resolved' || status === 'settling' || status === 'settled';
   const version = judgingRecord.versions.find((v) => v.version === market.judgementVersion);
-  // Pre-version results can have a real confirmation but no public
-  // provisional judgement. Do not substitute a different version's times.
+  // The version on view alone. Never substitute a different version's times.
   if (waiting) {
     add(
       'provisional',
@@ -144,7 +136,7 @@ export function marketTimeline(market: TimelineMarket, now?: number): Milestone[
       copy.marketTimelineAwaitingPublication,
     );
     add('dispute', copy.marketTimelineDisputeDue, null, copy.marketTimelineAfterPublication);
-  } else if (!confirmed || market.judgementVersion !== null) {
+  } else {
     add('provisional', copy.marketTimelineProvisional, version?.publishedAt ?? null);
     const deadline = market.disputeDeadline;
     const ended = deadline && (confirmed || !market.disputeOpen || passed(deadline));

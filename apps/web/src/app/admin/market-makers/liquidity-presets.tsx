@@ -185,7 +185,7 @@ function PresetDialog({
           />
           <Text fontSize="sm">{copy.liquidityPresetCapsHint}</Text>
           {Object.entries(CAP_FIELDS).map(([field, label]) => (
-            <Field.Root key={field}>
+            <Field.Root key={field} required>
               <Field.Label>{label}</Field.Label>
               <Input
                 inputMode="numeric"
@@ -230,7 +230,7 @@ export function LiquidityPresets() {
     <Card.Root id="liquidity-presets" data-testid="liquidity-presets">
       <Card.Body gap="3">
         <HStack justify="space-between" flexWrap="wrap">
-          <Heading as="h3" size="lg">
+          <Heading as="h4" size="md">
             {copy.liquidityPresets}
           </Heading>
           <Button
@@ -268,7 +268,7 @@ export function LiquidityPresets() {
               data-testid={`liquidity-preset-${head.id}`}
             >
               <HStack flexWrap="wrap" justify="space-between">
-                <Heading as="h4" size="sm" overflowWrap="anywhere">
+                <Heading as="h5" size="sm" overflowWrap="anywhere">
                   {presetLabel(head)}
                 </Heading>
                 {head.archived ? (

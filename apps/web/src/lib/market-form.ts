@@ -171,7 +171,7 @@ export const EMPTY_MARKET_FORM: MarketFormValues = {
 
 /**
  * The edit form's input values for a stored market (`marketToFormValues`): a zone not filled in —
- * a draft from before #22 or from an adopted proposal — shows DEFAULT_JUDGEMENT_TIME_ZONE, as a
+ * a draft from an adopted proposal — shows DEFAULT_JUDGEMENT_TIME_ZONE, as a
  * new market's does, for the operator to confirm (#172 item 11). The diff is still taken against
  * the stored values, where the zone is '', so saving the form sends it: the save is the
  * confirmation (`judgementTimeZoneUnconfirmed` keeps the save enabled with nothing else touched).
@@ -279,8 +279,8 @@ export function backgroundLinksOf(text: string): string[] {
 }
 
 /** The textarea's text of stored links: one per line. */
-export function backgroundLinksText(links: readonly string[] | undefined): string {
-  return (links ?? []).join('\n');
+export function backgroundLinksText(links: readonly string[]): string {
+  return links.join('\n');
 }
 
 /**
@@ -435,15 +435,13 @@ const sourceNameField = z.string().trim().max(MARKET_SOURCE_MAX, copy.errMarketS
  * removes it), more than MARKET_FALLBACK_SOURCES_MAX fallbacks, or a switch condition with no
  * fallback to switch to (the fallback field clears it as the last one goes).
  *
- * `openMarket` is the edit form of an open market — or a paused one since #114 (ADR-0102:
- * `editsAfterOpen`) — which since #80 (ADR-0101; ADR-0093 decision 2 #172 item 14) saves only the
- * category, the tags and the image — its version items change by a supplement alone
- * (`supplementFormSchema`), and their inputs are off. It mirrors the API's one
- * refusal left there: the tags may not be edited down to none (#17; the API names `tags`,
- * 'required while open'). Tags already missing in `original` block nothing: a market opened before
- * #17 has none, and its other fields must stay editable — the form sends no unchanged field, which
- * the API takes. The tags' own rules are the box's (`addTags`), checked again here as a backstop; a
- * name left in the box is refused (`tagInput`). `now` is injectable for tests.
+ * `openMarket` is the edit form of an open market — or a paused one (`editsAfterOpen`) — which
+ * saves only the category, the tags and the image (ADR-0101; ADR-0093 decision 2 #172 item 14) —
+ * its version items change by a supplement alone (`supplementFormSchema`), and their inputs are
+ * off. It mirrors the API's one refusal left there: the tags may not be edited down to none (#17;
+ * the API names `tags`, 'required while open'). The tags' own rules are the box's (`addTags`),
+ * checked again here as a backstop; a name left in the box is refused (`tagInput`). `now` is
+ * injectable for tests.
  *
  * The times (#22, ADR-0098) are each blank or an instant the API stores (`storableInstantSchema`),
  * and the zone blank, the stored one, or an IANA name this browser knows (`isKnownTimeZone`, the
@@ -594,7 +592,7 @@ function marketFormFields(options: {
       kept.push(name);
     }
     // Edited down to none: the original had tags (an edit form always passes `original`).
-    if (options.openMarket && names.length === 0 && (options.original?.tags.length ?? 1) > 0) {
+    if (options.openMarket && names.length === 0) {
       ctx.addIssue({ code: 'custom', message: copy.errMarketTagsOpen });
     }
   });
@@ -964,8 +962,8 @@ export function marketToFormValues(market: AdminMarket, categories: Category[]):
     title: market.title,
     description: market.description ?? '',
     backgroundLinks: backgroundLinksText(market.backgroundLinks),
-    yesExplanation: market.yesExplanation ?? '',
-    noExplanation: market.noExplanation ?? '',
+    yesExplanation: market.yesExplanation,
+    noExplanation: market.noExplanation,
     yesCondition: market.yesCondition,
     noCondition: market.noCondition,
     eventDeadline: localOrBlank(market.eventDeadline),
@@ -976,7 +974,7 @@ export function marketToFormValues(market: AdminMarket, categories: Category[]):
       url: source.url,
     })),
     fallbackCondition: market.fallbackCondition,
-    judgementAsOf: market.judgementAsOf ?? '',
+    judgementAsOf: market.judgementAsOf,
     longDelayDays: market.longDelayDays === null ? '' : String(market.longDelayDays),
     delayHandling: market.delayHandling,
     categoryId: category === undefined ? '' : String(category.id),
@@ -989,7 +987,6 @@ export function marketToFormValues(market: AdminMarket, categories: Category[]):
     scheduledJudgementAt: localOrBlank(market.scheduledJudgementAt),
     judgementTimeZone: market.judgementTimeZone ?? '',
     slug: market.slug,
-    // The stored one alone: an approver read for a market that stores none is no input.
-    assignedAdminId: market.assignedAdmin?.source === 'assigned' ? market.assignedAdmin.id : '',
+    assignedAdminId: market.assignedAdmin?.id ?? '',
   };
 }

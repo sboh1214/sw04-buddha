@@ -841,8 +841,8 @@ describe('uploadImageBatch', () => {
   it('puts an upload that lands once the form is held in, told so, and sends nothing more (오너 결정 2026-10-25 (2차), 9-53)', async () => {
     // The post goes while 'b' is on its way: the form is held read-only (ADR-0073 9-52). The
     // landed image goes in — after what is selected (`insert` is told it is held,
-    // `heldImagePosition`), never over the text held to be copied (Codex review of #219, round
-    // 6) — and the file waiting its turn is not sent.
+    // `heldImagePosition`), never over the text held to be copied — and the file waiting its turn
+    // is not sent.
     let held = false;
     const result = await run(
       [file('a'), file('b'), file('c')],
@@ -1275,7 +1275,7 @@ describe('uploadWithPreview', () => {
   const file = { name: 'photo.jpg', original: 'data:image/jpeg;base64,THE-WHOLE-FILE' };
   const small = 'data:image/webp;base64,640px';
 
-  it('keeps the drawn copy as the preview, never the file (Codex review of #219, round 2)', async () => {
+  it('keeps the drawn copy as the preview, never the file', async () => {
     const send = vi.fn(() => Promise.resolve({ id: 'm-1' }));
     const draw = vi.fn(() => Promise.resolve(small));
     const result = await uploadWithPreview(file, send, draw);

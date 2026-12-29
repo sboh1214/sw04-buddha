@@ -6,7 +6,7 @@ import { RefusalText } from '@/components/moderation/refusal-text';
 import { InterestChecklist } from '@/components/profile/interest-checklist';
 import { useFormatDateTime } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
-import { useCategories } from '@/hooks/use-markets';
+import { useCategories } from '@/hooks/use-categories';
 import { useAnswerInterestsStep } from '@/hooks/use-onboarding';
 import { groupCategories } from '@/lib/category-tree';
 import { interestIds, withInterest } from '@/lib/onboarding';

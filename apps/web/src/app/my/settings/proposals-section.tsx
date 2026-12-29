@@ -18,7 +18,7 @@ export function ProposalsSection() {
       hint={copy.myProposalsSettingsHint}
       testId="settings-proposals"
     >
-      <Button asChild size="sm" variant="outline">
+      <Button asChild size="sm" variant="outline" alignSelf="flex-start">
         <NextLink href={MY_PROPOSALS_PATH}>{copy.myProposalsOpen}</NextLink>
       </Button>
     </SettingsSection>

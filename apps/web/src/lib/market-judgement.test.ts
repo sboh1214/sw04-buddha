@@ -1,4 +1,4 @@
-import { APPROVAL_REFUSALS, MARKET_STATUSES } from '@buddha/shared';
+import { MARKET_STATUSES } from '@buddha/shared';
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
 import {
@@ -133,7 +133,7 @@ describe('the panel’s state (#152)', () => {
       showsJudgementPanel({ status, judgement: none }),
     );
     expect(shown).toEqual(['closed', 'provisional']);
-    // A confirmed market keeps its record, read-only; one judged before #152 has none.
+    // A confirmed market keeps its record, read-only; a cancelled one has none.
     expect(showsJudgementPanel({ status: 'resolved', judgement: { ...none, current } })).toBe(true);
     expect(
       showsJudgementPanel({
@@ -141,7 +141,7 @@ describe('the panel’s state (#152)', () => {
         judgement: { ...none, log: [{ ...pending, ...logOf('approved') }] },
       }),
     ).toBe(true);
-    expect(showsJudgementPanel({ status: 'settled', judgement: none })).toBe(false);
+    expect(showsJudgementPanel({ status: 'cancelled', judgement: none })).toBe(false);
   });
 
   it('offers 판정 등록 on a closed market with none waiting and the dispute window decided', () => {
@@ -246,7 +246,7 @@ describe('the panel’s state (#152)', () => {
     );
   });
 
-  it('bars the registrant alone, and nobody until the admin on screen is known (decision 3 역할)', () => {
+  it('knows the registrant, once the admin on screen is known (decision 3 역할)', () => {
     expect(isJudgementRegistrant(pending, REGISTRANT.id)).toBe(true);
     expect(isJudgementRegistrant(pending, APPROVER.id)).toBe(false);
     expect(isJudgementRegistrant(pending, undefined)).toBeUndefined();
@@ -260,21 +260,19 @@ describe('the panel’s state (#152)', () => {
       resultPublishedAt: null,
       pausedAt: '2026-11-20T00:00:00.000Z',
       pausedBy: APPROVER,
+      notices: [],
       endedAt: '2026-11-21T00:00:00.000Z',
       endedBy: REGISTRANT,
+      endReason: '검토를 마쳤습니다.',
     };
     const voidOnly = (endKind: 'early_closed' | 'resumed', review: 'judgeable' | 'not_judgeable') =>
       marketJudgementVoidOnly({
-        pause: {
-          history: [{ ...pause, endKind, reviewResult: review }],
-          pending: null,
-          log: [],
-        },
+        pause: { history: [{ ...pause, endKind, reviewResult: review }] },
       });
     expect(voidOnly('early_closed', 'not_judgeable')).toBe(true);
     expect(voidOnly('early_closed', 'judgeable')).toBe(false);
     expect(voidOnly('resumed', 'not_judgeable')).toBe(false);
-    expect(marketJudgementVoidOnly({ pause: { history: [], pending: null, log: [] } })).toBe(false);
+    expect(marketJudgementVoidOnly({ pause: { history: [] } })).toBe(false);
     expect(judgementFormDefaults(true).result).toBe('VOID');
     expect(judgementFormDefaults(false).result).toBe('');
     expect(judgementFormDefaults(false).correctionReason).toBe('');
@@ -374,7 +372,7 @@ describe('the rows', () => {
     expect(rows[3]?.value).toBe('https://kostat.go.kr/a\nhttps://kostat.go.kr/b');
     expect(rows[4]?.value).toBe(formatKst(pending.evidence.collectedAt));
     expect(rows[6]?.value).toBe('v2');
-    // A VOID with no source: its reason, and none for the source; a market opened before #80.
+    // A VOID with no source: its reason, and none for the source.
     const voided = judgementRegistrationRows(
       {
         ...pending,
@@ -382,7 +380,6 @@ describe('the rows', () => {
         source: null,
         fallbackReason: null,
         voidReason: '규칙 밖의 출처뿐입니다.',
-        ruleVersion: null,
       },
       formatKst,
     );
@@ -395,7 +392,6 @@ describe('the rows', () => {
       value: copy.adminMarketJudgementSourceNone,
     });
     expect(voided.map((row) => row.label)).not.toContain(copy.adminMarketJudgementFallbackReason);
-    expect(voided.at(-1)?.value).toBe(copy.adminMarketJudgementNoRuleVersion);
   });
 
   it('read the current judgement’s version, registrant, approver, publication, window and deadline', () => {
@@ -404,7 +400,7 @@ describe('the rows', () => {
       { label: copy.adminMarketJudgementRegisteredBy, value: '등록한이' },
       { label: copy.adminMarketJudgementApprovedBy, value: '승인한이' },
       { label: copy.adminMarketJudgementPublishedAt, value: formatKst(current.publishedAt) },
-      { label: copy.adminMarketJudgementWindow, value: '1,440분' },
+      { label: copy.adminMarketJudgementWindow, value: '24시간' },
       { label: copy.adminMarketJudgementDeadline, value: formatKst(current.disputeDeadline) },
       {
         label: copy.adminMarketJudgementDeadlineConfirmed,
@@ -818,27 +814,21 @@ describe('judgementFailure', () => {
     });
   });
 
-  it('says every two-person refusal, the registrant’s in its own words, and reads the detail again', () => {
-    for (const reason of APPROVAL_REFUSALS) {
-      const failure = judgementFailure(
-        apiError(409, 'APPROVAL_NOT_ALLOWED', [{ path: ['request'], message: reason }]),
-        'decision',
-      );
-      expect(failure.kind, reason).toBe('alert');
-      expect(failure).toHaveProperty('refresh', true);
+  it('says why a request can no longer be decided or retracted, and reads the detail again', () => {
+    for (const [reason, message] of [
+      ['decided', copy.errApprovalDecided],
+      ['retracted', copy.errApprovalRetracted],
+      ['not_requester', copy.errApprovalNotRequester],
+      ['another', copy.errUnknown],
+    ] as const) {
+      expect(
+        judgementFailure(
+          apiError(409, 'APPROVAL_NOT_ALLOWED', [{ path: ['request'], message: reason }]),
+          'decision',
+        ),
+        reason,
+      ).toEqual({ kind: 'alert', message, refresh: true });
     }
-    expect(
-      judgementFailure(
-        apiError(409, 'APPROVAL_NOT_ALLOWED', [{ path: ['request'], message: 'requester' }]),
-        'decision',
-      ),
-    ).toMatchObject({ message: copy.adminMarketJudgementExcludedRequester });
-    expect(
-      judgementFailure(
-        apiError(409, 'APPROVAL_NOT_ALLOWED', [{ path: ['request'], message: 'no_decider' }]),
-        'register',
-      ),
-    ).toMatchObject({ message: copy.marketConflictNoDecider });
   });
 
   it('says the market’s state above the buttons and reads the detail again', () => {

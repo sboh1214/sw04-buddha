@@ -151,8 +151,8 @@ function useSupplementWrite<V>(
 }
 
 /**
- * 승인 (#172 item 15): another admin than the requester; the market takes the new text and a new
- * version at once. The confirm waits for a reason (`revertDraft`: 1..500 trimmed).
+ * 승인 (#172 item 15), any admin's: the market takes the new text and a new version at once. The
+ * confirm waits for a reason (`revertDraft`: 1..500 trimmed).
  */
 function ApproveSupplementDialog({
   market,
@@ -261,8 +261,8 @@ export function SupplementRejectFields({
 }
 
 /**
- * 반려 (#172 item 15): another admin than the requester, in any status — a request still waiting at
- * the close ends so. The confirm waits for a reason picked and a 설명 (`supplementRejectDraft`).
+ * 반려 (#172 item 15), any admin's, in any status — a request still waiting at the close ends so.
+ * The confirm waits for a reason picked and a 설명 (`supplementRejectDraft`).
  */
 function RejectSupplementDialog({ market, onClose }: { market: AdminMarket; onClose: () => void }) {
   const operatorId = useOperatorId();

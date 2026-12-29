@@ -3,7 +3,7 @@ import { type RuleItem, type TimeItem, longDelayDeadline } from '@buddha/shared'
 import { type ReactNode } from 'react';
 import { DateTimeText, TimeZoneNameText } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
-import { type Market } from '@/lib/api';
+import { type Market, type PreviewTerms } from '@/lib/api';
 import { disputeWindowText } from '@/lib/market-timeline';
 import {
   LONG_DELAY_SEPARATOR,
@@ -27,9 +27,8 @@ import {
  * `LiveBackgroundSection`).
  *
  * #400 (ADR-0221; N07 §4.1, §8.3): 판정 기준 시점 has a row after the fallbacks only when the market
- * has one — a market from before it, the 547 seed markets production opened among them, shows its
- * rules as it did (acceptance 2) — and 조기 결과 공개 is one fixed sentence for every market
- * (M15-D13), after 취소·연기·자료 미발표 처리. The YES·NO 쉬운 설명 are no row here: §8.3's full
+ * has one — a seed market may be without it (M15-D40) — and 조기 결과 공개 is one fixed sentence for
+ * every market (M15-D13), after 취소·연기·자료 미발표 처리. The YES·NO 쉬운 설명 are no row here: §8.3's full
  * rules do not list them, and their summary line is #457's.
  *
  * Never collapsed, and there is no prop to collapse it — that is the whole principle (ADR-0093
@@ -60,17 +59,21 @@ const EMPTY = '—';
 /**
  * What 규칙 draws: every rule item but 배경 and the YES·NO 쉬운 설명 (`RULE_ITEMS`), the times and
  * the 판정 기준 시간대 (`TIME_ITEMS`), and the status, which says whether the 예정 개장 시각 row is
- * drawn. `Market` satisfies it; so does the synthetic row the admin preview builds from the form.
+ * drawn. `Market` satisfies it; so does the synthetic row the admin preview builds from the form,
+ * whose terms may still be blank (`PreviewTerms`).
  */
-export type RulesSectionMarket = Pick<
-  Market,
-  | Exclude<RuleItem, 'description' | 'yesExplanation' | 'noExplanation'>
-  | TimeItem
-  | 'status'
-  | 'disputeWindowMinutes'
-  | 'judgingRecordStale'
-  | 'publicReadRejected'
->;
+export type RulesSectionMarket = Omit<PreviewTerms, 'description'> &
+  Pick<
+    Market,
+    | Exclude<
+        RuleItem | TimeItem,
+        keyof PreviewTerms | 'backgroundLinks' | 'yesExplanation' | 'noExplanation'
+      >
+    | 'status'
+    | 'disputeWindowMinutes'
+    | 'judgingRecordStale'
+    | 'publicReadRejected'
+  >;
 
 export interface RulesSectionProps {
   market: RulesSectionMarket;
@@ -95,8 +98,8 @@ export function RulesSection({
   headingAs = 'h2',
 }: RulesSectionProps) {
   const hasFallback = market.fallbackSources.length > 0;
-  // Absent on an older answer, blank on a market without one: no row either way (#400).
-  const judgementAsOf = ruleText(market.judgementAsOf ?? '');
+  // Blank on a market without one: no row (ADR-0221).
+  const judgementAsOf = ruleText(market.judgementAsOf);
   const zone = market.judgementTimeZone;
   return (
     <Card.Root data-testid={testId}>
@@ -205,9 +208,9 @@ export function RulesSection({
 
 /**
  * A time of the rules: `DateTimeText` in the viewer's zone, with the market's 판정 기준 시간대 as
- * its second line when that differs, or '—' for one not filled in (a draft's, or a market's opened
- * before #22). This and the three below draw a rule version's items too (rule-versions-section.tsx,
- * #80), so a version reads as the rules area does.
+ * its second line when that differs, or '—' for one not filled in (a draft's). This and the three
+ * below draw a rule version's items too (rule-versions-section.tsx, #80), so a version reads as the
+ * rules area does.
  */
 export function RuleTime({
   iso,

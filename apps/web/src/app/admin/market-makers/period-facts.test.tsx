@@ -12,6 +12,13 @@ const period: MarketMakerPeriodMetrics = {
     coverage: 'complete',
     bot: { postedQty: '100', filledQty: '25', fillBp: '2500' },
     humanIoc: { orders: '10', filledOrders: '8', fillBp: '8000' },
+    humanUnfilled: { assets: '1', noQuote: '2', priceLimit: '3', iocRemainder: '4' },
+  },
+  protection: {
+    entries: { directional_flow: '5', cumulative_risk: '6', trial_timeout: '7' },
+    trials: '8',
+    failedTrials: '9',
+    falseAlarms: '11',
   },
   supply: {
     basis: 'posted_book',
@@ -42,11 +49,36 @@ describe('cumulative posted-book metrics', () => {
     expect(text).toContain('1.250');
     expect(text).toContain('0.000');
   });
+  it('counts why member orders went unfilled, and each protection reason and trial result', () => {
+    const text = byTestId(
+      renderWithQueries(<MakerPeriodFacts period={period} />),
+      'maker-period-metrics',
+    )!.text;
+    for (const [label, count] of [
+      [copy.makerPeriodUnfilledAssets, 1],
+      [copy.makerPeriodUnfilledNoQuote, 2],
+      [copy.makerPeriodUnfilledPriceLimit, 3],
+      [copy.makerPeriodUnfilledRemainder, 4],
+      [`${copy.makerPeriodProtectionEntries} · ${copy.marketMakerDirectionalFlow}`, 5],
+      [`${copy.makerPeriodProtectionEntries} · ${copy.marketMakerCumulativeRisk}`, 6],
+      [`${copy.makerPeriodProtectionEntries} · ${copy.marketMakerTrialTimeout}`, 7],
+      [copy.makerPeriodTrials, 8],
+      [copy.makerPeriodFailedTrials, 9],
+      [copy.makerPeriodFalseAlarms, 11],
+    ] as const)
+      expect(text).toContain(`${label}${count}`);
+  });
   it('does not substitute zero seconds or a zero rate for unobserved history', () => {
     const missing: MarketMakerPeriodMetrics = {
       ...period,
       window: { ...period.window, from: null },
-      activity: { basis: 'recorded_orders', coverage: 'unavailable', bot: null, humanIoc: null },
+      activity: {
+        basis: 'recorded_orders',
+        coverage: 'unavailable',
+        bot: null,
+        humanIoc: null,
+        humanUnfilled: null,
+      },
       supply: {
         basis: 'posted_book',
         coverage: 'unavailable',
@@ -63,6 +95,7 @@ describe('cumulative posted-book metrics', () => {
     )!.text;
     expect(text).toContain(copy.makerPeriodNotOpened);
     expect(text).toContain(copy.makerPeriodUnobserved);
+    expect(text).toContain(`${copy.makerPeriodUnfilledNoQuote}—`);
     expect(text).not.toContain('0.000');
     expect(text).not.toContain('0.00%');
     expect(text).not.toContain(copy.makerPeriodObserved);

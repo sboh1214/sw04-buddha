@@ -18,11 +18,11 @@ import { isClosingSoon } from '@/lib/market-admin';
  * the first client render, which is a hydration mismatch on the page AC 2 measures.
  *
  * That instant is then an ANCHOR the browser only adds a duration to (`tickingNow`), never a
- * value it replaces with its own clock. The badge used to tick on a raw `Date.now()`, so a
- * visitor whose clock was wrong counted down wrong by exactly the skew. On the detail screen the
- * anchor is the API's own `clock_timestamp()`, carried as the series' window end — the one
- * value an order panel's close gate must share with this badge (A-M4-23), so the two readings
- * of one close time on one screen never disagree.
+ * value it replaces with its own clock. On a raw `Date.now()` a visitor whose clock is wrong would
+ * count down wrong by exactly the skew. On the detail screen the anchor is the API's own
+ * `clock_timestamp()`, carried as the series' window end — the one value an order panel's close
+ * gate must share with this badge (A-M4-23), so the two readings of one close time on one screen
+ * never disagree.
  *
  * With no `now` at all the badge still renders something true — the absolute close time, in KST
  * on the server, in the hydrating render and until the profile is known (`useMe` no longer
@@ -78,11 +78,9 @@ export interface CountdownBadgeProps {
    * render. Omit it and the badge shows the absolute close time until it has mounted.
    */
   now?: number;
-  /** The `badge` variant's Chakra size; the `text` variant is always `bodyXs`. */
-  size?: 'xs' | 'sm' | 'md' | 'lg';
   /**
-   * `badge` (default) is the Chakra `Badge` the detail header and the admin lists show — every
-   * existing caller is unchanged. `text` is the card's muted line under the question.
+   * `badge` (default) is the Chakra `Badge` of the detail header. `text` is the card's muted line
+   * under the question.
    */
   variant?: 'badge' | 'text';
   'data-testid'?: string;
@@ -91,7 +89,6 @@ export interface CountdownBadgeProps {
 export function CountdownBadge({
   market,
   now,
-  size = 'sm',
   variant = 'badge',
   'data-testid': testId = 'market-countdown',
 }: CountdownBadgeProps) {
@@ -154,12 +151,12 @@ export function CountdownBadge({
     // `solid` is what makes 마감 임박 louder than the ordinary countdown beside it in the detail
     // header, and it is legible only because theme/system.ts overrides `orange.solid`: Chakra's
     // built-in light pair is white on orange.600 = 3.56:1, and the header renders this badge at
-    // 12px. (The card used to draw it at 10px; since ADR-0041 the card is the `text` variant.)
-    <Badge colorPalette="orange" variant="solid" size={size} data-testid={testId}>
+    // 12px.
+    <Badge colorPalette="orange" variant="solid" size="sm" data-testid={testId}>
       {reading.text}
     </Badge>
   ) : (
-    <Badge colorPalette="gray" variant="subtle" size={size} data-testid={testId}>
+    <Badge colorPalette="gray" variant="subtle" size="sm" data-testid={testId}>
       {reading.text}
     </Badge>
   );

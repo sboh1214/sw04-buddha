@@ -11,9 +11,9 @@ import {
   authErrorMessage,
   authNoticeFor,
   fetchOrNetworkError,
-  safeNextPath,
   verifyLinkErrorCode,
 } from './lib/auth-client';
+import { safeNextPath } from './lib/next-path';
 
 describe('copy', () => {
   it('has the wallet notice: no cash exchange or withdrawal, and nothing about charging', () => {
@@ -27,8 +27,8 @@ describe('copy', () => {
   });
 
   it('promises no refund for a cancelled market or a 무효 result (N03 §6: not a cost refund)', () => {
-    // #125 took the admin void and its cost refund away; since #174 a cancelled market ends with
-    // no result, and a 무효 result is paid 50/50 by #126 — neither is a refund of what was spent.
+    // A cancelled market ends with no result (#174), and a 무효 result is paid 50/50 (#126): neither
+    // is a refund of what was spent.
     for (const text of [copy.marketCancelledNotice, copy.marketSettledPayoutVoid]) {
       expect(text).not.toContain('환불');
     }
@@ -103,15 +103,11 @@ describe('copy', () => {
       copy.judgingPostPayoutReport,
       copy.adminMarketJudgementIncidentIntro,
       copy.adminMarketJudgementIncidentConfirmBody,
-      copy.errMarketJudgementIncidentNoDecider,
     ]) {
       expect(text).not.toMatch(
         /환불|원금|정답|맞힌|정산 오류|보상|송금|이체|리워드|적립|\d+ Coin씩/,
       );
     }
-    // 사건 등록's no_decider names the 144-4 exclusion too, not a conflict alone (the judgement's).
-    expect(copy.errMarketJudgementIncidentNoDecider).not.toBe(copy.marketConflictNoDecider);
-    expect(copy.errMarketJudgementIncidentNoDecider).toContain('지급한 판정을 등록한 관리자');
   });
 
   it('words the 판정 오류 보상 as 144-15·144-18·144-19 approved, with no refund, P&L or 정답 (#144)', () => {
@@ -159,7 +155,6 @@ describe('copy', () => {
       copy.adminMarketJudgementCompensationUserReason,
       copy.adminMarketJudgementCompensationApprove,
       copy.adminMarketJudgementCompensationReject,
-      copy.adminMarketJudgementCompensationRecipients,
       copy.adminMarketJudgementCompensationStateClosed,
       copy.adminMarketJudgementCompensationStateBlocked,
     ]).toEqual([
@@ -167,19 +162,13 @@ describe('copy', () => {
       '회원에게 보일 사유',
       '보상 승인',
       '보상 반려',
-      '대상 계정',
       '탈퇴로 지급 못 함',
       '원장 확인 필요',
     ]);
-    // The queue intro bars the paid registrant from 보상 승인 alone; 보상 반려 is a 정리 목적의
-    // 반려 any admin but the requester may give (ADR-0120 decision 5, panel registrant note).
-    const [approveRule, rejectRule] = copy.adminMarketJudgementCompensationQueueIntro
-      .split('. ')
-      .slice(1);
-    expect(approveRule).toMatch(/지급한 판정을 등록하지도 않은 관리자가 .*보상 승인합니다$/);
-    expect(approveRule).not.toMatch(/반려/);
-    expect(rejectRule).toBe('보상 반려는 요청한 관리자가 아니면 할 수 있습니다.');
-    expect(rejectRule).not.toMatch(/지급한 판정/);
+    // The queue intro sends the admin to look at the accounts and amounts before either decision.
+    expect(copy.adminMarketJudgementCompensationQueueIntro).toContain(
+      '대상 계정과 금액을 확인하고 보상 승인하거나 반려합니다.',
+    );
     // Every new 보상·지급 string passes the excluded words (활동·접속·글… never before 보상·지급).
     const texts = Object.entries(copy).filter(
       ([key]) =>
@@ -241,7 +230,7 @@ describe('copy', () => {
       '온보딩을 처음 마친 계정 가운데 그때부터 7×24시간 안에 체결한 계정의 비율. 마친 주로 묶습니다.',
       '지급 완료된 시장의 정산 기록이 있는 계정·시장 쌍 가운데 지급 완료부터 7×24시간 안에 어느 시장에서든 체결한 쌍의 비율. 지급 완료 주로 묶습니다.',
       '지우거나 숨기지 않은 근거 글·댓글·대댓글. 쓴 주로 묶습니다.',
-      '조치·기각·계정 제한 승인 한 번이 닫은 같은 대상의 신고를 한 건으로, 가장 먼저 들어온 신고부터 닫힌 때까지의 실제 경과 시간. 접수된 주로 묶습니다. 대기는 아직 대기 중인 신고가 있는 대상의 수입니다.',
+      '조치·기각 한 번이 닫은 같은 대상의 신고를 한 건으로, 가장 먼저 들어온 신고부터 닫힌 때까지의 실제 경과 시간. 접수된 주로 묶습니다. 대기는 아직 대기 중인 신고가 있는 대상의 수입니다.',
     ]);
     expect([
       copy.adminObservationColWeek,
@@ -315,7 +304,7 @@ describe('copy', () => {
       ].join(' · '),
     ).toBe('주 · 비율 · 조회한 쌍 / 대상 쌍 · 상태');
     expect(copy.adminObservationVisitCohortNote).toBe(
-      '최근 두 주는 관찰 기간(한국 날짜)이 끝나지 않아 진행 중입니다. 방문 기록을 모으기 전이거나 보존기간이 지나 지운 날이 관찰 기간에 걸린 주는 자료 없음입니다.',
+      '최근 두 주는 관찰 기간(한국 날짜)이 끝나지 않아 진행 중입니다. 보존기간이 지나 방문 기록을 지운 날이 관찰 기간에 걸린 주는 자료 없음입니다.',
     );
     // #96's note stays the approved one (96-9); the two notes are not the same sentence.
     expect(copy.adminObservationCohortNote).toBe(
@@ -403,7 +392,6 @@ describe('copy', () => {
       copy.adminMarketJudgementDelayBody,
       copy.adminMarketJudgementDelayReasonHint,
       copy.adminMarketJudgementDelayNextReviewHint,
-      copy.adminMarketJudgementDelayUnscheduled,
       copy.adminMarketJudgementDelayEarly,
       copy.adminMarketJudgementDelayUnheld,
       copy.adminMarketJudgementDelayNoCurrent,
@@ -649,7 +637,7 @@ describe('copy', () => {
       expect(label.trim()).not.toBe('');
       expect(label).toBe(`${section} 자세히 보기`);
     }
-    // The footer's link is the page's title, in a group that is no longer the policies alone.
+    // The footer's link is the page's title, in a group that holds more than the policies.
     expect(copy.serviceGuideTitle).toBe('서비스 안내');
     expect(copy.footerNavLabel).toBe('안내 및 정책');
   });
@@ -707,7 +695,7 @@ describe('safeNextPath', () => {
   });
 
   it('rejects a repeated ?next= (Next hands the page an array, not a string)', () => {
-    // `/login?next=/a&next=/b` used to reach next.startsWith() and answer 500.
+    // `/login?next=/a&next=/b`: an array has no startsWith().
     expect(safeNextPath(['/a', '/b'])).toBe('/');
     expect(safeNextPath(['/a'], '/x')).toBe('/x');
     expect(safeNextPath([], '/x')).toBe('/x');

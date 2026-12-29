@@ -22,7 +22,7 @@ class MemoryStorage implements KeyStorage {
 }
 
 /** The tab's sessionStorage, or null where there is none (SSR) or touching it throws. */
-export function browserSessionStorage(): KeyStorage | null {
+function browserSessionStorage(): KeyStorage | null {
   try {
     return typeof window === 'undefined' ? null : window.sessionStorage;
   } catch {
@@ -38,8 +38,10 @@ const PREFIX = 'buddha:';
  * (`REGRANT_INTENT`, lib/regrant.ts) — the request id `POST /me/regrant` grants at most once
  * (N01 §9), kept until the server answers as a charge's is. A series suggestion request
  * (#449) uses one UUID per theme and category for recovery after an enqueue failure.
+ * `treasury-issue-key` files an admin's 금고 발행 under its one intent (`TREASURY_ISSUE_INTENT`,
+ * lib/treasury.ts), whatever the amount: the server makes at most one issuance per key.
  */
-export type KeyNamespace = 'charge-key' | 'regrant-key' | 'series-plan-key';
+export type KeyNamespace = 'charge-key' | 'regrant-key' | 'series-plan-key' | 'treasury-issue-key';
 
 /**
  * Client side of PLAN 5.4: one `Idempotency-Key` per intent, kept until the server has decided.

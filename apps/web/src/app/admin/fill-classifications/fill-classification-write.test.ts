@@ -5,10 +5,10 @@ import { copy } from '@/copy';
 import {
   CLASSIFICATIONS_KEY,
   classifiableFillKey,
-  classificationRequestKey,
+  classificationListKey,
 } from '@/hooks/use-fill-classifications';
-import { ApiError, isForAnotherAccount, type FillClassificationWrite } from '@/lib/api';
-import { classificationFill, classifiedWrite } from '@/test/fill-classifications';
+import { ApiError, isForAnotherAccount, type AdminClassifiableFill } from '@/lib/api';
+import { classification, classificationFill, classifiedFill } from '@/test/fill-classifications';
 import { classificationWriteOptions } from './fill-classifications';
 
 vi.mock('@/components/ui/toaster', () => ({ toaster: { create: vi.fn() } }));
@@ -36,11 +36,11 @@ function setup() {
   const by = 'old-admin';
   client.setQueryData(['me'], { id: by });
   let reject!: (reason: unknown) => void;
-  let resolve!: (value: FillClassificationWrite) => void;
+  let resolve!: (value: AdminClassifiableFill) => void;
   vi.mocked(toaster.create).mockClear();
   const send = vi.fn(
     () =>
-      new Promise<FillClassificationWrite>((done, fail) => {
+      new Promise<AdminClassifiableFill>((done, fail) => {
         resolve = done;
         reject = fail;
       }),
@@ -49,7 +49,7 @@ function setup() {
   // mutation must not call it after the new operator has opened and typed in another dialog.
   let dialog: { operator: string; reason: string } | null = {
     operator: by,
-    reason: 'Original request',
+    reason: 'Original draft',
   };
   const close = vi.fn(() => {
     dialog = null;
@@ -82,7 +82,7 @@ function setup() {
     invalidate,
     start,
     fail: (error: unknown) => reject(error),
-    done: () => resolve(classifiedWrite),
+    done: () => resolve(classifiedFill),
     openFor: (operator: string) => {
       dialog = { operator, reason: '새 계정에서 입력 중인 사유' };
     },
@@ -174,19 +174,15 @@ describe('classification success callback belongs to the current operator after 
     'preserves the new dialog when operator becomes %s between helper completion and callback resumption',
     async (operator) => {
       const h = setup();
-      const requestKey = classificationRequestKey(
-        h.by,
-        classifiedWrite.fill.id,
-        classifiedWrite.request.id,
-      );
-      const newFillKey = classifiableFillKey('new-admin', classifiedWrite.fill.id);
+      const fillKey = classifiableFillKey(h.by, classifiedFill.id);
+      const newFillKey = classifiableFillKey('new-admin', classifiedFill.id);
       h.client.setQueryData(newFillKey, classificationFill);
       let changed = false;
       const unsubscribe = h.client.getQueryCache().subscribe((event) => {
         if (
           event.type !== 'updated' ||
           event.action.type !== 'success' ||
-          JSON.stringify(event.query.queryKey) !== JSON.stringify(requestKey)
+          JSON.stringify(event.query.queryKey) !== JSON.stringify(fillKey)
         )
           return;
         // The helper writes the committed response for its still-current operator. A queued
@@ -205,12 +201,12 @@ describe('classification success callback belongs to the current operator after 
         await settled;
         expect(changed).toBe(true);
         expect(h.client.getQueryData<{ id: string }>(['me'])?.id).toBe(operator);
-        expect(h.client.getQueryData(requestKey)).toEqual(classifiedWrite);
+        expect(h.client.getQueryData(fillKey)).toEqual(classifiedFill);
         expect(h.client.getQueryData(newFillKey)).toEqual(classificationFill);
         expect(h.dialog()).toEqual(
           operator
             ? { operator, reason: '새 계정에서 입력 중인 사유' }
-            : { operator: h.by, reason: 'Original request' },
+            : { operator: h.by, reason: 'Original draft' },
         );
         expect(h.close).not.toHaveBeenCalled();
         expect(toaster.create).not.toHaveBeenCalled();
@@ -224,16 +220,20 @@ describe('classification success callback belongs to the current operator after 
 
   it('keeps the committed write and closes the current operator draft even when the later GET fails', async () => {
     const h = setup();
-    const requestKey = classificationRequestKey(
-      h.by,
-      classifiedWrite.fill.id,
-      classifiedWrite.request.id,
-    );
+    const fillKey = classifiableFillKey(h.by, classifiedFill.id);
+    const listKey = classificationListKey(h.by);
+    h.client.setQueryData(listKey, {
+      pages: [{ items: [], nextCursor: null }],
+      pageParams: [undefined],
+    });
     try {
       const { settled } = await h.start();
       h.done();
       await settled;
-      expect(h.client.getQueryData(requestKey)).toEqual(classifiedWrite);
+      expect(h.client.getQueryData(fillKey)).toEqual(classifiedFill);
+      expect(h.client.getQueryData(listKey)).toMatchObject({
+        pages: [{ items: [classification] }],
+      });
       expect(h.close).toHaveBeenCalledTimes(1);
       expect(toaster.create).toHaveBeenCalledTimes(1);
       expect(h.invalidate).toHaveBeenCalledExactlyOnceWith({
@@ -241,12 +241,12 @@ describe('classification success callback belongs to the current operator after 
       });
       await expect(
         h.client.fetchQuery({
-          queryKey: requestKey,
+          queryKey: fillKey,
           retry: false,
           queryFn: () => Promise.reject(new Error('503')),
         }),
       ).rejects.toThrow('503');
-      expect(h.client.getQueryData(requestKey)).toEqual(classifiedWrite);
+      expect(h.client.getQueryData(fillKey)).toEqual(classifiedFill);
     } finally {
       h.client.clear();
     }

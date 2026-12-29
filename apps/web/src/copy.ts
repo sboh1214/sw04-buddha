@@ -12,13 +12,12 @@
 const WATCHLIST_HOW_TO_ADD = '시장 카드의 별이나 시장 상세의 관심 등록을 누르면 여기에 모입니다.';
 
 export const copy = {
-  makerControlsBefore: '요청 당시 설정',
   makerControlsBudget: '예산 A (Coin)',
   makerControlsCurve: '곡선 b',
   makerControlsTitle: '마켓메이커 운영',
   makerControlsHelp:
-    '관리자 한 명이 사유를 적고 봇 정지·재개, 시험 공급, 관측 통과 후 정상 확대와 설정 변경을 실행합니다. 예산 A를 늘리려면 다른 관리자의 승인이 필요합니다.',
-  makerSwitchImmediate: '확인하면 다른 관리자의 승인 없이 이 시장의 봇에 즉시 적용됩니다.',
+    '관리자 한 명이 사유를 적고 봇 정지·재개, 시험 공급, 관측 통과 후 정상 확대, 설정 변경과 예산 증액을 실행합니다.',
+  makerSwitchImmediate: '확인하면 이 시장의 봇에 즉시 적용됩니다.',
   makerSwitchReason: '실행 사유',
   makerControlOffline:
     '인터넷 연결이 끊겨 요청을 보내지 않았습니다. 다시 연결한 뒤 내용을 확인하고 실행해 주세요.',
@@ -31,7 +30,7 @@ export const copy = {
   makerStopAllEffect:
     '모든 시장에서 새 봇 호가 게시를 즉시 중단하고 봇의 미체결 주문을 취소합니다. 원장 보류 중인 시장에는 주문이 남을 수 있습니다. 이미 개장한 시장의 거래와 회원 주문은 그대로 유지됩니다.',
   makerStopAllPolicy:
-    '관리자 한 명이 실행하면 출시 설정의 ‘마켓메이커 중단 시작 비율’이 미정으로 바뀝니다. 시장별 정지·재개 상태는 유지됩니다. 비율을 다시 정하고 다른 관리자의 승인을 받을 때까지 예정된 시장은 개장할 수 없고 봇도 호가를 게시할 수 없습니다.',
+    '관리자 한 명이 실행하면 출시 설정의 ‘마켓메이커 중단 시작 비율’이 미정으로 바뀝니다. 시장별 정지·재개 상태는 유지됩니다. ‘전체 봇 다시 켜기’로 비율을 되돌릴 때까지 예정된 시장은 개장할 수 없고 봇도 호가를 게시할 수 없습니다.',
   makerStopAllReason: '전체 봇 정지 사유',
   makerStopAllDone: '모든 시장에서 새 봇 호가 게시를 중단했습니다.',
   makerStopAllCounts:
@@ -40,6 +39,20 @@ export const copy = {
     '원장 대사와 복구를 마친 뒤 전체 봇 끄기를 다시 실행해 남은 주문을 취소해 주세요.',
   makerStopAllFailed:
     '전체 봇 정지 결과를 확인하지 못했습니다. 출시 설정과 시장별 주문을 확인해 주세요.',
+  makerAllStopped: '‘마켓메이커 중단 시작 비율’이 미정이라 모든 봇이 멈춰 있습니다.',
+  makerResumeAll: '전체 봇 다시 켜기',
+  makerResumeAllConfirm: '전체 봇을 다시 켜시겠습니까?',
+  makerResumeAllEffect:
+    '출시 설정의 ‘마켓메이커 중단 시작 비율’을 끄기 전 값으로 되돌립니다. 끄기 전에 정한 값이 없으면 출시 값을 넣습니다.',
+  makerResumeAllPolicy:
+    '시장별로 정지한 봇은 그대로 멈춰 있습니다. 나머지 봇은 시장마다 정한 한도와 위험 단계에 따라 다시 호가를 냅니다.',
+  makerResumeAllReason: '전체 봇을 다시 켜는 사유',
+  makerResumeAllDone: '전체 봇을 다시 켰습니다.',
+  makerResumeAllValue: '마켓메이커 중단 시작 비율 {value}bp · {status}',
+  makerResumeAllUndecided:
+    '다음 출시 설정이 미정이거나 서로 맞지 않아 봇이 아직 호가를 내지 않습니다: {settings}',
+  makerResumeAllNotStopped: '전체 봇이 이미 켜져 있습니다. 이 창을 닫고 최신 상태를 확인해 주세요.',
+  makerResumeAllFailed: '전체 봇을 다시 켠 결과를 확인하지 못했습니다. 출시 설정을 확인해 주세요.',
   makerTrialApprove: '시험 공급 승인',
   makerTrialReason: '시험 공급 승인 사유',
   makerTrialEffect:
@@ -79,46 +92,30 @@ export const copy = {
   makerControlsIncrease: '예산 증액',
   makerSettingsApply: '설정 즉시 적용',
   makerSettingsSaved: '새 설정을 적용했습니다. 실제 게시 여부는 실행 상태에서 확인해 주세요.',
+  makerIncreased: '예산을 늘렸습니다. 실제 게시 여부는 실행 상태에서 확인해 주세요.',
   makerSettingsGlobal: '전체 시장의 보호 기준과 처리 시간은 출시 설정에서 변경합니다.',
   makerSettingsGlobalLink: '출시 설정 보기',
   makerSettingsVolume: '공급량과 손실 한도',
   makerSettingsSensitivity: '가격 민감도',
   makerSettingsSensitivityHint:
-    '거래를 일시 중지한 시장에서 b만 따로 변경할 수 있습니다. 설정을 적용해도 거래는 자동으로 재개되지 않습니다.',
+    '거래를 일시 중단한 시장에서 b만 따로 변경할 수 있습니다. 설정을 적용해도 거래는 자동으로 재개되지 않습니다.',
   makerSettingsIncreaseCap: '위험 증가 상한 (계약)',
   makerSettingsDecreaseCap: '위험 감소 상한 (계약)',
   makerSettingsCapsHint:
-    '증가·감소 상한을 함께 정하면 호가 단계 제한이 사라지고 기본 물량은 위험 증가 쪽에만 적용됩니다. 시험 공급 상한은 별도입니다. 각 상한은 1~1,000,000계약이며 정한 뒤에는 지울 수 없습니다.',
-  makerSettingsPair: '위험 증가·감소 상한을 모두 입력해 주세요.',
-  makerSettingsNoClear: '기존 상한을 지울 수 없습니다. 현재 값이나 새 값을 입력해 주세요.',
+    '위험을 늘리는 쪽에는 위험 증가 상한과 기본 물량 중 작은 값이 적용됩니다. 시험 공급 상한은 별도입니다. 각 상한은 1~1,000,000계약입니다.',
   makerSettingsInvalidCap: '상한은 1~1,000,000 사이의 정수로 입력해 주세요.',
   makerSettingsUnchanged: '변경할 값을 입력해 주세요.',
   makerSettingsMixed:
     '가격 민감도 b와 공급량·손실 한도는 한 번에 변경할 수 없습니다. 한쪽을 원래 값으로 되돌려 주세요.',
-  makerSettingsPauseRequired: '가격 민감도 b를 변경하려면 먼저 시장 거래를 일시 중지해 주세요.',
+  makerSettingsPauseRequired: '가격 민감도 b를 변경하려면 먼저 시장 거래를 일시 중단해 주세요.',
   makerSettingsTrialLocked:
     '시험 공급 승인 후 정상 확대 전까지는 보호로 돌아가더라도 시험 공급 상한을 변경할 수 없습니다.',
   makerSettingsReconciliation:
     '대사에 실패해 변경을 적용하지 않았습니다. 원장과 보유량을 확인해 주세요.',
-  makerControlsRequest: '요청 등록',
-  makerControlsApprove: '승인·실행',
-  makerControlsReject: '반려',
-  makerControlsRetract: '철회',
-  makerControlsPending: '대기 중',
-  makerControlsAll: '전체 요청',
   makerControlsHistory: '실행 이력',
-  makerControlsEmpty: '해당 운영 요청이 없습니다.',
-  makerControlsHistoryEmpty: '실행된 운영 요청이 없습니다.',
-  makerControlsReason: '요청 사유',
-  makerControlsDecisionReason: '결정 사유',
-  makerControlsReadFailed: '운영 요청을 불러오지 못했습니다. 다시 조회한 뒤 진행해 주세요.',
-  makerControlsUnavailable: '개장 배정과 현재 설정이 있어야 운영 요청을 등록할 수 있습니다.',
-  makerControlsChanged:
-    '설정 또는 운영 상태가 바뀌었습니다. 새 상태를 확인하고 요청을 다시 등록해 주세요.',
-  makerControlsNotFound: '운영 요청을 찾을 수 없습니다.',
-  makerControlsSaved: '운영 요청을 저장했습니다.',
-  makerControlsFixed:
-    '요청할 때의 설정과 운영 상태가 고정됩니다. 승인할 때 현재 상태와 다시 대조합니다.',
+  makerControlsHistoryEmpty: '실행 이력이 없습니다.',
+  makerControlsReadFailed: '운영 상태를 불러오지 못했습니다. 다시 조회한 뒤 진행해 주세요.',
+  makerControlsUnavailable: '개장 배정과 현재 설정이 있어야 봇을 운영할 수 있습니다.',
   makerControlsEffectStop:
     '봇의 미체결 주문을 취소하고 자동 게시를 정지합니다. 회원 주문·보유·지급은 바꾸지 않습니다.',
   makerControlsEffectResume:
@@ -126,11 +123,8 @@ export const copy = {
   makerControlsEffectSettings:
     '이 시장의 봇 미체결 주문을 모두 취소하고 자금과 계약 보유량을 대사한 뒤 새 설정을 적용합니다. 기존 주문은 대기 순서를 잃고 봇이 다시 게시할 때까지 호가가 비어 있을 수 있습니다. 대사에 실패하면 주문과 설정은 그대로입니다.',
   makerControlsEffectIncrease:
-    '다른 관리자가 승인하면 이 시장의 봇 미체결 주문을 모두 취소하고 대사를 거쳐 입력한 Coin을 금고에서 시장 봇 자금으로 옮깁니다. 기존 주문은 대기 순서를 잃고 봇이 다시 게시할 때까지 호가가 비어 있을 수 있습니다. 금고가 부족하면 요청은 대기합니다.',
-  makerControlsUnsupported:
-    '이 버전에서는 이 설정 변경 요청을 승인할 수 없습니다. 요청자는 철회할 수 있고 다른 관리자는 반려할 수 있습니다.',
+    '확인하면 이 시장의 봇 미체결 주문을 모두 취소하고 대사를 거쳐 입력한 Coin을 금고에서 시장 봇 자금으로 옮깁니다. 기존 주문은 대기 순서를 잃고 봇이 다시 게시할 때까지 호가가 비어 있을 수 있습니다.',
   makerControlsMaxLoss: '최대 손실 한도 L (Coin)',
-  makerControlsLevels: '호가 단계 수',
   makerControlsQuantity: '기본 물량 (계약)',
   makerControlsSafety: '안전 틱',
   makerControlsAdditional: '추가 예산 (Coin)',
@@ -139,65 +133,45 @@ export const copy = {
   makerControlsIndependent: '독립적인 사람 참여 근거',
   makerControlsBidirectional: '양방향 거래 근거',
   makerControlsDemand: '실제 수요 근거',
-  makerControlsEvidence: '요청 당시 서버 집계',
-  makerControlsEvidenceHelp:
-    '고정한 기간의 집계입니다. 숫자만으로 승인 여부를 자동 결정하지 않습니다.',
-  makerControlsHumanAccounts: '참여 계정 수',
-  makerControlsHumanFills: '사람 참여 체결 수',
-  makerControlsBuy: '사람 매수 수량 / Coin',
-  makerControlsSell: '사람 매도 수량 / Coin',
   makerControlsVersion: '설정 버전',
   makerControlsGeneration: '운영 세대',
-  makerControlsRequester: '요청한 관리자',
-  makerControlsCompleted: '실행 완료',
-  makerControlsTreasuryWait:
-    '금고 잔액이 부족합니다. 요청은 대기하며 실제 금고 충당 뒤 같은 요청을 승인할 수 있습니다.',
-  makerControlsAllocationLimit: '배정 총액 한도를 초과해 예산을 늘릴 수 없습니다.',
+  makerControlsTreasuryWait: '금고 잔액이 부족합니다. 금고를 충당한 뒤 다시 실행해 주세요.',
+  makerControlsAllocationLimit:
+    '배정 총액 한도를 넘어 예산을 늘릴 수 없습니다. 더 적은 금액을 입력하거나 출시 설정의 ‘동시 시장 배정 총액 한도’를 늘려 주세요.',
   makerControlsHeld: '원장이 보류 중입니다. 대사·복구를 마친 뒤 다시 진행해 주세요.',
   makerControlsInvalid:
-    '요청 상태나 자산·설정이 현재 실행 조건에 맞지 않습니다. 최신 내용을 확인해 주세요.',
-  makerControlsRequesterGone:
-    '요청한 계정이 현재 관리자가 아닙니다. 이 요청은 반려한 뒤 새로 등록해 주세요.',
-  makerControlsApproved: '승인됨',
-  makerControlsRejected: '반려됨',
-  makerControlsRetracted: '철회됨',
+    '자산이나 설정이 현재 실행 조건에 맞지 않습니다. 최신 내용을 확인해 주세요.',
+  makerControlsSettingsMissing: '출시 설정에서 필요한 봇 설정을 먼저 정해 주세요.',
+  makerControlsValues:
+    '입력한 값이 서로 맞지 않거나 근거 기간이 아직 끝나지 않았습니다. 값을 다시 확인해 주세요.',
   classificationsTitle: '체결 분류',
   classificationsPolicy:
     '확인된 인위적 거래량·참여 근거가 있는 개별 체결만 분류합니다. 반복 거래·이익·마켓메이커 상대라는 사실만으로 판단하지 않습니다.',
   classificationsEffect:
-    '승인한 체결은 거래량 순·추천·참가자 수에서만 제외하며 해제하면 복원합니다. 원체결·가격·잔고·지급·이의 자격은 바뀌지 않습니다.',
+    '비정상으로 표시한 체결은 거래량 순·추천·참가자 수에서만 제외하며 표시를 해제하면 복원합니다. 원체결·가격·잔고·지급·이의 자격은 바뀌지 않습니다.',
   classificationsPrivacy:
     '전화번호·IP·개인 설명 사본 등 개인정보를 적지 마세요. 이 내부 분류는 회원에게 별도로 표시하거나 알리지 않습니다.',
   classificationsFillId: '체결 ID',
   classificationsFind: '체결 조회',
-  classificationsMark: '비정상 표시 요청',
-  classificationsClear: '표시 해제 요청',
+  classificationsMark: '비정상으로 표시',
+  classificationsClear: '표시 해제',
   classificationsMarkAction: '비정상 표시',
   classificationsClearAction: '표시 해제',
   classificationsExcluded: '통계 제외 중',
   classificationsNormal: '통계에 포함',
   classificationsReason: '확인한 운영 근거',
-  classificationsDecisionReason: '독립 검토 사유',
-  classificationsRequest: '요청 기록',
-  classificationsApprove: '승인',
-  classificationsReject: '반려',
-  classificationsRetract: '철회',
-  classificationsPending: '승인 대기',
-  classificationsApproved: '승인됨',
-  classificationsRejected: '반려됨',
-  classificationsRetracted: '철회됨',
-  classificationsAll: '전체 요청',
-  classificationsHistory: '승인된 변경 이력',
+  classificationsConfirm: '적용',
+  classificationsRecent: '최근 분류',
+  classificationsHistory: '분류 이력',
   classificationsEmpty: '기록이 없습니다.',
   classificationsFixed:
-    '체결 ID와 요청 시점의 분류를 고정합니다. 다른 현직 관리자의 승인 후 적용됩니다.',
-  classificationsStale: '현재 분류가 바뀌었습니다. 이 요청은 반려·철회한 뒤 새로 요청하세요.',
+    '체결 ID와 지금 분류를 확인하고 근거를 적어 주세요. 관리자 한 명이 바로 적용합니다.',
+  classificationsStale: '현재 분류가 바뀌었습니다. 창을 닫고 지금 분류를 확인해 주세요.',
   classificationsReadFailed: '현재 상태를 확인하지 못했습니다. 다시 조회한 뒤 진행하세요.',
-  classificationsNotFound: '요청한 체결 또는 기록을 찾을 수 없습니다.',
-  classificationsSaved: '처리 결과를 기록했습니다.',
-  classificationsFailure: '현재 권한 또는 요청 상태로 처리할 수 없습니다. 다시 조회해 주세요.',
-  classificationsRequester: '요청자',
-  classificationsApprover: '승인자',
+  classificationsNotFound: '이 체결을 찾을 수 없습니다. 체결 ID를 확인해 주세요.',
+  classificationsSaved: '분류를 기록했습니다.',
+  classificationsFailure: '처리하지 못했습니다. 현재 분류를 다시 확인해 주세요.',
+  classificationsPerformer: '처리한 관리자',
 
   appName: 'buddha',
   appDescription: '가상 Coin으로 YES/NO 계약을 호가창에서 거래하는 예측시장',
@@ -207,7 +181,6 @@ export const copy = {
   no: 'NO',
   lightMode: '라이트 모드',
   darkMode: '다크 모드',
-  comingSoon: '준비 중입니다.',
   // 지갑의 고정 안내(N01 §2). 유료 충전을 닫아(ADR-0049) 충전은 말하지 않는다. 약관·환불정책
   // 본문은 같은 문장을 공통 사실 문장(legal/service-facts.ts의 S28 `noCashOut`)으로 인용하고,
   // 판매가 없다는 문장은 legal/cash-notice.ts의 LEGAL_NO_SALES_NOTICE다(#137, ADR-0176).
@@ -236,7 +209,6 @@ export const copy = {
   currentPassword: '현재 비밀번호',
   newPassword: '새 비밀번호',
   newPasswordConfirm: '새 비밀번호 확인',
-  submit: '확인',
   save: '저장',
   cancel: '취소',
   // 시트·대화상자를 닫는 단추의 이름(Chakra의 CloseButton은 영어 'Close'를 단다).
@@ -467,6 +439,8 @@ export const copy = {
     '탈퇴는 확인하는 즉시 처리되며 되돌릴 수 없습니다. 탈퇴한 계정으로는 다시 로그인할 수 없습니다.',
   closureDeleted:
     '닉네임·프로필 이미지·소개·관심 카테고리·시간대, 관심 시장·검색 기록·알림과 이메일·로그인 수단은 곧바로 지워집니다.',
+  // 대기 주문이 잠근 Coin이 있을 때만 보인다.
+  closureOrders: '대기 주문은 탈퇴할 때 모두 취소됩니다.',
   closurePhoneRecords: '휴대전화 본인확인 기록(번호·실명)은 보존기간 동안 보관된 뒤 지워집니다.',
   closureKept: "작성한 글·댓글과 누른 좋아요는 남고, 작성자는 '탈퇴한 사용자'로 보입니다.",
   closureProposals: '낸 시장 제안은 운영자가 그대로 처리하며, 탈퇴한 뒤에는 볼 수 없습니다.',
@@ -479,8 +453,8 @@ export const copy = {
   closureDone: '탈퇴했습니다.',
   closureCheckFailed: '남은 Coin과 지금 탈퇴할 수 있는지를 불러오지 못했습니다.',
   // 지금 막는 것(GET /me/closure)과 탈퇴의 거절(CLOSURE_NOT_ALLOWED)의 까닭. 관리자 권한은 회수받은 뒤에
-  // (#57-17), 미정산 계약은 모두 정산될 때까지(#57-16), 진행 중인 결제·환불은 끝날 때까지(ADR-0069 결정 7 —
-  // 유료 충전이 닫힌 동안은 생기지 않는다), 거래가 멈춘 시장에서 복구를 기다리는 대기 주문은 그 시장이 복구될
+  // (#57-17), 미정산 계약은 모두 매도하거나 정산될 때까지(#57-16 — 그 아래에 MY 보유 계약으로 가는 링크), 진행 중인 결제·환불은 끝날
+  // 때까지(ADR-0069 결정 7 — 유료 충전이 닫힌 동안은 생기지 않는다), 거래가 멈춘 시장에서 복구를 기다리는 대기 주문은 그 시장이 복구될
   // 때까지(#178, 오너 답 2026-11-06 — 원장 장애로 멈춘 시장의 주문은 복구 승인까지 잠금을 둔 채 남고, 닫힌
   // 계정은 잠긴 Coin을 둘 수 없다. 회원에게는 원장 장애를 말하지 않는다, ADR-0113). 다른 대기 주문은 탈퇴가
   // 먼저 취소하므로(탈퇴) 거절하지 않는다. 작성 제한·계정 제한은 위의
@@ -488,7 +462,8 @@ export const copy = {
   closureBlocked: '지금은 탈퇴할 수 없습니다.',
   closureRefusalAdmin: '관리자 권한이 있는 계정은 권한을 회수받은 뒤에 탈퇴할 수 있습니다.',
   closureRefusalUnsettled:
-    '정산되지 않은 계약이 있는 동안에는 탈퇴할 수 없습니다. 모두 정산된 뒤에 탈퇴할 수 있습니다.',
+    '정산되지 않은 계약이 있는 동안에는 탈퇴할 수 없습니다. 모두 매도하거나 정산이 끝난 뒤에 탈퇴할 수 있습니다.',
+  closurePositionsOpen: '보유 계약 보기',
   closureRefusalPayment: '진행 중인 결제나 환불이 끝난 뒤에 탈퇴할 수 있습니다.',
   closureRefusalOrdersAwaitingRecovery:
     '거래가 멈춘 시장에 복구를 기다리는 대기 주문이 있어 지금은 탈퇴할 수 없습니다. 그 시장이 복구되어 주문이 정리된 뒤에 탈퇴할 수 있습니다.',
@@ -503,6 +478,10 @@ export const copy = {
   // 잔고 두 이름(ADR-0135 H6, N02 §8): 헤더 칩·MY 요약·지갑·주문 패널이 같은 낱말을 쓴다(#66, ADR-0140).
   walletBalance: '가용 코인',
   walletLocked: '주문 잠금 코인',
+  walletRecords: '지갑 내역',
+  // 지갑의 총 참고 평가(portfolioValue) 아래: 잔액과 더하지 않는 별도 영역이다.
+  walletHoldingsNotice: '코인 잔액에 포함되지 않는 참고값입니다.',
+  walletHoldingsOpen: '보유 계약 보기',
   // ADR-0069 decision 4 #70, the owner's words: the start Coin waits for its amount (the release
   // setting 시작 지급액 is undecided) and is paid once an admin enters it (ADR-0071).
   walletStartGrantPending: '시작 Coin은 준비되는 대로 지급됩니다.',
@@ -544,6 +523,10 @@ export const copy = {
   regrantReplayedMiddle: '은',
   regrantReplayedTail: '에 이미 받았습니다. 이번 신청으로 더 받은 Coin은 없습니다.',
   regrantBlocked: '지금은 재지급을 받을 수 없습니다.',
+  // 답을 받지 못했거나 서버 오류로 끝난 신청: 지급되었을 수도 있다. '다시 확인'(regrantCheckAgain)은 같은 요청
+  // ID를 다시 보내므로, 이미 받았다면 받은 때를 답하고 두 번 주지 않는다.
+  regrantUnknown: '신청 처리 결과를 확인하지 못했습니다. 다시 확인해 주세요.',
+  regrantCheckAgain: '다시 확인',
   // 거절 이유(REGRANT_REFUSALS)마다 한 문장. 계정 제한은 조치·신고 내역으로 가는 링크가 아래에 붙고, 신청이
   // RESTRICTED로 거절되면 끝나는 때를 뒤에 붙인다('…(2026. 12. 1. 오전 9:00까지).' — errRestricted*와 같은 꼴이라
   // 마침표가 없다).
@@ -556,6 +539,7 @@ export const copy = {
   regrantRefusalNotExhaustedLead: '가용 코인이',
   regrantRefusalNotExhaustedTail: '이하일 때 받을 수 있습니다.',
   regrantRefusalLiveOrders: '대기 중인 주문이 있습니다. 주문이 모두 끝난 뒤 다시 신청해 주세요.',
+  regrantToOrders: '대기 주문 보기',
   regrantRefusalUnsettled:
     '정산되지 않은 시장의 계약을 보유하고 있습니다. 모두 매도하거나 정산이 끝난 뒤 다시 신청해 주세요.',
   // '대기기간이 지나지 않았습니다. 2026. 11. 22. 오후 3:00부터 받을 수 있습니다.'
@@ -652,7 +636,6 @@ export const copy = {
   adminPackagePrice: '가격(원)',
   adminPackageOrder: '정렬',
   adminPackageAdd: '상품 추가',
-  adminPackageSave: '저장',
   adminPackageDelete: '삭제',
   adminPackageActive: '판매 중',
   adminPackageInactive: '판매 중지',
@@ -689,21 +672,22 @@ export const copy = {
   adminNavSources: '출처',
   adminNavSchedules: '운영 캘린더',
   adminNavIssues: '이슈 검토',
+  adminNavUrgentDrafts: '긴급 초안 {count}건',
   adminNavSeries: '시리즈',
 
   // --- admin: 디자인 미리보기 (#396, ADR-0217; M15-Q10·M15-D35) ---
   // 회원 화면의 기본 디자인은 클린(M15-Q10)이다. 후보는 관리자의 이 탭에서만 바뀐다 — 고른 디자인은 이 탭의
   // 세션 저장소에 고른 계정과 함께 남고 그 관리자 계정에만 입힌다(로그아웃·탈퇴하면 지운다). 라이트·다크는
-  // 따로 바꾼다(MY 설정, 넓은 화면에서는 머리의 버튼도 — 머리의 버튼은 md 아래에서 숨는다). 기존 디자인은 디자인
-  // 토큰이 M15 전과 같고, 시험값 배지와 경제 타일의 색(ADR-0217 I-15), 소셜 로그인 단추의 바탕·테두리(I-18)만
-  // 모든 디자인에서 바뀌었다.
+  // 따로 바꾼다(MY 설정, 넓은 화면에서는 머리의 버튼도 — 머리의 버튼은 md 아래에서 숨는다). '기존'은
+  // 제 토큰을 따로 두고, 시험값 배지와 경제 타일의 색(ADR-0217 I-15), 소셜 로그인 단추의 바탕·테두리(I-18)는
+  // 모든 디자인이 같다.
   adminDesign: '디자인 미리보기',
   adminDesignIntro:
     '회원 화면의 기본 디자인은 클린입니다. 여기서 고른 디자인은 이 탭에서 고른 관리자에게만 보이고, 탭을 닫거나 로그아웃하면 기본으로 돌아갑니다. 라이트·다크 모드는 MY 설정에서 바꿉니다(넓은 화면에서는 머리의 버튼으로도).',
   adminDesignChoice: '미리 볼 디자인',
   designCurrent: '기존 디자인',
   designCurrentHint:
-    'M15 전의 색과 모양입니다. 시험값 표시, 경제 타일, 소셜 로그인 단추만 새 색입니다.',
+    '전에 쓰던 색과 모양입니다. 시험값 표시, 경제 타일, 소셜 로그인 단추는 다른 디자인과 같습니다.',
   designClean: '클린',
   designCleanHint: '회원 화면의 기본 디자인입니다.',
   designDolmaeng: '돌맹',
@@ -757,22 +741,22 @@ export const copy = {
   makerConsoleLossStopped:
     '손실 예산에 따른 중단이 유지되고 있습니다. 사용량이 줄어도 자동으로 재개되지 않습니다.',
   makerConsoleLossInactive:
-    '예산은 미정으로 현재 적용되지 않습니다. 이전 중단 기록은 남아 있습니다.',
+    '예산이 미정이라 봇이 새 호가를 내지 않습니다. 이전 중단 기록은 남아 있습니다.',
   makerConsoleLossStoppedAt: '중단 당시 예산',
   makerConsoleMeter: '예약 위험 비율',
+  makerConsoleMeterUndecided:
+    '봇 출시 설정이 미정이거나 서로 맞지 않아 기준선을 표시하지 않습니다.',
   makerConsoleMeterHint:
-    '대기 주문을 포함한 최악 손실을 최대 손실 한도와 비교합니다. 70%와 90%는 참고선입니다. 실제 위험 단계는 아래 산정 기준을 따릅니다.',
+    '대기 주문을 포함한 최악 손실을 최대 손실 한도와 비교합니다. 세로선은 출시 설정의 축소·중단 시작 비율입니다. 실제 위험 단계는 계획한 호가까지 포함해 정합니다.',
   makerConsoleOrders: '미체결 봇 주문',
   makerConsoleOrdersValue: '{count}건 · 잔량 {qty}계약',
   makerConsoleOrdersHint: '만료 후 잠금 해제를 기다리는 주문도 포함합니다.',
   makerConsoleLoading: '이 시장의 봇 설정과 상태를 다시 확인하고 있습니다.',
-  makerConsoleActionBlocked: '시험 공급 요건과 위험 단계 설정을 시장 상세에서 확인해 주세요.',
+  makerConsoleActionBlocked: '시험 공급 요건과 봇 출시 설정을 시장 상세에서 확인해 주세요.',
   makerMetricsTitle: '마켓메이커 운영 지표',
   makerPeriodTitle: '개장 이후 누적 체결',
   makerPeriodNotOpened: '아직 개장하지 않아 누적 기간이 없습니다.',
   makerPeriodUnobserved: '관측 자료가 없습니다.',
-  makerPeriodPartialOrders:
-    '과거 시장의 기록된 주문만 집계했습니다. 기록 전 범위의 완전성을 확인할 수 없습니다.',
   makerPeriodOrdersGuide:
     '실제로 게시한 봇 계약 수와 그 게시분의 체결 수를 셉니다. 재게시 물량은 새 게시로 세며 즉시 체결분은 제외합니다. 사람 즉시 주문은 기록된 주문 중 전량 체결 비율이며, 다음 1계약을 살 수 없는 예산 잔여도 전량 체결입니다.',
   makerPeriodPosted: '봇 게시 계약 수',
@@ -781,6 +765,16 @@ export const copy = {
   makerPeriodIocOrders: '사람 즉시 주문 수',
   makerPeriodIocFilled: '사람 즉시 주문 전량 체결 수',
   makerPeriodIocRate: '사람 즉시 주문 전량 체결률',
+  makerPeriodUnfilled: '바로 체결되지 않은 사람 주문',
+  makerPeriodUnfilledAssets: 'Coin·보유 계약 부족 (건)',
+  makerPeriodUnfilledNoQuote: '상대 호가 없음 (건)',
+  makerPeriodUnfilledPriceLimit: '가격 보호 범위 밖 (건)',
+  makerPeriodUnfilledRemainder: '물량 부족으로 일부만 체결 (건)',
+  makerPeriodProtection: '보호와 시험 공급',
+  makerPeriodProtectionEntries: '보호 진입 (건)',
+  makerPeriodTrials: '시험 공급 승인 (건)',
+  makerPeriodFailedTrials: '정상 확대 전 다시 보호 (건)',
+  makerPeriodFalseAlarms: '정상 흐름에 울린 쏠림 보호 (건)',
   makerPeriodSupply: '게시 호가 공백',
   makerPeriodSupplyGuide:
     '개장 중이고 마감 시각 전인 관측 구간만 셉니다. 봇의 YES·NO 매수 중 한 방향이 없던 시간과 전체 직접·환산 매도 측 중 한 방향이 없던 시간을 따로 표시합니다.',
@@ -815,6 +809,12 @@ export const copy = {
   makerMetricsCancelledBooks: '취소 시장의 보유·담보·원장 상태를 확인해야 합니다.',
   makerMetricsEmpty: '자금 배정 시장이 없습니다.',
   makerMetricsInventory: '현재 재고',
+  makerMetricsQDiff: 'q 차이 (NO - YES 계약)',
+  makerMetricsReferencePrice: '곡선 기준가격 (체결가 아님)',
+  makerMetricsBestQuotes: '봇 최우선 매수·매도',
+  makerMetricsPairCollateral: '쌍 담보',
+  makerMetricsLastFill: '봇의 마지막 체결',
+  makerMetricsNoFill: '체결 없음',
   makerMetricsFunds: '시장별 자금 합계',
   makerMetricsCoin: '전체 Coin',
   makerMetricsAvailable: '가용 Coin',
@@ -835,8 +835,6 @@ export const copy = {
   makerMetricsReservedLoss: '대기 주문 포함 최악 손실',
   makerMetricsUtilization: '보유 기준 위험 비율',
   makerMetricsPlannedLoss: '계획한 호가 포함 최악 손실',
-  makerMetricsStageBasis: '단계 산정 기준',
-  makerMetricsPlannedBasis: '수량 축소 전의 호가 계획',
   makerMetricsPlannedHint:
     '지금 봇이 호가를 낸다고 가정하고 수량을 줄이기 전의 호가까지 포함해 위험 단계를 계산합니다. 봇이 정지된 동안에도 이 예상 단계를 표시합니다.',
   makerMetricsStage: '현재 위험 단계',
@@ -869,56 +867,39 @@ export const copy = {
   makerMetricsShare: '보유 비율',
   makerMetricsNoHolders: '보유한 사람이 없습니다.',
   treasuryIntro:
-    '금고의 Coin과 발행 요청을 확인합니다. 발행은 요청자와 다른 관리자가 금액과 사유를 검토해 승인합니다.',
+    '금고의 Coin과 발행 이력을 확인합니다. 관리자 한 명이 금액과 사유를 적고 다시 확인하면 바로 발행됩니다.',
   treasuryAvailable: '가용 Coin',
   treasuryLocked: '잠긴 Coin',
   treasuryLedger: '원장 Coin',
   treasuryIssued: '누적 발행 Coin',
-  treasuryIssueRequest: '금고 발행 요청',
-  treasuryIssueRequestBody:
-    '필요한 발행액과 사유를 기록합니다. 요청한 금액은 승인할 때 변경할 수 없습니다.',
+  treasuryIssue: '금고 발행',
+  treasuryIssueBody: '발행할 금액과 사유를 적어 주세요. 다음 단계에서 한 번 더 확인합니다.',
+  treasuryIssueNext: '내용 확인',
+  treasuryIssueConfirmBody: '아래 내용으로 바로 발행합니다. 발행은 되돌릴 수 없습니다.',
+  treasuryIssueConfirm: '발행하기',
+  treasuryIssueCheck: '발행액과 사유를 확인했습니다.',
+  treasuryIssueEdit: '금액·사유 고치기',
   treasuryIssueAmount: '발행액',
   treasuryIssueAmountHint: '발행할 Coin을 양의 정수로 입력해 주세요.',
+  treasuryIssueAmountRead: '입력한 발행액',
+  treasuryIssueAvailableAfter: '발행 후 가용 Coin',
+  treasuryIssueAvailableUnknown: '금고 잔고를 확인할 수 없습니다.',
   treasuryIssueReason: '발행 사유',
   treasuryIssueReasonHint: '관리자만 보는 사유입니다. 발행이 필요한 이유를 적어 주세요.',
-  treasuryIssueApprove: '발행 승인',
-  treasuryIssueApproveBody: '기록된 금액과 사유를 확인하고 금고에 Coin을 발행합니다.',
-  treasuryIssueReject: '발행 반려',
-  treasuryIssueRejectBody: '이 요청을 반려합니다. Coin을 발행하지 않습니다.',
-  treasuryIssueRetract: '발행 요청 철회',
-  treasuryIssueRetractBody: '내가 낸 요청을 철회합니다. Coin을 발행하지 않습니다.',
-  treasuryIssueDecisionReason: '결정 사유',
-  treasuryIssueDecisionReasonHint: '관리자만 보는 승인 또는 반려 사유입니다.',
-  treasuryIssueOwnRequest: '내가 낸 요청은 다른 관리자가 승인하거나 반려해야 합니다.',
-  treasuryIssuePending: '발행 승인 대기',
-  treasuryIssueApproved: '발행 완료',
-  treasuryIssueRejected: '발행 반려됨',
-  treasuryIssueRetracted: '발행 요청 철회됨',
-  treasuryIssueRequests: '발행 요청',
-  treasuryIssuePendingOnly: '승인을 기다리는 요청',
-  treasuryIssueAll: '처리된 요청 포함',
-  treasuryIssueEmpty: '발행 요청이 없습니다.',
   treasuryIssueHistory: '발행 이력',
-  treasuryIssueHistoryEmpty: '이 화면에 기록된 발행 내역이 없습니다.',
-  treasuryIssueHistoryHint:
-    '발행 승인과 함께 기록된 내역입니다. 이전 발행도 누적 발행 Coin에는 포함됩니다.',
-  treasuryIssueChanged: '이미 처리된 요청입니다. 창을 닫고 최신 내역을 확인해 주세요.',
-  treasuryIssueNotFound: '이 발행 요청을 찾을 수 없습니다.',
-  treasuryIssueSaved: '발행 요청을 기록했습니다.',
-  treasuryIssueDecisionSaved: '발행 요청을 처리했습니다.',
-  treasuryIssueLedgerHeld: '금고가 대사 보류 중입니다. 감사 화면에서 확인해 주세요.',
+  treasuryIssueHistoryEmpty: '발행한 내역이 없습니다.',
+  treasuryIssueHistoryHint: '발행할 때마다 금액·사유와 발행한 관리자를 기록합니다.',
+  treasuryIssueSaved: '금고에 Coin을 발행했습니다.',
+  treasuryIssueDuplicate:
+    '앞서 보낸 발행이 이미 처리됐습니다. 발행 이력을 확인하고, 더 필요하면 다시 발행해 주세요.',
   treasuryIssueLedgerMismatch: '금고 잔고와 원장이 일치하지 않습니다. 감사 화면에서 확인해 주세요.',
-  treasuryIssueAmountInvalid: '발행액의 범위를 확인해 주세요.',
+  treasuryIssueAmountInvalid:
+    '발행할 수 없는 금액입니다. 1 이상 1,000조 이하의 정수로 입력해 주세요.',
   treasuryUninitialized: '금고 준비 전',
-  treasuryUninitializedHint: '첫 발행 승인 후 금고 잔고를 확인할 수 있습니다.',
+  treasuryUninitializedHint: '처음 발행하면 금고 잔고를 확인할 수 있습니다.',
   treasuryInconsistent: '금고 잔고 확인 필요',
-  treasuryIssueApprovalInvalid:
-    '요청의 승인 정보를 확인할 수 없습니다. 최신 요청을 다시 확인해 주세요.',
-  treasuryIssueRequesterUnavailable:
-    '요청자의 현재 관리자 권한을 확인할 수 없어 발행하지 않았습니다. 요청을 반려하고 새로 등록해 주세요.',
   treasuryIssuedAt: '발행 시각',
-  treasuryRequestedBy: '요청자',
-  treasuryApprovedBy: '승인자',
+  treasuryIssuedBy: '발행한 관리자',
   marketMakerTitle: '운영 마켓메이커 실행',
   marketMakerIntro:
     '관리자 전용 실행 상태입니다. 시장의 거래 상태와 원장 보류는 별도로 적용됩니다.',
@@ -930,6 +911,15 @@ export const copy = {
   marketMakerFault: '장애',
   marketMakerEnded: '종료',
   marketMakerTrialRequired: '시험 공급 필요',
+  marketMakerProtectionEntered: '보호 진입',
+  marketMakerDirectionalFlow: '단기 쏠림',
+  marketMakerCumulativeRisk: '누적 위험',
+  marketMakerTrialTimeout: '시험 공급 관측 실패',
+  marketMakerFlowFacts:
+    '{seconds}초 동안 {qty}계약, 편향 {bias} (기준: {minQty}계약 이상, 편향 {limit} 이상)',
+  marketMakerLossFacts: '보유 기준 최악 손실 {loss}, {limit} 이상인 상태가 {seconds}초 이상 이어짐',
+  marketMakerTrialFacts:
+    '{seconds}초 동안 {qty}계약, 편향 {bias} (통과 기준: {minQty}계약 이상, 편향 {limit} 이하 · 공급 상한 {cap}계약)',
   marketMakerFaultRetry: '재시도 횟수를 모두 소진해 봇이 멈췄습니다.',
   marketMakerFaultAssets: '봇 자산을 확인할 수 없거나 장부와 일치하지 않습니다.',
   marketMakerFaultLedger: '장부 처리에 실패했습니다.',
@@ -947,9 +937,8 @@ export const copy = {
     '조회된 실행 조건에 차단 사유가 없습니다. 실제 실행 시 자금과 원장을 다시 확인합니다.',
   marketMakerMarketNotOpen: '시장 거래가 열려 있지 않습니다.',
   marketMakerLedgerHold: '원장 대사 보류 중입니다.',
-  marketMakerLiquidityMissing: '시장별 유동성 설정이 필요합니다.',
-  marketMakerRiskSettingsMissing: '위험 단계 출시 설정이 미정입니다.',
-  marketMakerRiskSettingsInvalid: '위험 단계 출시 설정 조합을 확인해야 합니다.',
+  marketMakerRiskSettingsMissing: '봇에 필요한 출시 설정이 미정입니다.',
+  marketMakerRiskSettingsInvalid: '봇 출시 설정 값이 서로 맞지 않습니다.',
   marketMakerIntakeClosed: '신규 주문 접수가 닫혀 있습니다.',
   marketMakerNotAllocated: '초기 자금 배정이 완료되지 않았습니다.',
   marketMakerDisabled: '운영 마켓메이커 가동이 비활성 상태입니다.',
@@ -961,6 +950,8 @@ export const copy = {
   marketMakerRetryExhausted:
     '반복 실행 실패로 이 시장의 봇이 정지됐습니다. 원인을 해결한 뒤 관리자 한 명이 사유를 적고 재개하세요. 시험 공급이 필요한 시장은 먼저 시험 공급을 승인하세요.',
   marketMakerNoQuotes: '현재 조건에서 게시할 호가가 없습니다.',
+  marketMakerPostOnly:
+    '게시하면 바로 체결될 호가를 건너뛰었습니다. 막고 있는 주문이 사라지면 다시 게시합니다.',
   marketMakerLossBudgetLimit: '누적 운영 손실 예산의 남은 금액에 맞춰 호가를 줄였습니다.',
   marketMakerReservationUnavailable:
     '다른 시장의 예약 위험을 계산할 수 없습니다. 봇 자산과 주문 잠금을 확인하세요.',
@@ -982,15 +973,12 @@ export const copy = {
   marketMakerLastOpenAttempt: '마지막 개장 처리',
   marketMakerOpenSucceeded: '개장·초기 배정 완료',
   marketMakerOpenPending: '개장 처리 대기',
-  marketMakerRequiredCoin: '당시 필요 Coin',
-  marketMakerAvailableCoin: '당시 금고 가용 Coin',
-  marketMakerStageSettings: '위험 단계 출시 설정',
+  marketMakerRequiredCoin: '당시 필요 금액',
+  marketMakerAvailableCoin: '당시 금고 가용 금액',
+  marketMakerStageSettings: '봇 출시 설정',
   marketMakerStageReady: '설정됨',
   marketMakerStageUndecided: '미정',
   marketMakerStageInvalid: '조합 확인 필요',
-  marketMakerReduceAt: '축소 시작 비율 (bp)',
-  marketMakerHaltAt: '위험 증가 중단 비율 (bp)',
-  marketMakerReduceRatio: '축소 수량 비율 (bp)',
   marketMakerRecallAttempt: '최근 회수 시도',
   marketMakerRecallAttemptCount: '회',
   marketMakerRecallAttemptCompleted: '회수 처리가 완료되었습니다.',
@@ -1022,7 +1010,7 @@ export const copy = {
     '회원과 봇의 새 주문을 막습니다. 이미 접수한 주문과 취소 기능은 그대로 유지됩니다.',
   adminIntakeConfirm: '주문 접수를 닫습니다',
   adminIntakeTarget:
-    '주문 접수 값을 거짓(false)으로 변경합니다. 다시 열려면 출시 설정에서 다른 관리자의 승인을 받아야 합니다.',
+    '주문 접수 값을 거짓으로 변경합니다. 다시 열려면 출시 설정에서 주문 접수를 참으로 바꿔 주세요.',
   adminIntakeClosed: '확인한 시점에는 주문 접수가 닫혀 있었습니다.',
   adminIntakeFailed: '주문 접수 설정을 확인하지 못했습니다.',
   adminIntakeSaved: '전체 주문 접수를 닫았습니다.',
@@ -1048,7 +1036,6 @@ export const copy = {
   adminOpeningBudgetReady: '예산 배정 가능',
   adminOpeningBudgetBlocked: '예산 배정 불가',
   adminOpeningNoAmount: '확인 불가',
-  adminOpeningNoSchedule: '시각 미정',
   adminMarketCreate: '시장 만들기',
   adminMarketCreated: '시장을 만들었습니다.',
   adminMarketStatusFilter: '상태',
@@ -1122,8 +1109,7 @@ export const copy = {
   errMarketAssignedAdminChangeWithReason:
     '검수에 들어간 시장의 담당 관리자는 시장 상세의 운영 설정에서 사유와 함께 바꿉니다.',
   // 선택지의 쉬운 설명 (#400, ADR-0221; N07 §4.1 '선택지 | YES/NO와 각각의 쉬운 설명'): 배경 다음, YES
-  // 조건 앞의 두 칸. 관리자 폼으로 만든 초안은 검수 제출 전에 채운다(M15-D40). 시드 초안과 0090 전의 시장은
-  // 비어도 된다.
+  // 조건 앞의 두 칸. 관리자 폼으로 만든 초안은 검수 제출 전에 채운다(M15-D40). 시드 초안은 비어도 된다.
   adminMarketYesExplanation: 'YES 쉬운 설명',
   adminMarketNoExplanation: 'NO 쉬운 설명',
   adminMarketExplanationHint: 'YES와 NO가 각각 무슨 뜻인지 쉬운 말로 적어 주세요.',
@@ -1223,16 +1209,13 @@ export const copy = {
   adminMarketPriceProtectionChanged: '가격 보호 폭을 바꿨습니다.',
   // 운영 설정 (#401, ADR-0222; N07 §4.1 '운영 설정 | 봇 설정 버전·배정 예산·담당자'): 시장 상세에서 이 셋을
   // 한 묶음으로 보인다. 봇 설정 버전과 배정 예산은 아래 운영 유동성 설정의 지금 버전이고, 담당 관리자는
-  // 승인 전에 정한다(M15-D14). 담당 관리자 없이 승인된 시장(시드 초안 등)은 #401 뒤의 승인이 승인한
-  // 관리자를 담당자로 저장하므로 덧붙임 없이 보이고, 승인 전에는 '정하지 않음'이다. #401(0091) 전에
-  // 승인되어 담당자를 저장하지 않은 시장만 마지막 승인자를 담당자로 보이고 '승인한 관리자'라고 덧붙인다
-  // (M15-D40, ADR-0222 결정 5).
+  // 승인 전에 정한다(M15-D14). 담당 관리자 없이 제출된 시장(시드 초안 등)은 승인이 승인한 관리자를
+  // 담당자로 저장하고, 승인 전에는 '정하지 않음'이다(M15-D40, ADR-0222 결정 5).
   adminMarketOperationsTitle: '운영 설정',
   adminMarketOperationsBotVersion: '봇 설정 버전',
   adminMarketOperationsBudget: '배정 예산',
   adminMarketOperationsNone: '등록 전',
   adminMarketAssignedAdminUnset: '정하지 않음',
-  adminMarketAssignedAdminApprover: '승인한 관리자',
   // 담당 관리자 변경 (M15-D14 '승인 뒤에는 사유와 함께 재승인 없이 바꾸고'): 초안이 아닌 시장에서 관리자
   // 한 명이 사유와 함께 바꾼다. 승인과 내용 버전은 그대로이고, 사유와 이전·이후 담당자가 감사 기록과
   // 작업 이력에 남는다.
@@ -1250,7 +1233,7 @@ export const copy = {
   liquidityPresetRefresh: '프리셋 목록 새로고침',
   liquidityPresetKeepValues: '입력값을 유지하고 표준 프리셋 선택',
   liquidityPresetHint:
-    '프리셋을 고르면 여섯 값이 바뀝니다. 빈칸은 직접 입력해 주세요. M15 운영 규칙은 별도로 선택합니다.',
+    '프리셋을 고르면 다섯 값이 바뀝니다. 빈칸은 직접 입력해 주세요. 공급 상한은 프리셋을 따릅니다.',
   liquidityPresetApply: '선택한 값 다시 채우기',
   liquidityPresetLoading: '프리셋을 불러오고 있습니다.',
   liquidityPresetFailed: '프리셋을 확인하지 못했습니다. 다시 불러온 뒤 저장해 주세요.',
@@ -1269,7 +1252,7 @@ export const copy = {
   liquidityPresetArchiveHint:
     '보관하면 새 유동성 설정에 선택할 수 없습니다. 이전 버전과 사용 기록은 유지됩니다.',
   liquidityPresetRevisionHint:
-    '한 번에 가격 민감도 b 또는 물량 설정 중 한 묶음만 변경하세요. 예산, 최대 손실, 호가 단계, 기본 물량, 안전 간격과 상한은 물량 설정입니다.',
+    '한 번에 가격 민감도 b 또는 물량 설정 중 한 묶음만 변경하세요. 예산, 최대 손실, 기본 물량, 안전 간격과 상한은 물량 설정입니다.',
   liquidityPresetMixed: '가격 민감도와 물량을 각각 다른 버전으로 저장해 주세요.',
   liquidityPresetSame: '현재 버전과 값이 같습니다.',
   liquidityPresetName: '프리셋 이름',
@@ -1278,9 +1261,8 @@ export const copy = {
     '이름에는 보이지 않는 문자를 사용할 수 없습니다. 단어 사이는 일반 공백 한 칸만 사용하세요.',
   liquidityPresetNameDuplicate: '이미 사용한 이름입니다. 다른 이름을 입력하세요.',
   liquidityPresetCapsHint:
-    '상한은 M15 운영 규칙을 선택한 시장에만 적용됩니다. 위험 증가와 감소는 모두 입력하거나 둘 다 비워 두세요. 시험 공급 상한은 따로 정할 수 있습니다.',
-  liquidityPresetCapsError:
-    '상한은 1~1,000,000계약으로 입력하세요. 위험 증가와 감소는 함께 설정합니다.',
+    '이 프리셋으로 여는 시장의 위험 증가·감소 상한과 시험 공급 상한이 됩니다. 세 값을 모두 입력하세요.',
+  liquidityPresetCapsError: '세 상한을 모두 1~1,000,000계약으로 입력하세요.',
   liquidityPresetReason: '작업 사유',
   liquidityPresetReasonHint: '프리셋을 만들거나 변경·보관하는 이유를 입력하세요. 기록에 남습니다.',
   liquidityPresetSaved: '프리셋을 저장했습니다.',
@@ -1296,27 +1278,24 @@ export const copy = {
   marketLiquidityEdit: '설정 등록·변경',
   marketLiquidityDialogTitle: '유동성 설정을 저장합니다',
   marketLiquidityDefaultsHint:
-    '처음 불러온 표준값의 상태입니다. 시험값·설계 제안은 운영 승인값이 아닙니다. 비어 있는 값은 직접 입력하고, 여섯 값과 사유를 확인해 저장해 주세요. 저장 전에는 시장에 반영되지 않습니다.',
+    '처음 불러온 표준값의 상태입니다. 시험값·설계 제안은 운영 승인값이 아닙니다. 비어 있는 값은 직접 입력하고, 다섯 값과 사유를 확인해 저장해 주세요. 저장 전에는 시장에 반영되지 않습니다.',
   marketLiquidityDefaultsLoading: '표준값을 불러오고 있습니다.',
   marketLiquidityDefaultsFailed:
-    '표준값을 불러오지 못했습니다. 다시 조회하거나 여섯 값을 직접 입력할 수 있습니다.',
+    '표준값을 불러오지 못했습니다. 다시 조회하거나 다섯 값을 직접 입력할 수 있습니다.',
   marketLiquidityDefaultsManual: '표준값 없이 직접 입력',
   marketLiquidityDialogBody:
-    '여섯 값을 모두 확인해 주세요. 저장할 때마다 새 버전과 작업자·시각·사유가 남습니다.',
+    '다섯 값을 모두 확인해 주세요. 저장할 때마다 새 버전과 작업자·시각·사유가 남습니다.',
   marketLiquiditySaved: '유동성 설정을 저장했습니다.',
   marketLiquidityBudget: '배정 예산 A (Coin)',
   marketLiquidityMaxLoss: '최대 손실 L (Coin)',
   marketLiquidityB: '유동성 b (계약)',
-  marketLiquidityLevels: '호가 단계 (방향별 가격대 수)',
   marketLiquidityQuantity: '기본 물량 (방향별 계약 수)',
   marketLiquiditySafety: '안전 간격 (틱)',
   marketLiquidityBudgetHint: '시장에 배정할 예산입니다. 최대 손실 L 이상이어야 합니다.',
   marketLiquidityMaxLossHint: '운영 손실 한도입니다. 0보다 크고 배정 예산 A 이하여야 합니다.',
   marketLiquidityBHint: '호가 곡선의 움직임을 조절합니다. b 자체가 봇의 손실을 보장하지 않습니다.',
-  marketLiquidityLevelsHint:
-    'YES·NO 매수 방향별 가격대 수의 상한입니다. M15 공급 상한이 모두 적용되면 가격대 수를 제한하지 않습니다.',
   marketLiquidityQuantityHint:
-    '각 방향의 전체 계약 수를 제한합니다. M15 공급 상한이 모두 적용되면 위험 증가 계약에만 이 제한을 둡니다.',
+    '각 방향에서 위험을 늘리는 계약 수를 제한합니다. 위험 증가 상한과 비교해 작은 값을 씁니다.',
   marketLiquiditySafetyHint: '가격을 틱 단위로 내림한 뒤 더 낮추는 간격입니다.',
   marketLiquidityReference: '개장 기준 50% · 고정',
   marketLiquidityReferenceHint:
@@ -1326,38 +1305,28 @@ export const copy = {
   marketLiquidityOpenedVersion: '개장 때의 설정 버전',
   marketLiquidityHistory: '설정 변경 기록',
   marketLiquidityReason: '설정 사유',
-  // 시드 개장 예정 시장(ADR-0210)은 서버가 거절한다. 검수 중·개장 예정은 #404(M15-D10)부터 바꿀 수 있다.
-  marketLiquidityLocked:
-    '시드가 공개한 개장 예정 시장은 설정을 바꿀 수 없습니다. 초안으로 되돌려 고쳐 주세요.',
   // 개장 예정 시장의 유동성 설정 저장(#404, M15-D10): 봇 설정·배정 예산이 바뀌면 승인이 해제된다.
   marketLiquidityScheduledNote:
     '승인된 시장입니다. 설정을 저장하면 승인이 해제되어 검수 중으로 돌아가고, 다시 승인받아야 열립니다.',
   marketLiquidityOpenedLocked:
-    '이 카드는 조회 전용입니다. 거래 중이거나 일시 중지된 시장의 설정은 마켓메이커 운영에서 변경할 수 있습니다.',
+    '이 카드는 조회 전용입니다. 거래 중이거나 일시 중단된 시장의 설정은 마켓메이커 운영에서 변경할 수 있습니다.',
   marketLiquidityStale:
     '설정 버전이나 시장 상태가 바뀌었습니다. 창을 닫고 최신 내용을 확인한 뒤 다시 열어 주세요.',
   marketLiquidityUnchanged: '지금의 설정과 같습니다.',
-  // #410 (ADR-0232; ADR-0215 I-13): the liquidity version's 'M15 운영 규칙' 표시.
-  marketLiquidityM15Rules: 'M15 운영 규칙',
-  marketLiquidityM15RulesOn: '적용',
-  marketLiquidityM15RulesOff: '적용 안 함',
-  marketLiquidityM15RulesChoice: 'M15 운영 규칙 적용',
-  marketLiquidityM15RulesHint:
-    '고르면 이 설정 버전으로 여는 시장의 봇과 실시간 처리에 M15 운영 규칙을 적용합니다. 개장한 뒤에는 이 선택이 유지됩니다. 상한은 마켓메이커 운영에서 변경할 수 있습니다.',
-  // #411 (ADR-0235): the version's 공급 상한, recorded from the two standard values at the save.
+  // #411 (ADR-0235): the version's 공급 상한, taken from its preset.
   marketLiquiditySupplyCaps: '공급 상한',
   marketLiquiditySupplyCapsValue:
-    'YES·NO 쪽마다 위험 증가 {increase}계약 · 위험 감소 {decrease}계약, 호가 단계 제한 없음',
-  marketLiquiditySupplyCapsNone: '없음 — 지금의 호가 계획(호가 단계·기본 물량)',
+    'YES·NO 쪽마다 위험 증가 {increase}계약 · 위험 감소 {decrease}계약',
   // The bot's risk-increasing supply is min(cap, 기본 물량): named when the 기본 물량 is smaller.
   marketLiquiditySupplyCapsBaseBound: '(위험 증가는 기본 물량까지 — 적힌 상한 {cap}계약)',
   marketLiquiditySupplyCapsHint:
-    'M15 운영 규칙을 선택하면 프리셋의 위험 증가·감소 상한이 적용됩니다. 상한이 없으면 호가 단계와 기본 물량을 따릅니다.',
+    '위험 증가·감소 상한은 선택한 프리셋에서 가져옵니다. 개장한 뒤에는 마켓메이커 운영에서 변경할 수 있습니다.',
   marketLiquidityTrialCap: '시험 공급 상한',
   marketLiquidityTrialCapValue: '승인 1회당 {qty}계약',
-  marketLiquidityTrialCapNone: '미정 · 시험 공급 승인 불가',
   marketLiquidityTrialCapHint:
-    '시험 공급 상한도 선택한 프리셋에서 가져옵니다. 승인 1회당 위험을 늘리는 방향의 누적 체결량과 남은 주문량을 합쳐 제한합니다. 저장할 때 미정이면 이 버전으로는 보호·장애 뒤 시험 공급을 승인할 수 없습니다.',
+    '시험 공급 상한도 선택한 프리셋에서 가져옵니다. 승인 1회당 위험을 늘리는 방향의 누적 체결량과 남은 주문량을 합쳐 제한합니다.',
+  marketLiquidityCapsUndecided:
+    '프리셋의 공급 상한이나 시험 공급 상한이 미정입니다. 값을 먼저 정한 뒤 저장해 주세요.',
   errMarketLiquidityCoin: '0보다 큰 정수 Coin을 입력해 주세요.',
   errMarketLiquidityMaxLoss: '배정 예산 A 이하의 양의 정수 Coin을 입력해 주세요.',
   errMarketLiquidityB: '허용 범위의 양수를 입력해 주세요.',
@@ -1386,7 +1355,7 @@ export const copy = {
   adminMarketTagAdd: '넣기',
   adminMarketTagRemove: '빼기',
   adminMarketTagsHint:
-    '검수를 제출하려면 1~5개가 있어야 합니다. Enter나 넣기로 넣고, 쉼표로 나눈 목록은 한 번에 들어갑니다. 대소문자만 다른 이름은 같은 태그입니다.',
+    '태그는 1~5개입니다. Enter나 넣기로 넣고, 쉼표로 나눈 목록은 한 번에 들어갑니다. 대소문자만 다른 이름은 같은 태그입니다.',
   // 개설 항목 검사 (#17): 초안을 검수 제출하기 전에 채울 항목의 이름. 초안 상세의 안내(빠진 것이 없으면
   // 안내도 없다)와 검수 제출·승인을 거절한 알림이 같은 이름을 OPEN_ITEMS 순서로 ' · '로 잇는다. 초안이
   // 아닌 시장에는 안내가 없다(검사는 초안을 떠날 때의 것이고, 승인은 같은 검사를 다시 한다, #78). 규칙
@@ -1452,28 +1421,22 @@ export const copy = {
   adminMarketNoChanges: '바뀐 내용이 없습니다.',
   adminMarketEditLocked: '이 상태에서는 수정할 수 없습니다.',
   // 거래 중인 시장의 수정 칸 (#80, ADR-0101; ADR-0093 결정 2 #172 14항): 규칙 버전에 드는 항목(질문·규칙
-  // 항목·시각)은 칸이 그대로 보이되 꺼지고, 다른 관리자가 승인한 보충으로만 바뀐다. 카테고리·태그·이미지는
+  // 항목·시각)은 칸이 그대로 보이되 꺼지고, 승인한 보충으로만 바뀐다. 카테고리·태그·이미지는
   // 기록과 함께 바로 고친다.
   adminMarketEditSupplementOnly: '개장 뒤 질문·배경·규칙 항목·시각은 보충으로만 바꿉니다.',
-  // 규칙 버전 없이 열린 시장(#80 전에 연 시장, ADR-0101 9-2)의 같은 자리: 보충할 기준 버전이 없어 그 칸들은
-  // 거래 마감까지 그대로다. 보충으로 보내지 않는다.
-  adminMarketEditNoVersion:
-    '규칙 버전 없이 열린 시장이라 질문·배경·규칙 항목·시각은 거래 마감까지 바꿀 수 없습니다.',
   adminMarketEditOpenTitle: '거래 중인 시장을 수정합니다',
   adminMarketEditOpenBody:
     '이미 거래가 진행 중인 시장입니다. 카테고리·태그·이미지를 바꾸면 공개 화면에 바로 보입니다. 규칙은 바뀌지 않습니다. 계속할까요?',
   // 거래 일시 중단 중인 시장도 개장 뒤라 같은 칸을 같은 기록과 함께 고친다(#114, ADR-0093 결정 2 #172 14항:
-  // '일시 중단 중을 포함해'). 관리자 한 명의 마감은 #114가 없앴다: 일찍 끝내는 길은 일시 중단 뒤 다른
-  // 관리자가 승인한 조기 마감이다(adminMarketPause…).
+  // '일시 중단 중을 포함해'). 일찍 끝내는 길은 일시 중단 뒤의 조기 마감이다(adminMarketPause…).
   adminMarketEditPausedTitle: '거래 일시 중단 중인 시장을 수정합니다',
   adminMarketEditPausedBody:
     '거래가 일시 중단된 시장입니다. 카테고리·태그·이미지를 바꾸면 공개 화면에 바로 보입니다. 규칙은 바뀌지 않습니다. 계속할까요?',
   // 개설 검수 (#78, ADR-0099; ADR-0093 결정 2 #172 4·6항, 결정 3 '#78 수정 기록의 사유'): 초안을 검수
   // 제출하면 검수 중이 되고(검수 중에도 고칠 수 있고 고칠 때마다 새 내용 버전 — #404, ADR-0226), 관리자
   // 한 명이 체크리스트를 모두 확인하고 승인하면 개장 예정, 반려하면 초안이다. 만든 관리자·내용을 수정한 관리자·제출한 관리자도
-  // 승인·반려한다(ADR-0219, N07 §4.3 '관리자 3인 중 1인 승인' — #172 5항의 제외는 끝났다). 되돌리기와 예정
-  // 개장 시각 변경은 어느 관리자나 사유와 함께 한다(6항). 검수 중·개장 예정의 라벨은 상태 배지
-  // (marketStatus…)의 것이다.
+  // 승인·반려한다(ADR-0219, N07 §4.3 '관리자 3인 중 1인 승인'). 되돌리기와 예정 개장 시각 변경은 어느
+  // 관리자나 사유와 함께 한다(6항). 검수 중·개장 예정의 라벨은 상태 배지(marketStatus…)의 것이다.
   adminMarketReview: '검수',
   adminMarketReviewSubmit: '검수 제출',
   adminMarketReviewSubmitted:
@@ -1501,7 +1464,7 @@ export const copy = {
   // 의심' 하나이고 관리자 1인이 사유와 함께 걸고 1인이 사유와 함께 푼다(M15-D12).
   adminOpenHoldPrefix: '공개 보류:',
   // 안내는 사유에 따라 고른다(`openHoldNote`): 개장 예정인 채로는 풀리지 않는 사유(거래 마감 지남·승인
-  // 버전 불일치·날짜·선행 마감·유동성 설정 없음·봇 배정 승인 확인 안 됨)가 있으면 되돌리기 안내,
+  // 버전 불일치·날짜·선행 마감·봇 배정 승인 확인 안 됨)가 있으면 되돌리기 안내,
   // 이슈 재검토와 누적 손실 예산은 각각의 안내, 나머지는 다음 스캔 안내. 기한 뒤 아직 시도가 없으면
   // 재확인에서 열지 못했다고 하지 않는다.
   adminOpenHoldNote:
@@ -1523,7 +1486,7 @@ export const copy = {
   adminOpenHoldNotChecked: '아직 확인 전',
   adminOpenHoldRecheckVersion: '재확인 규칙',
   adminOpenHoldRecheckVersionName: 'v',
-  adminOpenHoldRecheckVersionLegacy: '재확인 도입 전 기록',
+  adminOpenHoldSettings: '정하거나 고칠 봇 설정',
   adminOpenHoldRequired: '필요 금액',
   adminOpenHoldAvailable: '금고 잔액',
   openHoldClosePassed: '거래 마감 시각 지남',
@@ -1534,9 +1497,8 @@ export const copy = {
   openHoldLeadCloseShort: '선행 마감 부족',
   openHoldKnownResultHold: '결과 선공개 의심',
   openHoldIssueReviewRequired: '이슈 재검토 필요',
-  openHoldLiquidityMissing: '유동성 설정 없음',
-  openHoldRiskSettingsMissing: '봇 위험 단계 설정 미정',
-  openHoldRiskSettingsInvalid: '봇 위험 단계 설정 오류',
+  openHoldRiskSettingsMissing: '봇 출시 설정 미정',
+  openHoldRiskSettingsInvalid: '봇 출시 설정 오류',
   openHoldMarketMakerApprovalMissing: '봇 배정 승인 확인 안 됨',
   openHoldMissingMarketMaker: '운영 마켓메이커 계정 없음',
   openHoldMarketMakerFundsInconsistent: '봇 자금 불일치',
@@ -1564,8 +1526,9 @@ export const copy = {
   adminKnownResultHoldReleaseBody:
     '이 보류만 풉니다. 담보·예산 부족 같은 다른 공개 보류 사유는 사유로 풀리지 않습니다. 남은 사유가 없으면 다음 개장 스캔에 열립니다.',
   adminKnownResultHoldReleased: '결과 선공개 의심 보류를 풀었습니다.',
-  errKnownResultHoldActive: '이미 결과 선공개 의심 보류가 걸려 있습니다.',
-  errKnownResultHoldNotActive: '걸려 있는 결과 선공개 의심 보류가 없습니다.',
+  errKnownResultHoldActive: '이미 결과 선공개 의심 보류가 걸려 있습니다. 화면을 새로 고쳐 주세요.',
+  errKnownResultHoldNotActive:
+    '걸려 있는 결과 선공개 의심 보류가 없습니다. 화면을 새로 고쳐 주세요.',
   // 해제 창은 열 때 보던 보류만 푼다. 서버가 거절하거나 다시 읽은 상세의 보류가 창의 보류가 아니면
   // 확인 단추가 꺼진다 — 창을 닫고 지금의 보류를 확인한 뒤 다시 연다(#406 리뷰).
   errKnownResultHoldChanged:
@@ -1573,22 +1536,11 @@ export const copy = {
   adminKnownResultHoldMoved:
     '이 창을 연 뒤 결과 선공개 의심 보류가 바뀌었습니다. 창을 닫고 지금의 보류를 확인한 뒤 다시 여세요.',
   adminKnownResultHoldReleaseTarget: '풀 보류의 사유',
-  // 공개 준비 경고(M15-D14 '담당자가 관리자 권한을 잃으면 공개 준비 경고'): 개장 전 시장의 담당 관리자
-  // (저장된 담당자, 또는 0091 전에 승인된 시장의 승인한 관리자)가 관리자 권한을 잃었다. 경고일 뿐 개장을
-  // 막지 않는다(ADR-0228 I-5). '운영 설정'의 담당 관리자 변경으로 푼다.
+  // 공개 준비 경고(M15-D14 '담당자가 관리자 권한을 잃으면 공개 준비 경고'): 개장 전 시장의 담당 관리자가
+  // 관리자 권한을 잃었다. 경고일 뿐 개장을 막지 않는다(ADR-0228 I-5). '운영 설정'의 담당 관리자 변경으로 푼다.
   adminOpenWarning: '공개 준비 경고',
   openWarningAssignedAdminNotAdmin:
     '담당 관리자가 관리자 권한을 잃었습니다. 운영 설정에서 담당 관리자를 바꿔 주세요.',
-  // 시드 개장 예정 (ADR-0210): ADR-0227 전의 시드가 검수 없이 공개한 개장 예정 시장 — 시드의 개장 예정
-  // 목록이 넣은 것과, 아무도 손대지 않아 시드가 개장 예정으로 올린 시드 초안. 검수 기록이 빈 개장 예정으로
-  // 알아보고, 위의 개장 예정 안내와 거래 마감 경고 대신 이것을 보인다. 유동성 설정과 예정 개장 시각이 없어
-  // 열리지 않고, 거래 마감 시각에 워커가 초안으로 내린다. 서버가 예정 개장 시각 변경을 거절하므로 그 버튼은
-  // 없다. 여는 길은 시드 시장 일괄 개장 화면이고(ADR-0213, 오너 요청·답 2026-12-08) 관리자 한 명이 준비하고
-  // 승인해도 된다(ADR-0227, ADR-0219). ADR-0227부터 시드는 시장을 초안으로 넣으므로 재초기화 뒤에는 이런
-  // 시장이 생기지 않는다(M15-D15). 아래 링크가 그 화면으로 간다.
-  adminMarketReviewSeedScheduledNote:
-    '시드가 검수 없이 공개한 개장 예정 시장입니다(ADR-0210: 시드의 개장 예정 목록, 또는 아무도 손대지 않은 시드 초안). 유동성 설정과 예정 개장 시각이 없어 이대로는 열리지 않고, 거래 마감 시각이 지나면 자동으로 초안으로 내려갑니다. 시드 시장 일괄 개장 화면에서 준비하고 승인하며, 관리자 한 명이 둘 다 해도 됩니다(ADR-0213, ADR-0227). 지금의 시드는 시장을 초안으로 넣어 이런 시장이 새로 생기지 않습니다(ADR-0227).',
-  adminMarketReviewSeedScheduledLink: '시드 시장 일괄 개장으로 가기',
   // 승인 단추와 승인 창의 확인(#404 제목, 추가 기획안 시안의 '승인하고 공개 준비'): 승인하면 개장 예정이 되고
   // 고른 공개 방식대로 열린다(M15-D11). 공개 직전의 재확인은 P13(#406)이다.
   adminMarketReviewApprove: '승인하고 공개 준비',
@@ -1620,15 +1572,14 @@ export const copy = {
   adminMarketReviewSameConditionHint:
     'YES 조건과 사건 기한이 모두 같고, 검수 중부터 판정 확정 전까지인 다른 시장입니다. 중복인지는 검수자가 판단합니다.',
   adminMarketReviewSameConditionEmpty: '같은 조건의 진행 중인 시장이 없습니다.',
-  // 검수 체크리스트(#172 4항, MARKET_REVIEW_CHECKLIST의 순서): 항목마다 이름과 확인할 것 한 줄. #402부터
-  // (ADR-0224, M15-D9) 의미 판단 항목 셋 — 결과 선공개·모호성·독립성 — 만 남고, 필수 항목·시각 순서·선행
-  // 마감은 자동 검증이 본다. 여덟 이름은 그대로다: 반려 사유의 목록(이 이름들과 '기타')과 #402 전 승인의
-  // 검수 기록이 읽는다.
+  // 검수 체크리스트(#172 4항, MARKET_REVIEW_CHECKLIST의 순서): 항목마다 이름과 확인할 것 한 줄. 의미 판단
+  // 항목 셋 — 결과 선공개·모호성·독립성 — 이고(ADR-0224, M15-D9), 필수 항목·시각 순서·선행 마감은 자동 검증이
+  // 본다. 반려 사유의 목록은 여덟 이름과 '기타'다.
   adminMarketReviewChecklist: '검수 체크리스트',
   adminMarketReviewChecklistHint: '모든 항목을 확인해야 승인할 수 있습니다.',
   reviewCheckKnownResult: '결과가 이미 알려진 질문',
-  // #402 전 '시각 순서'·'선행 마감' 항목이 검수자에게 맡긴 판단(ADR-0098의 #172 12·13항)은 결과 선공개 항목이
-  // 묻는다 — 순서와 간격 자체는 자동 검증의 오류다(ADR-0224 I-14).
+  // 발표 일정과 마감 시각에서 검수자가 판단할 것(ADR-0098의 #172 12·13항)은 결과 선공개 항목이 묻는다 —
+  // 순서와 간격 자체는 자동 검증의 오류다(ADR-0224 I-14).
   reviewCheckKnownResultHint:
     "결과가 이미 정해졌거나 알려진 사건을 묻고 있지 않은지, 거래 중에 결과가 알려지지 않는지 — 발표 일정이 없으면 '없음'이 맞는지, 경기는 시작 전·선거는 투표 종료 전에 마감하는지, 거래 기간과 시각 사이의 간격이 알맞은지",
   reviewCheckAmbiguity: '모호한 기준',
@@ -1664,6 +1615,7 @@ export const copy = {
   validationCheckTitleComparison: '제목의 비교어와 YES 조건 불일치',
   validationCheckExceptionCases: '예외 칸의 취소·연기·자료 미발표 누락',
   validationCheckBackgroundSentences: '배경 작성 기준(2~4문장)',
+  validationCheckSourceIsEvidence: '1차 출처가 배경 근거 링크와 같음',
   validationCheckSourceUnreachable: '출처 링크에 연결할 수 없음',
   validationSourcePreviouslyChecked: '마지막 검사 기록입니다. 승인할 때 다시 확인합니다.',
   validationCheckEvidenceTimeMissing: '근거 자료의 발행 시각 누락',
@@ -1672,6 +1624,20 @@ export const copy = {
   validationCheckClaudeTitleMismatch: 'Claude 경고 · 질문과 YES·NO 조건이 어긋날 수 있음',
   validationCheckClaudeAllegationAsFact: 'Claude 경고 · 의혹을 사실로 단정했을 수 있음',
   validationCheckClaudeResultKnown: 'Claude 경고 · 결과가 이미 알려졌을 수 있음',
+  // 자동 검증 칸에서 통과한 검사의 이름. 위의 이름은 걸렸을 때의 말이라 '통과' 옆에서는 반대로 읽힌다.
+  // 여기 없는 검사는 두 경우의 이름이 같다.
+  validationPassedRequiredItems: '필수 항목',
+  validationPassedTimeOrder: '시각 순서',
+  validationPassedLeadClose: '선행 마감',
+  validationPassedSourceUrl: '판정 출처 URL',
+  validationPassedKnownResultByDate: '날짜로 보는 결과 선공개',
+  validationPassedTitleComparison: '제목의 비교어와 YES 조건',
+  validationPassedExceptionCases: '예외 칸의 취소·연기·자료 미발표',
+  validationPassedSourceIsEvidence: '1차 출처와 배경 근거 링크 구분',
+  validationPassedSourceUnreachable: '출처 링크 연결',
+  validationPassedEvidenceTimeMissing: '근거 자료의 발행 시각',
+  validationPassedSimilarMarkets: '유사한 시장',
+  validationPassedScheduleConflict: '시장 일정',
   validationClaudeRun: 'Claude 검토 번호',
   adminSemanticReview: 'Claude 검토',
   adminSemanticNone: 'Claude 검토 없음',
@@ -1700,6 +1666,8 @@ export const copy = {
   adminSemanticResultHint:
     '확인한 자료와 결과가 아직 확정되지 않았다고 판단한 이유를 적어 주세요. 이미 결과가 확정됐다면 승인할 수 없습니다.',
   errSemanticResult: '결과가 아직 확정되지 않았음을 확인하고 근거를 1~500자로 입력해 주세요.',
+  validationSourceIsEvidence:
+    '질문의 근거로 든 기사가 아니라 결과가 발표될 공식 출처의 주소인지 확인해 주세요.',
   validationSimilarCandidate: '유사 시장 후보',
   validationCloseAfterDeadline: '발표 예정 시각이 없고 거래 마감이 사건 기한보다 늦습니다.',
   validationJudgementBeforeAnnouncement: '예정 판정 시각이 발표 예정 시각보다 이릅니다.',
@@ -1782,13 +1750,12 @@ export const copy = {
   reviewLogRejectReason: '반려 사유',
   reviewLogDescription: '설명',
   reviewLogChecklist: '체크리스트',
-  // '7/7개 항목 확인': 확인한 수와 전체 수 사이에 '/'가 들어간다.
+  // '3개 항목 확인': 앞에 확인한 수가 붙는다.
   reviewLogChecklistTail: '개 항목 확인',
   reviewLogOpenBefore: '이전 예정 개장',
   reviewLogOpenAfter: '이후 예정 개장',
   // 검수 제출·승인의 내용 버전(#399, ADR-0220): 제출한 버전, 승인한 버전과 그 앞 승인의 버전, 작성자(버전
-  // 1을 쓴 만든 관리자), 그 사이에 바뀐 항목과 그것을 고친 관리자. #399 전의 제출·승인은 버전 1이고 작성자와
-  // 바뀐 항목을 적지 않았다. #399 전의 수정이 그 사이에 있으면 바뀐 항목도 기록되지 않아 그 줄이 없다.
+  // 1을 쓴 만든 관리자), 그 사이에 바뀐 항목과 그것을 고친 관리자.
   reviewLogSubmittedVersion: '제출 버전',
   reviewLogApprovedVersion: '승인 버전',
   reviewLogSinceVersion: '이전 승인 버전',
@@ -1800,7 +1767,7 @@ export const copy = {
   reviewLogAuthor: '작성자',
   reviewLogChangedItems: '바뀐 항목',
   reviewLogEditors: '고친 관리자',
-  // 승인이 넘긴 자동 검증의 경고와 그 사유(#402). #402 전의 승인에는 없다.
+  // 승인이 넘긴 자동 검증의 경고와 그 사유(#402).
   reviewLogWarnings: '넘긴 경고',
   reviewLogWarningReason: '경고 무시 사유',
   reviewLogResultUnconfirmedReason: '결과 미확정 근거',
@@ -1817,6 +1784,8 @@ export const copy = {
     '질문을 열어 검토를 시작하거나 담당을 바꿀 수 있습니다. 긴급 초안은 운영 시간(매일 08:00~23:00)에 {minutes}분 안에 검토를 시작하는 것이 목표입니다. 시간이 지나도 자동으로 공개되지 않습니다.',
   adminDraftReviewClock: '한국 시간(KST)으로 표시합니다. 경과 시간은 마지막 조회 기준입니다.',
   adminDraftReviewEmpty: '검토할 초안이 없습니다.',
+  adminDraftReviewFromIssue: '이슈',
+  adminDraftReviewFromSeries: '시리즈',
   adminDraftReviewRefresh: '검토 상태 새로고침',
   adminDraftReviewPrevious: '이전',
   adminDraftReviewNext: '다음',
@@ -1849,8 +1818,8 @@ export const copy = {
     '검수 제출된 시장입니다. 오래 기다린 것부터 보입니다. 질문을 누르면 질문 검토 화면이 열리고, 만든·수정한·제출한 관리자를 포함해 관리자 누구나 그 화면에서 승인하거나 반려합니다.',
   // 질문 검토 화면 (#403, ADR-0225; N07 §9 '왼쪽에 사용자 노출 미리보기, 오른쪽에 근거·검증 오류·설정·
   // 승인 버튼'): 질문 검토 영역의 한 시장 화면. 넓은 화면은 두 칸이고, 좁은 화면은 미리보기 다음에 오른쪽
-  // 칸들이 차례로 온다. 검수 칸 — 승인·반려·되돌리기·예정 개장 시각 변경과 검수 기록 — 은 시장 상세에서 이
-  // 화면으로 옮겼다. 미리보기는 회원 화면의 카드·배경·규칙 구성요소를 그대로 쓴다.
+  // 칸들이 차례로 온다. 검수 칸 — 승인·반려·되돌리기·예정 개장 시각 변경과 검수 기록 — 은 이 화면에만
+  // 있다. 미리보기는 회원 화면의 카드·배경·규칙 구성요소를 그대로 쓴다.
   adminMarketReviewScreenBack: '검수 대기로',
   adminMarketReviewScreenDetail: '시장 상세 보기',
   adminMarketReviewPreview: '사용자 노출 미리보기',
@@ -1894,7 +1863,7 @@ export const copy = {
   adminGeneratedIssueLink: '생성한 질문 검토',
   adminMarketReviewEvidenceEmpty: '이 질문에 모은 근거 자료가 없습니다.',
   adminMarketReviewEvidenceHint: '배경에 적은 근거 링크는 미리보기의 배경에 보입니다.',
-  // 시장 상세의 '질문 검토' 칸: 검수 칸이 옮겨 간 질문 검토 화면으로 가는 링크.
+  // 시장 상세의 '질문 검토' 칸: 검수 칸이 있는 질문 검토 화면으로 가는 링크.
   adminMarketReviewScreenCard: '질문 검토',
   adminMarketReviewScreenCardHint:
     '사용자 노출 미리보기, 자동 검증, 운영 설정과 승인·반려·되돌리기, 검수 기록은 질문 검토 화면에 있습니다.',
@@ -1915,8 +1884,6 @@ export const copy = {
     '고칠 때마다 새 내용 버전이 되고, 승인은 최신 버전으로 합니다. 내용이나 예정 개장 시각을 바꾸면 저장할 때 사유를 남깁니다.',
   adminMarketEditScheduledNote:
     '내용을 고치면 승인이 해제되어 검수 중으로 돌아갑니다. 카테고리·태그·이미지만 바꾸면 승인은 그대로입니다.',
-  adminMarketEditLockedSeed:
-    '시드가 공개한 개장 예정 시장은 고칠 수 없습니다. 초안으로 되돌려 고쳐 주세요.',
   adminMarketEditScheduledTitle: '승인된 시장을 수정합니다',
   adminMarketEditScheduledBody:
     '질문·배경·규칙 항목·시각을 바꾸면 승인이 해제되어 검수 중으로 돌아가고, 공개 화면에서 내려가며, 다시 승인받아야 열립니다. 카테고리·태그·이미지만 바꾸면 승인은 그대로입니다. 계속할까요?',
@@ -1946,7 +1913,7 @@ export const copy = {
   errMarketReviewOpenItems:
     '개설 항목 검사를 통과하지 못해 승인할 수 없습니다. 초안으로 되돌려 고쳐 주세요',
   errMarketReviewCloseAtPassed: '거래 마감 시각이 지났습니다. 초안으로 되돌려 시각을 고쳐 주세요.',
-  // 승인·반려 창을 연 뒤 시장이 되돌려져 다시 제출되면 창의 검수 제출은 지난 것이다(Codex 리뷰): 확인이
+  // 승인·반려 창을 연 뒤 시장이 되돌려져 다시 제출되면 창의 검수 제출은 지난 것이다: 확인이
   // 꺼지고 이 말이 보인다. 서버도 지난 요청의 결정을 거절한다(errApprovalRetracted·errApprovalDecided).
   adminMarketReviewRequestChanged:
     '이 창을 연 뒤 검수 제출이 바뀌었습니다. 창을 닫고 새 제출을 다시 확인해 주세요.',
@@ -1961,9 +1928,7 @@ export const copy = {
   errMarketReviewVersionNotLatest:
     '최신 버전이 아니어서 승인하지 못했습니다. 이 화면을 연 뒤 내용이 바뀌었습니다. 바뀐 내용을 확인한 뒤 다시 승인해 주세요.',
   errMarketReviewRescheduleTime: '날짜와 시각을 입력해 주세요.',
-  // 공개 방식의 거절(#404, M15-D11): 예정 개장 시각이 없는 시장은 공개 방식을 골라야 하고, 예약 시각은
-  // 지금보다 뒤여야 한다.
-  errMarketReviewOpenTiming: '공개 방식을 골라 주세요.',
+  // 공개 방식의 거절(#404, M15-D11): 예약 시각은 지금보다 뒤여야 한다.
   errMarketReviewOpenNotAhead: '예약 시각은 지금보다 뒤여야 합니다.',
   // 시드 시장 일괄 개장(ADR-0213)으로 준비된 검수 중 시장(#404, ADR-0226 I-9): 준비할 때 정한 봇 설정
   // 버전과 예정 개장 시각은 일괄 승인과 개장이 그대로 쓰므로 바꾸지 않는다. 바꾸려면 초안으로 되돌린다.
@@ -1988,29 +1953,26 @@ export const copy = {
   errMarketReviewRescheduleKnownResult:
     '사건 기한이나 발표 예정 시각이 이미 지났거나 이 예정 개장 시각과 같거나 앞서, 날짜로 확인되는 결과 선공개라 열 수 없습니다. 더 이른 시각을 고르거나 초안으로 되돌려 고쳐 주세요.',
   // 규칙 보충 (#80, ADR-0101; ADR-0093 결정 2 #172 14·15항, 결정 3 '#80 보충의 형태'): 거래 중·거래 일시
-  // 중단인 시장의 거래 마감 전에, 관리자가 바꿀 항목의 새 문구와 사유·정산 영향 검토를 적어 요청하고, 요청하지
-  // 않은 다른 관리자가 승인하면 바꾼 항목을 고쳐 쓴 전문이 새 규칙 버전이 된다. 보충 문구와 사유는 공개 상세의
-  // 규칙 버전 이력에 보이고, 요청·승인한 관리자와 정산 영향 검토는 관리자만 본다. 의미가 바뀌는 변경은
+  // 중단인 시장의 거래 마감 전에, 관리자가 바꿀 항목의 새 문구와 사유·정산 영향 검토를 적어 요청하고, 바뀐
+  // 문구를 다시 확인해 승인하면(요청한 관리자도 할 수 있다) 바꾼 항목을 고쳐 쓴 전문이 새 규칙 버전이 된다. 보충
+  // 문구와 사유는 공개 상세의 규칙 버전 이력에 보이고, 요청·승인한 관리자와 정산 영향 검토는 관리자만 본다. 의미가 바뀌는 변경은
   // 보충으로 받지 않고(반려 사유 '의미 변경') 거래를 일시 중단하고 검토한다(#114: 실질 기준 변경). 한 시장에
   // 기다리는 보충은 하나이고, 반려·철회는 거래 마감 뒤에도 할 수 있다.
   adminMarketSupplement: '규칙 보충',
   adminMarketSupplementIntro:
-    '개장 뒤 질문·규칙 항목·시각은 보충으로만 바뀝니다. 요청하지 않은 다른 관리자가 승인하면 새 규칙 버전이 되고, 이전 버전은 그대로 남습니다.',
+    '개장 뒤 질문·규칙 항목·시각은 보충으로만 바뀝니다. 요청한 뒤 바뀐 문구를 확인하고 승인하면 새 규칙 버전이 되고, 이전 버전은 그대로 남습니다.',
   adminMarketSupplementVersion: '현재 규칙 버전',
-  adminMarketSupplementNoVersion: '규칙 버전 없음',
   // 이슈의 수용 기준 8: 보충 화면은 의미를 바꾸는 변경을 거래 중단 검토로 넘긴다고 밝힌다. 그 길은 이
   // 시장의 거래 일시 중단(#114, 사유 실질 기준 변경)이다.
   adminMarketSupplementBoundary:
     '의미를 바꾸는 변경은 보충으로 받지 않습니다. 거래를 멈추고 검토합니다: 실질 기준 변경을 사유로 거래를 일시 중단하세요.',
-  // 이미 일시 중단된 시장은 다시 일시 중단할 수 없고 사유도 바뀌지 않는다: 다음 경로를 요청에서 정한다.
+  // 이미 일시 중단된 시장은 다시 일시 중단할 수 없고 사유도 바뀌지 않는다: 재개·조기 마감에서 다음 경로를 정한다.
   adminMarketSupplementBoundaryPaused:
-    '의미를 바꾸는 변경은 보충으로 받지 않습니다. 이 시장은 거래가 일시 중단되어 있으니 재개·조기 마감 요청에서 다음 경로를 정하세요.',
+    '의미를 바꾸는 변경은 보충으로 받지 않습니다. 이 시장은 거래가 일시 중단되어 있으니 재개·조기 마감에서 다음 경로를 정하세요.',
   // 보충을 요청할 수 없는 까닭(요청 버튼 대신 보인다). 기다리는 보충이 있으면 그 요청이 보인다.
   adminMarketSupplementUnavailableStatus:
     '거래 중이거나 거래 일시 중단인 시장만 보충할 수 있습니다.',
   adminMarketSupplementUnavailableClosed: '거래 마감 시각이 지나 보충할 수 없습니다.',
-  adminMarketSupplementUnavailableNone:
-    '규칙 버전 없이 열린 시장이라 보충할 수 없습니다. 개장 때 규칙 버전이 생긴 시장만 보충합니다.',
   adminMarketSupplementRequest: '보충 요청',
   adminMarketSupplementFormTitle: '규칙 보충 요청',
   adminMarketSupplementFormHint:
@@ -2026,7 +1988,7 @@ export const copy = {
     '채워져 있던 항목은 비울 수 없습니다. 비어 있던 항목은 그대로 두어도 됩니다. 대체 출처는 없어도 됩니다.',
   adminMarketSupplementImpactHint:
     '이 보충이 판정과 Coin 지급에 영향을 주지 않는 근거를 적어 주세요. 관리자만 봅니다. 500자까지 쓸 수 있습니다.',
-  adminMarketSupplementRequested: '보충을 요청했습니다. 다른 관리자가 승인하거나 반려합니다.',
+  adminMarketSupplementRequested: '보충을 요청했습니다. 바뀐 문구를 확인하고 승인해 주세요.',
   // 양식을 연 뒤 규칙 버전이 바뀌면(다른 보충의 승인) 양식의 기준 버전은 지난 것이다: 요청이 꺼지고 이 말이
   // 보인다. 서버도 지난 버전의 요청을 거절한다(errMarketSupplementStale).
   adminMarketSupplementFormStale:
@@ -2036,15 +1998,13 @@ export const copy = {
   adminMarketSupplementFormPending:
     '승인을 기다리는 다른 보충이 생겨 지금은 요청할 수 없습니다. 그 보충이 끝난 뒤 다시 요청해 주세요.',
   // 기다리는 보충: 요청한 관리자·요청 시각·기준 버전, 바꾸는 항목마다 지금 문구와 새 문구, 사유와 정산 영향
-  // 검토. 요청한 관리자는 승인·반려하지 않고 철회만 한다(APPROVAL_REFUSALS).
+  // 검토. 관리자 누구나 승인·반려하고, 요청한 관리자는 철회할 수도 있다.
   adminMarketSupplementPending: '승인을 기다리는 보충',
   adminMarketSupplementRequestedBy: '요청한 관리자',
   adminMarketSupplementRequestedAt: '요청 시각',
   adminMarketSupplementItems: '바꾸는 항목',
   adminMarketSupplementBefore: '지금',
   adminMarketSupplementAfter: '보충 뒤',
-  adminMarketSupplementExcludedRequester:
-    '보충을 요청한 관리자는 승인·반려할 수 없습니다. 다른 관리자가 결정합니다. 거두려면 철회하세요.',
   adminMarketSupplementPendingClosed:
     '거래 마감 시각이 지났거나 거래 중·거래 일시 중단이 아니라 승인할 수 없습니다. 반려하거나 철회해 끝내세요.',
   // 거래 일시 중단 중에는 거래 마감 시각을 바꾸지 않으니(PAUSED_SUPPLEMENT_ITEMS, #172 14항) 그것을 바꾸는
@@ -2070,7 +2030,7 @@ export const copy = {
     '반려하면 규칙은 그대로입니다. 의미가 바뀌는 변경이면 의미 변경을 고르세요. 반려는 거래를 멈추지 않습니다. 거래를 멈추고 검토하려면 반려한 뒤 거래 일시 중단에서 실질 기준 변경을 사유로 일시 중단하세요.',
   // 일시 중단된 시장(사유는 바뀌지 않는다)과 거래가 끝난 시장(마감에도 기다리던 요청)의 반려.
   adminMarketSupplementRejectBodyPaused:
-    '반려하면 규칙은 그대로입니다. 의미가 바뀌는 변경이면 의미 변경을 고르세요. 반려는 일시 중단을 끝내지 않습니다. 다음 경로는 거래 일시 중단의 재개·조기 마감 요청에서 정합니다.',
+    '반려하면 규칙은 그대로입니다. 의미가 바뀌는 변경이면 의미 변경을 고르세요. 반려는 일시 중단을 끝내지 않습니다. 다음 경로는 거래 일시 중단의 재개·조기 마감에서 정합니다.',
   adminMarketSupplementRejectBodyEnded:
     '반려하면 규칙은 그대로입니다. 의미가 바뀌는 변경이면 의미 변경을 고르세요.',
   adminMarketSupplementRejected: '보충을 반려했습니다.',
@@ -2097,17 +2057,19 @@ export const copy = {
   supplementLogRetractedAt: '철회 시각',
   supplementLogVersion: '만든 버전',
   // 관리자의 규칙 버전 목록(AdminMarket.ruleVersions, 최근 것부터): 공개 이력에 더해 요청·승인한 관리자와
-  // 정산 영향 검토. v1은 개장이 만들고, 워커가 연 시장의 v1은 '시스템'이다.
+  // 정산 영향 검토. v1은 개장이 만든다: 개장 주체는 워커가 연 시장이면 '시스템', 승인이나 예정 개장 시각
+  // 변경이 바로 연 시장이면 그 관리자다.
   adminMarketRuleVersions: '규칙 버전 기록',
   adminRuleVersionCreatedAt: '시각',
-  adminRuleVersionOpenedBy: '연 관리자',
+  adminRuleVersionOpenedBy: '개장 주체',
   adminRuleVersionApprovedBy: '승인한 관리자',
+  // 한 관리자가 요청하고 승인한 보충은 한 줄로 보인다.
+  adminRuleVersionRequestedAndApprovedBy: '요청·승인한 관리자',
   // 보충의 거절(VALIDATION_ERROR가 짚는 곳마다). 항목의 규칙(늦추기만, 선행 마감, 비우기 등)은 그 칸 아래의
   // 시장 수정 문장(errMarket…)이다.
   errMarketSupplementStatus:
     '거래 중이거나 거래 일시 중단인 시장만 보충할 수 있습니다. 화면을 새로 고쳐 주세요.',
   errMarketSupplementClosed: '거래 마감 시각이 지나 보충할 수 없습니다.',
-  errMarketSupplementNoVersion: '규칙 버전 없이 열린 시장이라 보충할 수 없습니다.',
   errMarketSupplementStale:
     '그 사이 규칙 버전이 바뀌었습니다. 새 버전을 확인하고 다시 작성해 주세요.',
   errMarketSupplementPending: '승인을 기다리는 보충이 이미 있습니다. 화면을 새로 고쳐 주세요.',
@@ -2123,11 +2085,11 @@ export const copy = {
     '선행 마감 간격(출시 설정)이 미정이라 발표 예정 시각에 맞춘 마감을 검사할 수 없습니다. 간격을 정한 뒤 다시 승인해 주세요.',
   // 거래 중인 시장의 수정이 규칙 버전 항목을 바꾸려 하면(서버의 'supplement only while open').
   errMarketSupplementOnly: '개장 뒤에는 보충으로만 바꿀 수 있습니다.',
-  // 규칙 보충 대기 (GET /admin/market-supplements): 기다리는 보충 요청, 오래 기다린 것부터. 검수 대기 화면의
-  // 아래 묶음이다.
-  adminMarketSupplements: '규칙 보충 대기',
+  // 규칙 보충 승인 대기 (GET /admin/market-supplements): 기다리는 보충 요청, 오래 기다린 것부터. 운영 대기열의
+  // 한 목록이고, 시장 화면이 이 목록으로 가는 링크를 둔다.
+  adminMarketSupplements: '규칙 보충 승인 대기',
   adminMarketSupplementsIntro:
-    '승인을 기다리는 규칙 보충입니다. 오래 기다린 것부터 보입니다. 요청한 관리자가 아닌 관리자가 시장 상세에서 승인하거나 반려합니다.',
+    '승인을 기다리는 규칙 보충입니다. 오래 기다린 것부터 보입니다. 시장 상세에서 바뀐 문구를 확인하고 승인하거나 반려합니다.',
   adminMarketSupplementsEmpty: '승인을 기다리는 보충이 없습니다.',
   adminMarketSupplementsColTitle: '질문',
   adminMarketSupplementsColStatus: '상태',
@@ -2139,14 +2101,15 @@ export const copy = {
   // 거래 일시 중단·재개·조기 마감 (#114, ADR-0102; ADR-0093 결정 1 #173 1~4·13항, 결정 2 #172 14·15항, 결정 3
   // '#114 조기 결과의 공개 시각', 오너 답 2026-11-02 Q1·Q2): 거래 중인 시장은 관리자 한 명이 사유 셋 중 하나와
   // 설명으로 바로 멈추고(조기 결과면 결과가 공개된 시각도 KST로 적는다), 재개(→ 거래 중)나 조기 마감(→ 거래
-  // 마감)은 한 관리자가 요청하고 요청하지 않은 다른 관리자가 승인한다. 거래 마감 시각은 일시 중단 중에도
-  // 예정대로 오고 늦추지 않는다. 마감 전에 무효로 정하지 않는다: 판정 불가면 조기 마감한 뒤 판정에서 무효 규칙을
+  // 마감)도 관리자 한 명이 경로와 사유로 바로 한다. 거래 마감 시각은 일시 중단 중에도 예정대로 오고 늦추지
+  // 않는다. 마감 전에 무효로 정하지 않는다: 판정 불가면 조기 마감한 뒤 판정에서 무효 규칙을
   // 적용한다(#152: 그 시장의 판정은 무효로만 등록한다). 설명과 결과 공개 시각은 공개 판정 기록(#24)에 보인다.
   adminMarketPause: '거래 일시 중단',
   adminMarketPauseIntro:
-    '관리자 한 명이 사유와 함께 바로 일시 중단합니다. 재개나 조기 마감은 한 관리자가 요청하고 요청하지 않은 다른 관리자가 승인합니다. 거래 마감 시각은 일시 중단 중에도 예정대로 옵니다.',
+    '일시 중단과 재개·조기 마감 모두 관리자 한 명이 사유와 함께 바로 합니다. 거래 마감 시각은 일시 중단 중에도 예정대로 옵니다.',
   // 일시 중단 버튼 대신 보이는 까닭: 거래 마감 시각이 지난 시장은 워커가 곧 마감한다.
-  adminMarketPauseUnavailableClosed: '거래 마감 시각이 지나 일시 중단할 수 없습니다.',
+  adminMarketPauseUnavailableClosed:
+    '거래 마감 시각이 지나 일시 중단할 수 없습니다. 시장은 곧 자동으로 마감됩니다.',
   // 보충의 의미 변경 반려 뒤(#172 15항, ADR-0101 결정 6): 반려는 시장을 멈추지 않으니, 거래 중인 시장의 이
   // 칸이 실질 기준 변경과 반려 설명을 채운 일시 중단을 권한다. 누르면 일시 중단 창이 그렇게 열린다.
   adminMarketPauseOffer:
@@ -2158,8 +2121,6 @@ export const copy = {
   adminMarketPausedBy: '중단한 관리자',
   adminMarketPausedAt: '중단 시각',
   adminMarketPauseResultPublishedAt: '결과 공개 시각',
-  adminMarketPauseNoticesUnsupported:
-    '중단 안내를 저장할 수 없습니다. 잠시 뒤 화면을 새로 고쳐 주세요.',
   adminMarketPauseNoticeLatest: '최근 공개 안내',
   adminMarketPauseNoticeHistory: '공개 안내 기록',
   adminMarketPauseNoticeRequired: '다음 안내 시각 필요',
@@ -2170,7 +2131,7 @@ export const copy = {
     '지금보다 늦은 시각을 KST로 입력해 주세요. 이 시각이 되어도 거래가 자동으로 재개되지는 않습니다.',
   adminMarketPauseNoticeAdd: '공개 안내 추가',
   adminMarketPauseNoticeBody:
-    '관리자 한 명이 등록하면 바로 공개됩니다. 이전 기록은 남고 거래 중단과 재개·조기 마감 요청은 그대로 유지됩니다.',
+    '관리자 한 명이 등록하면 바로 공개됩니다. 이전 기록은 남고 거래 중단은 그대로 이어집니다.',
   adminMarketPauseNoticeAdded: '거래 중단 안내를 추가했습니다.',
   errMarketPauseNoticeTime: '다음 안내 예정 시각을 확인해 주세요.',
   errMarketPauseNoticeFuture: '다음 안내 예정 시각은 지금보다 늦어야 합니다.',
@@ -2179,7 +2140,7 @@ export const copy = {
   // 일시 중단 창.
   adminMarketPauseTitle: '거래를 일시 중단합니다',
   adminMarketPauseBody:
-    '일시 중단하면 바로 거래가 멈추고 공개 화면에 거래 일시 중단으로 보입니다. 걸려 있던 대기 주문은 모두 취소됩니다(담보·원장 장애로 멈추면 재개·조기 마감을 승인할 때 취소됩니다). 거래 마감 시각은 그대로입니다. 재개나 조기 마감은 다른 관리자의 승인으로 합니다.',
+    '일시 중단하면 바로 거래가 멈추고 공개 화면에 거래 일시 중단으로 보입니다. 걸려 있던 대기 주문은 모두 취소됩니다(담보·원장 장애로 멈추면 재개하거나 조기 마감할 때 취소됩니다). 거래 마감 시각은 그대로입니다.',
   adminMarketPauseNoteHint:
     '무슨 일이 있었는지 적어 주세요. 이 설명과 확인 시각, 다음 안내 예정 시각은 모든 방문자에게 보입니다. 조기 결과라면 결과 공개 시각도 보입니다. 개인정보나 내부 조사 메모는 넣지 마세요. 관리자의 신원은 공개하지 않습니다. 500자까지 쓸 수 있습니다.',
   adminMarketPausePublicNoteConfirm: '이 설명이 모든 방문자에게 공개되는 것을 확인했습니다.',
@@ -2197,9 +2158,9 @@ export const copy = {
   pauseReasonEarlyResultHint:
     '거래 마감 전에 결과가 공개되었습니다. 결과가 공개된 시각을 함께 적습니다. 공개 뒤의 체결도 그대로 두고 판정합니다. 이 사유로 멈춘 시장은 재개하지 않고 조기 마감합니다.',
   pauseReasonLedgerFailureHint:
-    '담보나 원장에 장애가 생겨 거래를 이어 갈 수 없습니다. 복구한 뒤 재개를 요청합니다.',
+    '담보나 원장에 장애가 생겨 거래를 이어 갈 수 없습니다. 복구한 뒤 재개합니다.',
   pauseReasonBasisChangeHint:
-    '시장이 묻는 내용이 실질적으로 바뀌었습니다. 결과가 나오기 전에 사건 일정이 앞당겨져 거래 마감을 당겨야 할 때도 이 사유로 멈추고 조기 마감을 요청합니다.',
+    '시장이 묻는 내용이 실질적으로 바뀌었습니다. 결과가 나오기 전에 사건 일정이 앞당겨져 거래 마감을 당겨야 할 때도 이 사유로 멈추고 조기 마감합니다.',
   // 실질 기준 변경으로 멈춘 시장의 검토 결과(MARKET_PAUSE_REVIEW_RESULTS, 오너 답 Q1): 판정 가능이면 운영자가
   // 재개와 조기 마감 중에서 고르고, 판정 불가면 조기 마감뿐이다. 사용자가 낀 체결이 한 건도 없던 시장은 검토
   // 결과와 상관없이 조기 마감 대신 취소되어 판정이 없다(#20).
@@ -2207,96 +2168,55 @@ export const copy = {
   pauseReviewNotJudgeable: '판정 불가',
   pauseReviewJudgeableHint: '재개하거나 조기 마감할 수 있습니다.',
   pauseReviewNotJudgeableHint:
-    '조기 마감만 요청할 수 있습니다. 마감한 뒤 판정에서 무효 규칙을 적용합니다(사용자가 낀 체결이 없던 시장은 판정 없이 취소됩니다).',
-  // 사건 선공개로 멈춘 시장의 요청 창: 재개를 끄고 까닭을 한 문장으로 말한다. 모든 시장의 규칙에 보이는
+    '조기 마감만 할 수 있습니다. 마감한 뒤 판정에서 무효 규칙을 적용합니다(사용자가 낀 체결이 없던 시장은 판정 없이 취소됩니다).',
+  // 사건 선공개로 멈춘 시장의 재개·조기 마감 창: 재개를 끄고 까닭을 한 문장으로 말한다. 모든 시장의 규칙에 보이는
   // '조기 결과 공개' 줄(rulesEarlyResult, M15-D13)이 거래 중단 → 조기 마감 → 규칙대로 판정이고, 오너가
   // 2026-12-12에 재개를 코드에서 막기로 답했다(ADR-0221 결과 5, ADR-0223).
   pauseEarlyResultEarlyCloseOnly:
-    "사건 선공개로 멈춘 시장은 규칙의 '조기 결과 공개'대로 재개하지 않고 조기 마감만 요청할 수 있습니다.",
+    "사건 선공개로 멈춘 시장은 규칙의 '조기 결과 공개'대로 재개하지 않고 조기 마감만 할 수 있습니다.",
   // 다음 경로(MARKET_PAUSE_PATHS)와 일시 중단이 끝난 방식(MARKET_PAUSE_END_KINDS). 예정 마감은 거래 마감
-  // 시각에 워커가 마감한 것이다(검토·승인 없음).
+  // 시각에 워커가 마감한 것이다(관리자의 결정 없음). 경로마다 한 줄이 확인을 누르면 무슨 일이 생기는지 말한다. 조기 마감은
+  // 거래 마감 시각(예정된 시각, 규칙 버전의 항목)을 바꾸지 않고 실제로 마감한 시각을 남긴다. 사용자가 낀 체결이
+  // 한 건도 없던 시장은 마감 대신 취소된다(#20): 결과를 정하지 않고 판정·이의·지급이 없다.
   pausePathResume: '재개',
+  pausePathResumeHint: '거래가 바로 다시 열리고 일시 중단이 끝납니다.',
   pausePathEarlyClose: '조기 마감',
+  pausePathEarlyCloseHint:
+    '시장이 바로 마감되고 판정으로 넘어갑니다. 다시 열 수 없습니다. 사용자가 낀 체결이 한 건도 없던 시장은 마감 대신 취소되어 결과를 정하지 않습니다.',
   pauseEndResumed: '재개',
   pauseEndEarlyClosed: '조기 마감',
   pauseEndClosedAtClose: '예정 마감',
   pauseOngoing: '진행 중',
-  // 재개·조기 마감 요청 창. 요청한 관리자는 승인·반려하지 않는다(APPROVAL_REFUSALS).
-  adminMarketPauseRequest: '재개·조기 마감 요청',
-  adminMarketPauseRequestUnavailableClosed:
-    '거래 마감 시각이 지나 재개·조기 마감을 요청할 수 없습니다. 시장은 거래 마감 시각에 마감됩니다(사용자가 낀 체결이 없던 시장은 취소됩니다).',
-  adminMarketPauseRequestTitle: '재개·조기 마감을 요청합니다',
-  // 승인 전에도 거래 마감 시각은 온다(#173 1·3항): 워커가 일시 중단 시장을 승인 없이 마감하고, 기다리던
-  // 요청은 반려나 철회로만 끝난다. 사용자가 낀 체결이 없던 시장은 승인된 조기 마감도 거래 마감 시각의
-  // 마감도 취소다(#20).
-  adminMarketPauseRequestBody:
-    '요청하지 않은 다른 관리자가 승인하면 그때 거래가 다시 열리거나 시장이 마감됩니다. 승인되기 전에는 일시 중단이 이어지고, 그 사이 거래 마감 시각이 오면 승인 없이도 시장이 마감됩니다. 사용자가 낀 체결이 한 건도 없던 시장은 어느 쪽이든 마감 대신 취소되어 결과를 정하지 않고 판정이 없습니다. 한 시장에 기다리는 요청은 하나입니다.',
-  adminMarketPauseRequestPath: '다음 경로',
-  adminMarketPauseRequestReview: '검토 결과',
-  adminMarketPauseRequestReviewHint:
+  // 재개·조기 마감 창: 관리자 한 명이 경로와 사유를 정하면 바로 그렇게 된다. 거래 마감 시각이 지난 시장은
+  // 워커가 곧 마감하므로 버튼 대신 까닭이 보인다.
+  adminMarketPauseDecide: '재개·조기 마감',
+  adminMarketPauseDecideUnavailableClosed:
+    '거래 마감 시각이 지나 재개하거나 조기 마감할 수 없습니다. 시장은 거래 마감 시각에 마감됩니다(사용자가 낀 체결이 없던 시장은 취소됩니다).',
+  adminMarketPauseDecideTitle: '재개하거나 조기 마감합니다',
+  adminMarketPauseDecideBody:
+    '고른 경로대로 바로 처리합니다. 남아 있던 대기 주문(담보·원장 장애로 멈춘 시장의 주문)은 그 전에 모두 취소됩니다. 거래 마감 시각은 예정된 시각으로 남습니다.',
+  adminMarketPauseDecidePath: '다음 경로',
+  adminMarketPauseDecideReview: '검토 결과',
+  adminMarketPauseDecideReviewHint:
     '실질 기준 변경으로 멈춘 시장은 기존 규칙으로 판정할 수 있는지 검토해 적습니다.',
-  adminMarketPauseRequestReason: '요청 사유',
-  adminMarketPauseDecisionHint:
+  adminMarketPauseDecideReason: '결정 사유',
+  adminMarketPauseDecideReasonHint:
     '일시 중단 기록에 관리자·시각과 함께 남습니다. 관리자만 봅니다. 500자까지 쓸 수 있습니다.',
-  adminMarketPauseRequested: '재개·조기 마감을 요청했습니다. 다른 관리자가 승인하거나 반려합니다.',
-  // 요청 창을 연 뒤 일시 중단이 바뀌면(재개된 뒤 다시 멈춤, 마감) 창의 일시 중단은 지난 것이다.
+  // 창을 연 뒤 일시 중단이 바뀌면(재개된 뒤 다시 멈춤, 마감) 창의 일시 중단은 지난 것이다.
   adminMarketPauseChanged: '이 창을 연 뒤 일시 중단이 바뀌었습니다. 창을 닫고 다시 확인해 주세요.',
-  // 승인을 기다리는 요청: 경로, 검토 결과, 사유, 요청한 관리자·시각.
-  adminMarketPausePending: '승인을 기다리는 요청',
-  adminMarketPauseRequestedBy: '요청한 관리자',
-  adminMarketPauseRequestedAt: '요청 시각',
-  adminMarketPauseExcludedRequester:
-    '요청한 관리자는 승인·반려할 수 없습니다. 다른 관리자가 결정합니다. 거두려면 철회하세요.',
-  // 거래 마감 시각이 지났거나(워커가 마감한다) 거래 일시 중단이 아니게 된 시장의 요청은 승인할 수 없고, 반려와
-  // 철회로 끝낸다. 요청의 일시 중단이 지금의 것이 아니면 마찬가지다.
-  adminMarketPausePendingClosed:
-    '거래 마감 시각이 지났거나 거래 일시 중단 중이 아니라 승인할 수 없습니다. 반려하거나 철회해 끝내세요.',
-  adminMarketPausePendingStale:
-    '요청한 뒤 일시 중단이 바뀌어 승인할 수 없습니다. 반려하거나 철회해 끝내세요.',
-  // ADR-0223 전에 만든, 사건 선공개로 멈춘 시장의 재개 요청: 서버가 승인을 거절하고 반려·철회로 끝낸다.
-  adminMarketPausePendingEarlyCloseOnly:
-    '사건 선공개로 멈춘 시장은 재개하지 않으므로 이 재개 요청은 승인할 수 없습니다. 반려하거나 철회해 끝내세요.',
-  adminMarketPauseApprove: '승인',
-  adminMarketPauseReject: '반려',
-  adminMarketPauseRetract: '철회',
-  adminMarketPauseApproveTitle: '요청을 승인합니다',
-  adminMarketPauseApproveResumeBody:
-    '승인하면 거래가 바로 다시 열리고 일시 중단이 끝납니다. 남아 있던 대기 주문(담보·원장 장애로 멈춘 시장의 주문)은 그 전에 모두 취소됩니다.',
-  // 조기 마감은 거래 마감 시각(예정된 시각, 규칙 버전의 항목)을 바꾸지 않고 실제로 마감한 시각을 남긴다.
-  // 사용자가 낀 체결이 한 건도 없던 시장은 마감 대신 취소된다(#20): 결과를 정하지 않고 판정·이의·지급이 없다.
-  adminMarketPauseApproveEarlyCloseBody:
-    '승인하면 시장이 바로 마감되고 판정으로 넘어갑니다. 다시 열 수 없습니다. 사용자가 낀 체결이 한 건도 없던 시장은 마감 대신 취소되어 결과를 정하지 않습니다. 남아 있던 대기 주문(담보·원장 장애로 멈춘 시장의 주문)은 그 전에 모두 취소됩니다. 거래 마감 시각은 예정된 시각으로 남고, 실제로 마감한 시각이 기록됩니다.',
-  adminMarketPauseApproveReason: '승인 사유',
-  adminMarketPauseResumed: '재개를 승인했습니다. 거래가 다시 열렸습니다.',
-  adminMarketPauseEarlyClosed: '조기 마감을 승인했습니다. 시장이 마감되었습니다.',
+  adminMarketPauseResumed: '재개했습니다. 거래가 다시 열렸습니다.',
+  adminMarketPauseEarlyClosed: '조기 마감했습니다. 시장이 마감되었습니다.',
   adminMarketPauseEarlyCancelled:
-    '조기 마감을 승인했습니다. 사용자가 낀 체결이 없어 시장이 취소되었습니다.',
-  adminMarketPauseRejectTitle: '요청을 반려합니다',
-  adminMarketPauseRejectBody: '반려하면 요청이 끝나고 시장은 지금 상태 그대로입니다.',
-  adminMarketPauseRejectReason: '반려 사유',
-  adminMarketPauseRejected: '요청을 반려했습니다.',
-  adminMarketPauseRetractTitle: '요청을 철회합니다',
-  adminMarketPauseRetractBody: '철회하면 요청이 끝나고 시장은 지금 상태 그대로입니다. 계속할까요?',
-  adminMarketPauseRetracted: '요청을 철회했습니다.',
-  adminMarketPauseRequestChanged:
-    '이 창을 연 뒤 요청이 바뀌었습니다. 창을 닫고 다시 확인해 주세요.',
+    '조기 마감했습니다. 사용자가 낀 체결이 없어 시장이 취소되었습니다.',
   // 일시 중단 기록(AdminMarket.pause.history, 최근 것부터): 일시 중단마다 끝난 방식, 사유·설명·시각, 검토
-  // 결과, 끝난 시각과 승인한 관리자, 그리고 그 일시 중단의 요청들.
+  // 결과, 끝난 시각과 끝낸 관리자·사유. 거래 마감 시각에 워커가 마감한 것은 끝낸 관리자와 사유가 없다.
   adminMarketPauseHistory: '일시 중단 기록',
   adminMarketPauseHistoryEmpty: '일시 중단 기록이 없습니다.',
   pauseLogReviewResult: '검토 결과',
   pauseLogEndedAt: '끝난 시각',
-  pauseLogEndedBy: '승인한 관리자',
-  pauseLogPath: '경로',
-  pauseLogDecidedBy: '결정한 관리자',
-  pauseLogDecidedAt: '결정 시각',
-  pauseLogDecisionReason: '결정 사유',
-  pauseLogRetractedAt: '철회 시각',
-  pauseDecisionStatusPending: '대기',
-  pauseDecisionStatusApproved: '승인',
-  pauseDecisionStatusRejected: '반려',
-  pauseDecisionStatusRetracted: '철회',
-  // 일시 중단과 요청의 거절(VALIDATION_ERROR가 짚는 곳마다, MARKET_PAUSE_REFUSALS).
+  pauseLogEndedBy: '끝낸 관리자',
+  pauseLogEndReason: '끝낸 사유',
+  // 일시 중단과 재개·조기 마감의 거절(VALIDATION_ERROR가 짚는 곳마다, MARKET_PAUSE_REFUSALS).
   errMarketPauseReason: '중단 사유를 골라 주세요.',
   errMarketPauseNote: '설명을 1~500자로 입력해 주세요.',
   errMarketPausePublishedAtRequired: '결과 공개 시각을 입력해 주세요.',
@@ -2305,89 +2225,45 @@ export const copy = {
   errMarketPausePublishedAtOnly:
     '결과 공개 시각은 조기 결과로 일시 중단할 때만 적습니다. 화면을 새로 고쳐 주세요.',
   errMarketPauseStatus: '거래 중인 시장만 일시 중단할 수 있습니다. 화면을 새로 고쳐 주세요.',
-  errMarketPauseClosed: '거래 마감 시각이 지나 일시 중단할 수 없습니다.',
-  errMarketPauseDecisionStatus:
-    '거래 일시 중단 중인 시장이 아닙니다. 화면을 새로 고쳐 주세요. 기다리는 요청은 반려하거나 철회해 끝냅니다.',
+  errMarketPauseClosed:
+    '거래 마감 시각이 지나 일시 중단할 수 없습니다. 시장은 곧 자동으로 마감됩니다. 화면을 새로 고쳐 주세요.',
+  errMarketPauseDecisionStatus: '거래 일시 중단 중인 시장이 아닙니다. 화면을 새로 고쳐 주세요.',
   errMarketPauseDecisionClosed:
-    '거래 마감 시각이 지나 재개·조기 마감을 요청하거나 승인할 수 없습니다. 기다리는 요청은 반려하거나 철회해 끝냅니다.',
-  errMarketPauseDecisionPending: '승인을 기다리는 요청이 이미 있습니다. 화면을 새로 고쳐 주세요.',
+    '거래 마감 시각이 지나 재개하거나 조기 마감할 수 없습니다. 시장은 곧 자동으로 마감됩니다. 화면을 새로 고쳐 주세요.',
+  // 화면이 본 일시 중단이 재개되고 다시 일시 중단되어 창이 정하는 일시 중단이 지금의 것이 아니다('stale'). 창을
+  // 열기 전에 바뀌었을 수도 있다. 아무것도 바뀌지 않았으니 지금의 일시 중단을 보고 다시 정한다.
   errMarketPauseDecisionStale:
-    '요청한 뒤 일시 중단이 바뀌어 승인할 수 없습니다. 반려하거나 철회해 끝내세요.',
-  // 화면이 본 일시 중단이 재개되고 다시 일시 중단되어 요청이 적은 일시 중단이 지금의 것이 아니다(요청의
-  // 'stale'). 창을 열기 전에 바뀌었을 수도 있다. 아무것도 남지 않았으니 지금의 일시 중단을 보고 다시 요청한다.
-  errMarketPauseRequestStale:
-    '화면의 일시 중단이 지금의 일시 중단이 아닙니다(그 사이 재개되고 다시 일시 중단되었습니다). 화면을 새로 고친 뒤 다시 요청해 주세요.',
+    '화면의 일시 중단이 지금의 일시 중단이 아닙니다(그 사이 재개되고 다시 일시 중단되었습니다). 화면을 새로 고친 뒤 다시 정해 주세요.',
   errMarketPausePath: '다음 경로를 골라 주세요.',
   errMarketPauseEarlyCloseOnly:
-    '판정 불가로 검토했거나 사건 선공개로 멈춘 시장은 조기 마감만 요청할 수 있습니다.',
-  errMarketPauseDecisionEarlyCloseOnly:
-    '사건 선공개로 멈춘 시장은 재개하지 않으므로 이 재개 요청은 승인할 수 없습니다. 반려하거나 철회해 끝내세요.',
+    '판정 불가로 검토했거나 사건 선공개로 멈춘 시장은 조기 마감만 할 수 있습니다.',
   errMarketPauseReviewRequired:
-    '실질 기준 변경으로 멈춘 시장은 검토 결과와 함께 요청합니다. 화면을 새로 고쳐 주세요.',
+    '실질 기준 변경으로 멈춘 시장은 검토 결과를 함께 정합니다. 화면을 새로 고쳐 주세요.',
   errMarketPauseReviewOnly:
     '검토 결과는 실질 기준 변경으로 멈춘 시장에만 적습니다. 화면을 새로 고쳐 주세요.',
-  errMarketPauseUnknown: '이 시장의 재개·조기 마감 요청이 아닙니다. 화면을 새로 고쳐 주세요.',
-  // 일시 중단 결정 대기 (GET /admin/market-pause-decisions): 기다리는 재개·조기 마감 요청, 오래 기다린
-  // 것부터. 검수 대기 화면의 셋째 묶음이다. 중단 사유는 그 요청이 정하는 일시 중단의 것이다.
-  adminMarketPauseDecisions: '일시 중단 결정 대기',
-  adminMarketPauseDecisionsIntro:
-    '재개나 조기 마감의 승인을 기다리는 요청입니다. 오래 기다린 것부터 보입니다. 요청한 관리자가 아닌 관리자가 시장 상세에서 승인하거나 반려합니다.',
-  adminMarketPauseDecisionsEmpty: '승인을 기다리는 재개·조기 마감 요청이 없습니다.',
-  adminMarketPauseDecisionsColTitle: '질문',
-  adminMarketPauseDecisionsColStatus: '상태',
-  adminMarketPauseDecisionsColReason: '중단 사유',
-  adminMarketPauseDecisionsColPath: '요청 경로',
-  adminMarketPauseDecisionsColReview: '검토 결과',
-  adminMarketPauseDecisionsColRequestedBy: '요청한 관리자',
-  adminMarketPauseDecisionsColRequestedAt: '요청 시각',
-  adminMarketPauseDecisionsColCloseAt: '거래 마감',
-  // 시장 취소 (#20, ADR-0117; ADR-0107 결정 5 '#20 운영자의 취소 경로'): 운영자는 개장 예정 시장만, 요청한
-  // 관리자가 아닌 관리자의 승인으로 취소한다(approval_requests 'market_cancel'). 거래 중·일시 중단·마감한
-  // 시장을 운영자가 바로 취소하는 길은 없다 — 그런 시장은 거래 마감이나 승인한 조기 마감 때 사용자가 낀 체결이
-  // 없으면 자동으로 취소된다. 요청 사유는 시장의 공개 판정 기록에 취소 사유로 실린다(#24가 보인다). 기다리는
-  // 요청은 예정 개장을 붙잡지 않는다: 그 전에 시장이 열리면 승인할 수 없고 반려나 철회로 끝낸다. 버튼·요청한
-  // 관리자·기록의 낱말은 일시 중단 요청과 같은 것을 쓴다(adminMarketPauseApprove 등).
+  // 시장 취소 (#20, ADR-0117; ADR-0107 결정 5 '#20 운영자의 취소 경로'): 관리자 한 명이 개장 예정 시장만 사유와
+  // 함께 바로 취소한다. 거래 중·일시 중단·마감한 시장을 운영자가 바로 취소하는 길은 없다 — 그런 시장은 거래
+  // 마감이나 조기 마감 때 사용자가 낀 체결이 없으면 자동으로 취소된다. 사유는 시장의 공개 판정 기록에 취소
+  // 사유로 실린다(#24가 보인다). 취소된 시장의 이 칸은 취소 시각과 그 사유를 보인다.
   adminMarketCancel: '시장 취소',
   adminMarketCancelIntro:
-    '개장 예정인 시장을 열지 않고 끝냅니다. 요청하지 않은 다른 관리자가 승인하면 그때 취소되고, 다시 열 수 없습니다. 거래 중인 시장은 거래 마감이나 조기 마감 때 사용자가 낀 체결이 없으면 자동으로 취소됩니다.',
-  adminMarketCancelRequest: '시장 취소 요청',
-  adminMarketCancelRequestTitle: '시장 취소를 요청합니다',
-  adminMarketCancelRequestBody:
-    '요청하지 않은 다른 관리자가 승인하면 시장이 열리지 않고 바로 취소됩니다. 결과를 정하지 않고, 판정·이의·지급도 없습니다. 승인되기 전에는 개장 예정이 이어지고, 그 사이 예정 개장 시각이 오면 시장이 열려 이 요청은 승인할 수 없습니다. 한 시장에 기다리는 요청은 하나입니다.',
+    '개장 예정인 시장을 열지 않고 끝냅니다. 사유와 함께 바로 취소되고, 다시 열 수 없습니다. 거래 중인 시장은 거래 마감이나 조기 마감 때 사용자가 낀 체결이 없으면 자동으로 취소됩니다.',
+  adminMarketCancelTitle: '시장을 취소합니다',
+  adminMarketCancelBody:
+    '시장이 열리지 않고 바로 취소됩니다. 다시 열 수 없고, 결과를 정하지 않으며 판정·이의·지급도 없습니다.',
   adminMarketCancelReason: '취소 사유',
   adminMarketCancelReasonHint:
-    '승인되면 시장의 공개 판정 기록에 취소 사유로 실려 모든 방문자에게 보입니다. 500자까지 쓸 수 있습니다.',
-  adminMarketCancelRequested: '시장 취소를 요청했습니다. 다른 관리자가 승인하거나 반려합니다.',
-  adminMarketCancelPending: '승인을 기다리는 취소 요청',
-  // 요청한 뒤 시장이 열렸거나 초안으로 되돌아간 요청은 승인할 수 없고, 반려와 철회로 끝낸다.
-  adminMarketCancelPendingNotScheduled:
-    '개장 예정 시장이 아니게 되어(열렸거나 초안으로 되돌아갔습니다) 승인할 수 없습니다. 반려하거나 철회해 끝내세요.',
-  adminMarketCancelApproveTitle: '시장 취소를 승인합니다',
-  adminMarketCancelApproveBody:
-    '승인하면 시장이 열리지 않고 바로 취소됩니다. 다시 열 수 없고, 결과를 정하지 않습니다. 요청 사유가 취소 사유로 남습니다.',
-  adminMarketCancelDecisionHint:
-    '시장 취소 기록에 관리자·시각과 함께 남습니다. 관리자만 봅니다. 500자까지 쓸 수 있습니다.',
-  adminMarketCancelled: '시장 취소를 승인했습니다. 시장이 취소되었습니다.',
-  adminMarketCancelRejectTitle: '시장 취소 요청을 반려합니다',
-  adminMarketCancelRetractTitle: '시장 취소 요청을 철회합니다',
-  adminMarketCancelHistory: '시장 취소 기록',
-  // 시장 취소 요청과 그 결정의 거절(VALIDATION_ERROR가 짚는 곳마다, MARKET_CANCEL_REFUSALS).
-  errMarketCancelStatus:
-    '개장 예정인 시장만 취소할 수 있습니다. 화면을 새로 고쳐 주세요. 기다리는 요청은 반려하거나 철회해 끝냅니다.',
-  errMarketCancelPending: '승인을 기다리는 취소 요청이 이미 있습니다. 화면을 새로 고쳐 주세요.',
+    '시장의 공개 판정 기록에 취소 사유로 실려 모든 방문자에게 보입니다. 500자까지 쓸 수 있습니다.',
+  adminMarketCancelledAt: '취소 시각',
+  adminMarketCancelled: '시장을 취소했습니다.',
+  // 시장 취소의 거절(VALIDATION_ERROR가 짚는 곳마다, MARKET_CANCEL_REFUSALS). 창을 연 뒤 시장이 열렸거나
+  // 초안으로 되돌아갔을 때(다시 승인되었어도) 창도 같은 말을 한다.
+  errMarketCancelStatus: '개장 예정인 시장만 취소할 수 있습니다. 화면을 새로 고쳐 주세요.',
   errMarketCancelStale:
-    '요청한 뒤 시장이 초안으로 되돌아갔다가 다시 승인되어 이 요청은 승인할 수 없습니다. 반려하거나 철회해 끝내세요.',
-  errMarketCancelUnknown: '이 시장의 취소 요청이 아닙니다. 화면을 새로 고쳐 주세요.',
-  // 시장 취소 대기 (GET /admin/market-cancel-requests): 기다리는 취소 요청, 오래 기다린 것부터. 검수 대기
-  // 화면의 일시 중단 결정 대기 다음 묶음이다. 열이 같은 것은 일시 중단 결정 대기의 이름을 쓴다.
-  adminMarketCancelRequests: '시장 취소 대기',
-  adminMarketCancelRequestsIntro:
-    '개장 예정 시장의 취소 승인을 기다리는 요청입니다. 오래 기다린 것부터 보입니다. 요청한 관리자가 아닌 관리자가 시장 상세에서 승인하거나 반려합니다.',
-  adminMarketCancelRequestsEmpty: '승인을 기다리는 시장 취소 요청이 없습니다.',
-  adminMarketCancelRequestsColOpenAt: '예정 개장',
-  // 판정 등록과 별도 검토자 승인 (#152, ADR-0103; ADR-0093 결정 1 #173 1·4·5·9·11~13항, 결정 3의 #152 행):
+    '그 사이 시장이 초안으로 되돌아갔다가 다시 승인되었습니다. 바뀐 내용을 확인한 뒤 다시 취소해 주세요.',
+  // 판정 등록과 승인 (#152, ADR-0103; ADR-0093 결정 1 #173 1·4·5·9·11~13항, 결정 3의 #152 행):
   // 거래 마감한 시장에 관리자 한 명이 결과(YES·NO·무효), 규칙의 출처에서 고른 판정 출처, 증거 링크와 수집
-  // 시각, 확인한 내용을 등록하고, 등록하지 않은 다른 관리자가 승인하면 그 결과가 잠정 결과로 공개되고 이의
+  // 시각, 확인한 내용을 등록하고, 등록한 관리자를 포함한 관리자 한 명이 승인하면 그 결과가 잠정 결과로 공개되고 이의
   // 기간(출시 설정, 승인한 순간에 시장마다 고정)이 흐른다. 이의 기한이 지나고 처리하지 않았거나 수용한 판정
   // 이의(#175)와 승인을 기다리는 판정 정정(#176)이 없으면 워커가 결과를 확정하고 지급이 이어진다. 반려하면 거래
   // 마감에 남고 다시 등록한다. 무효도 같은 길을 간다. 잠정 결과인 동안의 판정 정정은 같은 등록과 승인을 거친다
@@ -2395,7 +2271,7 @@ export const copy = {
   // 보이고, 등록·승인한 관리자와 내부 승인 사유는 관리자만 본다.
   adminMarketJudgement: '판정',
   adminMarketJudgementIntro:
-    '거래 마감한 시장의 결과를 한 관리자가 출처·증거와 함께 등록하고, 등록하지 않은 다른 관리자가 승인합니다. 승인하면 잠정 결과가 공개되고, 이의 기한이 지나도록 처리하지 않았거나 수용한 판정 이의와 승인을 기다리는 판정 정정이 없으면 결과가 자동으로 확정됩니다. 반려하면 거래 마감 상태로 남고 다시 등록합니다. 잠정 결과인 동안에는 같은 등록과 승인으로 판정을 정정합니다.',
+    '거래 마감한 시장의 결과를 출처·증거와 함께 등록하고, 등록한 내용을 확인한 뒤 승인합니다. 등록한 관리자도 승인할 수 있습니다. 승인하면 잠정 결과가 공개되고, 이의 기한이 지나도록 처리하지 않았거나 수용한 판정 이의와 승인을 기다리는 판정 정정이 없으면 결과가 자동으로 확정됩니다. 반려하면 거래 마감 상태로 남고 다시 등록합니다. 잠정 결과인 동안에는 같은 등록과 승인으로 판정을 정정합니다.',
   adminMarketJudgementRegister: '판정 등록',
   // 출시 설정의 이의 기간이 미정이면 등록과 승인을 서버가 거절한다(기한을 정할 값이 없다).
   adminMarketJudgementWindowUndecided:
@@ -2412,7 +2288,7 @@ export const copy = {
   // 등록 칸.
   adminMarketJudgementFormTitle: '판정 등록',
   adminMarketJudgementFormHint:
-    '규칙의 출처에서 확인한 결과를 적습니다. 등록만으로는 시장 상태가 바뀌지 않고, 다른 관리자가 승인하면 잠정 결과가 공개됩니다. 승인된 출처·증거·확인 내용·사유는 모든 방문자에게 보입니다. 한 시장에 기다리는 판정은 하나입니다.',
+    '규칙의 출처에서 확인한 결과를 적습니다. 등록만으로는 시장 상태가 바뀌지 않고, 등록한 내용을 확인하고 승인하면 잠정 결과가 공개됩니다. 승인된 출처·증거·확인 내용·사유는 모든 방문자에게 보입니다. 한 시장에 기다리는 판정은 하나입니다.',
   adminMarketJudgementResult: '결과',
   adminMarketJudgementSource: '판정 출처',
   adminMarketJudgementSourceHint:
@@ -2440,7 +2316,7 @@ export const copy = {
   adminMarketJudgementDescription: '확인한 내용',
   adminMarketJudgementDescriptionHint:
     '출처에서 무엇을 확인했는지 적습니다. 판정 기록에 관리자·시각과 함께 남습니다. 500자까지 쓸 수 있습니다.',
-  adminMarketJudgementRegistered: '판정을 등록했습니다. 다른 관리자가 승인하거나 반려합니다.',
+  adminMarketJudgementRegistered: '판정을 등록했습니다. 내용을 확인하고 승인하면 공개됩니다.',
   // 등록 칸을 연 뒤 시장이 더 등록을 받지 않게 되면(다른 관리자가 먼저 등록했거나 거래 마감이 아니다) 칸은
   // 쓴 것과 함께 남고 까닭을 말한다. 정정 칸의 까닭은 아래 '판정 정정'의 것이다.
   adminMarketJudgementFormStatus:
@@ -2452,9 +2328,6 @@ export const copy = {
   adminMarketJudgementRegisteredBy: '등록한 관리자',
   adminMarketJudgementRegisteredAt: '등록 시각',
   adminMarketJudgementRuleVersion: '따른 규칙 버전',
-  adminMarketJudgementNoRuleVersion: '규칙 버전 없음',
-  adminMarketJudgementExcludedRequester:
-    '판정을 등록한 관리자는 그 판정을 승인·반려할 수 없습니다. 다른 관리자가 결정합니다. 거두려면 철회하세요.',
   adminMarketJudgementPendingStatus:
     '거래 마감 상태가 아니어서 승인할 수 없습니다. 반려하거나 철회해 끝내세요.',
   adminMarketJudgementApprove: '승인',
@@ -2467,7 +2340,6 @@ export const copy = {
   adminMarketJudgementApprovedBy: '승인한 관리자',
   adminMarketJudgementPublishedAt: '잠정 결과 공개 시각',
   adminMarketJudgementWindow: '이의 기간',
-  adminMarketJudgementWindowMinutes: '분',
   adminMarketJudgementDeadline: '이의 기한',
   adminMarketJudgementDeadlineConfirmed: '사건 기한 확인',
   adminMarketJudgementDeadlineConfirmedDone: '승인한 관리자가 확인함',
@@ -2512,7 +2384,7 @@ export const copy = {
     '이 창을 연 뒤 기다리는 판정이 바뀌었습니다. 창을 닫고 다시 확인해 주세요.',
   // 판정 정정 (#176, ADR-0105; ADR-0093 결정 1 #173 1·2·5·7·8·13·15항, 결정 3 '#176 정정 대기', 오너 답
   // 2026-11-02): 잠정 결과인 시장에서만, 기다리는 판정이 없을 때 판정 칸의 '판정 정정'이나 수용한 판정 이의의
-  // '정정 등록'이 지금 판정으로 채운 등록 칸을 정정 사유 칸과 함께 연다. 등록하지 않은 다른 관리자가 승인하면
+  // '정정 등록'이 지금 판정으로 채운 등록 칸을 정정 사유 칸과 함께 연다. 승인하면
   // 판정 버전이 하나 올라가고 새 결과가 잠정 결과로 공개되며, 첫 이의 기한과 같은 길이의 새 이의 기한이 승인한
   // 때부터 흐르고(#173 5항), 지금 버전의 검토 중인 판정 이의는 정정으로 종결된다(#173 8항). 반려하거나 철회하면
   // 지금 버전과 그 기한·이의 결과가 그대로 이어지고, 정정과 함께 등록된 수용한 이의는 검토 중으로 돌아간다(오너
@@ -2521,7 +2393,7 @@ export const copy = {
   adminMarketJudgementCorrect: '판정 정정',
   adminMarketJudgementCorrectionFormTitle: '판정 정정',
   adminMarketJudgementCorrectionFormHint:
-    '지금 판정의 내용으로 채워 두었습니다. 고칠 결과나 근거를 바꿔 적고 정정 사유를 씁니다. 등록만으로는 판정과 결과가 바뀌지 않지만, 정정이 승인되거나 반려·철회되기 전에는 이의 기한이 지나도 결과가 확정되지 않습니다. 다른 관리자가 승인하면 판정 버전이 하나 올라가고 새 결과가 잠정 결과로 공개됩니다. 승인된 정정의 출처·증거·확인 내용·사유와 이전 판정은 모든 방문자에게 보입니다. 결과나 근거를 바꿀 것이 없으면 정정하지 않습니다.',
+    '지금 판정의 내용으로 채워 두었습니다. 고칠 결과나 근거를 바꿔 적고 정정 사유를 씁니다. 등록만으로는 판정과 결과가 바뀌지 않지만, 정정이 승인되거나 반려·철회되기 전에는 이의 기한이 지나도 결과가 확정되지 않습니다. 승인하면 판정 버전이 하나 올라가고 새 결과가 잠정 결과로 공개됩니다. 승인된 정정의 출처·증거·확인 내용·사유와 이전 판정은 모든 방문자에게 보입니다. 결과나 근거를 바꿀 것이 없으면 정정하지 않습니다.',
   adminMarketJudgementCorrectionVersion: '판정 버전',
   adminMarketJudgementCorrectionReasonHint:
     '판정을 고치는 까닭을 적습니다. 승인되면 공개 판정 기록에서 이전 판정과 함께 모든 방문자에게 보입니다. 500자까지 쓸 수 있습니다.',
@@ -2533,7 +2405,7 @@ export const copy = {
     '정정이 반려되거나 철회되면 실린 이의는 검토 중으로 돌아갑니다.',
   adminMarketJudgementCorrectionRegister: '정정 등록',
   adminMarketJudgementCorrectionRegistered:
-    '판정 정정을 등록했습니다. 다른 관리자가 승인하거나 반려합니다.',
+    '판정 정정을 등록했습니다. 내용을 확인하고 승인하면 공개됩니다.',
   adminMarketJudgementCorrectionFormStatus:
     '잠정 결과 상태가 아니어서 판정을 정정할 수 없습니다. 쓴 내용을 확인한 뒤 칸을 닫아 주세요.',
   adminMarketJudgementCorrectionFormStale:
@@ -2546,7 +2418,7 @@ export const copy = {
   adminMarketJudgementCorrectionApproveTitle: '판정 정정을 승인합니다',
   adminMarketJudgementCorrectionApproveBody:
     '승인하면 판정 버전이 하나 올라가고 이 결과가 잠정 결과로 바로 공개됩니다. 새 이의 기한은 첫 이의 기한과 같은 길이로 승인한 때부터 흐르고, 지금 판정 버전의 검토 중인 판정 이의는 정정으로 종결됩니다. 이의를 낸 회원은 새 이의 기한 안에 다시 낼 수 있습니다.',
-  // 승인 창의 '새 이의 기간 1,440분': 뒤에 첫 판정의 이의 기간과 adminMarketJudgementWindowMinutes가 붙는다.
+  // 승인 창의 '새 이의 기간 24시간': 뒤에 첫 판정의 이의 기간이 붙는다.
   adminMarketJudgementCorrectionWindow: '새 이의 기간',
   adminMarketJudgementCorrectionApproved:
     '판정 정정을 승인했습니다. 새 잠정 결과가 공개되었습니다.',
@@ -2561,7 +2433,7 @@ export const copy = {
   adminMarketJudgementCorrectionRetractBody:
     '철회하면 등록한 정정이 끝나고 지금 판정 버전과 그 이의 기한, 판정 이의의 처리 결과가 그대로 이어집니다.',
   adminMarketJudgementCorrectionReopen:
-    '이 정정과 함께 등록된 수용한 판정 이의는 검토 중으로 돌아갑니다. 판정을 등록하지 않은 관리자가 그 이의를 다시 기각하거나 새 정정과 함께 수용합니다.',
+    '이 정정과 함께 등록된 수용한 판정 이의는 검토 중으로 돌아갑니다. 그 이의는 다시 기각하거나 새 정정과 함께 수용합니다.',
   adminMarketJudgementCorrectionEndConfirms:
     '이의 기한이 이미 지났으므로 결과 확정을 기다리게 하는 판정 이의가 남지 않으면 지금 판정대로 결과가 곧 확정되고, 확정된 뒤에는 정정할 수 없습니다.',
   adminMarketJudgementCorrectionRetractConfirm: '계속할까요?',
@@ -2620,10 +2492,8 @@ export const copy = {
   adminMarketJudgementDelaysIntro:
     '판정 지연으로 보이는 동안 관리자 한 명이 지연 사유와 다음 검토 시각을 기록합니다. 그동안 공개 상세에는 지금의 기록(시장의 지금 상태·판정 버전에서 한 가장 최근 기록)의 지연 사유와 다음 검토 시각이 보이고, 기록한 관리자와 기록 시각은 보이지 않습니다. 판정이 승인·정정·확정되면 그 전의 기록은 이력으로만 남습니다. 기록은 고치거나 지울 수 없고 바꾸려면 새로 기록합니다. 기록해도 시장의 상태와 결과는 바뀌지 않습니다.',
   adminMarketJudgementDelayRecord: '지연 기록 등록',
-  // 기록 버튼을 끈 까닭(판정 지연으로 보이는 동안만 기록한다, #173 11·7항): 예정 판정 시각이 없는 거래 마감
-  // 시장(#22 전에 연 시장), 예정 판정 시각 전의 거래 마감 시장, 판정 지연이 아닌 잠정 결과 시장.
-  adminMarketJudgementDelayUnscheduled:
-    '예정 판정 시각이 없는 시장이라 판정 지연으로 보이지 않아 기록할 수 없습니다.',
+  // 기록 버튼을 끈 까닭(판정 지연으로 보이는 동안만 기록한다, #173 11·7항): 예정 판정 시각 전의 거래 마감
+  // 시장, 판정 지연이 아닌 잠정 결과 시장.
   adminMarketJudgementDelayEarly: '예정 판정 시각이 지나 판정 지연으로 보이면 기록할 수 있습니다.',
   adminMarketJudgementDelayUnheld:
     '이의 기한이 지난 뒤 판정 이의나 승인을 기다리는 판정 정정이 결과 확정을 잡아 둔 동안에만 기록할 수 있습니다.',
@@ -2646,11 +2516,11 @@ export const copy = {
   adminMarketJudgementDelayLate:
     '다음 검토 시각이 지났습니다. 공개 상세에는 갱신 대기로 보입니다. 새 지연 기록으로 사유와 다음 검토 시각을 알려 주세요. 시각이 지난 것만으로 결과가 생기지는 않습니다.',
   // 장기 지연 경고(오너 답 (3)): 장기 지연 기한(예정 판정 시각 + 장기 지연 기한의 날수)이 지난 거래 마감 시장의
-  // 판정 칸 맨 위. 규칙의 처리를 판정 등록으로 적용한다(무효도 등록과 다른 관리자의 승인, #152). 목록은 운영
+  // 판정 칸 맨 위. 규칙의 처리를 판정 등록으로 적용한다(무효도 등록과 승인, #152). 목록은 운영
   // 대기열의 판정 대기·지연(#145, ADR-0163 — 거래 마감 줄의 '장기 지연 기한 도달', 145-17). 처리 칸의
   // 이름은 M15-D13이 넓힌 것이다(#400, ADR-0221).
   adminMarketJudgementLongDelay:
-    '장기 지연 기한이 지났습니다. 규칙의 취소·연기·자료 미발표 처리를 적용하려면 판정을 등록하고 다른 관리자의 승인을 받습니다. 자동으로 처리되는 것은 없습니다.',
+    '장기 지연 기한이 지났습니다. 규칙의 취소·연기·자료 미발표 처리를 적용하려면 판정을 등록하고 승인합니다. 자동으로 처리되는 것은 없습니다.',
   adminMarketJudgementLongDelayDeadline: '장기 지연 기한',
   // 기록 창. 사유는 지금의 기록의 것으로 채워 열고(바꾸지 않으면 같은 사유로 새 기록), 다음 검토 시각은 비워 연다.
   adminMarketJudgementDelayTitle: '판정 지연을 기록합니다',
@@ -2674,12 +2544,12 @@ export const copy = {
     '거래 마감이나 잠정 결과인 시장만 판정 지연을 기록할 수 있습니다. 화면을 새로 고쳐 주세요.',
   errMarketJudgementDelayNotDelayed:
     '이 시장은 지금 판정 지연으로 보이지 않아 기록할 수 없습니다. 화면을 새로 고쳐 주세요.',
-  // 판정 승인 대기 (GET /admin/market-judgements): 기다리는 판정 등록, 오래 기다린 것부터. 검수 대기 화면의
-  // 넷째 묶음이다. 예정 판정 시각 전의 판정은 그렇다고 표시하고, 판정 정정(#176)은 '판정 정정 v1 → v2'로
+  // 판정 승인 대기 (GET /admin/market-judgements): 기다리는 판정 등록, 오래 기다린 것부터. 운영 대기열의
+  // 한 목록이다. 예정 판정 시각 전의 판정은 그렇다고 표시하고, 판정 정정(#176)은 '판정 정정 v1 → v2'로
   // 표시한다.
   adminMarketJudgements: '판정 승인 대기',
   adminMarketJudgementsIntro:
-    '승인을 기다리는 판정입니다. 오래 기다린 것부터 보입니다. 등록한 관리자가 아닌 관리자가 시장 상세에서 승인하거나 반려합니다.',
+    '승인을 기다리는 판정입니다. 오래 기다린 것부터 보입니다. 시장 상세에서 내용을 확인하고 승인하거나 반려합니다.',
   adminMarketJudgementsEmpty: '승인을 기다리는 판정이 없습니다.',
   adminMarketJudgementsColTitle: '질문',
   adminMarketJudgementsColStatus: '상태',
@@ -2691,17 +2561,16 @@ export const copy = {
   adminMarketJudgementsEarly: '예정 판정 전',
   adminMarketJudgementsCorrection: '판정 정정',
   // 판정 오류 사건 (#144 1부, ADR-0165; 오너 답 144-3·144-4·144-8·144-13·144-14·144-19): 결과 확정 뒤 시장의
-  // 관리자 상세 판정 칸 아래. 한 관리자가 오류 내용·근거·올바른 결과로 등록하고, 등록하지 않았고 지급한 판정을
-  // 등록하지도 않은 다른 관리자가 사유와 함께 오류 확인(지급 완료 뒤에만)하거나 기각한다. 등록한 관리자는 결정
-  // 전에 철회한다. 관리자 화면은 지급 전 정정(#176)의 '판정 정정'과 구분해 '판정 오류 사건'이라 부른다(144-19).
-  // 등록 창의 안내는 확인되면 공개되는 것을 미리 말한다(ADR-0121 결정 6, 체크 칸 없음).
+  // 관리자 상세 판정 칸 아래. 오류 내용·근거·올바른 결과로 등록하고, 등록한 관리자를 포함한 관리자 한 명이
+  // 사유와 함께 오류 확인(지급 완료 뒤에만)하거나 기각한다. 등록한 관리자는 결정 전에 철회할 수 있다. 관리자 화면은 지급 전 정정(#176)의 '판정 정정'과 구분해
+  // '판정 오류 사건'이라 부른다(144-19). 등록 창의 안내는 확인되면 공개되는 것을 미리 말한다(ADR-0121 결정 6, 체크 칸 없음).
   adminMarketJudgementIncident: '판정 오류 사건',
   adminMarketJudgementIncidentIntro:
-    '결과 확정 뒤에 드러난 판정 오류를 다룹니다. 한 관리자가 오류 내용·근거·올바른 결과로 사건을 등록하고, 등록하지 않았고 지급한 판정을 등록하지도 않은 다른 관리자가 사유와 함께 오류 확인하거나 기각합니다. 오류 확인은 지급이 끝난 뒤에 할 수 있고, 확인하면 공개 판정 기록에 판정 정정이 올라가며 시장 상세의 결과·주제 결과·관련 시장이 정정된 결과를 따릅니다. 원래 판정과 정산 기록, 지급한 Coin은 그대로입니다. 한 시장에 확인된 사건은 하나입니다.',
+    '결과 확정 뒤에 드러난 판정 오류를 다룹니다. 오류 내용·근거·올바른 결과로 사건을 등록하고, 등록한 내용을 확인한 뒤 사유와 함께 오류 확인하거나 기각합니다. 등록한 관리자도 결정할 수 있습니다. 오류 확인은 지급이 끝난 뒤에 할 수 있고, 확인하면 공개 판정 기록에 판정 정정이 올라가며 시장 상세의 결과·주제 결과·관련 시장이 정정된 결과를 따릅니다. 원래 판정과 정산 기록, 지급한 Coin은 그대로입니다. 한 시장에 확인된 사건은 하나입니다.',
   adminMarketJudgementIncidentRegister: '사건 등록',
   adminMarketJudgementIncidentRegisterTitle: '판정 오류 사건 등록',
   adminMarketJudgementIncidentRegisterBody:
-    '결과 확정 뒤에 드러난 판정 오류를 적습니다. 등록만으로는 아무것도 바뀌지 않습니다. 다른 관리자가 오류 확인하면 올바른 결과와 오류 내용·근거·수집 시각이 판정 정정으로 모든 방문자에게 보입니다. 관리자 신원과 검토 사유는 공개되지 않습니다.',
+    '결과 확정 뒤에 드러난 판정 오류를 적습니다. 등록만으로는 아무것도 바뀌지 않습니다. 오류 확인하면 올바른 결과와 오류 내용·근거·수집 시각이 판정 정정으로 모든 방문자에게 보입니다. 관리자 신원과 검토 사유는 공개되지 않습니다.',
   adminMarketJudgementIncidentRegistered: '판정 오류 사건을 등록했습니다.',
   adminMarketJudgementIncidentCorrectedResult: '올바른 결과',
   adminMarketJudgementIncidentCorrectedResultHint: '지급한 결과와 다른 결과를 고릅니다.',
@@ -2727,15 +2596,8 @@ export const copy = {
   adminMarketJudgementIncidentRetract: '철회',
   // 144-13: 결과 확정·지급 중에는 등록·기각·철회만 하고 오류 확인 단추는 이 말과 함께 꺼 둔다.
   adminMarketJudgementIncidentConfirmWaits: '지급이 끝난 뒤 확인할 수 있습니다.',
-  // 144-4: 지급한 판정 버전을 등록한 관리자는 검토(오류 확인·기각)를 하지 못한다. 등록은 할 수 있다.
-  adminMarketJudgementIncidentRegistrantNote:
-    '지급한 판정을 등록한 관리자는 이 사건을 오류 확인하거나 기각할 수 없습니다.',
-  adminMarketJudgementIncidentOwnNote:
-    '내가 등록한 사건은 다른 관리자가 오류 확인하거나 기각합니다.',
   adminMarketJudgementIncidentUnregistrableStatus:
     '결과 확정 뒤의 시장에서 사건을 등록할 수 있습니다.',
-  adminMarketJudgementIncidentUnregistrableLegacy:
-    '판정 버전이 없는 이전 방식의 시장이라 사건을 등록할 수 없습니다.',
   // 144-14: 확인된 사건이 있으면 새 사건을 받지 않는다. 기각·철회 뒤에는 다시 등록할 수 있다.
   adminMarketJudgementIncidentUnregistrableConfirmed: '확인된 사건이 있어 새 사건을 받지 않습니다.',
   adminMarketJudgementIncidentUnregistrablePending:
@@ -2772,22 +2634,14 @@ export const copy = {
     '결과 확정 뒤의 시장에서만 할 수 있습니다. 화면을 새로 고쳐 주세요.',
   errMarketJudgementIncidentNotSettled:
     '지급이 끝난 뒤 확인할 수 있습니다. 화면을 새로 고쳐 주세요.',
-  errMarketJudgementIncidentLegacy:
-    '판정 버전이 없는 이전 방식의 시장이라 사건을 다룰 수 없습니다.',
   errMarketJudgementIncidentConfirmed:
     '이 시장에는 이미 확인된 사건이 있습니다. 화면을 새로 고쳐 주세요.',
   errMarketJudgementIncidentPending: '검토를 기다리는 사건이 있습니다. 화면을 새로 고쳐 주세요.',
-  errMarketJudgementIncidentRegistrant:
-    '지급한 판정을 등록한 관리자는 이 사건을 오류 확인하거나 기각할 수 없습니다.',
-  errMarketJudgementIncidentRequester: '내가 등록한 사건은 다른 관리자가 결정합니다.',
-  // 사건 등록의 no_decider: 등록자에 더해 지급한 판정의 등록자도 빠지므로(144-4) 이해충돌만 탓하지 않는다.
-  errMarketJudgementIncidentNoDecider:
-    '이 사건을 검토할 다른 관리자가 없습니다. 등록한 관리자, 지급한 판정을 등록한 관리자, 이해충돌이 있는 관리자는 검토할 수 없습니다.',
   errMarketJudgementIncidentUnknown: '이 시장의 사건이 아닙니다. 화면을 새로 고쳐 주세요.',
-  // 판정 오류 사건 검토 대기 (GET /admin/market-judgement-incidents): 검수 대기 화면에서 판정 승인 대기 다음.
+  // 판정 오류 사건 검토 대기 (GET /admin/market-judgement-incidents): 운영 대기열에서 판정 승인 대기 다음.
   adminMarketJudgementIncidents: '판정 오류 사건 검토 대기',
   adminMarketJudgementIncidentsIntro:
-    '검토를 기다리는 판정 오류 사건입니다. 오래 기다린 것부터 보입니다. 등록한 관리자도, 지급한 판정을 등록한 관리자도 아닌 관리자가 시장 상세에서 오류 확인하거나 기각합니다. 오류 확인은 지급이 끝난 뒤에 할 수 있습니다.',
+    '검토를 기다리는 판정 오류 사건입니다. 오래 기다린 것부터 보입니다. 시장 상세에서 내용을 확인하고 오류 확인하거나 기각합니다. 오류 확인은 지급이 끝난 뒤에 할 수 있습니다.',
   adminMarketJudgementIncidentsEmpty: '검토를 기다리는 판정 오류 사건이 없습니다.',
   adminMarketJudgementIncidentsColTitle: '질문',
   adminMarketJudgementIncidentsColStatus: '상태',
@@ -2798,12 +2652,12 @@ export const copy = {
   adminMarketJudgementIncidentsColRequestedAt: '등록·요청 시각',
   // 판정 오류 보상 (#144 2부, ADR-0166; 오너 답 144-1·144-2·144-4·144-6·144-7·144-12·144-15·144-16·
   // 144-19): 확인된 사건이 있는 시장의 관리자 상세, 판정 오류 사건 아래. 서버가 정산 기록으로 계산한 대상
-  // 계정·금액(관리자는 고치지 않는다)을 한 관리자가 회원에게 보일 사유와 함께 요청하고, 요청하지 않았고 지급한
-  // 판정을 등록하지도 않은 다른 관리자가 승인하면 같은 거래에서 계정마다 한 번 지급한다. 반려는 사유만 받는다
+  // 계정·금액(관리자는 고치지 않는다)을 회원에게 보일 사유와 함께 요청하고, 요청한 관리자를 포함한 관리자
+  // 한 명이 승인하면 같은 거래에서 계정마다 한 번 지급한다. 반려는 사유만 받는다
   // (정리 목적의 반려, ADR-0120 결정 5). 사건 쪽 낱말과 섞지 않게 이 접두어를 따로 쓴다(ADR-0165의 문구 검사).
   adminMarketJudgementCompensation: '판정 오류 보상',
   adminMarketJudgementCompensationIntro:
-    '확인된 판정 오류 사건의 보상입니다. 서버가 각 계정의 정산 기록으로 올바른 결과였다면 받았을 지급과 실제로 받은 지급의 차이를 YES·NO를 합쳐 계산하고, 0보다 큰 계정만 대상으로 삼습니다. 관리자는 계정과 금액을 고치지 않습니다. 한 관리자가 회원에게 보일 사유와 함께 보상 요청하고, 요청하지 않았고 지급한 판정을 등록하지도 않은 다른 관리자가 보상 승인하면 그때 대상 계정마다 한 번 지급합니다. 탈퇴한 계정은 탈퇴로 지급 못 함으로 남고, 계정 제한 중인 계정도 받습니다. 더 받은 계정에서 회수하지 않습니다.',
+    '확인된 판정 오류 사건의 보상입니다. 서버가 각 계정의 정산 기록으로 올바른 결과였다면 받았을 지급과 실제로 받은 지급의 차이를 YES·NO를 합쳐 계산하고, 0보다 큰 계정만 대상으로 삼습니다. 관리자는 계정과 금액을 고치지 않습니다. 회원에게 보일 사유와 함께 보상 요청하고, 대상 계정과 금액을 확인한 뒤 보상 승인하면 그때 대상 계정마다 한 번 지급합니다. 요청한 관리자도 승인할 수 있습니다. 탈퇴한 계정은 탈퇴로 지급 못 함으로 남고, 계정 제한 중인 계정도 받습니다. 더 받은 계정에서 회수하지 않습니다.',
   adminMarketJudgementCompensationPreview: '지금 계산한 보상',
   adminMarketJudgementCompensationSummary: '대상 계정 {n}개 · 총 {coin}',
   adminMarketJudgementCompensationClosedCount: '탈퇴 {n}개',
@@ -2817,7 +2671,7 @@ export const copy = {
   adminMarketJudgementCompensationRequest: '보상 요청',
   adminMarketJudgementCompensationRequestTitle: '판정 오류 보상 요청',
   adminMarketJudgementCompensationRequestBody:
-    '서버가 계산한 대상 계정과 금액을 이 요청에 고정합니다. 다른 관리자가 승인하면 그때 지급합니다. 회원에게 보일 사유는 보상받은 회원의 지갑 이용 내역에 그대로 보이고, 요청 사유는 관리자에게만 보입니다.',
+    '서버가 계산한 대상 계정과 금액을 이 요청에 고정합니다. 보상 승인하면 그때 지급합니다. 회원에게 보일 사유는 보상받은 회원의 지갑 이용 내역에 그대로 보이고, 요청 사유는 관리자에게만 보입니다.',
   adminMarketJudgementCompensationRequested: '보상을 요청했습니다.',
   adminMarketJudgementCompensationReason: '요청 사유',
   adminMarketJudgementCompensationReasonHint: '관리자에게만 보입니다. 1~500자로 적습니다.',
@@ -2828,22 +2682,15 @@ export const copy = {
     '승인을 기다리는 보상 요청이 있습니다. 한 사건에 기다리는 요청은 하나입니다.',
   adminMarketJudgementCompensationPending: '승인을 기다리는 보상 요청',
   adminMarketJudgementCompensationRequestedBy: '요청한 관리자',
-  adminMarketJudgementCompensationRequestedAt: '요청 시각',
   adminMarketJudgementCompensationApprove: '보상 승인',
   adminMarketJudgementCompensationReject: '보상 반려',
   adminMarketJudgementCompensationRetract: '철회',
-  adminMarketJudgementCompensationOwnNote:
-    '내가 요청한 보상은 다른 관리자가 승인하거나 반려합니다.',
-  // 144-4: 지급한 판정의 등록자는 보상 승인만 못 한다. 반려는 정리 목적의 반려라 할 수 있다(ADR-0120 결정 5).
-  adminMarketJudgementCompensationRegistrantNote:
-    '지급한 판정을 등록한 관리자는 이 보상을 승인할 수 없습니다. 반려는 할 수 있습니다.',
   adminMarketJudgementCompensationPaid: '지급한 보상',
   adminMarketJudgementCompensationPaidSummary: '대상 계정 {n}개 중 {m}개 지급 · 총 {coin}',
   adminMarketJudgementCompensationClosedUnpaid: '탈퇴로 지급 못 함 {n}개',
   adminMarketJudgementCompensationApprovedBy: '승인한 관리자',
   adminMarketJudgementCompensationDecisionReason: '결정 사유',
   adminMarketJudgementCompensationDecisionReasonHint: '관리자에게만 보입니다. 1~500자로 적습니다.',
-  adminMarketJudgementCompensationRecipients: '대상 계정',
   adminMarketJudgementCompensationRecipientsShow: '대상 계정 보기',
   adminMarketJudgementCompensationRecipientsHide: '대상 계정 닫기',
   adminMarketJudgementCompensationRecipientsEmpty: '대상 계정이 없습니다.',
@@ -2888,21 +2735,15 @@ export const copy = {
     '이 사건의 보상은 이미 지급했습니다. 화면을 새로 고쳐 주세요.',
   errMarketJudgementCompensationNone: '더 받을 계정이 없어 보상할 대상이 없습니다.',
   errMarketJudgementCompensationStale:
-    '요청한 뒤 대상 계정이나 금액이 달라졌습니다. 이 요청을 반려하고 다시 요청해 주세요.',
+    '요청한 뒤 대상 계정이나 금액이 달라졌습니다. 이 요청을 반려하거나 철회하고 다시 요청해 주세요.',
   errMarketJudgementCompensationBlocked:
     '원장 확인 필요 계정이 있어 승인할 수 없습니다. 대상 계정 보기에서 확인하고 대사 정정으로 고친 뒤 다시 승인해 주세요.',
-  errMarketJudgementCompensationRegistrant:
-    '지급한 판정을 등록한 관리자는 이 보상을 승인할 수 없습니다.',
-  errMarketJudgementCompensationRequester:
-    '내가 요청한 보상은 다른 관리자가 승인하거나 반려합니다.',
-  errMarketJudgementCompensationNoDecider:
-    '이 보상을 승인할 다른 관리자가 없습니다. 요청한 관리자, 지급한 판정을 등록한 관리자, 이해충돌이 있는 관리자는 승인할 수 없습니다.',
   errMarketJudgementCompensationUnknown: '이 시장의 보상 요청이 아닙니다. 화면을 새로 고쳐 주세요.',
   errMarketJudgementCompensationReason: '요청 사유를 1~500자로 입력해 주세요.',
   errMarketJudgementCompensationUserReason: '회원에게 보일 사유를 1~500자로 입력해 주세요.',
   // 검토 대기 표의 보상 승인 줄(ADR-0166 T13: 사건 검토와 한 표, 요청 시각 순).
   adminMarketJudgementCompensationQueueIntro:
-    '보상 요청도 이 표에서 기다립니다. 요청하지 않았고 지급한 판정을 등록하지도 않은 관리자가 시장 상세에서 보상 승인합니다. 보상 반려는 요청한 관리자가 아니면 할 수 있습니다.',
+    '보상 요청도 이 표에서 기다립니다. 시장 상세에서 대상 계정과 금액을 확인하고 보상 승인하거나 반려합니다.',
   adminMarketJudgementCompensationQueueColKind: '종류',
   adminMarketJudgementCompensationQueueKindIncident: '사건 검토',
   adminMarketJudgementCompensationQueueKindCompensation: '보상 승인',
@@ -2922,6 +2763,8 @@ export const copy = {
   marketJudgementAt: '판정 예정',
   marketFinalCheckBy: '최종 확인 기한',
   marketCoreRules: '핵심 규칙',
+  marketAllRules: '전체 규칙·출처 보기',
+  marketVoidRules: '무효(VOID) 지급 기준 보기',
   marketJudgementSource: '판정 출처',
   marketPayoutCriteria: '지급·정산 기준',
   marketPayoutPerContract: '결과별 1계약 지급액',
@@ -2938,6 +2781,7 @@ export const copy = {
   marketPayoutPaidLogin: '로그인하면 이 시장의 내 지급액을 확인할 수 있습니다.',
   marketPayoutPaidEmpty: '이 시장의 내 지급액 기록이 없습니다.',
   marketPayoutPaidNote: '계약별 지급 내역은 내 포지션에서 확인하세요.',
+  marketPayoutWallet: '지갑에서 보기',
   marketPayoutCancelled: '취소된 시장에는 지급액이 없습니다.',
   marketPayoutUnavailable: '지급 정보를 확인할 수 없습니다. 내 포지션에서 다시 시도해 주세요.',
   marketCorrectContract: '정답 계약당',
@@ -2958,13 +2802,12 @@ export const copy = {
   eventCreated: '생성',
   eventOpened: '열림',
   eventClosed: '마감',
-  // 판정(#152): 다른 관리자가 승인하면 거래 마감 → 잠정 결과(provisional, 행위자는 승인한 관리자; 판정 버전,
+  // 판정(#152): 승인하면 거래 마감 → 잠정 결과(provisional, 행위자는 승인한 관리자; 판정 버전,
   // 결과, 이의 기한), 이의 기한이 지나면 워커가 잠정 결과 → 결과 확정(resolved; 판정 버전, 결과 — 판정 이의가
   // 잡아 두었으면 마지막 기각 뒤, #175, 행위자 없음). 판정 정정(#176)의 승인은 상태를 바꾸지 않는 '판정 정정'
   // 하나를 남긴다(행위자는 승인한 관리자; 이전 → 새 판정 버전과 결과, 새 이의 기한, 정정으로 종결한 판정 이의의
   // 수). 판정 지연 기록(#142)도 상태를 바꾸지 않는 '판정 지연 기록' 하나를 남긴다(행위자는 기록한 관리자;
-  // 지연 사유, 다음 검토 시각, 기록 당시의 상태와 판정 버전). #152 전의
-  // 결과 확정 기록은 관리자 한 명이 바로 확정한 판정이다(결과, 메모, 근거 URL). 워커가 결과 확정 → 지급
+  // 지연 사유, 다음 검토 시각, 기록 당시의 상태와 판정 버전). 워커가 결과 확정 → 지급
   // 중으로 옮기고(settling) 지급 중 → 지급 완료로 끝낸다(finalized). 이름은 그 상태의 라벨을 따른다
   // (ADR-0093 결정 1의 12, #174).
   eventProvisional: '잠정 결과 공개',
@@ -2976,12 +2819,10 @@ export const copy = {
   eventClosedDisputes: '정정으로 종결한 판정 이의',
   eventJudgementDelayRecorded: '판정 지연 기록',
   eventNextReviewAt: '다음 검토 시각',
-  eventResolveNote: '메모',
-  eventResolveEvidence: '근거 URL',
   eventSettling: '지급 시작',
   eventFinalized: '지급 완료',
   // 초안의 규칙 수정(#23). 개장 뒤의 규칙은 보충(#80)으로만 바뀌고, 그 승인이 '규칙 보충' 하나를 남긴다:
-  // 만든 버전, 바뀐 항목, 사유. 행위자는 승인한 관리자고, 요청한 관리자는 보충 기록이 보인다.
+  // 만든 버전, 바뀐 항목, 사유. 행위자는 승인한 관리자고, 요청은 보충 기록이 보인다.
   eventRulesEdited: '규칙 수정',
   eventRulesSupplemented: '규칙 보충',
   eventRulesVersion: '규칙 버전',
@@ -2997,24 +2838,19 @@ export const copy = {
   // 결과 선공개 의심 보류와 해제(#406, M15-D12): 상태는 그대로, 행위자는 건·푼 관리자.
   eventKnownResultHoldSet: '결과 선공개 의심 보류',
   eventKnownResultHoldReleased: '결과 선공개 의심 보류 해제',
-  // 시드 개장 예정 (ADR-0210): 시드가 아무도 손대지 않은 자기 초안을 개장 예정으로 공개한 기록(초안 → 개장
-  // 예정, 행위자는 시드 관리자)과, 거래 마감 시각에 워커가 시드 개장 예정 시장을 초안으로 내린 기록(개장
-  // 예정 → 초안, 행위자 시스템, 알림 없음). 시드 목록이 넣은 시장은 '생성' 하나가 곧바로 개장 예정이다.
-  eventSeedScheduled: '시드 개장 예정 공개',
-  eventSeedWithdrawn: '시드 개장 예정 내림',
   // 가격 보호 폭 변경(#119): 상태는 그대로이고, 이전·이후 폭과 사유를 보인다(행위자는 바꾼 관리자).
   eventPriceProtectionChanged: '가격 보호 폭 변경',
   // 거래 일시 중단(#114): 일시 중단(거래 중 → 거래 일시 중단, 행위자는 멈춘 관리자; 사유와 조기 결과의 공개
-  // 시각), 재개(→ 거래 중, 행위자는 승인한 관리자; 검토 결과), 그리고 승인한 조기 마감은 마감 기록(closed)에
-  // source 'early_close'로 남아 '조기 마감'으로 보인다. 요청한 관리자는 일시 중단 기록이 보인다.
+  // 시각), 재개(→ 거래 중, 행위자는 재개한 관리자; 검토 결과), 그리고 조기 마감은 마감 기록(closed)에 source
+  // 'early_close'로 남아 '조기 마감'으로 보인다.
   eventPaused: '일시 중단',
   eventResumed: '재개',
   eventEarlyClosed: '조기 마감',
   eventSystem: '시스템',
-  // 시장 취소(#20): 거래 마감 시각에 워커가(행위자 시스템), 승인한 조기 마감이(행위자는 승인한 관리자) 사람
-  // 계정이 낀 체결을 하나도 찾지 못하면 마감 대신 취소로 옮기고, 개장 예정 시장은 요청하지 않은 관리자가 승인한
-  // 취소 요청으로 취소된다. 이름은 그 상태의 라벨을 따르고, 경로·시각·사유(자동 취소는 시스템 문장, 운영자
-  // 취소는 요청 사유)와 조기 마감의 검토 결과를 보인다.
+  // 시장 취소(#20): 거래 마감 시각에 워커가(행위자 시스템), 조기 마감이(행위자는 조기 마감한 관리자) 사람
+  // 계정이 낀 체결을 하나도 찾지 못하면 마감 대신 취소로 옮기고, 개장 예정 시장은 관리자가 취소한다. 이름은 그
+  // 상태의 라벨을 따르고, 경로·시각·사유(자동 취소는 시스템 문장, 운영자 취소는 관리자가 적은 사유)와 조기
+  // 마감의 검토 결과를 보인다.
   eventCancelled: '취소',
   eventCancelSource: '취소 경로',
   eventCancelSourceJob: '거래 마감',
@@ -3079,7 +2915,7 @@ export const copy = {
   adminMarketNewsHintEditableTail:
     '인 시장에 거래 마감 전까지 넣고 고치고 삭제할 수 있습니다. 마감 뒤에는 넣거나 고치거나 삭제할 수 없고, 넣은 소식은 그대로 보입니다.',
   adminMarketNewsHintNoEffect:
-    '소식은 시장의 상태·가격·차트·판정을 바꾸지 않고, 판정의 출처가 아닙니다. 사유와 다른 관리자의 승인은 받지 않습니다.',
+    '소식은 시장의 상태·가격·차트·판정을 바꾸지 않고, 판정의 출처가 아닙니다. 사유를 적거나 승인을 받지 않아도 바로 반영됩니다.',
   adminMarketNewsEmpty: '넣은 소식이 없습니다.',
   adminMarketNewsTitle: '제목',
   adminMarketNewsSourceName: '출처 이름',
@@ -3115,7 +2951,7 @@ export const copy = {
   errMarketNewsGone: '이미 삭제된 소식입니다. 목록을 다시 읽었습니다.',
   // 관리자 주제 (#81, ADR-0088; #409, ADR-0230): 만들기·고치기(주소·이름·소개·기간), 시장 넣기·빼기(제목으로
   // 찾기), 공지 쓰기·고치기·숨기기, 공개·비공개 전환. 지우는 기능은 없다(ADR-0069 결정 4의 #81 '공개 뒤',
-  // 공지는 오너 결정 2026-10-19). 담당자와 시각만 기록에 남고 사유와 다른 운영자의 승인은 받지 않는다
+  // 공지는 오너 결정 2026-10-19). 담당자와 시각만 기록에 남고 사유와 승인은 받지 않는다
   // ('기록·승인'). 시각은 한국 시간으로 본다(ADR-0063). 회원과 관리자 화면에 모두 '주제'를 쓴다(M15-D3, #445).
   // 주소(/admin/themes, /themes/…)와 API 경로는 그대로다.
   adminThemes: '주제',
@@ -3251,7 +3087,7 @@ export const copy = {
   // 관리자 카테고리 (#17, ADR-0093 결정 2 #172 1항, 결정 3의 #17 행): 상위·하위 두 단계를 더하고, 이름을
   // 바꾸고, 같은 묶음 안에서 순서를 옮기고(새 카테고리는 맨 뒤), 숨기거나 다시 보이게 한다. 지우지 않는다.
   // 주소(slug)는 만들 때 정하고 바꾸지 않는다(#17 구현의 선택). 바꿀 때마다 담당자·시각·전후 값이 기록에
-  // 남고 사유와 다른 운영자의 승인은 받지 않는다. 숨긴 카테고리는 새 시장 입력·탐색·관심 카테고리 선택에서
+  // 남고 사유와 승인은 받지 않는다. 숨긴 카테고리는 새 시장 입력·탐색·관심 카테고리 선택에서
   // 빠지고 기존 시장은 그대로 갖는다. 상위를 숨기면 하위도 함께 빠진다.
   adminCategories: '카테고리',
   adminCategoriesHint:
@@ -3304,10 +3140,10 @@ export const copy = {
   adminCategoryErrOrder:
     '그사이 카테고리 목록이 바뀌어 순서를 바꾸지 못했습니다. 다시 읽은 목록에서 옮겨 주세요.',
   // 자동 생성 허용과 범위 설명 (#407, ADR-0229; 추가 기획안 §2.1, M15-D1·D6·Q6): 카테고리마다 자동 생성이
-  // 그 카테고리를 쓸지(0095 전에 있던 카테고리와 새로 만든 카테고리는 꺼짐, 새 DB·재초기화의 시드 다섯은 켜짐 —
+  // 그 카테고리를 쓸지(새로 만든 카테고리는 꺼짐, 새 DB·재초기화의 시드 다섯은 켜짐 —
   // ADR-0231. 그래서 안내는 새로 만든 것만 말한다 — 재초기화 앞뒤에 모두 맞게)와 그 카테고리가
   // 다루는 주요 대상. 관리자 한 명이 사유 없이 켜고 끄고 고치며, 바꿀 때마다 담당자·시각·전후 값이 변경 기록에
-  // 남는다(다른 카테고리 쓰기와 같다). 회원 화면에는 없다. 아직 생성기가 없어 켜도 바로 바뀌는 것은 없다.
+  // 남는다(다른 카테고리 쓰기와 같다). 회원 화면에는 없다. 수집과 초안 생성은 켠 카테고리만 읽는다.
   // 스포츠(주소 sports와 그 하위, M15-D1)는 켤 수 없다 — 줄에 '자동 생성 제외(스포츠)'가 보이고 켜기 단추가 없다.
   adminCategoriesHintAutoGeneration:
     '자동 생성 허용은 카테고리마다 켜고 끕니다. 새로 만든 카테고리는 꺼진 채로 시작하고, 숨긴 카테고리·숨긴 상위 아래의 카테고리·보이는 하위 카테고리가 있는 상위 카테고리는 켜 두어도 자동 생성이 쓰지 않습니다. 스포츠(주소 sports와 그 하위 카테고리)는 이번 초기 자동 생성 범위에서 빠져 켤 수 없습니다.',
@@ -3331,19 +3167,21 @@ export const copy = {
   adminCategoryErrAutoGenerationSports:
     '스포츠 카테고리는 이번 초기 자동 생성 범위에서 빠져 자동 생성을 켤 수 없습니다.',
   // 허용 출처와 관심 키워드 (#434, ADR-0233; 추가 기획안 §1·§9, M15-Q3·D36·D7): 수집이 읽을 출처(공식 기관·
-  // 언론·통신사의 호스트에서 읽는 수집 주소 하나, RSS 또는 API — 한 호스트에 여럿)와 찾을 키워드. 관리자 한
+  // 언론·통신사의 호스트에 있는 RSS 수집 주소 하나 — 한 호스트에 여럿)와 찾을 키워드. 관리자 한
   // 명이 사유 없이 더하고 고치고 끄고 다시 켜며, 바꿀 때마다 담당자·시각·전후 값이 기록에 남는다. 지우지
-  // 않는다. 새로 더한 것은 켜진 채로 시작하고 시드의 제안 목록은 꺼진 채로 들어 있다 — 오너가 목록을 확인한
-  // 뒤 켠다(M15-Q3). 언론과 API로 읽는 통신사는 수집하지 않고 통신사 출처는 하나만 켠다(M15-Q3, I-16).
+  // 않는다. 새로 더한 것은 켜진 채로 시작하고 시드의 제안 목록은 꺼진 채로 들어 있다 — 관리자가 목록을 확인한
+  // 뒤 켠다(M15-Q3). 언론은 수집하지 않고 통신사 출처는 하나만 켠다(M15-Q3, I-16).
   // 수집 주소의 키 자리는 {key}다(I-8). 일반 수집과 야간 보관은 수집기가 따로 실행한다(#438).
   adminSourcesHint:
     '수집 주소를 등록하고 켠 출처가 수집 대상입니다. 카테고리를 지정했다면 자동 생성에 쓰는 카테고리여야 합니다. 새 출처는 켜진 상태로 추가됩니다. 수집을 중단하려면 출처를 꺼 주세요.',
   adminSourcesHintQ3:
-    '공식 기관의 RSS·API와 통신사 한 곳의 RSS만 수집합니다(M15-Q3). 언론과 통신사 API는 목록에만 둘 수 있습니다. 통신사 출처는 한 번에 하나만 켤 수 있습니다.',
+    '공식 기관과 통신사 한 곳의 RSS만 수집합니다. 언론은 목록에만 둘 수 있습니다. 통신사 출처는 한 번에 하나만 켤 수 있습니다.',
   adminSourcesSchedule:
-    '한국 시간(KST) 기준으로 08:00부터 23:00까지 15분마다 일반 수집을 합니다. 00:00부터 07:00까지는 매시 정각에 야간 보관을 켠 공식 기관의 자료만 저장합니다. 통신사 RSS는 야간 보관을 켜도 제외됩니다. 수집 알림은 보내지 않습니다.',
+    '한국 시간(KST) 기준으로 08:00부터 23:00까지 15분마다 일반 수집을 합니다. 00:00부터 07:00까지는 매시 정각에 야간 보관을 켠 공식 기관의 자료만 저장합니다. 통신사 RSS는 야간 보관을 켜도 제외됩니다. 당직 관리자가 있는 주요 일정이 대응 중이면 이때 기사 사용을 승인한 출처도 읽고, 그 일정과 맞는 기사만 분류합니다. 수집이 연속으로 실패하거나 예상 갱신 간격이 지나도록 새 글이 없으면 관리자에게 알립니다.',
+  adminSourcesHintRun:
+    "'건너뜀'은 본문이나 날짜, 주소가 없거나 잘못되어 쓰지 못한 글의 수입니다. 나머지 글은 최신 100건까지 저장합니다.",
   adminSourcesHintSuggested:
-    "'제안'은 시드 시장이 인용한 공식 기관과 통신사 한 곳으로 만든 초기 목록입니다. 꺼진 채로 들어 있고, 오너가 목록을 확인한 뒤 수집 주소를 넣고 켭니다. 읽는 방식과 예상 갱신 간격은 제안값입니다.",
+    "'제안'은 시드 시장이 인용한 공식 기관과 통신사 한 곳으로 만든 초기 목록입니다. 꺼진 채로 들어 있습니다. 목록을 확인한 뒤 기관의 RSS 주소를 수집 주소에 넣고 켜 주세요. 예상 갱신 간격은 제안값입니다.",
   adminSourcesEmpty: '출처가 없습니다.',
   adminSourceCreate: '출처 추가',
   adminSourceCreated: '출처를 추가했습니다.',
@@ -3357,12 +3195,9 @@ export const copy = {
   adminSourceKindOfficial: '공식 기관',
   adminSourceKindPress: '언론',
   adminSourceKindWire: '통신사',
-  adminSourceMethod: '읽는 방식',
-  adminSourceMethodRss: 'RSS',
-  adminSourceMethodApi: 'API',
   adminSourceFeedUrl: '수집 주소',
   adminSourceFeedUrlHint:
-    '이 출처의 도메인이나 하위 도메인에 있는 RSS·API의 HTTP 또는 HTTPS 주소를 입력하세요. 모든 관리자가 주소를 볼 수 있고 변경 기록에도 남습니다. 저장할 때는 접속하지 않습니다. 비워 두면 수집하지 않습니다.',
+    '이 출처의 도메인이나 하위 도메인에 있는 RSS의 HTTP 또는 HTTPS 주소를 입력하세요. 모든 관리자가 주소를 볼 수 있고 변경 기록에도 남습니다. 저장할 때는 접속하지 않습니다. 비워 두면 수집하지 않습니다.',
   adminSourceFeedUrlKeyHint:
     '인증 키나 비밀번호는 입력하지 마세요. 키가 필요하면 HTTPS 주소에서 경로 한 칸이나 serviceKey 같은 매개변수의 값 전체를 {key}로 한 번만 표시하세요.',
   adminSourceId: '출처 ID',
@@ -3381,15 +3216,28 @@ export const copy = {
   adminSourceNight: '공식 기관 자료 야간 보관(00:00~07:00 매시 정각, KST)',
   adminSourceNightOn: '야간 보관 허용',
   adminSourceNightOff: '야간 보관 제외',
+  adminSourceLastRun: '마지막 수집',
+  adminSourceNeverRead: '아직 없음',
+  adminSourceRunItems: '읽은 글',
+  adminSourceRunSkipped: '건너뜀',
+  adminSourceRunUnit: '건',
+  adminSourceRunFailed: '실패',
+  adminSourceRunDisabled: '읽지 않음',
+  adminSourceRunIneligible: '수집 조건이 바뀜',
+  adminSourceFailureUnsafeUrl: '쓸 수 없는 주소',
+  adminSourceFailureUnavailable: '접속 오류',
+  adminSourceFailureTimeout: '시간 초과',
+  adminSourceFailureTooLarge: '너무 큰 응답',
+  adminSourceFailureInvalidContent: '쓸 수 있는 글이 없는 응답',
+  adminSourceFailureMissingKey: '인증 키 설정 없음',
+  adminSourceFailurePersistence: '저장 오류',
   adminSourceSuggestedTag: '제안',
   adminSourceSeeded: '시드의 제안 목록(관리자 기록 없음)',
   adminSourceEnableTitle: '출처를 켭니다',
   adminSourceEnableBody:
     '켜면 수집 주소가 있고 허용 범위와 카테고리 조건에 맞는 출처를 정해진 시각에 수집합니다. 언제든 다시 끌 수 있고, 켜고 끈 것은 기록에 남습니다. 계속할까요?',
-  adminSourceEnableOutsideQ3:
-    '언론이나 API로 읽는 통신사는 허용 출처(M15-Q3) 밖이라 켜도 수집하지 않습니다. 오너가 정할 때까지 그대로입니다.',
-  adminSourceEnableSuggested:
-    '제안 목록의 출처입니다. 오너가 허용 출처 초기 목록을 확인한 뒤에 켭니다(M15-Q3).',
+  adminSourceEnableOutsideQ3: '언론은 허용한 출처가 아니어서 켜도 수집하지 않습니다.',
+  adminSourceEnableSuggested: '제안 목록의 출처입니다. 이름과 수집 주소를 확인한 뒤에 켜 주세요.',
   adminSourceEnableNoFeedUrl:
     '수집 주소가 없어 켜도 수집하지 않습니다. 고치기에서 주소를 넣어 주세요.',
   adminSourceEnabled: '출처를 켰습니다.',
@@ -3406,9 +3254,9 @@ export const copy = {
   adminSourceErrFeedUrlCredential:
     '수집 주소에서 인증 키나 비밀번호를 지워 주세요. 키가 필요하면 HTTPS 주소에 {key}만 표시하고 수집기에 키를 따로 등록하세요.',
   adminSourceErrFeedUrlDomain:
-    '수집 주소는 이 출처의 도메인이나 그 하위 도메인에 있어야 합니다. 다른 호스트에서 읽는 API라면 그 호스트를 도메인으로 출처를 새로 더해 주세요 — 한 호스트에 수집 주소마다 출처를 둘 수 있습니다.',
+    '수집 주소는 이 출처의 도메인이나 그 하위 도메인에 있어야 합니다. 다른 호스트의 RSS라면 그 호스트를 도메인으로 출처를 새로 추가해 주세요. 한 호스트에 수집 주소마다 출처를 둘 수 있습니다.',
   adminSourceErrWireTaken:
-    '켜진 통신사 출처가 이미 있습니다. 통신사 출처는 하나만 켤 수 있으니(M15-Q3) 그 출처를 먼저 꺼 주세요.',
+    '켜진 통신사 출처가 이미 있습니다. 통신사 출처는 하나만 켤 수 있으니 그 출처를 먼저 꺼 주세요.',
   adminSourceErrInterval: '예상 갱신 간격은 15분부터 366일까지의 정수로 입력해 주세요.',
   adminKeywordsHint:
     '일반 수집 때 제목과 본문에서 켜진 관심 키워드를 찾아 일치하는 글 수를 셉니다. 키워드가 없는 글도 저장합니다. 야간 보관 때는 키워드를 찾지 않습니다. 카테고리가 없거나 자동 생성에 쓰는 카테고리인 키워드만 사용합니다. 출처와 키워드에 모두 카테고리가 있으면 서로 같아야 합니다. 글자를 바꾸려면 기존 키워드를 끄고 새로 추가하세요.',
@@ -3431,7 +3279,7 @@ export const copy = {
     '어느 카테고리든 고를 수 있지만, 자동 생성에 쓰지 않는 카테고리(자동 생성 허용 꺼짐, 숨김, 보이는 하위 카테고리가 있음, 스포츠)인 동안은 수집 대상이 아닙니다.',
   adminCollectionCollected: '수집 대상',
   adminCollectionDisabled: '꺼짐',
-  adminCollectionOutsideQ3: '허용 범위 밖(M15-Q3)',
+  adminCollectionOutsideQ3: '허용 범위 밖',
   adminCollectionNoFeedUrl: '수집 주소 없음',
   adminCollectionBadFeedUrl: '쓸 수 없는 수집 주소',
   adminCollectionCategoryUnused: '자동 생성에 쓰지 않는 카테고리',
@@ -3440,9 +3288,9 @@ export const copy = {
 
   // --- admin: 운영 캘린더 (#435, M15-D7) ---
   adminCalendarHint:
-    '한국 시간(KST) 기준으로 시작 시각부터 종료 시각 직전까지가 일정에 해당합니다.',
+    '한국 시간(KST) 기준입니다. 대응 시작 시각부터 종료 시각 전까지 나온 관련 기사를 주요 일정으로 우선 처리합니다. 같은 카테고리의 기사 가운데 키워드가 들어간 기사가 관련 기사입니다. 키워드를 비우면 일정 제목이 들어간 기사와 연결한 출처의 기사가 관련 기사입니다.',
   adminCalendarDutyHint:
-    '담당 관리자를 한 명 이상 선택해 주세요. 선택한 관리자가 이 일정의 야간 당직을 맡습니다.',
+    '담당 관리자를 한 명 이상 선택해 주세요. 선택한 관리자가 대응 시작 시각부터 종료 시각 전까지 야간 당직을 맡습니다. 야간에는 당직이 있는 일정의 기사로만 초안을 만듭니다.',
   adminCalendarCreate: '일정 등록',
   adminCalendarList: '등록한 일정',
   adminCalendarEmpty: '등록한 일정이 없습니다.',
@@ -3450,6 +3298,9 @@ export const copy = {
   adminCalendarCategory: '카테고리 선택',
   adminCalendarStart: '시작 시각 (KST, 포함)',
   adminCalendarEnd: '종료 시각 (KST, 제외)',
+  adminCalendarRespond: '대응 시작 시각',
+  adminCalendarRespondHint:
+    '이때부터 관련 기사를 우선 처리합니다. 시작 시각을 넣으면 14일 전으로 채워지고, 바꿀 수 있습니다.',
   adminCalendarMemo: '메모',
   adminCalendarKeywordsHint: '한 줄에 하나씩, 각 40자까지 최대 30개를 입력할 수 있습니다.',
   adminCalendarSources: '관련 출처',
@@ -3475,6 +3326,7 @@ export const copy = {
   adminCalendarErrCategory: '카테고리를 선택해 주세요.',
   adminCalendarErrStart: '시작 날짜와 시각을 입력해 주세요.',
   adminCalendarErrEnd: '종료 날짜와 시각을 시작 시각보다 늦게 입력해 주세요.',
+  adminCalendarErrRespond: '대응 시작 날짜와 시각을 시작 시각과 같거나 이르게 입력해 주세요.',
   adminCalendarErrMemo: '메모는 1,000자 이하로 입력해 주세요.',
   adminCalendarErrKeywords:
     '서로 다른 키워드를 한 줄에 하나씩, 각 40자 이내로 최대 30개까지 입력해 주세요.',
@@ -3577,13 +3429,19 @@ export const copy = {
   adminIssueCollectionPartial: '일부 기사만 수집했습니다. 수집한 기사의 결과를 확인해 주세요.',
   adminIssuePartlyFinished: '일부 완료',
   adminIssueArchivePending:
-    '보관한 기사입니다. 운영 시간에 출처에서 본문을 다시 확인한 뒤 분류합니다.',
+    '아직 분류하지 못한 기사입니다. 다음 운영 시간 수집에서 본문을 확인한 뒤 분류합니다.',
   adminIssueUnavailable: '수집 또는 초안 생성에 필요한 설정을 확인해 주세요.',
   adminIssueDraftFailed: '초안 생성에 실패했습니다.',
+  adminIssueDraftRetry: '초안 다시 만들기',
+  adminIssueDraftRetryHint:
+    '다시 만들기를 요청하면 다음 수집에서 초안을 한 번 더 만듭니다. 이 이슈의 기사가 전송을 승인한 출처의 피드에 남아 있어야 합니다. 모두 빠졌다면 새 기사가 수집될 때 만들거나, 시장을 직접 만들어 주세요.',
+  adminIssueDraftRetryWaiting: '{at}에 다시 만들기를 요청했습니다. 다음 수집에서 초안을 만듭니다.',
+  adminIssueDraftRetrySaved: '초안을 다시 만들도록 요청했습니다.',
   adminIssueBudgetBlocked: '사용 한도에 도달했습니다.',
   adminIssueNoApprovedArticle: 'Claude에 전송할 수 있는 기사가 없습니다.',
   adminIssueExpired: '요청 처리 시간이 지났습니다. 필요하면 다시 요청해 주세요.',
-  adminIssueOutsideHours: '초안을 생성할 수 있는 시간이 아닙니다.',
+  adminIssueOutsideHours:
+    '지금은 초안을 만들 수 있는 시간이 아닙니다. 야간에는 당직이 있는 일정의 기사만 초안을 만듭니다.',
   adminIssueReviewRequired: '근거를 검토하고 이슈 단계를 확인해 주세요.',
   adminIssueSameQuestion: '같은 질문일 수 있는 기존 시장을 먼저 검토해 주세요.',
   adminIssueResultKnown: '이미 공식 발표가 있었거나 결과가 정해져 초안을 만들지 않습니다.',
@@ -3673,7 +3531,7 @@ export const copy = {
   errMarketLeadCloseUndecided:
     '선행 마감 간격(출시 설정)이 미정이라 발표 예정 시각에 맞춘 마감을 검사할 수 없습니다. 간격을 정한 뒤 다시 저장해 주세요.',
   // 거래 중인 시장 (#172 14항, 오너 답 A2): 마감은 늦추기만 하고(앞당기는 것은 조기 마감: 거래를 일시
-  // 중단한 뒤 다른 관리자가 승인한다, #114·오너 답 Q2), 예정 개장·예정 판정 시각은 바꾸지 않는다.
+  // 중단한 뒤 한다, #114·오너 답 Q2), 예정 개장·예정 판정 시각은 바꾸지 않는다.
   errMarketCloseEarlier:
     '거래 중인 시장의 거래 마감 시각은 앞당길 수 없습니다. 일찍 끝내려면 거래를 일시 중단한 뒤 조기 마감하세요.',
   errMarketTimeFixed: '거래 중인 시장에서는 바꿀 수 없습니다.',
@@ -3700,17 +3558,13 @@ export const copy = {
   paymentStatusRefunding: '환불 처리 중',
   paymentStatusRefunded: '환불됨',
   adminNoAuditFailures: '감사 실패가 없습니다.',
-  auditKindLedgerMismatch: '원장·잔고 불일치',
 
   // --- admin: release settings (#170, ADR-0055, docs/SETTINGS.md) ---
   // 상태 이름(미정·설계 제안·시험값·승인됨)은 @buddha/shared의 RELEASE_SETTING_STATUS_LABELS다.
   // 바꾼 값의 적용 시점은 오너 결정(2026-10-13): 바꾼 뒤 시작하는 일에만.
   adminReleaseSettings: '출시 설정',
   adminReleaseSettingsIntro:
-    '시뮬레이션이나 운영 승인으로 정하는 값입니다. 각 항목에서 변경 승인 규칙을 확인하세요. 변경 기록에는 사유·작업자·시각·전후 값과 승인 인원이 남습니다. 봇 주문 시간 설정을 바꾸면 기존 봇 주문이 취소될 수 있습니다.',
-  // Claude changes are the sole exception to the common approval rule (#432, ADR-0237).
-  adminReleaseSettingsApprovedRule:
-    'Claude 설정은 관리자 한 명이 사유를 적어 승인할 수 있습니다. 나머지 항목을 승인됨으로 바꾸려면 다른 관리자의 승인이 필요합니다.',
+    '시뮬레이션이나 운영 판단으로 정하는 값입니다. 관리자 한 명이 사유를 적어 바꾸면 바로 반영됩니다. 변경 기록에는 사유·작업자·시각·전후 값이 남습니다. ‘출시 값 적용 중’ 표시가 있는 항목은 관리자가 바꾸기 전까지 출시 값을 승인된 값으로 씁니다. 봇 주문 시간 설정을 바꾸면 기존 봇 주문이 취소될 수 있습니다.',
   adminReleaseSettingUndecidedHint: '값이 아직 정해지지 않았습니다.',
   adminReleaseSettingProposalHint: '기획의 설계 제안 값입니다. 승인된 값이 아닙니다.',
   adminReleaseSettingTestHint:
@@ -3724,23 +3578,34 @@ export const copy = {
   adminReleaseSettingValue: '값',
   adminReleaseSettingUnit: '단위',
   adminReleaseSettingLastChange: '마지막 변경',
+  adminReleaseSettingLaunchBadge: '출시 값 적용 중',
+  adminReleaseSettingLaunchValue: '출시 값',
+  adminReleaseSettingNoLaunchValue: '없음',
   adminReleaseSettingEdit: '변경',
   adminReleaseSettingEditTitle: '출시 설정을 바꿉니다',
   adminReleaseSettingStatus: '상태',
   adminReleaseSettingValueTextHint: '입력한 글자 그대로 저장됩니다.',
-  adminReleaseSettingValueJsonHint: '숫자·참거짓·목록은 JSON으로 입력합니다. 예: 24, true, [1, 2]',
+  adminReleaseSettingValueJsonHint: '숫자나 목록을 다음과 같은 형식으로 입력합니다. 예: 24, [1, 2]',
+  // 참거짓 항목의 값: 고르는 칸과 목록·변경 기록이 같은 말을 쓴다.
+  adminReleaseSettingTrue: '참',
+  adminReleaseSettingFalse: '거짓',
   adminReleaseSettingValueFormat: '입력 형식',
   adminReleaseSettingValueUndecided: '미정으로 두면 값을 지웁니다.',
   adminReleaseSettingReason: '변경 사유',
   adminReleaseSettingReasonHint:
-    '근거 ADR 번호를 적어 주세요. 변경 기록에 작업자·시각·전후 값과 함께 남습니다.',
+    '바꾸는 이유를 적어 주세요. 변경 기록에 작업자·시각·전후 값과 함께 남습니다.',
   adminReleaseSettingApplyNotice:
     '바꾼 값은 바꾼 뒤 시작하는 일에만 적용됩니다. 이미 진행 중인 일은 시작할 때 읽은 값을 그대로 씁니다.',
   adminReleaseSettingTimingWarning:
-    '이 설정을 승인하거나 승인된 값을 변경·해제하면 M15 운영 규칙이 적용된 시장의 기존 봇 주문이 취소됩니다. 숫자가 같아도 승인 상태가 바뀌면 대기 순서를 잃습니다. 재계산 후 새 주문을 낼 때까지 봇 호가가 없을 수 있습니다.',
-  adminReleaseSettingSubmit: '저장',
+    '값을 정하거나 바꾸거나 미정으로 되돌리면 운영 중인 모든 시장의 봇 주문이 취소됩니다. 재계산 후 새 주문을 낼 때까지 봇 호가가 없을 수 있습니다. 상태만 바꾸면 기존 주문은 그대로입니다.',
+  adminReleaseSettingNext: '다음',
+  adminReleaseSettingBack: '뒤로',
+  adminReleaseSettingReview: '변경 내용 확인',
+  // 주문 접수(order.accepting)를 참으로 바꿀 때만 확인 단계에 보인다.
+  adminReleaseSettingOpensIntake: '적용하면 회원과 봇의 새 주문을 바로 받습니다.',
+  adminReleaseSettingSubmit: '변경 적용',
   adminReleaseSettingSaved: '출시 설정을 바꿨습니다.',
-  // 지금 상태·값과 같은 변경은 거절한다(오너 결정 #170). 저장 버튼 옆과 서버 거절의 알림.
+  // 지금 상태·값과 같은 변경은 거절한다(오너 결정 #170). 다음 버튼 옆과 서버 거절의 알림.
   adminReleaseSettingUnchanged: '바뀐 내용이 없습니다.',
   adminReleaseSettingChanges: '변경 기록',
   adminReleaseSettingChangesEmpty: '변경 기록이 없습니다.',
@@ -3748,118 +3613,43 @@ export const copy = {
   adminReleaseSettingChangeReason: '사유',
   adminReleaseSettingUnregistered: '등록되지 않은 항목',
 
-  // --- admin: release setting approvals (#331, ADR-0175; owner answers 331-1…331-7) ---
-  // 항목 줄의 '변경 승인' 한 줄: 묶음과 1인 방향.
-  adminReleaseSettingApprovalLabel: '변경 승인',
-  adminReleaseSettingRuleObservation: '관측 값 · 관리자 한 명이 바로 바꿉니다.',
-  // #411, #424 (M15-Q7): 봇 운영 — 승인됨으로 바꾸는 것 말고는 관리자 한 명이 사유와 함께.
-  adminReleaseSettingRuleBotOperation:
-    '봇 운영 · 관리자 한 명이 사유를 적어 값을 넣거나 바꾸거나 미정으로 돌릴 수 있습니다. 승인됨으로 바꾸려면 다른 관리자의 승인이 필요합니다.',
-  adminReleaseSettingRuleClaude:
-    'Claude 생성 · 관리자 한 명이 사유를 적어 값을 바로 승인하거나 바꾸거나 미정으로 돌릴 수 있습니다.',
-  adminReleaseSettingRuleAutoPause:
-    '즉시 중단 자동화 · 켜기(참)는 관리자 한 명이 바로 적용합니다. 거짓으로 설정하기, 미정으로 되돌리기, 승인됨으로 바꾸기에는 다른 관리자의 승인이 필요합니다.',
-  adminReleaseSettingRuleIntake:
-    '주문 접수 · 닫기(거짓·미정)는 관리자 한 명이 바로, 열기(참)는 승인.',
-  adminReleaseSettingRuleRetention:
-    '보존기간 · 값을 바꾸면 길게든 짧게든 승인, 미정으로 돌리기와 승인됨에서 내리기는 한 명이 바로.',
-  adminReleaseSettingRuleNoDirection:
-    '경제 값 · 값을 바꾸면 방향과 상관없이 승인, 미정으로 돌리기는 한 명이 바로.',
-  adminReleaseSettingRuleDisputeWindow:
-    '경제 값 · 값을 바꾸는 것도 미정으로 돌리는 것도 승인(1,440분이 아닌 값은 새 ADR 먼저).',
-  adminReleaseSettingRuleLower: '경제 값 · 낮추기와 미정으로 돌리기는 한 명이 바로, 그 밖은 승인.',
-  adminReleaseSettingRuleHigher: '경제 값 · 높이기와 미정으로 돌리기는 한 명이 바로, 그 밖은 승인.',
-  adminReleaseSettingRuleRateLimit:
-    '경제 값 · 낮추기와 미정에서 넣기는 한 명이 바로, 높이기와 미정으로 돌리기는 승인.',
-  adminReleaseSettingRuleStage:
-    '위험 단계 · 낮추기와 유효한 세 값을 미정·무효 조합으로 만드는 것(모든 봇 호가 멈춤)은 한 명이 바로, 그 밖은 승인(멈춘 동안의 높이기와 다시 유효하게 하기도).',
-  // 변경 창의 경로 미리보기.
-  adminReleaseSettingPathOne: '바로 반영합니다 — 관리자 한 명의 변경입니다.',
-  adminReleaseSettingPathTwo:
-    '다른 관리자가 승인해야 반영됩니다 — 승인 요청으로 올라가고, 그때까지 값은 그대로입니다.',
-  adminReleaseSettingRequestSubmit: '승인 요청',
-  adminReleaseSettingRequested: '승인 요청을 올렸습니다. 다른 관리자가 승인하면 반영됩니다.',
-  adminReleaseSettingPendingBlocks: '이 항목에는 승인을 기다리는 요청이 있습니다.',
-  adminReleaseSettingApprovedNeedsTwo:
-    '승인됨으로 두면 승인 요청이 됩니다. 바로 반영하려면 시험값이나 설계 제안을 고르세요.',
-  adminReleaseSettingPendingBadge: '승인 대기',
-  // 근거(RELEASE_SETTING_CHANGE_BASES)의 문장.
-  adminReleaseSettingBasisApprovedTarget: '승인됨으로 바꾸는 변경',
-  adminReleaseSettingBasisStatusOnly: '값은 그대로, 상태만 승인됨이 아닌 쪽으로',
-  adminReleaseSettingBasisObservation: '관측 값',
-  adminReleaseSettingBasisBotOperation: '봇 운영 값',
-  adminReleaseSettingBasisClaude: 'Claude 생성 설정',
-  adminReleaseSettingBasisIntakeOpen: '주문 접수 열기',
-  adminReleaseSettingBasisIntakeClose: '주문 접수 닫기',
-  adminReleaseSettingBasisUndecidedStop: '미정으로 돌려 멈추기',
-  adminReleaseSettingBasisUndecidedLoosens: '미정으로 돌리면 제한이 풀림',
-  adminReleaseSettingBasisUndecidedBlocks: '미정으로 돌리면 판정·정산이 막힘',
-  adminReleaseSettingBasisEnterValue: '미정에서 값을 넣는 열기',
-  adminReleaseSettingBasisEnterTightens: '미정에서 값을 넣어 조이기',
-  adminReleaseSettingBasisStageStop: '위험 단계 조합이 미정·무효가 되어 모든 봇 호가 멈춤',
-  adminReleaseSettingBasisStageResume: '위험 단계 조합이 다시 유효해져 모든 봇이 다시 호가',
-  adminReleaseSettingBasisReduce: '줄이는 방향',
-  adminReleaseSettingBasisIncrease: '늘리는 방향',
-  adminReleaseSettingBasisNoDirection: '줄이는 방향이 없는 항목',
-  // '승인 요청' 칸.
-  adminReleaseSettingRequests: '승인 요청',
-  adminReleaseSettingRequestsIntro:
-    '한 관리자가 올린 2인 변경입니다. 요청한 관리자는 철회만 하고, 다른 관리자가 사유를 적어 승인하거나 반려합니다. 승인하면 그때 반영됩니다.',
-  adminReleaseSettingRequestsPendingOnly: '대기만 보기',
-  adminReleaseSettingRequestsEmpty: '승인 요청이 없습니다.',
-  adminReleaseSettingRequestRequester: '요청',
-  adminReleaseSettingRequestReason: '요청 사유',
-  adminReleaseSettingRequestBasis: '근거',
-  adminReleaseSettingRequestDecider: '결정',
-  adminReleaseSettingRequestDecisionReason: '결정 사유',
-  adminReleaseSettingRequestOwn: '내가 올린 요청입니다. 다른 관리자가 결정합니다.',
-  adminReleaseSettingRequestStale:
-    '현재 설정이나 서비스 버전에서는 이 요청을 승인할 수 없습니다. 반려하거나 요청자가 철회해 주세요.',
-  adminReleaseSettingApprove: '승인',
-  adminReleaseSettingReject: '반려',
-  adminReleaseSettingRetract: '철회',
-  adminReleaseSettingApprovedToast: '승인했습니다. 출시 설정에 반영했습니다.',
-  adminReleaseSettingRejectedToast: '반려했습니다.',
-  adminReleaseSettingRetractedToast: '요청을 철회했습니다.',
-  adminReleaseSettingStatusPending: '대기',
-  adminReleaseSettingStatusApproved: '승인',
-  adminReleaseSettingStatusRejected: '반려',
-  adminReleaseSettingStatusRetracted: '철회',
-  // 변경 기록의 경로(331-4: 1인 변경을 구분해 보인다).
-  adminReleaseSettingPathOneBadge: '1인 즉시',
-  adminReleaseSettingPathTwoBadge: '2인 승인',
-  adminReleaseSettingChangeRequester: '요청',
-  adminReleaseSettingChangeApprover: '승인',
-  adminReleaseSettingChangeApprovalReason: '승인 사유',
+  // '출시 값 한 번에 적용': 미정이면서 출시 값이 있는 항목만 승인됨으로 정한다.
+  adminLaunchValues: '출시 값 한 번에 적용',
+  adminLaunchValuesHint:
+    '미정인 항목 가운데 출시 값이 있는 {count}개를 승인됨으로 한 번에 정합니다.',
+  adminLaunchValuesNone: '한 번에 적용할 미정 항목이 없습니다.',
+  adminLaunchValuesTitle: '출시 값을 한 번에 적용합니다',
+  adminLaunchValuesBody:
+    '아래 항목을 출시 값으로 정하고 승인됨으로 표시합니다. 이미 값을 정한 항목은 바꾸지 않습니다. 변경 기록은 항목마다 남습니다.',
+  adminLaunchValuesApplied: '적용할 항목 {count}개',
+  adminLaunchValuesLeft: '미정으로 남는 항목 {count}개',
+  adminLaunchValuesLeftHint: '출시 값이 없는 항목입니다. 쓸 때 직접 정해 주세요.',
+  adminLaunchValuesTimingWarning:
+    '봇 주문 시간 설정도 함께 바뀝니다. 운영 중인 모든 시장의 봇 주문이 취소되고, 재계산 후 새 주문을 낼 때까지 봇 호가가 없을 수 있습니다.',
+  adminLaunchValuesResumeWarning:
+    '지금은 전체 봇이 꺼져 있습니다. 적용하면 ‘마켓메이커 중단 시작 비율’도 정해져 봇이 다시 호가를 냅니다.',
+  adminLaunchValuesReason: '적용 사유',
+  adminLaunchValuesSubmit: '출시 값 적용',
+  adminLaunchValuesDone: '출시 값을 적용했습니다.',
   // RELEASE_SETTING_REASON_MAX_LENGTH와 같아야 한다(release-settings.test.ts가 확인한다).
   errReleaseSettingReason: '변경 사유를 1~500자로 입력해 주세요.',
-  errReleaseSettingValueRequired:
-    '값을 입력해 주세요. 값을 두지 않으려면 상태를 미정으로 고릅니다.',
-  errReleaseSettingValueFormat: 'JSON으로 읽을 수 없는 값입니다.',
-  errReleaseSettingValueInvalid: '이 항목의 형식에 맞지 않는 값입니다.',
+  errReleaseSettingValueRequired: '값을 정해 주세요. 값을 두지 않으려면 상태를 미정으로 고릅니다.',
+  errReleaseSettingValueFormat: '값의 형식을 알 수 없습니다. 24, [1, 2]처럼 입력해 주세요.',
+  errReleaseSettingValueInvalid:
+    '이 항목에 쓸 수 없는 값입니다. 입력 형식을 확인하고 다시 입력해 주세요.',
   errReleaseSettingNotFound: '등록되지 않은 항목입니다. 화면을 새로 고쳐 주세요.',
-  // RELEASE_SETTING_NOT_ALLOWED(#331)의 까닭과 2인 요청의 no_decider.
-  errReleaseSettingRequestPending:
-    '이 항목에는 승인을 기다리는 요청이 이미 있습니다. 그 요청이 결정되거나 철회된 뒤 다시 요청해 주세요.',
-  errReleaseSettingEditStale:
-    '편집 중에 설정이 바뀌었습니다. 최신 상태와 값을 확인하고 다시 변경해 주세요.',
+  // RELEASE_SETTING_NOT_ALLOWED의 까닭.
   errReleaseSettingStale:
-    '현재 설정이나 서비스 버전에서는 이 요청을 승인할 수 없습니다. 반려하거나 요청자가 철회해 주세요.',
-  errReleaseSettingRequesterIneligible:
-    '요청한 관리자가 더는 관리자가 아니어서 승인할 수 없습니다. 반려해 주세요.',
+    '이 창을 연 뒤 설정이 바뀌었습니다. 최신 상태와 값을 확인하고 다시 시도해 주세요.',
   errMakerTimingUnavailable:
-    '일부 시장에서 봇 주문 취소와 대사를 마치지 못해 시간 설정을 바꾸지 않았습니다. 대사 결과와 보류 상태를 확인해 주세요.',
+    '일부 시장에서 봇 주문 취소와 대사를 마치지 못해 설정을 바꾸지 않았습니다. 대사 결과와 보류 상태를 확인해 주세요.',
   errReleaseSettingLossBudgetUnavailable:
     '일부 시장의 손실을 계산할 수 없어 예산을 변경하지 못했습니다. 신규 배정은 계속 중단됩니다. 봇 자산과 장부를 대사한 뒤 다시 시도해 주세요.',
-  errReleaseSettingNoDecider:
-    '승인할 다른 관리자가 없어 요청할 수 없습니다. 줄이기·멈추기는 관리자 한 명이 바로 할 수 있습니다.',
-  errReleaseSettingRequestNotFound: '요청을 찾을 수 없습니다. 화면을 새로 고쳐 주세요.',
-  errReleaseSettingDecisionReason: '결정 사유를 1~500자로 입력해 주세요.',
 
   // --- admin: admin accounts (#171, ADR-0056) ---
-  // 관리자 권한은 하나이고, 관리자가 화면에서 사유를 남기고 다른 관리자의 승인 없이 부여·회수한다.
-  // 부여 조건, 2명 하한, 회수 때의 로그아웃은 오너 결정(2026-10-13 #171)이다. 부여 조건의 둘째는
-  // 휴대전화 본인확인이다(ADR-0069 결정 4 #58, ADR-0070 — 옛 '실명·휴대전화 입력'을 대신한다). '2명'은
+  // 관리자 권한은 하나이고, 관리자가 화면에서 사유를 남기고 부여·회수한다.
+  // 부여 조건, 1명 하한, 회수 때의 로그아웃은 오너 결정(2026-10-13 #171)이다. 부여 조건의 둘째는
+  // 휴대전화 본인확인이다(ADR-0069 결정 4 #58, ADR-0070). '1명'은
   // MIN_ADMINS와 같아야 하고, 사유 500자는 ADMIN_ROLE_REASON_MAX_LENGTH와 같아야 한다
   // (admin-accounts.test.ts가 확인한다).
   adminAccounts: '운영자 계정',
@@ -3867,7 +3657,7 @@ export const copy = {
     '관리자 권한은 하나이며, 관리자가 사유를 남기고 부여·회수합니다. 부여·회수할 때마다 작업자·대상 계정·시각·사유가 권한 변경 기록에 남습니다.',
   adminAccountsGrantRule: '이메일 인증과 휴대전화 본인확인을 마친 계정에만 부여할 수 있습니다.',
   adminAccountsRevokeRule:
-    '회수한 뒤에도 관리자가 2명 이상 남아야 합니다. 내 계정의 권한을 회수할 때도 같습니다.',
+    '회수한 뒤에도 관리자가 1명 이상 남아야 합니다. 내 계정의 권한을 회수할 때도 같습니다.',
   adminAccountsRevokeEffect:
     '회수하면 그 계정은 모든 기기에서 로그아웃되고, 바로 관리자 기능을 쓸 수 없습니다.',
   adminAccountsCountUnit: '명',
@@ -3884,7 +3674,7 @@ export const copy = {
   adminAccountsGrantDone: '관리자 권한을 부여했습니다.',
   adminAccountsRevokeDialogTitle: '관리자 권한을 회수합니다',
   adminAccountsRevokeNotice:
-    '회수하면 이 계정의 모든 세션이 끝나 모든 기기에서 로그아웃되고, 다음 요청부터 관리자 기능을 쓸 수 없습니다. 회수한 뒤에도 관리자가 2명 이상 남아야 합니다.',
+    '회수하면 이 계정의 모든 세션이 끝나 모든 기기에서 로그아웃되고, 다음 요청부터 관리자 기능을 쓸 수 없습니다. 회수한 뒤에도 관리자가 1명 이상 남아야 합니다.',
   adminAccountsRevokeSelfNotice:
     '내 계정의 권한을 회수합니다. 회수하면 나도 바로 로그아웃되고 첫 화면으로 이동합니다.',
   adminAccountsRevokeDone: '관리자 권한을 회수했습니다.',
@@ -3898,7 +3688,7 @@ export const copy = {
   adminAccountsChangeReason: '사유',
   adminAccountsTargetGone: '삭제된 계정',
   errAdminRoleReason: '사유를 1~500자로 입력해 주세요.',
-  errAdminGrantAlreadyAdmin: '이미 관리자인 계정입니다.',
+  errAdminGrantAlreadyAdmin: '이미 관리자인 계정입니다. 화면을 새로 고쳐 주세요.',
   errAdminGrantEmailNotVerified:
     '이메일 인증을 마치지 않은 계정입니다. 이메일 인증과 휴대전화 본인확인을 마친 계정에만 관리자 권한을 부여할 수 있습니다.',
   errAdminGrantPhoneNotVerified:
@@ -3907,9 +3697,10 @@ export const copy = {
   // 검색에는 탈퇴한 계정이 나오지 않고(오너 결정 2026-10-23 (2차) 5), 검색한 뒤 탈퇴한 계정의 부여가 이
   // 문장으로 거절된다(ACCOUNT_CLOSED).
   adminGrantClosed: '탈퇴한 계정이라 관리자 권한을 부여할 수 없습니다.',
-  errAdminRevokeNotAdmin: '관리자가 아닌 계정입니다. 이미 회수되었을 수 있습니다.',
+  errAdminRevokeNotAdmin:
+    '관리자가 아닌 계정입니다. 이미 회수되었을 수 있으니 화면을 새로 고쳐 주세요.',
   errAdminRevokeMinAdmins:
-    '회수하면 관리자가 2명보다 적어지므로 회수할 수 없습니다. 회수한 뒤에도 관리자가 2명 이상 남아야 하고, 내 계정의 권한을 회수할 때도 같습니다. 다른 계정에 먼저 관리자 권한을 부여해 주세요.',
+    '마지막 관리자의 권한은 회수할 수 없습니다. 회수한 뒤에도 관리자가 1명 이상 남아야 합니다. 다른 계정에 먼저 관리자 권한을 부여해 주세요.',
   errAdminAccountNotFound: '계정을 찾을 수 없습니다. 화면을 새로 고쳐 주세요.',
 
   // --- admin: SMS 발송 현황 (#183, ADR-0070) ---
@@ -3936,12 +3727,11 @@ export const copy = {
 
   // --- admin: 관리자 알림 (#397, ADR-0218) ---
   // M15-Q5 '긴급 SMS·정기 이메일 — 모두 관리자 화면 목록에도 남김': 알림마다 관리자별 전달 기록(경로·결과·
-  // 보내지 않은 까닭·시도 횟수)을 보이고, 휴대전화 번호·이메일 주소는 보이지 않는다. 운영에서는 개인정보
-  // 처리방침·수집·이용 동의와 맞는지 오너가 답할 때까지 바깥 발송이 꺼져 '보내지 않음 · 발송 꺼짐'으로
-  // 남는다(ADR-0218 결정 7).
+  // 보내지 않은 까닭·시도 횟수)을 보이고, 휴대전화 번호·이메일 주소는 보이지 않는다. 출시 설정
+  // '관리자 알림 발송'이 참이 아니면 '보내지 않음 · 발송 꺼짐'으로 남는다.
   adminAlerts: '관리자 알림',
   adminAlertsIntro:
-    '운영 중 생긴 일을 관리자에게 알린 기록입니다. 발송 대상이 있으면 긴급 알림은 SMS로, 정기 알림은 이메일로 보냅니다. 발송 여부와 관계없이 모든 알림이 이 목록에 남습니다. 관리자마다 전달 결과를 보이며, 휴대전화 번호와 이메일 주소는 보이지 않습니다. 시각은 한국 시간입니다.',
+    '운영 중 생긴 일을 관리자에게 알린 기록입니다. 출시 설정의 ‘관리자 알림 발송’이 참이면 긴급 알림은 SMS로, 정기 알림은 이메일로 보냅니다. 발송 여부와 관계없이 모든 알림이 이 목록에 남습니다. 관리자마다 전달 결과를 보이며, 휴대전화 번호와 이메일 주소는 보이지 않습니다. 시각은 한국 시간입니다.',
   adminAlertsEmpty: '아직 알림이 없습니다.',
   adminAlertsFilter: '{day} (KST) · {group}',
   adminAlertsFilterEmpty: '이 날짜에 해당하는 알림이 없습니다.',
@@ -3956,7 +3746,19 @@ export const copy = {
   adminAlertsWeeklyPlans: '주간 편성안',
   adminAlertsProviderError: 'Claude 요청을 완료하지 못했습니다.',
   adminAlertsInvalidResponse: 'Claude 응답이 예상한 형식과 맞지 않습니다.',
+  adminAlertsMaxTokens: 'Claude 응답이 길이 제한에 걸려 중간에 끊겼습니다.',
   adminAlertsDraftRejected: '응답을 받은 뒤 초안 저장 조건을 충족하지 못했습니다.',
+  adminAlertsSeriesFailed: '시리즈 초안 생성 실패',
+  adminAlertsClaudeUnavailable: 'Claude 호출 중단',
+  adminAlertsClaudeAuth: 'Claude가 API 키를 받지 않았습니다. 키를 확인해 주세요.',
+  adminAlertsClaudeBilling:
+    'Claude 계정의 결제 문제로 요청이 거절되었습니다. Claude 콘솔에서 결제를 확인해 주세요.',
+  adminAlertsClaudeRequest:
+    'Claude가 요청을 받지 않았습니다. Claude 모델 설정을 확인하고, 계속되면 개발자에게 알려 주세요.',
+  adminAlertsClaudeNoAnswer:
+    'Claude 요청이 3회 연속 실패했습니다. Claude나 네트워크의 일시적인 문제일 수 있습니다.',
+  adminAlertsClaudeResume:
+    '30분에서 4시간 간격으로 자동으로 다시 시도합니다. 원인을 해결했다면 시장의 Claude 검토를 한 번 실행해 바로 다시 시작할 수 있습니다.',
   adminAlertsClaudeBudget: 'Claude 비용 상한',
   adminAlertsClaudeDaily: '하루 비용 상한',
   adminAlertsClaudeMonthly: '월 비용 상한',
@@ -3970,7 +3772,6 @@ export const copy = {
   adminAlertsDirectionalFlow: '체결이 한 방향으로 쏠렸습니다.',
   adminAlertsCumulativeRisk: '누적 위험이 설정한 기준을 넘은 상태가 이어졌습니다.',
   adminAlertsTrialTimeout: '시험 공급 관측 시간이 끝났습니다.',
-  adminAlertsTrialExhausted: '시험 공급 수량을 모두 사용했습니다.',
   adminAlertsLossBudget: '봇 누적 손실 예산 도달',
   adminAlertsCollection: '출처 수집 점검',
   adminAlertsCollectionStale: '예상 갱신 주기가 지났지만 새 자료나 변경 사항이 없습니다.',
@@ -3978,7 +3779,6 @@ export const copy = {
   adminAlertsDigest: '운영 요약',
   adminAlertsDigestSlot: '정기 요약 시각',
   adminAlertsDrafts: '미검토 초안 {count}건',
-  adminAlertsSeriesDrafts: '시리즈 초안이 포함된 시장 목록',
   adminAlertsPendingReviews: '검수 대기 {count}건',
   adminAlertsReconciliation: '시장 대사 이상 감지',
   adminAlertsAssetMismatch: '자산·담보 불일치',
@@ -4059,7 +3859,7 @@ export const copy = {
   adminSmsCountUnit: '건',
 
   // --- admin: 운영 공지 (#138, ADR-0077) ---
-  // 모든 운영자가 쓰고·고치고·고정하고·해제하며 다른 운영자의 승인은 없다(#45-8). 고정은 동시에 3개까지
+  // 모든 운영자가 쓰고·고치고·고정하고·해제하며 승인은 없다(#45-8). 고정은 동시에 3개까지
   // (NOTICE_PIN_LIMIT, notices.test.ts가 같은 수인지 본다)이고 자동 해제는 없다. 해제한 공지는 공지 목록에
   // 남아 다시 고정할 수 있다. 공지는 '운영팀'으로 보이고, 네 작업은 운영자와 시각만 운영 기록에 남는다
   // (사유 없음, #138). 지우는 기능은 없다(ADR-0077 결정 8-7).
@@ -4162,7 +3962,6 @@ export const copy = {
   adminRetentionKindReports: '신고 기록',
   adminRetentionKindRemovedProfileItems: '운영자가 지운 프로필 항목',
   adminRetentionKindModerationActions: '제재 기록',
-  adminRetentionKindApprovalRequests: '계정 제한 요청',
   // #187의 반복 링크 검토 목록(ADR-0083)의 항목: '신고·제재 기록'의 기간으로 탐지된 때와 '확인함' 가운데
   // 늦은 때부터 센다(오너 결정 2026-10-24 13). 이름은 그 목록을 부르는 말(ADR-0083 '검토 목록')로 골랐다.
   adminRetentionKindLinkFlags: '반복 링크 검토 목록',
@@ -4246,7 +4045,7 @@ export const copy = {
   // 검색어 없이 연 화면(결정 3의 #15): 로그인하지 않은 방문자에게는 검색어 입력 안내, 로그인한 회원에게는
   // 본인의 최근 검색 기록(중복 없이 최근 10개, 하나씩·전체 지우기). 최근 검색은 본인에게 보이고 공개 응답에는
   // 싣지 않는다(ADR-0066의 선택). 운영자가 볼 수 있는 범위는 #37 11항이 정한다.
-  searchPrompt: '찾을 시장의 검색어를 입력해 주세요.',
+  searchPrompt: '찾을 시장의 검색어를 입력하거나 조건을 골라 주세요.',
   recentSearches: '최근 검색',
   recentSearchesEmpty: '최근 검색 기록이 없습니다.',
   recentSearchDelete: '삭제',
@@ -4263,7 +4062,6 @@ export const copy = {
   marketClosingSoon: '마감 임박',
   marketCardRecommended: '운영 추천',
   marketCardNew: '신규',
-  marketRemaining: '남은 시간',
   // A-M3-31: 마감 시각이 지난 `open` 시장도 마감 작업이 돌 때까지 목록에 남는다. 카운트다운이
   // 이 문구로 바뀐다. 마감 전의 상태(개장 예정·거래 중·거래 일시 중단)는 마감 시각이 지나기 전까지 이
   // 글이 아니라 남은 시간이다(#174). 상태 배지의 marketStatusClosed와는 다른 자리다.
@@ -4284,7 +4082,6 @@ export const copy = {
   unitSecond: '초',
 
   // 상세
-  marketDetailTitle: '시장 상세',
   marketNotFound: '시장을 찾을 수 없습니다.',
   marketRefreshFailed: '최신 정보를 불러오지 못했습니다. 표시된 값은 마지막으로 불러온 것입니다.',
   // 보던 시장이 공개에서 내려갔을 때(#78: 개장 예정에서 초안으로 되돌림) 상세가 다시 읽고 찾지 못하면.
@@ -4314,8 +4111,10 @@ export const copy = {
   marketBookQty: '수량',
   marketBookCumulative: '누적 수량',
   marketBookContract: '호가창 계약 선택',
-  marketBookLimitAction: '지정가로 입력',
-  marketBookLimitHint: '호가를 누르면 지정가만 입력됩니다. 주문은 제출되지 않습니다.',
+  marketBookPickAsk: '매수 지정가로 입력',
+  marketBookPickBid: '매도 지정가로 입력',
+  marketBookLimitHint:
+    '매도호가를 누르면 매수 지정가, 매수호가를 누르면 매도 지정가가 입력됩니다. 주문은 제출되지 않습니다.',
   marketBookNeitherSide: '현재 매도호가와 매수호가가 모두 없습니다.',
   marketBookNoAsks: '현재 매도호가가 없어 바로 살 수 없습니다.',
   marketBookNoBids: '현재 매수호가가 없어 바로 팔 수 없습니다.',
@@ -4348,7 +4147,6 @@ export const copy = {
   // 관련 시장 (#445, M15-D4): 같은 대표 주제의 시장, 공개된 대표 주제가 없으면 운영자가 연결한 시장.
   // 보여 줄 시장이 없으면 영역을 숨긴다.
   marketRelated: '관련 시장',
-  marketRelatedEmpty: '관련 시장이 없습니다.',
   // 관련 소식 (#82, ADR-0184; 오너 답 82-4·82-8): 운영자가 이 시장에 넣은 소식의 제목(원문 링크)·출처
   // 이름·게시 시각을 게시 시각 최신순으로. 목록 위의 한 줄은 82-8의 예 그대로이고 읽는 중·실패·빈
   // 목록·행의 모든 상태에서 보인다(차트 아래 한 줄과 같은 방식). 키에 뒷말(Heading 등)을 붙여, 소식
@@ -4398,6 +4196,10 @@ export const copy = {
   // 비로그인 방문자에게 개인 영역(내 포지션·내 대기 주문·내 거래) 대신 그 자리에 하나만 보이는
   // 로그인 안내(오너 결정 2026-10-17, '로그인 안내 하나'). 버튼은 copy.login이고 이 상세로 돌아온다.
   marketPersonalSignedOut: '로그인하면 이 시장의 내 포지션·대기 주문·거래를 볼 수 있습니다.',
+  // 차트 아래의 호가와 체결. 좁은 화면에서는 하나씩 바꿔 본다.
+  marketActivity: '호가와 체결 보기',
+  marketActivityBook: '호가',
+  marketActivityFills: '체결',
   // 차트와 호가 아래의 시장 상세 정보 (N07 §8.6).
   marketDetailTabs: '시장 상세 정보',
   marketDetailRules: '규칙·근거',
@@ -4531,18 +4333,20 @@ export const copy = {
   orderRequoted: '견적을 새로 읽었습니다.',
   // 주문 확인을 끄는 줄(ADR-0140 결정 2, D9·결과 4). 둘에는 '지정가로 바꾸기' 단추가 붙는다.
   orderBlockNoQuote:
-    '이 방향은 호가 없음이라 즉시 거래할 수 없습니다. 지정가로 주문할 수 있습니다.',
-  orderBlockNoWidth: '이 시장은 지금 즉시 거래를 받지 않습니다. 지정가로 주문할 수 있습니다.',
+    '이 방향에는 호가가 없어 즉시 거래할 수 없습니다. 지정가로 주문할 수 있습니다.',
   orderBlockBudget: '이 금액으로는 1계약도 살 수 없습니다.',
   // 견적 단계의 가격 한도 막힘: 아직 주문하지 않았으니 거절 문장(과거형)이 아니라 지금의 문장이다.
   orderBlockPriceLimit:
     '가격 한도 — 반대 호가가 가격 한도보다 나빠 지금은 즉시 거래로 체결되지 않습니다. 지정가로 주문할 수 있습니다.',
   orderSwitchToGtc: '지정가로 바꾸기',
+  orderSwitchedToLimit: '호가를 눌러 즉시 거래에서 지정가로 바뀌었습니다.',
   // D11: 사유와 수치만, 링크 없음. 이름은 H6.
   orderShortCoinHead: '잔액 부족 — 가용 코인',
   orderNeed: '필요',
   orderShortContractsHead: '보유량 부족 —',
   orderSellable: '매도 가능',
+  orderSellAll: '전량',
+  orderSellAllNote: '현재 매도 가능 수량만 채웁니다. 전량 체결을 보장하지 않습니다.',
   orderEarlySell: '중도 매도',
   orderRestingSellLock: '대기 매도 잠금',
   orderSellNone: '매도할 수 있는 계약이 없습니다.',
@@ -4562,6 +4366,7 @@ export const copy = {
   // 진행.
   orderConfirmOpen: '주문 확인',
   orderReviewTitle: '주문 확인',
+  orderQuestion: '시장 질문',
   orderEdit: '수정',
   orderSubmit: '주문 제출',
   orderDisconnected:
@@ -4576,6 +4381,9 @@ export const copy = {
   orderRecheck: '다시 확인',
   orderResultTitle: '주문 결과',
   orderNew: '새 주문',
+  orderRestOrCancel: '남은 주문 보기/취소',
+  orderHolding: '내 보유 보기',
+  orderBackToMarket: '시장으로 돌아가기',
   // 답을 잃은 주문을 세 번 조회해도 찾지 못했을 때(오너 답 66-Q2).
   orderUnsent: '보낸 주문을 아직 찾지 못했습니다.',
   orderUnsentSentAt: '보낸 시각',
@@ -4738,6 +4546,9 @@ export const copy = {
   // 시각이 지나면 열리지 않는다(ADR-0100).
   marketScheduledNotice: '아직 열리지 않은 시장입니다. 지금은 거래할 수 없습니다.',
   marketPausedNotice: '거래가 일시 중단된 시장입니다. 지금은 거래할 수 없습니다.',
+  // 일시 중단 때 서버가 대기 주문을 어떻게 했는지. 장부 확인 실패로 멈춘 시장만 주문을 그대로 둔다.
+  marketPauseOrdersCancelled: '일시 중단 때 기존 대기 주문은 모두 취소되었고 잠금이 풀렸습니다.',
+  marketPauseOrdersHeld: '기존 대기 주문은 복구될 때까지 유지되며 그동안 취소할 수 없습니다.',
   marketPauseConfirmedAt: '확인 시각',
   marketPauseNextNoticeAt: '다음 안내 예정 시각',
   marketPauseNextNoticePassed: '갱신 대기',
@@ -4766,8 +4577,8 @@ export const copy = {
   // 규칙 섹션 (PLAN 11.1의 Kalshi 원칙: 상세에서 접지 않는다, ADR-0093 결정 3 '#23 문장 길이와 표시').
   // 이름은 기획의 '규칙'(N02 §4, N03 §8, 오너 결정 #14). 줄은 규칙 항목(#23, ADR-0097)의 순서이고 배경은
   // 앞의 따로 된 섹션(marketBackground)이다. 빈 항목은 '—', 대체 출처가 없으면 '없음'(#172 9항)이다.
-  // #400(ADR-0221)의 판정 기준 시점은 대체 출처 다음 줄이고, 비어 있으면 줄째 숨는다(0090 전의 시장, 인수
-  // 조건 2). YES·NO 쉬운 설명은 이 섹션에 없다(N07 §8.3의 전체 규칙 목록에 없고, 요약 줄은 #457의 것).
+  // #400(ADR-0221)의 판정 기준 시점은 대체 출처 다음 줄이고, 비어 있으면 줄째 숨는다(시드 시장, M15-D40).
+  // YES·NO 쉬운 설명은 이 섹션에 없다(N07 §8.3의 전체 규칙 목록에 없고, 요약 줄은 #457의 것).
   // '취소·연기·자료 미발표 처리'는 M15-D13이 넓힌 칸의 이름이다.
   rulesSectionTitle: '규칙',
   // 선택지의 쉬운 설명 (#400): 규칙 섹션의 줄은 아니고, 규칙 버전의 바뀐 항목·전문이 이 이름으로 짚는다.
@@ -4824,7 +4635,7 @@ export const copy = {
   rulesJudgementTimeZone: '판정 기준 시간대',
   rulesJudgementZoneLine: '판정 기준 시간대',
   // 규칙 버전 (#80, ADR-0101; ADR-0093 결정 2 #172 6·7·15항, 결정 3 '#80 보충의 형태'): 규칙 다음의 따로 된
-  // 카드. 개장 때 고정된 v1부터, 다른 관리자가 승인한 보충마다 바뀐 항목을 고쳐 쓴 전문이 새 버전이 된다.
+  // 카드. 개장 때 고정된 v1부터, 승인한 보충마다 바뀐 항목을 고쳐 쓴 전문이 새 버전이 된다.
   // 최근 버전부터 버전마다 등록 시각, 보충의 사유와 바뀐 항목의 이전·새 문구를 보이고, 지난 버전의 전문은
   // 펼쳐 읽는다(지금 버전의 전문은 위의 규칙 영역이고, 그곳은 접지 않는다). 버전 이름은 'v'와 번호다. 요청·
   // 승인한 관리자와 정산 영향 검토는 보이지 않는다(#173 13항과 같은 결).
@@ -4917,8 +4728,8 @@ export const copy = {
   // 만료: 시장이 마감(조기 마감 포함)할 때 남은 지정가 주문이 끝나는 상태(#120, ADR-0115).
   orderStatusExpired: '만료',
 
-  // 옛 포트폴리오(PLAN 11.3)의 잔고 요약·목록. #16이 MY 요약과 보유 계약·대기 주문·거래·정산 이력
-  // 탭으로 옮겼다. 합계는 행 라벨과 헷갈리지 않도록 '총'을 붙인다.
+  // MY 요약과 보유 계약·대기 주문·거래·정산 이력 탭의 잔고 요약·목록(PLAN 11.3, #16). 합계는 행 라벨과
+  // 헷갈리지 않도록 '총'을 붙인다.
   portfolioBalance: '잔고 요약',
   // 두 평가 합계는 보유 행의 칸 이름을 따른다(ADR-0135 결과 4 '#67 칸 이름'). 총 실현 손익은 실현 +
   // 정산이다(결정 4). 총 자산 줄은 없다(F5).
@@ -4929,7 +4740,7 @@ export const copy = {
   portfolioPositionsEmpty: '보유한 계약이 없습니다.',
   portfolioSettled: '정산 이력',
   portfolioOrders: '주문 이력',
-  // 옛 주문 이력이 둘로 나뉘었다(대기·부분 체결은 대기 주문, 나머지는 거래·정산 이력). 빈 목록 문구도
+  // 주문은 두 탭에 나뉜다(대기·부분 체결은 대기 주문, 나머지는 거래·정산 이력). 빈 목록 문구도
   // 제 쪽만 말하고, 거래·정산 이력 쪽은 상황별 둘이다(오너 결정 2026-10-13): 주문이 아예 없으면 '아직 주문
   // 내역이 없습니다.', 대기 주문만 있으면 '끝난 주문이 없습니다.'와 '대기 중인 주문은 [대기 주문]에서 볼 수
   // 있습니다.'(가운데는 대기 주문 탭으로 가는 링크, myOrders). 대기 주문만 있는 계정에 '주문 내역이 없다'고
@@ -4996,6 +4807,10 @@ export const copy = {
   navMy: 'MY',
   navPrimary: '주 메뉴',
   navMenu: '메뉴',
+
+  // 없는 주소와 볼 수 없는 화면이 모두 여는 한 화면(app/not-found.tsx). 무엇을 가렸는지는 말하지 않는다.
+  notFoundTitle: '페이지를 찾을 수 없습니다 (404)',
+  notFoundBody: '주소가 잘못되었거나 지금은 없는 페이지입니다.',
 
   // --- MY (#16, 오너 결정 2026-10-13) ---
   // 첫 화면은 요약(/my), 탭은 N02 §8에 관심 시장을 더하고 알림·설정을 둘로 나눈 여덟이다.
@@ -5261,7 +5076,7 @@ export const copy = {
   // 긴 변이 짧은 변의 32배를 넘는 아주 가는 이미지도 `pixels`라 이 문장이다(오너 결정 2026-10-21 (2차) 답 1).
   // PNG가 그 종류(채널·비트·인터레이스)마다 잰 한 프레임의 한도를 넘어도 `pixels`라 이 문장이다(오너 결정 2026-10-21 (2차) 답 4).
   // 변환 전체로 잰 한도 — 움직이는 WebP(한 장면은 `pixels`, 모든 장면은 `frames`), 움직이는 GIF의 한 장면,
-  // 성분이 넷(CMYK)인 점진적 JPEG — 를 넘어도 이 문장이다(Codex의 세 번째 리뷰, #219). 알파가 있는 정지 WebP는
+  // 성분이 넷(CMYK)인 점진적 JPEG — 를 넘어도 이 문장이다(#219). 알파가 있는 정지 WebP는
   // 거절하지 않고 줄여 받는다(오너 결정 2026-10-22 답 1).
   errImageTooLarge: '이미지가 너무 크거나 프레임이 너무 많습니다.',
   errImageUnreadable: '이미지를 읽을 수 없습니다. 다른 파일을 골라 주세요.',
@@ -5543,7 +5358,7 @@ export const copy = {
   // 보이지 않는다. 이의 방법은 '받은 조치' 맨 위의 제재 이의의 안내와 조치마다의 이의 기한이다(아래
   // appealGuidance, #186).
   myModeration: '조치·신고 내역',
-  myModerationHint: '운영자가 내 글·댓글이나 프로필에 한 조치와, 내가 한 신고의 처리 결과입니다.',
+  myModerationHint: '나에게 내린 운영 조치와, 내가 한 신고의 처리 결과입니다.',
   myModerationOpen: '조치·신고 내역 보기',
   myModerationActions: '받은 조치',
   myModerationActionsEmpty: '받은 조치가 없습니다.',
@@ -5635,13 +5450,13 @@ export const copy = {
   // 온보딩의 관심 카테고리 단계에서 24시간이 지난 고르기가 제한으로 거절될 때만 — 작성 제한이든 계정
   // 제한이든(오너 결정 2026-10-23 답 9 — 그 화면에서 열려 있는 것은 건너뛰기다, ADR-0085 7-11).
   errRestrictedSkipAllowed: '건너뛰기는 할 수 있습니다.',
-  // 계정 제한(#139, ADR-0085; ADR-0069 결정 1 #57-12·#57-13, 결정 3 #37-9, 결정 4 #139·#140 행). 다른 운영자가
-  // 승인한 때부터 효력이 있다(ADR-0056 결정 1-7). 막는 것은 거래(새 주문 — #119가 서버의 확인을 부른다)·시장 제안
+  // 계정 제한(#139; ADR-0069 결정 1 #57-12·#57-13, 결정 3 #37-9, 결정 4 #139·#140 행). 운영자 한 명이 건
+  // 때부터 효력이 있다. 막는 것은 거래(새 주문 — #119가 서버의 확인을 부른다)·시장 제안
   // (#77)·공개 프로필 항목의 새 값·탈퇴(#140)이고, 글·댓글 쓰기·좋아요·신고·관심 등록과 잔액·기록은 그대로다
   // (#57-12 — 커뮤니티 작성은 작성 제한으로 따로 건다). 띠는 작성 제한의 띠와 같은 자리에서 이 제목과 끝나는 때,
   // 조치·신고 내역 링크뿐이다(오너 결정 2026-10-22 저녁). 거절은 작성 제한의 문장과 같은 꼴에 이 제한의 이름이다 —
   // 뒤에 '(…까지).'나 '(무기한).'과 열려 있는 것(errRestrictedClearAllowed·errRestrictedSkipAllowed)이 붙는다.
-  // 요청하거나 승인한 운영자는 회원에게 보이지 않는다(#139 «건 운영자는 보이지 않는다»).
+  // 건 운영자는 회원에게 보이지 않는다(#139 «건 운영자는 보이지 않는다»).
   restrictionAccountTitle: '계정 제한 중입니다.',
   errRestrictedAccountProfile: '계정 제한 중에는 공개 프로필을 새 값으로 바꿀 수 없습니다',
   errRestrictedAccountNickname: '계정 제한 중에는 닉네임을 바꿀 수 없습니다',
@@ -5668,7 +5483,8 @@ export const copy = {
   // --- admin: 신고·조치 (#50, ADR-0081) ---
   // 신고 목록(대상마다 묶음)과 처리, 신고 없이 하는 조치와 취소(결정 4 #50). 운영자는 위반 정도에 맞춰
   // 고른다(#45-11). 모든 조치·취소·기각은 사유·운영자·시각이 남는다. 신고 수는 운영자가 읽을 뿐 아무것도
-  // 숨기거나 제재하지 않는다(#45-10). 운영자 자신의 글·댓글·프로필은 다른 운영자가 처리한다(결정 4 #50).
+  // 숨기거나 제재하지 않는다(#45-10). 운영자는 자기 글·댓글을 숨기고 자기에 관한 신고를 기각할 수 있지만
+  // 자신을 경고하거나 제한하지 못한다.
   adminModeration: '신고·조치',
   adminReportQueue: '신고 목록',
   adminModerationActions: '조치 기록',
@@ -5734,7 +5550,7 @@ export const copy = {
   adminModerationImage: '프로필 이미지',
   adminModerationNone: '없음',
   adminModerationOwnNotice:
-    '내 글·댓글이나 내 프로필입니다. 이 대상의 신고 처리와 조치는 다른 운영자가 합니다.',
+    '내 글·댓글이나 내 프로필입니다. 글·댓글 숨기기와 신고 기각은 할 수 있지만, 나에 대한 경고·제한·프로필 조치는 할 수 없습니다.',
   // 운영자 자신에 관한 기록(오너 결정 2026-10-21): 신고자·신고 설명·처리하거나 조치·취소한 운영자는 그
   // 운영자에게도 보이지 않는다. 사유·시각·조치 내용은 보인다.
   adminModerationWithheldReport:
@@ -5814,7 +5630,7 @@ export const copy = {
   adminModerationLift: '조기 해제',
   adminModerationLiftTitle: '작성 제한을 지금 풉니다',
   adminModerationLiftBody:
-    '끝나는 때가 지금이 되고 조치는 기록에 그대로 남습니다. 회원에게는 바뀐 끝나는 때만 보입니다. 같은 회원의 다른 작성 제한은 그대로입니다.',
+    '확인하면 이 작성 제한이 바로 끝납니다. 조치는 기록에 그대로 남고, 회원에게는 바뀐 끝나는 때만 보입니다. 같은 회원에게 걸린 다른 제한은 그대로입니다.',
   adminModerationLifted: '작성 제한을 풀었습니다.',
   adminModerationShorten: '감경',
   adminModerationShortenTitle: '작성 제한의 끝나는 때를 앞당깁니다',
@@ -5829,136 +5645,46 @@ export const copy = {
   adminModerationChangedAt: '바꾼 때',
   errModerationTermRequired: '기간을 골라 주세요.',
   errModerationEndRequired: '새로 끝나는 때를 입력해 주세요.',
-  // 계정 제한(#139, ADR-0085; ADR-0069 결정 1 #57-12, 결정 2 #45-11·#45-14, 결정 4 #50·#139 행; ADR-0056 결정
-  // 1-7): 한 운영자가 회원 화면이나 신고 목록의 대상 화면에서 요청하고, 요청하지 않은 다른 운영자가 승인해야 효력이
-  // 있다 — 걸기·감경·조기 해제·취소 모두. 기간은 승인한 때부터 센다. 사유는 정한 목록(스팸·괴롭힘·개인정보 노출·
-  // 사칭·공모·조작 유도·이상 거래·다계정·기타)에서 하나와 필수 설명이다. 요청에는 기한이 없고, 결정 전에는 요청한
-  // 운영자가 철회할 수 있다(오너 결정 2026-10-23 — 기록에 남고 철회된 요청은 아무도 결정하지 못한다). 요청한
-  // 운영자와 대상 회원 말고는 결정할 운영자가 없으면 요청을 받지 않는다(같은 결정). 걸기 요청에는 운영자만
-  // 읽는 선택 메모를 둔다(요청한 운영자도 읽고, 회원과 그 요청의 대상인 운영자에게는 보이지 않는다, 같은 결정).
-  adminModerationAccountRestrict: '계정 제한 요청',
-  adminModerationAccountRestrictTitle: '회원의 계정 제한을 요청합니다',
+  // 계정 제한(#139; ADR-0069 결정 1 #57-12, 결정 2 #45-11·#45-14, 결정 4 #50·#139 행): 운영자 한 명이 회원
+  // 화면이나 신고 목록의 대상 화면에서 사유와 기간을 적고, 확인 창을 한 번 더 지나면 곧바로 적용된다 — 걸기·감경·
+  // 조기 해제·취소 모두. 사유는 정한 목록(스팸·괴롭힘·개인정보 노출·사칭·공모·조작 유도·이상 거래·다계정·기타)에서
+  // 하나와 필수 설명이다. 걸 때는 운영자만 읽는 선택 메모를 둔다(회원과 그 제한을 받은 운영자에게는 보이지
+  // 않는다, 오너 결정 2026-10-23).
+  adminModerationAccountRestrict: '계정 제한',
+  adminModerationAccountRestrictTitle: '회원의 계정을 제한합니다',
   adminModerationAccountRestrictBody:
-    '다른 운영자가 승인하면 그때부터 고른 기간 동안 거래(새 주문)와 시장 제안, 공개 프로필의 새 값, 탈퇴를 막습니다. 승인하면 걸려 있던 대기 주문을 모두 취소하고(담보·원장 장애로 멈춘 시장의 주문은 복구 때) 제한이 끝나도 되살리지 않습니다. 글·댓글 쓰기·좋아요·신고·관심 등록과 잔액·보유·기록은 그대로입니다. 이미 계정 제한 중이면 더 늦게 끝나는 쪽이 적용됩니다. 대상을 고르면 승인될 때 그 대상에 처리를 기다리는 신고가 모두 조치함으로 닫힙니다.',
-  adminModerationAccountNoteHint:
-    '꼭 적어야 합니다. 500자까지 쓸 수 있고, 승인하는 운영자도 이 설명을 요청 사유로 읽습니다.',
+    '고른 기간 동안 거래(새 주문)와 시장 제안, 공개 프로필의 새 값, 탈퇴를 막습니다. 걸려 있던 대기 주문은 모두 취소되고(담보·원장 장애로 멈춘 시장의 주문은 복구 때) 제한이 끝나도 되살리지 않습니다. 글·댓글 쓰기·좋아요·신고·관심 등록과 잔액·보유·기록은 그대로입니다. 이미 계정 제한 중이면 더 늦게 끝나는 쪽이 적용됩니다. 대상을 고르면 그 대상에 처리를 기다리는 신고가 모두 조치함으로 닫힙니다.',
+  adminModerationAccountNoteHint: '꼭 적어야 합니다. 500자까지 쓸 수 있습니다.',
   adminModerationAccountMemoLabel: '운영자 메모',
   adminModerationAccountMemoHint:
     '적지 않아도 됩니다. 회원에게는 보이지 않고 운영자만 읽습니다. 500자까지 쓸 수 있습니다.',
   errModerationMemoTooLong: '운영자 메모는 500자 이하로 입력해 주세요.',
-  adminModerationAccountRequested: '계정 제한을 요청했습니다. 다른 운영자가 승인하면 적용됩니다.',
-  adminModerationAccountLift: '조기 해제 요청',
-  adminModerationAccountLiftTitle: '계정 제한의 조기 해제를 요청합니다',
+  adminModerationAccountRestrictConfirmTitle: '이 회원의 계정을 제한할까요?',
+  adminModerationAccountRestrictConfirmBody:
+    '확인하면 곧바로 적용됩니다. 회원은 새 주문을 낼 수 없고, 걸려 있던 대기 주문은 모두 취소되어 되살릴 수 없습니다.',
+  adminModerationAccountRestricted: '계정을 제한했습니다.',
+  adminModerationAccountLiftTitle: '계정 제한을 지금 풉니다',
   adminModerationAccountLiftBody:
-    '다른 운영자가 승인하면 그때 끝나고 조치는 기록에 그대로 남습니다. 사유는 회원에게 보이지 않습니다. 같은 회원의 다른 계정 제한은 그대로입니다.',
-  adminModerationAccountLiftRequested:
-    '조기 해제를 요청했습니다. 다른 운영자가 승인하면 적용됩니다.',
-  adminModerationAccountShorten: '감경 요청',
-  adminModerationAccountShortenTitle: '계정 제한의 감경을 요청합니다',
-  adminModerationAccountShortenBody:
-    '지금 끝나는 때보다 앞이고 아직 오지 않은 때를 한국 시간으로 넣습니다. 무기한이면 오지 않은 어느 때든 됩니다. 승인할 때 그 때가 이미 지났거나 지금 끝나는 때보다 앞이 아니면 승인되지 않습니다. 사유는 회원에게 보이지 않습니다.',
-  adminModerationAccountShortenRequested: '감경을 요청했습니다. 다른 운영자가 승인하면 적용됩니다.',
-  adminModerationAccountCancel: '취소 요청',
-  adminModerationAccountCancelTitle: '계정 제한의 취소를 요청합니다',
-  // 서 있는 계정 제한과 이미 끝난(기간이 지났거나 조기 해제된) 계정 제한의 취소 요청 — 작성 제한의 두 창(답 11)과
-  // 같은 구분이다. 이미 끝난 것의 취소도 승인을 받는다(ADR-0085 7-4).
+    '확인하면 이 계정 제한이 바로 끝납니다. 취소된 대기 주문은 되살리지 않습니다. 조치는 기록에 그대로 남고, 회원에게는 바뀐 끝나는 때만 보입니다. 같은 회원에게 걸린 다른 제한은 그대로입니다.',
+  adminModerationAccountLiftConfirmTitle: '계정 제한을 지금 풀까요?',
+  adminModerationAccountLifted: '계정 제한을 풀었습니다.',
+  adminModerationAccountShortenTitle: '계정 제한의 끝나는 때를 앞당깁니다',
+  adminModerationAccountShortenConfirmTitle: '계정 제한의 끝나는 때를 앞당길까요?',
+  // 서 있는 계정 제한과 이미 끝난(기간이 지났거나 조기 해제된) 계정 제한의 취소 — 작성 제한의 두 창과 같은
+  // 구분이다.
   adminModerationAccountCancelBody:
-    '다른 운영자가 승인하면 곧바로 끝나고 회원의 조치 내역에 취소됨으로 보입니다. 조치는 그대로 두고 지금 끝내려면 조기 해제를 요청합니다.',
+    '계정 제한을 취소하면 곧바로 끝나고 회원의 조치 내역에 취소됨으로 보입니다. 취소된 대기 주문은 되살리지 않습니다. 조치는 그대로 두고 지금 끝내려면 조기 해제를 씁니다.',
   adminModerationAccountCancelEndedBody:
-    '이미 끝난 계정 제한입니다. 다른 운영자가 승인하면 회원의 조치 내역에 취소됨으로 보입니다.',
-  adminModerationAccountCancelRequested: '취소를 요청했습니다. 다른 운영자가 승인하면 적용됩니다.',
-  // 계정 제한의 줄: 요청한 운영자가 그 조치의 운영자이고(ADR-0085 7-1), 승인한 운영자·사유·시각이 따로 있다.
-  // 자기에 관한 기록이면 운영자 없이 시각만(오너 결정 2026-10-21).
-  adminModerationRequestedBy: '요청한 운영자',
-  adminModerationApprovedBy: '승인한 운영자',
-  adminModerationApprovedAt: '승인한 때',
-  adminModerationApprovalReason: '승인 사유',
-  adminModerationCancelRequestedBy: '취소를 요청한 운영자',
-  adminModerationCancelApprovedBy: '취소를 승인한 운영자',
-  adminModerationCancelApprovedAt: '취소를 승인한 때',
-  adminModerationCancelApprovalReason: '취소 승인 사유',
+    '이미 끝난 계정 제한입니다. 취소하면 회원의 조치 내역에 취소됨으로 보입니다.',
+  adminModerationAccountCancelConfirmTitle: '계정 제한을 취소할까요?',
+  // 감경·조기 해제·취소의 확인 창: 끝은 앞으로만 옮기고, 취소는 한 번이다.
+  adminModerationAccountChangeConfirmBody: '확인하면 곧바로 적용되고 되돌릴 수 없습니다.',
+  adminModerationConfirmBack: '돌아가기',
   errModerationAccountNoteRequired: '회원에게 보일 설명을 적어 주세요.',
-  // 계정 제한 요청의 목록(관리자 신고·조치 영역의 '계정 제한 요청')과 회원 화면의 승인 대기 요청.
-  adminAccountRequests: '계정 제한 요청',
-  adminAccountRequestsIntro:
-    '계정 제한과 그 감경·조기 해제·취소는 한 운영자가 요청하고 요청하지 않은 다른 운영자가 승인해야 적용됩니다. 요청에는 기한이 없고, 요청한 운영자는 결정 전에 요청을 철회할 수 있습니다. 요청한 운영자와 대상 회원 말고 결정할 운영자가 없으면 요청할 수 없습니다.',
-  adminAccountRequestsPending: '승인 대기',
-  adminAccountRequestsDecided: '결정함',
-  adminAccountRequestsRetracted: '철회됨',
-  adminAccountRequestsEmptyPending: '승인을 기다리는 요청이 없습니다.',
-  adminAccountRequestsEmptyDecided: '결정한 요청이 없습니다.',
-  adminAccountRequestsEmptyRetracted: '철회한 요청이 없습니다.',
-  adminAccountRequestsMember: '승인을 기다리는 계정 제한 요청',
-  adminAccountRequestsMemberEmpty: '승인을 기다리는 요청이 없습니다.',
-  adminAccountRequestChangeApply: '계정 제한',
-  adminAccountRequestChangeShorten: '계정 제한 감경',
-  adminAccountRequestChangeLift: '계정 제한 조기 해제',
-  adminAccountRequestChangeCancel: '계정 제한 취소',
-  approvalStatusPending: '승인 대기',
-  approvalStatusApproved: '승인됨',
-  approvalStatusRejected: '거절됨',
-  approvalStatusRetracted: '철회됨',
-  adminAccountRequestReason: '요청 사유',
-  adminAccountRequestEndsAt: '요청한 끝나는 때',
-  // 감경·조기 해제·취소 요청이 바꿀 계정 제한(지금 모습): 건 때·지금 끝나는 때와 그 사유. 회원에게 계정 제한이
-  // 여럿일 수 있어 승인하는 운영자가 어느 것인지 읽는다. 줄은 회원 화면의 그 조치로 잇는다.
-  adminAccountRequestTarget: '대상 계정 제한',
-  adminAccountRequestTargetReason: '대상 제한의 사유',
-  adminAccountRequestRequestedAt: '요청한 때',
-  adminAccountRequestDecidedBy: '결정한 운영자',
-  adminAccountRequestDecidedAt: '결정한 때',
-  adminAccountRequestDecisionReason: '결정 사유',
-  // 회원이 탈퇴해 저절로 닫힌 요청(#140, 오너 결정 2026-10-23 — ADR-0085 결과 5 «거절로 기록, 까닭 '탈퇴'»):
-  // 결정한 운영자가 없으므로 '결정한 운영자' 대신 이 말과 닫힌 때다. 결정 사유는 '탈퇴'다.
-  adminAccountRequestClosedByClosure: '회원 탈퇴로 닫힘',
-  adminAccountRequestOwn:
-    '내가 한 요청이라 다른 운영자가 승인하거나 거절합니다. 결정 전에는 철회할 수 있습니다.',
-  adminAccountRequestMemo: '운영자 메모',
-  adminAccountRequestRetractedAt: '철회한 때',
-  // 요청한 운영자의 철회(오너 결정 2026-10-23): 사유 없이 확인만, 철회한 운영자와 시각이 기록에 남는다.
-  adminAccountRequestRetract: '요청 철회',
-  adminAccountRequestRetractTitle: '요청을 철회합니다',
-  adminAccountRequestRetractBody:
-    '철회하면 아무것도 바뀌지 않고 요청은 철회됨으로 닫혀, 누구도 승인하거나 거절할 수 없습니다. 철회한 운영자와 시각이 기록에 남습니다.',
-  adminAccountRequestRetracted: '요청을 철회했습니다.',
-  adminAccountRequestAboutMe:
-    '나에 관한 요청이라 내가 승인하거나 거절할 수 없고, 요청하거나 결정한 운영자는 보이지 않습니다.',
-  // 요청 뒤 제한이 바뀌어 승인이 거절될 요청(`moot`): 승인 단추 없이 까닭과 거절만 둔다(ADR-0085 7-3).
-  adminAccountRequestMootCancelled:
-    '그 계정 제한이 요청 뒤에 취소되어 승인할 수 없습니다. 거절로 닫아 주세요.',
-  adminAccountRequestMootEnded:
-    '그 계정 제한이 요청 뒤에 끝나 승인할 수 없습니다. 거절로 닫아 주세요.',
-  adminAccountRequestMootNotEarlier:
-    '요청한 끝나는 때가 지금 끝나는 때보다 앞이 아니라 승인할 수 없습니다. 거절로 닫아 주세요.',
-  adminAccountRequestMootEndPassed:
-    '요청한 끝나는 때가 이미 지나 승인할 수 없습니다. 거절로 닫아 주세요.',
-  adminAccountRequestApprove: '승인',
-  adminAccountRequestReject: '거절',
-  adminAccountRequestApproveTitle: '요청을 승인합니다',
-  adminAccountRequestApproveBody:
-    '승인하면 요청한 일이 곧바로 적용되고, 승인한 운영자·사유·시각이 기록에 남습니다.',
-  adminAccountRequestApproveApplyBody:
-    '승인하면 그때부터 계정 제한이 적용되고 기간도 그때부터 셉니다. 걸려 있던 대기 주문은 모두 취소되고(담보·원장 장애로 멈춘 시장의 주문은 복구 때) 제한이 끝나도 되살리지 않습니다. 대상을 정한 요청이면 그 대상에 처리를 기다리는 신고가 모두 조치함으로 닫힙니다. 승인한 운영자·사유·시각이 기록에 남습니다.',
-  adminAccountRequestRejectTitle: '요청을 거절합니다',
-  adminAccountRequestRejectBody:
-    '거절하면 아무것도 바뀌지 않고 요청은 거절됨으로 닫힙니다. 거절한 운영자·사유·시각이 기록에 남습니다.',
-  adminAccountRequestApproved: '승인했습니다.',
-  adminAccountRequestRejected: '거절했습니다.',
-  // 2인 통제의 거절(APPROVAL_NOT_ALLOWED, ADR-0056 결정 4): 요청한 운영자의 결정, 이미 결정된 요청, 철회된
-  // 요청, 요청하지 않은 운영자의 철회.
-  errApprovalRequester: '요청한 운영자는 승인하거나 거절할 수 없습니다. 다른 운영자가 결정합니다.',
+  // 승인 요청의 거절(APPROVAL_NOT_ALLOWED): 이미 결정된 요청, 철회된 요청, 요청하지 않은 운영자의 철회.
   errApprovalDecided: '이미 결정된 요청입니다. 화면을 새로 고쳐 주세요.',
   errApprovalRetracted: '요청한 운영자가 철회한 요청입니다. 화면을 새로 고쳐 주세요.',
   errApprovalNotRequester: '요청한 운영자만 철회할 수 있습니다. 화면을 새로 고쳐 주세요.',
-  // 규칙 보충(#80)이 더한 거절: 요청한 운영자 말고 결정할 운영자가 없다(#139의 no_decider와 같은 규칙).
-  errApprovalNoDecider:
-    '이 요청을 결정할 운영자가 없습니다. 요청한 운영자가 아닌 운영자가 있어야 요청할 수 있습니다.',
-  // 시장 검수(#78)가 더한 거절: 대상을 만든 운영자, 대상을 수정한 적이 있는 운영자. ADR-0219부터 검수가
-  // 관리자 1인의 것이라 어느 API도 보내지 않지만, 거절의 목록(APPROVAL_REFUSALS)에 남아 문장도 둔다.
-  errApprovalCreator:
-    '대상을 만든 운영자는 승인하거나 거절할 수 없습니다. 다른 운영자가 결정합니다.',
-  errApprovalEditor:
-    '대상을 수정한 적이 있는 운영자는 승인하거나 거절할 수 없습니다. 다른 운영자가 결정합니다.',
   adminModerationReasonLabel: '사유',
   adminModerationReasonPlaceholder: '사유 고르기',
   adminModerationNoteLabel: '회원에게 보일 설명',
@@ -5977,26 +5703,20 @@ export const copy = {
   errModerationNoteRequired: "'기타'를 고르면 회원에게 보일 설명을 적어 주세요.",
   errModerationNoteTooLong: '설명은 500자 이하로 입력해 주세요.',
   errModerationRecordRequired: '운영 기록의 사유를 1~500자로 입력해 주세요.',
-  errModerationOwn: '내 글·댓글이나 내 프로필의 신고와 조치는 다른 운영자가 처리합니다.',
+  errModerationOwn:
+    '나에 대한 경고·제한·프로필 조치는 내가 하거나 바꿀 수 없습니다. 조치 대상이 아닌 관리자에게 맡겨 주세요.',
   errModerationHidden: '이미 숨긴 대상입니다. 화면을 새로 고쳐 주세요.',
   errModerationDeleted: '작성자가 삭제한 대상입니다. 화면을 새로 고쳐 주세요.',
   errModerationNothingToRemove: '지울 것이 없습니다. 화면을 새로 고쳐 주세요.',
   errModerationCancelled: '이미 취소한 조치입니다. 화면을 새로 고쳐 주세요.',
   errModerationResolved: '이미 처리한 신고가 있습니다. 화면을 새로 고쳐 주세요.',
   errModerationNotTheirs: '이 회원의 글·댓글이 아닙니다. 화면을 새로 고쳐 주세요.',
-  errModerationNotRestriction: '작성 제한이 아닌 조치입니다. 화면을 새로 고쳐 주세요.',
+  errModerationNotRestriction: '제한이 아닌 조치입니다. 화면을 새로 고쳐 주세요.',
   errModerationEnded: '이미 끝난 제한입니다. 화면을 새로 고쳐 주세요.',
   errModerationNotEarlier: '새로 끝나는 때는 지금 끝나는 때보다 앞이어야 합니다.',
   errModerationEndPassed: '이미 지난 시각입니다. 지금 끝내려면 해제해 주세요.',
-  // 계정 제한(#139)은 다른 운영자의 승인으로만 바뀐다(ADR-0056 결정 1-7).
-  errModerationApprovalRequired:
-    '계정 제한은 다른 운영자의 승인을 받아 바꾸거나 취소합니다. 화면을 새로 고쳐 주세요.',
-  errModerationNotAccountRestriction: '계정 제한이 아닌 조치입니다. 화면을 새로 고쳐 주세요.',
-  // 결정할 운영자가 없는 요청(오너 결정 2026-10-23): 요청한 운영자와 대상 회원이 아닌 운영자가 없다.
-  errModerationNoDecider:
-    '이 요청을 결정할 운영자가 없습니다. 요청한 운영자와 대상 회원이 아닌 운영자가 있어야 요청할 수 있습니다.',
-  // 탈퇴한 계정에 대한 새 조치(#140, 오너 결정 2026-10-23 (2차) 1, ADR-0086): 경고·작성 제한·계정 제한
-  // 요청(과 그 승인)을 받지 않는다(MODERATION_NOT_ALLOWED `closed`). 회원 화면과 글·댓글 화면에는 그 세
+  // 탈퇴한 계정에 대한 새 조치(#140, 오너 결정 2026-10-23 (2차) 1, ADR-0086): 경고·작성 제한·계정 제한을
+  // 받지 않는다(MODERATION_NOT_ALLOWED `closed`). 회원 화면과 글·댓글 화면에는 그 세
   // 단추 대신 이 줄이 있고, 화면을 읽은 뒤 탈퇴한 회원에 대한 조치도 이 문장으로 거절된다. 글·댓글의 숨김과
   // 신고 기각, 앞선 조치의 취소는 그대로다.
   errModerationClosed: '탈퇴한 계정이라 경고·작성 제한·계정 제한을 할 수 없습니다.',
@@ -6015,9 +5735,8 @@ export const copy = {
   unitContracts: '계약',
 
   // --- 정산 (PLAN 5.5 · 11.3 · 12, ADR-0046) ---
-  // 결과를 정하는 일은 '판정', Coin 지급은 '정산'이다(N03 §5·§7, #14). 관리자 한 명이 바로 확정하던 판정
-  // 대화상자는 #152(ADR-0103)가 없앴다: 판정은 등록과 다른 관리자의 승인, 잠정 결과와 이의 기간을 거친다
-  // (위의 '판정 등록과 별도 검토자 승인').
+  // 결과를 정하는 일은 '판정', Coin 지급은 '정산'이다(N03 §5·§7, #14). 판정은 등록과 승인, 잠정 결과와 이의
+  // 기간을 거친다(위의 '판정 등록과 승인').
   // 관리자 시장 상세의 정산 단계 (ADR-0046): 결과가 확정된 시장의 단계별 진행. 읽기 전용이다.
   adminSettlementSteps: '정산 단계',
   adminSettlementStepColumn: '단계',
@@ -6202,8 +5921,7 @@ export const copy = {
   // 무효는 매수한 사람마다 체결을 되돌리는 것이 아니라 계약마다 같은 금액을 지급하는 것이다(N03 §6).
   serviceGuideNoUnwind: '무효로 끝나도 이미 이루어진 체결은 되돌리지 않습니다.',
   serviceGuideCancelNoJudgement: '취소된 시장에는 판정·판정 이의·정산 지급이 없습니다.',
-  serviceGuideScheduledCancel:
-    '개장 예정인 시장은 관리자가 다른 관리자의 승인을 받아 취소할 수 있습니다.',
+  serviceGuideScheduledCancel: '개장 예정인 시장은 관리자가 사유를 남기고 취소할 수 있습니다.',
   serviceGuideCoinTitle: 'Coin',
   serviceGuideNoScore: '점수·순위는 제공하지 않습니다. 주제에는 순위·보상·참가 등록이 없습니다.',
   // 진입점(오너 답 2026-11-27, #136의 '이미 답이 있는 상자'): 판정 기록 머리 → #judgement(ADR-0107 결정 4 #24),
@@ -6215,7 +5933,7 @@ export const copy = {
 
   // --- 본인확인과 온보딩 (ADR-0043, ADR-0070) ---
   // 휴대전화 SMS 인증번호 본인확인(#183, ADR-0069 결정 1 #57-1·#57-3). 실명과 번호를 한 화면에서 받고 그 번호로
-  // 보낸 6자리 인증번호를 확인한다. 번호 입력은 이 단계 하나뿐이고(확인하지 않은 번호 칸은 없앴다), 확인한 뒤에는
+  // 보낸 6자리 인증번호를 확인한다. 번호 입력은 이 단계 하나뿐이고, 확인한 뒤에는
   // 실명만 MY 설정에서 고친다. 규칙은 @buddha/shared의 realNameSchema·phoneSchema·phoneVerificationCodeSchema
   // (lib/phone-verification.ts)이고, 문장 속 수치(3분·1분·5번·10번·3개·50번·500건·24시간)는
   // PHONE_VERIFICATION_LIMITS와 같아야 한다(lib/phone-verification.test.ts가 확인한다). 사용자에게 수집 목적을
@@ -6571,7 +6289,6 @@ export const copy = {
   adminProposalExistingMarket: '연결할 시장',
   adminProposalPickMarket: '시장 찾기',
   adminProposalPick: '선택',
-  adminProposalPicked: '선택한 시장',
   adminProposalRepick: '다시 고르기',
   adminProposalInternalMemo: '내부 메모',
   adminProposalInternalMemoHint: '운영자만 봅니다. 제안자에게는 보이지 않습니다.',
@@ -6593,7 +6310,7 @@ export const copy = {
   // --- 판정 이의 (#175, ADR-0104; ADR-0093 결정 1 #173 1·2·5~8·11~13·15항, 결정 3의 '#175 토론의 이의
   // 안내' 행, 오너 답 2026-11-02·2026-11-03) ---
   // 잠정 결과가 공개된 시장에 체결 이력이 있는 회원이 이의 기한 안에 근거 링크와 사유로 내는 이의다. 판정 버전마다
-  // 한 사람이 한 번, 기한 안에 철회할 수 있고 고칠 수 없다. 판정을 등록하지 않은 관리자 한 명이 기각하거나 수용하고
+  // 한 사람이 한 번, 기한 안에 철회할 수 있고 고칠 수 없다. 관리자 한 명이 기각하거나 수용하고
   // (수용은 판정 정정, #176), 처리하지 않았거나 수용한 이의가 있으면 이의 기한이 지나도 결과가 확정되지 않는다.
   // 판정이 정정되면 그 버전의 검토 중인 이의는 '정정으로 종결'되고, 낸 회원은 새 판정에 새 기한 안에 다시 낼 수
   // 있다(#176, #173 8항).
@@ -6698,11 +6415,11 @@ export const copy = {
   // --- admin: 이의 접수 (#175, ADR-0104; ADR-0093 결정 1 #173 2·7·13·15항) ---
   // 관리자 메뉴 '이의 접수'(N03 §8의 이름): 검토 대기(오래 기다린 것부터)와 처리됨(최근 처리·철회·정정으로 종결부터,
   // #176). 기각·수용은
-  // 시장 상세의 판정 칸에서 그 판정 버전을 등록하지 않은 관리자 한 명이 한다(승인한 관리자는 처리할 수 있다).
+  // 시장 상세의 판정 칸에서 관리자 한 명이 한다(그 판정을 등록하거나 승인한 관리자도 처리할 수 있다).
   // 시장 가격·거래량·다수의 쪽은 이 화면들에 없다(N03 §5, #152 AC 8). 이해관계를 밝힌 관리자의 제외는 #143이다.
   adminDisputes: '이의 접수',
   adminDisputesIntro:
-    '회원이 잠정 결과에 낸 판정 이의입니다. 기각과 수용은 시장 상세의 판정 칸에서, 그 판정을 등록하지 않은 관리자가 합니다.',
+    '회원이 잠정 결과에 낸 판정 이의입니다. 기각과 수용은 시장 상세의 판정 칸에서 합니다.',
   adminDisputesPending: '검토 대기',
   adminDisputesDecided: '처리됨',
   adminDisputesEmptyPending: '검토를 기다리는 판정 이의가 없습니다.',
@@ -6721,7 +6438,7 @@ export const copy = {
   // (6), #176).
   adminDisputePurged: '보존기간이 지나 근거 링크와 사유를 지웠습니다.',
   // 판정 칸의 '판정 이의' 묶음: 현재 판정 버전의 이의, 오래된 것부터. 처리하지 않았거나 수용한 이의의 수(확정을
-  // 기다리게 하는 것)와, 판정을 등록한 관리자에게는 버튼이 꺼진 까닭. 수용한 이의에는 기다리는 판정이 없는 동안
+  // 기다리게 하는 것)와, 이의를 낸 관리자에게는 버튼이 꺼진 까닭. 수용한 이의에는 기다리는 판정이 없는 동안
   // '정정 등록'(#176)이 판정 정정 칸을 연다(누구든, 판정을 등록한 관리자도).
   adminMarketDisputes: '판정 이의',
   adminMarketDisputesIntro:
@@ -6730,10 +6447,8 @@ export const copy = {
   // '결과 확정을 기다리게 하는 이의 2건': 앞과 뒤 사이에 수가 들어간다.
   adminMarketDisputesHolding: '결과 확정을 기다리게 하는 이의',
   adminMarketDisputesHoldingUnit: '건',
-  adminMarketDisputesRegistrant:
-    '이 판정을 등록한 관리자는 그 판정의 이의를 기각하거나 수용할 수 없습니다. 다른 관리자가 처리합니다.',
   adminMarketDisputesOwn:
-    '자신이 낸 판정 이의는 기각하거나 수용할 수 없습니다. 다른 관리자가 처리합니다.',
+    '내가 낸 판정 이의는 직접 기각하거나 수용할 수 없습니다. 이의를 내지 않은 관리자가 처리합니다.',
   adminMarketDisputeDismiss: '기각',
   adminMarketDisputeAccept: '수용',
   adminMarketDisputeCorrect: '정정 등록',
@@ -6744,7 +6459,7 @@ export const copy = {
   // 수용은 정정으로 이어지고, 수용한 뒤 등록된 정정이 반려되거나 철회되면 검토 중으로 돌아간다(오너 답
   // 2026-11-02, #176). 이미 기다리는 정정은 등록할 때의 수용한 이의만 실어 두므로 그 뒤에 수용한 이의는 싣지 않는다.
   adminMarketDisputeAcceptBody:
-    '수용은 판정 정정으로 이어지고, 정정은 다시 등록과 다른 관리자의 승인을 거칩니다. 정정이 끝날 때까지 이 시장은 잠정 결과에 머물고 결과가 확정되지 않습니다. 수용한 뒤 등록된 정정을 다른 관리자가 반려하거나 등록한 관리자가 철회하면 이 이의는 검토 중으로 돌아갑니다.',
+    '수용은 판정 정정으로 이어지고, 정정은 다시 등록과 승인을 거칩니다. 정정이 끝날 때까지 이 시장은 잠정 결과에 머물고 결과가 확정되지 않습니다. 수용한 뒤 등록된 정정이 반려되거나 철회되면 이 이의는 검토 중으로 돌아갑니다.',
   adminMarketDisputeDecisionReason: '처리 사유',
   adminMarketDisputeDecisionHint:
     '처리 사유는 공개 판정 기록에서 모든 방문자에게 보입니다. 처리한 관리자는 공개하지 않습니다. 500자까지 쓸 수 있습니다.',
@@ -6760,8 +6475,9 @@ export const copy = {
   // --- admin: 운영 대기열 (#145, ADR-0163; 145-1~145-11, 145-14·145-15·145-17·145-18) ---
   // 운영 대기열(#145, ADR-0163; 145-1~145-11): 관리자 메뉴 '이의 접수' 다음. 마감 예정(24시간·3일·7일, 처음 값
   // 24시간 — 145-1, 코드 값), 판정 대기·지연(거래 마감 시장 전부와 기한이 지났는데 이의·정정이 남은 잠정 결과
-  // 시장 — 145-2, '지연만' 거르기, 단계는 145-11의 말), 정산 실패(공개 '지급 지연'과 같은 시장, 30분 넘게 그대로인
-  // 자동 전이의 '처리 멈춤' — 145-4, 실패한 봇 자금 회수 — 145-8·145-15)를 한 화면에서 하나씩 본다. 개설 검수와
+  // 시장 — 145-2, '지연만' 거르기, 단계는 145-11의 말), 판정 승인 대기(#152)와 판정 오류 사건 검토 대기(#144; 이름과
+  // 소개는 위의 adminMarketJudgements…·adminMarketJudgementIncidents…), 정산 실패(공개 '지급 지연'과 같은 시장, 30분 넘게
+  // 그대로인 자동 전이의 '처리 멈춤' — 145-4, 실패한 봇 자금 회수 — 145-8·145-15)를 한 화면에서 하나씩 본다. 개설 검수와
   // 이의 접수는 만들지 않고 연결만 둔다. 문구는 오너가 승인한 그대로다(145-18): 마감 시각이 지났는데 마감되지 않은
   // 시장은 마감 예정에 '마감 시각 지남'으로 남고 30분 뒤 처리 멈춤에도 나온다, 마지막 오류는 저장된 글 그대로 두
   // 줄까지 보이고 펼친다, 버튼은 '정산 다시 시도', 회수 줄 이름은 '봇 자금 회수 실패'. 장기 지연 기한 도달은 거래
@@ -6793,7 +6509,7 @@ export const copy = {
   adminDailyWriteError: '완료 기록을 확인하지 못했습니다. 점검 현황을 새로고침해 주세요.',
   adminDailyChanged: '한국 시각으로 날짜가 바뀌었습니다. 새 점검 현황을 확인해 주세요.',
   adminOperationsIntro:
-    '마감 예정·판정 대기·정산 실패 시장을 모아 보고, 시장을 눌러 처리 화면으로 갑니다. 예정 시각이 지나도 목록이 시장의 상태나 결과를 바꾸지는 않습니다.',
+    '마감 예정·판정 대기·판정 승인·판정 오류·규칙 보충 승인·정산 실패 시장을 모아 보고, 시장을 눌러 처리 화면으로 갑니다. 예정 시각이 지나도 목록이 시장의 상태나 결과를 바꾸지는 않습니다.',
   // 소개 아래 고정 줄: 뒤에 '검수 대기'(adminMarketReviews)와 '이의 접수'(adminDisputes) 링크가 붙는다.
   adminOperationsOtherLists: '개설 검수와 이의 접수는 각 목록에서 봅니다.',
   adminOperationsClosing: '마감 예정',
@@ -6818,7 +6534,7 @@ export const copy = {
   adminOperationsLongDelayReached: '장기 지연 기한 도달',
   adminOperationsNoDelayRecord: '지연 기록 없음',
   adminOperationsNoDelayRecordVersion: '이 판정 버전의 지연 기록 없음',
-  adminOperationsToApprovals: '판정 승인 대기로',
+  adminOperationsToApprovals: '승인하러 가기',
   adminOperationsToDisputes: '이의 접수로',
   adminOperationsKindSettlementFailed: '정산 실패',
   adminOperationsKindStuck: '처리 멈춤',
@@ -6858,6 +6574,8 @@ export const copy = {
   // 작업은 그 근거 줄('바뀐 항목'은 항목: 이전 → 새), 시스템 처리는 그 규칙. 정산 실패는 시도 횟수와 마지막 오류를,
   // 정산 다시 시도는 결과를 보인다(145-6, 145-7). 문구는 오너가 승인한 그대로다(145-18).
   adminMarketWorkHistory: '작업 이력',
+  // 관리자 상세의 제목 줄: 회원이 보는 시장 화면. 초안·검수 중인 시장에는 없다.
+  adminMarketViewPublic: '공개 페이지 보기',
   adminMarketWorkKindAll: '전체',
   adminMarketWorkKindEdit: '수정',
   adminMarketWorkKindPause: '중단',
@@ -6884,16 +6602,12 @@ export const copy = {
   adminMarketWorkRuleResolved: '이의 기한이 지나고 남은 이의·정정이 없음',
   adminMarketWorkRuleSettling: '결과 확정 뒤 자동 지급',
   adminMarketWorkRuleFinalized: '모든 지급과 대사를 마침',
-  // 시드 개장 예정 내림 (ADR-0210): 거래 마감 시각이 지난 시드 개장 예정 시장을 워커가 초안으로 내린다.
-  adminMarketWorkRuleSeedWithdrawn: '시드 개장 예정 시장의 거래 마감 시각',
   // 정산 실패 기록: '정산 실패 기록 · 시도 {n}회 · 마지막 오류'(시도 횟수와 마지막 오류는 운영 대기열의 말).
   adminMarketWorkStep: '정산 실패 기록',
   adminMarketWorkRetrySettled: '결과: 지급 완료',
   adminMarketWorkRetryFailed: '결과: 실패',
   // 바뀐 항목의 이름 가운데 다른 화면에 없는 것.
   adminMarketWorkFieldSlug: '슬러그',
-  // 담당 관리자 변경(#401)의 줄: 바뀌기 전의 담당자가 저장된 것이 아니라 승인한 관리자를 읽은 것이었을 때.
-  adminMarketWorkAssignedAdminBefore: '이전 담당 관리자',
   // 바뀐 항목이 셋보다 많은 줄(초안 만들기처럼 한 번에 여러 필드를 정한 것)은 앞의 셋만 보이고 나머지를 한 펼침
   // 아래에 접는다 — 그 펼침의 말. {n}은 접힌 항목 수다.
   adminMarketWorkChangesMore: '바뀐 항목 {n}개 더 보기',
@@ -6905,10 +6619,6 @@ export const copy = {
   adminMarketWorkSupplementApprove: '규칙 보충 승인',
   adminMarketWorkSupplementReject: '규칙 보충 반려',
   adminMarketWorkSupplementRetract: '규칙 보충 요청 철회',
-  adminMarketWorkPauseDecisionRequest: '재개·조기 마감 요청',
-  adminMarketWorkPauseDecisionApprove: '재개·조기 마감 승인',
-  adminMarketWorkPauseDecisionReject: '재개·조기 마감 반려',
-  adminMarketWorkPauseDecisionRetract: '재개·조기 마감 요청 철회',
   adminMarketWorkJudgementRequest: '판정 등록',
   adminMarketWorkJudgementApprove: '판정 승인',
   adminMarketWorkJudgementReject: '판정 반려',
@@ -6942,18 +6652,10 @@ export const copy = {
   adminMarketWorkCompensationPaidCoin: '지급한 Coin',
   adminMarketWorkCompensationUserReason: '회원에게 보일 사유',
   adminMarketWorkCompensationCount: '{n}개',
-  adminMarketWorkResolveInterim: '1인 판정(이전 방식)',
-  adminMarketWorkRecoveryRequest: '대사 보류 복구 요청',
-  adminMarketWorkRecoveryApprove: '대사 보류 복구 승인',
-  adminMarketWorkRecoveryReject: '대사 보류 복구 반려',
-  adminMarketWorkRecoveryRetract: '대사 보류 복구 요청 철회',
+  adminMarketWorkRecovery: '대사 보류 복구',
   adminMarketWorkMarketApprove: '개설 승인',
   adminMarketWorkSemanticReview: 'Claude 검토 요청',
   adminMarketWorkMarketReject: '개설 반려',
-  adminMarketWorkCancelRequest: '시장 취소 요청',
-  adminMarketWorkCancelApprove: '시장 취소 승인',
-  adminMarketWorkCancelReject: '시장 취소 반려',
-  adminMarketWorkCancelRetract: '시장 취소 요청 철회',
   adminMarketWorkLink: '관련 시장 연결',
   adminMarketWorkUnlink: '관련 시장 연결 해제',
   adminMarketWorkRecommendation: '운영 추천 변경',
@@ -6961,14 +6663,9 @@ export const copy = {
   adminMarketWorkNewsCreate: '관련 소식 등록',
   adminMarketWorkNewsUpdate: '관련 소식 수정',
   adminMarketWorkNewsDelete: '관련 소식 삭제',
-  adminMarketWorkFillClassificationRequest: '비정상 체결 분류 요청',
-  adminMarketWorkFillClassificationApprove: '비정상 체결 분류 승인',
-  adminMarketWorkFillClassificationReject: '비정상 체결 분류 반려',
-  adminMarketWorkFillClassificationRetract: '비정상 체결 분류 요청 철회',
+  adminMarketWorkFillClassification: '비정상 체결 분류',
   adminMarketWorkProposalAdopt: '시장 제안 채택',
   adminMarketWorkProposalLink: '시장 제안 연결',
-  adminMarketWorkOpenInterim: '개장(이전 방식)',
-  adminMarketWorkCloseInterim: '마감(이전 방식)',
   // 카테고리 변경 기록(145-10): /admin/categories의 목록 아래, 최신순. 종류 이름 가운데 추가·이름 바꾸기·숨기기·다시
   // 보이기는 그 버튼의 말을 쓴다.
   adminCategoryChanges: '변경 기록',
@@ -7025,6 +6722,7 @@ export const copy = {
   // #467: 실제 운영 지표와 시험 환경의 화면 반영 지연을 구분한다.
   adminBetaUnavailable: '데이터 없음',
   adminBetaGeneration: '초안 생성과 수정',
+  adminBetaNoAttempts: '이 기간에 완료된 초안 생성이 없습니다.',
   adminBetaSuccess: '초안 생성 성공률',
   adminBetaSuccessHint: '초안을 만든 횟수 / 생성 시도 횟수',
   adminBetaDuplicates: '초안 중복률',
@@ -7039,6 +6737,22 @@ export const copy = {
   adminBetaExpiryHint: '갱신 없이 만료된 호가 / 게시한 봇 호가 전체',
   adminBetaTimed: '전체 중 만료 시각이 있는 호가 {n}건',
   adminBetaProtection: '봇 보호 진입',
+  adminBetaFailedTrials: '실패한 시험 공급',
+  adminBetaFailedTrialsHint: '정상 확대 전에 다시 보호로 돌아간 시험 공급',
+  adminBetaFalseAlarms: '정상 흐름에 울린 쏠림 보호',
+  adminBetaFalseAlarmsHint: '쏠림으로 보호한 뒤 이어진 시험 공급이 관측을 통과한 건수',
+  adminBetaSlowLoss: '서서히 손실이 커진 시장',
+  adminBetaSlowLossHint: '누적 위험 기준에 닿지 않은 채 보유 손실이 커진 시장 수',
+  adminBetaMarkets: '{n}개',
+  adminBetaResults: '점검 결과',
+  adminBetaSafety: '안전 검사',
+  adminBetaSafetyHint: '새로 발견한 자산·담보·정산 불일치와 중복 지급이 모두 0건이면 통과입니다.',
+  adminBetaExperience: '사용자 경험 기준',
+  adminBetaExperienceHint: '목표를 정하지 않은 항목은 값만 표시합니다.',
+  adminBetaScreenTarget: '화면 반영 지연 (p95 1초 이하)',
+  adminBetaPassed: '통과',
+  adminBetaMissedTarget: '기준 미달',
+  adminBetaNoGoal: '기준 미정',
   adminBetaResume: '봇 재개 성공률',
   adminBetaResumeHint: '관측을 통과해 정상 확대한 건수 / 승인한 시험 공급 건수',
   adminBetaBotWindow: '기간 중 게시한 호가와 승인한 시험 공급의 결과를 집계 시점까지 반영합니다.',
@@ -7083,7 +6797,7 @@ export const copy = {
   adminObservationDiscussionHint: '지우거나 숨기지 않은 근거 글·댓글·대댓글. 쓴 주로 묶습니다.',
   adminObservationReportHandling: '신고 처리 시간',
   adminObservationReportHandlingHint:
-    '조치·기각·계정 제한 승인 한 번이 닫은 같은 대상의 신고를 한 건으로, 가장 먼저 들어온 신고부터 닫힌 때까지의 실제 경과 시간. 접수된 주로 묶습니다. 대기는 아직 대기 중인 신고가 있는 대상의 수입니다.',
+    '조치·기각 한 번이 닫은 같은 대상의 신고를 한 건으로, 가장 먼저 들어온 신고부터 닫힌 때까지의 실제 경과 시간. 접수된 주로 묶습니다. 대기는 아직 대기 중인 신고가 있는 대상의 수입니다.',
   // 표의 머리(96-9).
   adminObservationColWeek: '주',
   adminObservationColRatio: '비율',
@@ -7128,32 +6842,35 @@ export const copy = {
   adminObservationColViewedOfPairs: '조회한 쌍 / 대상 쌍',
   // 두 방문 기반 표 아래의 안내(151-6). #96 두 표의 코호트 안내(adminObservationCohortNote)는 그대로 둔다(96-9).
   adminObservationVisitCohortNote:
-    '최근 두 주는 관찰 기간(한국 날짜)이 끝나지 않아 진행 중입니다. 방문 기록을 모으기 전이거나 보존기간이 지나 지운 날이 관찰 기간에 걸린 주는 자료 없음입니다.',
+    '최근 두 주는 관찰 기간(한국 날짜)이 끝나지 않아 진행 중입니다. 보존기간이 지나 방문 기록을 지운 날이 관찰 기간에 걸린 주는 자료 없음입니다.',
 
   // --- reconciliation (#93) ---
   reconciliationTitle: '장부 대사와 복구',
   reconciliationIntro:
-    '대사 결과와 거래·지급 보류를 확인합니다. 대사가 통과해도 보류는 유지되며, 다른 관리자의 복구 승인이 필요합니다.',
+    '대사 결과와 거래·지급 보류를 확인합니다. 대사가 통과해도 보류는 유지되며, 관리자가 사유를 적고 복구해야 풀립니다.',
   reconciliationHolds: '복구 보류',
-  reconciliationActiveOnly: '승인을 기다리는 보류',
+  reconciliationActiveOnly: '진행 중인 보류',
   reconciliationAllHolds: '복구된 보류 포함',
   reconciliationNoHolds: '복구 보류가 없습니다.',
   reconciliationResults: '최근 대사 결과',
   reconciliationNoResults: '아직 대사 결과가 없습니다.',
+  reconciliationFailedOnly: '불일치만 보기',
+  reconciliationNoFailures: '불일치가 없습니다.',
   reconciliationOldFailures: '감사 실패 기록',
   reconciliationMarket: '시장 담보·계약',
   reconciliationAccount: '계정 원장·잠금',
   reconciliationSupply: 'Coin 총량',
   reconciliationManual: '직접 실행',
   reconciliationScheduled: '정기 실행',
-  reconciliationRecovery: '복구 승인 확인',
+  reconciliationRecovery: '복구 때 확인',
   reconciliationPassed: '통과',
   reconciliationFailed: '불일치',
   reconciliationNotChecked: '재대사 필요',
-  reconciliationHeld: '복구 승인 대기',
+  reconciliationHeld: '보류 중',
   reconciliationRecovered: '복구 완료',
   reconciliationStartedAt: '보류 시작',
   reconciliationRecoveredAt: '복구 시각',
+  reconciliationRecoveredBy: '복구한 관리자',
   reconciliationExpected: '기준값',
   reconciliationActual: '확인값',
   reconciliationTarget: '대상',
@@ -7165,41 +6882,31 @@ export const copy = {
   reconciliationRunBody:
     '선택한 대상을 지금 확인합니다. 시장·계정 불일치가 있으면 거래 또는 지급 보류가 생길 수 있습니다. Coin을 고치거나 기존 보류를 해제하지 않습니다.',
   reconciliationRan: '대사 결과를 기록했습니다.',
-  reconciliationInvalidTarget: '대상에 맞는 ID를 입력해 주세요.',
   reconciliationMarketIdHint: '시장 ID를 입력해 주세요.',
   reconciliationUserIdHint: '회원 계정 ID를 입력해 주세요.',
   reconciliationAccountIdHint: '원장 계정의 숫자 ID를 입력해 주세요.',
-  reconciliationRequest: '복구 요청',
-  reconciliationRequestBody:
-    '최근 대사를 통과한 대상의 복구를 요청합니다. 요청하지 않은 다른 관리자가 승인할 때 다시 대사하고, 통과한 경우에만 보류를 해제합니다.',
-  reconciliationApprove: '복구 승인',
-  reconciliationApproveBody:
-    '대상을 다시 대사한 뒤 보류를 해제합니다. 마감된 시장에 남은 주문은 만료로 끝내고 잠금을 반환합니다. 시장의 현재 상태와 확정 결과는 바꾸지 않습니다.',
-  reconciliationReject: '복구 반려',
-  reconciliationRejectBody: '이 요청을 반려합니다. 보류는 유지됩니다.',
-  reconciliationRetract: '복구 요청 철회',
-  reconciliationRetractBody: '내가 낸 복구 요청을 철회합니다. 보류는 유지됩니다.',
-  reconciliationSaved: '복구 요청의 처리 결과를 기록했습니다.',
+  reconciliationRecover: '보류 복구',
+  reconciliationRecoverBody:
+    '대상을 다시 대사하고, 통과한 경우에만 보류를 바로 풉니다. 마감된 시장에 남은 주문은 만료로 끝내고 잠금을 반환합니다. 시장의 현재 상태와 확정 결과는 바꾸지 않습니다.',
+  reconciliationRecoverNeedsPass:
+    '복구할 때 다시 대사합니다. 불일치가 남아 있으면 보류는 그대로 유지됩니다.',
+  reconciliationRecoverSaved: '대사를 통과해 보류를 풀었습니다.',
   reconciliationReason: '운영 사유',
   reconciliationReasonHint: '관리자만 보는 기록입니다. 1~500자로 적어 주세요.',
-  reconciliationNeedPass: '다시 대사해 통과한 뒤 복구를 요청할 수 있습니다.',
   // 보류가 생겨도 일시 중단의 사유는 그대로라, 사건 선공개로 멈춘 시장의 복구는 조기 마감만이다(ADR-0223).
   reconciliationPausePath:
-    '거래 일시 중단 시장은 시장 상세에서 재개 또는 조기 마감(사건 선공개로 멈춘 시장은 조기 마감만)을 요청합니다. 다른 관리자의 승인 때 대사와 복구를 함께 확인합니다.',
+    '거래 일시 중단 시장은 시장 상세에서 재개 또는 조기 마감(사건 선공개로 멈춘 시장은 조기 마감만)으로 복구합니다. 그때 대사와 복구를 함께 확인합니다.',
   reconciliationPauseGuide:
-    '담보·원장 불일치로 보류된 시장은 대사를 통과해야 재개 또는 조기 마감(사건 선공개로 멈춘 시장은 조기 마감만)을 승인할 수 있습니다. 감사 화면에서 보류와 대사 결과를 확인하고 다시 대사할 수 있습니다.',
+    '담보·원장 불일치로 보류된 시장은 대사를 통과해야 재개 또는 조기 마감(사건 선공개로 멈춘 시장은 조기 마감만)을 할 수 있습니다. 감사 화면에서 보류와 대사 결과를 확인하고 다시 대사할 수 있습니다.',
   reconciliationOpenMarket: '시장 상세에서 복구',
-  reconciliationOpenUser: '회원 관리 보기',
   reconciliationAccountHoldHint: '새 주문만 보류합니다. 기존 주문의 취소와 정산 지급은 계속됩니다.',
   reconciliationMarketHoldHint:
-    '이 시장의 주문 잠금과 지급이 복구 승인을 기다립니다. 마감과 판정은 예정된 흐름을 따릅니다.',
-  reconciliationPendingRequest: '승인을 기다리는 복구 요청',
-  reconciliationRequests: '복구 요청 기록',
-  reconciliationOwnRequest: '내 요청은 승인·반려할 수 없습니다. 다른 관리자가 결정합니다.',
-  reconciliationStale: '대사 또는 보류가 바뀌었습니다. 최신 결과를 확인한 뒤 다시 요청해 주세요.',
-  reconciliationNotPassed: '대사에서 불일치가 남아 복구할 수 없습니다.',
-  reconciliationNotFound: '이 보류 또는 복구 요청을 찾을 수 없습니다.',
-  reconciliationChanged: '열었던 요청이 바뀌었습니다. 창을 닫고 최신 요청을 확인해 주세요.',
+    '이 시장의 주문 잠금과 지급이 복구를 기다립니다. 마감과 판정은 예정된 흐름을 따릅니다.',
+  reconciliationStale: '대사 또는 보류가 바뀌었습니다. 최신 결과를 확인한 뒤 다시 시도해 주세요.',
+  reconciliationNotPassed:
+    '대사에서 불일치가 남아 복구할 수 없습니다. 불일치를 바로잡은 뒤 다시 시도해 주세요.',
+  reconciliationNotFound: '이 보류를 찾을 수 없습니다. 화면을 새로 고쳐 주세요.',
+  reconciliationChanged: '열었던 보류가 바뀌었습니다. 창을 닫고 최신 상태를 확인해 주세요.',
   reconciliationFindingBalanceMissing: '잔고 행 누락',
   reconciliationFindingAccountBalance: '잔고와 원장 합',
   reconciliationFindingLedgerCopy: '원장 합 사본',
@@ -7226,7 +6933,7 @@ export const copy = {
   reconciliationFindingSupplyCopy: '발행·소멸과 원장 합 사본',
   reconciliationCorrectionTitle: 'Coin 보정',
   reconciliationCorrectionIntro:
-    '대사에서 확인한 차이와 보정안을 검토합니다. 다른 관리자가 같은 근거를 다시 확인한 뒤 승인하며, 보정 후에도 보류 해제는 별도 복구 승인을 거칩니다.',
+    '대사에서 확인한 차이와 보정안을 검토합니다. 요청한 보정은 근거와 금액을 다시 확인해 승인해야 반영되며, 보정 후에도 보류는 따로 복구해야 풀립니다.',
   reconciliationCorrectionRequests: '보정 요청',
   reconciliationCorrectionPendingOnly: '승인을 기다리는 요청',
   reconciliationCorrectionAll: '처리된 요청 포함',
@@ -7265,7 +6972,7 @@ export const copy = {
   reconciliationCorrectionNotFound: '이 보정 요청을 찾을 수 없습니다.',
   reconciliationCorrectionSaved: '보정 요청의 처리 결과를 기록했습니다.',
   reconciliationCorrectionSeparateRecovery:
-    '보정이 완료되어도 거래·지급 보류는 자동으로 풀리지 않습니다. 최신 대사를 확인한 뒤 복구를 요청해 주세요.',
+    '보정이 완료되어도 거래·지급 보류는 자동으로 풀리지 않습니다. 대사를 통과하면 보류를 복구해 주세요.',
   reconciliationCorrectionHistoryTitle: 'Coin 보정 내역',
   reconciliationCorrectionHistoryEmpty: '완료된 Coin 보정 내역이 없습니다.',
   reconciliationCorrectionRestore: '잔고 복원',
@@ -7283,7 +6990,6 @@ export const copy = {
   reconciliationCorrectionBalanceDelta: '실제 잔고 변화',
   reconciliationCorrectionNoBalanceChange: '실제 잔고 변화 없음',
   reconciliationCorrectionBalanceAfter: '보정 뒤 잔고',
-  reconciliationCorrectionBasis: '대사 근거',
   reconciliationCorrectionLedgerAmountHint:
     '표시 금액은 장부에 반영된 보정액입니다. 실제 잔고가 늘어난 금액과 다를 수 있습니다.',
   auditKindMarketReconciliation: '시장 담보·계약 대사 불일치',
@@ -7296,18 +7002,20 @@ export const copy = {
   errProfileLoad: '내 정보를 불러오지 못했습니다.',
   errUnauthenticated: '로그인이 필요합니다.',
   retry: '다시 시도',
+  // 늘 보이는 다시 읽기 버튼. 읽기에 실패한 알림의 버튼은 retry다.
+  refresh: '새로고침',
   // 막아 둔 기능(유료 충전·결제·쿠폰, ADR-0049)의 요청이 거절됐을 때. 기능 이름을 말하지 않는다
   // (오너 결정 2026-10-13).
   unavailable: '이용할 수 없습니다.',
   marketConflictTitle: '시장 이해충돌',
   marketConflictPolicy:
-    '관리자는 거래할 수 없습니다. 체결 이력이 있거나 이해충돌을 신고한 시장에서는 판정·정정 등록과 승인, 이의 기각·인용을 할 수 없습니다.',
+    '관리자는 거래할 수 없습니다. 체결 이력이 있거나 이해충돌을 신고한 시장에서는 판정·정정 등록과 승인, 이의 기각·수용을 할 수 없습니다.',
   marketConflictNone: '현재 확인된 이해충돌이 없습니다.',
   marketConflictFill: '이 시장의 체결 이력으로 이해충돌 대상입니다.',
   marketConflictDeclared: '이 시장의 이해충돌을 신고했습니다.',
   marketConflictDeclare: '이해충돌 신고',
   marketConflictDeclareHint:
-    '본인의 이해충돌 사유를 남깁니다. 신고는 수정·철회할 수 없으며, 본인이 등록한 승인 대기 중 판정·정정은 즉시 철회됩니다. 연결된 인용 이의는 검토 중으로 돌아갑니다.',
+    '본인의 이해충돌 사유를 남깁니다. 신고는 수정·철회할 수 없으며, 본인이 등록한 승인 대기 중 판정·정정은 즉시 철회됩니다. 연결된 수용 이의는 검토 중으로 돌아갑니다.',
   marketConflictReason: '이해충돌 사유',
   marketConflictReasonHint: '관리자에게만 보이는 사유를 1~500자로 입력해 주세요.',
   marketConflictDeclaredDone: '이해충돌을 신고했습니다.',
@@ -7316,8 +7024,13 @@ export const copy = {
   marketConflictConfirm: '이 시장의 판정과 이의 처리에 영향을 줄 이해충돌이 없음을 확인합니다.',
   marketConflictConfirmRequired: '이해충돌이 없음을 확인해 주세요.',
   marketConflictRefused:
-    '이 시장의 이해충돌 대상이므로 판정·정정 등록과 승인, 이의 기각·인용을 할 수 없습니다.',
-  marketConflictNoDecider: '이 시장에서 이해충돌이 없는 다른 승인자가 필요합니다.',
+    '이 시장의 이해충돌 대상이므로 판정·정정 등록과 승인, 이의 기각·수용을 할 수 없습니다. 이해충돌이 없는 관리자가 해야 합니다.',
+  // 판정 화면의 막힌 상태: 지금 관리자가 이해충돌 대상이라 이 시장을 판정하지 못한다. 뒤에 관리자 화면으로 가는
+  // 링크가 붙는다. 대기열 줄에는 짧은 표시만 단다.
+  marketConflictBlocked:
+    '이 시장의 이해충돌 대상이라 판정할 수 없습니다. 이해충돌이 없는 관리자가 판정해야 합니다. 그런 관리자가 없으면 추가하세요.',
+  marketConflictBlockedLink: '관리자 추가하기',
+  marketConflictBlockedBadge: '이해충돌로 판정 불가',
   marketConflictAlreadyDeclared: '이미 이해충돌을 신고했습니다.',
   adminGrantTradeEffects: '거래 이력과 대기 주문',
   adminGrantFilledMarkets: '체결 이력이 있는 시장',
@@ -7329,12 +7042,10 @@ export const copy = {
   adminGrantPreviewNotice: '현재 조회 결과입니다. 권한 부여 시점에 다시 확인합니다.',
   adminRevokeTradeNotice:
     '관리자 권한을 회수한 뒤 생성된 시장에서만 새 주문을 낼 수 있습니다. 기존 보유 계약과 지급은 유지됩니다.',
-  adminRoleRevokedOrder: '관리자 권한이 회수된 뒤 생성된 시장에서만 주문할 수 있습니다.',
   errTransactionBusy: '처리 중입니다. 잠시 뒤 다시 시도해 주세요.',
   judgingPrinciple: '판정은 규칙의 출처와 증거로 하며 시장가격이나 다수 의견으로 정하지 않습니다.',
   judgingCurrentStatus: '현재 상태',
   judgingNoVersion: '아직 공개된 판정이 없습니다.',
-  judgingLegacyNoGrounds: '별도 판정 근거 기록이 없습니다.',
   judgingCancelledNoJudgement: '취소된 시장은 판정하지 않습니다.',
   judgingCurrentVersion: '현재 판정',
   judgingPastVersion: '이전 판정',
@@ -7353,7 +7064,6 @@ export const copy = {
   judgingPublishedAt: '잠정 결과 공개 시각',
   judgingDisputeDeadline: '이의 접수 기한',
   judgingRuleVersion: '적용 규칙 버전',
-  judgingNoRuleVersion: '별도 규칙 버전 없음',
   judgingResolvedAt: '결과 확정 시각',
   judgingSettledAt: '지급 완료 시각',
   judgingPayoutDelayed: '지급 지연',
@@ -7410,7 +7120,7 @@ export const copy = {
     '판정할 사건의 결과가 예정보다 먼저 알려진 것을 보면 고객센터 이메일({{email}})로 알려 주세요.',
   adminTradingAnomalies: '거래 패턴 검토',
   anomalyPurpose:
-    '반복 체결과 짧은 시간의 매수·매도 왕복을 검토할 근거입니다. 이 목록만으로 비정상 거래를 확정하지 않으며, 거래 제외나 계정 조치는 별도 검토와 승인이 필요합니다.',
+    '반복 체결과 짧은 시간의 매수·매도 왕복을 검토할 근거입니다. 이 목록만으로 비정상 거래를 확정하지 않으며, 거래 제외나 계정 조치는 근거를 따로 확인한 뒤 진행합니다.',
   anomalyMarketFilter: '시장 ID로 좁히기',
   anomalyMarketFilterHint: '비워 두면 모든 시장을 조회합니다.',
   anomalyInvalidMarket: '올바른 시장 ID를 입력해 주세요.',
@@ -7460,7 +7170,7 @@ export const copy = {
 
   // --- admin: 가입 허용 목록 (#330, ADR-0174; 오너 답 330-1~330-12) ---
   // 폐쇄 테스트 동안 미리 넣은 번호만 본인확인을 마친다(133-7). 목록이 비어 있지 않으면 적용한다(330-3).
-  // 넣기·빼기는 관리자 한 명이 사유를 남기고(330-1), 비우기(공개 출시)는 다른 관리자가 승인한다(330-2).
+  // 넣기·빼기는 관리자 한 명이 사유를 남기고(330-1), 비우기(공개 출시)는 확인 문구까지 입력한다(330-2).
   // 번호는 키 있는 해시로만 두어 화면에는 항목 id와 넣은 시각만 보인다(330-8). 메모는 없다(330-10).
   adminSignupAllowlist: '가입 허용 목록',
   adminSignupAllowlistIntro:
@@ -7472,16 +7182,17 @@ export const copy = {
   adminSignupAllowlistRuleWrites:
     '넣기와 빼기는 관리자 한 명이 사유를 남기고 합니다. 이미 가입한 회원은 번호를 빼도 그대로입니다.',
   adminSignupAllowlistRuleClear:
-    '마지막 번호는 빼기로 뺄 수 없습니다. 공개 출시 때 목록을 비우려면 다른 관리자의 승인이 필요하고, 승인하면 모든 번호가 지워집니다.',
+    '마지막 번호는 빼기로 뺄 수 없습니다. 공개 출시 때는 아래 ‘목록 비우기’로 모든 번호를 한 번에 지웁니다.',
   adminSignupAllowlistOn: '적용 중',
   adminSignupAllowlistOff: '적용 안 함(누구나 가입)',
   adminSignupAllowlistCount: '목록의 번호',
   adminSignupAllowlistOutside: '목록 밖 번호로 본인확인한 계정',
   adminSignupAllowlistOutsideMembers: '회원',
   adminSignupAllowlistOutsideAdmins: '관리자',
-  // #149 점검과 재초기화 뒤 차례(330-9): 관리자 외에 0인지 확인한 뒤 테스터에게 알린다.
+  // 폐쇄 테스트를 시작하기 전의 점검(#149, 330-9): 목록이 적용될 때만 보인다. 관리자 외에 0인지 확인한 뒤
+  // 테스터에게 알린다.
   adminSignupAllowlistOutsideHint:
-    '테스터에게 주소를 알리기 전에 회원 수가 0인지 확인하세요. 0이 아니면 재초기화를 다시 돌립니다(docs/RESET.md).',
+    '폐쇄 테스트를 시작하기 전에만 확인합니다. 테스터에게 주소를 알리기 전에는 회원 수가 0이어야 하고, 0이 아니면 출시 점검표의 재초기화 단계를 다시 합니다. 테스트를 시작한 뒤에는 0이 아니어도 재초기화하지 않습니다.',
   adminSignupAllowlistAddTitle: '번호 넣기',
   adminSignupAllowlistPhones: '휴대전화 번호(한 줄에 하나)',
   adminSignupAllowlistPhonesHint:
@@ -7499,51 +7210,34 @@ export const copy = {
   adminSignupAllowlistReasonHint: '관리자 작업 기록에 작업자·시각과 함께 남습니다.',
   errSignupAllowlistReason: '사유를 1~500자로 입력해 주세요.',
   errSignupAllowlistPhone: '휴대전화 번호(01X)를 입력해 주세요.',
-  errSignupAllowlistNotFound: '목록에 없는 번호입니다.',
-  errSignupAllowlistClearNotFound: '비우기 요청을 찾을 수 없습니다. 화면을 새로 고쳐 주세요.',
+  errSignupAllowlistNotFound: '목록에 없는 번호입니다. 번호를 확인해 주세요.',
   errSignupAllowlistLastEntry:
-    '마지막 번호는 뺄 수 없습니다. 목록을 비우려면 아래에서 비우기를 요청하세요.',
-  errSignupAllowlistEmpty: '목록이 비어 있어 비울 것이 없습니다.',
-  errSignupAllowlistClearPending: '결정을 기다리는 비우기 요청이 이미 있습니다.',
-  errSignupAllowlistNoDecider: '승인할 다른 관리자가 없어 요청할 수 없습니다.',
+    '마지막 번호는 뺄 수 없습니다. 목록을 비우려면 아래 ‘목록 비우기’를 사용해 주세요.',
+  errSignupAllowlistEmpty: '목록이 이미 비어 있습니다. 지금은 누구나 가입할 수 있습니다.',
   adminSignupAllowlistClearTitle: '목록 비우기(공개 출시)',
   adminSignupAllowlistClearIntro:
-    '비우면 누구나 가입할 수 있습니다. 한 관리자가 요청하고 다른 관리자가 승인하면 그때 모든 번호가 지워집니다.',
+    '비우면 모든 번호가 바로 지워지고 누구나 가입할 수 있습니다. 지운 번호는 되돌릴 수 없어 다시 넣어야 합니다.',
   adminSignupAllowlistConfirmation: '확인 문구',
   adminSignupAllowlistConfirmationHint: "'목록 비우기'를 그대로 입력하세요.",
   errSignupAllowlistConfirmation: "'목록 비우기'를 그대로 입력해 주세요.",
-  adminSignupAllowlistClearRequest: '비우기 요청',
-  adminSignupAllowlistClearRequested: '비우기를 요청했습니다. 다른 관리자의 승인을 기다립니다.',
-  adminSignupAllowlistClearPending: '승인을 기다리는 비우기 요청',
-  adminSignupAllowlistClearRequester: '요청한 관리자',
-  adminSignupAllowlistClearRequestReason: '요청 사유',
-  adminSignupAllowlistClearOwn: '내가 한 요청입니다. 다른 관리자만 승인하거나 반려할 수 있습니다.',
-  adminSignupAllowlistDecisionReason: '결정 사유',
-  adminSignupAllowlistApprove: '승인하고 목록 비우기',
-  adminSignupAllowlistReject: '반려',
-  adminSignupAllowlistRetract: '요청 철회',
-  adminSignupAllowlistApproved: '목록을 비웠습니다. 이제 누구나 가입할 수 있습니다.',
-  adminSignupAllowlistRejected: '비우기 요청을 반려했습니다.',
-  adminSignupAllowlistRetracted: '비우기 요청을 철회했습니다.',
+  adminSignupAllowlistClear: '목록 비우기',
+  adminSignupAllowlistCleared: '목록을 비웠습니다. 이제 누구나 가입할 수 있습니다.',
   adminSignupAllowlistEntries: '항목',
   adminSignupAllowlistEntriesEmpty: '목록이 비어 있습니다. 지금은 누구나 가입할 수 있습니다.',
   adminSignupAllowlistAddedAt: '넣은 시각',
 
   // --- admin: 시드 시장 일괄 개장 (ADR-0213; 오너 요청·답 2026-12-08; ADR-0227) ---
-  // 시드 시장을 여는 화면(/admin/markets/seed-opening). 대상은 시드가 넣은 그대로의 초안(ADR-0227,
-  // M15-D15: 앞으로의 시드·재초기화는 시드 시장을 초안으로 넣고 1인 승인을 거쳐야 보이게 한다)과,
-  // 그 전의 시드가 검수 없이 공개한 개장 예정 시장(ADR-0210)이다. 오너의 "Make feasible markets be
+  // 시드 시장을 여는 화면(/admin/markets/seed-opening). 대상은 시드가 넣은 그대로의 초안이다(ADR-0227,
+  // M15-D15: 시드는 시장을 초안으로 넣고 1인 승인을 거쳐야 보이게 한다). 오너의 "Make feasible markets be
   // opened"·"Open as many as possible"과 답 "Bulk admin tool": 일괄 준비(시장마다 한 트랜잭션 —
-  // 개장 예정 시장은 초안으로 되돌리기 → 예정 개장 시각 → 유동성 설정 버전 1 → 검수 제출)와,
-  // 체크리스트를 한 번 확인하는 일괄 승인. 둘 다 관리자 한 명이 해도 된다 — 시장 공개 검수는 1인
-  // 승인이고(ADR-0219, M15-D40) 이 화면의 두 관리자 차례는 없앴다(ADR-0227). 시드 초안은 기존 개설
-  // 항목만으로 승인하고, 담당 관리자는 승인한 관리자로 채운다(M15-D40). 시장마다 검수 요청·결정·검수
-  // 기록이 따로 남고, 승인은 시장 하나의 승인과 같은 길이라 예정 개장 시각이 지난 시장은 승인하는
-  // 즉시 열린다. 25개씩 나누어 보낸다(I-1). 메뉴에는 없고 시장 목록과 시드 개장 예정 시장의 검수
-  // 안내에서 들어온다(I-7).
+  // 예정 개장 시각 → 유동성 설정 버전 1 → 검수 제출)와, 체크리스트를 한 번 확인하는 일괄 승인. 둘 다 관리자 한 명이
+  // 해도 된다 — 시장 공개 검수는 1인 승인이다(ADR-0219, M15-D40). 시드 초안은 기존 개설 항목만으로 승인하고,
+  // 담당 관리자는 승인한 관리자로 채운다(M15-D40). 시장마다 검수 요청·결정·검수 기록이 따로 남고, 승인은 시장 하나의
+  // 승인과 같은 길이라 예정 개장 시각이 지난 시장은 승인하는 즉시 열린다. 25개씩 나누어 보낸다(I-1). 메뉴에는 없고 시장
+  // 목록에서 들어온다(I-7).
   adminSeedOpening: '시드 시장 일괄 개장',
   adminSeedOpeningIntro:
-    '시드 시장을 한 번에 엽니다. 대상은 시드가 넣은 그대로의 초안(ADR-0227)과, 그 전의 시드가 검수 없이 공개한 개장 예정 시장(ADR-0210)입니다. 대상 시장에 예정 개장 시각과 유동성 설정을 넣어 검수 제출하고(개장 예정 시장은 먼저 초안으로 되돌립니다), 한 번에 승인합니다. 시장마다 검수 기록이 따로 남습니다(ADR-0213).',
+    '시드 시장은 서비스를 처음 준비할 때 자동으로 넣은 시장 초안입니다. 아직 고치지 않은 시드 시장을 이 화면에서 한 번에 엽니다. 예정 개장 시각과 유동성 설정을 넣어 검수 제출하고, 한 번에 승인합니다. 검수 기록은 시장마다 따로 남습니다.',
   adminSeedOpeningRuleOneAdmin:
     '준비와 승인은 관리자 한 명이 해도 됩니다. 승인 기록은 시장마다 따로 남고, 담당 관리자가 없는 시장은 승인한 관리자가 담당 관리자가 됩니다.',
   adminSeedOpeningRuleOneWay:
@@ -7559,61 +7253,50 @@ export const copy = {
   adminSeedOpeningCategoryHint:
     '고르면 그 카테고리와 세부 카테고리의 시장만 세고 준비합니다. 나누어 열 때 씁니다.',
   // 열기 전에 확인할 것: 서버가 따로 판정하지 않고, 이 화면이 출시 설정 목록과 금고를 읽어 그대로 보인다
-  // (ADR-0213의 운영 차례). 설정은 출시 설정 화면에서, 금고는 금고 화면에서 두 관리자가 바꾼다.
+  // (ADR-0213의 운영 차례). 설정은 출시 설정 화면에서, 금고는 금고 화면에서 바꾼다.
   adminSeedOpeningReadiness: '열기 전에 확인할 것',
   adminSeedOpeningReadinessHint:
-    '미정인 설정이 있으면 시장이 열리지 않거나 열린 뒤 거래·판정이 되지 않습니다. 주문 접수가 꺼져 있으면 열린 시장에서도 주문을 받지 않습니다. 설정은 출시 설정 화면에서, 금고는 금고 화면에서 두 관리자가 바꿉니다.',
+    '미정인 설정이 있으면 시장이 열리지 않거나 열린 뒤 거래·판정이 되지 않습니다. 주문 접수가 꺼져 있으면 열린 시장에서도 주문을 받지 않습니다. 설정은 출시 설정 화면에서, 금고는 금고 화면에서 바꿉니다.',
   adminSeedOpeningTreasuryAvailable: '쓸 수 있는 금고',
   adminSeedOpeningTreasuryUnknown: '금고를 읽지 못했습니다.',
-  // 상태별 개수(SEED_OPENING_STATES의 순서, no_approver 빼고): 일괄 준비가 받는 것(열 수 있는 시장)과
-  // 그대로 두는 것. 그대로 둔 초안은 초안으로 남고, 그 전의 시드가 공개한 개장 예정 시장은 개장 예정으로
-  // 남아 거래 마감에 워커가 초안으로 내린다(ADR-0210). 48시간은 SEED_OPENING_MIN_CLOSE_LEAD_MS(I-2)다.
+  // 상태별 개수(SEED_OPENING_STATES의 순서): 일괄 준비가 받는 것(준비할 수 있는 시장)과 초안 그대로 두는 것.
+  // 48시간은 SEED_OPENING_MIN_CLOSE_LEAD_MS(I-2)다.
   adminSeedOpeningCounts: '일괄 개장할 시드 시장',
-  adminSeedOpeningCountEligible: '열 수 있는 시장',
-  adminSeedOpeningCountTouched: '처리를 기다리는 요청이 있어 제외',
-  // no_approver: ADR-0227부터 서버가 세지 않고 화면에 보이지 않는다(API 계약에만 남음, ADR-0219 I-2와 같은
-  // 꼴). 낡은 응답이 보내도 서버의 거절이 아니라 이 화면의 옛 차례였다고 읽히게 둔다.
-  adminSeedOpeningCountNoApprover: '이 화면에서 승인할 다른 관리자가 없어 제외',
-  adminSeedOpeningCountCloseSoon: '거래 마감이 48시간 안이라 제외',
+  adminSeedOpeningCountEligible: '준비할 수 있는 시장',
+  adminSeedOpeningCountTouched: 'Claude 검토가 끝나지 않아 제외',
+  adminSeedOpeningCountCloseSoon: '거래 마감이 지났거나 48시간 안이라 제외',
   adminSeedOpeningCountOpenItems: '개설 항목이 모자라 제외',
-  // 자동 검증(#402, ADR-0224 결정 6(a)): 일괄 승인이 받지 못할 시장은 준비하지 않고 공개된 개장 예정으로 둔다 —
+  // 자동 검증(#402, ADR-0224 결정 6(a)): 일괄 승인이 받지 못할 시장은 준비하지 않고 초안으로 둔다 —
   // 날짜로 확인되는 결과 선공개(M15-D9, 어떤 사유로도 못 넘김)와 경고(일괄 승인은 경고 무시 사유를 받지 않음, I-7).
   adminSeedOpeningCountKnownResult: '날짜로 확인되는 결과 선공개라 제외',
   adminSeedOpeningCountValidationWarnings: '자동 검증 경고가 있어 제외',
   adminSeedOpeningCountValue: '{n}개',
-  adminSeedOpeningExcludedHint:
-    '제외한 시장은 그대로 남습니다. 초안은 초안으로 남고, 그 전의 시드가 공개한 개장 예정 시장은 개장 예정으로 남았다가 거래 마감 시각이 지나면 자동으로 초안으로 내려갑니다.',
+  adminSeedOpeningExcludedHint: '제외한 시장은 초안 그대로 남습니다.',
   adminSeedOpeningMissing: '모자란 항목',
-  adminSeedOpeningCreators: '열 수 있는 시장을 만든 관리자',
-  adminSeedOpeningCreatorsHint: '기록일 뿐입니다. 만든 관리자도 준비하고 승인할 수 있습니다.',
-  // 1단계 일괄 준비: 열 수 있는 시장 모두에 같은 예정 개장 시각·유동성 설정·사유. 유동성 칸은 출시 설정의
-  // 유동성 표준값 여섯(출시 설정)이 있으면 미리 채운다(I-6). 확인 창에서 문구를 그대로 입력해야 준비하기가
+  // 1단계 일괄 준비: 준비할 수 있는 시장 모두에 같은 예정 개장 시각·유동성 설정·사유. 유동성 칸은 출시 설정의
+  // 유동성 표준값(출시 설정)이 있으면 미리 채운다(I-6). 확인 창에서 문구를 그대로 입력해야 준비하기가
   // 눌린다.
   adminSeedOpeningPrepareTitle: '1단계 일괄 준비',
   adminSeedOpeningPrepareIntro:
-    '열 수 있는 시장 모두에 같은 예정 개장 시각과 유동성 설정을 넣어 검수 제출합니다. 개장 예정 시장은 먼저 초안으로 되돌립니다. 시장마다 따로 처리해, 중간에 실패한 시장은 처음 그대로 남습니다.',
+    '준비할 수 있는 시장 모두에 같은 예정 개장 시각과 유동성 설정을 넣어 검수 제출합니다. 시장마다 따로 처리해, 중간에 실패한 시장은 처음 그대로 남습니다.',
   adminSeedOpeningOpenAt: '예정 개장 시각 (KST)',
   adminSeedOpeningOpenAtHint:
     '지난 시각이면 승인할 때 개장 조건을 다시 확인합니다. 거래 마감이 이 시각(지난 시각이면 지금)보다 48시간 넘게 남은 시장만 준비합니다.',
   adminSeedOpeningLiquidity: '유동성 설정',
   adminSeedOpeningLiquidityHint:
-    '모든 시장에 같은 값이 설정 버전 1로 들어갑니다. 출시 설정에 표준값이 있으면 미리 채워집니다.',
-  // #410 (ADR-0232 I-1): the bulk prepare's 'M15 운영 규칙' 표시 is final once prepared — a batch
-  // market in review takes no new liquidity version (ADR-0226 I-9), so the hint says so.
-  adminSeedOpeningM15RulesHint:
-    '고르면 묶음의 모든 시장의 설정 버전 1에 기록되어 그 시장의 봇과 실시간 처리에 M15 운영 규칙을 적용합니다. 규칙 값이 정해지지 않은 동안에는 지금과 똑같이 움직입니다. 준비한 시장은 검수 중에 새 유동성 설정을 받지 않으므로, 준비한 뒤 표시를 고치려면 승인 전에 시장마다 반려하거나 되돌려 하나씩 다시 검수해야 합니다. 연 시장은 고칠 수 없습니다. 재초기화 전에는 고르지 않고, 재초기화 뒤에는 고릅니다.',
+    '모든 시장에 같은 값이 설정 버전 1로 들어갑니다. 출시 설정에 표준값이 있으면 미리 채워집니다. 준비한 시장은 검수 중에 새 유동성 설정을 받지 않으므로, 고치려면 승인 전에 시장마다 반려하거나 되돌려 다시 검수해야 합니다.',
   adminSeedOpeningReasonHint:
-    '시장마다 유동성 설정의 사유로(개장 예정 시장은 되돌리기의 사유로도) 관리자·시각과 함께 남습니다. 500자까지 쓸 수 있습니다.',
+    '시장마다 유동성 설정의 사유로 관리자·시각과 함께 남습니다. 500자까지 쓸 수 있습니다.',
   adminSeedOpeningTreasuryNeed:
     '이 묶음에 필요한 금고 {need} (시장 {n}개 × 배정 예산 + 예비분 {reserve})',
   adminSeedOpeningOtherBudgets:
-    '이미 승인한 다른 시장에 아직 배정하지 않은 예산도 더해 확인해 주세요. 재초기화 뒤 예비분은 10,000 Coin입니다.',
+    '이미 승인한 다른 시장에 아직 배정하지 않은 예산도 더해 확인해 주세요.',
   adminSeedOpeningTreasuryShort:
-    '금고가 모자랍니다. 승인 전에 부족분을 확인하고 발행을 요청해 주세요. 금고를 채워도 시장 수나 배정 총액 한도에 걸리거나 누적 손실 예산으로 신규 배정이 중단되면 개장 예정으로 남습니다.',
+    '금고가 모자랍니다. 승인 전에 부족분을 확인하고 금고에 발행해 주세요. 금고를 채워도 시장 수나 배정 총액 한도에 걸리거나 누적 손실 예산으로 신규 배정이 중단되면 개장 예정으로 남습니다.',
   adminSeedOpeningPrepare: '{n}개 일괄 준비',
   adminSeedOpeningPrepareConfirmTitle: '시드 시장을 일괄 준비합니다',
   adminSeedOpeningPrepareConfirmBody:
-    '각 시장에 예정 개장 시각과 유동성 설정을 넣어 검수 제출합니다. 개장 예정 시장은 먼저 초안으로 되돌립니다. 승인될 때까지 공개 화면에서 보이지 않습니다. 준비한 관리자도 승인할 수 있습니다.',
+    '각 시장에 예정 개장 시각과 유동성 설정을 넣어 검수 제출합니다. 승인될 때까지 공개 화면에서 보이지 않습니다. 준비한 관리자도 승인할 수 있습니다.',
   adminSeedOpeningConfirmation: '확인 문구',
   adminSeedOpeningConfirmationHint: "'일괄 준비'를 그대로 입력하세요.",
   adminSeedOpeningPrepareRun: '준비하기',
@@ -7624,7 +7307,7 @@ export const copy = {
   // 보내는 동안과 끝난 뒤(두 단계가 같이 쓴다): 처리한 수, 멈추기, 429의 기다림(남은 시장은 이어서 보낸다),
   // 끝난 까닭, 이어서 보내기.
   adminSeedOpeningProgress: '{done}/{total}개 처리',
-  adminSeedOpeningListing: '열 수 있는 시장을 읽는 중입니다.',
+  adminSeedOpeningListing: '준비할 수 있는 시장을 읽는 중입니다.',
   adminSeedOpeningStop: '멈추기',
   adminSeedOpeningResume: '이어서 보내기',
   adminSeedOpeningRateLimited: '요청이 많아 {n}초 뒤에 이어서 보냅니다.',
@@ -7636,7 +7319,7 @@ export const copy = {
   adminSeedOpeningStoppedEnd: '멈췄습니다. 보낸 요청까지만 처리했습니다.',
   adminSeedOpeningRunFailed: '보내지 못해 멈췄습니다',
   adminSeedOpeningRunDone: '모두 보냈습니다.',
-  adminSeedOpeningNothing: '열 수 있는 시장이 없습니다.',
+  adminSeedOpeningNothing: '준비할 수 있는 시장이 없습니다.',
   adminSeedOpeningOutcomePrepared: '검수 제출',
   adminSeedOpeningOutcomeAlreadyPrepared: '이 묶음으로 이미 제출',
   adminSeedOpeningOutcomeSkipped: '그대로 둠',
@@ -7645,14 +7328,10 @@ export const copy = {
   adminSeedOpeningColMarket: '시장',
   adminSeedOpeningColWhy: '이유',
   adminSeedOpeningSkipNotFound: '시장을 찾을 수 없습니다',
-  adminSeedOpeningSkipNotSeedScheduled:
-    '시드가 넣은 그대로의 초안도, 시드의 개장 예정도 아닙니다(고쳤거나 이미 준비됐거나 되돌려졌거나 내려갔습니다)',
-  adminSeedOpeningSkipTouched: '처리를 기다리는 요청(시장 취소 등)이 있습니다',
-  // no_approver: 이 화면의 옛 두 관리자 차례(ADR-0219 I-5)였고 ADR-0227부터 서버가 보내지 않는다(API 계약에만
-  // 남음). 시장 하나의 검수는 준비한·만든·수정한 관리자의 승인도 받는다(ADR-0219). 그래서 '이 화면에서'로 좁힌다.
-  adminSeedOpeningSkipNoApprover:
-    '이 화면에서 승인할, 준비하지도 만들지도 고치지도 않은 다른 관리자가 없습니다',
-  adminSeedOpeningSkipCloseSoon: '거래 마감이 48시간 안입니다',
+  adminSeedOpeningSkipNotSeedDraft:
+    '시드가 넣은 그대로의 초안이 아닙니다(고쳤거나 이미 준비됐거나 되돌려졌습니다)',
+  adminSeedOpeningSkipTouched: 'Claude 검토가 아직 끝나지 않았습니다',
+  adminSeedOpeningSkipCloseSoon: '거래 마감이 지났거나 48시간 안입니다',
   adminSeedOpeningSkipOpenItems: '개설 항목이 모자랍니다',
   adminSeedOpeningSkipKnownResult:
     '사건 기한이나 발표 예정 시각이 이미 지났거나 예정 개장 시각과 같거나 앞서, 날짜로 확인되는 결과 선공개입니다',
@@ -7661,7 +7340,7 @@ export const copy = {
   adminSeedOpeningOtherAdminBatch:
     '다른 관리자가 준비한 묶음입니다. 화면을 새로 고친 뒤 다시 준비해 주세요.',
   // 2단계 일괄 승인: 한 묶음(일괄 준비 한 번)의 검수 대기를 체크리스트 한 번, 사유 하나로 승인한다. 묶음을
-  // 준비한 관리자도 승인한다(ADR-0227, ADR-0219 I-5의 두 관리자 차례를 없앰). 시장 하나의 승인은 관리자
+  // 준비한 관리자도 승인한다(ADR-0227). 시장 하나의 승인은 관리자
   // 1인이라 만든 관리자의 시장도 거절되지 않고, 줄에 '내가 만든 시장입니다'로 기록만 보인다(ADR-0219).
   // 담당 관리자가 없는 시장(시드 시장)은 승인한 관리자가 담당 관리자가 된다(M15-D40, ADR-0222).
   adminSeedOpeningApproveTitle: '2단계 일괄 승인',
@@ -7681,15 +7360,12 @@ export const copy = {
   adminSeedOpeningColOpenAt: '예정 개장',
   adminSeedOpeningColAnnouncement: '발표 예정',
   // 유동성 칸: 검수 요청이 고정한 설정 버전 하나의 전부 — 버전, 배정 예산 A·최대 손실 L, 호가 설정 넷, 그 버전의
-  // 사유 — #402 전 체크리스트의 '봇 예산·유동성 설정'이 묻던 것(이제는 검수자가 읽는 도움). 출시 설정의 유동성
-  // 표준값(미정이 아닌 것)과 다른 값은 따로 짚는다.
+  // 사유 — 검수자가 읽는 도움. 출시 설정의 유동성 표준값(미정이 아닌 것)과 다른 값은 따로 짚는다.
   adminSeedOpeningColLiquidity: '유동성 설정',
   adminSeedOpeningLiquidityVersion: '설정 버전 {n}',
   adminSeedOpeningLiquidityCoins: 'A {budget} · L {maxLoss}',
-  adminSeedOpeningLiquidityLadder:
-    'b {b} · 호가 단계 {levels} · 기본 물량 {quantity} · 안전 간격 {safetyTicks}',
+  adminSeedOpeningLiquidityLadder: 'b {b} · 기본 물량 {quantity} · 안전 간격 {safetyTicks}',
   adminSeedOpeningLiquidityReason: '사유: {reason}',
-  adminSeedOpeningLiquidityOffDefault: '표준값과 다른 값: {fields}',
   adminSeedOpeningColSameCondition: '같은 조건',
   adminSeedOpeningColCreatedBy: '만든 관리자',
   // 화면의 관리자가 만든 시장만 줄마다 짚는다 — 기록일 뿐 승인을 막지 않는다(ADR-0219). 묶음을 준비(검수

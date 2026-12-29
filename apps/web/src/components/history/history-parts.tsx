@@ -7,8 +7,8 @@ import { copy } from '@/copy';
 
 /**
  * What the three lists of 거래·정산 이력 (#124, ADR-0143) draw alike: a row's market line, its
- * '이 시장만 보기', a signed Coin figure and one label with its value. No hook and no directive —
- * the lists that use them are client components and own the queries.
+ * '이 시장만 보기' and '지갑 내역', a signed Coin figure and one label with its value. No hook and no
+ * directive — the lists that use them are client components and own the queries.
  */
 
 /** The repo's placeholder for a figure that does not exist (admin-market-detail.tsx). */
@@ -42,6 +42,26 @@ export function OnlyMarketLink({
     <ChakraLink asChild fontSize="sm" colorPalette="brand" color="colorPalette.fg">
       <NextLink href={href as Route} data-testid={testId}>
         {copy.historyOnlyMarket}
+      </NextLink>
+    </ChakraLink>
+  );
+}
+
+/**
+ * '지갑 내역': from a fill or a payout to the ledger rows it wrote (`fillLedgerPath`,
+ * `payoutLedgerPath`), the way back from the wallet's own links (plan 02 §8.1).
+ */
+export function WalletRecordsLink({ href, testId }: { href: Route; testId: string }) {
+  return (
+    <ChakraLink
+      asChild
+      minH={{ base: '44px', md: 'auto' }}
+      fontSize="sm"
+      colorPalette="brand"
+      color="colorPalette.fg"
+    >
+      <NextLink href={href} data-testid={testId}>
+        {copy.walletRecords}
       </NextLink>
     </ChakraLink>
   );

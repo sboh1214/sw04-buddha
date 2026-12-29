@@ -1,11 +1,8 @@
 import {
-  APPROVAL_REFUSALS,
-  type ApprovalRefusal,
   type ApprovalStatus,
   type JudgementCompensationRecipientState,
   MARKET_JUDGEMENT_COMPENSATION_REFUSALS,
   type MarketJudgementIncidentQueueKind,
-  judgementIncidentDecisionRefusal,
 } from '@buddha/shared';
 import { copy } from '@/copy';
 import {
@@ -16,7 +13,7 @@ import {
   validationField,
   validationMessage,
 } from './api';
-import { paidRegistrantOf } from './market-judgement-incident';
+import { judgingApprovalRefusal } from './market-judgement';
 import { reviewReasonDraft } from './market-review';
 
 /**
@@ -84,38 +81,30 @@ export function compensationUnrequestableNote(reason: CompensationUnrequestable)
   return UNREQUESTABLE_NOTE[reason];
 }
 
-/** The two decisions another admin makes on the waiting request. */
+/** The two decisions on the waiting request. */
 export type CompensationReview = 'approve' | 'reject';
 
 /**
  * Why the admin on screen may not press 보상 승인 or 보상 반려 on the waiting request, or null when
  * they may — the server refuses each again:
  * - `operator`: `GET /me` has not said who is on screen yet (ADR-0092);
- * - `own`: they asked for it (#171, the approval engine's `requester`);
- * - `registrant` (보상 승인 only): they registered the paid judgement version (144-4, the shared
- *   `judgementIncidentDecisionRefusal`, `decider` 'registrant') — a 반려 is a 정리 목적의 반려
- *   (ADR-0120 decision 5) they may make;
  * - `held` (보상 승인 only): the market is ledger-held (#93);
  * - `blocked` (보상 승인 only): an open listed account's balance record left its ledger — the whole
  *   approval waits (144-16) until a 대사 정정 fixes it.
- * A conflict on the market is #143's, which the approval's confirmation and the server check (a
- * 반려 asks none).
+ * Its requester may decide it too. A conflict on the market is #143's, which the panel, the
+ * approval's confirmation and the server check (a 반려 is a 정리 목적의 반려 and asks none, ADR-0120
+ * decision 5).
  */
-export type CompensationReviewUnavailable = 'operator' | 'own' | 'registrant' | 'held' | 'blocked';
+export type CompensationReviewUnavailable = 'operator' | 'held' | 'blocked';
 
 export function compensationReviewUnavailable(
-  market: Pick<AdminMarket, 'judgement' | 'judgementIncident'>,
+  market: Pick<AdminMarket, 'judgementIncident'>,
   kind: CompensationReview,
   operatorId: string | undefined,
 ): CompensationReviewUnavailable | null {
   const compensation = market.judgementIncident.compensation;
   if (operatorId === undefined) return 'operator';
-  if (compensation?.pending?.requestedBy.id === operatorId) return 'own';
   if (kind === 'reject') return null;
-  const paid = paidRegistrantOf(market);
-  if (paid !== null && judgementIncidentDecisionRefusal(operatorId, paid) !== null) {
-    return 'registrant';
-  }
   if (compensation?.held === true) return 'held';
   if ((compensation?.preview?.blockedCount ?? 0) > 0) return 'blocked';
   return null;
@@ -220,21 +209,6 @@ export const COMPENSATION_DECISION_TEXTS: Readonly<
 
 // ---- what a refusal says ---------------------------------------------------------------------
 
-/**
- * The approval engine's refusals as a compensation says them: its requester's in its own words,
- * and `no_decider` naming every admin a request leaves out — the requester, the paid version's
- * registrant (144-4) and the conflicted (#143).
- */
-const COMPENSATION_APPROVAL_REFUSAL: Readonly<Record<ApprovalRefusal, string>> = {
-  requester: copy.errMarketJudgementCompensationRequester,
-  decided: copy.errApprovalDecided,
-  retracted: copy.errApprovalRetracted,
-  not_requester: copy.errApprovalNotRequester,
-  creator: copy.errApprovalCreator,
-  editor: copy.errApprovalEditor,
-  no_decider: copy.errMarketJudgementCompensationNoDecider,
-};
-
 /** The fields a refusal can land under: the request's two reasons, or a decision's reason. */
 export type CompensationField = 'reason' | 'userReason';
 
@@ -245,7 +219,7 @@ export type CompensationField = 'reason' | 'userReason';
  * - `alert`: in the dialog, which stays — no confirmed incident, a #93 ledger hold, a request
  *   waiting or one paid (144-2), no account owed, a list that changed since it was frozen
  *   (`stale`), an account whose balance record left its ledger (`blocked`, 144-16 — the whole
- *   approval), the paid version's registrant as the approver (144-4), an unknown request, the
+ *   approval), an unknown request, the
  *   approval engine's refusals, a conflict (#143) or a revoked role, the market gone, a session
  *   ended, a request that never reached the API or an internal error. `refresh` when the screen
  *   behind is out of date;
@@ -271,13 +245,7 @@ export function compensationFailure(error: unknown): CompensationFailure {
   if (isApiError(error, 'VALIDATION_ERROR') && validationField(error) === 'noConflictConfirmed') {
     return alert(copy.marketConflictConfirmRequired);
   }
-  if (isApiError(error, 'APPROVAL_NOT_ALLOWED')) {
-    const refusal = APPROVAL_REFUSALS.find((reason) => reason === validationMessage(error));
-    return alert(
-      refusal === undefined ? copy.errUnknown : COMPENSATION_APPROVAL_REFUSAL[refusal],
-      true,
-    );
-  }
+  if (isApiError(error, 'APPROVAL_NOT_ALLOWED')) return alert(judgingApprovalRefusal(error), true);
   if (isApiError(error, 'NOT_FOUND')) return alert(copy.adminMarketNotFound, true);
   if (!isApiError(error, 'VALIDATION_ERROR')) {
     return alert(isApiUnreachable(error) ? copy.errNetwork : copy.errUnknown);
@@ -305,8 +273,6 @@ export function compensationFailure(error: unknown): CompensationFailure {
             : copy.errMarketJudgementCompensationNone,
         true,
       );
-    case 'decider':
-      return alert(copy.errMarketJudgementCompensationRegistrant, true);
     case 'requestId':
       return alert(copy.errMarketJudgementCompensationUnknown, true);
     case 'reason':

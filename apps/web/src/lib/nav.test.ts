@@ -243,9 +243,8 @@ describe('currentSearchTerm', () => {
   });
 
   it('is undefined off the search screen, the home included, whatever the URL carries', () => {
-    // The home has not read `q` since the search moved to its own screen (ADR-0066), so an old
-    // `/?q=rain` searches nothing and the box must not claim it does — this PR changed what the
-    // box reads, and the expectations that read it on `/` changed with it.
+    // The home does not read `q`: the search is its own screen (ADR-0066), so `/?q=rain` searches
+    // nothing and the box must not claim it does.
     expect(currentSearchTerm('/', url('q=rain'))).toBeUndefined();
     expect(currentSearchTerm('/', url('watchlist=1&q=rain'))).toBeUndefined();
     expect(currentSearchTerm('/community', url('q=rain'))).toBeUndefined();

@@ -1,8 +1,6 @@
 import {
   ACCOUNT_RESTRICTION_DAYS,
   ACCOUNT_RESTRICTION_REASONS,
-  APPROVAL_REASON_MAX_LENGTH,
-  APPROVAL_REFUSALS,
   DISMISS_REPORTS_MAX,
   MODERATION_NOTE_MAX_LENGTH,
   MODERATION_REASON_MAX_LENGTH,
@@ -22,14 +20,9 @@ import {
   reasonNeedsText,
   reportLimitedDetailsSchema,
   reportNotAllowedDetailsSchema,
-  type AccountRestrictionChange,
   type AccountRestrictionDays,
-  type AccountRestrictionMoot,
   type AccountRestrictionReason,
-  type AccountRestrictionRequestQueue,
   type AdminReportQueue,
-  type ApprovalRefusal,
-  type ApprovalStatus,
   type ModerationReason,
   type ModerationRefusal,
   type ReportReason,
@@ -41,7 +34,6 @@ import {
 import { copy } from '@/copy';
 import { fillBusinessInfo } from '@/legal/business-info';
 import {
-  type AccountRestrictionRequest,
   type AdminModerationAction,
   type AdminReport,
   type AdminReportGroup,
@@ -81,8 +73,9 @@ import { profilePath } from './profile';
  * decision 7): a 근거 글, a 댓글 or 대댓글 and a member's profile take reports, one reason each and a
  * description with '기타'; never one's own; again only once one's earlier report on it was
  * processed; at most 20 a day. Nothing is hidden by a report. An operator chooses by the weight of
- * the violation (숨김·기각·경고, and for a profile the three items), acts without a report too,
- * cancels with a reason, and never processes what concerns themselves. The member acted on reads
+ * the violation (숨김·기각·경고, and for a profile the three items), acts without a report too, and
+ * cancels with a reason; on their own posts, comments and profile they hide and dismiss, but never
+ * warn or restrict themselves. The member acted on reads
  * the type, the reason, the end (if any) and how to appeal; the reporter reads 접수 and then
  * 조치함 or 기각. Neither reads who reported or which operator acted.
  *
@@ -92,15 +85,12 @@ import { profilePath } from './profile';
  * (감경), each with a reason. The member reads it on the banner and in 조치·신고 내역 with its end,
  * and every refused write says it (lib/restriction.ts).
  *
- * 계정 제한 (#139, ADR-0085; ADR-0069 decision 1 #57-12…#57-15, decision 4 #50 and #139 rows;
- * ADR-0056 decision 1-7) joins them as a request: an operator asks for a member's account to be
- * restricted — one of the owner's eight reasons with a required explanation, 1, 3, 7 or 30 days or
- * 무기한, from an item's page or the member's — and for its 감경, early lift or cancellation, and
- * nothing is done until an admin who neither asked nor is the member approves; another rejects
- * what is not wanted, or the one who asked retracts it first (owner decision 2026-10-23), with an
- * optional memo for the operators alone. The member reads it as a writing restriction: on
- * the banner of MY 요약 and MY 설정, in 조치·신고 내역 and in the refusal of a public profile item's
- * new value.
+ * 계정 제한 (#139; ADR-0069 decision 1 #57-12…#57-15, decision 4 #50 and #139 rows) works the same
+ * way: an operator restricts a member's account at once — one of the owner's eight reasons with a
+ * required explanation, 1, 3, 7 or 30 days or 무기한, an optional memo for the operators alone, from
+ * an item's page or the member's — and lifts it early, brings its end forward or cancels it, each
+ * after a last look (`ConfirmDialog`). The member reads it as a writing restriction: on the banner
+ * of MY 요약 and MY 설정, in 조치·신고 내역 and in the refusal of a public profile item's new value.
  */
 
 // ---- addresses ---------------------------------------------------------------------------------
@@ -125,14 +115,8 @@ export const ADMIN_MODERATION_ACTIONS_PATH = '/admin/moderation/actions';
  */
 export const ADMIN_LINK_FLAGS_PATH = '/admin/moderation/link-flags';
 
-/**
- * 계정 제한 요청 (#139): the account restriction requests, the ones waiting for a decision first;
- * `?status=decided` and `?status=retracted` are its other two parts.
- */
-export const ADMIN_ACCOUNT_REQUESTS_PATH = '/admin/moderation/account-restriction-requests';
-
 /** The query parameter of the queue's half; `pending` is the page without it. */
-export const ADMIN_REPORT_QUEUE_PARAM = 'status';
+const ADMIN_REPORT_QUEUE_PARAM = 'status';
 
 /** The queue's half a `?status=` names: `resolved` alone, `pending` for anything else. */
 export function adminReportQueueOf(param: string | string[] | null | undefined): AdminReportQueue {
@@ -145,19 +129,6 @@ export function adminReportQueuePath(queue: AdminReportQueue): string {
     : `${ADMIN_REPORTS_PATH}?${ADMIN_REPORT_QUEUE_PARAM}=${queue}`;
 }
 
-/** The requests' part a `?status=` names: `decided`, `retracted`, `pending` for anything else. */
-export function adminAccountRequestQueueOf(
-  param: string | string[] | null | undefined,
-): AccountRestrictionRequestQueue {
-  return param === 'decided' || param === 'retracted' ? param : 'pending';
-}
-
-export function adminAccountRequestQueuePath(queue: AccountRestrictionRequestQueue): string {
-  return queue === 'pending'
-    ? ADMIN_ACCOUNT_REQUESTS_PATH
-    : `${ADMIN_ACCOUNT_REQUESTS_PATH}?${ADMIN_REPORT_QUEUE_PARAM}=${queue}`;
-}
-
 export function adminPostModerationPath(postId: string): string {
   return `/admin/moderation/posts/${postId.toLowerCase()}`;
 }
@@ -168,19 +139,6 @@ export function adminCommentModerationPath(commentId: string): string {
 
 export function adminUserModerationPath(userId: string): string {
   return `/admin/moderation/users/${encodeURIComponent(userId)}`;
-}
-
-/** The element id of an action's row on its member's page (`ActionRows`), a link's fragment. */
-export function adminActionAnchor(actionId: string): string {
-  return `moderation-action-${actionId.toLowerCase()}`;
-}
-
-/**
- * An action's row on its member's page: where a change request's restriction is read in full
- * (#139, ADR-0085 7-12), from the request's line on 계정 제한 요청 or on that page itself.
- */
-export function adminActionPath(userId: string, actionId: string): string {
-  return `${adminUserModerationPath(userId)}#${adminActionAnchor(actionId)}`;
 }
 
 /**
@@ -245,8 +203,6 @@ export const adminUserModerationKey = (userId: string) =>
   [...ADMIN_MODERATION_KEY, 'user', userId] as const;
 export const adminProfileModerationKey = (publicId: string) =>
   [...ADMIN_MODERATION_KEY, 'profile', publicId.toLowerCase()] as const;
-export const adminAccountRequestQueueKey = (queue: AccountRestrictionRequestQueue) =>
-  [...ADMIN_MODERATION_KEY, 'account-restriction-requests', queue] as const;
 
 /** One page of a cursor list as `useInfiniteQuery` holds it. */
 export interface ModerationPage<Row> {
@@ -700,9 +656,8 @@ export function isRestriction(type: ModerationActionType): boolean {
 }
 
 /**
- * Whether an action is an account restriction (#139): its 감경, early lift and cancellation are
- * requests another admin approves (ADR-0056 decision 1-7), never done at once — the server refuses
- * the writing restriction's routes for it (`approval_required`).
+ * Whether an action is an account restriction (#139): the only type with an operators' memo, and
+ * whose dialogs take a last look before they are sent.
  */
 export function isAccountRestriction(type: ModerationActionType): boolean {
   return type === 'account_restriction';
@@ -724,7 +679,7 @@ export function restrictionStanding(
 }
 
 /**
- * How the member's 조치·신고 내역 tells a writing restriction an operator brought forward (#185,
+ * How the member's 조치·신고 내역 tells a restriction an operator brought forward (#185,
  * owner decision 2026-10-23 answer 4: «조기 해제·감경 → 회원의 조치·신고 내역에 '조기 해제됨'·'감경됨'과
  * 바뀐 끝, 원래 끝을 보임(사유는 운영자만)»): '조기 해제됨' or '감경됨' — the latest change's kind (a
  * lift ends it, so one shortened and lifted after reads '조기 해제됨') — and the end it was given
@@ -801,7 +756,8 @@ export function moderationRows<Row>(
 
 /**
  * Whether what a page is about concerns the operator on screen — their post, comment or profile:
- * its reports and actions are another operator's (decision 4 #50 «다른 운영자만»). `operatorId` is
+ * they may hide the item and dismiss its reports, but never warn, restrict or reset themselves
+ * nor undo such an action on them. `operatorId` is
  * the operator of the `Me` the page was drawn from (`useOperatorId`, ADR-0091); unknown
  * (undefined) until `GET /me` has said who that is, and the screen offers nothing until then. The
  * server refuses it whatever the screen thinks (`own`).
@@ -827,31 +783,6 @@ export function operatorLineText(
   // An operator who closed the account since (#140, after the role was revoked) has no nickname.
   const name = actor === null ? copy.adminAccountsTargetGone : nicknameShown(actor.nickname);
   return `${name} · ${formatKst(at)}`;
-}
-
-/**
- * A decided request's line (#139, ADR-0085): who decided it and when — the time alone on one
- * about the admin reading it (`aboutViewer`) — or, for one the member's closure closed (#140,
- * owner decision 2026-10-23 via ADR-0085 결과 5: «탈퇴 때 그 요청은 저절로 닫음(거절로 기록, 까닭
- * '탈퇴')»), that it closed with the closure and when: no admin decided it, so no admin is named
- * (`decidedBy` is null) and the line never reads as an account that is gone. Null while it is
- * undecided.
- */
-export function requestDecisionLine(
-  request: Pick<AccountRestrictionRequest, 'decidedBy' | 'decidedAt' | 'closedByAccountClosure'>,
-  aboutViewer: boolean,
-): { label: string; text: string } | null {
-  if (request.decidedAt === null) return null;
-  if (request.closedByAccountClosure) {
-    return {
-      label: copy.adminAccountRequestDecidedAt,
-      text: `${copy.adminAccountRequestClosedByClosure} · ${formatKst(request.decidedAt)}`,
-    };
-  }
-  return {
-    label: aboutViewer ? copy.adminAccountRequestDecidedAt : copy.adminAccountRequestDecidedBy,
-    text: operatorLineText(request.decidedBy, request.decidedAt, aboutViewer),
-  };
 }
 
 /**
@@ -1001,8 +932,7 @@ export function cancelDialogBody(
   // ends it now (#185, ADR-0082 결정 7) — the dialog says which this is. One that has ended
   // already (its term passed, or lifted) can still be cancelled — an appeal accepted within its
   // 14 days (#45-14) — and then there is nothing to end, and no 조기 해제 on its row to point at.
-  // An account restriction's cancellation is a request (#139): the same two cases, once approved
-  // — one ended already needs the approval too (ADR-0085 7-4).
+  // An account restriction's has the same two cases, and its waiting orders stay cancelled.
   if (isAccountRestriction(action.type)) {
     return restrictionStanding(action, now)
       ? copy.adminModerationAccountCancelBody
@@ -1048,29 +978,20 @@ export function actionReasonDraft(input: { reason: ReportReason | null; note: st
 }
 
 /**
- * The operators' own reason for a cancellation or a dismissal (required, at most
- * MODERATION_REASON_MAX_LENGTH, never shown to the member): the text to send, or the error. A
- * reason an approval request keeps (`approval` — an account restriction's requests and decisions,
- * #139) is also held to APPROVAL_REASON_MAX_LENGTH counted as the request keeps it (`approvals.ts`:
- * UTF-16 units, so an emoji counts two), which the server checks as well.
+ * The operators' own reason for a cancellation, a dismissal or a change of an end (required, at
+ * most MODERATION_REASON_MAX_LENGTH, never shown to the member): the text to send, or the error.
  */
-export function recordReasonDraft(
-  text: string,
-  approval = false,
-): { reason: string; error: string | null } {
+export function recordReasonDraft(text: string): { reason: string; error: string | null } {
   const reason = normaliseCommentBody(text);
   const length = codePointLength(reason);
-  const over =
-    length > MODERATION_REASON_MAX_LENGTH ||
-    (approval && reason.length > APPROVAL_REASON_MAX_LENGTH);
-  return { reason, error: length === 0 || over ? copy.errModerationRecordRequired : null };
+  const wrong = length === 0 || length > MODERATION_REASON_MAX_LENGTH;
+  return { reason, error: wrong ? copy.errModerationRecordRequired : null };
 }
 
 /**
- * The draft of an account restriction request's reason (#139, ADR-0069 decision 1 #57-12: «정한
- * 목록에서 하나 … 와 필수 설명»): one of ACCOUNT_RESTRICTION_REASONS and the explanation the member
- * reads — required whatever the reason, at most MODERATION_NOTE_MAX_LENGTH code points and, as the
- * request's reason too (ADR-0085 7-5), APPROVAL_REASON_MAX_LENGTH UTF-16 units — normalised the
+ * The draft of an account restriction's reason (#139, ADR-0069 decision 1 #57-12: «정한 목록에서
+ * 하나 … 와 필수 설명»): one of ACCOUNT_RESTRICTION_REASONS and the explanation the member reads —
+ * required whatever the reason, at most MODERATION_NOTE_MAX_LENGTH code points — normalised the
  * server's way.
  */
 export function accountRestrictionDraft(input: {
@@ -1085,10 +1006,7 @@ export function accountRestrictionDraft(input: {
   const note = normaliseCommentBody(input.note);
   let noteError: string | null = null;
   if (note === '') noteError = copy.errModerationAccountNoteRequired;
-  else if (
-    codePointLength(note) > MODERATION_NOTE_MAX_LENGTH ||
-    note.length > APPROVAL_REASON_MAX_LENGTH
-  ) {
+  else if (codePointLength(note) > MODERATION_NOTE_MAX_LENGTH) {
     noteError = copy.errModerationNoteTooLong;
   }
   return {
@@ -1100,12 +1018,12 @@ export function accountRestrictionDraft(input: {
 }
 
 /**
- * The operators' memo on an account restriction request (owner decision 2026-10-23, ADR-0085):
+ * The operators' memo on an account restriction (owner decision 2026-10-23):
  * optional, for the operators and never the member — the text to send (null for none,
  * blank included), or the error past MODERATION_REASON_MAX_LENGTH code points, normalised the
  * server's way.
  */
-export function accountRequestMemoDraft(text: string): {
+export function restrictionMemoDraft(text: string): {
   memo: string | null;
   error: string | null;
 } {
@@ -1148,7 +1066,7 @@ export const RESTRICTION_TERM_OPTIONS: readonly RestrictionTermOption<WritingRes
 /**
  * The terms of an account restriction (#139, ADR-0069 decision 1 #57-12 «기간제와 무기한» —
  * ACCOUNT_RESTRICTION_DAYS, the writing restriction's four until the owner names others, ADR-0085
- * 7-2), counted from the approval that puts it in force (7-1).
+ * 7-2), counted from the restriction.
  */
 export const ACCOUNT_RESTRICTION_TERM_OPTIONS: readonly RestrictionTermOption<AccountRestrictionDays>[] =
   termOptions(ACCOUNT_RESTRICTION_DAYS);
@@ -1165,7 +1083,7 @@ export function restrictionTermOf<D extends number>(
   return found === undefined ? undefined : { days: found.days };
 }
 
-/** The term an account restriction request asks for, as its operators' line says it: '7일', '무기한'. */
+/** The term picked, as the last look before the restriction says it: '7일', '무기한'. */
 export function restrictionTermLabel(days: number | null): string {
   return days === null
     ? copy.restrictionIndefinite
@@ -1175,22 +1093,6 @@ export function restrictionTermLabel(days: number | null): string {
 /** A restriction's end on an operator's page: the time in Korean time (ADR-0061), or '무기한'. */
 export function adminRestrictionEndText(endsAt: string | null): string {
   return endsAt === null ? copy.restrictionIndefinite : formatKst(endsAt);
-}
-
-/**
- * The restriction a 감경, 조기 해제 or 취소 request changes, as its line says it now — when it was given
- * and its end now, '취소됨' once cancelled: '2026. 10. 23. 오후 3:00 · 끝나는 때 무기한'. A member can
- * have several (ADR-0085 7-3), so the approving admin reads which one, and how far a 감경 brings
- * its end forward.
- */
-export function accountRequestTargetText(
-  target: Pick<
-    NonNullable<AccountRestrictionRequest['target']>,
-    'createdAt' | 'endsAt' | 'cancelledAt'
-  >,
-): string {
-  const text = `${formatKst(target.createdAt)} · ${copy.moderationEndsAt} ${adminRestrictionEndText(target.endsAt)}`;
-  return target.cancelledAt === null ? text : `${text} · ${copy.moderationCancelled}`;
 }
 
 const END_CHANGE_LABELS: Readonly<Record<RestrictionEndChangeKind, string>> = {
@@ -1252,109 +1154,7 @@ export function accountRestrictionReasonOf(value: string): AccountRestrictionRea
   return ACCOUNT_RESTRICTION_REASONS.find((code) => code === value) ?? null;
 }
 
-// ---- operators: account restriction requests (#139, ADR-0085) ---------------------------------
-
-const REQUEST_CHANGE_LABELS: Readonly<Record<AccountRestrictionChange, string>> = {
-  apply: copy.adminAccountRequestChangeApply,
-  shorten: copy.adminAccountRequestChangeShorten,
-  lift: copy.adminAccountRequestChangeLift,
-  cancel: copy.adminAccountRequestChangeCancel,
-};
-
-/** What a request asks for: '계정 제한' · '계정 제한 감경' · '… 조기 해제' · '… 취소'. */
-export function accountRequestChangeLabel(change: AccountRestrictionChange): string {
-  return REQUEST_CHANGE_LABELS[change];
-}
-
-const APPROVAL_STATUS_LABELS: Readonly<Record<ApprovalStatus, string>> = {
-  pending: copy.approvalStatusPending,
-  approved: copy.approvalStatusApproved,
-  rejected: copy.approvalStatusRejected,
-  retracted: copy.approvalStatusRetracted,
-};
-
-/** 승인 대기 · 승인됨 · 거절됨 · 철회됨. */
-export function approvalStatusLabel(status: ApprovalStatus): string {
-  return APPROVAL_STATUS_LABELS[status];
-}
-
-/**
- * A pending request waits (gray); an approved one acted (orange); a rejected or a retracted one did
- * nothing.
- */
-export const APPROVAL_STATUS_PALETTE: Readonly<Record<ApprovalStatus, string>> = {
-  pending: 'gray',
-  approved: 'orange',
-  rejected: 'gray',
-  retracted: 'gray',
-};
-
-const MOOT_TEXTS: Readonly<Record<AccountRestrictionMoot, string>> = {
-  cancelled: copy.adminAccountRequestMootCancelled,
-  ended: copy.adminAccountRequestMootEnded,
-  not_earlier: copy.adminAccountRequestMootNotEarlier,
-  end_passed: copy.adminAccountRequestMootEndPassed,
-};
-
-/**
- * Why a pending request can no longer be approved (`moot`, ADR-0085 7-3: the restriction was
- * cancelled, ended or passed the end asked for since the request) and that a rejection closes it;
- * null when it can be.
- */
-export function accountRequestMootText(moot: AccountRestrictionMoot | null): string | null {
-  return moot === null ? null : MOOT_TEXTS[moot];
-}
-
-/**
- * What the reading operator may do with a request (ADR-0056 decision 1-7 and 4; decision 4 #50
- * «다른 운영자만»): `decide` — approve, unless it is moot, or reject; `requester` — they asked, so
- * another admin decides (APPROVAL_NOT_ALLOWED `requester` on the server, in every environment) and
- * they may retract it (owner decision 2026-10-23); `own` — it is about them (`own`), its asking and
- * deciding admins withheld from them; `closed` — decided or retracted, nothing more. Undefined
- * for a pending request until `GET /me` has said which operator is on screen (`useOperatorId`,
- * ADR-0091): the screen offers nothing until it knows.
- */
-export type RequestStanding = 'decide' | 'requester' | 'own' | 'closed';
-
-export function requestStanding(
-  request: Pick<AccountRestrictionRequest, 'status' | 'user' | 'requestedBy' | 'aboutViewer'>,
-  operatorId: string | undefined,
-): RequestStanding | undefined {
-  if (request.status !== 'pending') return 'closed';
-  if (operatorId === undefined) return undefined;
-  if (request.aboutViewer || request.user.id === operatorId) return 'own';
-  if (request.requestedBy?.id === operatorId) return 'requester';
-  return 'decide';
-}
-
-/**
- * The notice of a moot request (`accountRequestMootText` — why it can no longer be approved, and
- * that a rejection closes it), for the admin who can reject it (`decide`) alone: the one who asked
- * and the admin it is about can do neither, and their lines say another admin decides it.
- */
-export function accountRequestMootNotice(
-  request: Pick<AccountRestrictionRequest, 'moot'>,
-  standing: RequestStanding | undefined,
-): string | null {
-  return standing === 'decide' ? accountRequestMootText(request.moot) : null;
-}
-
-/**
- * The two-person rule's refusals as the moderation screens say them. `creator` and `editor` are the
- * market review's (#78), and `no_decider` a rule supplement request's (#80), which no account
- * restriction request meets as an approval refusal (#139 names its own `no_decider` a moderation
- * one); the market screens say them in their own words (lib/market-review.ts,
- * lib/market-supplement.ts).
- */
-const APPROVAL_REFUSAL_MESSAGES: Readonly<Record<ApprovalRefusal, string>> = {
-  requester: copy.errApprovalRequester,
-  decided: copy.errApprovalDecided,
-  retracted: copy.errApprovalRetracted,
-  not_requester: copy.errApprovalNotRequester,
-  creator: copy.errApprovalCreator,
-  editor: copy.errApprovalEditor,
-  no_decider: copy.errApprovalNoDecider,
-};
+// ---- operators: refusals ------------------------------------------------------------------------
 
 const MODERATION_REFUSAL_MESSAGES: Readonly<Record<ModerationRefusal, string>> = {
   own: copy.errModerationOwn,
@@ -1368,9 +1168,6 @@ const MODERATION_REFUSAL_MESSAGES: Readonly<Record<ModerationRefusal, string>> =
   ended: copy.errModerationEnded,
   not_earlier: copy.errModerationNotEarlier,
   end_passed: copy.errModerationEndPassed,
-  approval_required: copy.errModerationApprovalRequired,
-  not_account_restriction: copy.errModerationNotAccountRestriction,
-  no_decider: copy.errModerationNoDecider,
   closed: copy.errModerationClosed,
 };
 
@@ -1407,13 +1204,6 @@ export function moderationFailure(error: unknown): ModerationFailure {
     return alert(
       details.success ? MODERATION_REFUSAL_MESSAGES[details.data.reason] : copy.errUnknown,
     );
-  }
-  // The two-person rule's refusal (#139, ADR-0056 decision 4): the admin who asked decides
-  // nothing, a request is decided once, a retracted one by no one, and only the one who asked
-  // retracts it — `details[0].message` says which.
-  if (isApiError(error, 'APPROVAL_NOT_ALLOWED')) {
-    const refusal = APPROVAL_REFUSALS.find((reason) => reason === validationMessage(error));
-    return alert(refusal === undefined ? copy.errUnknown : APPROVAL_REFUSAL_MESSAGES[refusal]);
   }
   if (isApiError(error, 'NOT_FOUND')) return alert(copy.adminModerationNotFound);
   if (isApiError(error, 'VALIDATION_ERROR')) {

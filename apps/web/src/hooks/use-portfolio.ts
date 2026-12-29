@@ -15,9 +15,9 @@ import { POSITIONS_KEY } from '@/lib/market-keys';
 import { type LiveMarket, statusRank } from '@/lib/market-live';
 
 /**
- * The account's two position lists and the arithmetic MY renders (PLAN 11.3's portfolio, which
- * #16 moved into MY: 잔고 요약 · 보유 포지션(현재가 기준 평가손익) · 정산 이력 · 주문 이력). The order
- * lists are #123's (use-my-orders.ts) and the history's (#124, use-my-history.ts).
+ * The account's two position lists and the arithmetic MY renders (PLAN 11.3's portfolio: 잔고 요약 · 보유
+ * 포지션(현재가 기준 평가손익) · 정산 이력 · 주문 이력). The order lists are #123's (use-my-orders.ts) and the
+ * history's (#124, use-my-history.ts).
  *
  * The balance summary is deliberately NOT a query of its own: it comes from `useMe()`, which
  * the nav chip already keeps live off `user:balance`. A second query for the same balance
@@ -282,16 +282,13 @@ export function portfolioTotals(positions: readonly PositionMath[] = []): Portfo
  * market settles (`positions.settled`, `positionListStatusFor`), carrying its
  * accumulated `realizedPnlCoin` with it, so it is never in both and this cannot double count.
  *
- * "Never in both" is an invariant the SOCKET has to keep too, and it did not. A settlement
- * publishes `user:position` with `settled: true`, and `applyPositionEvent` used to write that
- * flag back into `['positions', 'open']` — the list the row had just LEFT — so a market-detail tab, which
- * mounts only the open list, kept the holding in 보유 포지션 while /portfolio fetched the same
- * row into 정산 이력, and this sum printed 500 Coin for one 250 Coin row. The write refreshed
- * `dataUpdatedAt` as well, so the poisoned list sat inside `staleTime` and the next mount did not
- * correct it. The reducer now answers `refetch` when the flag MOVES (market-live.ts), which is
- * what makes the sentence above true rather than merely intended. And for the moment a
- * settlement's two answers land out of order — the settled list before the open one — the open
- * copy is left out before either sum (`dedupeAcrossLists`, #67).
+ * "Never in both" is an invariant the SOCKET has to keep too. A settlement publishes
+ * `user:position` with `settled: true`; written back into `['positions', 'open']` — the list the
+ * row has just LEFT — it would leave the holding in 보유 포지션 while 정산 이력 fetched the same row, and
+ * this sum would print 500 Coin for one 250 Coin row. So the reducer answers `refetch` when the
+ * flag MOVES (market-live.ts). And for the moment a settlement's two answers land out of order —
+ * the settled list before the open one — the open copy is left out before either sum
+ * (`dedupeAcrossLists`, #67).
  *
  * The two other totals are open-only and stay that way: settlement writes no price, so a
  * settled row's `marketLastPrice` is the last price something TRADED at rather than the 100/0
@@ -311,11 +308,11 @@ export function realizedPnlAcross(...totals: readonly PortfolioTotals[]): bigint
  * had when a REFETCH fails, so a positions answer carrying 거래 마감 could be overwritten on
  * screen by a market entry still saying 거래 중, with nothing scheduled to correct it.
  *
- * With the transition key on both sides (`keys`: the live row's `statusEventId` and, since #67,
- * the position's `marketStatusEventId`, ADR-0142) the two are compared on it (`statusSupersedes`),
- * as every other writer of a market row is: the later transition wins, OPEN ↔ PAUSED included.
- * Without a key on either side (a test factory's row, a caller that has none), by VALUE
- * (`lifecycleStep`): the statuses are not a total order — OPEN ↔ PAUSED goes both ways (#174) — so:
+ * With the transition key on both sides (`keys`: the live row's `statusEventId` and the position's
+ * `marketStatusEventId`, ADR-0142) the two are compared on it (`statusSupersedes`), as every other
+ * writer of a market row is: the later transition wins, OPEN ↔ PAUSED included. Without a key on
+ * either side (a test factory's row, a caller that has none), by VALUE (`lifecycleStep`): the
+ * statuses are not a total order — OPEN ↔ PAUSED goes both ways (#174) — so:
  * - a live status a step BEHIND the held one is refused: the lifecycle never goes back there, so
  *   the live row is the older reading, and no reading here can walk a badge backwards;
  * - a live status on the SAME step — 거래 중 against 거래 일시 중단, either way round — is taken:

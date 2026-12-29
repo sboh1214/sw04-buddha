@@ -20,11 +20,15 @@ import { getQueryClient } from '@/lib/query-client';
  * node environment mounts no provider or socket; the measurement (ADR-0144 결과 2) is the check
  * of the whole.
  *
- * #53 (ADR-0157) put the unread notification count beside MY on every page, the wallet included,
- * and it is read again on `user:notification` through its own window (owner answer 53-9: 30 s) —
- * since #134 (ADR-0158), a resting order's every later fill publishes one, so the bound counts that
- * window too, not only the count's first read. It lowered the wallet's entry limit from 9 ledger
- * pages to 5 (ADR-0144 '일부 대체됨').
+ * The unread notification count is beside MY on every page (#53, ADR-0157), the wallet included,
+ * and it is read again on `user:notification` through its own window (owner answer 53-9: 30 s): a
+ * resting order's every later fill publishes one (#134, ADR-0158), so the bound counts that window
+ * too, not only the count's first read.
+ *
+ * The 보유 계약 card (`HoldingsValueCard`) reads the open positions and its held markets' rows on
+ * entry, on a reconnect and on a focus. A fill of a contract the list holds is written into it with
+ * no read, so the steady state has none of it. With these the wallet stays at 50 up to 2 ledger
+ * pages.
  */
 const MINUTE = 60_000;
 
@@ -33,6 +37,16 @@ const roundsPerMinute = (ms: number) => Math.floor(MINUTE / ms) + 1;
 
 /** The corrections history the wallet holds: one page. */
 const CORRECTION_PAGES = 1;
+
+/** The 보유 계약 card: the open positions, and one chunk of market rows for up to 50 held markets. */
+const HOLDING_READS = 2;
+
+/**
+ * The 재지급 card's status, read again at every entry, reconnect and focus (`staleTime: 0`). It is
+ * also read each time the balance moves (`useRegrantFollowsBalance`), through no window: those
+ * reads follow the fill rate and are outside this bound.
+ */
+const REGRANT_READS = 1;
 
 function bounds(ledgerPages: number) {
   const history = roundsPerMinute(BALANCE_HISTORY_INVALIDATE_MS);
@@ -51,9 +65,13 @@ function bounds(ledgerPages: number) {
   // own order or cancel across the drop), with its one retry; on entry, the first `GET /me` a
   // `user:balance` asked again (`storeBalanceEvent`) at most. And the unread count's first read,
   // or a reconnect's (`NOTIFICATIONS_KEY` is a resnapshot key) — never a focus's: its `staleTime`
-  // is infinite (53-1 '폴링 없음').
-  const entry = steady + 1 + (1 + ledgerPages + CORRECTION_PAGES + 1) + 2 + 1;
-  return { steady, entry };
+  // is infinite (53-1 '폴링 없음'). And the two cards' reads.
+  const opened = 1 + (1 + CORRECTION_PAGES + 1) + 1 + HOLDING_READS + REGRANT_READS;
+  const entry = steady + opened + ledgerPages + 2;
+  // A first entry holds nothing yet, so its ledger is one page. A fill while its reads are on the
+  // way asks `GET /me`, the open positions and the chunk once more each.
+  const firstEntry = steady + opened + 1 + 3;
+  return { steady, entry, firstEntry };
 }
 
 const src = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -81,53 +99,44 @@ describe('/my/wallet in budget (#69, ADR-0144 결정 6)', () => {
     // The notification window (#53, owner answer 53-9): 30 s, 3 rounds a minute.
     expect(NOTIFICATION_REFRESH_MS).toBe(30_000);
     expect(roundsPerMinute(NOTIFICATION_REFRESH_MS)).toBe(3);
-    // 35 before #53 (ADR-0144 결정 6), and the count's 3 rounds.
+    // The wallet's own 35 (ADR-0144 결정 6), and the count's 3 rounds.
     expect(bounds(3).steady).toBe(38);
   });
 
-  it('stays at 50 on entry, reconnect and focus up to 5 ledger pages — the documented limit (ADR-0157)', () => {
-    for (let pages = 1; pages <= 5; pages += 1) {
-      expect(bounds(pages).entry, `L = ${String(pages)}`).toBeLessThanOrEqual(50);
-    }
-    // Past it one such window can pass 50 (ADR-0144 결과 4; 9 pages before #53's window, which
-    // owner answer 53-9 chose knowing it); under the address's 100 up to 55.
-    expect(bounds(6).entry).toBeGreaterThan(50);
-    expect(bounds(55).entry).toBeLessThanOrEqual(100);
-    expect(bounds(56).entry).toBeGreaterThan(100);
-    // The measured run loaded 3 pages: entry, reconnect and focus at most 48 (44 before #53).
-    expect(bounds(3).entry).toBe(48);
-    // The other windows the owner was offered (ADR-0157): 10 s would leave 1 page, 60 s 6.
-    const entryAt = (windowMs: number, pages: number) =>
-      bounds(pages).entry - roundsPerMinute(NOTIFICATION_REFRESH_MS) + roundsPerMinute(windowMs);
-    expect(entryAt(10_000, 1)).toBeLessThanOrEqual(50);
-    expect(entryAt(10_000, 2)).toBeGreaterThan(50);
-    expect(entryAt(60_000, 6)).toBeLessThanOrEqual(50);
-    expect(entryAt(60_000, 7)).toBeGreaterThan(50);
+  it('stays at 50 on entry, reconnect and focus up to 2 ledger pages', () => {
+    expect(bounds(1).firstEntry).toBe(50);
+    expect(bounds(2).entry).toBe(50);
+    // Past it one such window can pass 50 (ADR-0144 결과 4); under the address's 100 up to 52.
+    expect(bounds(3).entry).toBeGreaterThan(50);
+    expect(bounds(52).entry).toBeLessThanOrEqual(100);
+    expect(bounds(53).entry).toBeGreaterThan(100);
   });
 
-  it('keeps repeated focuses during fills at 50 up to 5 pages, whatever the period', () => {
+  it('keeps repeated focuses during fills at 50 up to 3 pages, whatever the period', () => {
     // While fills go on the rounds keep the corrections, the live orders and `GET /me` fresh, so a
     // focus costs the session's read — counted one a `staleTime`, 3 in a closed minute (better-auth
     // reads on focus up to once in 5 s; focusing more often than this is outside the bound, as it
-    // was before). A `period` entry holding rows below its head adds its L pages only when its
+    // was before) — and the 재지급 card's status, and the held markets' chunk when one of them is
+    // closed (`holdingMarketsRefetchOnFocus`); the fills keep the open positions fresh too.
+    // A `period` entry holding rows below its head adds its L pages only when its
     // head reads stop dating it (`ledgerHeadDate`): `PERIOD_REVALIDATE_MS` after the last whole
     // read, so two such reads lie that far apart (use-wallet.test.ts drives `readLedgerHead`).
     const staleTime = getQueryClient().getDefaultOptions().queries?.staleTime;
     expect(staleTime).toBe(30_000);
     const focuses = roundsPerMinute(staleTime as number);
+    const focusReads = 1 + REGRANT_READS + 1;
     const wholeReads = (apart: number) => (apart > MINUTE ? 1 : roundsPerMinute(apart));
     expect(focuses).toBe(3);
     expect(wholeReads(PERIOD_REVALIDATE_MS)).toBe(1);
     // A focus reads no unread count (`staleTime: Infinity`); its rounds are in `steady`.
-    for (let pages = 1; pages <= 5; pages += 1) {
-      const { steady } = bounds(pages);
-      const focused = steady + focuses + wholeReads(PERIOD_REVALIDATE_MS) * pages;
-      expect(focused, `L = ${String(pages)}`).toBeLessThanOrEqual(50);
-    }
+    const focused = (pages: number) =>
+      bounds(pages).steady + focuses * focusReads + wholeReads(PERIOD_REVALIDATE_MS) * pages;
+    expect(focused(3)).toBe(50);
+    expect(focused(4)).toBeGreaterThan(50);
     // Held at every head read instead, each focus past `staleTime` reads the entry whole: 50 is
-    // passed from 4 pages (38 + 3 × (1 + L)).
-    expect(bounds(3).steady + focuses * (1 + 3)).toBeLessThanOrEqual(50);
-    expect(bounds(4).steady + focuses * (1 + 4)).toBeGreaterThan(50);
+    // passed from 2 pages (38 + 3 × (3 + L)).
+    expect(bounds(1).steady + focuses * (focusReads + 1)).toBeLessThanOrEqual(50);
+    expect(bounds(2).steady + focuses * (focusReads + 2)).toBeGreaterThan(50);
     // Off screen, a fill only marks the wallet's live orders stale (`positionRestartsOrder`): the
     // remount reads them once, a read the entry bound already counts.
   });
@@ -147,11 +156,12 @@ describe('/my/wallet in budget (#69, ADR-0144 결정 6)', () => {
     expect(reads(balance)).toEqual([]);
     expect(balance).not.toMatch(/\bapi\.|BALANCE_HISTORY_KEYS|ME_QUERY_KEY|MEMBER_CORRECTIONS/);
     // `user:position`: exactly these reads — the orders bar the wallet's live entry on screen (off
-    // screen it is only marked stale, no request), and keys /my/wallet never shows (the market,
-    // its sellable figure, the settlement lists, the positions lists). A new one here is a new
-    // per-fill cost: weigh it against the budget. The wallet's entry on screen, for a market it
-    // does not hold, only through the book round's window. MY's holdings chunks naming a market
-    // bought back from 0 (#300, ADR-0147) are keys /my/wallet never shows either.
+    // screen it is only marked stale, no request), keys /my/wallet never shows (the market, its
+    // sellable figure, the settlement lists), and two the 보유 계약 card shows, neither per fill:
+    // the open positions, only for a contract the list does not hold or one settled
+    // (`applyPositionEvent`), and the chunk naming a market bought back from 0 (#300, ADR-0147).
+    // A new one here is a new per-fill cost: weigh it against the budget. The wallet's entry on
+    // screen, for a market it does not hold, only through the book round's window.
     const position = code(provider.slice(positionAt, endAt));
     expect(reads(position).sort()).toEqual(
       [
@@ -295,7 +305,7 @@ describe('/my/wallet in budget (#69, ADR-0144 결정 6)', () => {
     );
   });
 
-  it('is what ADR-0144 records, measured before the fix and with no room cap', () => {
+  it('is what ADR-0144 records, with no room cap', () => {
     const decisions = src('../../../../docs/DECISIONS.md');
     const adr = decisions.slice(decisions.indexOf('\n## ADR-0144 '));
     const adr0144 = adr.slice(0, adr.indexOf('\n## ADR-', 1));

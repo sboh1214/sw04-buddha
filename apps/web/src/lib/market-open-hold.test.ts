@@ -1,4 +1,9 @@
-import { OPEN_HOLD_REASONS, OPEN_WARNINGS, findExcludedText } from '@buddha/shared';
+import {
+  OPEN_HOLD_REASONS,
+  OPEN_WARNINGS,
+  RELEASE_SETTINGS,
+  findExcludedText,
+} from '@buddha/shared';
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
 import { formatKst } from './datetime';
@@ -46,6 +51,7 @@ describe('공개 보류 labels (#406, ADR-0228)', () => {
         reasons: ['treasury_insufficient'],
         checkedAt: '2026-12-13T03:00:00.000Z',
         recheckVersion: 1,
+        settingKeys: [],
         requiredCoin: '10000',
         availableCoin: '400',
       }),
@@ -60,21 +66,27 @@ describe('공개 보류 labels (#406, ADR-0228)', () => {
         reasons: ['not_checked'],
         checkedAt: null,
         recheckVersion: null,
+        settingKeys: [],
         requiredCoin: null,
         availableCoin: null,
       }),
     ).toEqual([{ label: copy.adminOpenHoldCheckedAt, value: copy.adminOpenHoldNotChecked }]);
+  });
+
+  it('names the bot settings a hold waits for', () => {
+    const keys = ['market_maker.halt_at_bp', 'realtime.bot_order_ttl_seconds'];
     expect(
       openHoldRows({
-        reasons: ['ledger_hold'],
+        reasons: ['risk_settings_missing'],
         checkedAt: '2026-12-13T03:00:00.000Z',
-        recheckVersion: null,
+        recheckVersion: 1,
+        settingKeys: keys,
         requiredCoin: null,
         availableCoin: null,
-      })[1],
+      }).at(-1),
     ).toEqual({
-      label: copy.adminOpenHoldRecheckVersion,
-      value: copy.adminOpenHoldRecheckVersionLegacy,
+      label: copy.adminOpenHoldSettings,
+      value: keys.map((key) => RELEASE_SETTINGS.get(key)!.label).join(' · '),
     });
   });
 
@@ -124,9 +136,9 @@ describe('공개 보류 note (#406 review)', () => {
     expect(openHoldNote({ reasons: [...reasons], checkedAt: at })).toBe(
       copy.adminOpenHoldIssueReviewNote,
     );
-    expect(openHoldNote({ reasons: [...reasons, 'liquidity_missing'], checkedAt: at })).toBe(
-      copy.adminOpenHoldRevertNote,
-    );
+    expect(
+      openHoldNote({ reasons: [...reasons, 'market_maker_approval_missing'], checkedAt: at }),
+    ).toBe(copy.adminOpenHoldRevertNote);
   });
 
   it('requires review and an increase even if the reserved risk falls (#415)', () => {
@@ -139,9 +151,9 @@ describe('공개 보류 note (#406 review)', () => {
     expect(note).toContain('자동으로 재개되지 않습니다');
     expect(note).toContain('관리자가 검토한 뒤');
     expect(note).toContain('예산을 늘려야 합니다');
-    expect(openHoldNote({ reasons: ['liquidity_missing', 'loss_budget'], checkedAt: at })).toBe(
-      copy.adminOpenHoldRevertNote,
-    );
+    expect(
+      openHoldNote({ reasons: ['market_maker_approval_missing', 'loss_budget'], checkedAt: at }),
+    ).toBe(copy.adminOpenHoldRevertNote);
   });
 
   it('says the next scan opens it once the reasons pass, and a re-check only when one ran', () => {

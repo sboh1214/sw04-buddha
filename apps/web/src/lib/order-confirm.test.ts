@@ -7,12 +7,14 @@ import {
   averagePriceText,
   confirmNotes,
   confirmRows,
+  confirmTotal,
   formatContractPrice,
   immediateFillNotice,
   neededCoinOf,
   partialFillNotice,
   quoteRows,
   requestSummary,
+  restingLockRow,
   resultRows,
   reviewPriceLimit,
   voidPayoutLine,
@@ -315,7 +317,7 @@ describe('confirmRows: every row of 확인 (ADR-0140 결정 2-8)', () => {
         qty,
       } as const;
       const read = (owner: OrderOwner | null) => {
-        const answer = quoteOrder(
+        const figures = quoteOrder(
           book,
           {
             now: new Date('2026-11-01'),
@@ -326,8 +328,7 @@ describe('confirmRows: every row of 확인 (ADR-0140 결정 2-8)', () => {
           { ...order, budgetCoin: null },
           owner,
         );
-        if (answer.kind !== 'quoted') throw new Error('Expected an open market');
-        return orderQuoteOf(answer.figures);
+        return orderQuoteOf(figures);
       };
       const publicQuote = read(null);
       expect(publicQuote).toMatchObject({
@@ -423,6 +424,42 @@ describe('confirmRows: every row of 확인 (ADR-0140 결정 2-8)', () => {
   });
 });
 
+describe('confirmTotal: the amount beside 주문 제출 (plan 02 §4.2)', () => {
+  const resting = { filledQty: 1, filledAmountCoin: '60', remainingQty: 1 } as const;
+
+  it.each([
+    ['즉시 매수', {}, {}, '예상 지불 126 Coin · 최대 지출 130 Coin'],
+    [
+      '즉시 매수 (금액)',
+      { qty: undefined, budgetCoin: '100' },
+      { filledQty: 1, filledAmountCoin: '60', maxSpendCoin: '100', unspentCoin: '40' },
+      '예상 지불 60 Coin · 최대 지출 100 Coin',
+    ],
+    ['즉시 매도', { side: 'sell' }, { maxSpendCoin: null }, '예상 수령 126 Coin'],
+    // 60 at once and one more at the limit of 65: the whole, not the part that fills now.
+    [
+      '지정가 매수',
+      { timeInForce: 'gtc', limitPriceCoin: 65 },
+      resting,
+      '전량 체결 시 예상 지불 125 Coin',
+    ],
+    [
+      '지정가 매도',
+      { side: 'sell', timeInForce: 'gtc', limitPriceCoin: 65 },
+      { ...resting, maxSpendCoin: null },
+      '최소 수령(전량 체결 시) 130 Coin',
+    ],
+  ] as const)('%s', (_name, order, estimate, line) => {
+    const frozen = { terms: terms(order), quote: quote(estimate) };
+    const total = confirmTotal(frozen);
+    expect(total.replaceAll('\u00a0', ' ')).toBe(line);
+    // Each figure keeps its unit on its line, and is a row of 확인's own table.
+    expect(total).not.toMatch(/\d Coin/);
+    const rows = confirmRows(frozen).map((row) => `${row.label} ${row.value}`);
+    for (const part of line.split(' · ')) expect(rows).toContain(part);
+  });
+});
+
 describe('requestSummary: a sent request’s terms on one line (결정 2-23)', () => {
   const account = '33333333-3333-4333-8333-333333333333';
   const body: PlaceOrderBody = {
@@ -498,7 +535,12 @@ describe('resultRows: the server’s row (ADR-0140 결정 2-10)', () => {
       ['filled-qty', '2계약'],
       ['filled-amount', '126 Coin'],
       ['avg', '63.00 Coin'],
+      // On what was filled, where 확인's were on the quote (plan 02 §6.2).
+      ['payout-win', '200 Coin'],
+      ['net', '74 Coin'],
     ]);
+    // A sale has no payout to come.
+    expect(ids(order({ side: 'sell' }))).toEqual(['filled-qty', 'filled-amount', 'avg']);
   });
 
   it('gives an IOC remainder its cancelled quantity and no resting one', () => {
@@ -513,6 +555,8 @@ describe('resultRows: the server’s row (ADR-0140 결정 2-10)', () => {
       ['filled-qty', '1계약'],
       ['filled-amount', '60 Coin'],
       ['avg', '60.00 Coin'],
+      ['payout-win', '100 Coin'],
+      ['net', '40 Coin'],
       ['cancelled', '1계약'],
     ]);
   });
@@ -527,7 +571,7 @@ describe('resultRows: the server’s row (ADR-0140 결정 2-10)', () => {
       endedAt: null,
     });
     // At which limit, how much, and what it still locks: limit × the rest (결정 2-23).
-    expect(table(resultRows(resting)).slice(3)).toEqual([
+    expect(table(resultRows(resting)).slice(5)).toEqual([
       ['limit', '65.00 Coin'],
       ['resting', '2계약'],
       ['locked', '130 Coin'],
@@ -550,6 +594,10 @@ describe('resultRows: the server’s row (ADR-0140 결정 2-10)', () => {
       ['locked', '3계약'],
     ]);
     expect(resultRows(sell).at(-1)?.label).toBe(copy.orderRestingSellLock);
+    // The rows of MY's 대기 주문 and 주문 상세 say the same lock; an ended order holds none.
+    expect(restingLockRow(resting)).toEqual({ label: copy.walletLocked, value: '130 Coin' });
+    expect(restingLockRow(sell)).toEqual({ label: copy.orderRestingSellLock, value: '3계약' });
+    expect(restingLockRow(order())).toBeNull();
     // A refused order rests nothing, its cancelledQty 0.
     const refused = order({
       filledQty: 0,

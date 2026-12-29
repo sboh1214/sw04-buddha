@@ -123,7 +123,7 @@ export function AdminUsers() {
  * Coin, in either direction, and a gap the ledger audit finds is fixed only by #93's 대사 정정.
  */
 function UserCard({ user }: { user: AdminUser }) {
-  // A closed account is the only one with no nickname (profiles_closed_check, migration 0043).
+  // A closed account is the only one with no nickname (profiles_closed_check).
   const closed = user.nickname === null;
 
   return (

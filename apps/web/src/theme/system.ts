@@ -78,8 +78,7 @@ const designColors = designColorTokens();
 const WARNING_PALETTE = 'yellow';
 
 // The `current` design (designs.ts), as ADR-0041 drew it. PLAN 11.2: brand = a green scale built
-// around Kalshi's #28cc95 (the placeholder indigo of Q7 went with the Kalshi restyle, ADR-0041);
-// yes = teal, no = red (Chakra's built-in scales).
+// around Kalshi's #28cc95; yes = teal, no = red (Chakra's built-in scales).
 // Labels always accompany colour so meaning never relies on colour alone.
 //
 // Each palette defines the same eight semantic keys a built-in palette defines. `border` is the
@@ -262,12 +261,12 @@ const config = defineConfig({
         //   case 1.4.11 exempts.
         ...designColors,
         // The one BUILT-IN palette this app paints `variant="solid"` on: the 마감 임박 countdown
-        // badge (12px in the detail header; the card draws the same words as `orange.fg` text
-        // since ADR-0041) and the admin 마감 지남 badge. Chakra
-        // pairs white with orange.600 there — 3.56:1, the same 1.4.3 miss as the three palettes
-        // above — so light moves to the 700 step (7.88:1). Dark already pairs a black label with
-        // orange.500 (7.49:1) and is restated unchanged; the config is merged rather than
-        // replaced, so `fg`/`subtle`/`muted`/`emphasized`/`focusRing`/`border` stay built-in.
+        // badge (12px in the detail header; the card draws the same words as `orange.fg` text) and
+        // the admin 마감 지남 badge. Chakra pairs white with orange.600 there — 3.56:1, the same 1.4.3
+        // miss as the three palettes above — so light moves to the 700 step (7.88:1). Dark already
+        // pairs a black label with orange.500 (7.49:1) and is restated unchanged; the config is
+        // merged rather than replaced, so `fg`/`subtle`/`muted`/`emphasized`/`focusRing`/`border`
+        // stay built-in.
         orange: {
           solid: { value: { _light: '{colors.orange.700}', _dark: '{colors.orange.500}' } },
           contrast: { value: { _light: 'white', _dark: 'black' } },

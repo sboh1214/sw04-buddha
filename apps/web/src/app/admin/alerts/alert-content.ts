@@ -4,6 +4,8 @@ import {
   type AdminAlertNotSentReason,
   type AdminAlertUrgency,
   formatCoin,
+  marketMakerSignalFactsSchema,
+  seriesDraftFailureSchema,
   uuidSchema,
 } from '@buddha/shared';
 import type { Route } from 'next';
@@ -12,6 +14,8 @@ import { issueDetailPath } from '@/lib/admin-issues';
 import { adminMarketPath } from '@/lib/admin-operations';
 import { type AdminAlert, type AdminAlertDelivery } from '@/lib/api';
 import { marketReviewScreenPath } from '@/lib/market-review';
+import { protectionFacts } from '../market-makers/protection';
+import { SERIES_DRAFT_FAILURE_TEXT } from '../series/series-copy';
 
 /** #423. The transition in this audit is historical. An already paused
  * or closed market can also report false. Never infer its current state. */
@@ -72,6 +76,24 @@ function generationTask(kind: unknown) {
   }
 }
 
+function outageCause(cause: unknown): string | null {
+  switch (cause) {
+    case 'auth':
+      return copy.adminAlertsClaudeAuth;
+    case 'billing':
+      return copy.adminAlertsClaudeBilling;
+    case 'request':
+      return copy.adminAlertsClaudeRequest;
+    case 'rate_limited':
+    case 'server':
+    case 'timeout':
+    case 'network':
+      return copy.adminAlertsClaudeNoAnswer;
+    default:
+      return null;
+  }
+}
+
 function count(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
@@ -87,6 +109,18 @@ export function operationsAlert({
   switch (type) {
     case 'generation_failed':
     case 'generation_refused': {
+      if (params.kind === 'series') {
+        const failure = seriesDraftFailureSchema.safeParse(reason).data;
+        const seriesId = uuidSchema.safeParse(params.seriesId).data;
+        return {
+          title: copy.adminAlertsSeriesFailed,
+          lines: failure ? [SERIES_DRAFT_FAILURE_TEXT[failure]] : [],
+          link: {
+            href: seriesId ? (`/admin/series/${seriesId}` as Route) : '/admin/series',
+            label: copy.adminNavSeries,
+          },
+        };
+      }
       const task = generationTask(params.kind);
       const issueId = params.kind === 'draft' && uuidSchema.safeParse(params.issueId).data;
       if (task)
@@ -96,6 +130,7 @@ export function operationsAlert({
       if (type === 'generation_failed') {
         if (reason === 'provider_error') lines.push(copy.adminAlertsProviderError);
         if (reason === 'invalid_response') lines.push(copy.adminAlertsInvalidResponse);
+        if (reason === 'max_tokens') lines.push(copy.adminAlertsMaxTokens);
         if (reason === 'draft_rejected' && params.kind === 'draft')
           lines.push(copy.adminAlertsDraftRejected);
       }
@@ -109,6 +144,13 @@ export function operationsAlert({
           ? { href: issueDetailPath(issueId), label: copy.adminNavIssues }
           : (task?.link ?? null),
       };
+    }
+    case 'claude_unavailable': {
+      if (params.fake === true) lines.push(copy.adminAlertsSimulated);
+      const cause = outageCause(params.cause);
+      if (cause) lines.push(cause);
+      lines.push(copy.adminAlertsClaudeResume);
+      return { title: copy.adminAlertsClaudeUnavailable, lines, link: reviews };
     }
     case 'claude_budget_limit': {
       const { period, periodStart, limitUsd, fake } = params;
@@ -147,7 +189,8 @@ export function operationsAlert({
         if (reason === 'directional_flow') lines.push(copy.adminAlertsDirectionalFlow);
         if (reason === 'cumulative_risk') lines.push(copy.adminAlertsCumulativeRisk);
         if (reason === 'trial_timeout') lines.push(copy.adminAlertsTrialTimeout);
-        if (reason === 'trial_exhausted') lines.push(copy.adminAlertsTrialExhausted);
+        const signal = marketMakerSignalFactsSchema.safeParse(params).data;
+        if (signal) lines.push(protectionFacts(signal));
         const { eventId } = params;
         if (typeof eventId === 'string' && /^[1-9]\d*$/.test(eventId))
           lines.push(`${copy.adminAlertsProtectionEvent} ${eventId}`);

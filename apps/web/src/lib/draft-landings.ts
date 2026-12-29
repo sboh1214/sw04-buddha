@@ -1,8 +1,7 @@
 /**
  * The writes that landed in this tab, for the drafts an onboarding step keeps: one record each for
  * the post drafts (lib/post-drafts.ts, ADR-0073 9-38·9-48) and the comment drafts
- * (lib/comment-drafts.ts, ADR-0074 7-32), which are the same shape and kept so — the shape the
- * comment drafts were given first (Codex review on PR #220) and the post drafts then (9-48).
+ * (lib/comment-drafts.ts, ADR-0074 7-32), which are the same shape and kept so.
  *
  * TanStack Query runs a mutation's `onSuccess` before it marks the mutation succeeded, and the
  * form or the box renders it later still; one taken away in between holds its sent text from its

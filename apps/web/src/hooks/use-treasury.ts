@@ -8,23 +8,48 @@ import {
 } from '@tanstack/react-query';
 import {
   api,
+  isApiError,
   unwrap,
   type AdminTreasury,
-  type TreasuryIssueRequest,
+  type TreasuryIssuance,
   type TreasuryIssueWrite,
 } from '@/lib/api';
+import { IdempotencyKeys } from '@/lib/idempotency';
+import { TREASURY_ISSUE_INTENT } from '@/lib/treasury';
 
 export const ADMIN_TREASURY_KEY = ['admin', 'treasury'] as const;
 export const treasuryBalanceKey = [...ADMIN_TREASURY_KEY, 'balance'] as const;
-export const treasuryRequestKey = (id: string) => [...ADMIN_TREASURY_KEY, 'request', id] as const;
+export const treasuryHistoryKey = [...ADMIN_TREASURY_KEY, 'history'] as const;
 type Pages = InfiniteData<
-  { items: TreasuryIssueRequest[]; nextCursor: string | null },
+  { items: TreasuryIssuance[]; nextCursor: string | null },
   string | undefined
 >;
 
-/** Approval, rejection and retraction cannot be replaced by an older pending response. */
-function latestRequest(old: TreasuryIssueRequest | undefined, fresh: TreasuryIssueRequest) {
-  return old && old.status !== 'pending' && fresh.status === 'pending' ? old : fresh;
+/**
+ * `POST /admin/treasury/issuances` with the tab's kept key for `by`: a send whose answer never came
+ * (or came as a 5xx) is repeated with the same key, and the server answers the issuance it made.
+ * Only an answer about the key's own issuance spends it: the issuance, or the refusal of another
+ * amount or reason under it. Any other refusal (session, role, rate, input) issued nothing and says
+ * nothing about a send whose answer was lost.
+ */
+export async function issueTreasury(
+  by: string,
+  draft: { amountCoin: string; reason: string },
+  keys = new IdempotencyKeys(by, undefined, 'treasury-issue-key'),
+): Promise<TreasuryIssueWrite> {
+  const result = await api.POST('/api/v1/admin/treasury/issuances', {
+    params: { header: { 'Idempotency-Key': keys.take(TREASURY_ISSUE_INTENT) } },
+    body: { expectedAccountId: by, amountCoin: draft.amountCoin, reason: draft.reason },
+  });
+  try {
+    const { data } = unwrap(result);
+    keys.settle(TREASURY_ISSUE_INTENT, result.response.status);
+    return data;
+  } catch (error) {
+    if (isApiError(error, 'DUPLICATE_REQUEST'))
+      keys.settle(TREASURY_ISSUE_INTENT, result.response.status);
+    throw error;
+  }
 }
 
 export async function applyTreasuryWrite(
@@ -41,43 +66,18 @@ export async function applyTreasuryWrite(
   // an equal-issuance POST must preserve the cached balance until the follow-up GET.
   if (!oldBalance || BigInt(fresh.treasury.issuedCoin) > BigInt(oldBalance.issuedCoin))
     client.setQueryData(treasuryBalanceKey, fresh.treasury);
-  const key = treasuryRequestKey(fresh.request.id);
-  let request = latestRequest(client.getQueryData<TreasuryIssueRequest>(key), fresh.request);
-  const lists = client.getQueryCache().findAll({ queryKey: [...ADMIN_TREASURY_KEY, 'requests'] });
-  for (const query of lists) {
-    const old = (query.state.data as Pages | undefined)?.pages
-      .flatMap((page) => page.items)
-      .find((row) => row.id === request.id);
-    request = latestRequest(old, request);
-  }
-  client.setQueryData(key, request);
-  for (const query of lists) {
-    const all = query.queryKey[3] === true;
-    client.setQueryData<Pages>(query.queryKey, (old) => {
-      if (!old?.pages[0]) return old;
-      let seen = false;
-      const pages = old.pages.map((page) => ({
-        ...page,
-        items: page.items.flatMap((row) => {
-          if (row.id !== request.id) return [row];
-          if (seen) return [];
-          seen = true;
-          return all || request.status === 'pending' ? [request] : [];
-        }),
-      }));
-      const first = pages[0]!.items[0];
-      if (
-        !seen &&
-        (all || request.status === 'pending') &&
-        (!first ||
-          request.requestedAt > first.requestedAt ||
-          (request.requestedAt === first.requestedAt && request.id > first.id))
-      ) {
-        pages[0] = { ...pages[0]!, items: [request, ...pages[0]!.items] };
-      }
-      return { ...old, pages };
-    });
-  }
+  client.setQueryData<Pages>(treasuryHistoryKey, (old) => {
+    const [first, ...rest] = old?.pages ?? [];
+    if (!old || !first) return old;
+    const newest = first.items[0];
+    // An older issuance (a repeated send's answer) sits on a page of its own or behind the cursor.
+    if (
+      old.pages.some((page) => page.items.some((row) => row.id === fresh.issuance.id)) ||
+      (newest && fresh.issuance.issuedAt < newest.issuedAt)
+    )
+      return old;
+    return { ...old, pages: [{ ...first, items: [fresh.issuance, ...first.items] }, ...rest] };
+  });
   return true;
 }
 
@@ -88,47 +88,9 @@ export function useTreasury() {
   });
 }
 
-export function useTreasuryRequest(id: string) {
-  return useQuery({
-    queryKey: treasuryRequestKey(id),
-    queryFn: async ({ signal }) =>
-      unwrap(
-        await api.GET('/api/v1/admin/treasury/issue-requests/{id}', {
-          params: { path: { id } },
-          signal,
-        }),
-      ).data,
-  });
-}
-
-export function useTreasuryRequests(all: boolean) {
-  return useInfiniteQuery({
-    queryKey: [...ADMIN_TREASURY_KEY, 'requests', all],
-    queryFn: async ({
-      pageParam,
-      signal,
-    }: {
-      pageParam: string | undefined;
-      signal: AbortSignal;
-    }) => {
-      const { data, meta } = unwrap(
-        await api.GET('/api/v1/admin/treasury/issue-requests', {
-          params: {
-            query: { status: all ? 'all' : 'pending', ...(pageParam ? { cursor: pageParam } : {}) },
-          },
-          signal,
-        }),
-      );
-      return { items: data, nextCursor: meta.nextCursor };
-    },
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last: { nextCursor: string | null }) => last.nextCursor ?? undefined,
-  });
-}
-
 export function useTreasuryHistory() {
   return useInfiniteQuery({
-    queryKey: [...ADMIN_TREASURY_KEY, 'history'],
+    queryKey: treasuryHistoryKey,
     queryFn: async ({
       pageParam,
       signal,

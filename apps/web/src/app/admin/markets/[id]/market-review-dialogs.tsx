@@ -34,7 +34,7 @@ import { useSessionChanged } from '@/hooks/use-session-changed';
 import { type AdminMarket, api, isApiError, unwrap, validationMessage } from '@/lib/api';
 import { formatKst, isoToKstLocal } from '@/lib/datetime';
 import { generatedTagsChanged, pendingGeneratedTags } from '@/lib/generated-draft';
-import { REJECT_REASON_LABEL, REVIEW_CHECK_LABEL } from '@/lib/market-admin';
+import { REJECT_REASON_LABEL } from '@/lib/market-admin';
 import { knownResultHoldReleaseStale } from '@/lib/market-open-hold';
 import {
   REVIEW_CHECK_HINT,
@@ -65,17 +65,16 @@ import { ValidationCheckItem } from '../reviews/[id]/market-validation-card';
  * checklist item, each a checkbox with its line of what to confirm, the reason and — for a version
  * the 자동 검증 warns on, #402 — the 경고 무시 사유), 반려 (a reason
  * from the list and the 설명 the creator reads), 초안으로 되돌리기 (the reason) and 예정 개장 시각 변경
- * (the new time in KST and the reason), and since #406 결과 선공개 의심 보류 and its 해제 (the reason).
- * Each confirm stays off until what it would send is whole —
- * the server's own rules (lib/market-review.ts) — and until the admin on screen is known
- * (`useOperatorId`, ADR-0092): every write names that admin. Mounted only while the panel holds
- * it for the admin who opened it (`useHeldForOperator`), so what was checked and typed for A goes
- * with it once `['me']` turns to B (ADR-0092 answer 1). A refusal stays in the dialog, under the
- * field it is about or above the buttons (`reviewFailure`); another account's cookie closes it with
- * a toast.
- * Sent, it closes with a toast and the market as the write committed it goes on screen
- * (`useApplyMarket`). An approval or a reschedule that found the scheduled open come opened the
- * market in the same write (#21, ADR-0100): its toast says so (`reviewWriteSuccess`).
+ * (the new time in KST and the reason), and 결과 선공개 의심 보류 and its 해제 (#406, the reason). Each
+ * confirm stays off until what it would send is whole — the server's own rules
+ * (lib/market-review.ts) — and until the admin on screen is known (`useOperatorId`, ADR-0092):
+ * every write names that admin. Mounted only while the panel holds it for the admin who opened it
+ * (`useHeldForOperator`), so what was checked and typed for A goes with it once `['me']` turns to B
+ * (ADR-0092 answer 1). A refusal stays in the dialog, under the field it is about or above the
+ * buttons (`reviewFailure`); another account's cookie closes it with a toast. Sent, it closes with
+ * a toast and the market as the write committed it goes on screen (`useApplyMarket`). An approval
+ * or a reschedule that found the scheduled open come opened the market in the same write (#21,
+ * ADR-0100): its toast says so (`reviewWriteSuccess`).
  */
 
 export type ReviewDialogKind =
@@ -110,14 +109,13 @@ export function ReviewDialog({
 type FieldError = { field: ReviewField; message: string } | null;
 
 /**
- * The submission a 승인 or 반려 dialog was opened on (Codex review of #78): its request, sent as
- * `requestId` and kept from the dialog's first draw — a refetch while it is open must not move it
- * — so a market sent back and submitted again meanwhile is decided by no confirmation its admin
- * gave the old content. `changed` once the market's pending request is another (or none): the
- * dialog says so and its confirm stays off; the server refuses the old one regardless. The 내용
- * 버전 the screen showed is kept the same way (#399, ADR-0220): the approval sends it as `version`,
- * and `versionChanged` once the market's is another — the server refuses an old one as not the
- * latest ('version').
+ * The submission a 승인 or 반려 dialog was opened on: its request, sent as `requestId` and kept from
+ * the dialog's first draw — a refetch while it is open must not move it — so a market sent back and
+ * submitted again meanwhile is decided by no confirmation its admin gave the old content. `changed`
+ * once the market's pending request is another (or none): the dialog says so and its confirm stays
+ * off; the server refuses the old one regardless. The 내용 버전 the screen showed is kept the same way
+ * (#399, ADR-0220): the approval sends it as `version`, and `versionChanged` once the market's is
+ * another — the server refuses an old one as not the latest ('version').
  */
 function useReviewedRequest(market: AdminMarket): {
   requestId: string | null;
@@ -420,7 +418,7 @@ export function ApproveFields({
             <Checkbox.HiddenInput />
             <Checkbox.Control mt="0.5" />
             <Stack gap="0">
-              <Checkbox.Label>{REVIEW_CHECK_LABEL[item]}</Checkbox.Label>
+              <Checkbox.Label>{REJECT_REASON_LABEL[item]}</Checkbox.Label>
               <Text fontSize="sm" color="fg.muted">
                 {REVIEW_CHECK_HINT[item]}
               </Text>
@@ -490,7 +488,6 @@ function OpenTimingFields({
   onTiming,
   local,
   onLocal,
-  timingError,
   atError,
   disabled,
 }: {
@@ -498,13 +495,12 @@ function OpenTimingFields({
   onTiming: (timing: OpenTiming) => void;
   local: string;
   onLocal: (value: string) => void;
-  timingError: string | null;
   atError: string | null;
   disabled: boolean;
 }) {
   return (
     <Stack gap="3" data-testid="market-review-open-timing">
-      <Field.Root invalid={timingError !== null} required>
+      <Field.Root required>
         <RadioGroup.Root
           name="open-timing"
           value={timing}
@@ -538,9 +534,6 @@ function OpenTimingFields({
             ))}
           </Stack>
         </RadioGroup.Root>
-        <Field.ErrorText data-testid="market-review-open-timing-error">
-          {timingError}
-        </Field.ErrorText>
       </Field.Root>
       {timing === 'scheduled' && (
         <Field.Root invalid={atError !== null} required>
@@ -659,7 +652,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
   );
   // The server's refusal of the 예약 time holds while the field holds what was sent.
   const serverAtError = sentLocal === local ? errorOf('scheduledOpenAt') : null;
-  // Said, and holding the confirm, under the 예약 time alone: 즉시 hides the field (Codex review).
+  // Said, and holding the confirm, under the 예약 time alone: 즉시 hides the field.
   const atError =
     timing === 'scheduled'
       ? (open.atError ?? (lateAt === local ? copy.errMarketReviewOpenNotAhead : null))
@@ -804,7 +797,6 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
         onTiming={setTiming}
         local={local}
         onLocal={setLocal}
-        timingError={errorOf('openTiming')}
         atError={atError ?? serverAtError}
         disabled={mutation.isPending}
       />
@@ -812,7 +804,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
   );
 }
 
-/** 반려's fields: the reason from the list (the checklist's names and 기타), then the 설명. */
+/** 반려's fields: the reason from the list (MARKET_REJECT_REASONS), then the 설명. */
 export function RejectFields({
   value,
   onValue,

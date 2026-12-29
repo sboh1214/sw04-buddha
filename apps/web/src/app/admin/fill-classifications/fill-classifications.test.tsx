@@ -4,16 +4,16 @@ import type { ComponentProps, ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
-import { classificationRequestKey, classifiableFillKey } from '@/hooks/use-fill-classifications';
-import {
-  classificationFill,
-  classificationRequest,
-  classifiedWrite,
-} from '@/test/fill-classifications';
+import { classifiableFillKey, classificationListKey } from '@/hooks/use-fill-classifications';
+import { classification, classificationFill, classifiedFill } from '@/test/fill-classifications';
 import { byTestId } from '@/test/render';
 import { system } from '@/theme/system';
 import type * as ReviewDialogs from '../markets/[id]/market-review-dialogs';
-import { ClassifiableFillFacts, DecisionDialog, RequestDialog } from './fill-classifications';
+import {
+  ClassifiableFillFacts,
+  ClassifyDialog,
+  FillClassificationScreen,
+} from './fill-classifications';
 vi.mock('../markets/[id]/market-review-dialogs', async (importOriginal) => {
   const original = await importOriginal<typeof ReviewDialogs>();
   return {
@@ -37,97 +37,60 @@ const draw = (client: QueryClient, node: ReactNode) =>
   );
 const fresh = () =>
   new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
-const dialog = (action: 'approve' | 'reject' | 'retract' = 'approve') => (
-  <DecisionDialog
-    target={{
-      kind: 'decision',
-      action,
-      fillId: classificationFill.id,
-      id: classificationRequest.id,
-    }}
-    onClose={() => undefined}
-  />
+const key = classifiableFillKey('operator', classificationFill.id);
+const dialog = (
+  <ClassifyDialog target={{ action: 'mark', fill: classificationFill }} onClose={() => undefined} />
 );
-describe('fixed fill classification dialog boundaries', () => {
-  it('keeps an initial GET503 retryable and disabled without claiming a missing request', async () => {
+describe('fill classification screen', () => {
+  it('pins the fill the screen showed and refuses once its classification changed', () => {
     const c = fresh();
     try {
-      c.setQueryData(['me'], { id: 'decider' });
-      await expect(
-        c.fetchQuery({
-          queryKey: classificationRequestKey(
-            'decider',
-            classificationFill.id,
-            classificationRequest.id,
-          ),
-          queryFn: () => Promise.reject(new Error('503')),
-        }),
-      ).rejects.toThrow('503');
-      const html = draw(c, dialog());
-      expect(html).toContain(copy.classificationsReadFailed);
-      expect(html).toContain(copy.retry);
-      expect(html).not.toContain(copy.classificationsNotFound);
+      c.setQueryData(['me'], { id: 'operator' });
+      c.setQueryData(key, classifiedFill);
+      const html = draw(c, dialog);
+      expect(byTestId(html, 'classification-fill-facts')?.text).toContain(
+        copy.classificationsNormal,
+      );
+      expect(byTestId(html, 'refusal')?.text).toBe(copy.classificationsStale);
       expect(byTestId(html, 'confirm')?.attributes).toHaveProperty('disabled');
     } finally {
       c.clear();
     }
   });
-  it('pins the original proposal and blocks approval after the fill classification changed', () => {
+  it('holds the fill facts during a failed refresh and refuses the write', async () => {
     const c = fresh();
     try {
-      c.setQueryData(['me'], { id: 'decider' });
-      c.setQueryData(
-        classificationRequestKey('decider', classificationFill.id, classificationRequest.id),
-        { request: classificationRequest, fill: classifiedWrite.fill },
-      );
-      const html = draw(c, dialog());
-      expect(html).toContain(classificationRequest.reason);
-      expect(html).toContain(copy.classificationsStale);
-      expect(byTestId(html, 'confirm')?.attributes).toHaveProperty('disabled');
-    } finally {
-      c.clear();
-    }
-  });
-  it('allows the requester to retract a stale pending request, but not a completed one', () => {
-    const c = fresh();
-    try {
-      c.setQueryData(['me'], { id: 'requester' });
-      const key = classificationRequestKey(
-        'requester',
-        classificationFill.id,
-        classificationRequest.id,
-      );
-      c.setQueryData(key, { request: classificationRequest, fill: classifiedWrite.fill });
-      expect(byTestId(draw(c, dialog('retract')), 'confirm')?.attributes).not.toHaveProperty(
-        'disabled',
-      );
-      c.setQueryData(key, classifiedWrite);
-      expect(byTestId(draw(c, dialog('retract')), 'confirm')?.attributes).toHaveProperty(
-        'disabled',
-      );
-    } finally {
-      c.clear();
-    }
-  });
-  it('holds original fill facts during a failed refresh and refuses a new request', async () => {
-    const c = fresh();
-    try {
-      c.setQueryData(['me'], { id: 'requester' });
-      const key = classifiableFillKey('requester', classificationFill.id);
+      c.setQueryData(['me'], { id: 'operator' });
       c.setQueryData(key, classificationFill);
       await expect(
         c.fetchQuery({ queryKey: key, queryFn: () => Promise.reject(new Error('503')) }),
       ).rejects.toThrow('503');
-      const html = draw(
-        c,
-        <RequestDialog
-          target={{ kind: 'request', action: 'mark', fill: classificationFill }}
-          onClose={() => undefined}
-        />,
-      );
+      const html = draw(c, dialog);
       expect(html).toContain(classificationFill.marketTitle);
       expect(html).toContain(copy.classificationsReadFailed);
       expect(byTestId(html, 'confirm')?.attributes).toHaveProperty('disabled');
+    } finally {
+      c.clear();
+    }
+  });
+  it('lists who classified which fill and why, and links every fill’s row to the fill', () => {
+    const c = fresh();
+    try {
+      c.setQueryData(['me'], { id: 'another-admin' });
+      c.setQueryData(classificationListKey('another-admin'), {
+        pages: [{ items: [classification], nextCursor: null }],
+        pageParams: [undefined],
+      });
+      const row = byTestId(
+        draw(c, <FillClassificationScreen />),
+        `classification-${classification.revision}`,
+      );
+      expect(row?.text).toContain(copy.classificationsMarkAction);
+      expect(row?.text).toContain(classification.performedBy.nickname);
+      expect(row?.text).toContain(classification.reason);
+      expect(draw(c, <FillClassificationScreen />)).toContain(
+        `/admin/fills/${classification.fillId}`,
+      );
     } finally {
       c.clear();
     }
@@ -140,7 +103,7 @@ describe('fixed fill classification dialog boundaries', () => {
       expect(html).not.toContain('Coin Coin');
       expect(html).toContain(copy.classificationsNormal);
       expect(html).not.toContain('<input');
-      expect(html).not.toContain('requester');
+      expect(html).not.toContain('operator');
     } finally {
       c.clear();
     }

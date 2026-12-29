@@ -1,6 +1,4 @@
 import {
-  APPROVAL_REFUSALS,
-  type ApprovalRefusal,
   type ApprovalStatus,
   MARKET_SUPPLEMENT_REFUSALS,
   MARKET_SUPPLEMENT_REJECT_REASONS,
@@ -41,10 +39,10 @@ import { ruleVersionName } from './rule-versions';
 
 /**
  * The pure half of the 규칙 보충 screens (#80, ADR-0101; ADR-0093 decision 2 #172 items 14·15,
- * decision 3 '#80 보충의 형태'): whether the admin detail offers a supplement and why not, who on
- * screen may decide the one waiting and whether it can be approved, what it changes from the
- * version it was written against, where focus goes once the form closes, the 보충 기록's and the
- * admin version list's rows, what each write may send and what a refusal says.
+ * decision 3 '#80 보충의 형태'): whether the admin detail offers a supplement and why not, whether
+ * the one waiting can be approved and who may retract it, what it changes from the version it was
+ * written against, where focus goes once the form closes, the 보충 기록's and the admin version
+ * list's rows, what each write may send and what a refusal says.
  * The panel, its form and its dialogs (app/admin/markets/[id]/market-supplement-*.tsx) draw them.
  * Admin-only (excluded-features.test.ts): the 정산 영향 검토 and the operators are never a member's.
  */
@@ -63,20 +61,18 @@ export const SUPPLEMENT_STATUS_LABEL: Record<ApprovalStatus, string> = {
   retracted: copy.supplementStatusRetracted,
 };
 
+/** A market from its open on: the open fixed v1, so it has a current rule version. */
+export type VersionedMarket = AdminMarket & { ruleVersion: number };
+
 /**
- * Whether the admin detail draws the 규칙 보충 panel at all: on a market that is OPEN or PAUSED (to
- * say why one opened before #80 takes none, D4), and on any that has a rule version or a
- * supplement request — a closed market keeps its history, and a request still waiting at the close
- * is shown for its 반려 or 철회. Not before the open: nothing is versioned yet.
+ * Whether the admin detail draws the 규칙 보충 panel at all: on a market that has a rule version —
+ * every one from its open on, so a closed market keeps its history, and a request still waiting at
+ * the close is shown for its 반려 or 철회. Not before the open: nothing is versioned yet.
  */
-export function showsSupplementPanel(
-  market: Pick<AdminMarket, 'status' | 'ruleVersion' | 'supplement'>,
-): boolean {
-  return (
-    isSupplementStatus(market.status) ||
-    market.ruleVersion !== null ||
-    market.supplement.log.length > 0
-  );
+export function showsSupplementPanel<T extends Pick<AdminMarket, 'ruleVersion'>>(
+  market: T,
+): market is T & { ruleVersion: number } {
+  return market.ruleVersion !== null;
 }
 
 /**
@@ -113,20 +109,18 @@ function closeHasCome(closeAt: string, at: number): boolean {
 
 /**
  * Why 보충 요청 is not offered, in the order the API checks it (MARKET_SUPPLEMENT_REFUSALS): `status`
- * — neither OPEN nor PAUSED; `none` — opened before #80, no version (D4); `closed` — its close has
- * come by `readAt`, the instant the row was read (a market stays OPEN past its close until the
- * worker closes it: no supplement after the close, #172 item 15); `pending` — one waits already
- * (one at a time), which the panel shows instead. `null` when it is offered. The API checks each
- * again at its own instant.
+ * — neither OPEN nor PAUSED; `closed` — its close has come by `readAt`, the instant the row was
+ * read (a market stays OPEN past its close until the worker closes it: no supplement after the
+ * close, #172 item 15); `pending` — one waits already (one at a time), which the panel shows
+ * instead. `null` when it is offered. The API checks each again at its own instant.
  */
-export type SupplementUnavailable = 'status' | 'none' | 'closed' | 'pending';
+export type SupplementUnavailable = 'status' | 'closed' | 'pending';
 
 export function supplementUnavailable(
-  market: Pick<AdminMarket, 'status' | 'ruleVersion' | 'closeAt' | 'supplement'>,
+  market: Pick<AdminMarket, 'status' | 'closeAt' | 'supplement'>,
   readAt: number,
 ): SupplementUnavailable | null {
   if (!isSupplementStatus(market.status)) return 'status';
-  if (market.ruleVersion === null) return 'none';
   if (closeHasCome(market.closeAt, readAt)) return 'closed';
   if (market.supplement.pending !== null) return 'pending';
   return null;
@@ -138,7 +132,6 @@ export const SUPPLEMENT_UNAVAILABLE_NOTE: Record<
   string
 > = {
   status: copy.adminMarketSupplementUnavailableStatus,
-  none: copy.adminMarketSupplementUnavailableNone,
   closed: copy.adminMarketSupplementUnavailableClosed,
 };
 
@@ -180,9 +173,9 @@ export const SUPPLEMENT_UNAPPROVABLE_NOTE: Record<SupplementUnapprovable, string
 };
 
 /**
- * Whether the admin on screen asked for the waiting supplement — who may not approve or reject it
- * and alone may retract it (approvals.ts `requester`, `not_requester`) — or `undefined` until
- * `GET /me` has said who is on screen (`useOperatorId`): the panel offers no decision until then.
+ * Whether the admin on screen asked for the waiting supplement — who alone may retract it
+ * (approvals.ts `not_requester`), and decides it as any admin does — or `undefined` until `GET /me`
+ * has said who is on screen (`useOperatorId`): the panel offers no decision until then.
  */
 export function isSupplementRequester(
   pending: Pick<MarketSupplementPending, 'requestedBy'>,
@@ -215,16 +208,16 @@ export function marketRuleContent(market: AdminMarket): MarketRuleContent {
   return {
     title: market.title,
     description: market.description,
-    backgroundLinks: market.backgroundLinks ?? [],
-    yesExplanation: market.yesExplanation ?? '',
-    noExplanation: market.noExplanation ?? '',
+    backgroundLinks: market.backgroundLinks,
+    yesExplanation: market.yesExplanation,
+    noExplanation: market.noExplanation,
     yesCondition: market.yesCondition,
     noCondition: market.noCondition,
     eventDeadline: market.eventDeadline,
     primarySource: market.primarySource,
     fallbackSources: market.fallbackSources,
     fallbackCondition: market.fallbackCondition,
-    judgementAsOf: market.judgementAsOf ?? '',
+    judgementAsOf: market.judgementAsOf,
     longDelayDays: market.longDelayDays,
     delayHandling: market.delayHandling,
     scheduledOpenAt: market.scheduledOpenAt,
@@ -244,10 +237,10 @@ export interface SupplementChangeRow {
 }
 
 /**
- * What a supplement request changes (#172 item 15: the reviewer reads the old and the new text):
- * each item it names (`items`, SUPPLEMENT_ITEMS order) with its text in the version the request was
- * written against — that version's full text, or the market's while it is not listed — and its
- * text once applied (`applySupplementChanges`), as `time` renders an instant (the admin's KST).
+ * What a supplement request changes (#172 item 15: the old and the new text are read before the
+ * approval): each item it names (`items`, SUPPLEMENT_ITEMS order) with its text in the version the
+ * request was written against — that version's full text, or the market's while it is not listed —
+ * and its text once applied (`applySupplementChanges`), as `time` renders an instant (the admin's KST).
  */
 export function supplementChangeRows(
   market: AdminMarket,
@@ -314,30 +307,34 @@ export function supplementLogRows(
 /**
  * One version of the admin's 규칙 버전 기록 (`AdminMarket.ruleVersions`) as rows below its name: when
  * it began; for v1, fixed at the open (the panel says so beside its name), who opened it (시스템 for
- * the worker); for a
- * later one the items it changed, the reason, who asked for it, who approved it and the 정산 영향
- * 검토 — what the public history leaves out.
+ * the worker); for a later one the items it changed, the reason, who asked for it and who approved
+ * it — one line when it is the same admin — and the 정산 영향 검토: what the public history leaves
+ * out.
  */
 export function adminRuleVersionRows(
   version: AdminRuleVersion,
   time: (iso: string) => string,
 ): EventRow[] {
   const at = { label: copy.adminRuleVersionCreatedAt, value: time(version.createdAt) };
-  if (version.version === 1 || version.approvalId === null) {
+  if (version.version === 1) {
     return [
       at,
       { label: copy.adminRuleVersionOpenedBy, value: supplementActorName(version.createdBy) },
     ];
   }
+  const requester = supplementActorName(version.requestedBy);
+  const operators =
+    version.requestedBy?.id === version.createdBy?.id
+      ? [{ label: copy.adminRuleVersionRequestedAndApprovedBy, value: requester }]
+      : [
+          { label: copy.adminMarketSupplementRequestedBy, value: requester },
+          { label: copy.adminRuleVersionApprovedBy, value: supplementActorName(version.createdBy) },
+        ];
   return [
     at,
     { label: copy.eventRulesItems, value: ruleVersionItemList(version.changedItems) },
     { label: copy.adminMarketSupplementReason, value: version.reason ?? '—' },
-    {
-      label: copy.adminMarketSupplementRequestedBy,
-      value: supplementActorName(version.requestedBy),
-    },
-    { label: copy.adminRuleVersionApprovedBy, value: supplementActorName(version.createdBy) },
+    ...operators,
     { label: copy.adminMarketSupplementImpact, value: version.settlementImpact ?? '—' },
   ];
 }
@@ -387,24 +384,19 @@ export function supplementRejectDraft(
 // ---- what a refusal says ---------------------------------------------------------------------
 
 /**
- * The two-person rule's refusals as the supplement says them: the requester's in its own words,
- * the rest as every approval screen says them.
+ * The refusals a decision or a retraction of a supplement meets (APPROVAL_NOT_ALLOWED), as every
+ * approval screen says them.
  */
-const SUPPLEMENT_REFUSAL_MESSAGES: Readonly<Record<ApprovalRefusal, string>> = {
-  requester: copy.adminMarketSupplementExcludedRequester,
+const SUPPLEMENT_APPROVAL_REFUSALS: Readonly<Partial<Record<string, string>>> = {
   decided: copy.errApprovalDecided,
   retracted: copy.errApprovalRetracted,
   not_requester: copy.errApprovalNotRequester,
-  creator: copy.errApprovalCreator,
-  editor: copy.errApprovalEditor,
-  no_decider: copy.errApprovalNoDecider,
 };
 
 /** What each refusal of the market's state says (MARKET_SUPPLEMENT_REFUSALS, by path). */
 const STATE_REFUSAL_MESSAGES: Readonly<Record<keyof typeof MARKET_SUPPLEMENT_REFUSALS, string>> = {
   status: copy.errMarketSupplementStatus,
   closeAt: copy.errMarketSupplementClosed,
-  ruleVersion: copy.errMarketSupplementNoVersion,
   baseVersion: copy.errMarketSupplementStale,
   supplement: copy.errMarketSupplementPending,
   changes: copy.errMarketSupplementUnchanged,
@@ -422,11 +414,10 @@ export type SupplementField = 'reason' | 'settlementImpact' | 'rejectReason';
  *   close refused while PAUSED);
  * - `field`: under the reason (or a 반려's 설명), the 정산 영향 검토 or the 반려 사유;
  * - `alert`: in the form or the dialog, which stays — the market's state (neither OPEN nor PAUSED,
- *   its close come, no version, the version moved, another supplement waiting, nothing changed),
- *   an unknown request, APPROVAL_NOT_ALLOWED by its reason (the requester, decided, retracted, no
- *   other admin to decide), the market gone, a session ended or a role revoked, a request that
- *   never reached the API. `refresh` when the screen behind is out of date: the caller reads the
- *   detail again;
+ *   its close come, the version moved, another supplement waiting, nothing changed), an unknown
+ *   request, APPROVAL_NOT_ALLOWED by its reason (decided, retracted, another admin's to retract),
+ *   the market gone, a session ended or a role revoked, a request that never reached the API.
+ *   `refresh` when the screen behind is out of date: the caller reads the detail again;
  * - `toast`: the cookie of another account (ADR-0092): nothing was done, the form or the dialog
  *   closes and the session is asked again.
  * `values` are the form's as sent — the dialogs send none — and `leadCloseGapMinutes` the market's,
@@ -455,9 +446,8 @@ export function supplementFailure(
   // Not the account check above: AdminGuard's, once another admin revoked this one's role.
   if (isApiError(error, 'FORBIDDEN')) return alert(copy.adminOnly);
   if (isApiError(error, 'APPROVAL_NOT_ALLOWED')) {
-    const refusal = APPROVAL_REFUSALS.find((reason) => reason === validationMessage(error));
     return alert(
-      refusal === undefined ? copy.errUnknown : SUPPLEMENT_REFUSAL_MESSAGES[refusal],
+      SUPPLEMENT_APPROVAL_REFUSALS[validationMessage(error) ?? ''] ?? copy.errUnknown,
       true,
     );
   }

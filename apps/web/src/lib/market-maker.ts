@@ -8,7 +8,6 @@ export const MARKET_MAKER_BLOCKER_LABEL: Record<
 > = {
   market_not_open: copy.marketMakerMarketNotOpen,
   ledger_hold: copy.marketMakerLedgerHold,
-  liquidity_missing: copy.marketMakerLiquidityMissing,
   risk_settings_missing: copy.marketMakerRiskSettingsMissing,
   risk_settings_invalid: copy.marketMakerRiskSettingsInvalid,
   intake_closed: copy.marketMakerIntakeClosed,
@@ -24,14 +23,13 @@ export const MARKET_MAKER_STATE_LABEL: Record<
   stopped: copy.marketMakerStopped,
   error: copy.marketMakerError,
 };
-export const MARKET_MAKER_STAGE_LABEL: Record<AdminMarketMaker['stageSettings']['status'], string> =
-  {
-    ready: copy.marketMakerStageReady,
-    undecided: copy.marketMakerStageUndecided,
-    invalid: copy.marketMakerStageInvalid,
-  };
+export const MARKET_MAKER_STAGE_LABEL: Record<AdminMarketMaker['settings']['status'], string> = {
+  ready: copy.marketMakerStageReady,
+  undecided: copy.marketMakerStageUndecided,
+  invalid: copy.marketMakerStageInvalid,
+};
 
-/** Compare the server snapshots. A missing legacy timestamp gives no ordering. */
+/** Compare the server snapshots. One not read yet gives no ordering. */
 export function operationTimeDelta(left: string | undefined, right: string | undefined): number {
   if (!left || !right) return 0;
   const delta = Date.parse(left) - Date.parse(right);
@@ -53,11 +51,11 @@ export function marketMakerReason(
     retry_exhausted: copy.marketMakerRetryExhausted,
     execution_failed: copy.marketMakerError,
     no_quotes: copy.marketMakerNoQuotes,
+    post_only: copy.marketMakerPostOnly,
     loss_budget_limit: copy.marketMakerLossBudgetLimit,
     reservation_unavailable: copy.marketMakerReservationUnavailable,
     reservation_limit: copy.marketMakerReservationLimit,
     admission_refused: copy.marketMakerAdmissionRefused,
-    missing_config: copy.marketMakerLiquidityMissing,
     missing_market_maker: copy.marketMakerAccountMissing,
     missing_funds: copy.marketMakerNotAllocated,
     treasury_insufficient: copy.marketMakerTreasuryInsufficient,
@@ -69,7 +67,7 @@ export function marketMakerReason(
     market_count_limit: OPEN_HOLD_REASON_LABEL.market_count_limit,
     allocation_limit: OPEN_HOLD_REASON_LABEL.allocation_limit,
     loss_budget: OPEN_HOLD_REASON_LABEL.loss_budget,
-    // #406 (ADR-0228): the open's re-check before it — the 공개 보류 reasons it added.
+    // #406 (ADR-0228): the reasons the open's re-check adds.
     approved_version_mismatch: OPEN_HOLD_REASON_LABEL.approved_version_mismatch,
     known_result_by_date: OPEN_HOLD_REASON_LABEL.known_result_by_date,
     lead_close_short: OPEN_HOLD_REASON_LABEL.lead_close_short,

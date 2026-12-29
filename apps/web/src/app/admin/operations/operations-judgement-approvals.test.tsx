@@ -7,7 +7,7 @@ import {
 import { type AdminMarketJudgementQueueItem } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
-import { AdminMarketJudgements } from './admin-market-judgements';
+import { OperationsJudgementApprovals } from './operations-judgement-approvals';
 
 const MARKET = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 const FIRST = 'a1b2c3d4-0000-4000-8000-000000000001';
@@ -28,12 +28,13 @@ const row = (
   requestedBy: { id: 'registrant', nickname: '등록한이' },
   requestedAt: '2026-11-30T02:00:00.000Z',
   correction: null,
+  conflicted: false,
   ...fields,
 });
 
 /** The queue as the server answered it, page by page. */
 const drawn = (pages: AdminMarketJudgementPage[]) =>
-  renderWithQueries(<AdminMarketJudgements />, [
+  renderWithQueries(<OperationsJudgementApprovals />, [
     [
       ADMIN_MARKET_JUDGEMENTS_KEY,
       { pages, pageParams: pages.map((_, at) => (at === 0 ? undefined : `c${String(at)}`)) },
@@ -43,9 +44,9 @@ const drawn = (pages: AdminMarketJudgementPage[]) =>
 /**
  * 판정 승인 대기 as drawn (#152, ADR-0103): every waiting judgement registration in the order the API
  * answers — the oldest first (admin-market-judgements.controller.test.ts) — one row each, the
- * question to its market's admin detail, 더 보기 while a page follows.
+ * question to its market's 판정 panel, 더 보기 while a page follows.
  */
-describe('AdminMarketJudgements', () => {
+describe('OperationsJudgementApprovals', () => {
   it('draws one row per registration in the order answered: result, by nickname, in KST', () => {
     const html = drawn([
       {
@@ -54,7 +55,6 @@ describe('AdminMarketJudgements', () => {
           row(SECOND, {
             status: 'cancelled',
             result: 'VOID',
-            scheduledJudgementAt: null,
             requestedBy: { id: 'gone', nickname: null },
           }),
         ],
@@ -62,8 +62,9 @@ describe('AdminMarketJudgements', () => {
       },
     ]);
     expect(byTestId(html, 'admin-market-judgements')?.text).toContain(copy.adminMarketJudgements);
-    // 운영 대기열's '판정 승인 대기로' lands here (#145, ADR-0163; 145-2).
-    expect(byTestId(html, 'admin-market-judgements')?.attributes.id).toBe('market-judgements');
+    expect(byTestId(html, 'admin-market-judgements-intro')?.text).toBe(
+      copy.adminMarketJudgementsIntro,
+    );
     expect(
       testIdsStartingWith(html, 'admin-market-judgement-').filter((id) =>
         /^admin-market-judgement-[0-9a-f-]{36}$/.test(id),
@@ -85,17 +86,16 @@ describe('AdminMarketJudgements', () => {
     expect(first?.text).toContain(formatKst('2026-11-30T02:00:00.000Z'));
     expect(first?.text).toContain(formatKst('2026-11-29T15:00:00.000Z'));
     expect(byTestId(html, `admin-market-judgement-link-${FIRST}`)?.attributes.href).toBe(
-      `/admin/markets/${MARKET}`,
+      `/admin/markets/${MARKET}#market-judgement`,
     );
     expect(byTestId(html, `admin-market-judgement-result-${FIRST}`)?.text).toBe('NO');
     expect(byTestId(html, `admin-market-judgement-requested-by-${FIRST}`)?.text).toBe('등록한이');
     // A registration still waiting once the market moved on is listed with its status; a VOID
-    // reads 무효, no scheduled judgement '—', and a closed account as every byline names it.
+    // reads 무효, and a closed account as every byline names it.
     expect(byTestId(html, `admin-market-judgement-${SECOND}`)?.text).toContain(
       copy.marketStatusCancelled,
     );
     expect(byTestId(html, `admin-market-judgement-result-${SECOND}`)?.text).toBe('무효');
-    expect(byTestId(html, `admin-market-judgement-scheduled-${SECOND}`)?.text).toBe('—');
     expect(byTestId(html, `admin-market-judgement-requested-by-${SECOND}`)?.text).toBe(
       copy.postAuthorFormer,
     );
@@ -137,6 +137,16 @@ describe('AdminMarketJudgements', () => {
     // The reason is the detail's to show; a first judgement has no marker.
     expect(byTestId(html, `admin-market-judgement-${FIRST}`)?.text).not.toContain('정정 발표');
     expect(byTestId(html, `admin-market-judgement-correction-${SECOND}`)).toBeUndefined();
+  });
+
+  it('marks a market the admin on screen may not judge (#143)', () => {
+    const html = drawn([
+      { items: [row(FIRST, { conflicted: true }), row(SECOND)], nextCursor: null },
+    ]);
+    expect(byTestId(html, `admin-market-judgement-blocked-${FIRST}`)?.text).toBe(
+      copy.marketConflictBlockedBadge,
+    );
+    expect(byTestId(html, `admin-market-judgement-blocked-${SECOND}`)).toBeUndefined();
   });
 
   it('offers 더 보기 while another page follows', () => {

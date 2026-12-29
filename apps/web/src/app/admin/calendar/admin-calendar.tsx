@@ -20,7 +20,7 @@ import {
 } from '@chakra-ui/react';
 import { CALENDAR_MEMO_MAX, CALENDAR_TITLE_MAX } from '@buddha/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { type ChangeEvent, useEffect, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { OperatorFieldset } from '@/components/ui/operator-fieldset';
@@ -47,6 +47,7 @@ import {
   calendarLocalTime,
   calendarSourceLabel,
   calendarSubmission,
+  suggestedRespondFrom,
   type CalendarFormValues,
   type CalendarOptions,
 } from '@/lib/admin-calendar';
@@ -62,8 +63,8 @@ import {
 import { formatKst } from '@/lib/datetime';
 
 // Use the same 24-hour clock as the inputs, including both dates across midnight.
+const time = (value: string) => calendarLocalTime(value).replace('T', ' ');
 function eventWindow(event: AdminCalendarEvent) {
-  const time = (value: string) => calendarLocalTime(value).replace('T', ' ');
   return `${time(event.startsAt)} – ${time(event.endsAt)} (KST)`;
 }
 
@@ -75,12 +76,15 @@ function EventSummary({ event }: { event: AdminCalendarEvent }) {
         <Badge maxW="full" whiteSpace="normal" overflowWrap="anywhere">
           {category.nameKo}
         </Badge>
-        <Heading size="md" as="h4">
+        <Heading size="md" as="h5">
           {event.title}
         </Heading>
       </HStack>
       <Text fontWeight="medium" data-testid={`admin-calendar-time-${event.id}`}>
         {eventWindow(event)}
+      </Text>
+      <Text data-testid={`admin-calendar-respond-${event.id}`}>
+        {copy.adminCalendarRespond} · {time(event.respondFrom)} (KST)
       </Text>
       <HStack flexWrap="wrap" data-testid={`admin-calendar-duty-${event.id}`}>
         <Text>{copy.adminCalendarDuty}</Text>
@@ -239,7 +243,7 @@ export function AdminCalendar() {
       )}
       <Card.Root>
         <Card.Header>
-          <Card.Title>{copy.adminCalendarCreate}</Card.Title>
+          <Card.Title as="h4">{copy.adminCalendarCreate}</Card.Title>
         </Card.Header>
         <Card.Body>
           <CalendarForm
@@ -250,7 +254,7 @@ export function AdminCalendar() {
           />
         </Card.Body>
       </Card.Root>
-      <Heading size="md" as="h3">
+      <Heading size="md" as="h4">
         {copy.adminCalendarList}
       </Heading>
       {calendar.data.length === 0 && (
@@ -383,8 +387,15 @@ function CalendarForm({
     control,
     setError,
     reset,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<CalendarFormValues>({ defaultValues: calendarFormValues(event) });
+  // The suggested 대응 시작 시각 follows the start until the admin enters another one.
+  const [suggested, setSuggested] = useState(
+    !event ||
+      calendarLocalTime(event.respondFrom) ===
+        suggestedRespondFrom(calendarLocalTime(event.startsAt)),
+  );
   const save = useMutation({
     mutationFn: async (body: SaveCalendarEventBody) =>
       event
@@ -400,7 +411,10 @@ function CalendarForm({
         type: 'success',
         title: event ? copy.adminCalendarSaved : copy.adminCalendarCreated,
       });
-      if (!event) reset(calendarFormValues());
+      if (!event) {
+        setSuggested(true);
+        reset(calendarFormValues());
+      }
       await applyCalendarChange(queryClient, { kind: event ? 'edit' : 'create', event: fresh });
     },
     onError: (error) => {
@@ -473,12 +487,35 @@ function CalendarForm({
                   type="datetime-local"
                   step={event && calendarLocalTime(event[field]).length > 16 ? '0.001' : undefined}
                   minW="0"
-                  {...register(field)}
+                  {...register(field, {
+                    onChange: (e: ChangeEvent<HTMLInputElement>) => {
+                      if (field === 'startsAt' && suggested)
+                        setValue('respondFrom', suggestedRespondFrom(e.target.value));
+                    },
+                  })}
                   data-testid={testId(field)}
                 />
                 <Field.ErrorText>{errors[field]?.message}</Field.ErrorText>
               </Field.Root>
             ))}
+            <Field.Root required invalid={!!errors.respondFrom} minW="0">
+              <Field.Label>{copy.adminCalendarRespond} (KST)</Field.Label>
+              <Input
+                type="datetime-local"
+                step={
+                  event && calendarLocalTime(event.respondFrom).length > 16 ? '0.001' : undefined
+                }
+                minW="0"
+                {...register('respondFrom', {
+                  onChange: (e: ChangeEvent<HTMLInputElement>) => {
+                    setSuggested(e.target.value === '');
+                  },
+                })}
+                data-testid={testId('respondFrom')}
+              />
+              <Field.HelperText>{copy.adminCalendarRespondHint}</Field.HelperText>
+              <Field.ErrorText>{errors.respondFrom?.message}</Field.ErrorText>
+            </Field.Root>
           </SimpleGrid>
           <Fieldset.Root invalid={!!errors.adminIds}>
             <Fieldset.Legend>{copy.adminCalendarDuty}</Fieldset.Legend>

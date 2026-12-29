@@ -1,5 +1,4 @@
 import {
-  keptNicknameViolation,
   nicknameNotAllowedDetailsSchema,
   nicknameRuleViolation,
   nicknameSchema,
@@ -32,16 +31,11 @@ const RULE_MESSAGES = {
 /**
  * The form of a nickname for an account whose nickname is `current`. Trimmed first (a space typed
  * at either end is not part of a name). The format holds for every value; the rules for a typed
- * one (`nicknameRuleViolation`). `current` itself, as the server reads it:
- *
- * - in the onboarding's nickname step (`onboarding`), confirming it sets the nickname, under
- *   `keptNicknameViolation` — the offered auto nickname (`user_XXXX`, #57-6) as it is, any other
- *   (one typed through MY 설정 before #58, an admin's — the seed's 관리자 —) only once it meets the
- *   rules: one that breaks them is refused here and the member types another (오너 결정 2026-10-19
- *   (2차) 2);
- * - in MY 설정, sending it changes nothing, so there is nothing to check.
+ * one (`nicknameRuleViolation`). `current` itself is not checked, as the server does not: the
+ * onboarding's nickname step confirms the offered auto nickname (`user_XXXX`, #57-6) as it is, and
+ * in MY 설정 sending it changes nothing.
  */
-export function nicknameFormSchema(current: string, { onboarding = false } = {}) {
+export function nicknameFormSchema(current: string) {
   return z.object({
     nickname: z
       .string()
@@ -51,10 +45,7 @@ export function nicknameFormSchema(current: string, { onboarding = false } = {})
           ctx.addIssue({ code: 'custom', message: copy.errNicknameFormat });
           return;
         }
-        let violation: NicknameRuleViolation | null;
-        if (value !== current) violation = nicknameRuleViolation(value);
-        else if (onboarding) violation = keptNicknameViolation(value);
-        else violation = null;
+        const violation = value === current ? null : nicknameRuleViolation(value);
         if (violation !== null) ctx.addIssue({ code: 'custom', message: RULE_MESSAGES[violation] });
       }),
   });

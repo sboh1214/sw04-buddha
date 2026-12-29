@@ -1,11 +1,6 @@
 'use client';
 
-import {
-  type InfiniteData,
-  type QueryClient,
-  useInfiniteQuery,
-  useQuery,
-} from '@tanstack/react-query';
+import { type InfiniteData, type QueryClient, useInfiniteQuery } from '@tanstack/react-query';
 import {
   api,
   unwrap,
@@ -20,15 +15,9 @@ export const reconciliationHoldKey = (id: string) =>
 
 type Pages<T> = InfiniteData<{ items: T[]; nextCursor: string | null }, string | undefined>;
 
-/** An ended hold/request never becomes pending because an older response arrives late. */
+/** A recovered hold never becomes active because an older response arrives late. */
 function mergeHold(old: ReconciliationHoldDetail | undefined, fresh: ReconciliationHoldDetail) {
   if (!old) return fresh;
-  const requests = new Map(fresh.requests.map((request) => [request.id, request]));
-  for (const request of old.requests) {
-    const incoming = requests.get(request.id);
-    if (!incoming || (request.status !== 'pending' && incoming.status === 'pending'))
-      requests.set(request.id, request);
-  }
   const oldIsNewer =
     old.latestResult !== null &&
     (fresh.latestResult === null || BigInt(old.latestResult.id) > BigInt(fresh.latestResult.id));
@@ -36,9 +25,7 @@ function mergeHold(old: ReconciliationHoldDetail | undefined, fresh: Reconciliat
     ...fresh,
     hold: old.hold.recoveredAt !== null ? old.hold : oldIsNewer ? old.hold : fresh.hold,
     latestResult: oldIsNewer ? old.latestResult : fresh.latestResult,
-    requests: [...requests.values()].sort(
-      (a, b) => b.requestedAt.localeCompare(a.requestedAt) || b.id.localeCompare(a.id),
-    ),
+    recovery: fresh.recovery ?? old.recovery,
   };
 }
 
@@ -88,7 +75,11 @@ export async function applyReconciliationWrite(
   const result = 'result' in value ? value.result : value.latestResult;
   if (result) {
     client.setQueriesData<Pages<ReconciliationResult>>(
-      { queryKey: [...ADMIN_RECONCILIATION_KEY, 'results'] },
+      {
+        queryKey: [...ADMIN_RECONCILIATION_KEY, 'results'],
+        // A passed result has no place in the mismatches-only list.
+        predicate: (query) => !(result.passed && query.queryKey[3] === true),
+      },
       (old) => {
         if (!old || !old.pages[0]) return old;
         let seen = false;
@@ -112,7 +103,7 @@ export async function applyReconciliationWrite(
       },
     );
   }
-  if ('requests' in value) {
+  if ('latestResult' in value) {
     storeHold(client, value);
     return;
   }
@@ -133,7 +124,7 @@ export async function applyReconciliationWrite(
     storeHold(client, {
       hold: value.hold,
       latestResult: value.result,
-      requests: cached?.requests ?? [],
+      recovery: cached?.recovery ?? null,
       market: cached?.market ?? null,
       user: cached?.user ?? null,
     });
@@ -177,30 +168,24 @@ export function useReconciliationHolds(all: boolean) {
   });
 }
 
-export function useReconciliationResults() {
+/** The results, newest first; `failedOnly` keeps the mismatches alone. */
+export function useReconciliationResults(failedOnly: boolean) {
   return useInfiniteQuery({
-    queryKey: [...ADMIN_RECONCILIATION_KEY, 'results'],
+    queryKey: [...ADMIN_RECONCILIATION_KEY, 'results', failedOnly],
     queryFn: async ({ pageParam }: { pageParam: string | undefined }) => {
       const { data, meta } = unwrap(
         await api.GET('/api/v1/admin/reconciliation/results', {
-          params: { query: pageParam ? { cursor: pageParam } : {} },
+          params: {
+            query: {
+              ...(failedOnly ? { passed: 'false' as const } : {}),
+              ...(pageParam ? { cursor: pageParam } : {}),
+            },
+          },
         }),
       );
       return { items: data, nextCursor: meta.nextCursor };
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: { nextCursor: string | null }) => last.nextCursor ?? undefined,
-  });
-}
-
-export function useReconciliationHold(id: string) {
-  return useQuery({
-    queryKey: reconciliationHoldKey(id),
-    queryFn: async () =>
-      unwrap(
-        await api.GET('/api/v1/admin/reconciliation/holds/{holdId}', {
-          params: { path: { holdId: id } },
-        }),
-      ).data,
   });
 }

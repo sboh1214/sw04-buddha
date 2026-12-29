@@ -48,7 +48,7 @@ export function OperationsClosing({ within }: { within: OperationsClosingWindow 
           data-market={row.id}
           data-overdue={row.overdue ? 'true' : 'false'}
         >
-          <Table.Cell minW="48" wordBreak="break-word">
+          <Table.Cell minW="48" whiteSpace="normal" wordBreak="break-word">
             <ChakraLink asChild fontWeight="semibold">
               <NextLink href={adminMarketPath(row.id)} data-testid={`${PREFIX}-link-${row.id}`}>
                 {row.title}
@@ -75,9 +75,7 @@ export function OperationsClosing({ within }: { within: OperationsClosingWindow 
             {formatKst(row.closeAt) || '—'}
           </Table.Cell>
           <Table.Cell whiteSpace="nowrap">
-            <Text as="span">
-              {row.scheduledJudgementAt === null ? '—' : formatKst(row.scheduledJudgementAt)}
-            </Text>
+            <Text as="span">{formatKst(row.scheduledJudgementAt)}</Text>
           </Table.Cell>
         </Table.Row>
       ))}

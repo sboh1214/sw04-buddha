@@ -316,10 +316,9 @@ describe('portfolioTotals', () => {
 
 describe('realizedPnlAcross', () => {
   it('counts a profit taken in a market that is still open', () => {
-    // THE BUG: selling books the realised PnL onto the row and LEAVES it in the open list, so
-    // 총 실현 손익 read from the settled list alone answered 0 Coin to an account that had just
-    // taken 100 Coin out of a market that has not finished — and would keep saying 0 Coin until
-    // it did.
+    // THE HAZARD: selling books the realised PnL onto the row and LEAVES it in the open list, so 총
+    // 실현 손익 read from the settled list alone would answer 0 Coin to an account that has just taken
+    // 100 Coin out of a market that has not finished — and keep saying 0 Coin until it did.
     const open = portfolioTotals([
       position({ qty: 0, costBasisCoin: '0', realizedPnlCoin: '10000' }),
     ]);
@@ -629,13 +628,12 @@ describe('heldGroups', () => {
 });
 
 describe('총 실현 손익 across the two lists', () => {
-  it('is only summable because a row is never in both lists, which the socket used to break', () => {
-    // `realizedPnlAcross` sums BOTH lists on a promise its own doc makes: "a row MOVES between
-    // the two lists … so it is never in both and this cannot double count". The socket broke
-    // that promise. `applyPositionEvent` matched a row on (marketId, outcome) alone, so a
-    // settling event's `settled: true` was written back into `['positions', 'open']` — the list the row had just
-    // LEFT — and the patch kind stayed `replace`, so nothing was scheduled to correct it. The
-    // write refreshed `dataUpdatedAt` too, putting the poisoned list inside `staleTime`.
+  it('is summable because a row is never in both lists, a settling event included', () => {
+    // `realizedPnlAcross` sums BOTH lists on a promise its own doc makes: "a row MOVES between the
+    // two lists … so it is never in both and this cannot double count". Written back into
+    // `['positions', 'open']` — the list the row has just LEFT — a settling event's `settled: true`
+    // would break that promise, and the write would refresh `dataUpdatedAt` too, putting the wrong
+    // list inside `staleTime` with nothing scheduled to correct it.
     const openRow = position({ realizedPnlCoin: '250', qty: 10, costBasisCoin: '5000' });
     const event = {
       type: 'user:position' as const,
@@ -653,8 +651,8 @@ describe('총 실현 손익 across the two lists', () => {
       { ...openRow, qty: 0, costBasisCoin: '0', settled: true, version: event.version },
     ];
 
-    // The arithmetic that made it visible, kept as the counterfactual this guard exists for:
-    // one 250 Coin row read as 500 Coin, on the 총 실현 손익 line of MY's 잔고 요약.
+    // The counterfactual this guard exists for: one 250 Coin row read as 500 Coin, on the 총 실현 손익
+    // line of MY's 잔고 요약.
     const poisonedOpen: Position[] = [
       { ...openRow, qty: 0, costBasisCoin: '0', settled: true, version: event.version },
     ];
@@ -673,9 +671,9 @@ describe('liveMarketStatus', () => {
   it('refuses a live status the lifecycle never goes back to, so a failed refetch cannot walk 마감 back to 거래 중', () => {
     // `['market', id]` and `['positions', …]` are two independent fetches, and the market's can
     // be the OLDER of the two: react-query keeps the row it already had when a REFETCH fails,
-    // so a positions answer carrying 마감 was overwritten on screen by a market entry still
-    // saying 거래 중 — with nothing scheduled to correct it. Compared by the lifecycle's order,
-    // so no reading here walks a badge back where the lifecycle never goes.
+    // so a positions answer carrying 마감 could be overwritten on screen by a market entry still
+    // saying 거래 중 — with nothing scheduled to correct it. Compared by the lifecycle's order, so no
+    // reading here walks a badge back where the lifecycle never goes.
     expect(liveMarketStatus('closed', 'open')).toBe('closed');
     expect(liveMarketStatus('closed', 'paused')).toBe('closed');
     expect(liveMarketStatus('settling', 'resolved')).toBe('settling');
@@ -839,12 +837,12 @@ describe('positionsQueryOptions', () => {
 });
 
 describe('priceIsStale', () => {
-  it('counts a FIRST-load failure, which is the state the notice used to miss', () => {
+  it('counts a FIRST-load failure as well as a failed refetch', () => {
     // Measured against a real QueryObserver: a first fetch that exhausts its retries answers
     // `isLoadingError: true, isRefetchError: false` and holds NO row, so `markToLiveMarket` falls
     // back to the position's frozen join — a plausible, unlabelled price that no tick repairs
     // (`applyTick` will not build a row; `tickRestartsMarket` refuses an idle query). A notice
-    // written on `isRefetchError` alone said nothing in exactly that case.
+    // written on `isRefetchError` alone would say nothing in exactly that case.
     expect(priceIsStale({ isLoadingError: true, isRefetchError: false })).toBe(true);
   });
 

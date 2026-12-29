@@ -9,7 +9,6 @@ import {
   LEAD_CLOSE_GAP_UNDECIDED,
   MARKET_REJECT_REASONS,
   MARKET_REVIEW_CHECKLIST,
-  MARKET_REVIEW_RECORDED_CHECKLIST,
   MARKET_STATUSES,
   MARKET_VALIDATION_CHECKS,
   MARKET_VALIDATION_WARNING_CHECKS,
@@ -17,7 +16,6 @@ import {
   type MarketValidationCheckCode,
   type MarketValidationRun,
   OPEN_AFTER_KNOWN_RESULT,
-  OPEN_TIMING_REQUIRED,
   SCHEDULED_OPEN_MOVED,
   SCHEDULED_OPEN_NOT_AHEAD,
   SEED_OPENING_BATCH_REVIEW,
@@ -37,8 +35,8 @@ import {
   MARKET_STATUS_LABEL,
   OPEN_ITEM_LABEL,
   REJECT_REASON_LABEL,
-  REVIEW_CHECK_LABEL,
   VALIDATION_CHECK_LABEL,
+  VALIDATION_PASSED_LABEL,
   validationDetailsText,
 } from './market-admin';
 import {
@@ -51,7 +49,6 @@ import {
   approveOpenDraft,
   contentVersionLine,
   initialOpenChoice,
-  isSeedScheduled,
   marketReviewScreenPath,
   rejectDraft,
   rejectReasonOf,
@@ -122,20 +119,20 @@ const rows = (fields: Partial<MarketReviewLogEntry>) =>
 describe('the review checklist and its 반려 사유 (#78, #172 item 4)', () => {
   it('names the three items of meaning with a line of what to confirm (#402, M15-D9)', () => {
     expect(Object.keys(REVIEW_CHECK_HINT)).toEqual([...MARKET_REVIEW_CHECKLIST]);
-    expect(MARKET_REVIEW_CHECKLIST.map((item) => REVIEW_CHECK_LABEL[item])).toEqual([
+    expect(MARKET_REVIEW_CHECKLIST.map((item) => REJECT_REASON_LABEL[item])).toEqual([
       '결과가 이미 알려진 질문',
       '모호한 기준',
       '독립 판정',
     ]);
     for (const item of MARKET_REVIEW_CHECKLIST) {
       expect(REVIEW_CHECK_HINT[item], item).toMatch(/[가-힣]/);
-      expect(REVIEW_CHECK_HINT[item], item).not.toBe(REVIEW_CHECK_LABEL[item]);
+      expect(REVIEW_CHECK_HINT[item], item).not.toBe(REJECT_REASON_LABEL[item]);
     }
   });
 
-  it('keeps the eight names an approval recorded before #402, the 반려 사유 among them', () => {
-    expect(Object.keys(REVIEW_CHECK_LABEL)).toEqual([...MARKET_REVIEW_RECORDED_CHECKLIST]);
-    expect(MARKET_REVIEW_RECORDED_CHECKLIST.map((item) => REVIEW_CHECK_LABEL[item])).toEqual([
+  it('offers what a reviewer may find wrong and 기타 as the 반려 사유, nothing else', () => {
+    expect(Object.keys(REJECT_REASON_LABEL)).toEqual([...MARKET_REJECT_REASONS]);
+    expect(Object.values(REJECT_REASON_LABEL)).toEqual([
       '결과가 이미 알려진 질문',
       '모호한 기준',
       '동일 조건의 중복',
@@ -144,18 +141,11 @@ describe('the review checklist and its 반려 사유 (#78, #172 item 4)', () => 
       '선행 마감',
       '독립 판정',
       '봇 예산·유동성 설정',
+      '기타',
     ]);
     // The open-items check's own names for the two time relations.
-    expect(REVIEW_CHECK_LABEL.timeOrder).toBe(copy.openItemTimeOrder);
-    expect(REVIEW_CHECK_LABEL.leadClose).toBe(copy.openItemLeadClose);
-  });
-
-  it('offers the eight items and 기타 as the 반려 사유, nothing else', () => {
-    expect(Object.keys(REJECT_REASON_LABEL)).toEqual([...MARKET_REJECT_REASONS]);
-    expect(REJECT_REASON_LABEL.other).toBe('기타');
-    for (const item of MARKET_REVIEW_RECORDED_CHECKLIST) {
-      expect(REJECT_REASON_LABEL[item]).toBe(REVIEW_CHECK_LABEL[item]);
-    }
+    expect(REJECT_REASON_LABEL.timeOrder).toBe(copy.openItemTimeOrder);
+    expect(REJECT_REASON_LABEL.leadClose).toBe(copy.openItemLeadClose);
     expect(rejectReasonOf('ambiguity')).toBe('ambiguity');
     expect(rejectReasonOf('duplicate')).toBe('duplicate');
     expect(rejectReasonOf('other')).toBe('other');
@@ -164,7 +154,7 @@ describe('the review checklist and its 반려 사유 (#78, #172 item 4)', () => 
   });
 });
 
-describe('who made, edited and submitted a review (#78; a record since ADR-0219)', () => {
+describe('who made, edited and submitted a review (#78; a record, ADR-0219)', () => {
   it('names the automated author without attributing an admin role', () => {
     expect(
       reviewParties(
@@ -289,13 +279,6 @@ describe('the 검수 기록 (#78)', () => {
       },
       { label: '경고 무시 사유', value: '연기는 다음 경기로 본다' },
     ]);
-    // An approval from before #402: its eight items, no run.
-    expect(
-      rows({ type: 'approved', checklist: [...MARKET_REVIEW_RECORDED_CHECKLIST], reason: '확인' }),
-    ).toEqual([
-      { label: '체크리스트', value: '8개 항목 확인' },
-      { label: '사유', value: '확인' },
-    ]);
     // A 반려: the reason from the list, then its 설명.
     expect(
       rows({
@@ -329,10 +312,6 @@ describe('the 검수 기록 (#78)', () => {
       { label: '이후 예정 개장', value: formatKst('2026-11-09T03:00:00.000Z') },
       { label: '사유', value: '일찍 엽니다' },
     ]);
-    // A reschedule of a market that had none: '—'.
-    expect(
-      rows({ type: 'open_rescheduled', scheduledOpenAfter: '2026-11-09T03:00:00.000Z' })[0],
-    ).toEqual({ label: '이전 예정 개장', value: '—' });
   });
 
   it('says the 내용 버전 a submission and an approval were about, and an approval’s changes (#399)', () => {
@@ -372,16 +351,6 @@ describe('the 검수 기록 (#78)', () => {
       { label: '바뀐 항목', value: '없음' },
       { label: '고친 관리자', value: '없음' },
     ]);
-    // Its changes left unrecorded by an edit from before #399: no 바뀐 항목 or 고친 관리자 at all.
-    expect(
-      rows({ type: 'approved', version: 2, author: CREATOR, changedItems: null, editors: null }),
-    ).toEqual([
-      { label: '승인 버전', value: 'v2' },
-      { label: '작성자', value: '만든이' },
-    ]);
-    // An approval from before #399: version 1, its author and changes unrecorded — not said as
-    // none.
-    expect(rows({ type: 'approved', version: 1 })).toEqual([{ label: '승인 버전', value: 'v1' }]);
     // A 반려, a 되돌리기 and a reschedule name no version.
     expect(rows({ type: 'rejected', version: null, reason: 'x' })).toEqual([
       { label: '설명', value: 'x' },
@@ -430,13 +399,15 @@ describe('the 검수 기록 (#78)', () => {
         at: '2026-11-01T00:00:00.000Z',
       }),
     ).toBe(`내용 버전 v3 · 바뀐 항목: ${copy.openItemTitle} · 봇 설정·배정 예산`);
-    expect(contentVersionLine({ version: 1, changedItems: [], by: null, at: null })).toBe(
-      '내용 버전 v1 · 처음 버전',
-    );
-    // A version no record names (a test fixture's): the number alone.
-    expect(contentVersionLine({ version: 2, changedItems: [], by: null, at: null })).toBe(
-      '내용 버전 v2',
-    );
+    // Written by an account gone since.
+    expect(
+      contentVersionLine({
+        version: 1,
+        changedItems: [],
+        by: null,
+        at: '2026-11-01T00:00:00.000Z',
+      }),
+    ).toBe('내용 버전 v1 · 처음 버전');
   });
 
   it('names who wrote it by nickname, a gone account as every byline names it', () => {
@@ -739,9 +710,9 @@ describe('scheduledCloseLapsed (#21, ADR-0100; #172 item 6)', () => {
   });
 
   it('judges when the row was read, not the clock now: a row read before says nothing', () => {
-    // Codex review on #21: the page left open across the close still holds the row read before
-    // it, which the worker may have opened and the close job closed since. Only a read from
-    // after the close counts, whatever the clock says now.
+    // The page left open across the close still holds the row read before it, which the worker may
+    // have opened and the close job closed since. Only a read from after the close counts, whatever
+    // the clock says now.
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       vi.setSystemTime(new Date('2026-12-01T00:00:00.000Z'));
@@ -758,29 +729,6 @@ describe('scheduledCloseLapsed (#21, ADR-0100; #172 item 6)', () => {
       expect(scheduledCloseLapsed({ status, closeAt }, later), status).toBe(false);
     }
     expect(scheduledCloseLapsed({ status: 'scheduled', closeAt: 'nope' }, later)).toBe(false);
-  });
-});
-
-describe('isSeedScheduled (ADR-0210)', () => {
-  it('is a 개장 예정 market with an empty 검수 기록: the seed made it public with no review', () => {
-    expect(isSeedScheduled({ status: 'scheduled', review: { log: [] } })).toBe(true);
-  });
-
-  it('is never an approved one, whose submission and approval stay in the record', () => {
-    const approved = [
-      entry({ type: 'approved', fromStatus: 'review', toStatus: 'scheduled' }),
-      entry({}),
-    ];
-    expect(isSeedScheduled({ status: 'scheduled', review: { log: approved } })).toBe(false);
-    // A reschedule alone is an approved market's too: the seed's is refused.
-    const rescheduled = [entry({ type: 'open_rescheduled', fromStatus: null, toStatus: null })];
-    expect(isSeedScheduled({ status: 'scheduled', review: { log: rescheduled } })).toBe(false);
-  });
-
-  it('is never another status’s, an empty record or not', () => {
-    for (const status of MARKET_STATUSES.filter((value) => value !== 'scheduled')) {
-      expect(isSeedScheduled({ status, review: { log: [] } }), status).toBe(false);
-    }
   });
 });
 
@@ -805,15 +753,11 @@ describe('reviewFailure', () => {
   });
 
   it('says an approval refusal as every approval screen does, and asks the screen again', () => {
-    // A review meets `decided` and `retracted` alone since ADR-0219; the rest are an older API's.
     expect(approval('retracted')).toEqual({
       kind: 'alert',
       message: copy.errApprovalRetracted,
       refresh: true,
     });
-    expect(approval('creator')).toMatchObject({ message: copy.errApprovalCreator });
-    expect(approval('editor')).toMatchObject({ message: copy.errApprovalEditor });
-    expect(approval('requester')).toMatchObject({ message: copy.errApprovalRequester });
     expect(approval('decided')).toMatchObject({ message: copy.errApprovalDecided });
     expect(approval('something new')).toMatchObject({ message: copy.errUnknown });
   });
@@ -990,13 +934,7 @@ describe('reviewFailure', () => {
     expect(invalid('scheduledOpenAt', 'Invalid input')).toMatchObject({
       message: copy.errMarketReviewRescheduleTime,
     });
-    // #404 (M15-D11): the approval's 공개 방식 and its 예약 time.
-    expect(invalid('openTiming', OPEN_TIMING_REQUIRED)).toEqual({
-      kind: 'field',
-      field: 'openTiming',
-      message: copy.errMarketReviewOpenTiming,
-      refresh: true,
-    });
+    // #404 (M15-D11): the 예약 time of the approval's 공개 방식.
     expect(invalid('scheduledOpenAt', SCHEDULED_OPEN_NOT_AHEAD)).toEqual({
       kind: 'field',
       field: 'scheduledOpenAt',
@@ -1355,9 +1293,18 @@ describe('the 자동 검증 card’s rows (#403, ADR-0225)', () => {
     };
     const rows = validationCheckRows(run, 60);
     expect(rows.map((row) => row.check)).toEqual([...MARKET_VALIDATION_CHECKS]);
+    // A failed check says what is wrong; a passed one is named neutrally, so '통과' beside it does
+    // not read as its opposite.
     expect(rows.map((row) => row.label)).toEqual(
-      MARKET_VALIDATION_CHECKS.map((code) => VALIDATION_CHECK_LABEL[code]),
+      MARKET_VALIDATION_CHECKS.map((code) =>
+        code === 'sourceUrl' || code === 'exceptionCases'
+          ? VALIDATION_CHECK_LABEL[code]
+          : (VALIDATION_PASSED_LABEL[code] ?? VALIDATION_CHECK_LABEL[code]),
+      ),
     );
+    expect(rows.find((row) => row.check === 'similarMarkets')?.label).toBe('유사한 시장');
+    expect(rows.find((row) => row.check === 'sourceUnreachable')?.label).toBe('출처 링크 연결');
+    expect(rows.find((row) => row.check === 'sourceUrl')?.label).toBe('판정 출처 URL 누락');
     expect(rows.map((row) => row.severity)).toEqual([
       'error',
       'error',

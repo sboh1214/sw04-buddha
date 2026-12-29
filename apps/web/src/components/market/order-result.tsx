@@ -13,7 +13,8 @@ import {
   Stack,
   Text,
 } from '@chakra-ui/react';
-import { formatCoin, parseCoinAmount } from '@buddha/shared';
+import { formatCoin, isLiveOrderStatus, parseCoinAmount } from '@buddha/shared';
+import type { Route } from 'next';
 import NextLink from 'next/link';
 import { useEffect, useId, useRef } from 'react';
 import { RestrictedText } from '@/components/position/account-block-line';
@@ -22,7 +23,7 @@ import { copy } from '@/copy';
 import { type Order, type PlaceOrderBody } from '@/lib/api';
 import { formatContracts } from '@/lib/market-admin';
 import { MY_MODERATION_PATH } from '@/lib/moderation';
-import { myOrderPath } from '@/lib/my';
+import { MY_POSITIONS_PATH, myOrderPath } from '@/lib/my';
 import {
   contractSideLabel,
   formatContractPrice,
@@ -40,6 +41,7 @@ import {
   orderStatusLabel,
   rejectReasonText,
 } from '@/lib/order-reasons';
+import { fillLedgerPath } from '@/lib/wallet';
 import { useOrderPanel } from './order-panel-provider';
 
 /**
@@ -293,16 +295,50 @@ function OrderResultCard({ order }: { order: Order }) {
           </DataList.Item>
         ))}
       </DataList.Root>
-      {/* The order's 주문 상세 (#123, ADR-0141): what it does next, its fills and its cancel. */}
-      <ChakraLink asChild fontSize="sm" colorPalette="brand" color="colorPalette.fg">
-        <NextLink href={myOrderPath(order.id)} data-testid="order-result-detail">
-          {copy.orderDetail}
-        </NextLink>
-      </ChakraLink>
+      {/* Where the result leads (plan 02 §6.2, §7.1): the order's 주문 상세 (#123, ADR-0141) — what
+          rests is seen and cancelled there — and, once something filled, the holding and the
+          wallet's rows of it. */}
+      <HStack columnGap="4" rowGap="0" flexWrap="wrap">
+        <ResultLink href={myOrderPath(order.id)} testId="order-result-detail">
+          {isLiveOrderStatus(order.status) ? copy.orderRestOrCancel : copy.orderDetail}
+        </ResultLink>
+        {order.filledQty > 0 && (
+          <>
+            <ResultLink href={MY_POSITIONS_PATH} testId="order-result-holding">
+              {copy.orderHolding}
+            </ResultLink>
+            <ResultLink href={fillLedgerPath(order)} testId="order-result-ledger">
+              {copy.walletRecords}
+            </ResultLink>
+          </>
+        )}
+      </HStack>
       <Button variant="outline" onClick={panel.newOrder} data-testid="order-new">
         {copy.orderNew}
       </Button>
+      {/* Only the sheet covers the market; the column stands beside it. */}
+      {panel.sheet.open && (
+        <Button variant="ghost" onClick={panel.backToMarket} data-testid="order-back-to-market">
+          {copy.orderBackToMarket}
+        </Button>
+      )}
     </Stack>
+  );
+}
+
+function ResultLink({ href, testId, children }: { href: Route; testId: string; children: string }) {
+  return (
+    <ChakraLink
+      asChild
+      fontSize="sm"
+      colorPalette="brand"
+      color="colorPalette.fg"
+      minH={{ base: '44px', md: '8' }}
+    >
+      <NextLink href={href} data-testid={testId}>
+        {children}
+      </NextLink>
+    </ChakraLink>
   );
 }
 

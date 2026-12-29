@@ -116,7 +116,7 @@ function rendererOf<Params extends NotificationParamValues>(
  * A timed 판정·정산 title (#188, ADR-0160; 52-15, ADR-0093 #22): `text`'s sentence with its time in
  * the member's zone (`useFormatDateTime`), then — once that zone is settled and the market's 판정
  * 기준 시간대 is another — '판정 기준 시간대 <time>' on a line of its own under it, the detail's rule
- * (`JudgementZoneLine`; null, unknown or the same zone draw none). A component, so the hook is
+ * (`JudgementZoneLine`; an unknown or the same zone draws none). A component, so the hook is
  * called in one and never in a renderer's `title`. The row draws it inside its title element, so
  * that element's text holds both lines; the second is `notification-row-judgement-zone`.
  */
@@ -127,7 +127,7 @@ function TimedTitle({
 }: {
   text: (format: FormatDateTime) => string;
   iso: string;
-  judgementTimeZone: string | null;
+  judgementTimeZone: string;
 }) {
   const format = useFormatDateTime();
   return (
@@ -176,14 +176,13 @@ const MODERATION_ACTION_WORDS = [
 /**
  * One renderer per type of the product's list (NOTIFICATION_DEFINITIONS), keyed by it exactly as
  * the guard's registry is: a type defined without its renderer, or a renderer left behind for a
- * removed type, fails to compile. #53 shipped none (52-20); #134 words the 거래 three
- * (lib/trade-notifications.ts, ADR-0158), #54 the 시장 상태 five (lib/market-notifications.ts,
- * ADR-0159 — the wording of 54-1), #188 the 판정·정산 six (lib/judgement-notifications.ts,
- * ADR-0160 — the wording of 188-1; the four that carry a time through `TimedTitle`), #135 the
- * 커뮤니티 six (lib/community-notifications.ts, ADR-0161 — the wording of 135-5; a restriction's end
- * through `TermTitle`), #144 the 판정 오류 보상's one (ADR-0166) and #146 the 가격 변동 one
- * (lib/price-notifications.ts, ADR-0183 — its fill time through `TermTitle`); each later producer
- * adds its own.
+ * removed type, fails to compile. #134 words the 거래 three (lib/trade-notifications.ts, ADR-0158),
+ * #54 the 시장 상태 five (lib/market-notifications.ts, ADR-0159 — the wording of 54-1), #188 the 판정·정산
+ * six (lib/judgement-notifications.ts, ADR-0160 — the wording of 188-1; the four that carry a time
+ * through `TimedTitle`), #135 the 커뮤니티 six (lib/community-notifications.ts, ADR-0161 — the wording
+ * of 135-5; a restriction's end through `TermTitle`), #144 the 판정 오류 보상's one (ADR-0166) and #146
+ * the 가격 변동 one (lib/price-notifications.ts, ADR-0183 — its fill time through `TermTitle`); each
+ * later producer adds its own.
  */
 export const NOTIFICATION_RENDERERS = {
   order_filled: rendererOf(

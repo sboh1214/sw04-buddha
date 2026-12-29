@@ -10,8 +10,7 @@ import { type RetentionPurge, type RetentionPurgeKind } from './api';
  * (retention.test.ts).
  */
 
-/** The admin screen of the records; the periods themselves are entered at /admin/settings. */
-export const ADMIN_RETENTION_PATH = '/admin/retention';
+/** Where the periods themselves are entered. */
 export const ADMIN_RELEASE_SETTINGS_PATH = '/admin/settings';
 
 /** The name of each kind a run counts, one copy key each (copy.ts). */
@@ -26,7 +25,6 @@ const KIND_LABELS: Readonly<Record<RetentionPurgeKind, string>> = {
   hidden_comments: copy.adminRetentionKindHiddenComments,
   removed_profile_items: copy.adminRetentionKindRemovedProfileItems,
   moderation_actions: copy.adminRetentionKindModerationActions,
-  approval_requests: copy.adminRetentionKindApprovalRequests,
   link_flags: copy.adminRetentionKindLinkFlags,
   market_disputes: copy.adminRetentionKindMarketDisputes,
   consent_records: copy.adminRetentionKindConsentRecords,

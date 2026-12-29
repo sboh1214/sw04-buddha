@@ -33,8 +33,8 @@ export function afterSearchHistoryWrite(
  * then restore its own snapshot. Deleting `a` then `b` keeps `[a, b]` and `[b]`; if the first
  * failure lands before the second, the second's snapshot puts `[b]` back and `a` stays hidden
  * though neither delete happened — and during the outage that failed them, the read after them
- * fails too, so the wrong list stays (Codex on #212). Undoing only its own change, each failure
- * leaves the other's optimistic change alone.
+ * fails too, so the wrong list stays. Undoing only its own change, each failure leaves the other's
+ * optimistic change alone.
  *
  * Where the entries go back: while `current` is still made only of entries the list held at the
  * press (`before`), at their old places — the list is then exactly `before` minus whatever other

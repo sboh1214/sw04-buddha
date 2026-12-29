@@ -7,14 +7,19 @@ import { AdminReconciliationCorrections } from './admin-reconciliation-correctio
 /** PLAN 12 감사 실패 목록. Access is checked in the admin layout. */
 export default function AdminAuditFailuresPage() {
   return (
-    <Stack gap="10">
-      <AdminReconciliation />
-      <AdminReconciliationCorrections />
-      <Stack gap="4">
-        <Heading as="h2" size="lg">
-          {copy.reconciliationOldFailures}
-        </Heading>
-        <AdminAuditFailures />
+    <Stack gap="4">
+      <Heading as="h3" size="lg">
+        {copy.adminAuditFailures}
+      </Heading>
+      <Stack gap="10">
+        <AdminReconciliation />
+        <AdminReconciliationCorrections />
+        <Stack gap="4">
+          <Heading as="h4" size="md">
+            {copy.reconciliationOldFailures}
+          </Heading>
+          <AdminAuditFailures />
+        </Stack>
       </Stack>
     </Stack>
   );

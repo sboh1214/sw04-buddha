@@ -57,8 +57,8 @@ export type RestrictedWrite =
  * account restriction never refuses a post, a comment nor an edit (ADR-0069 decision 1 #57-12:
  * «커뮤니티 작성은 막지 않는다»), so a refused write is the writing restriction's sentence whatever
  * the kind; a public profile item, a nickname, a closure (#140) and a market proposal (#77) name
- * the restriction that refused them (ADR-0085 7-11). Unreadable details (never from this API) say the writing
- * restriction's, as before #139.
+ * the restriction that refused them (ADR-0085 7-11). Unreadable details (never from this API) say
+ * the writing restriction's.
  */
 const LEAD: Readonly<Record<RestrictionKind, Readonly<Record<RestrictedWrite, string>>>> = {
   writing: {

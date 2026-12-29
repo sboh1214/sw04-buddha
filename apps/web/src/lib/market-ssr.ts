@@ -157,9 +157,9 @@ export function detailWindowEnd(series: PriceSeries | null): number | undefined 
 /**
  * The home page's raw `searchParams`. Every value is `string | string[]` because a repeated
  * param arrives as an array (the idiom at my/settings/page.tsx). `status` and `q` are read by
- * nothing any more — the home lists open markets only (ADR-0061 decision 1, item 13) and search
- * is a screen of its own (item 14, ADR-0066) — and stay in the type only so the test can say that
- * a bookmarked `?status=` or `?q=` is ignored.
+ * nothing — the home lists open markets only (ADR-0061 decision 1, item 13) and search is a screen
+ * of its own (item 14, ADR-0066) — and are in the type only so the test can say that `?status=` or
+ * `?q=` is ignored.
  */
 export interface MarketSearchParams {
   status?: string | string[];
@@ -184,13 +184,12 @@ const { category: categoryParam } = marketListQuerySchema.shape;
  * again the moment it hydrates.
  *
  * Nothing here throws and nothing redirects (the way D23 treats an old address): a value the
- * screen cannot show is dropped and the default stands. A bookmarked `?status=` is ignored — there
- * is no status filter on the home any more. `?sort=volume` is supported again (#132, ADR-0131);
- * an unknown sort falls back to 추천. `?q=` is ignored too:
- * the search is its own screen (`/search`, ADR-0066), and an old `/?q=rain` link is the home, not
- * a redirect to the search. A blank or over-long `category` is dropped instead of being sent — the
- * API's schema refuses it, and an omitted field hashes identically to one set to `undefined`
- * (`hashKey` stringifies, and `JSON.stringify` drops undefined values).
+ * screen cannot show is dropped and the default stands. `?status=` is ignored — the home has no
+ * status filter — and an unknown sort falls back to 추천. `?q=` is ignored too: the search is its
+ * own screen (`/search`, ADR-0066), and `/?q=rain` is the home, not a redirect to the search. A
+ * blank or over-long `category` is dropped instead of being sent — the API's schema refuses it, and
+ * an omitted field hashes identically to one set to `undefined` (`hashKey` stringifies, and
+ * `JSON.stringify` drops undefined values).
  *
  * `?watchlist=1` is the 관심 시장 view (`WatchlistViewFilters`, ADR-0065); any other value is
  * not. Its sorts are the watchlist's — 최근 관심 등록 순 by default, or one of the public four.

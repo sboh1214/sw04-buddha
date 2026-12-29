@@ -20,7 +20,7 @@ import { useFormatDateTime } from '@/components/time-zone/time-zone-provider';
 import { EmptyState } from '@/components/ui/empty-state';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
-import { useCategories } from '@/hooks/use-markets';
+import { useCategories } from '@/hooks/use-categories';
 import { useMe } from '@/hooks/use-me';
 import { useCreateProposal } from '@/hooks/use-proposals';
 import { CATEGORY_TRAIL_SEPARATOR } from '@/lib/category-label';

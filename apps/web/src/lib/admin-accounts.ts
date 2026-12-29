@@ -188,7 +188,7 @@ export type AdminRoleReasonValues = z.infer<typeof adminRoleReasonFormSchema>;
  * What a dialog does with a refused grant or revoke.
  * - `field`: the reason was refused; the message goes under it and the dialog stays.
  * - `alert`: the rules refused it (ROLE_CHANGE_NOT_ALLOWED): why, inside the dialog, which stays
- *   so the admin reads it — an unverified phone, an unverified email, fewer than two admins left;
+ *   so the admin reads it — an unverified phone, an unverified email, the last admin;
  *   or a grant to an account its member closed since the search (ACCOUNT_CLOSED, #140).
  * - `toast`: anything else, a change of the signed-in account among it (`sessionChanged`).
  *   `keepDialog` only when the request never came back (nothing was decided, so the admin may

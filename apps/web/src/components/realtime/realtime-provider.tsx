@@ -134,7 +134,7 @@ import {
  *
  * #431 delivers the public aggregate book on `market:book` and each anonymous
  * fill directly on `market:trade`. Both still use REST on first load and resync.
- * A status change or a legacy book signal also asks for the book through
+ * A status change or a signal whose snapshot could not be read also asks for the book through
  * `refreshBook`. The open book retains its close timer (`bookRereadAt`).
  *
  * `user:notification` (#53, ADR-0157, owner answer 53-1) is a signal with no state: the
@@ -162,8 +162,8 @@ import {
  */
 const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
 
-/** Status changes and payload-free legacy book signals keep the previous
- * three-second per-market budget (#122, ADR-0138). Snapshots spend none. */
+/** Status changes and book signals without a snapshot share a three-second
+ * per-market budget (#122, ADR-0138). Snapshots spend none. */
 const BOOK_INVALIDATE_MS = 3_000;
 
 /**
@@ -207,9 +207,8 @@ const SNAPSHOT_KEYS = [
  * The same for a signed-in tab. Never SSR'd, so they exist only once the client has fetched.
  *
  * `['ledger']` is here for the reason `['orders']` is: a resnapshot runs BECAUSE events were
- * missed, and a missed `user:balance` is a ledger row nothing else in this tab writes. It earned
- * the place by becoming event-driven below; before that it would have been a refetch with no
- * event behind it. `['payments']` came with it, on the same event (`BALANCE_HISTORY_KEYS`).
+ * missed, and a missed `user:balance` is a ledger row nothing else in this tab writes.
+ * `['payments']` follows the same event (`BALANCE_HISTORY_KEYS`).
  */
 const PRIVATE_SNAPSHOT_KEYS = [
   ME_QUERY_KEY,
@@ -524,20 +523,19 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
      * data, so on a seeded or already-answered key `restartQueries` IS the plain invalidation.
      */
     const resnapshot = () => {
-      // The balance watermark is NOT reset here, and that is the fix rather than an omission.
-      // `ledger_entries.id` is a bigserial drawn while the account's balance row is held
-      // FOR UPDATE (wallet.service.ts and the admin and settle paths), so for one
-      // account it is commit order — a property of the ACCOUNT, not of the socket that happened
-      // to deliver it. Clearing it on every reconnect and every `realtime:resync` threw away a
-      // bound that was still true and re-opened the one window `BalanceOrder` cannot order: its
-      // FIRST event, which `supersedes(x, null)` takes whatever it says. That window is now once
-      // per tab per identity (the effect builds a fresh `BalanceOrder` when `identity` changes)
-      // instead of once per connection — which was exactly the route Q-M4-7 names, and the one a
+      // The balance watermark is NOT reset here, on purpose. `ledger_entries.id` is a bigserial
+      // drawn while the account's balance row is held FOR UPDATE (wallet.service.ts and the admin
+      // and settle paths), so for one account it is commit order — a property of the ACCOUNT, not
+      // of the socket that happened to deliver it. Clearing it on every reconnect and every
+      // `realtime:resync` would throw away a bound that is still true and re-open the one window
+      // `BalanceOrder` cannot order: its FIRST event, which `supersedes(x, null)` takes whatever it
+      // says. That window is once per tab per identity (the effect builds a fresh `BalanceOrder`
+      // when `identity` changes), never once per connection — the route Q-M4-7 names, and the one a
       // Redis blip opens. An event whose id is not past the watermark committed before a balance
-      // this tab has already applied, so refusing it can lose nothing.
-      // MY's holdings chunks (#300, ADR-0147) are read again with `MARKETS_KEY`; one off screen
-      // is only marked stale, and a neighbour's next tick would clear that mark — so every
-      // chunk's read time is forgotten too and its next observer reads it (`holdingReads`).
+      // this tab has already applied, so refusing it can lose nothing. MY's holdings chunks (#300,
+      // ADR-0147) are read again with `MARKETS_KEY`; one off screen is only marked stale, and a
+      // neighbour's next tick would clear that mark — so every chunk's read time is forgotten too
+      // and its next observer reads it (`holdingReads`).
       forgetHoldingReads();
       for (const cancel of bookPending.values()) cancel();
       bookPending.clear();
@@ -555,8 +553,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       sellableRotation.clear();
     };
 
-    /** Legacy signals and status can arrive in a burst. Recover the final
-     * change once. A delayed snapshot may predate this transition. */
+    /** Signals without a snapshot and statuses can arrive in a burst. Recover the
+     * final change once. A delayed snapshot may predate this transition. */
     const refreshBook = (marketId: string) => {
       const now = Date.now();
       if (book.take(marketId, now)) {
@@ -657,7 +655,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
      * every filter's entry of the account's two lists, once each (`ownHistoryQuery`): one on screen
      * reads its loaded pages once, one off screen is marked stale. A lone fill is read at once;
      * fills that keep arriving are read together at most a window later — 'pages × 7' a minute at
-     * most, where every fill used to read them all.
+     * most.
      */
     const refreshOrderHistory = (fired = false) => {
       const now = Date.now();
@@ -684,8 +682,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
      * would leave the count behind until a reconnect. A round restarts the account's count and its
      * list: on screen each reads once — the count on every page, beside MY; the list's loaded
      * pages on MY › 알림 and the summary — and off screen each is only marked stale. A lone signal
-     * is read at once; signals that keep coming — a resting order's fills, since #134 (ADR-0158) —
-     * are read together at most a window later: 3 rounds a minute, which the wallet's budget counts
+     * is read at once; signals that keep coming — a resting order's fills (#134, ADR-0158) — are
+     * read together at most a window later: 3 rounds a minute, which the wallet's budget counts
      * (use-wallet-budget.test.ts).
      */
     const refreshNotifications = (fired = false) => {
@@ -798,8 +796,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       // What the SSR payload is, stated accurately: a PRE-SUBSCRIBE snapshot. The server read
       // the market before this tab held any room, so a trade committing between that read and
       // the join above reaches no socket of this tab — a window the whole client bootstrap wide
-      // (stream, hydrate, the session round trip this effect waits on, the handshake), not the
-      // one event-loop tick the protocol's own comment used to claim was all of it.
+      // (stream, hydrate, the session round trip this effect waits on, the handshake), not one
+      // event-loop tick.
       //
       // Accepted, not overlooked. `market:tick` and `market:status` carry ABSOLUTE values, so
       // the market's next event repairs the reading in full at zero request cost, and the
@@ -834,13 +832,13 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     socket.on(RESYNC_EVENT, resnapshot);
 
     // A refused `subscribe`/`unsubscribe` arrives here and nowhere else, so swallowing it
-    // would leave the screen quietly un-live with nothing to explain it. Now that `emit`
-    // chunks at the per-message cap, the refusal left is the per-SOCKET room cap
+    // would leave the screen quietly un-live with nothing to explain it. `emit`
+    // chunks at the per-message cap, so the one refusal left is the per-SOCKET room cap
     // (REALTIME_ROOMS_MAX): the gateway joins ids until it is reached and refuses the rest,
     // and the envelope names no ids, so there is nothing to drop from the registry.
     //
     // WHICH rooms are dropped is deterministic; whether a reload recovers them depends on the
-    // SCREEN, and this comment has stated both halves wrongly before. `useMarketSocket` joins
+    // SCREEN. `useMarketSocket` joins
     // `[...new Set(ids)].sort()` and the gateway consumes that order, so the rooms it keeps are
     // the lexicographically first uuids and the dead cards are scattered through the grid rather
     // than being its tail. On the home grid a reload IS the recovery: `page.tsx` prefetches ONE
@@ -978,17 +976,15 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         // A refetch for anything a reducer can write belongs to neither kind, and is the 남발
         // PLAN 11.5 refuses.
         //
-        // `restartQueries`, not the bare invalidation this used to be — the fourth time that
-        // distinction has bitten, and the worst of them. `applyStatus` writes NOTHING into a
-        // cache with no row, and a bare invalidation on a query that has answered nothing hands
-        // back the request already running: the one that read the market BEFORE the transition.
-        // MY's `['market', id]` entries were unseeded (`useQueries`, #67; MY's rows are the
-        // holdings chunks since #300, restarted beside this one and unseeded too), so that
-        // pre-close snapshot landed as fresh and the row went on saying `open`. What that costs on
-        // screen is the MISSING 마감 badge, not a wrong one: `OpenPositionRow` draws a status badge
-        // only when `marketStatus !== 'open'`, so the holding is listed with no sign that the
-        // market can no longer be traded. No figure is wrong — a close writes no price tick and no
-        // arithmetic here reads the status — which is why this is P3 and not higher.
+        // `restartQueries`, not a bare invalidation. `applyStatus` writes NOTHING into a cache with
+        // no row, and a bare invalidation on a query that has answered nothing hands back the
+        // request already running: the one that read the market BEFORE the transition. MY's
+        // holdings chunks, restarted beside this one, are unseeded, so that pre-close snapshot
+        // would land as fresh and the row would go on saying `open`. What that costs on screen is
+        // the MISSING 마감 badge, not a wrong one: `OpenPositionRow` draws a status badge only when
+        // `marketStatus !== 'open'`, so the holding is listed with no sign that the market can no
+        // longer be traded. No figure is wrong — a close writes no price tick and no arithmetic
+        // here reads the status.
         //
         // Unlike a dropped tick, NOTHING repairs it: a close publishes no `user:position`, so the
         // positions row cannot correct it, the closed market publishes no further tick, and the
@@ -1178,9 +1174,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           // Read off the list as it stood BEFORE the patch below: 0 → 1 or more is the change.
           if (positionReopensMarket(held, event)) reopensMarket = true;
           // WHICH list this is, read off the key `positionsKey` built (`['positions', status, …]`).
-          // Without it the reducer cannot tell an absence that is a GAP from one that is the
-          // list's own definition, and every ordinary trade restarted both lists — see
-          // `applyPositionEvent`. An unsuffixed root answers `undefined` and keeps the old path.
+          // Without it the reducer cannot tell an absence that is a GAP from one that is the list's
+          // own definition, and every ordinary trade would restart both lists — see
+          // `applyPositionEvent`. An unsuffixed root answers `undefined` and is read again.
           const patch = applyPositionEvent(held, event, listStatusOf(query.queryKey));
           if (patch.kind === 'refetch') refetchKeys.push(query.queryKey);
           if (patch.kind === 'replace') {

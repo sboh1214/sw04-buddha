@@ -1,9 +1,7 @@
 import {
   APPROVAL_REASON_MAX_LENGTH,
-  APPROVAL_REFUSALS,
   APPROVAL_STATUSES,
   LEAD_CLOSE_GAP_UNDECIDED_MESSAGE,
-  MARKET_STATUSES,
   MARKET_SUPPLEMENT_REFUSALS,
   MARKET_SUPPLEMENT_REJECT_REASONS,
   PAUSED_SUPPLEMENT_ITEMS,
@@ -64,6 +62,10 @@ const REQUESTED_AT = '2026-11-02T01:00:00.000Z';
 const V1: MarketRuleContent = {
   title: '첫눈이 올까?',
   description: '배경',
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
   yesCondition: '관측되면 YES',
   noCondition: '아니면 NO',
   eventDeadline: '2026-11-30T14:59:00.000Z',
@@ -103,6 +105,7 @@ const pending: MarketSupplementPending = {
 };
 
 const market: AdminMarket = {
+  disputeWindowMinutes: null,
   representativeTheme: null,
   series: null,
   id: '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
@@ -140,7 +143,7 @@ const market: AdminMarket = {
   openReadiness: { hold: null, knownResultHold: null, warnings: [] },
   review: {
     pending: null,
-    contentVersion: { version: 1, changedItems: [], by: null, at: null },
+    contentVersion: { version: 1, changedItems: [], by: null, at: '2026-10-01T00:00:00.000Z' },
     createdBy: { id: 'creator', nickname: '만든이' },
     editors: [],
     sameCondition: [],
@@ -159,8 +162,7 @@ const market: AdminMarket = {
   },
   ruleVersions: [v1],
   supplement: { pending: null, log: [] },
-  pause: { history: [], pending: null, log: [] },
-  cancel: { pending: null, log: [] },
+  pause: { history: [] },
   // Not judged (#152): no judgement, none waiting, the dispute window decided.
   judgementVersion: null,
   disputeDeadline: null,
@@ -184,37 +186,22 @@ const BEFORE_CLOSE = Date.parse('2026-11-10T00:00:00.000Z');
 const AFTER_CLOSE = Date.parse('2026-11-29T15:00:00.000Z');
 
 describe('when the panel offers a supplement (#80, #172 items 14·15)', () => {
-  it('draws the panel on an OPEN or PAUSED market, and on any with a version or a request', () => {
-    const blank = { ...market, ruleVersion: null, ruleVersions: [] };
-    expect(MARKET_STATUSES.filter((status) => showsSupplementPanel({ ...blank, status }))).toEqual([
-      'open',
-      'paused',
-    ]);
-    expect(showsSupplementPanel({ ...market, status: 'settled' })).toBe(true);
-    expect(
-      showsSupplementPanel({
-        ...blank,
-        status: 'closed',
-        supplement: { pending: null, log: [{ ...pending, ...decision('retracted') }] },
-      }),
-    ).toBe(true);
+  it('draws the panel once the market has a rule version', () => {
+    expect(showsSupplementPanel({ ruleVersion: null })).toBe(false);
+    expect(showsSupplementPanel({ ruleVersion: 1 })).toBe(true);
   });
 
-  it('offers 보충 요청 while OPEN or PAUSED, versioned, before the close, with none waiting', () => {
+  it('offers 보충 요청 while OPEN or PAUSED, before the close, with none waiting', () => {
     expect(supplementUnavailable(market, BEFORE_CLOSE)).toBeNull();
     expect(supplementUnavailable({ ...market, status: 'paused' }, BEFORE_CLOSE)).toBeNull();
-    // In the API's order: the status, the version, the close (by the clock too), one waiting.
-    expect(supplementUnavailable({ ...market, status: 'closed', ruleVersion: null }, 0)).toBe(
-      'status',
-    );
-    expect(supplementUnavailable({ ...market, ruleVersion: null }, AFTER_CLOSE)).toBe('none');
+    // In the API's order: the status, the close (by the clock too), one waiting.
+    expect(supplementUnavailable({ ...market, status: 'closed' }, AFTER_CLOSE)).toBe('status');
     expect(supplementUnavailable(market, AFTER_CLOSE)).toBe('closed');
     expect(
       supplementUnavailable({ ...market, supplement: { pending, log: [] } }, BEFORE_CLOSE),
     ).toBe('pending');
     expect(SUPPLEMENT_UNAVAILABLE_NOTE).toEqual({
       status: copy.adminMarketSupplementUnavailableStatus,
-      none: copy.adminMarketSupplementUnavailableNone,
       closed: copy.adminMarketSupplementUnavailableClosed,
     });
   });
@@ -408,6 +395,12 @@ describe('the 보충 기록 and the 규칙 버전 기록', () => {
       { label: copy.adminRuleVersionApprovedBy, value: copy.postAuthorFormer },
       { label: copy.adminMarketSupplementImpact, value: pending.settlementImpact },
     ]);
+    // One admin did both: one line.
+    expect(
+      adminRuleVersionRows({ ...v2, createdBy: REQUESTER }, formatKst).filter(
+        (row) => row.value === '요청한이',
+      ),
+    ).toEqual([{ label: copy.adminRuleVersionRequestedAndApprovedBy, value: '요청한이' }]);
     expect(supplementActorName(null)).toBe(copy.eventSystem);
   });
 });
@@ -444,21 +437,21 @@ describe('what a supplement write may send', () => {
   });
 
   it('says the boundary the issue asks the request screen to (#80 AC 8), and where it leads', () => {
-    // Since #114 (ADR-0102) the way to stop and review is there: a pause as 실질 기준 변경.
+    // The way to stop and review is a pause as 실질 기준 변경 (ADR-0102).
     expect(copy.adminMarketSupplementBoundary).toBe(
       '의미를 바꾸는 변경은 보충으로 받지 않습니다. 거래를 멈추고 검토합니다: 실질 기준 변경을 사유로 거래를 일시 중단하세요.',
     );
     expect(supplementBoundary('open')).toBe(copy.adminMarketSupplementBoundary);
     // A PAUSED market takes no second pause and keeps its reason: the next path decides.
     expect(supplementBoundary('paused')).toBe(copy.adminMarketSupplementBoundaryPaused);
-    expect(copy.adminMarketSupplementBoundaryPaused).toContain('재개·조기 마감 요청');
+    expect(copy.adminMarketSupplementBoundaryPaused).toContain('재개·조기 마감');
     expect(copy.adminMarketSupplementBoundaryPaused).not.toContain('일시 중단하세요');
   });
 
   it('says in the 반려 dialog the way to stop and review the market’s status leaves', () => {
     expect(supplementRejectBody('open')).toBe(copy.adminMarketSupplementRejectBody);
     expect(supplementRejectBody('paused')).toBe(copy.adminMarketSupplementRejectBodyPaused);
-    expect(copy.adminMarketSupplementRejectBodyPaused).toContain('재개·조기 마감 요청');
+    expect(copy.adminMarketSupplementRejectBodyPaused).toContain('재개·조기 마감');
     for (const status of ['closed', 'provisional', 'settled'] as const) {
       expect(supplementRejectBody(status)).toBe(copy.adminMarketSupplementRejectBodyEnded);
     }
@@ -487,29 +480,24 @@ describe('supplementFailure', () => {
     });
   });
 
-  it('says each two-person refusal, and reads the detail again', () => {
-    for (const reason of APPROVAL_REFUSALS) {
-      const failure = supplementFailure(refused(['request'], reason, 'APPROVAL_NOT_ALLOWED'));
-      expect(failure.kind, reason).toBe('alert');
-      expect(failure.kind === 'alert' && failure.refresh, reason).toBe(true);
+  it('says each refusal of a decision or a retraction, and reads the detail again', () => {
+    for (const [reason, message] of [
+      ['decided', copy.errApprovalDecided],
+      ['retracted', copy.errApprovalRetracted],
+      ['not_requester', copy.errApprovalNotRequester],
+      ['something new', copy.errUnknown],
+    ] as const) {
+      expect(
+        supplementFailure(refused(['request'], reason, 'APPROVAL_NOT_ALLOWED')),
+        reason,
+      ).toEqual({ kind: 'alert', message, refresh: true });
     }
-    const said = (reason: string) =>
-      supplementFailure(refused(['request'], reason, 'APPROVAL_NOT_ALLOWED'));
-    expect(said('requester')).toMatchObject({
-      message: copy.adminMarketSupplementExcludedRequester,
-    });
-    expect(said('no_decider')).toMatchObject({ message: copy.errApprovalNoDecider });
-    expect(said('decided')).toMatchObject({ message: copy.errApprovalDecided });
-    expect(said('retracted')).toMatchObject({ message: copy.errApprovalRetracted });
-    expect(said('not_requester')).toMatchObject({ message: copy.errApprovalNotRequester });
-    expect(said('something new')).toMatchObject({ message: copy.errUnknown });
   });
 
   it('says each refusal of the market’s state, and reads the detail again', () => {
     const said = {
       status: copy.errMarketSupplementStatus,
       closeAt: copy.errMarketSupplementClosed,
-      ruleVersion: copy.errMarketSupplementNoVersion,
       baseVersion: copy.errMarketSupplementStale,
       supplement: copy.errMarketSupplementPending,
       changes: copy.errMarketSupplementUnchanged,

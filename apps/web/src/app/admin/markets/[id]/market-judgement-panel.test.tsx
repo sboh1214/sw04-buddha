@@ -34,6 +34,10 @@ const AFTER_SCHEDULE = Date.parse('2026-12-02T00:00:00.000Z');
 const RULES: MarketRuleContent = {
   title: '첫눈이 올까?',
   description: '배경',
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
   yesCondition: '관측되면 YES',
   noCondition: '11월 안에 관측되지 않으면 NO',
   eventDeadline: '2026-11-30T14:59:00.000Z',
@@ -54,6 +58,7 @@ const RULES: MarketRuleContent = {
  * screen may show (#152 AC 8).
  */
 const closed: AdminMarket = {
+  disputeWindowMinutes: null,
   representativeTheme: null,
   series: null,
   id: '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
@@ -91,7 +96,7 @@ const closed: AdminMarket = {
   openReadiness: { hold: null, knownResultHold: null, warnings: [] },
   review: {
     pending: null,
-    contentVersion: { version: 1, changedItems: [], by: null, at: null },
+    contentVersion: { version: 1, changedItems: [], by: null, at: '2026-10-01T00:00:00.000Z' },
     createdBy: { id: 'creator', nickname: '만든이' },
     editors: [],
     sameCondition: [],
@@ -110,8 +115,7 @@ const closed: AdminMarket = {
   },
   ruleVersions: [],
   supplement: { pending: null, log: [] },
-  pause: { history: [], pending: null, log: [] },
-  cancel: { pending: null, log: [] },
+  pause: { history: [] },
   judgementVersion: null,
   disputeDeadline: null,
   disputeOpen: false,
@@ -225,7 +229,7 @@ const provisional: AdminMarket = {
 const CORRECTION_ID = 'a1b2c3d4-0000-4000-8000-000000000003';
 const ACCEPTED_ID = 'e4b07384-d9a0-4c9b-8e2f-2d1c0f8a4b14';
 
-/** A correction of v1 (#176, ADR-0105), registered by the approver, waiting for another admin. */
+/** A correction of v1 (#176, ADR-0105), registered by the approver, waiting for its approval. */
 const correction: MarketJudgementPending = {
   ...pending,
   requestId: CORRECTION_ID,
@@ -424,23 +428,49 @@ describe('JudgementPanelBody', () => {
     expect(isOff(html, 'market-judgement-approve')).toBe(false);
     expect(isOff(html, 'market-judgement-reject')).toBe(false);
     expect(byTestId(html, 'market-judgement-retract')).toBeUndefined();
-    expect(byTestId(html, 'market-judgement-requester-note')).toBeUndefined();
+    expect(byTestId(html, 'market-judgement-blocked')).toBeUndefined();
     // The admin who rejected an earlier registration decides this one like any other (Q11).
     expect(isOff(draw(waiting, APPROVER.id), 'market-judgement-approve')).toBe(false);
   });
 
-  it('turns 승인 and 반려 off for the registrant with the note why, and offers 철회 alone', () => {
+  it('offers the registrant 승인 too, with 철회 in place of 반려; nothing until the admin is known', () => {
     const html = draw(waiting, REGISTRANT.id);
-    expect(byTestId(html, 'market-judgement-requester-note')?.text).toContain(
-      copy.adminMarketJudgementExcludedRequester,
-    );
-    expect(isOff(html, 'market-judgement-approve')).toBe(true);
-    expect(isOff(html, 'market-judgement-reject')).toBe(true);
+    expect(isOff(html, 'market-judgement-approve')).toBe(false);
+    expect(byTestId(html, 'market-judgement-reject')).toBeUndefined();
     expect(isOff(html, 'market-judgement-retract')).toBe(false);
     const unknown = draw(waiting, undefined);
     expect(isOff(unknown, 'market-judgement-approve')).toBe(true);
     expect(isOff(unknown, 'market-judgement-reject')).toBe(true);
     expect(byTestId(unknown, 'market-judgement-retract')).toBeUndefined();
+  });
+
+  it('says an admin with an interest in the market may not judge it, and where to add one (#143)', () => {
+    const blocked = (market: AdminMarket, operatorId: string) =>
+      renderWithQueries(
+        <JudgementPanelBody
+          market={market}
+          readAt={AFTER_SCHEDULE}
+          operatorId={operatorId}
+          blocked
+          onOpen={() => {}}
+          registerForm={null}
+        />,
+      );
+    const fresh = blocked(closed, THIRD);
+    expect(byTestId(fresh, 'market-judgement-blocked')?.text).toContain(copy.marketConflictBlocked);
+    expect(byTestId(fresh, 'market-judgement-blocked-link')?.attributes.href).toBe('/admin/admins');
+    expect(isOff(fresh, 'market-judgement-register')).toBe(true);
+    // Nothing is approved by them; a 반려 or their own 철회 still ends a waiting one.
+    const other = blocked(waiting, THIRD);
+    expect(isOff(other, 'market-judgement-approve')).toBe(true);
+    expect(isOff(other, 'market-judgement-reject')).toBe(false);
+    const own = blocked(waiting, REGISTRANT.id);
+    expect(isOff(own, 'market-judgement-approve')).toBe(true);
+    expect(isOff(own, 'market-judgement-retract')).toBe(false);
+    // Once the result is final there is nothing left to judge here.
+    expect(
+      byTestId(blocked({ ...provisional, status: 'resolved' }, THIRD), 'market-judgement-blocked'),
+    ).toBeUndefined();
   });
 
   it('warns before the scheduled judgement, with its time, and not after it (decision 3 등록 시점)', () => {
@@ -454,13 +484,6 @@ describe('JudgementPanelBody', () => {
     // No server refusal of a NO before then: 승인 stays on, the dialog asks the confirmation.
     expect(isOff(early, 'market-judgement-approve')).toBe(false);
     expect(byTestId(draw(waiting, THIRD), 'market-judgement-pending-early')).toBeUndefined();
-    // A market opened before #22 has no scheduled judgement: no warning.
-    expect(
-      byTestId(
-        draw({ ...waiting, scheduledJudgementAt: null }, THIRD, BEFORE_SCHEDULE),
-        'market-judgement-pending-early',
-      ),
-    ).toBeUndefined();
   });
 
   it('leaves a registration on a market no longer closed to its 반려 or 철회', () => {
@@ -490,7 +513,7 @@ describe('JudgementPanelBody', () => {
     );
     expect(byTestId(html, 'market-judgement-current-source')?.text).toContain('통계청');
     const rows = byTestId(html, 'market-judgement-current-rows')?.text ?? '';
-    for (const text of ['v1', '등록한이', '승인한이', '1,440분', formatKst(current.publishedAt)]) {
+    for (const text of ['v1', '등록한이', '승인한이', '24시간', formatKst(current.publishedAt)]) {
       expect(rows, text).toContain(text);
     }
     expect(rows).toContain(copy.adminMarketJudgementDeadlineConfirmedDone);
@@ -638,10 +661,10 @@ describe('JudgementPanelBody: 판정 정정 (#176)', () => {
     ).toBeUndefined();
     expect(byTestId(html, 'market-judgement-pending-result')?.text).toBe('YES');
     expect(byTestId(html, 'market-judgement-pending-by')?.text).toBe('승인한이');
-    // Decided by any admin but its registrant: the base version's registrant may approve it.
+    // Any admin may approve it, its registrant and the base version's included.
     expect(isOff(html, 'market-judgement-approve')).toBe(false);
     expect(isOff(draw(correcting, REGISTRANT.id), 'market-judgement-approve')).toBe(false);
-    expect(isOff(draw(correcting, APPROVER.id), 'market-judgement-approve')).toBe(true);
+    expect(isOff(draw(correcting, APPROVER.id), 'market-judgement-approve')).toBe(false);
     expect(isOff(draw(correcting, APPROVER.id), 'market-judgement-retract')).toBe(false);
     expect(byTestId(html, 'market-judgement-pending-status')).toBeUndefined();
     // The current judgement stays on screen until the approval: the version it would replace.
@@ -727,7 +750,7 @@ describe('JudgementPanelBody: 판정 정정 (#176)', () => {
       '승인한이',
       formatKst(current.publishedAt),
       formatKst(current.disputeDeadline),
-      '1,440분',
+      '24시간',
     ]) {
       expect(rows, text).toContain(text);
     }
@@ -755,7 +778,7 @@ describe('JudgementPanelBody: 판정 정정 (#176)', () => {
 });
 
 describe('MarketJudgementPanel', () => {
-  it('draws nothing before the close, nor for a market judged before #152', () => {
+  it('draws nothing before the close, nor for a market cancelled without a judgement', () => {
     for (const status of ['draft', 'review', 'scheduled', 'open', 'paused'] as const) {
       expect(
         renderWithQueries(
@@ -764,11 +787,10 @@ describe('MarketJudgementPanel', () => {
         status,
       ).toBe('');
     }
-    // ADR-0046's one-admin 판정 left no judgement and no registration.
     expect(
       renderWithQueries(
         <MarketJudgementPanel
-          market={{ ...closed, status: 'settled', resolvedResult: 'YES' }}
+          market={{ ...closed, status: 'cancelled' }}
           readAt={AFTER_SCHEDULE}
         />,
       ),
@@ -802,7 +824,7 @@ describe('MarketJudgementPanel', () => {
     );
     // A dispute's 정정 등록 opens through the same path, and is hidden while the form is open.
     expect(panel).toContain(
-      "<MarketDisputes\n            market={market}\n            formOpen={isFormAction(action)}\n            onCorrect={() => open('correct')}\n          />",
+      "<MarketDisputes\n            market={market}\n            blocked={blocked}\n            formOpen={isFormAction(action)}\n            onCorrect={() => open('correct')}\n          />",
     );
     expect(panel).not.toContain("setAction('correct')");
   });
@@ -883,12 +905,14 @@ describe('JudgementRegisterForm', () => {
       resultPublishedAt: null,
       pausedAt: '2026-11-20T00:00:00.000Z',
       pausedBy: APPROVER,
+      notices: [],
       reviewResult: 'not_judgeable',
       endKind: 'early_closed',
       endedAt: '2026-11-21T00:00:00.000Z',
       endedBy: REGISTRANT,
+      endReason: '기존 규칙으로 판정할 수 없습니다.',
     };
-    const html = drawn({ ...late, pause: { history: [earlyClosed], pending: null, log: [] } });
+    const html = drawn({ ...late, pause: { history: [earlyClosed] } });
     expect(byTestId(html, 'market-judgement-form-void-only')?.text).toContain(
       copy.adminMarketJudgementVoidOnly,
     );

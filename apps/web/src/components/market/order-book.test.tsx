@@ -2,12 +2,18 @@ import { readFileSync } from 'node:fs';
 import { QueryClient, QueryObserver, focusManager, onlineManager } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
-import { type OrderBook, type OrderBookContract, type OrderBookLevel } from '@/lib/api';
+import { type Order, type OrderBook, type OrderBookContract, type OrderBookLevel } from '@/lib/api';
 import { formatContracts, formatPricePerContract } from '@/lib/market-admin';
 import { type BookSideKey } from '@/lib/order-book-view';
 import { applyBookSnapshot } from '@/lib/market-depth-live';
 import { MARKET_BOOK_KEY, marketBookKey, marketKey } from '@/lib/market-keys';
-import { INITIAL_ORDER_PANEL, type OrderTerms, orderTermsOf } from '@/lib/order-panel';
+import {
+  INITIAL_ORDER_PANEL,
+  type OrderPanelState,
+  type OrderTerms,
+  orderPanelReducer,
+  orderTermsOf,
+} from '@/lib/order-panel';
 import {
   type ListView,
   getQueryClient,
@@ -51,11 +57,13 @@ const NO: OrderBookContract = {
   bestAskCoin: 70,
   bestBidCoin: 40,
 };
-const BOOK: OrderBook = { marketId: ID, marketRejectReason: null, contracts: [YES, NO] };
+const READ = { readStartedAt: '2026-12-01T00:00:00.000Z', asOf: '2026-12-01T00:00:00.000Z' };
+const BOOK: OrderBook = { marketId: ID, ...READ, marketRejectReason: null, contracts: [YES, NO] };
 
 const EMPTY_SIDES = { asks: [], bids: [], bestAskCoin: null, bestBidCoin: null };
 const EMPTY: OrderBook = {
   marketId: ID,
+  ...READ,
   marketRejectReason: null,
   contracts: [
     { outcome: 'YES', ...EMPTY_SIDES },
@@ -156,13 +164,17 @@ describe('호가창 (#122)', () => {
   it('shows one native, non-submitting button per level and disables stale or blocked picks', () => {
     const picks = (html: string) =>
       byTagName(html, 'button').filter((button) =>
-        button.attributes['aria-label']?.endsWith(copy.marketBookLimitAction),
+        button.attributes['aria-label']?.endsWith('지정가로 입력'),
       );
     const html = draw(BOOK);
     const buttons = picks(html);
     expect(buttons.map((button) => button.text)).toEqual([price(60), price(30)]);
     expect(buttons.map((button) => button.attributes.type)).toEqual(['button', 'button']);
-    expect(buttons[0]?.attributes['aria-label']).toBe(`YES 매도호가 ${price(60)} 지정가로 입력`);
+    // Each row says what a press starts: an ask a buy, a bid a sale (plan 02 §6.1).
+    expect(buttons.map((button) => button.attributes['aria-label'])).toEqual([
+      `YES 매도호가 ${price(60)} 매수 지정가로 입력`,
+      `YES 매수호가 ${price(30)} 매도 지정가로 입력`,
+    ]);
     expect(buttons[0]?.attributes.disabled).toBeUndefined();
     expect(html).toContain(copy.marketBookLimitHint);
     for (const disabled of [draw(BOOK, { view: 'stale' }), draw(BOOK, { enabled: false })]) {
@@ -389,7 +401,11 @@ describe('public liquidity guidance (#461)', () => {
     const client = getQueryClient();
     const market = { id: ID, status: 'open' } as const;
     client.setQueryData(marketKey(ID), market);
-    client.setQueryData(marketBookKey(ID), { ...BOOK, asOf: '2026-09-07T00:00:00.000Z' });
+    client.setQueryData(marketBookKey(ID), {
+      ...BOOK,
+      readStartedAt: '2026-09-07T00:00:00.000Z',
+      asOf: '2026-09-07T00:00:00.000Z',
+    });
     const query = new QueryObserver<OrderBook>(client, {
       queryKey: marketBookKey(ID),
       queryFn: () => Promise.reject(new Error('refresh failed')),
@@ -579,6 +595,18 @@ describe('book and panel controls (#452)', () => {
     ] as const) {
       expect(bookPanelControls({ ...visitor, ...unavailable })).toEqual({ outcome: 'YES' });
     }
+  });
+
+  it('takes presses again once a result is left for the market', () => {
+    const result: OrderPanelState = {
+      ...INITIAL_ORDER_PANEL,
+      step: { name: 'result', order: {} as Order, replayed: false },
+    };
+    expect(bookPanelControls({ ...visitor, state: result })).toEqual({ outcome: 'YES' });
+    const back = orderPanelReducer(result, { type: 'backToMarket' });
+    const controls = bookPanelControls({ ...visitor, state: back });
+    expect(controls.onPrice).toBe(visitor.pickBookPrice);
+    expect(controls.onSelect).toBeDefined();
   });
 });
 

@@ -1,7 +1,18 @@
 'use client';
 
-import { Alert, Button, Card, DataList, Skeleton, Stack, Text } from '@chakra-ui/react';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  DataList,
+  Link as ChakraLink,
+  Skeleton,
+  Stack,
+  Text,
+} from '@chakra-ui/react';
 import { useQueryClient } from '@tanstack/react-query';
+import NextLink from 'next/link';
 import { useId, useRef, useState } from 'react';
 import { RefusalText } from '@/components/moderation/refusal-text';
 import { useFormatDateTime } from '@/components/time-zone/time-zone-provider';
@@ -40,7 +51,8 @@ import { LoadFailed } from '../portfolio';
  *   from being given (answers 2·7) and, when there is one, the 대기기간;
  * - when a request now would be refused, every reason with its numbers — the threshold, when the
  *   wait ends and when the period frees one (absolute, in the member's zone), the cap left against
- *   the amount — the account restriction's with its end and the way to 조치·신고 내역 (answers 8·9);
+ *   the amount — the account restriction's with its end and the way to 조치·신고 내역 (answers 8·9),
+ *   a waiting order's or a held contract's with the way to that list;
  * - '재지급 신청', on only when nothing refuses it; off, it points at the line that says why
  *   (`aria-describedby`: the reasons, or '준비 중'). Pressed, the re-grant is given in that request
  *   (answer 3) and the card says '재지급 X Coin을 받았습니다.' (role="status") — or, when the API
@@ -48,7 +60,10 @@ import { LoadFailed } from '../portfolio';
  *   received and that nothing more was given; the balance, the ledger and the status are read
  *   again. Refused, the card is drawn again from the status the refusing request read
  *   (REGRANT_NOT_ALLOWED's details) and says why under the button, announced (`regrantFailure`)
- *   — that line until a newer reading of the status says otherwise (`RegrantPressRefusal`).
+ *   — that line until a newer reading of the status says otherwise (`RegrantPressRefusal`). With
+ *   no word on what the request did, it says so and offers '다시 확인': the same request id again,
+ *   which answers a re-grant already given. That button does not ask the status, since a re-grant
+ *   that did land leaves it not eligible and 재지급 신청 off.
  *
  * The status is read again when the wait or the period's slot it names runs out on screen
  * (`useRegrantRereadAt`), and when the balance moves (`useRegrantFollowsBalance`). A read again
@@ -96,7 +111,7 @@ export function RegrantCard() {
  * `restricted` asks; its `restricted`, so an admin's restriction says its end too) — read only
  * while the status names one, so a wallet with no restriction asks nothing more.
  */
-export function RegrantPanel({ me, balance }: { me: Me; balance: string | undefined }) {
+function RegrantPanel({ me, balance }: { me: Me; balance: string | undefined }) {
   const accountId = me.id;
   const status = useRegrantStatus(accountId);
   const apply = useApplyRegrant();
@@ -113,6 +128,7 @@ export function RegrantPanel({ me, balance }: { me: Me; balance: string | undefi
   // Locked before anything renders: a second press in the same frame sends nothing (the request id
   // would be the same one, and the server grants it once — this spares the second request).
   const sending = useRef(false);
+  const outcomeRef = useRef<HTMLDivElement>(null);
 
   const view = listView(status);
   if (status.data === undefined) {
@@ -143,18 +159,33 @@ export function RegrantPanel({ me, balance }: { me: Me; balance: string | undefi
   // eligible). Nothing while it is on, or off only for a press in flight.
   const describedBy = !current.open ? notReadyId : refusals.length > 0 ? blockedId : undefined;
 
-  async function submit() {
-    if (sending.current || !canApplyRegrant(current)) return;
+  async function send() {
+    if (sending.current) return;
     sending.current = true;
-    setGranted(null);
-    setFailure(null);
     try {
       setGranted(await apply.mutateAsync({ expectedAccountId: accountId }));
+      setFailure(null);
     } catch (error) {
       // After the hook's onError: REGRANT_NOT_ALLOWED's details are the status's reading by now.
       setFailure(regrantPressFailure(error, format, regrantStatusReadAt(queryClient, accountId)));
     } finally {
       sending.current = false;
+    }
+  }
+
+  function submit() {
+    if (sending.current || !canApplyRegrant(current)) return;
+    setGranted(null);
+    setFailure(null);
+    void send();
+  }
+
+  /** The unknown outcome stays on screen until the answer takes its place, and the focus too. */
+  async function checkAgain() {
+    await send();
+    const at = document.activeElement;
+    if (at === document.body || outcomeRef.current?.contains(at)) {
+      outcomeRef.current?.focus({ preventScroll: true });
     }
   }
 
@@ -221,34 +252,52 @@ export function RegrantPanel({ me, balance }: { me: Me; balance: string | undefi
                   data-reason={line.reason}
                 >
                   <RefusalText message={line.message} restricted={line.restricted} />
+                  {line.link !== undefined && (
+                    <ChakraLink
+                      asChild
+                      color="brand.fg"
+                      display="flex"
+                      width="fit-content"
+                      minH={{ base: '44px', md: 'auto' }}
+                      mt="1"
+                    >
+                      <NextLink href={line.link.href} data-testid="regrant-refusal-link">
+                        {line.link.label}
+                      </NextLink>
+                    </ChakraLink>
+                  )}
                 </Alert.Description>
               ))}
             </Stack>
           </Alert.Content>
         </Alert.Root>
       )}
-      {granted !== null && (
-        <Alert.Root
-          status="success"
-          role="status"
-          data-testid={granted.replayed ? 'regrant-replayed' : 'regrant-granted'}
-        >
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{regrantResultText(granted, format)}</Alert.Description>
-          </Alert.Content>
-        </Alert.Root>
-      )}
-      <RegrantPressRefusal
-        failure={failure}
-        status={current}
-        statusUpdatedAt={status.dataUpdatedAt}
-      />
+      <Box ref={outcomeRef} tabIndex={-1} outline="none" _empty={{ display: 'none' }}>
+        {granted !== null && (
+          <Alert.Root
+            status="success"
+            role="status"
+            data-testid={granted.replayed ? 'regrant-replayed' : 'regrant-granted'}
+          >
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Description>{regrantResultText(granted, format)}</Alert.Description>
+            </Alert.Content>
+          </Alert.Root>
+        )}
+        <RegrantPressRefusal
+          failure={failure}
+          status={current}
+          statusUpdatedAt={status.dataUpdatedAt}
+          checking={apply.isPending}
+          onCheckAgain={() => void checkAgain()}
+        />
+      </Box>
       <Button
         alignSelf="flex-start"
         disabled={!canApply}
         loading={apply.isPending}
-        onClick={() => void submit()}
+        onClick={submit}
         aria-describedby={describedBy}
         data-testid="regrant-apply"
       >
@@ -265,16 +314,21 @@ export function RegrantPanel({ me, balance }: { me: Me; balance: string | undefi
  * anything else — the reasons above and the button follow that one — for good: the panel then
  * drops the press (`regrantFailureKept`). Any other stays until the next press. Its sentence is
  * said in full, as the closure's refusal says its reason (`account-closure.tsx`): the list above
- * is redrawn without an announcement.
+ * is redrawn without an announcement. An unknown outcome has '다시 확인' under its line, which keeps
+ * its keyboard place while the request is out (`checking`).
  */
 export function RegrantPressRefusal({
   failure,
   status,
   statusUpdatedAt,
+  checking,
+  onCheckAgain,
 }: {
   failure: RegrantPressFailure | null;
   status: RegrantStatus;
   statusUpdatedAt: number;
+  checking: boolean;
+  onCheckAgain: () => void;
 }) {
   const format = useFormatDateTime();
   const refusal = regrantFailureShown(failure, status, statusUpdatedAt, format);
@@ -286,6 +340,20 @@ export function RegrantPressRefusal({
         <Alert.Description>
           <RefusalText message={refusal.message} restricted={refusal.restricted} />
         </Alert.Description>
+        {failure?.unknown === true && (
+          <Button
+            alignSelf="flex-start"
+            size="sm"
+            minH={{ base: '44px', md: '9' }}
+            variant="outline"
+            aria-disabled={checking || undefined}
+            aria-busy={checking || undefined}
+            onClick={onCheckAgain}
+            data-testid="regrant-check-again"
+          >
+            {copy.regrantCheckAgain}
+          </Button>
+        )}
       </Alert.Content>
     </Alert.Root>
   );

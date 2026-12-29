@@ -78,7 +78,7 @@ describe('order panel drawing (결정 2-23)', () => {
 
   it('keeps a restriction’s end unbroken in the account line and the refusal card', () => {
     expect(fn(accountLine, 'RestrictedText')).toContain('whiteSpace="nowrap"');
-    // The account line is `AccountBlockLine` since #67 (ADR-0142), MY's holdings draw it too.
+    // The account line is `AccountBlockLine` (ADR-0142), which MY's holdings draw too.
     expect(fn(panel, 'AccountLine')).toContain('<AccountBlockLine');
     expect(fn(accountLine, 'AccountBlockLine')).toContain('<RestrictedText');
     expect(fn(result, 'OrderErrorCard')).toContain('<RestrictedText');

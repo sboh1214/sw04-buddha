@@ -49,12 +49,6 @@ describe('TradeRow', () => {
     ).toBe(`${MINUS_SIGN}30 Coin`);
   });
 
-  it('writes a dash for a sell with no record, never 0', () => {
-    expect(
-      byTestId(row({ ...SELL, realizedPnlCoin: null }), 'market-my-trade-realized')?.text,
-    ).toBe('—');
-  });
-
   it('has no 실현 손익 on a buy line', () => {
     const html = row({ ...SELL, side: 'buy', realizedPnlCoin: null });
     expect(byTestId(html, `market-my-trade-${SELL.id}`)).toBeDefined();

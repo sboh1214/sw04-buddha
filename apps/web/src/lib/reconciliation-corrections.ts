@@ -50,8 +50,7 @@ export function correctionRequestState(
   return {
     pending,
     own,
-    canApprove: pending && operatorId !== undefined && !own,
-    canReject: pending && operatorId !== undefined && !own,
+    canDecide: pending && operatorId !== undefined,
     canRetract: pending && own,
   };
 }
@@ -77,6 +76,9 @@ export function correctionFailure(error: unknown): { message: string; close: boo
     insufficient_treasury: copy.reconciliationCorrectionTreasuryWait,
     unsupported: copy.reconciliationCorrectionNotEligible,
     pending: copy.reconciliationCorrectionPending,
+    decided: copy.errApprovalDecided,
+    retracted: copy.errApprovalRetracted,
+    not_requester: copy.errApprovalNotRequester,
   };
   if (reason !== undefined && messages[reason]) return { message: messages[reason], close: false };
   return reconciliationFailure(error);

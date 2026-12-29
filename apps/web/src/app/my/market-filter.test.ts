@@ -4,10 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { SRC } from '@/test/screen-text';
 
 /**
- * MY's market filter (#124's, ADR-0143 결정 6; shared since #69, ADR-0144 결정 2-9): the control
- * needs the app router's screens around it, which this node-only runner does not mount, so the
- * wiring is read off the source. What it pins — moved here from the history screen's test when
- * the control left that screen: the picker closes whichever way a market got set, and after a
+ * MY's market filter (ADR-0143 결정 6, shared with the wallet by ADR-0144 결정 2-9): the control needs
+ * the app router's screens around it, which this node-only runner does not mount, so the wiring is
+ * read off the source. What it pins: the picker closes whichever way a market got set, and after a
  * pick or a clear made on this screen the control that replaced the removed one takes focus (it
  * would fall to the page otherwise). The screen's own push is `onChange`.
  */

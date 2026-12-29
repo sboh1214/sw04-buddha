@@ -80,10 +80,11 @@ const judgement = (
   longDelayDeadline: '2026-12-05T03:00:00.000Z',
   longDelayReached: false,
   delayed: true,
+  conflicted: false,
   ...fields,
 });
 
-/** 운영 대기열 as drawn (#145, ADR-0163): the screen, its three lists and their rows. */
+/** 운영 대기열 as drawn (#145, ADR-0163): the screen, its lists and their rows. */
 describe('AdminOperations', () => {
   it('draws the intro, the links to 검수 대기 and 이의 접수, the tabs and 마감 예정’s windows', () => {
     const html = renderWithQueries(
@@ -109,6 +110,9 @@ describe('AdminOperations', () => {
     expect(testIdsStartingWith(html, 'admin-operations-list-')).toEqual([
       'admin-operations-list-closing',
       'admin-operations-list-judgements',
+      'admin-operations-list-approvals',
+      'admin-operations-list-incidents',
+      'admin-operations-list-supplements',
       'admin-operations-list-failures',
     ]);
     const tab = (list: string) => byTestId(html, `admin-operations-list-${list}`)?.attributes;
@@ -116,6 +120,9 @@ describe('AdminOperations', () => {
     expect(tab('closing')?.href).toBe('/admin/operations');
     expect(tab('judgements')?.['aria-current']).toBeUndefined();
     expect(tab('judgements')?.href).toBe('/admin/operations?list=judgements');
+    expect(tab('approvals')?.href).toBe('/admin/operations?list=approvals');
+    expect(tab('incidents')?.href).toBe('/admin/operations?list=incidents');
+    expect(tab('supplements')?.href).toBe('/admin/operations?list=supplements');
     expect(tab('failures')?.href).toBe('/admin/operations?list=failures');
     expect(byTestId(html, 'admin-operations-within')?.text).toContain(copy.adminOperationsWithin);
     expect(
@@ -182,7 +189,7 @@ describe('마감 예정 (145-1)', () => {
         pages(
           [
             closing(FIRST, { overdue: true, closeAt: '2026-11-23T02:00:00.000Z' }),
-            closing(SECOND, { status: 'paused', scheduledJudgementAt: null }),
+            closing(SECOND, { status: 'paused' }),
           ],
           'c1',
         ),
@@ -212,11 +219,10 @@ describe('마감 예정 (145-1)', () => {
     expect(byTestId(html, `admin-operations-closing-link-${FIRST}`)?.attributes.href).toBe(
       `/admin/markets/${FIRST}`,
     );
-    // PAUSED is listed too (145-3: no list of its own), with no scheduled judgement as '—'.
+    // PAUSED is listed too (145-3: no list of its own), with its own scheduled judgement.
     const second = byTestId(html, `admin-operations-closing-${SECOND}`);
     expect(second?.attributes['data-overdue']).toBe('false');
     expect(second?.text).toContain(copy.marketStatusPaused);
-    expect(second?.text).toContain('—');
     expect(byTestId(html, `admin-operations-closing-overdue-${SECOND}`)).toBeUndefined();
     expect(byTestId(html, 'admin-operations-closing-more')?.text).toBe(copy.loadMore);
   });
@@ -263,6 +269,7 @@ describe('판정 대기·지연 (145-2, 145-11, 145-17)', () => {
       correctionPending: true,
       judgementRequestId: REQUEST,
       longDelayReached: false,
+      conflicted: true,
     }),
   ];
   const html = renderWithQueries(<OperationsJudgements filter="all" />, [
@@ -293,16 +300,21 @@ describe('판정 대기·지연 (145-2, 145-11, 145-17)', () => {
     expect(byTestId(html, `${prefix}-link-${FIRST}`)?.attributes.href).toBe(
       `/admin/markets/${FIRST}`,
     );
-    // Approval stays where it is (145-2): a waiting registration and a correction link to it, a
-    // holding dispute to 이의 접수.
+    // '이해충돌로 판정 불가' on a market the admin on screen may not judge (#143).
+    expect(byTestId(html, `${prefix}-blocked-${FIRST}`)).toBeUndefined();
+    expect(byTestId(html, `${prefix}-blocked-${THIRD}`)?.text).toBe(
+      copy.marketConflictBlockedBadge,
+    );
+    // Approval stays where it is (145-2): a waiting registration and a correction link to the
+    // market's 판정 panel, a holding dispute to 이의 접수.
     expect(byTestId(html, `${prefix}-to-approvals-${FIRST}`)).toBeUndefined();
     expect(byTestId(html, `${prefix}-to-approvals-${SECOND}`)).toEqual({
       attributes: expect.objectContaining({
-        href: '/admin/markets/reviews#market-judgements',
+        href: `/admin/markets/${SECOND}#market-judgement`,
       }) as unknown,
       text: copy.adminOperationsToApprovals,
     });
-    expect(byTestId(html, `${prefix}-to-approvals-${THIRD}`)?.text).toBe('판정 승인 대기로');
+    expect(byTestId(html, `${prefix}-to-approvals-${THIRD}`)?.text).toBe('승인하러 가기');
     expect(byTestId(html, `${prefix}-to-disputes-${THIRD}`)).toEqual({
       attributes: expect.objectContaining({ href: '/admin/disputes' }) as unknown,
       text: copy.adminOperationsToDisputes,
@@ -334,18 +346,6 @@ describe('판정 대기·지연 (145-2, 145-11, 145-17)', () => {
     );
     expect(byTestId(html, `${prefix}-long-delay-reached-${SECOND}`)).toBeUndefined();
     expect(byTestId(html, `${prefix}-long-delay-${THIRD}`)?.text).toBe('—');
-    // No scheduled judgement (a pre-#22 market): '—', never delayed by the server.
-    const undated = renderWithQueries(<OperationsJudgements filter="all" />, [
-      [
-        adminOperationsJudgementsKey('all'),
-        pages([
-          judgement(FIRST, { scheduledJudgementAt: null, longDelayDeadline: null, delayed: false }),
-        ]),
-      ],
-    ]);
-    expect(byTestId(undated, `${prefix}-scheduled-${FIRST}`)?.text).toBe('—');
-    expect(byTestId(undated, `${prefix}-long-delay-${FIRST}`)?.text).toBe('—');
-    expect(byTestId(undated, `${prefix}-delayed-${FIRST}`)).toBeUndefined();
   });
 });
 

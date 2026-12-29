@@ -134,10 +134,6 @@ describe('the 판정 지연 기록 section (#142)', () => {
     expect(judgementDelayUnavailable({ ...closed, judgementDelayed: true }, SCHEDULED - 1)).toBe(
       null,
     );
-    // Opened before #22: never.
-    expect(judgementDelayUnavailable({ ...closed, scheduledJudgementAt: null }, SCHEDULED)).toBe(
-      'unscheduled',
-    );
     // PROVISIONAL: held, from the 이의 기한 on; not before, and not with nothing holding it.
     const deadline = Date.parse(DEADLINE);
     expect(judgementDelayUnavailable(held, deadline - 1)).toBe('unheld');
@@ -162,7 +158,6 @@ describe('the 판정 지연 기록 section (#142)', () => {
       ),
     ).toBeNull();
     expect(JUDGEMENT_DELAY_UNAVAILABLE_NOTE).toEqual({
-      unscheduled: copy.adminMarketJudgementDelayUnscheduled,
       early: copy.adminMarketJudgementDelayEarly,
       unheld: copy.adminMarketJudgementDelayUnheld,
     });

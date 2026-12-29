@@ -9,11 +9,11 @@ import { copy } from '@/copy';
 import { ADMIN_RECONCILIATION_KEY, applyReconciliationWrite } from '@/hooks/use-reconciliation';
 import { useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
+import { nicknameShown } from '@/lib/account-closure';
 import { api, unwrap, type ReconciliationHoldDetail, type ReconciliationRun } from '@/lib/api';
 import { revertDraft } from '@/lib/market-review';
 import {
   type ReconciliationInputKind,
-  type RecoveryAction,
   reconciliationFailure,
   reconciliationRecoveryState,
   reconciliationTargetDraft,
@@ -144,117 +144,68 @@ export function RunReconciliationDialog({
   );
 }
 
-const actionCopy = {
-  request: [copy.reconciliationRequest, copy.reconciliationRequestBody],
-  approve: [copy.reconciliationApprove, copy.reconciliationApproveBody],
-  reject: [copy.reconciliationReject, copy.reconciliationRejectBody],
-  retract: [copy.reconciliationRetract, copy.reconciliationRetractBody],
-} as const;
-
+/** Rechecks the held target and, only when it passes, releases the hold in the same step. `opened`
+ * is the hold the operator read; `current` is the list's row now, gone once the hold is over. */
 export function ReconciliationRecoveryDialog({
-  detail,
-  action,
+  opened,
+  current,
   onClose,
 }: {
-  detail: ReconciliationHoldDetail;
-  action: RecoveryAction;
+  opened: ReconciliationHoldDetail;
+  current: ReconciliationHoldDetail | undefined;
   onClose: () => void;
 }) {
   const operatorId = useOperatorId();
-  const state = reconciliationRecoveryState(detail, operatorId);
-  const [pinned] = useState(() => ({
-    holdId: detail.hold.id,
-    failureResultId: detail.hold.failureResultId,
-    request: state.pending,
-  }));
   const changed =
-    detail.hold.id !== pinned.holdId ||
-    (action === 'request'
-      ? detail.hold.failureResultId !== pinned.failureResultId
-      : state.pending?.id !== pinned.request?.id);
-  const allowed =
-    action === 'request'
-      ? state.canRequest
-      : action === 'approve'
-        ? state.canApprove
-        : action === 'reject'
-          ? state.canReject
-          : state.canRetract;
+    current === undefined ||
+    current.hold.failureResultId !== opened.hold.failureResultId ||
+    (operatorId !== undefined && !reconciliationRecoveryState(current, operatorId).canRecover);
   const [reason, setReason] = useState('');
   const draft = revertDraft(reason);
-  const needsReason = action !== 'retract';
-  const [title, body] = actionCopy[action];
   const { mutation, refusal } = useReconciliationWrite(async ({ by }: { by: string }) => {
-    const path = { holdId: pinned.holdId, requestId: pinned.request?.id ?? '' };
-    let result;
-    if (action === 'request') {
-      result = await api.POST('/api/v1/admin/reconciliation/holds/{holdId}/recovery-requests', {
-        params: { path: { holdId: pinned.holdId } },
+    const fresh = unwrap(
+      await api.POST('/api/v1/admin/reconciliation/holds/{holdId}/recover', {
+        params: { path: { holdId: opened.hold.id } },
         body: {
           expectedAccountId: by,
-          failureResultId: pinned.failureResultId,
+          failureResultId: opened.hold.failureResultId,
           reason: draft.reason,
         },
-      });
-    } else if (action === 'approve') {
-      result = await api.POST(
-        '/api/v1/admin/reconciliation/holds/{holdId}/recovery-requests/{requestId}/approve',
-        {
-          params: { path },
-          body: { expectedAccountId: by, reason: draft.reason },
-        },
-      );
-    } else if (action === 'reject') {
-      result = await api.POST(
-        '/api/v1/admin/reconciliation/holds/{holdId}/recovery-requests/{requestId}/reject',
-        {
-          params: { path },
-          body: { expectedAccountId: by, reason: draft.reason },
-        },
-      );
-    } else {
-      result = await api.POST(
-        '/api/v1/admin/reconciliation/holds/{holdId}/recovery-requests/{requestId}/retract',
-        {
-          params: { path },
-          body: { expectedAccountId: by },
-        },
-      );
-    }
-    const fresh = unwrap(result).data;
-    toaster.create({ type: 'success', title: copy.reconciliationSaved });
+      }),
+    ).data;
+    toaster.create({ type: 'success', title: copy.reconciliationRecoverSaved });
     return fresh;
   }, onClose);
   return (
     <ReviewDialogShell
-      testId={`reconciliation-${action}-dialog`}
-      title={title}
-      body={body}
-      confirmLabel={title}
+      testId="reconciliation-recover-dialog"
+      title={copy.reconciliationRecover}
+      body={copy.reconciliationRecoverBody}
+      confirmLabel={copy.reconciliationRecover}
       pending={mutation.isPending}
-      confirmDisabled={!allowed || changed || (needsReason && !draft.ready)}
-      refusal={refusal ?? (changed ? copy.reconciliationChanged : null)}
+      confirmDisabled={operatorId === undefined || changed || !draft.ready}
+      refusal={refusal ?? (changed && !mutation.isPending ? copy.reconciliationChanged : null)}
       onClose={onClose}
       onConfirm={() => {
         if (operatorId !== undefined) mutation.mutate({ by: operatorId });
       }}
     >
-      {pinned.request && (
-        <Text whiteSpace="pre-wrap" wordBreak="break-word">
-          {pinned.request.reason}
-        </Text>
-      )}
-      {needsReason && (
-        <ReasonField
-          testId="reconciliation-reason"
-          label={copy.reconciliationReason}
-          hint={copy.reconciliationReasonHint}
-          value={reason}
-          onChange={setReason}
-          error={null}
-          disabled={mutation.isPending}
-        />
-      )}
+      <Text fontWeight="semibold" wordBreak="break-word">
+        {opened.market
+          ? opened.market.title
+          : opened.user
+            ? nicknameShown(opened.user.nickname)
+            : opened.hold.targetKey}
+      </Text>
+      <ReasonField
+        testId="reconciliation-reason"
+        label={copy.reconciliationReason}
+        hint={copy.reconciliationReasonHint}
+        value={reason}
+        onChange={setReason}
+        error={null}
+        disabled={mutation.isPending}
+      />
     </ReviewDialogShell>
   );
 }

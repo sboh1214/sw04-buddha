@@ -26,8 +26,8 @@ export function retryMissingProfile(
  * would flash a failure on a perfectly good logout, and a client that has no session at all
  * would get a retry button that can never load anything (the query is disabled).
  *
- * Under `components/` since #124 (ADR-0143; ADR-0142 결과 3 '모듈 층'): MY's lists, the history's
- * and the detail's 내 포지션 draw it too, and a component never imports from `app/`.
+ * Under `components/` (ADR-0143; ADR-0142 결과 3 '모듈 층'): MY's lists, the history's and the detail's
+ * 내 포지션 draw it too, and a component never imports from `app/`.
  *
  * Deliberately no `role="alert"`: the cards that need the profile — the password card too, since
  * ADR-0091 — mount this at once, so an assertive live region would announce the same sentence

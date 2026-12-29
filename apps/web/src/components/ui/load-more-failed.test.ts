@@ -8,7 +8,7 @@ import { SRC, screenSources } from '@/test/screen-text';
  * 토론, the community list, the comments, the home's, the search's, 관련 시장's and a theme's
  * market grid, the theme list and a theme's results (#81), MY's lists (조치·신고 내역's two too,
  * #50), the admin lists (the report queue and the action log too, #50, #187's review list of
- * repeated links, its rows and a row's entries, #139's account restriction requests, #184's
+ * repeated links, its rows and a row's entries, #184's
  * retention records, #81's themes and a theme's market picker, and #77's proposals and a proposal's
  * market picker), MY's 내 제안 (#77), MY › 알림 (#53) and the market picker (the write screen's and the
  * community list's market filter) — each draws `LoadMoreFailed` first in its 더 보기 button's own
@@ -143,20 +143,13 @@ describe('the notice above a 더 보기 that failed', () => {
         'app/admin/markets/[id]/market-judgement-compensation-recipients.tsx',
         'app/admin/markets/[id]/market-maker-controls.tsx',
         'app/admin/markets/admin-markets.tsx',
-        // 검수 대기 (#78, ADR-0099), 규칙 보충 대기 (#80, ADR-0101), 일시 중단 결정 대기 (#114,
-        // ADR-0102), 판정 승인 대기 (#152, ADR-0103) and 시장 취소 대기 (#20, ADR-0117)
-        'app/admin/markets/reviews/admin-market-cancel-requests.tsx',
-        'app/admin/markets/reviews/admin-market-judgement-incidents.tsx',
-        'app/admin/markets/reviews/admin-market-judgements.tsx',
-        'app/admin/markets/reviews/admin-market-pause-decisions.tsx',
+        // 검수 대기 (#78, ADR-0099)
         'app/admin/markets/reviews/admin-market-reviews.tsx',
-        'app/admin/markets/reviews/admin-market-supplements.tsx',
-        'app/admin/moderation/account-restriction-requests/admin-account-requests.tsx',
         'app/admin/moderation/actions/admin-moderation-actions.tsx',
         'app/admin/moderation/link-flags/admin-link-flags.tsx',
         'app/admin/notices/admin-notices.tsx',
         'app/admin/notices/notice-history.tsx',
-        // 운영 대기열 (#145, ADR-0163): the frame its three lists share
+        // 운영 대기열 (#145, ADR-0163): the frame its lists share
         'app/admin/operations/operations-queue.tsx',
         'app/admin/payments/admin-payments.tsx',
         'app/admin/proposals/[id]/market-picker.tsx',
@@ -263,18 +256,12 @@ describe('the notice above a 더 보기 that failed', () => {
     // The walk found the hooks of the lists that page outside a screen's own `useInfiniteQuery`.
     expect(pagedHooks).toEqual(
       [
-        'useAdminAccountRequests',
         // 관리자 알림 (#397, ADR-0218)
         'useAdminAlerts',
         'useAdminGrantCandidates',
         'useAdminJudgementCompensationRecipients',
-        'useAdminMarketCancelRequests',
         'useAdminMarketDisputes',
-        'useAdminMarketJudgementIncidents',
-        'useAdminMarketJudgements',
-        'useAdminMarketPauseDecisions',
         'useAdminMarketReviews',
-        'useAdminMarketSupplements',
         'useAdminModerationActions',
         'useAdminNoticeActions',
         'useAdminNoticeRevisions',
@@ -286,8 +273,7 @@ describe('the notice above a 더 보기 that failed', () => {
         'useAdminReportQueue',
         'useAdminRoleChanges',
         'useAdminThemes',
-        'useClassificationHistory',
-        'useClassificationRequests',
+        'useClassifications',
         'useComments',
         'useCommunityPosts',
         'useCorrectionRequests',
@@ -312,7 +298,6 @@ describe('the notice above a 더 보기 that failed', () => {
         'useReconciliationHolds',
         'useReconciliationResults',
         'useRelatedMarkets',
-        'useReleaseSettingChangeRequests',
         'useReleaseSettingChanges',
         'useRetentionPurges',
         'useSettlementHistory',
@@ -320,9 +305,7 @@ describe('the notice above a 더 보기 that failed', () => {
         'useThemeMarkets',
         'useThemeResults',
         'useTreasuryHistory',
-        'useTreasuryRequests',
         'useMarketMakerMetricsList',
-        'useMarketMakerControlRequests',
         'useMarketMakerControlHistory',
         'useWatchlist',
       ].sort(),

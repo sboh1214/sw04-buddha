@@ -1,7 +1,18 @@
 'use client';
 
-import { Alert, Button, Card, Checkbox, Heading, Skeleton, Stack, Text } from '@chakra-ui/react';
+import {
+  Alert,
+  Button,
+  Card,
+  Link as ChakraLink,
+  Checkbox,
+  Heading,
+  Skeleton,
+  Stack,
+  Text,
+} from '@chakra-ui/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import NextLink from 'next/link';
 import { useState } from 'react';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
@@ -58,6 +69,28 @@ export function NoConflictConfirmation({
         <Checkbox.Label>{copy.marketConflictConfirm}</Checkbox.Label>
       </Checkbox.Root>
     </Stack>
+  );
+}
+
+/**
+ * The judging panels' blocked state (#143): the admin on screen has an interest in this market, so
+ * may not judge it — an admin without one is needed, whom `/admin/admins` adds.
+ */
+export function JudgingBlocked({ testId }: { testId: string }) {
+  return (
+    <Alert.Root status="error" role="status" data-testid={testId}>
+      <Alert.Indicator />
+      <Alert.Content>
+        <Alert.Description>
+          {copy.marketConflictBlocked}{' '}
+          <ChakraLink asChild colorPalette="brand" color="colorPalette.fg">
+            <NextLink href="/admin/admins" data-testid={`${testId}-link`}>
+              {copy.marketConflictBlockedLink}
+            </NextLink>
+          </ChakraLink>
+        </Alert.Description>
+      </Alert.Content>
+    </Alert.Root>
   );
 }
 

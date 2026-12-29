@@ -1,5 +1,5 @@
 import { copy } from '@/copy';
-import { type MarketSummary } from './api';
+import { type MarketCardRow, type MarketSummary } from './api';
 import { CLOSING_SOON_MS, formatNoPrice, formatYesPrice } from './market-admin';
 
 /** M15-D11, D28: exactly 24 elapsed hours from the actual opening. */
@@ -52,9 +52,8 @@ export function cardChangeWait(
  * Nothing here is domain maths in PLAN 11.5's sense: `lastPrice` is the last fill's price as the
  * API sends it (1..99, `priceSchema`), and the two rows are that number and its complement. The
  * NO row is a display complement (ADR-0061 decision 1, item 2): YES and NO on one card add up
- * to 100, while what a NO contract costs is what the order book offers, never this. The card
- * once printed Kalshi's payout multiple ("1.59x") beside each row; it no longer does (O-21 in
- * ADR-0047, ADR-0062).
+ * to 100, while what a NO contract costs is what the order book offers, never this. The card prints
+ * no payout multiple (O-21 in ADR-0047, ADR-0062).
  */
 
 /** One of the tile's two rows: YES first, NO second, as `outcomeRows` orders them. */
@@ -144,10 +143,10 @@ export function lastFillLine(market: Pick<MarketSummary, 'lastFillAt'>): string 
  * the market is 개장 예정, by its status alone — one whose scheduled time has passed and which the
  * worker has not opened yet (a close already passed, a held ledger, a few seconds' lag) still
  * says it, as the detail's rules show the time until the open (ADR-0098). Null in every other
- * status, and on a market made before #22, which has none: nothing stands in for it.
+ * status.
  */
 export function opensAtLine(
-  market: Pick<MarketSummary, 'status' | 'scheduledOpenAt'>,
+  market: Pick<MarketCardRow, 'status' | 'scheduledOpenAt'>,
 ): string | null {
   return market.status === 'scheduled' ? market.scheduledOpenAt : null;
 }
@@ -155,8 +154,8 @@ export function opensAtLine(
 /**
  * What the card's close line holds (#61, ADR-0136; ADR-0135 결과 4): the countdown, which reads
  * 마감됨 once a market has closed or was cancelled after its open (ADR-0062 decision 2), or
- * nothing for a market cancelled before it ever opened (`openAt` null, the two-admin cancel of a
- * 개장 예정 market, #20) — it had no trading to close. The card keeps the line's height either way.
+ * nothing for a market cancelled before it ever opened (`openAt` null, an admin's cancel of a 개장
+ * 예정 market, #20) — it had no trading to close. The card keeps the line's height either way.
  */
 export function closeLineKind(
   market: Pick<MarketSummary, 'status' | 'openAt'>,

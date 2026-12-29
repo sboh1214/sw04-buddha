@@ -53,9 +53,9 @@ import { type CachedSeries, joinSeries } from './ticks';
 
 /**
  * A write refused with RESTRICTED (#185, ADR-0082; #139, ADR-0085) means a writing or an account
- * restriction stands — maybe one an operator gave, or another admin approved, while the page was
- * open — so the member's restrictions are read again and the banner on the page (`SanctionBanner`:
- * MY 요약, 글쓰기, MY 설정) says them with their ends, and their actions too, for 조치·신고 내역.
+ * restriction stands — maybe one an operator gave while the page was open — so the member's
+ * restrictions are read again and the banner on the page (`SanctionBanner`: MY 요약, 글쓰기, MY
+ * 설정) says them with their ends, and their actions too, for 조치·신고 내역.
  * Nothing for any other answer. `active` only, as every invalidation here: an unmounted list just
  * goes stale.
  *
@@ -246,21 +246,21 @@ function makeQueryClient() {
       ),
   });
   // The same duty for the account's own rows, and for the same reason: `applyPositionEvent`
-  // orders `user:position` events by `version`, but a `GET /me/positions` answer went in raw,
-  // so a fetch that left before another tab's trade landed after the event and rolled the row
-  // back — a stale 내 포지션 on the detail and stale 평가손익 in MY, with nothing
-  // scheduled to correct either. `['positions']` covers `['positions', 'open']` and
-  // `['positions', 'settled']` by prefix and never reaches `['orders']`.
+  // orders `user:position` events by `version`, but a `GET /me/positions` answer put in raw, from a
+  // fetch that left before another tab's trade, would land after the event and roll the row back —
+  // a stale 내 포지션 on the detail and stale 평가손익 in MY, with nothing scheduled to correct either.
+  // `['positions']` covers `['positions', 'open']` and `['positions', 'settled']` by prefix and
+  // never reaches `['orders']`.
   client.setQueryDefaults(POSITIONS_KEY, {
     structuralSharing: (held, incoming) =>
       replaceEqualDeep(held, joinPositions(held as Position[] | undefined, incoming as Position[])),
   });
-  // And the chart's series, for the third time and the same reason: `appendTickToSeries` orders
-  // the socket's ticks by `ts`, but a REST answer went in raw, so a refetch that left before a
-  // trade pulled the right edge back to the old probability — while the header, which has
-  // `joinMarket` above, kept the new one. Two readings of one trade, disagreeing on one screen.
-  // Ordering here is by `tradeCount`, like the three joins above; it was briefly the answer's
-  // own clock, which is not a watermark over committed rows (ticks.ts says why).
+  // And the chart's series, for the third time and the same reason: `appendTickToSeries` orders the
+  // socket's ticks by `ts`, but a REST answer put in raw, from a refetch that left before a trade,
+  // would pull the right edge back to the old probability — while the header, which has
+  // `joinMarket` above, keeps the new one. Two readings of one trade, disagreeing on one screen.
+  // Ordering here is by `tradeCount`, like the three joins above, and not by the answer's own
+  // clock, which is not a watermark over committed rows (ticks.ts says why).
   client.setQueryDefaults(TICKS_KEY, {
     structuralSharing: (held, incoming) =>
       replaceEqualDeep(
@@ -631,14 +631,14 @@ function isMoreFailure(error: unknown): boolean {
  * A 더 보기 that failed and is not being asked again: what every 더 보기 list says above its button
  * (owner decision 2026-10-20 7, ADR-0075), through `LoadMoreFailed` (components/ui/load-more-failed.tsx).
  *
- * `listView` and `listSection` never see it — TanStack leaves `isRefetchError` false for it — so a
- * 더 보기 that failed used to stop spinning and say nothing: the screen as it was before the press,
- * nothing for a screen reader. The rows stay (they are real), 더 보기 stays to ask again, and while
- * it is being asked again (`isFetchingNextPage`) the notice is withdrawn, to come back if it fails
- * again. It stays through a cache write (`failureReason` is still the marked error), and goes while
- * a refetch runs (which clears `failureReason`) and with the page that comes: a refetch that lands
- * re-reads the pages held, a 더 보기 that lands brings the next. `isFetchNextPageError` is kept beside
- * the mark so a list on a client without the mark still says it at once.
+ * `listView` and `listSection` never see it — TanStack leaves `isRefetchError` false for it — so
+ * without this notice a 더 보기 that failed would stop spinning and say nothing, on the screen or to a
+ * screen reader. The rows stay (they are real), 더 보기 stays to ask again, and while it is being
+ * asked again (`isFetchingNextPage`) the notice is withdrawn, to come back if it fails again. It
+ * stays through a cache write (`failureReason` is still the marked error), and goes while a refetch
+ * runs (which clears `failureReason`) and with the page that comes: a refetch that lands re-reads
+ * the pages held, a 더 보기 that lands brings the next. `isFetchNextPageError` is kept beside the mark
+ * so a list on a client without the mark still says it at once.
  */
 export function moreFailed(query: {
   isFetchNextPageError: boolean;
@@ -725,10 +725,9 @@ export type ProfileView = 'pending' | 'signedOut' | 'failed' | 'ready';
  *
  * Among those, `pending` comes first and includes `isFetching`, and both halves are
  * load-bearing. `useSession` pins `isPending` through hydration, so a bare `!isLoggedIn` would
- * flash a sign-in prompt on every single load — an always-on regression worse than the bug. And
- * the tab that signs out clears `['me']` while better-auth's atom still holds the old session,
- * which without `isFetching` flashed a false error on every ordinary logout (recorded in
- * DECISIONS.md, M1 PR #2 round 3, reproduced 3/3).
+ * flash a sign-in prompt on every single load. And the tab that signs out clears `['me']` while
+ * better-auth's atom still holds the old session, which without `isFetching` flashes a false error
+ * on every ordinary logout.
  *
  * `failed` therefore keeps its honest meaning and only that: signed in, settled, and the profile
  * really did not arrive.

@@ -5,12 +5,12 @@ import { api, isApiError, isForAnotherAccount, type SignupAllowlist, unwrap } fr
 import { useSession } from '@/lib/use-session';
 
 /**
- * 가입 허용 목록 (#330, ADR-0174). Under the `admin` root (`PRIVATE_QUERY_ROOTS`): the list, its
- * summary and the clear that waits are one answer, and every write answers the list as it left it.
+ * 가입 허용 목록 (#330, ADR-0174). Under the `admin` root (`PRIVATE_QUERY_ROOTS`): the list and its
+ * summary are one answer, and every write answers the list as it left it.
  */
 export const SIGNUP_ALLOWLIST_KEY = ['admin', 'signup-allowlist'] as const;
 
-/** `GET /admin/signup-allowlist`: the entries, the summary #149 reads and the waiting clear. */
+/** `GET /admin/signup-allowlist`: the entries and the summary #149 reads. */
 export function useSignupAllowlist() {
   return useQuery({
     queryKey: SIGNUP_ALLOWLIST_KEY,
@@ -70,61 +70,13 @@ export function useRemoveSignupAllowlist() {
   });
 }
 
-/** `POST /admin/signup-allowlist/clear-requests`: ask another admin to empty the list. */
-export function useRequestSignupAllowlistClear() {
+/** `POST /admin/signup-allowlist/clear`: every entry goes, with a reason and the typed phrase. */
+export function useClearSignupAllowlist() {
   const { settle, onError } = useAllowlistWrite();
   return useMutation({
     mutationFn: async (body: Operator & { reason: string; confirmation: string }) =>
-      unwrap(await api.POST('/api/v1/admin/signup-allowlist/clear-requests', { body })).data,
-    onSuccess: (result) => settle(result.allowlist),
-    onError,
-  });
-}
-
-export interface ClearDecisionVariables extends Operator {
-  requestId: string;
-  decision: 'approve' | 'reject';
-  reason: string;
-}
-
-/** Another admin's approval (every entry goes) or 반려 of the waiting clear. */
-export function useDecideSignupAllowlistClear() {
-  const { settle, onError } = useAllowlistWrite();
-  return useMutation({
-    mutationFn: async ({
-      requestId,
-      decision,
-      reason,
-      expectedAccountId,
-    }: ClearDecisionVariables) =>
-      unwrap(
-        decision === 'approve'
-          ? await api.POST('/api/v1/admin/signup-allowlist/clear-requests/{requestId}/approve', {
-              params: { path: { requestId } },
-              body: { reason, expectedAccountId },
-            })
-          : await api.POST('/api/v1/admin/signup-allowlist/clear-requests/{requestId}/reject', {
-              params: { path: { requestId } },
-              body: { reason, expectedAccountId },
-            }),
-      ).data,
-    onSuccess: (result) => settle(result.allowlist),
-    onError,
-  });
-}
-
-/** Its requester's retraction of the waiting clear. */
-export function useRetractSignupAllowlistClear() {
-  const { settle, onError } = useAllowlistWrite();
-  return useMutation({
-    mutationFn: async ({ requestId, expectedAccountId }: Operator & { requestId: string }) =>
-      unwrap(
-        await api.POST('/api/v1/admin/signup-allowlist/clear-requests/{requestId}/retract', {
-          params: { path: { requestId } },
-          body: { expectedAccountId },
-        }),
-      ).data,
-    onSuccess: (result) => settle(result.allowlist),
+      unwrap(await api.POST('/api/v1/admin/signup-allowlist/clear', { body })).data,
+    onSuccess: settle,
     onError,
   });
 }

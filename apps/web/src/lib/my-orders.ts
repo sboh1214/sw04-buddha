@@ -1,5 +1,5 @@
 import { type OrderStatus, PAGE_LIMIT_MAX } from '@buddha/shared';
-import { type InfiniteData, type QueryClient } from '@tanstack/react-query';
+import { type QueryClient } from '@tanstack/react-query';
 import { copy } from '@/copy';
 import { ACCOUNT_CLOSURE_KEY } from './account-closure';
 import { type MyFill, type Order, isApiError, isForAnotherAccount } from './api';
@@ -7,17 +7,14 @@ import { formatContracts } from './market-admin';
 import { ORDERS_KEY, POSITIONS_KEY, marketBookKey, marketSellableKey } from './market-keys';
 import { contractSideLabel, formatContractPrice } from './order-confirm';
 import { orderReasonName, orderStatusLabel } from './order-reasons';
-import { type CursorPage, isLiveOrder, joinOrder } from './order-join';
+import { isLiveOrder, joinOrder } from './order-join';
 import { ME_KEY, restartQueries } from './query-client';
 
 export {
   type CursorPage,
   type OrderPages,
   isLiveOrder,
-  joinOrder,
-  joinOrderPages,
   liveRowsOnly,
-  orderRank,
   remainingQty,
   withOrderInPages,
 } from './order-join';
@@ -29,8 +26,6 @@ export {
  * '취소 요청 중' shows, which orders may have ended while watched and the one notice each gets.
  * No React, no DOM, no clock: the node runner reaches every one of them (my-orders.test.ts).
  */
-
-export type FillPages = InfiniteData<CursorPage<MyFill>, string | undefined>;
 
 /** A page of the live list, 20 at a time (the API's default page). */
 export const LIVE_ORDERS_PAGE = 20;
@@ -66,9 +61,7 @@ function fillLine(fill: Pick<MyFill, 'qty' | 'priceCoin'>, state: string | null)
 }
 
 /** '<상태>(<사유>)', or the state alone when it has no reason. */
-export function stateWithReason(
-  order: Pick<Order, 'status' | 'rejectReason' | 'cancelReason'>,
-): string {
+function stateWithReason(order: Pick<Order, 'status' | 'rejectReason' | 'cancelReason'>): string {
   const reason = orderReasonName(order);
   const state = orderStatusLabel(order.status);
   return reason === null ? state : `${state}(${reason})`;
@@ -324,13 +317,12 @@ export function endedManyText(count: number | null): string {
 }
 
 /**
- * What an order's end moves besides the order (ADR-0141 결정 9; the bundle #66's `afterOrder`
+ * What an order's end moves besides the order (ADR-0141 결정 9; the same bundle `afterOrder`
  * calls, order-panel-provider.tsx): `['me']` alone (가용·주문 잠금 Coin), the market's 매도 가능액,
  * the holdings and every order list, that market's book, and 탈퇴's check of what still waits.
  * A buy's cancel publishes no `user:` event (ADR-0112 결정 8·10-10), so this is its one trigger.
  * Called from the cancel's mutation options — never a per-call callback, which an unmounted screen
- * would drop — and when a read back finds an order ended (§2-4). #66's and this one become one
- * after #66 merges.
+ * would drop — and when a read back finds an order ended (§2-4).
  *
  * Restarted, not merely invalidated, like `afterOrder` (`restartQueries`): a FIRST read still in
  * flight left before the cancel committed, and an invalidation would only wait on it — its

@@ -348,10 +348,10 @@ describe('cancelEarlierRecordReads: a read out at the mount is not this mount’
     expect(stale).toBe(false);
   });
 
-  it('is what the mount alone did: it joined the old read and took its empty list', async () => {
+  it('is what the mount alone would do: join the old read and take its empty list', async () => {
     const { cardCalls, reading, stale } = await openWhileHistoryReadIsOut(false);
     expect(cardCalls).toBe(0);
-    // Taken as this mount's list and fresh for good: a paid holder's rows drew 보유 없음.
+    // Taken as this mount's list and fresh for good: a paid holder's rows would draw 보유 없음.
     expect(reading).toMatchObject({ readAfterMount: true, failed: false, count: 0 });
     expect(stale).toBe(false);
   });
@@ -431,7 +431,7 @@ describe('settledRecapOf', () => {
 });
 
 describe('positionEmptyCopy', () => {
-  it('says only that nothing is held once trading has ended, the old line before that', () => {
+  it('says only that nothing is held once trading has ended, and not before that', () => {
     const ended: MarketStatus[] = [
       'closed',
       'provisional',

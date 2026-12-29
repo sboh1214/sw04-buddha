@@ -20,7 +20,6 @@ import { OperatorFieldset } from '@/components/ui/operator-fieldset';
 import { toaster } from '@/components/ui/toaster';
 import { PresetRecord } from '../liquidity-preset';
 import { copy } from '@/copy';
-import { useReleaseSettings } from '@/hooks/use-admin-release-settings';
 import { invalidateAfterSeedOpening, useSeedOpeningReviews } from '@/hooks/use-admin-seed-opening';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
@@ -29,18 +28,12 @@ import { nicknameShown } from '@/lib/account-closure';
 import {
   type AdminSeedOpeningBatch,
   type AdminSeedOpeningReview,
-  type ReleaseSetting,
   type SeedOpeningApproveResult,
   api,
   unwrap,
 } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
-import {
-  LIQUIDITY_LABEL,
-  m15RulesText,
-  supplyCapsText,
-  trialCapText,
-} from '@/lib/market-liquidity';
+import { supplyCapsText, trialCapText } from '@/lib/market-liquidity';
 import { approveDraft, reviewReasonDraft } from '@/lib/market-review';
 import {
   SEED_OPENING_WAIT_PENDING,
@@ -48,7 +41,6 @@ import {
   approveResultsLeft,
   defaultBatchId,
   fillText,
-  liquidityOffDefaults,
   runChunks,
   seedOpeningRefusalText,
   seedOpeningRunFailure,
@@ -105,14 +97,11 @@ export function SeedOpeningApprove(props: ApproveProps) {
  * prepared it and its requests by status, its pending reviews as the checklist needs them, then
  * the checklist confirmed once and one reason for them all — for this batch alone: another batch
  * shown, or a run ended, starts them empty again, as the single approval's dialog does each time.
- * Any admin approves it, the one who prepared it too (ADR-0227; the tool's two-admin turn of
- * ADR-0213 is gone, ADR-0219 I-5): the single approval each market goes through is one admin's
- * (ADR-0219, M15-D40) and refuses no creator, editor or submitter, and a market the admin on screen
- * created is only marked so in its row. Confirmed,
- * the pending reviews as loaded go SEED_OPENING_CHUNK_MAX at a time naming the admin on screen; a
- * 429 waits and goes on, any other refusal of a whole request ends the run, and 이어서 보내기 sends
- * the rest. A market whose scheduled open has passed opens with its approval; one still 개장 예정
- * says why (`waitReason`).
+ * Any admin approves it, the one who prepared it too (ADR-0227), and a market the admin on screen
+ * created is only marked so in its row. Confirmed, the pending reviews as loaded go
+ * SEED_OPENING_CHUNK_MAX at a time naming the admin on screen; a 429 waits and goes on, any other
+ * refusal of a whole request ends the run, and 이어서 보내기 sends the rest. A market whose scheduled
+ * open has passed opens with its approval; one still 개장 예정 says why (`waitReason`).
  *
  * The batch shown is the one picked. The default — the latest with reviews waiting — is pinned as
  * picked the first time it resolves to one, and so is the batch the confirmation opens over: the
@@ -135,7 +124,6 @@ function ApproveCard({ batches, onActiveChange }: ApproveProps) {
     setPicked(batch.batchId);
   }
   const reviews = useSeedOpeningReviews(batchId);
-  const defaults = useReleaseSettings();
   const [checked, setChecked] = useState<MarketReviewChecklistItem[]>([]);
   const [reasonText, setReasonText] = useState('');
   // The checklist and the reason are confirmed for the batch on screen (ADR-0213 결정 5): another
@@ -264,7 +252,6 @@ function ApproveCard({ batches, onActiveChange }: ApproveProps) {
             <ReviewsTable
               rows={rows}
               operatorId={operatorId}
-              defaults={defaults.data}
               pending={reviews.isPending && batchId !== null}
               failed={reviews.isLoadingError}
               stale={reviews.isRefetchError}
@@ -486,14 +473,12 @@ function BatchFacts({ batch }: { batch: AdminSeedOpeningBatch }) {
 function ReviewsTable({
   rows,
   operatorId,
-  defaults,
   pending,
   failed,
   stale,
 }: {
   rows: readonly AdminSeedOpeningReview[];
   operatorId: string | undefined;
-  defaults: readonly ReleaseSetting[] | undefined;
   pending: boolean;
   failed: boolean;
   stale: boolean;
@@ -521,7 +506,7 @@ function ReviewsTable({
           {copy.adminSeedOpeningReviewsEmpty}
         </Text>
       ) : (
-        <ReviewRows rows={rows} operatorId={operatorId} defaults={defaults} />
+        <ReviewRows rows={rows} operatorId={operatorId} />
       )}
     </Stack>
   );
@@ -530,11 +515,9 @@ function ReviewsTable({
 function ReviewRows({
   rows,
   operatorId,
-  defaults,
 }: {
   rows: readonly AdminSeedOpeningReview[];
   operatorId: string | undefined;
-  defaults: readonly ReleaseSetting[] | undefined;
 }) {
   return (
     <Table.ScrollArea borderWidth="1px" borderRadius="l2">
@@ -562,7 +545,7 @@ function ReviewRows({
                 data-testid={`seed-opening-review-${row.marketId}`}
                 data-own={own ? 'true' : undefined}
               >
-                <Table.Cell minW="48" wordBreak="break-word">
+                <Table.Cell minW="48" whiteSpace="normal" wordBreak="break-word">
                   <ChakraLink asChild>
                     <NextLink href={`/admin/markets/${row.marketId}`}>{row.title}</NextLink>
                   </ChakraLink>
@@ -583,15 +566,7 @@ function ReviewRows({
                     : formatKst(row.scheduledAnnouncementAt)}
                 </Table.Cell>
                 <Table.Cell minW="56">
-                  {row.liquidity === null ? (
-                    '—'
-                  ) : (
-                    <LiquidityCell
-                      marketId={row.marketId}
-                      liquidity={row.liquidity}
-                      defaults={defaults}
-                    />
-                  )}
+                  <LiquidityCell marketId={row.marketId} liquidity={row.liquidity} />
                 </Table.Cell>
                 <Table.Cell>{row.sameConditionCount}</Table.Cell>
                 <Table.Cell>{nicknameShown(row.createdBy.nickname)}</Table.Cell>
@@ -605,21 +580,16 @@ function ReviewRows({
 }
 
 /**
- * A review's liquidity version whole: its number, A and L, the four ladder values, its 'M15 운영
- * 규칙' 표시 (#410, ADR-0232) and the reason it was recorded with (what the checklist's '봇
- * 예산·유동성 설정' asked for until #402; a reading aid since its checklist is the three items of
- * meaning, ADR-0224), then the values off the release settings' 표준값, if any.
+ * A review's liquidity version whole: its number and preset, A and L, the values of the quotes, its
+ * caps and the reason it was recorded with — a reading aid, no checklist item asks for it (ADR-0224).
  */
 function LiquidityCell({
   marketId,
   liquidity,
-  defaults,
 }: {
   marketId: string;
-  liquidity: NonNullable<AdminSeedOpeningReview['liquidity']>;
-  defaults: readonly ReleaseSetting[] | undefined;
+  liquidity: AdminSeedOpeningReview['liquidity'];
 }) {
-  const off = liquidity.preset ? [] : liquidityOffDefaults(liquidity, defaults);
   return (
     <Stack gap="0.5" data-testid={`seed-opening-review-${marketId}-liquidity`}>
       <PresetRecord preset={liquidity.preset} testId={`seed-opening-review-${marketId}-preset`} />
@@ -635,39 +605,19 @@ function LiquidityCell({
       <Text>
         {fillText(copy.adminSeedOpeningLiquidityLadder, {
           b: String(liquidity.b),
-          levels: liquidity.levels,
           quantity: liquidity.quantity,
           safetyTicks: liquidity.safetyTicks,
         })}
       </Text>
-      <Text whiteSpace="nowrap" data-testid={`seed-opening-review-${marketId}-m15-rules`}>
-        {copy.marketLiquidityM15Rules}: {m15RulesText(liquidity.m15Rules)}
+      <Text wordBreak="break-word" data-testid={`seed-opening-review-${marketId}-supply-caps`}>
+        {copy.marketLiquiditySupplyCaps}: {supplyCapsText(liquidity.supplyCaps, liquidity.quantity)}
       </Text>
-      {liquidity.m15Rules && (
-        <Text wordBreak="break-word" data-testid={`seed-opening-review-${marketId}-supply-caps`}>
-          {copy.marketLiquiditySupplyCaps}:{' '}
-          {supplyCapsText(liquidity.supplyCaps, liquidity.quantity)}
-        </Text>
-      )}
-      {liquidity.m15Rules && (
-        <Text wordBreak="break-word" data-testid={`seed-opening-review-${marketId}-trial-cap`}>
-          {copy.marketLiquidityTrialCap} {trialCapText(liquidity.trialCap)}
-        </Text>
-      )}
+      <Text wordBreak="break-word" data-testid={`seed-opening-review-${marketId}-trial-cap`}>
+        {copy.marketLiquidityTrialCap} {trialCapText(liquidity.trialCap)}
+      </Text>
       <Text color="fg.muted" wordBreak="break-word">
         {fillText(copy.adminSeedOpeningLiquidityReason, { reason: liquidity.reason })}
       </Text>
-      {off.length > 0 && (
-        <Text
-          color="fg.warning"
-          fontWeight="medium"
-          data-testid={`seed-opening-review-${marketId}-off-default`}
-        >
-          {fillText(copy.adminSeedOpeningLiquidityOffDefault, {
-            fields: off.map((field) => LIQUIDITY_LABEL[field]).join(' · '),
-          })}
-        </Text>
-      )}
     </Stack>
   );
 }

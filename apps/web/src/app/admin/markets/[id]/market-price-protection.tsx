@@ -33,7 +33,7 @@ export function PriceProtectionItem({ market }: { market: AdminMarket }) {
   const changeable = canChangePriceProtection(market.status);
   return (
     <DataList.Item data-testid="market-detail-price-protection">
-      <DataList.ItemLabel>{copy.adminMarketPriceProtection}</DataList.ItemLabel>
+      <DataList.ItemLabel minW="8.5rem">{copy.adminMarketPriceProtection}</DataList.ItemLabel>
       <DataList.ItemValue>
         <HStack gap="2" flexWrap="wrap">
           <Text as="span" data-testid="market-detail-price-protection-value">
@@ -74,13 +74,7 @@ interface ChangeVariables {
  * closes it with a toast. Sent, it closes with a toast and the market as the change committed it
  * goes on screen — the next immediate order takes the new width, resting ones keep theirs.
  */
-export function PriceProtectionDialog({
-  market,
-  onClose,
-}: {
-  market: AdminMarket;
-  onClose: () => void;
-}) {
+function PriceProtectionDialog({ market, onClose }: { market: AdminMarket; onClose: () => void }) {
   const operatorId = useOperatorId();
   const apply = useApplyMarket(market.id);
   const queryClient = useQueryClient();

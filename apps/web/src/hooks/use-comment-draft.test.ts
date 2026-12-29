@@ -118,7 +118,7 @@ describe('a comment box going away', () => {
     expect(storage.getItem(commentDraftStorageKey(last.key, 'account-a'))).toBeNull();
   });
 
-  it('keeps its text when the write that landed was another account’s: the tab changed from A to B with A’s write in flight (Codex review on PR #220)', () => {
+  it('keeps its text when the write that landed was another account’s: the tab changed from A to B with A’s write in flight', () => {
     // A sent a 답글 from this box; the tab changed to B, who opened the same box and went to a
     // step, which kept B's text; A's write lands now. It is A's landing: B's kept draft stays, and
     // B's box — rendered before it — is not counted as saved, so it keeps its text as it goes.

@@ -67,7 +67,7 @@ describe('security headers', () => {
     const policy = policyOf(await rulesFor('development'));
     // Emotion inserts Chakra's rules into a <style> tag at runtime (ADR-0009).
     expect(policy).toContain("style-src 'self' 'unsafe-inline'");
-    // Since M4 the browser dials the API origin directly and upgrades to a WebSocket
+    // The browser dials the API origin directly and upgrades to a WebSocket
     // (ADR-0017); neither is 'self'.
     expect(policy).toContain('connect-src');
     expect(policy).toMatch(/connect-src [^;]*http:\/\/localhost:4000/);
@@ -96,8 +96,8 @@ describe('security headers', () => {
   });
 
   it('names no script, frame or form host but this origin', async () => {
-    // The SmartroPay window's hosts went with its code (ADR-0049): scripts and form posts are
-    // this origin's only, frames fall back to default-src, and no wildcard is listed anywhere.
+    // Scripts and form posts are this origin's only, frames fall back to default-src, and no
+    // wildcard is listed anywhere.
     for (const env of ['development', 'production']) {
       const policy = policyOf(await rulesFor(env, 'https://api.example.com'));
       const directives = directivesOf(policy);

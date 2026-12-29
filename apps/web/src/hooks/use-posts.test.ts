@@ -256,7 +256,7 @@ describe('a post page', () => {
     });
   });
 
-  it('read again, NOT_FOUND leaves the post held but says it is gone; a read failing otherwise keeps it (Codex review of #219, round 5, ADR-0073 9-50)', async () => {
+  it('read again, NOT_FOUND leaves the post held but says it is gone; a read failing otherwise keeps it (ADR-0073 9-50)', async () => {
     vi.useFakeTimers();
     try {
       const queryClient = getQueryClient();
@@ -348,7 +348,7 @@ describe('the writes', () => {
     expect(queryClient.getQueryState(postKey(post))?.isInvalidated).toBe(true);
   });
 
-  it('an edit cancels a read of the post still on its way: its earlier answer, coming after the save, never replaces the saved post (Codex review of #219, round 5, ADR-0073 9-49)', async () => {
+  it('an edit cancels a read of the post still on its way: its earlier answer, coming after the save, never replaces the saved post (ADR-0073 9-49)', async () => {
     const queryClient = getQueryClient();
     queryClient.setQueryData(postKey(post), published);
     // The post page's read, as a window's focus sends it: it left before the edit was saved and
@@ -390,7 +390,7 @@ describe('the writes', () => {
     unsubscribe();
   });
 
-  it('an edit refused as NOT_FOUND reads the page again, and that read says the post is gone — the edit screen then keeps what its form held, and no draft of the tab goes with the post (Codex review of #219, round 5, ADR-0073 9-50; 오너 결정 2026-10-24, 9-52)', async () => {
+  it('an edit refused as NOT_FOUND reads the page again, and that read says the post is gone — the edit screen then keeps what its form held, and no draft of the tab goes with the post (ADR-0073 9-50; 오너 결정 2026-10-24, 9-52)', async () => {
     const queryClient = getQueryClient();
     queryClient.setQueryData(postKey(post), published);
     const storage = tabStorage();
@@ -695,7 +695,7 @@ describe('the writes', () => {
     }
   });
 
-  it('a write that lands for account A leaves what B kept and B’s form: the tab changed from A to B with A’s write in flight (Codex review on PR #220, ADR-0073 9-48)', async () => {
+  it('a write that lands for account A leaves what B kept and B’s form: the tab changed from A to B with A’s write in flight (ADR-0073 9-48)', async () => {
     const storage = tabStorage();
     vi.stubGlobal('window', { sessionStorage: storage });
     const stepLeft = { nextStep: 'consent' } as Me['onboarding'];

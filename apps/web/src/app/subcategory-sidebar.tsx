@@ -4,7 +4,7 @@ import { Box, HStack, Skeleton, Stack, Text } from '@chakra-ui/react';
 import NextLink from 'next/link';
 import { CategoryIcon } from '@/components/market/category-icon';
 import { copy } from '@/copy';
-import { useCategories } from '@/hooks/use-markets';
+import { useCategories } from '@/hooks/use-categories';
 import { type Category } from '@/lib/api';
 import { groupCategories } from '@/lib/category-tree';
 import { type SidebarLink, sidebarLinks } from '@/lib/home-view';

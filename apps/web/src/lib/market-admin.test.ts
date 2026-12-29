@@ -141,28 +141,13 @@ describe('status and event labels', () => {
       '지급 완료',
       '취소',
     ]);
-    // Since #152 (ADR-0103) the approved judgement publishes 잠정 결과 and the worker confirms it at
+    // ADR-0103: the approved judgement publishes 잠정 결과 and the worker confirms it at
     // the dispute deadline: each event is named, as the worker's start and end of the payout are,
-    // by the status it leads to — the one-admin 판정 of old rows was a confirmation too.
+    // by the status it leads to.
     expect(MARKET_EVENT_LABEL.provisional).toBe('잠정 결과 공개');
     expect(MARKET_EVENT_LABEL.resolved).toBe(MARKET_STATUS_LABEL.resolved);
     expect(MARKET_EVENT_LABEL.settling).toBe('지급 시작');
     expect(MARKET_EVENT_LABEL.finalized).toBe(MARKET_STATUS_LABEL.settled);
-  });
-
-  it('names the seed’s two 개장 예정 records apart from the review’s (ADR-0210)', () => {
-    // The seed's move of an untouched seed draft to a public 개장 예정 market, and the worker's
-    // move of a seed's 개장 예정 market back to a draft at its close: neither is an approval nor a
-    // 되돌리기, so neither borrows those names.
-    expect(MARKET_EVENT_LABEL.seed_scheduled).toBe('시드 개장 예정 공개');
-    expect(MARKET_EVENT_LABEL.seed_withdrawn).toBe('시드 개장 예정 내림');
-    expect(MARKET_EVENT_LABEL.seed_scheduled).toBe(copy.eventSeedScheduled);
-    expect(MARKET_EVENT_LABEL.seed_withdrawn).toBe(copy.eventSeedWithdrawn);
-    const others = Object.entries(MARKET_EVENT_LABEL)
-      .filter(([type]) => type !== 'seed_scheduled' && type !== 'seed_withdrawn')
-      .map(([, label]) => label);
-    expect(others).not.toContain(MARKET_EVENT_LABEL.seed_scheduled);
-    expect(others).not.toContain(MARKET_EVENT_LABEL.seed_withdrawn);
   });
 
   it('names a result YES·NO as the contracts and VOID 무효 — never NO (#174)', () => {
@@ -268,9 +253,9 @@ describe('status predicates', () => {
   });
 
   it('allows edits while draft, in review, scheduled, open or paused', () => {
-    // #80 (ADR-0101) for an open market; a paused one alike since #114 (ADR-0102; ADR-0093
-    // decision 2 #172 item 14: 'after the open' takes the pause in) — its version items off. In
-    // review and scheduled since #404 (M15-D10): a new version, and on scheduled the release.
+    // An open market (#80, ADR-0101) and a paused one alike (ADR-0093 decision 2 #172 item 14) with
+    // their version items off. In review and scheduled (#404, M15-D10): a new version, and on
+    // scheduled the release.
     expect(MARKET_STATUSES.filter(isEditable)).toEqual([
       'draft',
       'review',
@@ -279,15 +264,6 @@ describe('status predicates', () => {
       'paused',
     ]);
     expect(MARKET_STATUSES.filter(editsAfterOpen)).toEqual(['open', 'paused']);
-  });
-
-  it('offers no one-admin 판정 any more (#152, ADR-0103)', async () => {
-    // The interim closed → resolved by one admin went with #152: a judgement is registered and
-    // another admin approves it (the 판정 panel, lib/market-judgement.ts).
-    expect(Object.keys(await import('./market-admin'))).not.toContain('canResolve');
-    for (const key of ['adminMarketResolve', 'adminMarketResolveBody', 'adminMarketResolved']) {
-      expect(Object.keys(copy), key).not.toContain(key);
-    }
   });
 });
 
@@ -422,14 +398,7 @@ describe('marketEventRows', () => {
   const openAt = '2026-09-06T00:00:00.000Z';
   const closeAt = '2026-10-01T00:00:00.000Z';
 
-  it('reads a rules diff written before #23 as the one text before and after', () => {
-    expect(marketEventRows('rules_edited', { before: '', after: '한국은행 발표 기준' })).toEqual([
-      { label: copy.eventRulesBefore, value: '—' },
-      { label: copy.eventRulesAfter, value: '한국은행 발표 기준' },
-    ]);
-  });
-
-  it('reads a rules diff since #23 as the items changed, then each one before and after', () => {
+  it('reads a rules diff as the items changed, then each one before and after', () => {
     // rulesEditedPayload (@buddha/shared): the changed items in RULE_ITEMS order, and their values.
     expect(
       marketEventRows('rules_edited', {
@@ -513,7 +482,7 @@ describe('marketEventRows', () => {
     ]);
   });
 
-  it('words the two time items rules_edited counts since #22: the announcement and the zone', () => {
+  it('words the two time items rules_edited counts: the announcement and the zone', () => {
     const at = '2026-11-01T23:00:00.000Z';
     expect(
       marketEventRows('rules_edited', {
@@ -743,26 +712,20 @@ describe('marketEventRows', () => {
   });
 
   it('reads a 가격 보호 폭 변경 as the width before and after and the reason (#119)', () => {
-    // ADR-0112: one admin's change of an OPEN or PAUSED market's width; no status change. `before`
-    // is null only for a market submitted before #119, which had none.
+    // ADR-0112: one admin's change of an OPEN or PAUSED market's width; no status change.
     const payload = { before: 5, after: 3, reason: '호가가 촘촘해져 폭을 좁힙니다.' };
     expect(marketEventRows('price_protection_changed', payload)).toEqual([
       { label: copy.eventRulesBefore, value: '5틱' },
       { label: copy.eventRulesAfter, value: '3틱' },
       { label: copy.reviewLogReason, value: payload.reason },
     ]);
-    expect(
-      marketEventRows('price_protection_changed', { ...payload, before: null }),
-    ).toContainEqual({
-      label: copy.eventRulesBefore,
-      value: copy.adminMarketPriceProtectionUndecided,
-    });
     expect(MARKET_EVENT_LABEL.price_protection_changed).toBe('가격 보호 폭 변경');
     expect(marketEventLabel('price_protection_changed', payload)).toBe('가격 보호 폭 변경');
     for (const bad of [
       { ...payload, after: 0 },
       { ...payload, after: 99 },
       { ...payload, before: 2.5 },
+      { ...payload, before: null },
       { ...payload, reason: undefined },
       null,
     ]) {
@@ -776,8 +739,8 @@ describe('marketEventRows', () => {
   });
 
   it('reads a 취소 by its path, instant and reason, never by an account id (#20)', () => {
-    // The `cancelled` event (ADR-0117): the worker's close, an approved early close (with its
-    // review result) or an approved cancel of a SCHEDULED market (the request's reason).
+    // The `cancelled` event (ADR-0117): the worker's close, an early close (with its review
+    // result) or an admin's cancel of a SCHEDULED market (its reason).
     const cancelledAt = '2026-11-29T15:00:00.000Z';
     const sentence = MARKET_NO_FILL_CANCEL_REASON;
     expect(MARKET_EVENT_LABEL.cancelled).toBe('취소');
@@ -892,38 +855,21 @@ describe('marketEventRows', () => {
     ]);
   });
 
-  it('reads a 결과 확정 written before #152 as its result, note and evidence; blanks are left out', () => {
-    // ADR-0046's one-admin 판정 wrote `resolved` as `{result, note, evidenceUrl}`. The API nulled a
-    // blank note / evidence: a row saying "메모 null" would be worse than no row.
-    expect(
-      marketEventRows('resolved', {
-        result: 'YES',
-        note: '공식 발표 확인',
-        evidenceUrl: 'https://example.com/a',
-      }),
-    ).toEqual([
-      { label: copy.marketResolvedResult, value: copy.yes },
-      { label: copy.eventResolveNote, value: '공식 발표 확인' },
-      { label: copy.eventResolveEvidence, value: 'https://example.com/a' },
-    ]);
-    expect(marketEventRows('resolved', { result: 'NO', note: null, evidenceUrl: null })).toEqual([
-      { label: copy.marketResolvedResult, value: copy.no },
-    ]);
-    // Omitted rather than nulled reads the same.
-    expect(marketEventRows('resolved', { result: 'NO' })).toEqual([
-      { label: copy.marketResolvedResult, value: copy.no },
-    ]);
-  });
-
   it('reads a VOID result as 무효, not as NO or raw JSON (the result type, #174)', () => {
-    // VOID is chosen in the judgement since #152 (#173 item 4); the payload's result is the stored
-    // result type, so a row that carries VOID reads in words, old or new.
-    expect(marketEventRows('resolved', { result: 'VOID', note: null })).toEqual([
+    // VOID is chosen in the judgement (#173 item 4); the payload's result is the stored result
+    // type.
+    expect(marketEventRows('resolved', { version: 1, result: 'VOID' })).toEqual([
+      { label: copy.eventJudgementVersion, value: 'v1' },
       { label: copy.marketResolvedResult, value: copy.marketResultVoid },
     ]);
-    expect(marketEventRows('finalized', { result: 'VOID' })).toEqual([
-      { label: copy.marketResolvedResult, value: copy.marketResultVoid },
-    ]);
+    expect(
+      marketEventRows('finalized', {
+        result: 'VOID',
+        settledAccounts: 1,
+        paidAccounts: 1,
+        paidCoin: '50',
+      }),
+    ).toContainEqual({ label: copy.marketResolvedResult, value: copy.marketResultVoid });
   });
 
   it('reads the start of the payout as no row: its `source` is what 시스템 already says', () => {
@@ -932,23 +878,8 @@ describe('marketEventRows', () => {
     expect(marketEventRows('settling', { reason: 1 })).toBeUndefined();
   });
 
-  it('reads the seed’s 개장 예정 records as no row: the label says it all (ADR-0210)', () => {
-    // packages/db/src/seed-scheduled.ts: SEED_SCHEDULED_PAYLOAD and SEED_WITHDRAWN_PAYLOAD.
-    expect(marketEventRows('seed_scheduled', { source: 'seed', decision: 'ADR-0210' })).toEqual([]);
-    expect(
-      marketEventRows('seed_withdrawn', {
-        source: 'job',
-        reason: 'close_passed',
-        decision: 'ADR-0210',
-      }),
-    ).toEqual([]);
-    // Anything else is the JSON line, not a row read halfway.
-    expect(marketEventRows('seed_scheduled', { source: 'admin' })).toBeUndefined();
-    expect(marketEventRows('seed_withdrawn', null)).toBeUndefined();
-  });
-
-  it('reads the finalize summary the worker writes, with the counts optional', () => {
-    // apps/worker/src/jobs/market-finalize.ts also writes `positions`, which is not shown.
+  it('reads the finalize summary the worker writes', () => {
+    // packages/db/src/market-finalize.ts also writes `positions`, which is not shown.
     expect(
       marketEventRows('finalized', {
         result: 'YES',
@@ -963,20 +894,21 @@ describe('marketEventRows', () => {
       { label: copy.eventPaidAccounts, value: '2' },
       { label: copy.eventPaidTotal, value: '20,000 Coin' },
     ]);
-    expect(marketEventRows('finalized', { result: 'NO' })).toEqual([
-      { label: copy.marketResolvedResult, value: copy.no },
-    ]);
   });
 
-  it('leaves the create body and every unknown type to compactJson', () => {
-    expect(marketEventRows('created', { title: 'x', closeAt })).toBeUndefined();
+  it('draws no row for a creation, whose content the page already shows', () => {
+    expect(marketEventRows('created', { title: 'x', closeAt })).toEqual([]);
+  });
+
+  it('leaves every payload it cannot read to compactJson', () => {
     // A 판정 without its result or off the enum, a summary with a result off the enum or a total
     // that is not an amount.
     expect(marketEventRows('resolved', { note: 'x' })).toBeUndefined();
     expect(marketEventRows('resolved', { result: 'MAYBE' })).toBeUndefined();
     expect(marketEventRows('resolved', null)).toBeUndefined();
-    expect(marketEventRows('finalized', { result: 'MAYBE' })).toBeUndefined();
-    expect(marketEventRows('finalized', { result: 'YES', paidCoin: 'abc' })).toBeUndefined();
+    const summary = { result: 'YES', settledAccounts: 1, paidAccounts: 1, paidCoin: '100' };
+    expect(marketEventRows('finalized', { ...summary, result: 'MAYBE' })).toBeUndefined();
+    expect(marketEventRows('finalized', { ...summary, paidCoin: 'abc' })).toBeUndefined();
     expect(marketEventRows('finalized', null)).toBeUndefined();
   });
 
@@ -984,7 +916,7 @@ describe('marketEventRows', () => {
     // A half-read row ("이전 undefined", "정산 지급 합계 NaN") is worse than the raw JSON.
     expect(marketEventRows('rules_edited', { before: 'a' })).toBeUndefined();
     expect(marketEventRows('rules_edited', 'a → b')).toBeUndefined();
-    // Since #23: an unknown item, none at all, a value missing or of another item's shape.
+    // An unknown item, none at all, a value missing or of another item's shape.
     const rulesEdited = (items: unknown, before: unknown, after: unknown) =>
       marketEventRows('rules_edited', { items, before, after });
     expect(rulesEdited(['rules'], { rules: 'a' }, { rules: 'b' })).toBeUndefined();
@@ -1017,19 +949,15 @@ describe('marketEventRows', () => {
     expect(
       marketEventRows('approved', {
         approvalId,
-        checklist: [
-          'knownResult',
-          'ambiguity',
-          'duplicate',
-          'requiredItems',
-          'timeOrder',
-          'leadClose',
-          'independence',
-        ],
+        checklist: ['knownResult', 'ambiguity', 'independence'],
         reason: '모두 확인',
+        warnings: [],
+        warningReason: null,
+        openTiming: null,
+        scheduledOpenAt: openAt,
       }),
     ).toEqual([
-      { label: '체크리스트', value: '7개 항목 확인' },
+      { label: '체크리스트', value: '3개 항목 확인' },
       { label: '사유', value: '모두 확인' },
     ]);
     expect(
@@ -1052,8 +980,10 @@ describe('marketEventRows', () => {
     expect(
       marketEventRows('approved', {
         approvalId,
-        checklist: ['knownResult', 'ambiguity', 'duplicate'],
+        checklist: ['knownResult', 'ambiguity', 'independence'],
         reason: '확인',
+        warnings: [],
+        warningReason: null,
         openTiming: 'scheduled',
         scheduledOpenAt: openAt,
       }),
@@ -1105,6 +1035,10 @@ describe('the rule-version items (#80, ADR-0101)', () => {
   const content: MarketRuleContent = {
     title: '첫눈이 올까?',
     description: null,
+    backgroundLinks: [],
+    yesExplanation: '',
+    noExplanation: '',
+    judgementAsOf: '',
     yesCondition: 'YES 조건',
     noCondition: '',
     eventDeadline: '2026-11-30T14:59:00.000Z',
@@ -1209,7 +1143,7 @@ describe('openItemsNotice', () => {
       '봇 예산·유동성 설정 버전',
       '담당 관리자',
     ]);
-    // '정산' is Coin's payout (ADR-0052): no item is named with it any more.
+    // '정산' is Coin's payout (ADR-0052): no item is named with it.
     for (const item of OPEN_ITEMS) expect(OPEN_ITEM_LABEL[item], item).not.toContain('정산');
     // #78's checklist lines (ADR-0093 decision 2 #172 item 4).
     expect([OPEN_ITEM_LABEL.timeOrder, OPEN_ITEM_LABEL.leadClose]).toEqual([
@@ -1219,8 +1153,7 @@ describe('openItemsNotice', () => {
   });
 
   it("says what a draft still lacks, joined with ' · ' in OPEN_ITEMS order", () => {
-    // The review's submission (#78) takes the check; the interim open that took it too went with
-    // #21 (ADR-0100), and the open checks nothing of it again.
+    // The review's submission (#78) takes the check; the open checks nothing of it again.
     expect(draft([...OPEN_ITEMS])).toBe(
       '검수 제출 전에 채우거나 고칠 항목: 질문 · 배경 · 배경 근거 링크 · YES 쉬운 설명 · ' +
         'NO 쉬운 설명 · YES 조건 · ' +
@@ -1423,11 +1356,7 @@ describe('transitionErrorMessage', () => {
     expect(transitionErrorMessage(apiError(403, 'FORBIDDEN'))).toBe(copy.errUnknown);
   });
 
-  it('names the specific refusals of the submission and of a 판정', () => {
-    // The one-admin close went with #114 (ADR-0102): no route answers MARKET_NOT_OPEN any more, and
-    // the pause's refusals are its own (`pauseFailure`, lib/market-pause.ts).
-    expect(transitionErrorMessage(apiError(409, 'MARKET_NOT_OPEN'))).toBe(copy.errUnknown);
-    expect(Object.keys(copy)).not.toContain('errMarketNotOpen');
+  it('names the specific refusals of the submission', () => {
     expect(
       transitionErrorMessage(
         apiError(400, 'VALIDATION_ERROR', 'x', [{ path: ['status'], message: 'market is draft' }]),
@@ -1438,17 +1367,6 @@ describe('transitionErrorMessage', () => {
         apiError(400, 'VALIDATION_ERROR', 'x', [{ path: ['closeAt'], message: 'past' }]),
       ),
     ).toBe(copy.errMarketCloseAt);
-    // The interim open's 'not reached yet' went with it (#21, ADR-0100): no transition here names
-    // the scheduled open any more — a reschedule's refusals are the review's (`reviewFailure`) — so
-    // one would be an ordinary invalid body.
-    expect(
-      transitionErrorMessage(
-        apiError(422, 'VALIDATION_ERROR', 'x', [
-          { path: ['scheduledOpenAt'], message: 'not reached yet' },
-        ]),
-      ),
-    ).toBe(copy.errMarketInvalid);
-    expect(Object.keys(copy)).not.toContain('errMarketScheduledOpenNotReached');
     // #404 (ADR-0226 I-10): an edit of a market approved since the screen read it in review.
     expect(
       transitionErrorMessage(
@@ -1498,7 +1416,7 @@ describe('transitionErrorMessage', () => {
     ).toEqual({ field: 'scheduledOpenAt', message: copy.errMarketScheduledOpenWithReason });
   });
 
-  it('names no 판정 field: the judgement’s refusals are its own since #152', () => {
+  it('names no 판정 field: the judgement’s refusals are its own', () => {
     // A transition refused naming `status` is a stale screen, whatever the state named.
     for (const message of ['market is resolved', 'market is settled']) {
       expect(
@@ -1508,22 +1426,12 @@ describe('transitionErrorMessage', () => {
         message,
       ).toBe(copy.errMarketStatus);
     }
-    // The one-admin 판정's note and evidence went with its route (ADR-0103): an issue naming them,
-    // or a result, is an ordinary invalid body — the judgement's are `judgementFailure`'s.
-    const named = (path: string) =>
+    // An issue naming a result is an ordinary invalid body here: `judgementFailure` words it.
+    expect(
       transitionErrorMessage(
-        apiError(400, 'VALIDATION_ERROR', 'x', [{ path: [path], message: 'bad' }]),
-      );
-    for (const path of ['result', 'note', 'evidenceUrl']) {
-      expect(named(path), path).toBe(copy.errMarketInvalid);
-    }
-    for (const key of [
-      'errMarketResolveNote',
-      'errMarketResolveEvidence',
-      'errMarketResultRequired',
-    ]) {
-      expect(Object.keys(copy), key).not.toContain(key);
-    }
+        apiError(400, 'VALIDATION_ERROR', 'x', [{ path: ['result'], message: 'bad' }]),
+      ),
+    ).toBe(copy.errMarketInvalid);
   });
 
   it('names every item the open-items check found missing, in OPEN_ITEMS order (#17)', () => {
@@ -1558,11 +1466,11 @@ describe('transitionErrorMessage', () => {
       `${copy.errMarketOpenItemsMissing}: ` +
         [copy.openItemTitle, copy.openItemPrimarySource, copy.openItemTags].join(' · '),
     );
-    // The label '정산 규칙' and the item `rules` are gone (#23): an old answer naming it is unknown.
-    expect(refused([{ path: ['rules'], message: 'required' }])).toBe(
+    // An item this screen does not know: the line alone.
+    expect(refused([{ path: ['unknownItem'], message: 'required' }])).toBe(
       `${copy.errMarketOpenItemsMissing}.`,
     );
-    // No details, or none this screen knows: the line alone.
+    // No details: the line alone.
     expect(refused()).toBe('검수 제출 전에 채우거나 고칠 항목이 있습니다.');
     // The times and the relations between them (#22), with their messages.
     expect(
@@ -1593,10 +1501,8 @@ describe('transitionErrorMessage', () => {
     ).toBeUndefined();
   });
 
-  it('no longer reads RULES_REQUIRED as a refused open: only a supplement answers it', () => {
-    // The interim open answered OPEN_ITEMS_MISSING from #17 until it went with #21; a supplement's
-    // RULES_REQUIRED (#80) lands on the rule item it names (`marketFormError`), so a stray one here
-    // is the generic toast.
+  it('leaves RULES_REQUIRED to the supplement’s form: here it is the generic toast', () => {
+    // It lands on the rule item it names (`marketFormError`).
     expect(transitionErrorMessage(apiError(422, 'RULES_REQUIRED'))).toBe(copy.errUnknown);
   });
 
@@ -1699,10 +1605,6 @@ describe('marketFormError', () => {
     const named = (path: string) =>
       marketFormError(apiError(400, 'VALIDATION_ERROR', 'x', [{ path: [path], message: 'bad' }]));
     expect(named('closeAt')).toEqual({ field: 'closeAt', message: copy.errMarketCloseAt });
-    // The direct-AMM fields went with the form inputs (#125): a stale API naming one has no field
-    // to land on, so it falls to the generic toast.
-    expect(named('initialProbBp')).toBeUndefined();
-    expect(named('liquidityB')).toBeUndefined();
     expect(named('title')).toEqual({ field: 'title', message: copy.errMarketTitle });
     expect(named('imageUrl')).toEqual({ field: 'imageUrl', message: copy.errMarketImageUrl });
     // The rule items (#23): the texts by their length, the deadline and the days by their rule.
@@ -1717,10 +1619,8 @@ describe('marketFormError', () => {
       field: 'longDelayDays',
       message: copy.errMarketLongDelayDays,
     });
-    // The fields #23 replaced have nothing to land on any more.
-    expect(named('rules')).toBeUndefined();
-    expect(named('resolutionSource')).toBeUndefined();
-    // Nor does a name that is no form field, an inherited one included.
+    // A name that is no form field, an inherited one included, falls to the generic toast.
+    expect(named('unknownField')).toBeUndefined();
     expect(named('toString')).toBeUndefined();
   });
 
@@ -1909,7 +1809,7 @@ describe('scheduledMarketPollDelay (#21, ADR-0100)', () => {
   it('re-reads a row read before the close but asked after it at the poll, never at once', () => {
     // A failed read leaves `dataUpdatedAt` before the close (query-core moves only
     // `errorUpdatedAt`): an immediate delay would refire on every failure — on a 401 after a
-    // sign-out, a request loop (verification of the Codex fix on #21).
+    // sign-out, a request loop.
     const before = at('2026-11-19T23:59:59.000Z');
     for (const now of [
       '2026-11-20T00:00:00.000Z',
@@ -2166,7 +2066,7 @@ describe('adminMarketPollInterval', () => {
       'readAt={market.dataUpdatedAt}',
     );
     expect(source('../app/admin/markets/[id]/market-review-panel.tsx')).toContain(
-      'const closeLapsed = scheduledCloseLapsed(market, readAt);',
+      'if (scheduledCloseLapsed(market, readAt)) {',
     );
   });
 });

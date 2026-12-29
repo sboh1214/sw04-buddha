@@ -2,7 +2,6 @@ import {
   ACCOUNT_RESTRICTION_DAYS,
   ACCOUNT_RESTRICTION_REASONS,
   APPEAL_WINDOW_DAYS,
-  APPROVAL_REASON_MAX_LENGTH,
   DISMISS_REPORTS_MAX,
   MODERATION_NOTE_MAX_LENGTH,
   MODERATION_REASON_MAX_LENGTH,
@@ -31,7 +30,6 @@ import { templateKeys } from '@/legal/template';
 import { SRC } from '../test/screen-text';
 import {
   ApiError,
-  type AccountRestrictionRequest,
   type AdminModerationAction,
   type AdminReport,
   type MyModerationAction,
@@ -91,7 +89,6 @@ import {
   reasonCountsText,
   recordReasonDraft,
   removedItemLabel,
-  requestDecisionLine,
   reportButtonName,
   reportDialogTitle,
   reportDraft,
@@ -105,27 +102,15 @@ import {
   RESTRICTION_TERM_OPTIONS,
   ACCOUNT_RESTRICTION_REASON_OPTIONS,
   ACCOUNT_RESTRICTION_TERM_OPTIONS,
-  ADMIN_ACCOUNT_REQUESTS_PATH,
-  accountRequestChangeLabel,
-  accountRequestMemoDraft,
-  accountRequestMootNotice,
-  accountRequestMootText,
   accountRestrictionDraft,
   accountRestrictionReasonOf,
-  adminAccountRequestQueueKey,
-  adminAccountRequestQueueOf,
-  adminAccountRequestQueuePath,
   adminRestrictionEndText,
-  adminActionAnchor,
-  adminActionPath,
-  accountRequestTargetText,
-  approvalStatusLabel,
   endChangeLabel,
   endChangeText,
   isAccountRestriction,
   isRestriction,
   myEndChangeView,
-  requestStanding,
+  restrictionMemoDraft,
   restrictionStanding,
   restrictionTermLabel,
   restrictionTermOf,
@@ -1513,93 +1498,9 @@ describe('operators', () => {
     });
   });
 
-  describe('the account restriction (#139, ADR-0085)', () => {
+  describe('the account restriction (#139)', () => {
     const NOW = Date.parse('2026-10-23T03:00:00.000Z');
     const at = (ms: number) => new Date(ms).toISOString();
-    const REQUEST = '44444444-4444-4444-8444-444444444444';
-    const request = (overrides: Partial<AccountRestrictionRequest>): AccountRestrictionRequest => ({
-      id: REQUEST,
-      change: 'apply',
-      user: { id: USER, nickname: '회원', publicId: 'p1', role: 'user' },
-      actionId: null,
-      target: null,
-      apply: {
-        reason: { code: 'multi_account', note: '설명' },
-        days: 7,
-        subject: null,
-        memo: null,
-      },
-      endsAt: null,
-      requestReason: '설명',
-      requestedBy: { id: 'admin-a', nickname: '운영자A' },
-      requestedAt: '2026-10-23T02:00:00.000Z',
-      status: 'pending',
-      decidedBy: null,
-      decisionReason: null,
-      decidedAt: null,
-      closedByAccountClosure: false,
-      retractedAt: null,
-      moot: null,
-      aboutViewer: false,
-      ...overrides,
-    });
-
-    it('says who decided a request and when, and a request the member’s closure closed as closed by it (#140)', () => {
-      expect(requestDecisionLine(request({}), false)).toBeNull();
-      const decidedAt = '2026-10-23T04:00:00.000Z';
-      const approved = request({
-        status: 'approved',
-        decidedBy: { id: 'admin-b', nickname: '운영자B' },
-        decisionReason: '확인했습니다',
-        decidedAt,
-      });
-      expect(requestDecisionLine(approved, false)).toEqual({
-        label: copy.adminAccountRequestDecidedBy,
-        text: `운영자B · ${formatKst(decidedAt)}`,
-      });
-      // About the admin reading it: the time alone (owner decision 2026-10-21).
-      expect(requestDecisionLine({ ...approved, decidedBy: null }, true)).toEqual({
-        label: copy.adminAccountRequestDecidedAt,
-        text: formatKst(decidedAt),
-      });
-      // Closed by the member's closure (owner decision 2026-10-23, ADR-0085 결과 5): rejected by no
-      // admin, so it names none — never '삭제된 계정' — and says it closed with the closure.
-      const closed = request({
-        status: 'rejected',
-        decidedBy: null,
-        decisionReason: '탈퇴',
-        decidedAt,
-        closedByAccountClosure: true,
-      });
-      for (const aboutViewer of [false, true]) {
-        const line = requestDecisionLine(closed, aboutViewer);
-        expect(line).toEqual({
-          label: copy.adminAccountRequestDecidedAt,
-          text: `${copy.adminAccountRequestClosedByClosure} · ${formatKst(decidedAt)}`,
-        });
-        expect(line?.text).not.toContain(copy.adminAccountsTargetGone);
-      }
-    });
-
-    it('lists its own requests’ page in the area and keeps it under admin', () => {
-      expect(ADMIN_ACCOUNT_REQUESTS_PATH).toBe('/admin/moderation/account-restriction-requests');
-      expect(adminAccountRequestQueueOf('decided')).toBe('decided');
-      expect(adminAccountRequestQueueOf('retracted')).toBe('retracted');
-      for (const param of ['pending', undefined, null, 'x', ['decided'], ['retracted']]) {
-        expect(adminAccountRequestQueueOf(param)).toBe('pending');
-      }
-      expect(adminAccountRequestQueuePath('pending')).toBe(ADMIN_ACCOUNT_REQUESTS_PATH);
-      expect(adminAccountRequestQueuePath('decided')).toBe(
-        `${ADMIN_ACCOUNT_REQUESTS_PATH}?status=decided`,
-      );
-      expect(adminAccountRequestQueuePath('retracted')).toBe(
-        `${ADMIN_ACCOUNT_REQUESTS_PATH}?status=retracted`,
-      );
-      // Under the area's key: every action and decision re-reads it.
-      expect(adminAccountRequestQueueKey('pending').slice(0, 2)).toEqual([...ADMIN_MODERATION_KEY]);
-      expect(isPrivateQueryKey(adminAccountRequestQueueKey('decided'))).toBe(true);
-    });
-
     it('offers the owner’s eight reasons in order, and the terms with none picked (ADR-0069 decision 1 #57-12)', () => {
       expect(ACCOUNT_RESTRICTION_REASON_OPTIONS.map((option) => option.label)).toEqual([
         '스팸',
@@ -1636,7 +1537,7 @@ describe('operators', () => {
       expect(restrictionTermLabel(null)).toBe('무기한');
     });
 
-    it('needs a reason and the explanation whatever the reason, in both length counts the server keeps', () => {
+    it('needs a reason and the explanation whatever the reason, at most what the server keeps', () => {
       expect(accountRestrictionDraft({ reason: null, note: '설명' })).toMatchObject({
         reasonError: copy.errModerationReasonRequired,
         noteError: null,
@@ -1657,18 +1558,14 @@ describe('operators', () => {
           note: '가'.repeat(MODERATION_NOTE_MAX_LENGTH + 1),
         }).noteError,
       ).toBe(copy.errModerationNoteTooLong);
-      // 300 emoji are 300 code points but 600 UTF-16 units — over what the request keeps.
-      expect(accountRestrictionDraft({ reason: 'spam', note: '😀'.repeat(300) }).noteError).toBe(
-        copy.errModerationNoteTooLong,
-      );
-      // An approval request's reason is held to the same units; a cancellation's is not.
-      const emoji = '😀'.repeat(APPROVAL_REASON_MAX_LENGTH / 2 + 1);
-      expect(recordReasonDraft(emoji).error).toBeNull();
-      expect(recordReasonDraft(emoji, true).error).toBe(copy.errModerationRecordRequired);
-      expect(recordReasonDraft(' 소명 확인 ', true)).toEqual({ reason: '소명 확인', error: null });
+      // Counted in code points, as the server counts.
+      expect(
+        accountRestrictionDraft({ reason: 'spam', note: '😀'.repeat(MODERATION_NOTE_MAX_LENGTH) })
+          .noteError,
+      ).toBeNull();
     });
 
-    it('says in a cancellation request that another admin approves it, standing or ended (ADR-0085 7-4)', () => {
+    it('says what a cancellation does, standing or ended, and that cancelled orders stay cancelled', () => {
       const action = (endsAt: string | null) => ({
         type: 'account_restriction' as const,
         createdAt: at(NOW - 60_000),
@@ -1683,92 +1580,52 @@ describe('operators', () => {
           copy.adminModerationAccountCancelEndedBody,
         );
       }
-      expect(copy.adminModerationAccountCancelBody).toContain('다른 운영자가 승인하면');
-      expect(copy.adminModerationAccountCancelEndedBody).toContain('다른 운영자가 승인하면');
+      expect(copy.adminModerationAccountCancelBody).toContain('곧바로 끝나고');
+      expect(copy.adminModerationAccountCancelBody).toContain('대기 주문은 되살리지 않습니다');
+      expect(copy.adminModerationAccountCancelEndedBody).not.toContain('곧바로 끝나고');
     });
 
-    it('names each request and its status, and why a moot one is closed by a rejection', () => {
-      expect(accountRequestChangeLabel('apply')).toBe('계정 제한');
-      expect(accountRequestChangeLabel('shorten')).toBe('계정 제한 감경');
-      expect(accountRequestChangeLabel('lift')).toBe('계정 제한 조기 해제');
-      expect(accountRequestChangeLabel('cancel')).toBe('계정 제한 취소');
-      expect(approvalStatusLabel('pending')).toBe('승인 대기');
-      expect(approvalStatusLabel('approved')).toBe('승인됨');
-      expect(approvalStatusLabel('rejected')).toBe('거절됨');
-      expect(approvalStatusLabel('retracted')).toBe('철회됨');
-      expect(accountRequestMootText(null)).toBeNull();
-      for (const moot of ['cancelled', 'ended', 'not_earlier', 'end_passed'] as const) {
-        expect(accountRequestMootText(moot)).toContain('승인할 수 없습니다');
-        expect(accountRequestMootText(moot)).toContain('거절');
-      }
+    it('is one operator’s, in force at once: no screen of it speaks of a request or an approval', () => {
+      const texts = [
+        copy.adminModerationAccountRestrict,
+        copy.adminModerationAccountRestrictTitle,
+        copy.adminModerationAccountRestrictBody,
+        copy.adminModerationAccountNoteHint,
+        copy.adminModerationAccountRestrictConfirmTitle,
+        copy.adminModerationAccountRestrictConfirmBody,
+        copy.adminModerationAccountRestricted,
+        copy.adminModerationAccountLiftTitle,
+        copy.adminModerationAccountLiftBody,
+        copy.adminModerationAccountLiftConfirmTitle,
+        copy.adminModerationAccountShortenTitle,
+        copy.adminModerationAccountShortenConfirmTitle,
+        copy.adminModerationAccountCancelBody,
+        copy.adminModerationAccountCancelEndedBody,
+        copy.adminModerationAccountCancelConfirmTitle,
+        copy.adminModerationAccountChangeConfirmBody,
+        copy.adminModerationOwnNotice,
+        copy.errModerationOwn,
+      ];
+      for (const text of texts) expect(text).not.toMatch(/요청|승인|다른 운영자/);
+      expect(copy.adminModerationAccountRestrictConfirmBody).toContain('곧바로 적용됩니다');
+      expect(copy.adminModerationAccountRestrictConfirmBody).toContain('대기 주문은 모두 취소');
     });
 
-    it('says which restriction a change request changes, as it stands, and links to its row (ADR-0085 7-12)', () => {
-      const ACTION = '55555555-5555-4555-8555-555555555555';
-      const given = '2026-10-20T03:00:00.000Z';
-      const ends = '2026-10-27T03:00:00.000Z';
-      expect(accountRequestTargetText({ createdAt: given, endsAt: ends, cancelledAt: null })).toBe(
-        `${formatKst(given)} · 끝나는 때 ${formatKst(ends)}`,
-      );
-      expect(accountRequestTargetText({ createdAt: given, endsAt: null, cancelledAt: null })).toBe(
-        `${formatKst(given)} · 끝나는 때 무기한`,
-      );
-      expect(accountRequestTargetText({ createdAt: given, endsAt: ends, cancelledAt: ends })).toBe(
-        `${formatKst(given)} · 끝나는 때 ${formatKst(ends)} · 취소됨`,
-      );
-      // Its row on the member's page, by the id the row carries there.
-      expect(adminActionAnchor(ACTION.toUpperCase())).toBe(`moderation-action-${ACTION}`);
-      expect(adminActionPath(USER, ACTION)).toBe(
-        `${adminUserModerationPath(USER)}#moderation-action-${ACTION}`,
-      );
-      expect(copy.adminAccountRequestTarget).toBe('대상 계정 제한');
-      expect(copy.adminAccountRequestTargetReason).toBe('대상 제한의 사유');
-    });
-
-    it('says to an admin a request is about that they decide nothing on it, nor see who asked or decided', () => {
-      expect(copy.adminAccountRequestAboutMe).toContain('나에 관한 요청');
-      expect(copy.adminAccountRequestAboutMe).toContain('승인하거나 거절할 수 없고');
-      expect(copy.adminAccountRequestAboutMe).not.toContain('내게 온');
-    });
-
-    it('lets an admin who neither asked nor is the member decide (ADR-0056 decision 1-7)', () => {
-      expect(requestStanding(request({}), undefined)).toBeUndefined();
-      expect(requestStanding(request({}), 'admin-b')).toBe('decide');
-      // The one who asked: another admin decides, in every environment.
-      expect(requestStanding(request({}), 'admin-a')).toBe('requester');
-      // About the reader: their asking and deciding admins withheld, decided by another.
-      expect(requestStanding(request({ aboutViewer: true, requestedBy: null }), USER)).toBe('own');
-      expect(requestStanding(request({}), USER)).toBe('own');
-      for (const status of ['approved', 'rejected', 'retracted'] as const) {
-        for (const reader of ['admin-a', 'admin-b']) {
-          expect(requestStanding(request({ status }), reader)).toBe('closed');
-        }
-      }
-    });
-
-    it('lets the one who asked retract a waiting request, and says so on their line (owner decision 2026-10-23)', () => {
-      // The requester's standing is the one that offers '요청 철회' (moderation-parts.tsx).
-      expect(requestStanding(request({}), 'admin-a')).toBe('requester');
-      expect(copy.adminAccountRequestOwn).toContain('철회할 수 있습니다');
-      expect(copy.adminAccountRequestRetract).toBe('요청 철회');
-      expect(copy.adminAccountRequestRetractBody).toContain('누구도 승인하거나 거절할 수 없습니다');
-      expect(copy.adminAccountRequestsIntro).toContain('철회할 수 있습니다');
-      expect(copy.adminAccountRequestsIntro).not.toContain('다른 운영자가 사유와 함께 거절');
+    it('tells an operator what they may do on their own item, and what they may not', () => {
+      expect(copy.adminModerationOwnNotice).toContain('숨기기와 신고 기각은 할 수 있지만');
+      expect(copy.adminModerationOwnNotice).toContain('경고·제한·프로필 조치는 할 수 없습니다');
     });
 
     it('takes the operators’ memo as optional, never more than the server keeps (owner decision 2026-10-23)', () => {
-      expect(accountRequestMemoDraft('')).toEqual({ memo: null, error: null });
-      expect(accountRequestMemoDraft('  \n ')).toEqual({ memo: null, error: null });
-      expect(accountRequestMemoDraft(' 같은 기기 ')).toEqual({ memo: '같은 기기', error: null });
-      expect(accountRequestMemoDraft('가'.repeat(MODERATION_REASON_MAX_LENGTH)).error).toBeNull();
-      expect(accountRequestMemoDraft('가'.repeat(MODERATION_REASON_MAX_LENGTH + 1)).error).toBe(
+      expect(restrictionMemoDraft('')).toEqual({ memo: null, error: null });
+      expect(restrictionMemoDraft('  \n ')).toEqual({ memo: null, error: null });
+      expect(restrictionMemoDraft(' 같은 기기 ')).toEqual({ memo: '같은 기기', error: null });
+      expect(restrictionMemoDraft('가'.repeat(MODERATION_REASON_MAX_LENGTH)).error).toBeNull();
+      expect(restrictionMemoDraft('가'.repeat(MODERATION_REASON_MAX_LENGTH + 1)).error).toBe(
         copy.errModerationMemoTooLong,
       );
       expect(copy.adminModerationAccountMemoHint).toContain('회원에게는 보이지 않고');
-      // Every operator reads it — the one who asked too, before the decision and after (ADR-0085
-      // 7-5): the hint names no narrower reader than that.
       expect(copy.adminModerationAccountMemoHint).toContain('운영자만 읽습니다');
-      expect(copy.adminModerationAccountMemoHint).not.toContain('결정하는');
       // The server's refusal of it lands under the memo.
       expect(
         moderationFailure(
@@ -1777,68 +1634,14 @@ describe('operators', () => {
       ).toEqual({ kind: 'field', field: 'memo', message: copy.errModerationMemoTooLong });
     });
 
-    it('asks only the admin who can reject a moot request to reject it (ADR-0085 7-3)', () => {
-      const moot = request({ change: 'lift', apply: null, moot: 'ended' });
-      expect(accountRequestMootNotice(moot, 'decide')).toBe(copy.adminAccountRequestMootEnded);
-      // The one who asked and the admin it is about decide nothing: no notice asks them to.
-      for (const standing of ['requester', 'own', 'closed', undefined] as const) {
-        expect(accountRequestMootNotice(moot, standing)).toBeNull();
-      }
-      expect(accountRequestMootNotice(request({}), 'decide')).toBeNull();
-    });
-
-    it('says the two-person rule’s refusals and the direct routes’ refusal of an account restriction', () => {
-      const approval = (message: string) =>
-        refused(409, 'APPROVAL_NOT_ALLOWED', [{ path: ['request'], message }]);
-      expect(moderationFailure(approval('requester'))).toEqual({
+    it('says that a closed account takes no new restriction, and that a busy transaction is tried again', () => {
+      // The same sentence the member's screen shows in place of the three buttons (#140).
+      expect(
+        moderationFailure(refused(409, 'MODERATION_NOT_ALLOWED', { reason: 'closed' })),
+      ).toEqual({ kind: 'alert', message: copy.errModerationClosed });
+      expect(moderationFailure(refused(503, 'TRANSACTION_BUSY'))).toEqual({
         kind: 'alert',
-        message: copy.errApprovalRequester,
-      });
-      expect(moderationFailure(approval('decided'))).toEqual({
-        kind: 'alert',
-        message: copy.errApprovalDecided,
-      });
-      expect(moderationFailure(approval('retracted'))).toEqual({
-        kind: 'alert',
-        message: copy.errApprovalRetracted,
-      });
-      expect(moderationFailure(approval('not_requester'))).toEqual({
-        kind: 'alert',
-        message: copy.errApprovalNotRequester,
-      });
-      // The market review's (#78), which no account restriction request meets: said all the same.
-      expect(moderationFailure(approval('creator'))).toEqual({
-        kind: 'alert',
-        message: copy.errApprovalCreator,
-      });
-      expect(moderationFailure(approval('editor'))).toEqual({
-        kind: 'alert',
-        message: copy.errApprovalEditor,
-      });
-      expect(moderationFailure(approval('something new'))).toEqual({
-        kind: 'alert',
-        message: copy.errUnknown,
-      });
-      const notAllowed = (reason: string) => refused(409, 'MODERATION_NOT_ALLOWED', { reason });
-      expect(moderationFailure(notAllowed('approval_required'))).toEqual({
-        kind: 'alert',
-        message: copy.errModerationApprovalRequired,
-      });
-      expect(moderationFailure(notAllowed('not_account_restriction'))).toEqual({
-        kind: 'alert',
-        message: copy.errModerationNotAccountRestriction,
-      });
-      // No admin but the one asking and the member could decide it (owner decision 2026-10-23).
-      expect(moderationFailure(notAllowed('no_decider'))).toEqual({
-        kind: 'alert',
-        message: copy.errModerationNoDecider,
-      });
-      expect(copy.errModerationNoDecider).toContain('결정할 운영자가 없습니다');
-      // A new action against an account its member closed (#140, owner decision 2026-10-23 (2차)
-      // 1): the same sentence the member's screen shows in place of the three buttons.
-      expect(moderationFailure(notAllowed('closed'))).toEqual({
-        kind: 'alert',
-        message: copy.errModerationClosed,
+        message: copy.errTransactionBusy,
       });
     });
   });
@@ -1883,7 +1686,7 @@ describe('operators', () => {
       cancelled: copy.errModerationCancelled,
       resolved: copy.errModerationResolved,
       not_theirs: copy.errModerationNotTheirs,
-      // A writing restriction's 감경 and lift (#185, ADR-0082).
+      // A restriction's 감경 and lift (#185, #139).
       not_restriction: copy.errModerationNotRestriction,
       ended: copy.errModerationEnded,
       not_earlier: copy.errModerationNotEarlier,

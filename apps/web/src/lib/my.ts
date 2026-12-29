@@ -11,6 +11,7 @@ import { safeNextPath } from './next-path';
  */
 
 export const MY_PATH = '/my';
+export const MY_POSITIONS_PATH = '/my/positions';
 export const MY_ORDERS_PATH = '/my/orders';
 export const MY_HISTORY_PATH = '/my/history';
 export const MY_WALLET_PATH = '/my/wallet';
@@ -35,7 +36,7 @@ export type MyTabKey =
  * declared as routes rather than plain strings.
  */
 export const MY_TABS: readonly { key: MyTabKey; href: Route; label: string }[] = [
-  { key: 'positions', href: '/my/positions', label: copy.myPositions },
+  { key: 'positions', href: MY_POSITIONS_PATH, label: copy.myPositions },
   { key: 'orders', href: MY_ORDERS_PATH, label: copy.myOrders },
   { key: 'history', href: MY_HISTORY_PATH, label: copy.myHistory },
   { key: 'wallet', href: MY_WALLET_PATH, label: copy.myWallet },

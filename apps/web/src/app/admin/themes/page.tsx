@@ -1,3 +1,5 @@
+import { Heading, Stack } from '@chakra-ui/react';
+import { copy } from '@/copy';
 import { AdminThemes } from './admin-themes';
 
 /**
@@ -5,5 +7,12 @@ import { AdminThemes } from './admin-themes';
  * layout.
  */
 export default function AdminThemesPage() {
-  return <AdminThemes />;
+  return (
+    <Stack gap="4">
+      <Heading as="h3" size="lg">
+        {copy.adminThemes}
+      </Heading>
+      <AdminThemes />
+    </Stack>
+  );
 }

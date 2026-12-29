@@ -56,19 +56,17 @@ describe('the market detail frame (#458, N07 §8.1·8.6)', () => {
     expect(sections).toMatch(
       /\{summary\}\s*\{chart\}\s*<MarketActivity[^]*?\/>\s*\{personal\}\s*<MarketDetailTabs[^]*?\/>\s*\{related\}/,
     );
-    expect(source).not.toMatch(/\border=\{|market-activity-switch/);
+    expect(source).not.toMatch(/\border=\{/);
     expect(source.match(/<MarketNews\b/g)).toHaveLength(1);
     expect(source.match(/<MarketDiscussion\b/g)).toHaveLength(1);
     const page = readFileSync(path.join(SRC, 'app/markets/[slug]/page.tsx'), 'utf8');
     expect(page).toContain('prefetchMarketNews(queryClient, market.id, fetchMarketNewsServer),');
   });
 
-  it('draws 내 거래 and 내 대기 주문 as the account’s own now, no longer 준비 중 slots (#123, ADR-0141)', () => {
-    // The last two 준비 중 slots: 내 대기 주문 under 내 포지션, 내 거래 under 최근 체결 for a member.
-    // Each is its own card with the slot's test id (components/orders), read in the browser only.
+  it('draws 내 거래 and 내 대기 주문 as the account’s own (#123, ADR-0141)', () => {
+    // 내 대기 주문 under 내 포지션, 내 거래 under 최근 체결 for a member. Each is its own card with its
+    // own test id (components/orders), read in the browser only.
     const source = readFileSync(path.join(SRC, 'app/markets/[slug]/market-detail.tsx'), 'utf8');
-    expect(source).not.toContain('ComingSoonSection');
-    expect(source).not.toContain('copy.comingSoon');
     expect(source).toContain('<MarketMyOpenOrders marketId={marketId} />');
     expect(source).toContain('{member && <MyMarketTrades marketId={marketId} />}');
     for (const [file, slot] of [
@@ -77,12 +75,11 @@ describe('the market detail frame (#458, N07 §8.1·8.6)', () => {
     ] as const) {
       const card = readFileSync(path.join(SRC, file), 'utf8');
       expect(card, slot).toContain(`<Card.Root data-testid="${slot}">`);
-      expect(card, slot).not.toContain('copy.comingSoon');
     }
   });
 
-  it('draws 호가창 as the public book now, no longer a 준비 중 slot (#122, ADR-0138)', () => {
-    // The book section is its own card with the slot's test id and title (order-book.tsx); the
+  it('draws 호가창 as the public book (#122, ADR-0138)', () => {
+    // The book section is its own card with its test id and title (order-book.tsx); the
     // detail hands it the market's id, the live row for the close's re-read and the server's `now`.
     const source = readFileSync(path.join(SRC, 'app/markets/[slug]/market-detail.tsx'), 'utf8');
     expect(source).toContain('<OrderBookSection marketId={marketId} market={market} now={now} />');
@@ -224,7 +221,7 @@ describe('statusNotice (PLAN 11.3, #174)', () => {
         resolvedResult: null,
       })?.tone,
     ).toBe('warning');
-    // The 정산 sentence the old `resolved` notice carried is the payout's, now `settling`'s.
+    // The 정산 sentence is the payout's, `settling`'s.
     expect(
       statusNotice({
         status: 'settling',
@@ -594,7 +591,6 @@ describe('backgroundLinksShown (배경 근거 링크, #401)', () => {
       ]),
     ).toEqual(['https://example.com/ok']);
     expect(backgroundLinksShown([])).toEqual([]);
-    expect(backgroundLinksShown(undefined)).toEqual([]);
   });
 });
 

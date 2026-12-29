@@ -123,6 +123,28 @@ describe('지급·정산 (#459)', () => {
     }
   });
 
+  it('links a payout to the ledger rows it wrote, and none for a payout of 0 or a preview', () => {
+    const marketId = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
+    const link = (payoutCoin: string, id?: string) =>
+      byTestId(
+        renderWithQueries(
+          <MarketPayout
+            testId="p"
+            viewer="member"
+            reading={{ ...current, status: 'settled', view: 'recap', recordRows: [{ payoutCoin }] }}
+            marketId={id}
+          />,
+        ),
+        'p-wallet',
+      );
+    expect(link('75', marketId)).toMatchObject({
+      text: copy.marketPayoutWallet,
+      attributes: { href: `/my/wallet?kind=settlement-payout&market=${marketId}` },
+    });
+    expect(link('0', marketId)).toBeUndefined();
+    expect(link('75')).toBeUndefined();
+  });
+
   it('waits for fresh records on this account and excludes other markets and older account records', () => {
     const marketId = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
     const key = mySettlementsKey(historyListFilters({ market: marketId }), 'a');

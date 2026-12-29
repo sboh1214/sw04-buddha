@@ -17,13 +17,13 @@ import { over, ratio } from './color-math';
  */
 
 /** WCAG 1.4.3 for text: every label in the app is at most 16px. */
-export const TEXT_MIN = 4.5;
+const TEXT_MIN = 4.5;
 
 /** WCAG 1.4.11 for a graphical object that is not text — a control's boundary, a focus ring. */
-export const GRAPHIC_MIN = 3;
+const GRAPHIC_MIN = 3;
 
 /** `_hover` on the solid button recipe is `colorPalette.solid/90` over whatever is behind it. */
-export const HOVER_ALPHA = 0.9;
+const HOVER_ALPHA = 0.9;
 
 /** The palettes a design sets, each with Chakra's eight keys. */
 export const DESIGN_PALETTES = ['brand', 'yes', 'no'] as const;

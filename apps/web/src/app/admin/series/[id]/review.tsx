@@ -3,9 +3,12 @@
 import { Button, Field, HStack, SimpleGrid, Stack, Text, Textarea } from '@chakra-ui/react';
 import {
   APPROVAL_REASON_MAX_LENGTH,
+  changedRuleItems,
   renderSeriesDraft,
   reviewSeriesChangeBodySchema,
+  type MarketRuleItems,
   type SeriesDetail,
+  type SeriesDraft,
   type SeriesOccurrence,
   type SeriesRule,
 } from '@buddha/shared';
@@ -14,7 +17,6 @@ import { OperatorFieldset } from '@/components/ui/operator-fieldset';
 import { copy } from '@/copy';
 import { adminMarketKey } from '@/hooks/use-admin-markets';
 import type { SeriesWrite, useSeriesMarket } from '@/hooks/use-admin-series';
-import type { AdminMarket } from '@/lib/api';
 import { sameTags } from '@/lib/market-form';
 import { SeriesAlert, SeriesReads, writeError } from '../access';
 import { RuleSummary } from '../rule';
@@ -34,33 +36,19 @@ export function renderVersion(
   }
 }
 
-type Current = Pick<
-  AdminMarket,
-  'title' | 'yesCondition' | 'noCondition' | 'primarySource' | 'tags'
->;
-function sameSource(a: Current['primarySource'], b: Current['primarySource']) {
-  return a?.name === b?.name && a?.url === b?.url;
-}
+type Current = MarketRuleItems & Pick<SeriesRule, 'title' | 'tags'>;
 
 // Match applySeriesRuleIn. Unchanged template fields keep the live draft's edits,
 // while an earlier edit to a changed field prevents applying the proposal.
-export function previewChanges(original: SeriesRule, proposed: SeriesRule, current: Current) {
-  let conflict = false;
-  const next: Current = {
-    title: current.title,
-    yesCondition: current.yesCondition,
-    noCondition: current.noCondition,
-    primarySource: current.primarySource,
-    tags: current.tags,
-  };
-  for (const key of ['title', 'yesCondition', 'noCondition'] as const) {
-    if (original[key] === proposed[key]) continue;
-    if (current[key] !== original[key]) conflict = true;
-    next[key] = proposed[key];
-  }
-  if (!sameSource(original.primarySource, proposed.primarySource)) {
-    if (!sameSource(current.primarySource, original.primarySource)) conflict = true;
-    next.primarySource = proposed.primarySource;
+export function previewChanges(original: SeriesDraft, proposed: SeriesDraft, current: Current) {
+  const edited = changedRuleItems(original, current);
+  const changed = changedRuleItems(original, proposed);
+  let conflict = changed.some((item) => edited.includes(item));
+  const next = { ...current };
+  for (const item of changed) Object.assign(next, { [item]: proposed[item] });
+  if (original.title !== proposed.title) {
+    if (current.title !== original.title) conflict = true;
+    next.title = proposed.title;
   }
   if (!sameTags(original.tags, proposed.tags)) {
     if (!sameTags(current.tags, original.tags)) conflict = true;

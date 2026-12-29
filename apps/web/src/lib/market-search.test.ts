@@ -83,8 +83,8 @@ describe('searchFiltersFromSearchParams', () => {
       ...DEFAULT_SEARCH_FILTERS,
       q: 'x',
     });
-    // Nor is one in review (ADR-0093 decision 1, item 12), and a bookmarked `voided` names a
-    // status #174 removed (VOID is a result now): both fall back to every status.
+    // Nor is one in review (ADR-0093 decision 1, item 12), and `voided` is no status (VOID is a
+    // result): both fall back to every status.
     for (const status of ['review', 'voided']) {
       expect(searchFiltersFromSearchParams({ q: 'x', status }).status, status).toBe('all');
     }
@@ -133,7 +133,6 @@ describe('searchFiltersFromSearchParams', () => {
   it('keys one search once, however its URL was spelled', () => {
     const a = searchFiltersFromSearchParams({ q: 'rain', status: 'all', sort: 'recommended' });
     const b = searchFiltersFromSearchParams({ sort: 'recommended', q: ' rain ' });
-    if (!isMarketSearch(a) || !isMarketSearch(b)) throw new Error('expected a search');
     expect(hashKey(marketSearchKey(a))).toBe(hashKey(marketSearchKey(b)));
   });
 });
@@ -178,12 +177,9 @@ describe('searchPath and searchQuery', () => {
     expect(searchFormFields({ ...DEFAULT_SEARCH_FILTERS, q: '금리' })).toEqual([]);
   });
 
-  it('runs a recent search within the filters on screen: the filters were never recorded', () => {
-    const filters: SearchFilters = { status: 'closed', sort: 'newest' };
-    expect(recentSearchPath(filters, '금리')).toBe(
-      `/search?q=${encodeURIComponent('금리')}&status=closed&sort=newest`,
-    );
-    expect(recentSearchPath(DEFAULT_SEARCH_FILTERS, 'rain')).toBe('/search?q=rain');
+  it('runs a recent search with every filter at its default: the filters were never recorded', () => {
+    expect(recentSearchPath('금리')).toBe(`/search?q=${encodeURIComponent('금리')}`);
+    expect(recentSearchPath('rain')).toBe('/search?q=rain');
   });
 
   it("opens a tag's own search: its name as the term, every filter the screen's default (#17)", () => {
@@ -285,13 +281,27 @@ describe('searchScreenBody', () => {
     }
   });
 
-  it('with no term, the member’s recent searches or a prompt — after the session is known', () => {
+  it('lists the results of any filter picked with no term, for anyone', () => {
+    const picked: SearchFilters[] = [
+      { ...DEFAULT_SEARCH_FILTERS, status: 'closed' },
+      { ...DEFAULT_SEARCH_FILTERS, sort: 'closing' },
+      { ...DEFAULT_SEARCH_FILTERS, category: 'economy' },
+    ];
+    for (const filters of picked) {
+      expect(isMarketSearch(filters), JSON.stringify(filters)).toBe(true);
+      for (const session of [signedIn, signedOut, unknown]) {
+        expect(searchScreenBody(filters, session)).toBe('results');
+      }
+    }
+  });
+
+  it('with no term and no filter, the member’s recent searches or a prompt — after the session is known', () => {
     // ADR-0061 decision 3, the #15 rows. Until the session is known (the server render and
     // hydration) neither is drawn, so the HTML is the same for every visitor.
-    const filters: SearchFilters = { status: 'closed', sort: 'closing' };
-    expect(searchScreenBody(filters, signedIn)).toBe('recent');
-    expect(searchScreenBody(filters, signedOut)).toBe('prompt');
-    expect(searchScreenBody(filters, unknown)).toBe('pending');
+    expect(isMarketSearch(DEFAULT_SEARCH_FILTERS)).toBe(false);
+    expect(searchScreenBody(DEFAULT_SEARCH_FILTERS, signedIn)).toBe('recent');
+    expect(searchScreenBody(DEFAULT_SEARCH_FILTERS, signedOut)).toBe('prompt');
+    expect(searchScreenBody(DEFAULT_SEARCH_FILTERS, unknown)).toBe('pending');
     expect(searchScreenBody(DEFAULT_SEARCH_FILTERS, { pending: true, signedIn: true })).toBe(
       'pending',
     );
@@ -314,22 +324,16 @@ describe('searchToRecord', () => {
   it('records a recent search picked from the list as a new search of the term its link runs', () => {
     // Owner decision 2026-10-16 (ADR-0066): "새 검색으로 기록". The entry's stored term is what
     // the click records and what its link searches, one string, so the new record is the same
-    // entry (distinct by the term) and moves it to the top — whatever filters are on screen,
-    // which the link keeps and the record never holds.
+    // entry (distinct by the term) and moves it to the top.
     for (const query of ['금리', 'Rain 100mm', '%_\\', '한'.repeat(MARKET_SEARCH_TERM_MAX)]) {
-      for (const filters of [
-        DEFAULT_SEARCH_FILTERS,
-        { status: 'closed', sort: 'newest', category: 'economy' } satisfies SearchFilters,
-      ]) {
-        const linked = new URL(recentSearchPath(filters, query), 'http://localhost');
-        const searched = searchFiltersFromSearchParams({
-          q: linked.searchParams.get('q') ?? undefined,
-        }).q;
-        expect(searchToRecord(query, 'user-a'), query).toEqual({
-          query: searched,
-          expectedAccountId: 'user-a',
-        });
-      }
+      const linked = new URL(recentSearchPath(query), 'http://localhost');
+      const searched = searchFiltersFromSearchParams({
+        q: linked.searchParams.get('q') ?? undefined,
+      }).q;
+      expect(searchToRecord(query, 'user-a'), query).toEqual({
+        query: searched,
+        expectedAccountId: 'user-a',
+      });
     }
   });
 

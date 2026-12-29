@@ -1,6 +1,7 @@
 'use client';
 
 import { Box, Button, CloseButton, Drawer, HStack, Portal, Skeleton, Text } from '@chakra-ui/react';
+import { type RefObject, useRef } from 'react';
 import { copy } from '@/copy';
 import {
   ORDER_ENTRY_CONTRACTS,
@@ -56,6 +57,7 @@ import { useOrderPanel } from './order-panel-provider';
 export function OrderEntryBar() {
   const panel = useOrderPanel();
   const { sheet, book, mdUp, inputClosed } = panel;
+  const contentRef = useRef<HTMLDivElement>(null);
   // The provider closes the sheet when the width reaches md (ADR-0067).
   return (
     <Drawer.Root
@@ -63,6 +65,9 @@ export function OrderEntryBar() {
       // The pressed contract is also the dialog's trigger value, so the trigger zag gives the
       // focus back to is the one that was pressed — a restored input's contract too (D4).
       triggerValue={sheet.contract}
+      // The dialog itself, so its title and question are read and no press lands on a control: the
+      // first one can be a holding's 중도 매도, which clears the price a book press filled.
+      initialFocusEl={() => contentRef.current}
       // A holding's '매도' that opened it (#67, ADR-0142): the focus goes back to that button. None
       // for the bar's own triggers, whose return is the trigger value's above.
       finalFocusEl={panel.sheetFinalFocus}
@@ -121,6 +126,15 @@ export function OrderEntryBar() {
                   gap="1.5"
                   variant="solid"
                   colorPalette={contract === 'YES' ? 'yes' : 'no'}
+                  // Side by side the words and the price are wider than half of a 360px screen.
+                  css={{
+                    '@media (max-width: 22.5rem)': {
+                      flexDirection: 'column',
+                      gap: '0',
+                      lineHeight: '1.25',
+                      '& > span': { textAlign: 'center' },
+                    },
+                  }}
                   onClick={() => {
                     panel.openSheet(contract);
                   }}
@@ -132,6 +146,7 @@ export function OrderEntryBar() {
                     as="span"
                     display="inline-block"
                     minW="9ch"
+                    minH="1lh"
                     textAlign="start"
                     fontSize="sm"
                     fontWeight="normal"
@@ -146,7 +161,7 @@ export function OrderEntryBar() {
           })}
         </HStack>
       </Box>
-      <OrderSheet />
+      <OrderSheet contentRef={contentRef} />
     </Drawer.Root>
   );
 }
@@ -160,25 +175,57 @@ export function OrderEntryBar() {
  * an order is confirmed on are never in a collapsed area); 확인's buttons stay at its bottom, the
  * body's bottom padding moved into their bar so they reach the sheet's edge.
  * `lazyMount` and `unmountOnExit` on the root: nothing of it is in the server's HTML or in the page
- * while it is closed. The title is the contract and the direction chosen now ('YES 매수').
+ * while it is closed. The title is the contract and the direction chosen now ('YES 매수'), and under
+ * it the market's question, whole: the sheet covers the page's own (plan 02 §4.2). It is the
+ * dialog's description, read as the sheet opens, with the line of a book price that switched the
+ * order to 지정가 when that press opened it.
+ *
+ * On a screen too short for both the header and a scrolling body the whole sheet scrolls.
  */
-function OrderSheet() {
-  const { viewer, state } = useOrderPanel();
+function OrderSheet({ contentRef }: { contentRef: RefObject<HTMLDivElement | null> }) {
+  const { viewer, state, market } = useOrderPanel();
   const body = orderSheetBody(viewer);
   return (
     <Portal>
       <Drawer.Backdrop />
       <Drawer.Positioner>
-        <Drawer.Content roundedTop="card" maxH={ORDER_SHEET_MAX_HEIGHT} data-testid="order-sheet">
-          <Drawer.Header>
-            <Drawer.Title data-testid="order-sheet-title">
+        <Drawer.Content
+          ref={contentRef}
+          roundedTop="card"
+          maxH={ORDER_SHEET_MAX_HEIGHT}
+          overflowY="auto"
+          // The sheet is a phone's alone, so every control in it is a 44px target.
+          css={{ '& button, & input': { minH: '44px' } }}
+          data-testid="order-sheet"
+        >
+          <Drawer.Header flexDirection="column" alignItems="flex-start" gap="1" pe="12">
+            <Drawer.Title flex="none" data-testid="order-sheet-title">
               {contractSideLabel(state.input.outcome, state.input.side)}
             </Drawer.Title>
+            <Drawer.Description
+              color="fg"
+              fontSize="sm"
+              wordBreak="keep-all"
+              overflowWrap="anywhere"
+              maxW="full"
+            >
+              <span data-testid="order-sheet-question">{market?.title}</span>
+              {state.switchedToLimit && (
+                <Text as="span" srOnly>
+                  {' '}
+                  {copy.orderSwitchedToLimit}
+                </Text>
+              )}
+            </Drawer.Description>
           </Drawer.Header>
           {/* In 확인 its button bar carries this bottom padding (order-confirm.tsx): a sticky bar
               stops at the scroll box's padding, and rows would scroll by below it. */}
           <Drawer.Body
-            overflowY="auto"
+            css={{
+              flex: 'none',
+              overflowY: 'visible',
+              '@media (min-height: 40rem)': { flex: '1', overflowY: 'auto' },
+            }}
             pb={
               body === 'panel' && state.step.name === 'confirm'
                 ? '0'

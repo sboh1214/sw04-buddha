@@ -592,8 +592,7 @@ describe('a write that landed', () => {
       postDraftLandedSince({ kind: 'new', marketId: MARKET.toLowerCase() }, ACCOUNT, before),
     ).toBe(true);
     expect(postDraftLandedSince(EDIT, ACCOUNT, before)).toBe(false);
-    // Nor for the same screen's form of another account (Codex review on PR #220): the write was
-    // that account's.
+    // Nor for the same screen's form of another account: the write was that account's.
     expect(postDraftLandedSince(NEW, OTHER_ACCOUNT, before)).toBe(false);
     // A form of that screen drawn afterwards — another post on the same market — keeps again.
     expect(postDraftLandedSince(NEW, ACCOUNT, postDraftMoment())).toBe(false);

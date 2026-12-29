@@ -8,6 +8,7 @@ import {
 import { copy } from '@/copy';
 import { formatKst } from './datetime';
 import { type EventRow } from './market-admin';
+import { settingLabels } from './release-settings';
 
 /**
  * 공개 보류의 사유 (#406, ADR-0228; N07 §4.4, M15-D12), in OPEN_HOLD_REASONS order: what the open's
@@ -23,7 +24,6 @@ export const OPEN_HOLD_REASON_LABEL: Record<OpenHoldReason, string> = {
   lead_close_short: copy.openHoldLeadCloseShort,
   known_result_hold: copy.openHoldKnownResultHold,
   issue_review_required: copy.openHoldIssueReviewRequired,
-  liquidity_missing: copy.openHoldLiquidityMissing,
   risk_settings_missing: copy.openHoldRiskSettingsMissing,
   risk_settings_invalid: copy.openHoldRiskSettingsInvalid,
   market_maker_approval_missing: copy.openHoldMarketMakerApprovalMissing,
@@ -46,16 +46,15 @@ export const OPEN_WARNING_LABEL: Record<OpenWarning, string> = {
 /**
  * The reasons that do not pass while the market stays 개장 예정 (docs/OPERATIONS.md '공개 직전
  * 재확인과 공개 보류'): its close has come; its 승인 버전, its dates or its lead close are what the
- * approval left and time does not mend them; it has no liquidity setting, so the scan never tries
- * it (ADR-0228 I-6); or the approval it stands on pins no liquidity version it can fund. Each is
- * fixed in a draft and reviewed again — or the market is not opened at all.
+ * approval left and time does not mend them; or the approval it stands on pins no liquidity
+ * version it can fund. Each is fixed in a draft and reviewed again — or the market is not opened
+ * at all.
  */
 export const OPEN_HOLD_REASONS_NEEDING_REVERT: ReadonlySet<OpenHoldReason> = new Set([
   'close_passed',
   'approved_version_mismatch',
   'known_result_by_date',
   'lead_close_short',
-  'liquidity_missing',
   'market_maker_approval_missing',
 ]);
 
@@ -88,8 +87,8 @@ export function openHoldText(hold: Pick<AdminMarketOpenHold, 'reasons'>): string
 
 /**
  * The notice's rows: when the open last checked it ('아직 확인 전' before the first check), the
- * version of the rules it checked by ('재확인 도입 전 기록' for an attempt from before #406), and
- * for a treasury reason the Coin it needed and found.
+ * version of the rules it checked by, the bot settings to decide or correct, and for a treasury
+ * reason the Coin it needed and found.
  */
 export function openHoldRows(hold: AdminMarketOpenHold): EventRow[] {
   const rows: EventRow[] = [
@@ -98,14 +97,14 @@ export function openHoldRows(hold: AdminMarketOpenHold): EventRow[] {
       value: hold.checkedAt === null ? copy.adminOpenHoldNotChecked : formatKst(hold.checkedAt),
     },
   ];
-  if (hold.checkedAt !== null) {
+  if (hold.recheckVersion !== null) {
     rows.push({
       label: copy.adminOpenHoldRecheckVersion,
-      value:
-        hold.recheckVersion === null
-          ? copy.adminOpenHoldRecheckVersionLegacy
-          : `${copy.adminOpenHoldRecheckVersionName}${String(hold.recheckVersion)}`,
+      value: `${copy.adminOpenHoldRecheckVersionName}${String(hold.recheckVersion)}`,
     });
+  }
+  if (hold.settingKeys.length > 0) {
+    rows.push({ label: copy.adminOpenHoldSettings, value: settingLabels(hold.settingKeys) });
   }
   if (hold.requiredCoin !== null) {
     rows.push({

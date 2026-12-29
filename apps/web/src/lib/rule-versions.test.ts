@@ -7,6 +7,10 @@ import { RULE_VERSION_PUBLIC_LABEL, ruleVersionName, ruleVersionViews } from './
 const V1: MarketRuleContent = {
   title: '첫눈이 올까?',
   description: '배경',
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
   yesCondition: '관측되면 YES',
   noCondition: '아니면 NO',
   eventDeadline: '2026-11-30T14:59:00.000Z',

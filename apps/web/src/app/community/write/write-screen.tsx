@@ -49,8 +49,8 @@ import { useSession } from '@/lib/use-session';
  * step of it is tested): the page's read (`lookup`) settles it as it comes, and a market picked
  * shows at once. Only the API's «no such market» takes the form away; a read that failed keeps it —
  * the market just picked, the draft under it — and, with no form yet, says so and offers to read
- * again (`writeScreenView`; Codex review of #219, round 2: every failure read as no market, and the
- * picker took the draft's place).
+ * again (`writeScreenView`): read as no market, a failure would put the picker in the draft's
+ * place.
  */
 export function WriteScreen({ lookup }: { lookup: WriteMarketLookup }) {
   const router = useRouter();

@@ -122,6 +122,7 @@ describe('public judging record (#24)', () => {
         cancellation: { reason: '이전 취소 기록', cancelledAt: '2026-11-09T03:00:00.000Z' },
         pauses: [
           {
+            notices: [],
             reason: 'basis_change',
             note: '이전 중단 기록',
             pausedAt: '2026-11-09T01:00:00.000Z',
@@ -171,15 +172,12 @@ describe('public judging record (#24)', () => {
       expect(guide?.attributes.href).toBe('/guide#judgement');
       expect(guide?.text).toBe(copy.guideLinkJudgement);
       expect(html).not.toContain('href="/principles');
-      expect(html).not.toContain(copy.comingSoon);
+      expect(html).not.toContain('준비 중입니다.');
     }
   });
 
-  it('distinguishes an unpublished judgement, a legacy result and a cancelled market', () => {
+  it('distinguishes an unpublished judgement and a cancelled market', () => {
     expect(byTestId(draw(), `${ID}-empty`)?.text).toContain(copy.judgingNoVersion);
-    const legacy = draw({ ...EMPTY, status: 'settled', resolvedResult: 'NO' });
-    expect(byTestId(legacy, `${ID}-empty`)?.text).toContain(copy.judgingLegacyNoGrounds);
-    expect(legacy).not.toContain(copy.judgingNoVersion);
     const cancelled = draw({
       ...EMPTY,
       status: 'cancelled',
@@ -241,7 +239,7 @@ describe('public judging record (#24)', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('labels VOID as 무효 and shows its reason without inventing a source or rule version', () => {
+  it('labels VOID as 무효 and shows its reason without inventing a source', () => {
     const html = draw({
       ...EMPTY,
       status: 'provisional',
@@ -253,7 +251,6 @@ describe('public judging record (#24)', () => {
             ...VERSION,
             result: 'VOID',
             source: null,
-            ruleVersion: null,
             voidReason: '공식 기록이 없어 규칙으로 판정할 수 없습니다.',
           },
         ],
@@ -261,7 +258,6 @@ describe('public judging record (#24)', () => {
     });
     expect(byTestId(html, `${ID}-version-1-result`)?.text).toBe('무효');
     expect(byTestId(html, `${ID}-version-1-source`)?.text).toBe(copy.judgingNoSource);
-    expect(byTestId(html, `${ID}-version-1-rule-version`)?.text).toBe(copy.judgingNoRuleVersion);
     expect(byTestId(html, `${ID}-version-1-void`)?.text).toContain('공식 기록이 없어');
   });
 
@@ -295,6 +291,7 @@ describe('public judging record (#24)', () => {
         ...EMPTY.judgingRecord,
         pauses: [
           {
+            notices: [],
             reason: 'early_result',
             note: '사건 결과가 먼저 공개되었습니다.',
             resultPublishedAt: '2026-11-08T01:00:00.000Z',
@@ -384,26 +381,28 @@ describe('public judging record (#24)', () => {
       expect(byTestId(hidden, `${ID}-stale`)).toBeDefined();
       expect(byTestId(hidden, id)).toBeUndefined();
     }
-    const older = draw({
+    // The server's own pause: its first notice came later, so both are said.
+    const system = draw({
       ...market,
       judgingRecord: {
         ...market.judgingRecord,
-        pauses: [{ ...pause, note: null, notices: [{ ...update, revision: 1 }] }],
+        pauses: [{ ...pause, notices: [{ ...update, revision: 1 }] }],
       },
     });
-    expect(byTestId(older, `${id}-note`)).toBeUndefined();
-    expect(byTestId(older, `${id}-notice-1-note`)?.text).toBe(update.note);
+    expect(byTestId(system, `${id}-note`)?.text).toBe(pause.note);
+    expect(byTestId(system, `${id}-notice-1-note`)?.text).toBe(update.note);
   });
 
-  it('omits a withheld legacy note while retaining public pause times and review facts', () => {
+  it('says a resumed pause’s note, times and review facts', () => {
     const html = draw({
       ...EMPTY,
       judgingRecord: {
         ...EMPTY.judgingRecord,
         pauses: [
           {
+            notices: [],
             reason: 'basis_change',
-            note: null,
+            note: '발표 기준이 바뀌었는지 확인합니다.',
             resultPublishedAt: null,
             pausedAt: '2026-11-08T02:00:00.000Z',
             reviewResult: 'judgeable',
@@ -413,8 +412,7 @@ describe('public judging record (#24)', () => {
         ],
       },
     });
-    expect(byTestId(html, `${ID}-pause-0-note`)).toBeUndefined();
-    expect(html).not.toContain(copy.judgingPauseNote);
+    expect(byTestId(html, `${ID}-pause-0-note`)?.text).toBe('발표 기준이 바뀌었는지 확인합니다.');
     expect(byTestId(html, `${ID}-pause-0-reason`)?.text).toContain(copy.pauseReasonBasisChange);
     expect(byTestId(html, `${ID}-pause-0-review`)?.text).toContain(copy.pauseReviewJudgeable);
     expect(byTestId(html, `${ID}-pause-0-started`)).toBeDefined();

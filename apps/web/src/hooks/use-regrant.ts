@@ -11,7 +11,13 @@ import {
   unwrap,
 } from '@/lib/api';
 import { IdempotencyKeys } from '@/lib/idempotency';
-import { REGRANT_INTENT, regrantDetailsOf, regrantRereadAt, regrantStatusKey } from '@/lib/regrant';
+import {
+  REGRANT_INTENT,
+  regrantDetailsOf,
+  regrantOutcomeUnknown,
+  regrantRereadAt,
+  regrantStatusKey,
+} from '@/lib/regrant';
 import { useSession } from '@/lib/use-session';
 import { useInstantReached } from './use-instant-reached';
 import { ME_QUERY_KEY } from './use-me';
@@ -117,7 +123,9 @@ export interface ApplyRegrantRequest {
  * status's place at once — the card lists every reason from it — and `['me']` is read again, the
  * balance being what most reasons are about. A RESTRICTED or ONBOARDING_REQUIRED refusal reads the
  * status again (the restrictions are read again by the MutationCache's rule, `afterRestricted`),
- * the second `['me']` too, so MY's gate takes the account through the step it has left.
+ * the second `['me']` too, so MY's gate takes the account through the step it has left. An unknown
+ * outcome (`regrantOutcomeUnknown`) reads what a grant would have moved again, not awaited: the
+ * card says so at once, and those reads may go unanswered as the press did.
  *
  * Mutation options apart from the hook, as use-me.ts' are, so a test can watch them in vitest's
  * node environment: `onSessionChanged` is the session's refetch and `keysFor` the account's ids.
@@ -173,6 +181,12 @@ export function applyRegrantOptions(
       }
       if (isApiError(error, 'RESTRICTED') || isApiError(error, 'ONBOARDING_REQUIRED')) {
         await Promise.all([statusAgain(expectedAccountId), meAgain()]);
+        return;
+      }
+      if (regrantOutcomeUnknown(error)) {
+        void meAgain();
+        void statusAgain(expectedAccountId);
+        void queryClient.invalidateQueries({ queryKey: LEDGER_QUERY_KEY });
       }
     },
   };

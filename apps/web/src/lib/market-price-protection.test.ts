@@ -33,9 +33,9 @@ describe('가격 보호 폭 변경 (#119, ADR-0112)', () => {
       unchanged: false,
       reason: REASON,
     });
-    // The bounds of the server's range, and a market that had none (submitted before #119).
-    expect(priceProtectionDraft(' 1 ', REASON, null).ready).toBe(true);
-    expect(priceProtectionDraft('98', REASON, null).ready).toBe(true);
+    // The bounds of the server's range.
+    expect(priceProtectionDraft(' 1 ', REASON, 5).ready).toBe(true);
+    expect(priceProtectionDraft('98', REASON, 5).ready).toBe(true);
     for (const text of ['0', '99', '2.5', '-1', 'abc', '1e1']) {
       const draft = priceProtectionDraft(text, REASON, 5);
       expect(draft, text).toMatchObject({ ready: false, ticks: null });

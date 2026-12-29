@@ -12,7 +12,7 @@ import { copy } from '@/copy';
 import { isApiUnreachable } from './api';
 import { type CategoryNode, locateCategory } from './category-tree';
 import { MARKET_STATUS_LABEL } from './market-admin';
-import { DEFAULT_SEARCH_FILTERS, type MarketSearch, type SearchFilters } from './market-keys';
+import { DEFAULT_SEARCH_FILTERS, type SearchFilters } from './market-keys';
 import { type MarketPages } from './market-live';
 import { firstValue } from './market-ssr';
 
@@ -20,11 +20,11 @@ import { firstValue } from './market-ssr';
  * 시장 검색 (#15, ADR-0066): the search screen's URL and the decisions it draws from, as pure
  * functions the node test runner reaches (the rule `market-ssr.ts` states). Owner decisions
  * (ADR-0061): the results are a screen of their own (decision 1, item 14) sorted as the home is
- * (추천 · 신규 · 마감 임박, 추천 first) and matched on the title — or, since #17, on a tag named
- * exactly the term (ADR-0061 result 3, ADR-0066 result 3); the status filter starts on every
- * public status and offers '모든 상태' and one choice per status label (item 13); the search is
- * public (item 18); a signed-in member's submitted term is recorded, and with no term the screen
- * shows the member's recent searches, or a prompt to a visitor (decision 3, the #15 rows).
+ * (추천 · 신규 · 마감 임박, 추천 first) and matched on the title — or on a tag named exactly the term
+ * (ADR-0061 result 3, ADR-0066 result 3); the status filter starts on every public status and
+ * offers '모든 상태' and one choice per status label (item 13); the search is public (item 18); a
+ * signed-in member's submitted term is recorded, and with no term and no filter the screen shows
+ * the member's recent searches, or a prompt to a visitor (decision 3, the #15 rows).
  */
 
 /** The search screen's address. Its folder (`app/search`) passes the route guard. */
@@ -82,9 +82,9 @@ export function searchFiltersFromSearchParams(searchParams: SearchSearchParams):
   };
 }
 
-/** Whether the URL holds a term, which is when the screen lists results. */
-export function isMarketSearch(filters: SearchFilters): filters is MarketSearch {
-  return filters.q !== undefined;
+/** Whether the URL holds a term or any filter picked, which is when the screen lists results. */
+export function isMarketSearch(filters: SearchFilters): boolean {
+  return Object.keys(searchQuery(filters)).length > 0;
 }
 
 /**
@@ -127,11 +127,11 @@ export function searchFormFields(filters: SearchFilters): [string, string][] {
 }
 
 /**
- * A recent search as a link: that term within the filters on screen. A recent search is a term
- * only — the filters were never recorded (ADR-0061 decision 3) — so it keeps what is picked now.
+ * A recent search as a link: that term with every filter at its default. The filters were never
+ * recorded (ADR-0061 decision 3), and the list is drawn only while none is picked.
  */
-export function recentSearchPath(filters: SearchFilters, query: string): string {
-  return searchPath({ ...filters, q: query });
+export function recentSearchPath(query: string): string {
+  return searchPath({ ...DEFAULT_SEARCH_FILTERS, q: query });
 }
 
 /**
@@ -186,8 +186,8 @@ export function searchCategoryOptions(
 export type SearchScreenBody = 'results' | 'pending' | 'recent' | 'prompt';
 
 /**
- * With a term, the results — for anyone, signed in or not (the search is public). With none, the
- * member's own recent searches, or a prompt to type a term for a visitor (ADR-0061 decision 3, the
+ * With a term or a filter, the results — for anyone, signed in or not (the search is public). With
+ * neither, the member's own recent searches, or a prompt for a visitor (ADR-0061 decision 3, the
  * #15 rows) — and, until the session is known (the server render and hydration), a placeholder,
  * so the HTML is the same for every visitor and names nobody's searches.
  */

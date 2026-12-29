@@ -111,7 +111,8 @@ export function recordsReadingOf(
 
 /**
  * The records query's stale time for a card mounted at `mountedAt`: stale until a list was written
- * on this mount, never after (a paid-out market's records neither grow nor change; migration 0064).
+ * on this mount, never after (a paid-out market's records neither grow nor change;
+ * `position_settlements_keep_record`).
  *
  * Not a plain `Infinity`: a query that turns ON (the market paid out while the detail was open)
  * fetches only if its entry is stale, and `refetchOnMount` has already passed. Over a fresh list

@@ -38,6 +38,11 @@ const closed: AdminMarket = {
   slug: 'first-snow',
   title: '첫눈이 올까?',
   description: '배경',
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
+  disputeWindowMinutes: null,
   yesCondition: '관측되면 YES',
   noCondition: '11월 안에 관측되지 않으면 NO',
   eventDeadline: '2026-11-30T14:59:00.000Z',
@@ -83,7 +88,7 @@ const closed: AdminMarket = {
   openReadiness: { hold: null, knownResultHold: null, warnings: [] },
   review: {
     pending: null,
-    contentVersion: { version: 1, changedItems: [], by: null, at: null },
+    contentVersion: { version: 1, changedItems: [], by: null, at: '2026-10-01T00:00:00.000Z' },
     createdBy: { id: 'creator', nickname: '만든이' },
     editors: [],
     sameCondition: [],
@@ -102,8 +107,7 @@ const closed: AdminMarket = {
   },
   ruleVersions: [],
   supplement: { pending: null, log: [] },
-  pause: { history: [], pending: null, log: [] },
-  cancel: { pending: null, log: [] },
+  pause: { history: [] },
   judgementVersion: null,
   disputeDeadline: null,
   disputeOpen: false,
@@ -165,7 +169,7 @@ const recordedTwice: AdminMarket = {
   judgementDelays: [second, { ...first, current: false }],
 };
 
-/** A first judgement the admin on screen registered, waiting for another admin's approval. */
+/** A first judgement the admin on screen registered, waiting for its approval. */
 const registration: MarketJudgementPending = {
   requestId: 'a1b2c3d4-0000-4000-8000-0000000000e1',
   result: 'NO',
@@ -304,11 +308,6 @@ describe('JudgementDelaysBody', () => {
         'market-judgement-delay-record',
       ),
     ).toBe(false);
-    // A market opened before #22 never reads 판정 지연.
-    const unscheduled = draw({ ...closed, scheduledJudgementAt: null }, OPERATOR);
-    expect(
-      byTestId(unscheduled, 'market-judgement-delay-unavailable')?.attributes['data-reason'],
-    ).toBe('unscheduled');
     // A 잠정 결과 before its deadline, or held by nothing.
     const unheld = draw(provisional, OPERATOR, PAST_DEADLINE);
     expect(byTestId(unheld, 'market-judgement-delay-unavailable')?.attributes['data-reason']).toBe(
@@ -518,11 +517,9 @@ describe('JudgementLongDelay (owner answer 2026-11-03 (3))', () => {
     ).toBeDefined();
   });
 
-  it('says nothing before the deadline, on any other status, or with no deadline', () => {
+  it('says nothing before the deadline, or on any other status', () => {
     expect(warn(closed, PAST_LONG_DELAY - 1)).toBe('');
     expect(warn({ ...closed, status: 'provisional' }, PAST_LONG_DELAY)).toBe('');
-    expect(warn({ ...closed, longDelayDays: null }, PAST_LONG_DELAY)).toBe('');
-    expect(warn({ ...closed, scheduledJudgementAt: null }, PAST_LONG_DELAY)).toBe('');
   });
 
   it('sits at the top of the 판정 panel, above 판정 등록 it points to', () => {
@@ -563,8 +560,8 @@ describe('MarketJudgementDelays', () => {
   });
 
   it('offers 지연 기록 등록 to the admin on screen who registered the waiting judgement', () => {
-    // In the whole 판정 panel: the registrant may not decide the registration (승인·반려 off, 철회
-    // on), and records a delay all the same (#173 item 2: no approval, any admin).
+    // In the whole 판정 panel: beside the registration's 승인 and 철회, a delay is recorded at once
+    // (#173 item 2: no approval, any admin).
     const waiting: [AdminMarket, number][] = [
       [{ ...closed, judgement: { ...closed.judgement, pending: registration } }, AFTER_SCHEDULE],
       [correcting, PAST_DEADLINE],
@@ -581,8 +578,7 @@ describe('MarketJudgementDelays', () => {
         />,
         [[ME_QUERY_KEY, me]],
       );
-      expect(byTestId(html, 'market-judgement-requester-note'), market.status).toBeDefined();
-      expect(isOff(html, 'market-judgement-approve'), market.status).toBe(true);
+      expect(isOff(html, 'market-judgement-approve'), market.status).toBe(false);
       expect(isOff(html, 'market-judgement-retract'), market.status).toBe(false);
       expect(isOff(html, 'market-judgement-delay-record'), market.status).toBe(false);
     }

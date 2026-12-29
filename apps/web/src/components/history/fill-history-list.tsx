@@ -26,7 +26,14 @@ import { myOrderPath } from '@/lib/my';
 import { type HistoryListFilters, isHistoryFiltered, myHistoryPath } from '@/lib/my-history';
 import { formatContractPrice } from '@/lib/order-confirm';
 import { listSection } from '@/lib/query-client';
-import { EMPTY, HistoryItem, HistoryMarketLink, OnlyMarketLink, SignedCoin } from './history-parts';
+import { fillLedgerPath } from '@/lib/wallet';
+import {
+  HistoryItem,
+  HistoryMarketLink,
+  OnlyMarketLink,
+  SignedCoin,
+  WalletRecordsLink,
+} from './history-parts';
 
 /**
  * 거래·정산 이력's 체결 (#124, ADR-0143 결정 6): the account's fills as the server lists them
@@ -132,8 +139,7 @@ export function FillHistoryList({
  *
  * 실현 손익 is a SELL line's cell alone (N02 §8: 순매도 수령액 − 처분 원가), and its value is the
  * record the server kept when that fill was booked (`realizedPnlCoin`) — never worked out here. A
- * sell with no record (one from before the records, or one the backfill left out) says '—': not 0,
- * which would be a claim. A buy line has no such cell.
+ * buy line carries null and has no such cell.
  */
 export function FillHistoryRow({
   fill,
@@ -171,13 +177,9 @@ export function FillHistoryRow({
         <HistoryItem label={copy.orderAmount} testId="history-fill-amount">
           <CoinText amount={parseCoinAmount(fill.amountCoin)} />
         </HistoryItem>
-        {fill.side === 'sell' && (
+        {fill.realizedPnlCoin !== null && (
           <HistoryItem label={copy.positionRealizedPnl} testId="history-fill-pnl">
-            {fill.realizedPnlCoin === null ? (
-              EMPTY
-            ) : (
-              <SignedCoin amount={parseCoinAmount(fill.realizedPnlCoin)} />
-            )}
+            <SignedCoin amount={parseCoinAmount(fill.realizedPnlCoin)} />
           </HistoryItem>
         )}
         <HistoryItem label={copy.historyFillTime} testId="history-fill-at">
@@ -190,6 +192,7 @@ export function FillHistoryRow({
             {copy.orderDetail}
           </NextLink>
         </ChakraLink>
+        <WalletRecordsLink href={fillLedgerPath(fill)} testId="history-fill-ledger" />
         {onlyMarketHref !== undefined && <OnlyMarketLink href={onlyMarketHref} />}
       </HStack>
     </Stack>

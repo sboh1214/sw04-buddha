@@ -46,7 +46,7 @@ import { writeLimitedMessage } from './write-limits';
 export const COMMUNITY_PATH = '/community';
 
 /** The write screen; `?market=<id>` names the market the post goes to. */
-export const WRITE_PATH = '/community/write';
+const WRITE_PATH = '/community/write';
 
 /** A post page. The id is the post's uuid, never anything that names its author. */
 export function postPath(postId: string): string {
@@ -121,9 +121,8 @@ export type WriteMarketLookup =
 /**
  * Reads the market `marketId` names through `read` — `fetchMarketServer`, which answers null for
  * the API's NOT_FOUND and VALIDATION_ERROR and throws anything else — into a `WriteMarketLookup`.
- * A throw is `failed`, never `none`: a transient failure is not «no such market» (Codex review of
- * #219, round 2 — the page turned every failure into none, and the screen then put the picker in
- * the form's place, its draft gone with it).
+ * A throw is `failed`, never `none`: a transient failure is not «no such market», which would put
+ * the picker in the form's place, its draft gone with it.
  */
 export async function lookUpWriteMarket(
   marketId: string | undefined,
@@ -540,19 +539,18 @@ export function postEditUnavailableMessage(state: Exclude<PostState, 'published'
 }
 
 /**
- * Whether a post page — or its edit screen — holds its post to be gone (ADR-0073 9-50, Codex review
- * of #219, round 5), from what it held before (`gone`) and the post's read as the query has it
- * now (`read`: its `isError` and `error`). The query keeps the post it last read through a read
- * that fails, so the screen tells the failures apart itself: NOT_FOUND is the API's answer that
- * the post left every view — deleted with nothing under it (#45-5), never undone, the 404 a reload
- * gets — while any other failure (unreachable, a 5xx, a 429) says nothing about the post, and the
- * post read before stays on screen. Once gone, gone: a later read failing otherwise does not
- * bring the post back as it was last read. A post deleted with comments under it (#48) or hidden
- * by an operator (#50) has not left: a read answers its placeholder, which the post page draws in
- * the post's place as a reload does, its comments under it — the boxes that take no write there
- * any more hold their texts with why until closed (`goneBoxReason`), and no 404 waits — while the
- * edit screen, whose form no placeholder can take, hears either apart (`postEditDeleted`,
- * `postEditHidden`; ADR-0081 7-29).
+ * Whether a post page — or its edit screen — holds its post to be gone (ADR-0073 9-50), from what
+ * it held before (`gone`) and the post's read as the query has it now (`read`: its `isError` and
+ * `error`). The query keeps the post it last read through a read that fails, so the screen tells
+ * the failures apart itself: NOT_FOUND is the API's answer that the post left every view — deleted
+ * with nothing under it (#45-5), never undone, the 404 a reload gets — while any other failure
+ * (unreachable, a 5xx, a 429) says nothing about the post, and the post read before stays on
+ * screen. Once gone, gone: a later read failing otherwise does not bring the post back as it was
+ * last read. A post deleted with comments under it (#48) or hidden by an operator (#50) has not
+ * left: a read answers its placeholder, which the post page draws in the post's place as a reload
+ * does, its comments under it — the boxes that take no write there any more hold their texts with
+ * why until closed (`goneBoxReason`), and no 404 waits — while the edit screen, whose form no
+ * placeholder can take, hears either apart (`postEditDeleted`, `postEditHidden`; ADR-0081 7-29).
  */
 export function postGoneAfter(gone: boolean, read: { isError: boolean; error: unknown }): boolean {
   return gone || (read.isError && isApiError(read.error, 'NOT_FOUND'));

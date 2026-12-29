@@ -98,11 +98,13 @@ const draw = (
   operatorId: string | undefined,
   onCorrect?: () => void,
   formOpen = false,
+  blocked = false,
 ) =>
   renderWithQueries(
     <MarketDisputesBody
       market={market}
       operatorId={operatorId}
+      blocked={blocked}
       onOpen={() => {}}
       formOpen={formOpen}
       onCorrect={onCorrect}
@@ -190,13 +192,12 @@ describe('MarketDisputesBody', () => {
     ).toEqual(['_blank', '_blank']);
   });
 
-  it('offers 기각 and 수용 on a pending one to any admin but the registrant — the approver included', () => {
+  it('offers 기각 and 수용 on a pending one to any admin, the registrant and the approver included', () => {
     const at = `market-judgement-dispute-${PENDING_ID}`;
-    for (const operator of [THIRD, APPROVER.id]) {
+    for (const operator of [THIRD, APPROVER.id, REGISTRANT.id]) {
       const html = draw(held, operator);
       expect(isOff(html, `${at}-dismiss`), operator).toBe(false);
       expect(isOff(html, `${at}-accept`), operator).toBe(false);
-      expect(byTestId(html, 'market-judgement-disputes-registrant-note'), operator).toBeUndefined();
     }
     // A decided or retracted one offers nothing.
     const html = draw(held, THIRD);
@@ -205,17 +206,15 @@ describe('MarketDisputesBody', () => {
     }
   });
 
-  it('turns both off for the registrant with the note why, and until the admin is known', () => {
+  it('turns every action off for an admin with an interest in the market, and until one is known', () => {
     const at = `market-judgement-dispute-${PENDING_ID}`;
-    const registrant = draw(held, REGISTRANT.id);
-    expect(byTestId(registrant, 'market-judgement-disputes-registrant-note')?.text).toContain(
-      copy.adminMarketDisputesRegistrant,
-    );
-    expect(isOff(registrant, `${at}-dismiss`)).toBe(true);
-    expect(isOff(registrant, `${at}-accept`)).toBe(true);
+    const blocked = draw(accepted, THIRD, () => {}, false, true);
+    expect(isOff(blocked, `${at}-dismiss`)).toBe(true);
+    expect(isOff(blocked, `${at}-accept`)).toBe(true);
+    expect(isOff(blocked, `market-judgement-dispute-${ACCEPTED_ID}-correct`)).toBe(true);
     const unknown = draw(held, undefined);
     expect(isOff(unknown, `${at}-dismiss`)).toBe(true);
-    expect(byTestId(unknown, 'market-judgement-disputes-registrant-note')).toBeUndefined();
+    expect(isOff(unknown, `${at}-accept`)).toBe(true);
   });
 
   it('shows how one ended: the decider, the time and the reason, or the 철회; a purge says so', () => {

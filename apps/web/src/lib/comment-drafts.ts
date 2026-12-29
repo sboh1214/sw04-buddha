@@ -450,11 +450,10 @@ export function clearAllSessionCommentDrafts(): void {
  * the same reason: a write's `onSuccess` runs before the box hears of it, and a box the page takes
  * away in between holds its sent text from its last render; counting a write landed after that
  * render as saved (`commentDraftLandedSince`) keeps it from keeping a comment already written.
- *
- * By account (Codex review on PR #220): a write sent by account A can land after the tab changed to
- * account B, and B can have a box of the same post and box open meanwhile — its own text, kept for
- * B across an onboarding step. A's landing says nothing of B's box: it neither removes B's kept
- * draft nor counts B's box as saved, which would let B's text go unkept as the page leaves.
+ * By account: a write sent by account A can land after the tab changed to account B, and B can have
+ * a box of the same post and box open meanwhile — its own text, kept for B across an onboarding
+ * step. A's landing says nothing of B's box: it neither removes B's kept draft nor counts B's box as
+ * saved, which would let B's text go unkept as the page leaves.
  */
 const landings = draftLandings();
 

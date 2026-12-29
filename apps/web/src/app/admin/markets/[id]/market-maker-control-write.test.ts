@@ -1,11 +1,7 @@
 import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { toaster } from '@/components/ui/toaster';
-import {
-  CONTROL_KEY,
-  controlDetailKey,
-  MakerControlOffline,
-} from '@/hooks/use-market-maker-controls';
+import { CONTROL_KEY, MakerControlOffline } from '@/hooks/use-market-maker-controls';
 import { adminMarketKey } from '@/hooks/use-admin-markets';
 import { adminMarketMakerKey, consoleAccessKey } from '@/hooks/use-admin-market-maker';
 import {
@@ -20,8 +16,8 @@ import {
   type MarketMakerControlWrite,
 } from '@/lib/api';
 import { copy } from '@/copy';
-import { marketMaker } from '@/test/market-maker';
-import { makerControlApproved, makerControlRequest } from '@/test/market-maker-control';
+import { idleOperation, marketMaker } from '@/test/market-maker';
+import { makerExecution } from '@/test/market-maker-control';
 import { controlWriteOptions } from './market-maker-controls';
 
 vi.mock('@/components/ui/toaster', () => ({ toaster: { create: vi.fn() } }));
@@ -44,13 +40,12 @@ const failures = [
 ] as const;
 const fresh: MarketMakerControlWrite = {
   marketMaker,
-  request: makerControlRequest,
+  execution: { ...makerExecution, action: 'increase', additionalCoin: '100' },
 };
 const balanceKey = adminMarketMakerKey(marketMaker.marketId);
-const requestKey = controlDetailKey('admin-a', marketMaker.marketId, makerControlRequest.id);
 
 function setup(
-  action?: 'stop' | 'resume' | 'settings' | 'trial' | 'expand',
+  action: 'stop' | 'resume' | 'settings' | 'increase' | 'trial' | 'expand' = 'increase',
   onDenied?: () => void,
 ) {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
@@ -84,7 +79,7 @@ function setup(
       close,
       sessionChanged,
       setRefusal,
-      action ? marketMaker.marketId : undefined,
+      marketMaker.marketId,
       action,
       onDenied,
     ),
@@ -134,7 +129,6 @@ function expectNoForeignEffects(
   expect(h.invalidate).not.toHaveBeenCalled();
   expect(toaster.create).not.toHaveBeenCalled();
   expect(h.client.getQueryData(balanceKey)).toEqual(marketMaker);
-  expect(h.client.getQueryData(requestKey)).toBeUndefined();
 }
 
 describe('market-maker control mutation completion belongs to its submitting operator', () => {
@@ -179,7 +173,7 @@ describe('market-maker control mutation completion belongs to its submitting ope
       h.client.clear();
     }
   });
-  it.each(['stop', 'resume', 'settings'] as const)(
+  it.each(['stop', 'resume', 'settings', 'increase'] as const)(
     'does not queue an offline %s for reconnect (#422, #426)',
     async (action) => {
       const h = setup(action);
@@ -203,39 +197,27 @@ describe('market-maker control mutation completion belongs to its submitting ope
     },
   );
   it.each(['stop', 'resume'] as const)(
-    'applies an executed %s immediately, with no pending request (#422)',
+    'applies an executed %s immediately (#422)',
     async (action) => {
       const h = setup(action);
-      const pending = [...CONTROL_KEY, h.by, marketMaker.marketId, 'list', false];
-      const all = [...CONTROL_KEY, h.by, marketMaker.marketId, 'list', true];
       try {
-        for (const key of [pending, all])
-          h.client.setQueryData(key, {
-            pages: [{ items: [], nextCursor: null }],
-            pageParams: [undefined],
-          });
         const { settled } = await h.start();
         const enabled = action === 'resume';
         const snapshot = {
           ...marketMaker,
           runtime: { ...marketMaker.runtime!, controlGeneration: '2', desiredEnabled: enabled },
         };
-        const request = {
-          ...makerControlApproved,
-          decidedBy: makerControlApproved.requestedBy,
-          payload: { ...makerControlApproved.payload, change: { action } },
+        h.done({
+          marketMaker: snapshot,
           execution: {
-            ...makerControlApproved.execution!,
+            ...makerExecution,
             action,
             beforeDesiredEnabled: !enabled,
             afterDesiredEnabled: enabled,
           },
-        };
-        h.done({ marketMaker: snapshot, request });
+        });
         await settled;
         expect(h.client.getQueryData(balanceKey)).toEqual(snapshot);
-        expect(h.client.getQueryData(pending)).toMatchObject({ pages: [{ items: [] }] });
-        expect(h.client.getQueryData(all)).toMatchObject({ pages: [{ items: [request] }] });
         expect(h.close).toHaveBeenCalledOnce();
         expect(toaster.create).toHaveBeenCalledWith({
           type: 'success',
@@ -246,7 +228,7 @@ describe('market-maker control mutation completion belongs to its submitting ope
       }
     },
   );
-  it.each(['stop', 'resume', 'settings'] as const)(
+  it.each(['stop', 'resume', 'settings', 'increase'] as const)(
     'withdraws old detail and aggregate reads on a lost %s response',
     async (action) => {
       const h = setup(action);
@@ -269,7 +251,7 @@ describe('market-maker control mutation completion belongs to its submitting ope
       }
     },
   );
-  it('updates the approved settings snapshot and refreshes configuration and risk views (#426)', async () => {
+  it('updates the applied settings snapshot and refreshes configuration and risk views (#426)', async () => {
     const h = setup('settings');
     try {
       const { settled } = await h.start();
@@ -280,22 +262,11 @@ describe('market-maker control mutation completion belongs to its submitting ope
       };
       h.done({
         marketMaker: snapshot,
-        request: {
-          ...makerControlApproved,
-          decidedBy: makerControlApproved.requestedBy,
-          payload: {
-            ...makerControlApproved.payload,
-            change: {
-              action: 'settings',
-              settings: { quantity: 15, maxLossCoin: '500', levels: 3, safetyTicks: 1 },
-            },
-          },
-          execution: {
-            ...makerControlApproved.execution!,
-            action: 'settings',
-            afterVersion: 2,
-            afterDesiredEnabled: true,
-          },
+        execution: {
+          ...makerExecution,
+          action: 'settings',
+          afterVersion: 2,
+          afterDesiredEnabled: true,
         },
       });
       await settled;
@@ -314,8 +285,8 @@ describe('market-maker control mutation completion belongs to its submitting ope
       h.client.clear();
     }
   });
-  it.each(['stop', 'settings'] as const)(
-    'refreshes a stale %s without suggesting a new approval request (#422, #426)',
+  it.each(['stop', 'settings', 'increase'] as const)(
+    'refreshes a stale %s and keeps its dialog (#422, #426)',
     async (action) => {
       const h = setup(action);
       try {
@@ -346,12 +317,17 @@ describe('market-maker control mutation completion belongs to its submitting ope
         ...marketMaker,
         operation:
           action === 'expand'
-            ? { state: null, fault: null, trialRequired: false }
+            ? idleOperation
             : {
+                ...idleOperation,
                 state: 'trial',
-                trialRequired: false,
-                fault: null,
-                trial: { limitQty: 5, filledQty: 0, liveQty: 0, remainingQty: 5 },
+                trial: {
+                  limitQty: 5,
+                  filledQty: 0,
+                  liveQty: 0,
+                  remainingQty: 5,
+                  observation: null,
+                },
               },
       };
       const error = new ApiError(409, {
@@ -473,7 +449,7 @@ describe('market-maker control mutation completion belongs to its submitting ope
       try {
         const { settled } = await h.start();
         h.done();
-        await vi.waitFor(() => expect(h.cancel).toHaveBeenCalledTimes(2));
+        await vi.waitFor(() => expect(h.cancel).toHaveBeenCalledTimes(7));
         h.switchTo(operator);
         const dialog = h.dialog();
         for (const release of releases) release();
@@ -489,35 +465,33 @@ describe('market-maker control mutation completion belongs to its submitting ope
     let changed = false;
     const unsubscribe = h.client.getQueryCache().subscribe((event) => {
       if (
+        changed ||
         event.type !== 'updated' ||
         event.action.type !== 'success' ||
-        JSON.stringify(event.query.queryKey) !== JSON.stringify(requestKey)
+        JSON.stringify(event.query.queryKey) !== JSON.stringify(balanceKey)
       )
         return;
       // A session completion already queued after this synchronous cache update runs
       // before the awaiting mutation callback resumes.
-      queueMicrotask(() => {
-        changed = true;
-        h.switchTo('admin-b');
-      });
+      changed = true;
+      queueMicrotask(() => h.switchTo('admin-b'));
     });
     try {
       const { settled } = await h.start();
       h.done();
       await settled;
       expect(changed).toBe(true);
-      expect(h.client.getQueryData(requestKey)).toEqual(fresh);
       expect(h.client.getQueryData(balanceKey)).toEqual(marketMaker);
       expect(h.dialog()).toEqual({ operator: 'admin-b', reason: '새 계정에서 작성 중인 사유' });
       expect(h.close).not.toHaveBeenCalled();
       expect(toaster.create).not.toHaveBeenCalled();
-      expect(h.invalidate).not.toHaveBeenCalled();
+      expect(h.invalidate).not.toHaveBeenCalledWith({ queryKey: CONTROL_KEY });
     } finally {
       unsubscribe();
       h.client.clear();
     }
   });
-  it('keeps the saved control request and closes the current operator draft even if the follow-up GET fails', async () => {
+  it('keeps the applied snapshot and closes the current operator draft even if the follow-up GET fails', async () => {
     const h = setup();
     try {
       const { settled } = await h.start();
@@ -525,7 +499,6 @@ describe('market-maker control mutation completion belongs to its submitting ope
       h.done();
       await settled;
       expect(h.client.getQueryData(balanceKey)).toEqual(fresh.marketMaker);
-      expect(h.client.getQueryData(requestKey)).toEqual(fresh);
       expect(h.close).toHaveBeenCalledTimes(1);
       expect(toaster.create).toHaveBeenCalledTimes(1);
       expect(h.invalidate).toHaveBeenCalledWith({ queryKey: CONTROL_KEY });

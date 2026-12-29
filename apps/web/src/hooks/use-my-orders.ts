@@ -227,7 +227,7 @@ export interface CancelVars {
   marketId: string;
 }
 
-export const CANCEL_MUTATION_KEY = ['orders', 'cancel'] as const;
+const CANCEL_MUTATION_KEY = ['orders', 'cancel'] as const;
 
 /** The orders each account was told had ended, for this tab's life (`noticeOnce`). */
 const NOTIFIED: NoticeLog = new Map();
@@ -241,7 +241,7 @@ function shownAccount(queryClient: QueryClient): string | undefined {
  * An order as it now stands, into its detail and every live list that holds it — each through
  * its join (query-client.ts), so a later write of an older reading changes nothing.
  */
-export function storeOrder(queryClient: QueryClient, accountId: string, order: Order): void {
+function storeOrder(queryClient: QueryClient, accountId: string, order: Order): void {
   queryClient.setQueryData<Order>(myOrderKey(order.id, accountId), order);
   queryClient.setQueriesData<OrderPages>({ queryKey: MY_ORDERS_LIVE_KEY }, (held) =>
     withOrderInPages(held, order),

@@ -31,7 +31,6 @@ import {
   type SeedOpeningPrepareResult,
 } from '@/lib/api';
 import { CATEGORIES_QUERY_KEY } from '@/lib/market-keys';
-import { LIQUIDITY_LABEL } from '@/lib/market-liquidity';
 import { fillText } from '@/lib/seed-opening';
 import { byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
 import { AdminSeedOpening, CategoryFilter } from './admin-seed-opening';
@@ -70,14 +69,12 @@ const summary = (over: Partial<Summary> = {}): Summary => ({
   counts: {
     eligible: 3,
     touched: 0,
-    noApprover: 0,
     closeSoon: 1,
     openItemsMissing: 0,
     knownResult: 0,
     validationWarnings: 0,
   },
   missingItems: [],
-  creators: [{ actor: OTHER, count: 3 }],
   batches: [batch()],
   ...over,
 });
@@ -105,12 +102,11 @@ const review = (
     budgetCoin: '10000',
     maxLossCoin: '5000',
     b: 100,
-    levels: 3,
     quantity: 10,
     safetyTicks: 1,
-    m15Rules: false,
-    supplyCaps: null,
-    trialCap: null,
+    preset: { id: 'standard', version: 3, name: '표준', deviated: false },
+    supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+    trialCap: 5,
     reason: LIQUIDITY_REASON,
     ...liquidity,
   },
@@ -129,20 +125,22 @@ const soon: AdminSeedOpeningCandidate = {
   missingItems: [],
 };
 
-const setting = (key: string, status: ReleaseSetting['status'], value: unknown): ReleaseSetting =>
-  ({
-    key,
-    label: key,
-    unit: null,
-    description: '',
-    valueSchema: {},
-    status,
-    value,
-    updatedAt: null,
-    updatedBy: null,
-    approval: { kind: 'one_admin' },
-    pendingRequest: null,
-  }) as unknown as ReleaseSetting;
+const setting = (
+  key: string,
+  status: ReleaseSetting['status'],
+  value: unknown,
+): ReleaseSetting => ({
+  key,
+  label: key,
+  unit: null,
+  description: '',
+  valueSchema: {},
+  status,
+  value,
+  updatedAt: null,
+  updatedBy: null,
+  launchValue: null,
+});
 
 const settings: ReleaseSetting[] = [
   setting(ORDER_ACCEPTING_SETTING.key, 'test', true),
@@ -164,7 +162,6 @@ const standard: LiquidityPreset = {
     maxLossCoin: null,
     b: null,
     quantity: null,
-    levels: null,
     safetyTicks: null,
     supplyCaps: null,
     trialCap: null,
@@ -239,7 +236,7 @@ const isOff = (html: string, testId: string) => {
 
 /**
  * 시드 시장 일괄 개장 as drawn (ADR-0213, ADR-0227): the rules, the counts by state with the
- * excluded markets listed by why (never `no_approver`), what to check before opening, 1단계 일괄
+ * excluded markets listed by why, what to check before opening, 1단계 일괄
  * 준비 and 2단계 일괄 승인 — the same for the batch's preparer as for any admin (ADR-0227: the
  * tool is one admin's), a market the admin on screen created marked as its own, a record the
  * single approval does not refuse (ADR-0219).
@@ -251,9 +248,6 @@ describe('AdminSeedOpening', () => {
     expect(screen).toContain(copy.adminSeedOpening);
     expect(screen).toContain(copy.adminSeedOpeningRuleOneAdmin);
     expect(byTestId(html, 'seed-opening-count-eligible-value')?.text).toBe('3개');
-    // `no_approver` is counted by no server since ADR-0227 and drawn nowhere.
-    expect(byTestId(html, 'seed-opening-count-no_approver')).toBeUndefined();
-    expect(screen).not.toContain(copy.adminSeedOpeningCountNoApprover);
     expect(byTestId(html, 'seed-opening-count-close_soon-value')?.text).toBe('1개');
     expect(byTestId(html, 'seed-opening-count-touched-value')?.text).toBe('0개');
     // Only the states with markets are listed, each market linked to its detail.
@@ -264,7 +258,6 @@ describe('AdminSeedOpening', () => {
     expect(byTestId(html, 'seed-opening-excluded-close_soon')?.text).toContain(soon.title);
     expect(byTestId(html, `seed-opening-excluded-close_soon-${SOON}`)).toBeDefined();
     expect(byTestId(html, 'seed-opening-excluded-touched')).toBeUndefined();
-    expect(byTestId(html, 'seed-opening-creators')?.text).toContain(`${OTHER.nickname} 3`);
   });
 
   it('shows the failed checks under the excluded market even before preparation', () => {
@@ -340,7 +333,7 @@ describe('AdminSeedOpening', () => {
       copy.treasuryUninitialized,
     );
     expect(html).not.toContain(copy.adminSeedOpeningTreasuryUnknown);
-    // 3 × 10,000 + 4,000 against nothing: the one state the warning matters most in.
+    // 3 × 10,000 + 10,000 against nothing: the one state the warning matters most in.
     expect(byTestId(html, 'seed-opening-treasury-short')).toBeDefined();
   });
 
@@ -380,24 +373,18 @@ describe('AdminSeedOpening', () => {
   it('prepares the eligible markets, the treasury the approval needs beside what it holds', () => {
     const html = drawn(OTHER.id);
     expect(byTestId(html, 'seed-opening-prepare-submit')?.text).toBe('3개 일괄 준비');
-    // The liquidity budget pre-filled from its 표준값: 3 × 10,000 + 4,000.
+    // The liquidity budget pre-filled from its 표준값: 3 × 10,000 + 10,000.
     expect(byTestId(html, 'market-liquidity-input-budgetCoin')?.attributes.value).toBe('10000');
-    expect(byTestId(html, 'seed-opening-treasury-need')?.text).toContain('34,000');
+    expect(byTestId(html, 'seed-opening-treasury-need')?.text).toContain('40,000');
     // 20,000 held: short of it.
     expect(byTestId(html, 'seed-opening-treasury-short')).toBeDefined();
     // Off until the reason is typed and the other fields are whole.
     expect(isOff(html, 'seed-opening-prepare-submit')).toBe(true);
-    // #410 (ADR-0232; ADR-0215 I-13 2): the 'M15 운영 규칙' 표시 waits for the admin to check it.
-    expect(byTestId(html, 'seed-opening-prepare-m15-rules')?.attributes['data-state']).toBe(
-      'unchecked',
+    // The caps come from the preset; the standard one still has them undecided.
+    expect(byTestId(html, 'seed-opening-prepare-supply-caps-hint')?.text).toBe(
+      copy.marketLiquiditySupplyCapsHint,
     );
-    // Its own hint: once prepared, a batch market takes no new liquidity version (ADR-0232 I-1).
-    expect(byTestId(html, 'seed-opening-prepare-m15-rules-hint')?.text).toBe(
-      copy.adminSeedOpeningM15RulesHint,
-    );
-    expect(html).not.toContain(copy.marketLiquidityM15RulesHint);
-    // #411 (ADR-0235): the 공급 상한 hint only once the 표시 is checked (e2e seed-opening checks it).
-    expect(byTestId(html, 'seed-opening-prepare-supply-caps-hint')).toBeUndefined();
+    expect(html).toContain(copy.marketLiquidityCapsUndecided);
   });
 
   it('never fills the bulk form from unlabelled standard values after a failed read', () => {
@@ -543,7 +530,7 @@ describe('AdminSeedOpening', () => {
     );
   });
 
-  it('shows the whole liquidity version each review pins, and a value off its 표준값', () => {
+  it('shows the whole liquidity version each review pins', () => {
     const html = drawn(OTHER.id, summary(), [
       review(MARKET_A),
       review(MARKET_B, PREPARER, { version: 2, budgetCoin: '12000', b: 0.5 }),
@@ -551,59 +538,32 @@ describe('AdminSeedOpening', () => {
     const same = byTestId(html, `seed-opening-review-${MARKET_A}-liquidity`)?.text ?? '';
     expect(same).toContain(fillText(copy.adminSeedOpeningLiquidityVersion, { n: 1 }));
     expect(same).toContain('A 10,000 Coin · L 5,000 Coin');
-    expect(same).toContain('b 100 · 호가 단계 3 · 기본 물량 10 · 안전 간격 1');
+    expect(same).toContain('b 100 · 기본 물량 10 · 안전 간격 1');
     expect(same).toContain(
       fillText(copy.adminSeedOpeningLiquidityReason, { reason: LIQUIDITY_REASON }),
     );
-    // The budget's 표준값 is 10,000 (the settings drawn): this one is on it.
-    expect(byTestId(html, `seed-opening-review-${MARKET_A}-off-default`)).toBeUndefined();
     const off = byTestId(html, `seed-opening-review-${MARKET_B}-liquidity`)?.text ?? '';
     expect(off).toContain(fillText(copy.adminSeedOpeningLiquidityVersion, { n: 2 }));
     expect(off).toContain('A 12,000 Coin · L 5,000 Coin');
     expect(off).toContain('b 0.5 ·');
-    // Each version's 'M15 운영 규칙' 표시 (#410, ADR-0232).
-    expect(byTestId(html, `seed-opening-review-${MARKET_A}-m15-rules`)?.text).toBe(
-      `${copy.marketLiquidityM15Rules}: ${copy.marketLiquidityM15RulesOff}`,
-    );
-    expect(
-      byTestId(
-        drawn(OTHER.id, summary(), [review(MARKET_A, OTHER, { m15Rules: true })]),
-        `seed-opening-review-${MARKET_A}-m15-rules`,
-      )?.text,
-    ).toBe(`${copy.marketLiquidityM15Rules}: ${copy.marketLiquidityM15RulesOn}`);
-    // b has no 표준값 among the settings drawn, so only the budget is pointed out.
-    expect(byTestId(html, `seed-opening-review-${MARKET_B}-off-default`)?.text).toBe(
-      fillText(copy.adminSeedOpeningLiquidityOffDefault, { fields: LIQUIDITY_LABEL.budgetCoin }),
-    );
   });
 
-  it('shows each marked review’s 공급 상한 as the bot uses it, and no row on an unmarked one (#411)', () => {
-    const UNMARKED = 'dddddddd-0000-4000-8000-000000000004';
-    const caps = { increaseQty: 20, decreaseQty: 100 };
+  it('shows each review’s 공급 상한 as the bot uses it (#411)', () => {
     const html = drawn(OTHER.id, summary(), [
-      review(MARKET_A, OTHER, { m15Rules: true, quantity: 20, supplyCaps: caps, trialCap: 5 }),
-      review(MARKET_B, PREPARER, { m15Rules: true, quantity: 10, supplyCaps: caps }),
-      review(SOON, OTHER, { m15Rules: true }),
-      review(UNMARKED),
+      review(MARKET_A, OTHER, { quantity: 20 }),
+      review(MARKET_B, PREPARER, { quantity: 10, trialCap: 3 }),
     ]);
     const row = (id: string) => byTestId(html, `seed-opening-review-${id}-supply-caps`)?.text;
     expect(row(MARKET_A)).toBe(
-      `${copy.marketLiquiditySupplyCaps}: YES·NO 쪽마다 위험 증가 20계약 · 위험 감소 100계약, 호가 단계 제한 없음`,
+      `${copy.marketLiquiditySupplyCaps}: YES·NO 쪽마다 위험 증가 20계약 · 위험 감소 100계약`,
     );
     // 기본 물량 10 below the recorded 20: the bot posts at most 10 (ADR-0215 I-4 4).
     expect(row(MARKET_B)).toBe(
-      `${copy.marketLiquiditySupplyCaps}: YES·NO 쪽마다 위험 증가 10계약 · 위험 감소 100계약, 호가 단계 제한 없음 (위험 증가는 기본 물량까지 — 적힌 상한 20계약)`,
+      `${copy.marketLiquiditySupplyCaps}: YES·NO 쪽마다 위험 증가 10계약 · 위험 감소 100계약 (위험 증가는 기본 물량까지 — 적힌 상한 20계약)`,
     );
-    // Marked while either standard value was 미정: none, today's plan.
-    expect(row(SOON)).toBe(
-      `${copy.marketLiquiditySupplyCaps}: ${copy.marketLiquiditySupplyCapsNone}`,
-    );
-    expect(byTestId(html, `seed-opening-review-${UNMARKED}-m15-rules`)).toBeDefined();
-    expect(row(UNMARKED)).toBeUndefined();
     const trial = (id: string) => byTestId(html, `seed-opening-review-${id}-trial-cap`)?.text;
     expect(trial(MARKET_A)).toContain('승인 1회당 5계약');
-    expect(trial(MARKET_B)).toContain(copy.marketLiquidityTrialCapNone);
-    expect(trial(UNMARKED)).toBeUndefined();
+    expect(trial(MARKET_B)).toContain('승인 1회당 3계약');
   });
 
   it('keeps the reviews drawn under a notice when their read again fails', () => {
@@ -762,7 +722,7 @@ describe('SeedOpeningPrepareReason', () => {
     });
   });
 
-  it('retains the explanation for older answers with no warning details', () => {
+  it('shows the explanation alone when the answer lists no failed check', () => {
     expect(renderWithQueries(<SeedOpeningPrepareReason result={result} />)).toContain(
       copy.adminSeedOpeningSkipValidationWarnings,
     );

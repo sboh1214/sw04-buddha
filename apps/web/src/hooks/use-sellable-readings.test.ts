@@ -37,19 +37,19 @@ describe('pacedSellableQueryOptions', () => {
     // N market rows of a reconnect) — and the queue's cap. Within a minute the sellable reads are
     // the N first reads plus the 결정 2-16 rotation (10 a minute), so min(N, 20) understates
     // them below N = 20; the queue's per-minute cap is the bound that holds at every N. The
-    // screen's own fixed reads are what the measurements below were taken on, before #53.
+    // measurements below were taken on the screen's own fixed reads, without the count's.
     const screenFixed = 5;
-    // #53 (ADR-0157) put the unread notification count beside MY on every page, this one
-    // included: one more fixed read on entry and on a reconnect (`NOTIFICATIONS_KEY` is a
-    // resnapshot key), never on a focus (`staleTime: Infinity`). And once a producer ships, each
-    // `user:notification` reads it again through its own window: at most 3 rounds a minute.
+    // The unread notification count is beside MY on every page (#53, ADR-0157), this one included:
+    // one more fixed read on entry and on a reconnect (`NOTIFICATIONS_KEY` is a resnapshot key),
+    // never on a focus (`staleTime: Infinity`). And each `user:notification` reads it again through
+    // its own window: at most 3 rounds a minute.
     const fixed = screenFixed + 1;
     const notificationRounds = roundsPerMinute(NOTIFICATION_REFRESH_MS);
     expect(fixed).toBe(6);
     expect(NOTIFICATION_REFRESH_MS).toBe(30_000);
     expect(notificationRounds).toBe(3);
-    // Measured 2026-11-17 (ADR-0142 결과 3), before #53: first entry, and the sellable reads of a
-    // reconnect (a resnapshot restarts SELLABLE_KEY; 결정 2-21 does not change that).
+    // Measured 2026-11-17 (ADR-0142 결과 3): first entry, and the sellable reads of a reconnect (a
+    // resnapshot restarts SELLABLE_KEY; 결정 2-21 does not change that).
     const measured = {
       1: { entry: 17, reconnectSellable: 12 },
       5: { entry: 25, reconnectSellable: 16 },
@@ -58,22 +58,24 @@ describe('pacedSellableQueryOptions', () => {
       50: { entry: 75, reconnectSellable: 20 },
     } as const;
     for (const markets of [1, 5, 10, 25, 50] as const) {
-      // #67's bound, one market row per held market — what the measurement above was taken on.
-      const before = screenFixed + markets + SELLABLE_PACE.perWindow;
-      expect(before, `N = ${String(markets)}`).toBeLessThanOrEqual(markets <= 25 ? 50 : 100);
-      // The bound never understates what was measured, nor the computed reconnect after 결정 2-21.
+      // The bound with one market row per held market — what the measurement above was taken on.
+      const perMarketBound = screenFixed + markets + SELLABLE_PACE.perWindow;
+      expect(perMarketBound, `N = ${String(markets)}`).toBeLessThanOrEqual(
+        markets <= 25 ? 50 : 100,
+      );
+      // The bound never understates what was measured, nor the computed reconnect (결정 2-21).
       const { entry, reconnectSellable } = measured[markets];
-      expect(entry, `N = ${String(markets)}`).toBeLessThanOrEqual(before);
+      expect(entry, `N = ${String(markets)}`).toBeLessThanOrEqual(perMarketBound);
       expect(reconnectSellable).toBeLessThanOrEqual(SELLABLE_PACE.perWindow);
       expect(
         screenFixed + markets + reconnectSellable,
         `N = ${String(markets)}`,
-      ).toBeLessThanOrEqual(before);
+      ).toBeLessThanOrEqual(perMarketBound);
     }
-    // #300 (ADR-0147): the rows are read 50 to a request, so the market rows' share is the
-    // number of chunks, not N — one tab's 50 a minute at every N up to 50, and far past it. Entry
-    // and reconnect: 26 at N ≤ 50 before #53, 27 with the count's read; a minute that also
-    // takes the count's 3 rounds, 30 — and 33 at N = 200 (4 chunks), still within 50.
+    // The rows are read 50 to a request (#300, ADR-0147), so the market rows' share is the number
+    // of chunks, not N — one tab's 50 a minute at every N up to 50, and far past it. Entry and
+    // reconnect: 27 at N ≤ 50 with the count's read; a minute that also takes the count's 3 rounds,
+    // 30 — and 33 at N = 200 (4 chunks), still within 50.
     for (const markets of [1, 5, 10, 25, 50, 100, 200] as const) {
       const chunks = Math.ceil(markets / MARKET_IDS_MAX);
       const bound = fixed + chunks + SELLABLE_PACE.perWindow;
@@ -86,7 +88,7 @@ describe('pacedSellableQueryOptions', () => {
     expect(fixed + 1 + SELLABLE_PACE.perWindow + notificationRounds).toBe(30);
     expect(fixed + 4 + SELLABLE_PACE.perWindow + notificationRounds).toBe(33);
     expect(MARKET_IDS_MAX).toBe(50);
-    // Measured 2026-11-20 before #53 (ADR-0147 결과 2), same tool and conditions as #67: first
+    // Measured 2026-11-20 without the count's read (ADR-0147 결과 2), same tool and conditions: first
     // entry and reconnect within the bound at every N, and the ADR records the same numbers.
     const after = {
       1: { entry: 17, reconnect: 18 },

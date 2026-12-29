@@ -52,7 +52,7 @@ function List({ account }: { account: string }) {
           </Text>
           <Card.Root>
             <Card.Header>
-              <Card.Title>{labels.create}</Card.Title>
+              <Card.Title as="h4">{labels.create}</Card.Title>
             </Card.Header>
             <Card.Body>
               <RuleForm
@@ -67,7 +67,7 @@ function List({ account }: { account: string }) {
               />
             </Card.Body>
           </Card.Root>
-          <Heading size="md" as="h3">
+          <Heading size="md" as="h4">
             {labels.list}
           </Heading>
           {!list.data.series.length && <Text color="fg.muted">{labels.empty}</Text>}

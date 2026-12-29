@@ -40,7 +40,6 @@ export function presetTexts(settings: LiquidityPresetValues): LiquidityText {
     maxLossCoin: settings.maxLossCoin ?? '',
     b: String(settings.b ?? ''),
     quantity: String(settings.quantity ?? ''),
-    levels: String(settings.levels ?? ''),
     safetyTicks: String(settings.safetyTicks ?? ''),
   };
 }
@@ -82,18 +81,14 @@ export function presetCapsText({ supplyCaps, trialCap }: LiquidityPresetValues) 
 }
 
 export function parsePresetCaps(input: ReturnType<typeof presetCapsText>) {
-  function qty(raw: string) {
-    const value = raw.trim();
-    return value === '' ? null : /^\d+$/.test(value) ? Number(value) : NaN;
-  }
-  const increaseQty = qty(input.increaseQty);
-  const decreaseQty = qty(input.decreaseQty);
-  const caps = marketSupplyCapsSchema.safeParse(
-    increaseQty === null && decreaseQty === null ? null : { increaseQty, decreaseQty },
-  );
+  // A blank value parses as NaN, never as zero.
+  const qty = (raw: string) => (/^\d+$/.test(raw.trim()) ? Number(raw) : NaN);
+  const caps = marketSupplyCapsSchema.safeParse({
+    increaseQty: qty(input.increaseQty),
+    decreaseQty: qty(input.decreaseQty),
+  });
   const trial = marketTrialCapSchema.safeParse(qty(input.trialCap));
-  if (!caps.success || !trial.success) return null;
-  return { supplyCaps: caps.data, trialCap: trial.data };
+  return caps.success && trial.success ? { supplyCaps: caps.data, trialCap: trial.data } : null;
 }
 
 export function presetChangeDraft({

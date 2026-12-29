@@ -54,13 +54,6 @@ function keptValue(storage: Pick<Storage, 'getItem'> | null): string | null {
   }
 }
 
-/** The pick kept in `storage`, or null. */
-export function readDesignPreview(
-  storage: Pick<Storage, 'getItem'> | null,
-): DesignPreviewPick | null {
-  return parseDesignPreview(keptValue(storage));
-}
-
 /** The storage of this tab, if the browser lets it be read. */
 function tabStorage(): Storage | null {
   try {

@@ -56,7 +56,7 @@ export function SeedOpeningTreasuryAvailable({
   const available = seedOpeningTreasuryAvailable(data);
   return (
     <HStack gap="1" fontSize="sm" flexWrap="wrap" data-testid={testId}>
-      <Text>{copy.adminSeedOpeningTreasuryAvailable}</Text>
+      <Text>{copy.adminSeedOpeningTreasuryAvailable}:</Text>
       {data === undefined ? (
         treasury.isError ? (
           <Text>{copy.adminSeedOpeningTreasuryUnknown}</Text>
@@ -233,14 +233,14 @@ export function SeedOpeningRunResults({
                 data-testid={`${testId}-${row.marketId}`}
                 data-outcome={row.outcome}
               >
-                <Table.Cell minW="48" wordBreak="break-word">
+                <Table.Cell minW="48" whiteSpace="normal" wordBreak="break-word">
                   <ChakraLink asChild>
                     <NextLink href={`/admin/markets/${row.marketId}`}>
                       {row.title ?? row.marketId}
                     </NextLink>
                   </ChakraLink>
                 </Table.Cell>
-                <Table.Cell minW="48" wordBreak="break-word">
+                <Table.Cell minW="48" whiteSpace="normal" wordBreak="break-word">
                   {row.why}
                 </Table.Cell>
               </Table.Row>

@@ -39,12 +39,11 @@ const saved = {
   budgetCoin: '700',
   maxLossCoin: '100',
   b: 1e-100,
-  levels: 2,
   quantity: 1,
   safetyTicks: 0,
-  m15Rules: false,
-  supplyCaps: null,
-  trialCap: null,
+  preset: { id: 'standard', version: 1, name: '표준', deviated: false },
+  supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+  trialCap: 5,
   reason: '등록',
   createdAt: '2026-11-11T00:00:00.000Z',
   createdBy: { id: 'admin-a', nickname: '운영자' },
@@ -63,7 +62,6 @@ const standard: LiquidityPreset = {
     maxLossCoin: null,
     b: null,
     quantity: null,
-    levels: null,
     safetyTicks: null,
     supplyCaps: null,
     trialCap: null,
@@ -80,8 +78,7 @@ const defaults: ReleaseSetting[] = Object.values(MARKET_LIQUIDITY_DEFAULT_SETTIN
     value: definition === MARKET_LIQUIDITY_DEFAULT_SETTINGS.budgetCoin ? '12345' : null,
     updatedAt: null,
     updatedBy: null,
-    approval: definition.approval,
-    pendingRequest: null,
+    launchValue: null,
   }),
 );
 const draw = (
@@ -136,7 +133,7 @@ describe('first liquidity form suggestions', () => {
         {
           ...standard,
           version: 5,
-          settings: { ...standard.settings, budgetCoin: null, levels: 3, quantity: 4 },
+          settings: { ...standard.settings, budgetCoin: null, safetyTicks: 3, quantity: 4 },
         },
       ]);
       const html = draw(client);
@@ -144,7 +141,7 @@ describe('first liquidity form suggestions', () => {
       expect(byTestId(html, 'market-liquidity-default-budgetCoin')).toBeUndefined();
       expect(byTestId(html, 'market-liquidity-input-quantity')?.attributes.value).toBe('4');
       expect(byTestId(html, 'market-liquidity-default-quantity')).toBeUndefined();
-      expect(byTestId(html, 'market-liquidity-default-levels')).toBeDefined();
+      expect(byTestId(html, 'market-liquidity-default-safetyTicks')).toBeDefined();
     } finally {
       client.clear();
     }
@@ -164,42 +161,31 @@ describe('first liquidity form suggestions', () => {
       client.clear();
     }
   });
-  it("starts the 'M15 운영 규칙' 표시 unchecked for a first version and as the current one's after (#410)", () => {
+  it('takes the caps from the preset, and none while one of them is undecided', () => {
     const client = clientFor();
     try {
       client.setQueryData(liquidityDefaultsKey('admin-a'), defaults);
-      const first = byTestId(draw(client), 'market-liquidity-m15-rules');
-      expect(first?.attributes['data-state']).toBe('unchecked');
-      expect(first?.text).toContain(copy.marketLiquidityM15RulesChoice);
-      for (const m15Rules of [false, true]) {
-        const current = {
-          marketId: empty.id,
-          version: 1,
-          budgetCoin: '700',
-          maxLossCoin: '100',
-          b: 100,
-          levels: 2,
-          quantity: 1,
-          safetyTicks: 0,
-          m15Rules,
-          supplyCaps: null,
-          trialCap: null,
-          reason: '등록',
-          createdAt: '2026-11-11T00:00:00.000Z',
-          createdBy: { id: 'admin-a', nickname: '운영자' },
-        };
-        const html = draw(client, {
-          ...empty,
-          liquidity: { current, openedVersion: null, history: [current] },
-        });
-        expect(byTestId(html, 'market-liquidity-m15-rules')?.attributes['data-state']).toBe(
-          m15Rules ? 'checked' : 'unchecked',
-        );
-        expect(html).toContain(copy.marketLiquidityM15RulesHint);
-        expect(byTestId(html, 'market-liquidity-trial-cap-hint')?.text).toBe(
-          m15Rules ? copy.marketLiquidityTrialCapHint : undefined,
-        );
-      }
+      const undecided = draw(client);
+      expect(byTestId(undecided, 'refusal')?.text).toBe(copy.marketLiquidityCapsUndecided);
+      expect(byTestId(undecided, 'market-liquidity-supply-caps-hint')?.text).toBe(
+        copy.marketLiquiditySupplyCapsHint,
+      );
+      expect(byTestId(undecided, 'market-liquidity-trial-cap-hint')?.text).toBe(
+        copy.marketLiquidityTrialCapHint,
+      );
+      client.setQueryData(liquidityPresetsKey('admin-a'), [
+        {
+          ...standard,
+          settings: {
+            ...standard.settings,
+            supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+            trialCap: 5,
+          },
+        },
+      ]);
+      const decided = draw(client);
+      expect(byTestId(decided, 'refusal')?.text).toBe('');
+      expect(byTestId(decided, 'market-liquidity-preset-caps')?.text).toContain('승인 1회당 5계약');
     } finally {
       client.clear();
     }

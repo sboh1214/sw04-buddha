@@ -235,7 +235,7 @@ export function PendingOrders({
   );
 }
 
-/** A row's test id and DOM id: MY keeps the old list's, the detail names its own. */
+/** A row's test id and DOM id: MY's and the detail's differ, so neither is found on the other. */
 function rowTestIdOf(variant: 'my' | 'market', orderId: string): string {
   return variant === 'my' ? `portfolio-order-${orderId}` : `market-my-order-${orderId}`;
 }

@@ -10,13 +10,12 @@ import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
 import {
   ADMIN_DISPUTES_QUEUE_PATH,
-  ADMIN_JUDGEMENT_APPROVALS_PATH,
   ADMIN_LEDGER_HOLDS_PATH,
   ADMIN_OPERATIONS_LISTS,
   ADMIN_OPERATIONS_LIST_TEXT,
   ADMIN_OPERATIONS_PATH,
   ANCHOR_SCROLL_MARGIN_TOP,
-  MARKET_JUDGEMENTS_ANCHOR,
+  MARKET_JUDGEMENT_ANCHOR,
   MARKET_MAKER_RECALL_ANCHOR,
   OPERATIONS_FILTER_LABEL,
   OPERATIONS_KIND_LABEL,
@@ -24,6 +23,7 @@ import {
   OPERATIONS_STAGE_LABEL,
   OPERATIONS_STUCK_STAGE_LABEL,
   OPERATIONS_WINDOW_LABEL,
+  adminMarketIssuePath,
   adminMarketPath,
   adminMarketRecallPath,
   adminOperationsFilterOf,
@@ -56,8 +56,18 @@ function refused(status: number, code: ErrorCode, details?: unknown): ApiError {
  */
 describe('운영 대기열’s addresses', () => {
   it('reads one list per screen from ?list=, 마감 예정 without it or for anything unknown', () => {
-    expect(ADMIN_OPERATIONS_LISTS).toEqual(['closing', 'judgements', 'failures']);
+    expect(ADMIN_OPERATIONS_LISTS).toEqual([
+      'closing',
+      'judgements',
+      'approvals',
+      'incidents',
+      'supplements',
+      'failures',
+    ]);
     expect(adminOperationsListOf('judgements')).toBe('judgements');
+    expect(adminOperationsListOf('approvals')).toBe('approvals');
+    expect(adminOperationsListOf('incidents')).toBe('incidents');
+    expect(adminOperationsListOf('supplements')).toBe('supplements');
     expect(adminOperationsListOf('failures')).toBe('failures');
     for (const param of [undefined, null, '', 'closing', 'history', ['failures']]) {
       expect(adminOperationsListOf(param), String(param)).toBe('closing');
@@ -126,23 +136,26 @@ describe('운영 대기열’s addresses', () => {
     // 145-8 "회수 칸으로 연결만": the market maker panel's block, by its anchor.
     expect(MARKET_MAKER_RECALL_ANCHOR).toBe('market-maker-recall');
     expect(adminMarketRecallPath(MARKET)).toBe(`/admin/markets/${MARKET}#market-maker-recall`);
-    // 145-2 "승인은 지금처럼 '판정 승인 대기'에서 한다".
-    expect(MARKET_JUDGEMENTS_ANCHOR).toBe('market-judgements');
-    expect(ADMIN_JUDGEMENT_APPROVALS_PATH).toBe('/admin/markets/reviews#market-judgements');
-    // Both anchors stop below the sticky header (row 1 and its rule, 65px on admin screens),
+    // A waiting registration is approved in the market's 판정 panel.
+    expect(adminMarketIssuePath(MARKET, MARKET_JUDGEMENT_ANCHOR)).toBe(
+      `/admin/markets/${MARKET}#market-judgement`,
+    );
+    expect(adminOperationsPath({ list: 'approvals' })).toBe('/admin/operations?list=approvals');
+    expect(adminOperationsPath({ list: 'incidents' })).toBe('/admin/operations?list=incidents');
+    // The anchors stop below the sticky header (row 1 and its rule, 65px on admin screens),
     // not under it: Chakra spacing is 4px a step.
     expect(Number(ANCHOR_SCROLL_MARGIN_TOP) * 4).toBeGreaterThan(65);
     expect(ADMIN_DISPUTES_QUEUE_PATH).toBe('/admin/disputes');
     expect(ADMIN_LEDGER_HOLDS_PATH).toBe('/admin/audit-failures');
     expect(hashTargetId('#market-maker-recall')).toBe('market-maker-recall');
-    expect(hashTargetId('market-judgements')).toBe('market-judgements');
+    expect(hashTargetId('market-judgement')).toBe('market-judgement');
     expect(hashTargetId('#%ED%9A%8C%EC%88%98')).toBe('회수');
     expect(hashTargetId('#%E0%A4%A')).toBe('%E0%A4%A');
     expect(hashTargetId('')).toBeNull();
     expect(hashTargetId('#')).toBeNull();
   });
 
-  it('links a waiting registration or correction to 판정 승인 대기 and a holding dispute to 이의 접수', () => {
+  it('links a waiting registration or correction to its approval and a holding dispute to 이의 접수', () => {
     const base = { holdingDisputes: 0, correctionPending: false } as const;
     expect(judgementRowLinks({ ...base, stage: 'unregistered' })).toEqual({
       approvals: false,
@@ -173,17 +186,23 @@ describe('운영 대기열’s words (145-18 "이대로")', () => {
   it('names the screen, its lists and its sub-choices as approved', () => {
     expect(copy.adminOperations).toBe('운영 대기열');
     expect(copy.adminOperationsIntro).toBe(
-      '마감 예정·판정 대기·정산 실패 시장을 모아 보고, 시장을 눌러 처리 화면으로 갑니다. 예정 시각이 지나도 목록이 시장의 상태나 결과를 바꾸지는 않습니다.',
+      '마감 예정·판정 대기·판정 승인·판정 오류·규칙 보충 승인·정산 실패 시장을 모아 보고, 시장을 눌러 처리 화면으로 갑니다. 예정 시각이 지나도 목록이 시장의 상태나 결과를 바꾸지는 않습니다.',
     );
     expect(copy.adminOperationsOtherLists).toBe('개설 검수와 이의 접수는 각 목록에서 봅니다.');
     expect(ADMIN_OPERATIONS_LISTS.map((list) => ADMIN_OPERATIONS_LIST_TEXT[list].label)).toEqual([
       '마감 예정',
       '판정 대기·지연',
+      '판정 승인 대기',
+      '판정 오류 사건 검토 대기',
+      '규칙 보충 승인 대기',
       '정산 실패',
     ]);
     expect(ADMIN_OPERATIONS_LISTS.map((list) => ADMIN_OPERATIONS_LIST_TEXT[list].empty)).toEqual([
       '마감 예정 시장이 없습니다.',
       '판정을 기다리는 시장이 없습니다.',
+      copy.adminMarketJudgementsEmpty,
+      copy.adminMarketJudgementIncidentsEmpty,
+      copy.adminMarketSupplementsEmpty,
       '정산 실패·처리 멈춤·회수 실패 시장이 없습니다.',
     ]);
     expect(copy.adminOperationsWithin).toBe('마감까지');
@@ -234,7 +253,7 @@ describe('운영 대기열’s words (145-18 "이대로")', () => {
       '다음 검토',
       '갱신 대기',
       '장기 지연 기한 도달',
-      '판정 승인 대기로',
+      '승인하러 가기',
       '이의 접수로',
       '마지막 오류',
       '마지막 시도',
@@ -273,7 +292,6 @@ describe('운영 대기열’s words (145-18 "이대로")', () => {
     expect(shownLongDelayDeadline({ status: 'closed', longDelayDeadline: deadline })).toBe(
       deadline,
     );
-    expect(shownLongDelayDeadline({ status: 'closed', longDelayDeadline: null })).toBeNull();
     expect(
       shownLongDelayDeadline({ status: 'provisional', longDelayDeadline: deadline }),
     ).toBeNull();

@@ -67,7 +67,7 @@ describe('market display components (#468)', () => {
     const price = formatPricePerContract(6000);
     expect(byTestId(html, 'market-order-book-yes-asks-level-60')?.text).toBe(`${price}1계약1계약`);
     const rows = byTagName(html, 'button').filter(({ attributes }) =>
-      attributes['aria-label']?.endsWith(copy.marketBookLimitAction),
+      attributes['aria-label']?.endsWith(copy.marketBookPickAsk),
     );
     expect(rows).toHaveLength(DESIGNS.length);
     for (const row of rows) expect(row.attributes).toMatchObject({ disabled: '', type: 'button' });

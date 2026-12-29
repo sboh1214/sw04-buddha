@@ -29,8 +29,8 @@ export async function generateMetadata({
  * `/u/<publicId>`: a member's public profile (#41, ADR-0078; ADR-0069 decision 3 #37-1·#37-2) —
  * the address is the public id, never the account id or the nickname, so an old link finds the
  * member after a nickname change. Anyone reads it, signed in or not; search engines are kept away.
- * An unknown public id — and anything that cannot be one, and once #140 is there a withdrawn
- * account (#37-16: «없는 계정처럼») — is a 404.
+ * An unknown public id — and anything that cannot be one, and a withdrawn account (#37-16: «없는
+ * 계정처럼») — is a 404.
  *
  * The profile is read here, once, without a cookie, and drawn into the HTML: the same page for
  * every reader. Whether the reader is the member — and so the link to MY 설정 — is decided in the

@@ -32,13 +32,10 @@ export function ThemeStatusBadge({
 export function ThemeCard({
   theme,
   readAt,
-  titleAs = 'h3',
 }: {
   theme: ThemeSummary;
   /** When the list was read (its query's `dataUpdatedAt`): the year the period is written against. */
   readAt: number;
-  /** The name's heading level, one below the heading of the list the card sits in. */
-  titleAs?: 'h3' | 'h4';
 }) {
   // A theme with no period (#409) shows its status alone: no period line (ADR-0230 I-1).
   const period = formatThemePeriod(theme, readAt);
@@ -65,7 +62,7 @@ export function ThemeCard({
             </Text>
           )}
         </HStack>
-        <Heading as={titleAs} size="md" lineClamp="2">
+        <Heading as="h3" size="md" lineClamp="2">
           <LinkOverlay asChild>
             <NextLink href={themePath(theme.slug) as Route}>{theme.name}</NextLink>
           </LinkOverlay>

@@ -688,7 +688,7 @@ describe('toUpdateMarketBody', () => {
   });
 
   it("sends a stored market's missing zone pre-filled, so saving confirms it (#172 item 11)", () => {
-    // A draft from before #22, or from an adopted proposal: no zone stored.
+    // A draft the seed or an adopted proposal made: no zone stored.
     const stored = marketToFormValues({ ...market, judgementTimeZone: null }, categories);
     expect(stored.judgementTimeZone).toBe('');
     const start = withJudgementTimeZonePrefilled(stored);
@@ -735,7 +735,7 @@ describe('배경 근거 링크 and 담당 관리자 (#401, ADR-0222)', () => {
     expect(backgroundLinksText(['https://a.example', 'https://b.example'])).toBe(
       'https://a.example\nhttps://b.example',
     );
-    expect(backgroundLinksText(undefined)).toBe('');
+    expect(backgroundLinksText([])).toBe('');
   });
 
   it('refuses what the API would: a non-http(s) or credentialed address, too many, twice', () => {
@@ -1010,6 +1010,11 @@ const market: AdminMarket = {
   slug: 'rate-cut-2026',
   title: '기준금리 인하?',
   description: null,
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
+  disputeWindowMinutes: null,
   yesCondition: '',
   noCondition: '',
   eventDeadline: null,
@@ -1047,7 +1052,7 @@ const market: AdminMarket = {
   statusEventId: '1',
   events: [],
   tags: [],
-  // No rule version (#80): not opened yet, or opened before #80 (D4).
+  // Not opened yet: no rule version.
   ruleVersion: null,
   judgingRecord: {
     versions: [],
@@ -1060,8 +1065,7 @@ const market: AdminMarket = {
   },
   ruleVersions: [],
   supplement: { pending: null, log: [] },
-  pause: { history: [], pending: null, log: [] },
-  cancel: { pending: null, log: [] },
+  pause: { history: [] },
   // Not judged (#152): no judgement, none waiting, the dispute window decided.
   judgementVersion: null,
   disputeDeadline: null,
@@ -1087,7 +1091,7 @@ const market: AdminMarket = {
   openReadiness: { hold: null, knownResultHold: null, warnings: [] },
   review: {
     pending: null,
-    contentVersion: { version: 1, changedItems: [], by: null, at: null },
+    contentVersion: { version: 1, changedItems: [], by: null, at: '2026-10-01T00:00:00.000Z' },
     createdBy: { id: 'admin', nickname: '운영자' },
     editors: [],
     sameCondition: [],
@@ -1129,7 +1133,7 @@ describe('marketFormSchema tags', () => {
       `tags: ${copy.errMarketTagsOpen}`,
     ]);
     expect(open.safeParse({ ...valid, tags: ['금리'] }).success).toBe(true);
-    // Emptied: refused when the market had tags.
+    // Emptied: refused.
     const tagged = { ...valid, tags: ['금리'] };
     expect(
       tagMessages(
@@ -1139,15 +1143,6 @@ describe('marketFormSchema tags', () => {
         }),
       ),
     ).toEqual([`tags: ${copy.errMarketTagsOpen}`]);
-    // Untouched and empty is exempt: a market opened before #17 has no tags, and an edit of its
-    // title or close time must still save (the form then sends no tags).
-    const legacy = { ...valid, tags: [] };
-    expect(
-      marketFormSchema({ now, original: legacy, openMarket: true }).safeParse({
-        ...legacy,
-        title: '새 제목',
-      }).success,
-    ).toBe(true);
   });
 
   it('refuses a save while the box holds a name it did not add, rather than dropping it', () => {
@@ -1209,28 +1204,20 @@ describe('supplementFormSchema: the rule items (#23, #80)', () => {
     ).toEqual([]);
   });
 
-  it('blocks nothing with an item that was already missing: a market opened before #23', () => {
-    // Opened with every rule item blank (they did not exist): its other fields stay editable,
-    // and filling one item in is no refusal of the others.
-    const legacy = { ...tagged, ...pick(EMPTY_MARKET_FORM, RULE_FIELDS) };
-    expect(issues(legacy, { ...legacy, title: '고친 질문' })).toEqual([]);
-    expect(issues(legacy, { ...legacy, yesCondition: '이제 채운 YES 조건' })).toEqual([]);
-    // Once filled, the item is the market's: emptying it again is refused.
-    const filled = { ...legacy, yesCondition: '채운 YES 조건' };
-    expect(issues(filled, { ...filled, yesCondition: '' })).toEqual([
-      `yesCondition: ${copy.errMarketRulesOpen}`,
-    ]);
-    // So with #400's items of a market opened before them (ADR-0221): blank, they block nothing.
-    const before400 = { ...tagged, yesExplanation: '', noExplanation: '', judgementAsOf: '' };
-    expect(issues(before400, { ...before400, yesCondition: '고친 YES 조건' })).toEqual([]);
+  it('blocks nothing with an item that was already missing', () => {
+    // A seed market opens without the 쉬운 설명 and the 판정 기준 시점 (M15-D40): blank, they
+    // block nothing. Once filled, the item is the market's: emptying it again is refused.
+    const seed = { ...tagged, yesExplanation: '', noExplanation: '', judgementAsOf: '' };
+    expect(issues(seed, { ...seed, yesCondition: '고친 YES 조건' })).toEqual([]);
+    expect(issues(seed, { ...seed, judgementAsOf: '이제 채운 시점' })).toEqual([]);
     expect(issues(tagged, { ...tagged, judgementAsOf: ' ' })).toEqual([
       `judgementAsOf: ${copy.errMarketRulesOpen}`,
     ]);
   });
 
   it('asks none of it of a draft, nor of the open market’s edit, which sends no rule item', () => {
-    // Since #80 an open market's rule items change by a supplement alone: the edit form draws them
-    // off, and its schema refuses only what it still saves (the tags).
+    // An open market's rule items change by a supplement alone (#80): the edit form draws them off,
+    // and its schema refuses only what it still saves (the tags).
     const blank = { ...tagged, ...pick(EMPTY_MARKET_FORM, RULE_FIELDS) };
     expect(marketFormSchema({ now, original: tagged }).safeParse(blank).success).toBe(true);
     expect(marketFormSchema({ now }).safeParse(blank).success).toBe(true);
@@ -1432,19 +1419,13 @@ describe('supplementFormSchema: the times (#22, #80, #172 item 14, owner answer 
     ]);
   });
 
-  it('refuses any change to the scheduled open or judgement, set or not (decision C5)', () => {
+  it('refuses any change to the scheduled open or judgement (decision C5)', () => {
     expect(issues({ scheduledJudgementAt: '2026-11-03T10:00' })).toEqual([
       `scheduledJudgementAt: ${copy.errMarketTimeFixed}`,
     ]);
     expect(issues({ scheduledOpenAt: '' })).toEqual([
       `scheduledOpenAt: ${copy.errMarketTimeFixed}`,
     ]);
-    // A market opened before #22 has none, and gets none set on the form either.
-    const legacy = { ...opened, scheduledOpenAt: '', scheduledJudgementAt: '' };
-    expect(issues({ scheduledJudgementAt: '2026-11-03T10:00' }, legacy)).toEqual([
-      `scheduledJudgementAt: ${copy.errMarketTimeFixed}`,
-    ]);
-    expect(issues({ title: '고친 질문' }, legacy)).toEqual([]);
   });
 
   it('keeps the zone and the announcement editable, but never clears the zone', () => {
@@ -1452,8 +1433,6 @@ describe('supplementFormSchema: the times (#22, #80, #172 item 14, owner answer 
     expect(issues({ judgementTimeZone: '' })).toEqual([
       `judgementTimeZone: ${copy.errMarketRulesOpen}`,
     ]);
-    // None stored (opened before #22): nothing to clear.
-    expect(issues({ title: '고친 질문' }, { ...opened, judgementTimeZone: '' })).toEqual([]);
   });
 
   it('checks the lead close again at the gap the market is held to, when an end moves', () => {
@@ -1780,7 +1759,7 @@ describe('marketToFormValues', () => {
     const linked: AdminMarket = {
       ...market,
       backgroundLinks: ['https://www.bok.or.kr/news', 'https://example.com/b'],
-      assignedAdmin: { id: 'admin-1', nickname: '운영자', source: 'assigned', isAdmin: true },
+      assignedAdmin: { id: 'admin-1', nickname: '운영자', isAdmin: true },
     };
     expect(
       pick(marketToFormValues(linked, categories), ['backgroundLinks', 'assignedAdminId']),
@@ -1788,12 +1767,10 @@ describe('marketToFormValues', () => {
       backgroundLinks: 'https://www.bok.or.kr/news\nhttps://example.com/b',
       assignedAdminId: 'admin-1',
     });
-    // An approver read for a market that stores none is no pick.
-    const approver: AdminMarket = {
-      ...market,
-      assignedAdmin: { id: 'admin-1', nickname: '운영자', source: 'approver', isAdmin: true },
-    };
-    expect(marketToFormValues(approver, categories).assignedAdminId).toBe('');
+    // None picked yet, as on a new draft.
+    expect(marketToFormValues({ ...market, assignedAdmin: null }, categories).assignedAdminId).toBe(
+      '',
+    );
   });
 
   it('prefills the times in KST to the minute, and the zone as stored (#22)', () => {
@@ -1875,14 +1852,5 @@ describe('marketToFormValues', () => {
     expect(toUpdateMarketBody(values, values)).toEqual({});
     // The fallbacks are copies: editing the form never edits the cached row.
     expect(values.fallbackSources[0]).not.toBe(ruled.fallbackSources[0]);
-  });
-});
-
-describe('the one-admin 판정 (#152, ADR-0103)', () => {
-  it('has no form any more: a judgement is registered in the 판정 panel and approved by another', async () => {
-    const exported = Object.keys(await import('./market-form'));
-    for (const name of ['resolveMarketFormSchema', 'toResolveMarketBody']) {
-      expect(exported, name).not.toContain(name);
-    }
   });
 });

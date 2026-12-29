@@ -3,6 +3,7 @@ import type {
   AdminMarketMakerMetricsListItem,
   AdminMarketMakerMetricsOverview,
 } from '@/lib/api';
+import { idleOperation } from './market-maker';
 import { treasury } from './treasury';
 
 export const makerMetrics: AdminMarketMakerMetrics = {
@@ -12,6 +13,14 @@ export const makerMetrics: AdminMarketMakerMetrics = {
   asOf: '2026-11-11T01:00:00.000Z',
   configVersion: 2,
   openedVersion: 1,
+  operation: idleOperation,
+  operationControlGeneration: '1',
+  stageLimits: { reduceAtBp: 7000, haltAtBp: 9000 },
+  bestQuotes: {
+    YES: { bid: { priceCoin: 49, qty: '12' }, ask: { priceCoin: 99, qty: '2' } },
+    NO: { bid: null, ask: { priceCoin: 51, qty: '3' } },
+  },
+  lastFill: { id: '12', at: '2026-11-11T00:30:00.000Z' },
   period: {
     window: { from: '2026-11-10T01:00:00.000Z', to: '2026-11-11T01:00:00.000Z' },
     activity: {
@@ -19,6 +28,13 @@ export const makerMetrics: AdminMarketMakerMetrics = {
       coverage: 'complete',
       bot: { postedQty: '100', filledQty: '25', fillBp: '2500' },
       humanIoc: { orders: '10', filledOrders: '8', fillBp: '8000' },
+      humanUnfilled: { assets: '1', noQuote: '2', priceLimit: '3', iocRemainder: '4' },
+    },
+    protection: {
+      entries: { directional_flow: '5', cumulative_risk: '6', trial_timeout: '7' },
+      trials: '8',
+      failedTrials: '9',
+      falseAlarms: '11',
     },
     supply: {
       basis: 'posted_book',
@@ -46,6 +62,10 @@ export const makerMetrics: AdminMarketMakerMetrics = {
     worstLossCoin: '100',
     reservedWorstLossCoin: '200',
     utilizationBp: '2000',
+    qDiff: '-3',
+    referencePriceCoin: 50.75,
+    pairCollateralCoin: '100',
+    plannedWorstLossCoin: null,
     stage: null,
     stageStatus: 'undecided',
     pnl: {
@@ -85,7 +105,12 @@ export const makerMetricsRow: AdminMarketMakerMetricsListItem = {
   asOf: makerMetrics.asOf,
   configVersion: 2,
   openedVersion: 1,
+  operation: makerMetrics.operation,
+  operationControlGeneration: makerMetrics.operationControlGeneration,
   risk: makerMetrics.risk,
+  stageLimits: makerMetrics.stageLimits,
+  bestQuotes: makerMetrics.bestQuotes,
+  lastFill: makerMetrics.lastFill,
   botOrders: { count: '3', remainingQty: '23' },
   runtime: {
     controlGeneration: '1',

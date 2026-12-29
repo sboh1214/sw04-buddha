@@ -84,7 +84,7 @@ export function MarketEmergency({ onAccessDenied }: { onAccessDenied: () => void
     <Card.Root data-testid="admin-market-emergency">
       <Card.Body minW="0" gap="3">
         <HStack justify="space-between" flexWrap="wrap">
-          <Heading as="h3" size="md">
+          <Heading as="h4" size="md">
             {copy.adminMarketEmergency}
           </Heading>
           <Link asChild fontSize="sm">
@@ -97,7 +97,6 @@ export function MarketEmergency({ onAccessDenied }: { onAccessDenied: () => void
           <Stack minW="0" align="start">
             <Button
               type="button"
-              size="sm"
               colorPalette="red"
               variant="outline"
               data-testid="admin-market-intake-close"
@@ -112,7 +111,6 @@ export function MarketEmergency({ onAccessDenied }: { onAccessDenied: () => void
                 closeIntake
                 onAccessDenied={onAccessDenied}
                 item={editing}
-                items={[editing]}
                 onClose={() => setEditing(null)}
               />
             )}

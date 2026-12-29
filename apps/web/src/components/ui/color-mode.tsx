@@ -21,11 +21,6 @@ export function useColorMode() {
   return { colorMode, setColorMode: setTheme as (mode: ColorMode) => void, toggleColorMode };
 }
 
-export function useColorModeValue<T>(light: T, dark: T) {
-  const { colorMode } = useColorMode();
-  return colorMode === 'dark' ? dark : light;
-}
-
 /**
  * Light/dark toggle. Client-only because the resolved theme is unknown during SSR.
  *

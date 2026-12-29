@@ -63,9 +63,9 @@ describe('운영 설정 (#401, ADR-0222)', () => {
       unchanged: false,
       reason: REASON,
     });
-    // The first pick on a market without one, the approver's read counting as one.
+    // The first pick on a market without one.
     expect(assignedAdminDraft('admin-2', REASON, null).ready).toBe(true);
-    expect(assignedAdminDraft('admin-1', REASON, { ...ADMIN, source: 'approver' })).toMatchObject({
+    expect(assignedAdminDraft('admin-1', REASON, ADMIN)).toMatchObject({
       ready: false,
       unchanged: true,
     });

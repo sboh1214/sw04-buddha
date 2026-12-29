@@ -155,16 +155,16 @@ const headDates = new WeakMap<object, { wroteAt: number; vouchedAt: number }>();
  * runs it for `user:balance`):
  *
  * - each ledger entry on screen with data: a head read (`readLedgerHead`). One that failed is
- *   read again in full, through the query's own fetch — what every event did before, once per
- *   failure — or the round's update could stay missing until a focus with nothing said. On the
- *   way or with a 5xx that fetch has the queries' `retry`; a 4xx (a 429) has none, one request,
- *   and a refusal again lands on the query as a refresh that failed over the rows kept, so the
- *   list says so (`ledger-stale`, 다시 시도) instead of standing a row short in silence;
+ *   read again in full, through the query's own fetch, once per failure, or the round's update
+ *   could stay missing until a focus with nothing said. On the way or with a 5xx that fetch has the
+ *   queries' `retry`; a 4xx (a 429) has none, one request, and a refusal again lands on the query
+ *   as a refresh that failed over the rows kept, so the list says so (`ledger-stale`, 다시 시도)
+ *   instead of standing a row short in silence;
  * - one on screen still on its FIRST fetch: restarted (`restartQueries`, that entry alone — a
  *   prefix would reach the filtered entries too), one page — that request left before the
  *   event's row, and a bare invalidation would wait on it;
  * - one not on screen: marked stale only, read in full when it is mounted again;
- * - the correction history and 결제 내역: restarted, as every `user:balance` did before.
+ * - the correction history and 결제 내역: restarted on every round.
  *
  * A reconnect does not come here: it restarts every loaded page (`PRIVATE_SNAPSHOT_KEYS`), since
  * what it missed can be more than a page.

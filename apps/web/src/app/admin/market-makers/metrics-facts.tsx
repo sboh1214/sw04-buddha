@@ -8,6 +8,7 @@ import NextLink from 'next/link';
 import { copy } from '@/copy';
 import type { AdminMarketMakerMetrics } from '@/lib/api';
 import { nicknameShown } from '@/lib/account-closure';
+import { formatKst } from '@/lib/datetime';
 import { formatReleaseSettingState } from '@/lib/release-settings';
 import { adminUserModerationPath } from '@/lib/moderation';
 import { MARKET_MAKER_STAGE_LABEL } from '@/lib/market-maker';
@@ -18,7 +19,7 @@ export function MetricsFields({ fields }: { fields: readonly (readonly [string, 
     <DataList.Root orientation={{ base: 'vertical', md: 'horizontal' }} size="sm">
       {fields.map(([label, value]) => (
         <DataList.Item key={label} flexDirection={{ base: 'column', md: 'row' }}>
-          <DataList.ItemLabel>{label}</DataList.ItemLabel>
+          <DataList.ItemLabel minW={{ md: '48' }}>{label}</DataList.ItemLabel>
           <DataList.ItemValue overflowWrap="anywhere">{value}</DataList.ItemValue>
         </DataList.Item>
       ))}
@@ -26,7 +27,7 @@ export function MetricsFields({ fields }: { fields: readonly (readonly [string, 
   );
 }
 
-export function MetricsUnavailable({
+function MetricsUnavailable({
   risk,
 }: {
   risk: Exclude<AdminMarketMakerMetrics['risk'], { kind: 'ready' }>;
@@ -49,6 +50,41 @@ export function MetricsUnavailable({
   );
 }
 
+type ReadyRisk = Extract<AdminMarketMakerMetrics['risk'], { kind: 'ready' }>;
+
+/** Where the curve and the bot's own quotes stand, and when it last traded. */
+export function MakerCurveFacts({
+  risk,
+  bestQuotes,
+  lastFill,
+}: {
+  risk: ReadyRisk;
+} & Pick<AdminMarketMakerMetrics, 'bestQuotes' | 'lastFill'>) {
+  const level = (quote: AdminMarketMakerMetrics['bestQuotes']['YES']['bid']) =>
+    quote === null
+      ? '—'
+      : `${formatCoin(quote.priceCoin)} × ${metricsCount(quote.qty)}${copy.unitContracts}`;
+  return (
+    <Stack gap="2" data-testid="maker-metrics-curve">
+      <MetricsFields
+        fields={[
+          [copy.makerMetricsQDiff, metricsCount(risk.qDiff)],
+          [copy.makerMetricsReferencePrice, `${risk.referencePriceCoin.toFixed(2)} Coin`],
+          [copy.makerMetricsPairCollateral, formatCoin(BigInt(risk.pairCollateralCoin))],
+          ...(['YES', 'NO'] as const).map(
+            (outcome) =>
+              [
+                `${copy.makerMetricsBestQuotes} (${outcome})`,
+                `${level(bestQuotes[outcome].bid)} / ${level(bestQuotes[outcome].ask)}`,
+              ] as const,
+          ),
+          [copy.makerMetricsLastFill, lastFill ? formatKst(lastFill.at) : copy.makerMetricsNoFill],
+        ]}
+      />
+    </Stack>
+  );
+}
+
 export function MakerRiskFacts({
   risk,
   compact = false,
@@ -58,23 +94,19 @@ export function MakerRiskFacts({
 }) {
   if (risk.kind !== 'ready') return <MetricsUnavailable risk={risk} />;
   const pnl = risk.pnl;
-  const planned =
-    risk.stage !== null && risk.stageStatus === 'ready' ? risk.plannedWorstLossCoin : undefined;
-  const basis: [string, ReactNode][] = [];
-  if (planned !== undefined) {
-    const loss = BigInt(planned);
+  // The stage always follows the planned loss, so outside trading there is neither.
+  const planned: [string, ReactNode][] = [];
+  if (risk.plannedWorstLossCoin !== null) {
+    const loss = BigInt(risk.plannedWorstLossCoin);
     const limit = BigInt(risk.maxLossCoin);
     const percent = limit > 0n ? ` (${metricsPercent(String((loss * 10_000n) / limit))})` : '';
-    basis.push(
-      [copy.makerMetricsPlannedLoss, `${formatCoin(loss)}${percent}`],
-      [copy.makerMetricsStageBasis, copy.makerMetricsPlannedBasis],
-    );
-  } else if (risk.stage !== null) {
-    basis.push([copy.makerMetricsStageBasis, copy.makerMetricsHoldingsPnl]);
+    planned.push([copy.makerMetricsPlannedLoss, `${formatCoin(loss)}${percent}`]);
   }
   const stage =
     risk.stage === null
-      ? MARKET_MAKER_STAGE_LABEL[risk.stageStatus]
+      ? risk.stageStatus === 'ready'
+        ? null
+        : MARKET_MAKER_STAGE_LABEL[risk.stageStatus]
       : {
           normal: copy.makerMetricsNormal,
           reduce: copy.makerMetricsReduce,
@@ -118,11 +150,11 @@ export function MakerRiskFacts({
           [copy.makerMetricsWorstLoss, formatCoin(BigInt(risk.worstLossCoin))],
           [copy.makerMetricsReservedLoss, formatCoin(BigInt(risk.reservedWorstLossCoin))],
           [copy.makerMetricsUtilization, metricsPercent(risk.utilizationBp)],
-          ...basis,
-          [copy.makerMetricsStage, stage],
+          ...planned,
+          ...(stage === null ? [] : [[copy.makerMetricsStage, stage] as const]),
         ]}
       />
-      {planned !== undefined && (
+      {planned.length > 0 && (
         <Text color="fg.muted" fontSize="sm" data-testid="maker-metrics-planned-hint">
           {copy.makerMetricsPlannedHint}
         </Text>

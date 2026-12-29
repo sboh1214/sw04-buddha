@@ -13,7 +13,7 @@ export const HISTORY_KINDS = ['orders', 'fills', 'settlements'] as const;
 export type HistoryKind = (typeof HISTORY_KINDS)[number];
 
 /** The list the tab opens on. */
-export const DEFAULT_HISTORY_KIND: HistoryKind = 'orders';
+const DEFAULT_HISTORY_KIND: HistoryKind = 'orders';
 
 /** A page of each history list, 20 at a time (the API's default page); a /my preview's too. */
 export const HISTORY_PAGE = 20;
@@ -30,8 +30,6 @@ export interface HistoryListFilters {
 export interface HistoryFilters extends HistoryListFilters {
   kind: HistoryKind;
 }
-
-export const DEFAULT_HISTORY_FILTERS: HistoryFilters = { kind: DEFAULT_HISTORY_KIND };
 
 /** What Next hands the page: a repeated parameter arrives as an array. */
 export interface HistorySearchParams {
@@ -50,10 +48,9 @@ export function firstParam(value: string | string[] | undefined): string | undef
 
 /**
  * The address's `period` and `market` as a list's filters — MY's filtered lists all take them in
- * this one form (the history's three, and the wallet's ledger since #69, ADR-0144). A value the
- * API would refuse is dropped, never sent: an unknown `period` is the whole history, and a
- * `market` that is no uuid no market filter at all — so a hand-edited link opens a list rather
- * than a 400.
+ * this one form (the history's three, and the wallet's ledger, ADR-0144). A value the API would
+ * refuse is dropped, never sent: an unknown `period` is the whole history, and a `market` that is
+ * no uuid no market filter at all — so a hand-edited link opens a list rather than a 400.
  */
 export function listFiltersFromSearchParams(
   searchParams: Pick<HistorySearchParams, 'period' | 'market'>,

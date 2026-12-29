@@ -35,7 +35,7 @@ export const HOME_THEMES_KEY = [...THEMES_KEY, 'home'] as const;
 export const THEME_DETAIL_KEY = [...THEMES_KEY, 'detail'] as const;
 export const THEME_RESULTS_KEY = [...THEMES_KEY, 'results'] as const;
 /** The themes one market is in, for its detail's links. */
-export const MARKET_THEMES_KEY = [...THEMES_KEY, 'market'] as const;
+const MARKET_THEMES_KEY = [...THEMES_KEY, 'market'] as const;
 
 // An admin can replace a member without changing the count or the representative.
 // Replay loaded pages periodically even when the cheaper 30-second reads agree.
@@ -113,8 +113,8 @@ export function themePageQuery(cursor?: string): { cursor?: string } {
 /**
  * Whether the home draws its theme row: on 전체 only — not under a category, since a theme is
  * tied to no category (ADR-0069 decision 4, '편성 규칙': 카테고리와 연결하지 않음) and would read as
- * that category's, and not in the 관심 시장 view, which is the member's own list. Chosen by this PR
- * and kept by the owner (2026-10-19, second round, ADR-0088).
+ * that category's, and not in the 관심 시장 view, which is the member's own list. Owner decision
+ * 2026-10-19 (ADR-0088).
  */
 export function showsHomeThemes(filters: HomeFilters): boolean {
   return filters.watchlist !== true && filters.category === undefined;
@@ -248,7 +248,7 @@ export const THEME_STATUS_BADGE: Record<
 };
 
 /** Between a period's two ends: `10월 20일 ~ 11월 3일`. */
-export const THEME_PERIOD_SEPARATOR = ' ~ ';
+const THEME_PERIOD_SEPARATOR = ' ~ ';
 
 /** A `YYYY-MM-DD` date as its three numbers. */
 function dateParts(date: string): { year: number; month: number; day: number } {
@@ -259,7 +259,7 @@ function dateParts(date: string): { year: number; month: number; day: number } {
 /**
  * A theme's period as the page writes it (owner decision 2026-10-19): `10월 20일 ~ 11월 3일`. The
  * dates are Korean dates, not instants, so they are written as they are, whatever the reader's
- * time zone (ADR-0063 is about instants). A one-day theme is its one date (this PR's choice).
+ * time zone (ADR-0063 is about instants). A one-day theme is its one date.
  *
  * The year (owner decision 2026-10-19, second round): written when a date is not in this year —
  * `2025년 10월 20일 ~ 11월 3일` — on the start, and on the end too when the end's year is another
@@ -354,8 +354,8 @@ const URL_ASCII = "A-Za-z0-9\\-._~:/?#[\\]@!$&'()*+,;=%";
  * run ends on `/`, `-`, `_`, `=` or `(`: a Korean particle hardly follows those, while a Korean
  * segment, word, query value or a wiki title's `_(동음이의)` does. Without that, 'https://ko.wikipedia.org/wiki/제22대_국회의원_선거'
  * linked '…/wiki/' alone, a different page. The price: a particle written right after a Korean
- * segment ('…/2026-선거에서') is linked with it, which no rule can tell from the segment. A choice
- * of this PR (ADR-0088 decision 6, and a question for the owner in 결과 4).
+ * segment ('…/2026-선거에서') is linked with it, which no rule can tell from the segment. (ADR-0088
+ * decision 6)
  */
 const URL_IN_TEXT = new RegExp(
   `https?:\\/\\/[${URL_ASCII}]+(?:(?<=[/\\-_=(])[\\p{L}\\p{N}\\p{M}]+[${URL_ASCII}]*)*`,

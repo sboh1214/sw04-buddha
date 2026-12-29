@@ -22,10 +22,9 @@ const base: LiquidityPreset = {
     budgetCoin: '12345',
     maxLossCoin: '5000',
     quantity: 10,
-    levels: 3,
     safetyTicks: 1,
     b: 100,
-    supplyCaps: null,
+    supplyCaps: { increaseQty: 20, decreaseQty: 100 },
     trialCap: 3,
   },
 };

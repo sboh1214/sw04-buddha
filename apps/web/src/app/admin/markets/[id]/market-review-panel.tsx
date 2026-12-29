@@ -28,7 +28,6 @@ import {
 } from '@/lib/market-admin';
 import {
   contentVersionLine,
-  isSeedScheduled,
   marketReviewScreenPath,
   reviewActorName,
   reviewLogRows,
@@ -52,14 +51,14 @@ import {
 import { type ReviewDialogKind, ReviewDialog } from './market-review-dialogs';
 
 /**
- * 검수 제출 (DRAFT → REVIEW, #78, ADR-0099), the one way out of a draft since the interim 열기 went
- * (#21, ADR-0100): one press, which opens the review request any one admin decides — its submitter
- * too (ADR-0219) — on the 내용 버전 submitted; the content stays editable in review, each change a
- * new version the approval must name (#404, ADR-0226; M15-D10). Off while the open-items check
- * finds something missing — the notice under the buttons says what — and until the admin on screen
- * is known (ADR-0092). A refusal is a transition's toast (`transitionErrorMessage`:
- * OPEN_ITEMS_MISSING by its items, a close already passed, a status another admin moved), and the
- * detail is read again so the notice says what the server found. Nothing on any other status.
+ * 검수 제출 (DRAFT → REVIEW, #78, ADR-0099), the one way out of a draft (#21, ADR-0100): one press,
+ * which opens the review request any one admin decides — its submitter too (ADR-0219) — on the 내용
+ * 버전 submitted; the content stays editable in review, each change a new version the approval must
+ * name (#404, ADR-0226; M15-D10). Off while the open-items check finds something missing — the
+ * notice under the buttons says what — and until the admin on screen is known (ADR-0092). A refusal
+ * is a transition's toast (`transitionErrorMessage`: OPEN_ITEMS_MISSING by its items, a close
+ * already passed, a status another admin moved), and the detail is read again so the notice says
+ * what the server found. Nothing on any other status.
  */
 export function SubmitReviewButton({ market }: { market: AdminMarket }) {
   const apply = useApplyMarket(market.id);
@@ -111,11 +110,11 @@ export function SubmitReviewButton({ market }: { market: AdminMarket }) {
 }
 
 /**
- * 질문 검토 on the admin detail (#403, ADR-0225): the 검수 칸 moved to the 질문 검토 화면, and this
- * card, in its old place and in every status, says what is there and opens it. A 개장 예정
- * market's notes stay on the detail too (`ReviewStatusNotices`; ADR-0100: the detail re-reads it at
- * its close so the close-lapsed warning judges a fresh row, and `readAt` is that read). 검수 제출 and
- * the open-items notice stay on the detail, beside the edit form they answer.
+ * 질문 검토 on the admin detail (#403, ADR-0225): the 검수 칸 is on the 질문 검토 화면, and this card, shown in
+ * every status, says what is there and opens it. A 개장 예정 market's notes stay on the detail too
+ * (`ReviewStatusNotices`; ADR-0100: the detail re-reads it at its close so the close-lapsed warning
+ * judges a fresh row, and `readAt` is that read). 검수 제출 and the open-items notice stay on the
+ * detail, beside the edit form they answer.
  */
 export function MarketReviewScreenCard({
   market,
@@ -163,35 +162,11 @@ export function MarketReviewScreenCard({
  * by itself at its scheduled open (#21, ADR-0100) — or, read still 개장 예정 once its close had
  * passed (`scheduledCloseLapsed` at `readAt`), the warning that it will not open and goes back to a
  * draft to fix its times; or, its scheduled open come and the market not open, its '공개 보류' and
- * the reasons (#406, ADR-0228; M15-D12, `OpenHoldNotice`) — and, for a seed's 개장 예정 market
- * (ADR-0210, `isSeedScheduled`), the seed note in place of all, with the way the seed's markets
- * open (ADR-0213). Nothing in any other status.
+ * the reasons (#406, ADR-0228; M15-D12, `OpenHoldNotice`). Nothing in any other status.
  */
 function ReviewStatusNotices({ market, readAt }: { market: AdminMarket; readAt: number }) {
   if (market.status !== 'scheduled') return null;
-  const seed = isSeedScheduled(market);
-  const closeLapsed = scheduledCloseLapsed(market, readAt);
-  if (seed) {
-    return (
-      <Alert.Root status="info" role="status" data-testid="market-review-seed-scheduled">
-        <Alert.Indicator />
-        <Alert.Content>
-          <Alert.Description>{copy.adminMarketReviewSeedScheduledNote}</Alert.Description>
-          {/* The way the seed's markets open (ADR-0213): prepared by one admin and approved by
-              another, in bulk. */}
-          <ChakraLink asChild fontSize="sm" fontWeight="medium">
-            <NextLink
-              href="/admin/markets/seed-opening"
-              data-testid="market-review-seed-opening-link"
-            >
-              {copy.adminMarketReviewSeedScheduledLink}
-            </NextLink>
-          </ChakraLink>
-        </Alert.Content>
-      </Alert.Root>
-    );
-  }
-  if (closeLapsed) {
+  if (scheduledCloseLapsed(market, readAt)) {
     return (
       <Alert.Root status="warning" role="status" data-testid="market-review-close-passed">
         <Alert.Indicator />
@@ -347,11 +322,7 @@ export function MarketReviewPanel({ market, readAt }: { market: AdminMarket; rea
  *   approval (#404, M15-D10) — or, read still 개장
  *   예정 once its close had passed (`scheduledCloseLapsed` at `readAt`; the screen and the detail
  *   re-read it at the close, `scheduledMarketPollDelay`), the warning that it will not open and
- *   goes back to a draft to fix its times; 예정 개장 시각 변경 and 초안으로 되돌리기 for anyone. A
- *   seed's 개장 예정 market (ADR-0210, `isSeedScheduled`: its 검수 기록 is empty) gets the seed note
- *   in place of both — no liquidity and no scheduled open, so it never opens as it is, and the
- *   worker sends it back to a draft at its close — and 초안으로 되돌리기 alone: the server refuses
- *   its reschedule.
+ *   goes back to a draft to fix its times; 예정 개장 시각 변경 and 초안으로 되돌리기 for anyone.
  * - 검수 중 and 개장 예정: 결과 선공개 의심 보류 for any admin while none stands (#406, ADR-0228;
  *   M15-D12), and — in any status before the open, a draft's too — 보류 해제 while one does; the
  *   active hold and the 공개 준비 경고 (`OpenReadinessNotices`), and a due 개장 예정 market's 공개 보류
@@ -378,10 +349,9 @@ export function ReviewPanelBody({
   const { review, status } = market;
   const waitingForReview = review.semanticReview?.status === 'pending';
   const revertable = status === 'review' || status === 'scheduled';
-  const seed = isSeedScheduled(market);
   // #406 (M15-D12): set in review or 개장 예정 while none stands; released before the open.
   const held = market.openReadiness.knownResultHold !== null;
-  const canSetHold = revertable && !seed && !held;
+  const canSetHold = revertable && !held;
   const canReleaseHold =
     held && (status === 'draft' || status === 'review' || status === 'scheduled');
   return (
@@ -422,7 +392,7 @@ export function ReviewPanelBody({
                   />
                 </>
               )}
-              {status === 'scheduled' && !seed && (
+              {status === 'scheduled' && (
                 <MarketApprovalButton
                   action="reschedule"
                   disabled={operatorId === undefined}
@@ -514,7 +484,7 @@ function SameConditionList({ market }: { market: AdminMarket }) {
 }
 
 /**
- * 만든·수정한·제출한 관리자 (#78; a record since ADR-0219): one row per account, its places joined
+ * 만든·수정한·제출한 관리자 (#78; a record, ADR-0219): one row per account, its places joined
  * (`reviewParties`).
  */
 function ReviewPartiesList({

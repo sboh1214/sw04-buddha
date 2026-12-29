@@ -632,12 +632,12 @@ export interface ImageBatchSteps<F> {
  * upload that lands once the form is held still goes in — 오너 결정 2026-10-25 (2차) «남긴 양식에 넣음» (9-53),
  * one sent again after a 429 meanwhile too (`sendRetrying`) — but `insert` is told so, and puts the
  * image after what is selected, never over it: the text is held to be copied (an image over a
- * selected line replaced it, Codex review of #219, round 6). The files after it are not sent (each
- * turn asks). An upload that lands once the editor is gone puts nothing in: its slot comes back,
- * and the upload stays on the API unused, removed after 24 hours as any upload no post took (9-11).
- * Any other failure is that file's alone (a refused image, the network, the API still busy —
- * RATE_LIMITED — after the file was sent again (`sendRetrying`, inside `send`), a body cut for
- * idling or for its deadline): the batch goes on.
+ * selected line replaces it). The files after it are not sent (each turn asks). An upload that
+ * lands once the editor is gone puts nothing in: its slot comes back, and the upload stays on the
+ * API unused, removed after 24 hours as any upload no post took (9-11). Any other failure is that
+ * file's alone (a refused image, the network, the API still busy — RATE_LIMITED — after the file
+ * was sent again (`sendRetrying`, inside `send`), a body cut for idling or for its deadline): the
+ * batch goes on.
  */
 export async function uploadImageBatch<F>(
   files: readonly F[],
@@ -739,13 +739,13 @@ export function insertHeldImage(tr: Transaction, image: ProseMirrorNode): Transa
  * One file's upload (`send`) and its preview (`draw` — the editor's `boundedPreviewOf`, a copy at
  * most DRAFT_PREVIEW_MAX_SIDE on its longer side), drawn while the file goes up: the upload's
  * answer and the preview the editor keeps for it. The preview is the drawn copy or nothing — never
- * the file itself, which the editor would otherwise hold decoded for its life (Codex review of
- * #219, round 2) — and a copy that could not be drawn fails nothing: the upload stands. An upload
- * that fails fails the whole, as before, but only once the copy has settled too: the editor's line
- * (`createUploadQueue`) starts the next file when this one settles, and a failure said at once — the
- * network gone, the API's 429 — would start the next file's decode while this one's still ran, so a
- * batch of large photos failing fast decoded them all at the same time (a full decode of each,
- * hundreds of MB on a phone). Settling after the copy keeps one decode at a time, success or not.
+ * the file itself, which the editor would otherwise hold decoded for its life — and a copy that
+ * could not be drawn fails nothing: the upload stands. An upload that fails fails the whole, but
+ * only once the copy has settled too: the editor's line (`createUploadQueue`) starts the next file
+ * when this one settles, and a failure said at once — the network gone, the API's 429 — would start
+ * the next file's decode while this one's still ran, so a batch of large photos failing fast would
+ * decode them all at the same time (a full decode of each, hundreds of MB on a phone). Settling
+ * after the copy keeps one decode at a time, success or not.
  */
 export async function uploadWithPreview<F, T>(
   file: F,

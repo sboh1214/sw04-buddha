@@ -1,7 +1,5 @@
 import {
   APPROVAL_REASON_MAX_LENGTH,
-  APPROVAL_REFUSALS,
-  type ApprovalRefusal,
   type ApprovalStatus,
   JUDGEMENT_EVIDENCE_LINKS_MAX,
   JUDGEMENT_EVIDENCE_LINK_MAX,
@@ -21,6 +19,7 @@ import { nicknameShown } from './account-closure';
 import {
   type AdminMarket,
   type AdminMarketJudgement,
+  type ApiError,
   type JudgementSource,
   type MarketJudgementCorrection,
   type MarketJudgementLogEntry,
@@ -33,7 +32,7 @@ import {
   validationMessage,
   validationPath,
 } from './api';
-import { isoToKstLocal, kstLocalToIso } from './datetime';
+import { isoToKstLocal, kstLocalToIso, minutesText } from './datetime';
 import {
   type EventRow,
   MARKET_RESULT_LABEL,
@@ -74,8 +73,7 @@ export const JUDGEMENT_STATUS_LABEL: Record<ApprovalStatus, string> = {
  * Whether the admin detail draws the 판정 panel: on a market CLOSED (to register its judgement) or
  * PROVISIONAL (its deadline), and on any that has a judgement or a registration — a confirmed
  * market keeps its record, read-only, and a registration still waiting once the market moved on is
- * shown for its 반려 or 철회. Not before the close, and not for a market judged before #152 (ADR-0046's
- * one-admin 판정 left no judgement and no registration).
+ * shown for its 반려 or 철회. Not before the close, nor for a market cancelled without either.
  */
 export function showsJudgementPanel(market: Pick<AdminMarket, 'status' | 'judgement'>): boolean {
   return (
@@ -96,9 +94,8 @@ export function showsJudgementPanel(market: Pick<AdminMarket, 'status' | 'judgem
  * first judgement and a correction alike), which the panel shows instead; `undecided` — for a first
  * judgement, the release setting `market.dispute_window` is undecided and no deadline can be fixed
  * from no value (ADR-0103: the registration and the approval are both refused then; a correction
- * reads no setting, its deadline taking the first one's length, #173 item 5). The server's
- * `no_decider` (no admin but the registrant could decide it) is not knowable here: its refusal says
- * it. `null` when it is offered.
+ * reads no setting, its deadline taking the first one's length, #173 item 5). `null` when it is
+ * offered.
  */
 export type JudgementUnavailable = 'status' | 'stale' | 'pending' | 'undecided';
 
@@ -199,11 +196,10 @@ export function judgementUnapprovableNote(
 }
 
 /**
- * Whether the admin on screen registered the waiting judgement — who may not approve or reject it
- * and alone may retract it (decision 3 '역할', ADR-0056 1-1: `requester`, `not_requester`) — or
- * `undefined` until `GET /me` has said who is on screen (`useOperatorId`): the panel offers no
- * decision until then. Only that judgement's registrant is barred: the admin who rejected an
- * earlier one may approve this one, and its registrant may decide a later one by someone else.
+ * Whether the admin on screen registered the waiting judgement, who alone may retract it
+ * (`not_requester`) — or `undefined` until `GET /me` has said who is on screen (`useOperatorId`):
+ * the panel offers no decision until then. Any admin with no conflict may approve it, its
+ * registrant included.
  */
 export function isJudgementRegistrant(
   pending: Pick<MarketJudgementPending, 'requestedBy'>,
@@ -229,15 +225,16 @@ export function marketJudgementVoidOnly(market: Pick<AdminMarket, 'pause'>): boo
 /**
  * Whether `now` is before the market's scheduled judgement (decision 3 '등록 시점'): the register
  * and approve screens warn then, the approver confirms the NO condition's event deadline, and the
- * 판정 승인 대기 queue marks the row. A market with none (opened before #22) never is. `now` is read
- * in render through the default, as `isClosingSoon` is: the admin screens never render on the
- * server, so there is no hydration to mismatch.
+ * 판정 승인 대기 queue marks the row. `now` is read in render through the default, as `isClosingSoon` is:
+ * the admin screens never render on the server, so there is no hydration to mismatch.
  */
 export function judgementEarly(
   market: Pick<AdminMarket, 'scheduledJudgementAt'>,
   now: number = Date.now(),
 ): boolean {
-  return isBeforeScheduledJudgement(market.scheduledJudgementAt, now);
+  // Null on a draft alone, which has no judgement.
+  const at = market.scheduledJudgementAt;
+  return at !== null && isBeforeScheduledJudgement(at, now);
 }
 
 /** The longest the waiting registration waits at once — a day, as the pause dialog's instant. */
@@ -245,7 +242,7 @@ const SCHEDULED_JUDGEMENT_WAIT_MAX_MS = 24 * 60 * 60 * 1_000;
 
 /**
  * How long from `now` until the scheduled judgement has come — `judgementEarly` lifted — with a
- * second's margin and at most a day; `null` when it is not ahead (or there is none). A CLOSED
+ * second's margin and at most a day; `null` when it is not ahead. A CLOSED
  * market's detail is not polled, so the waiting registration waits this long and draws again, and
  * its warning goes when the time comes, as the approve dialog's (which reads the clock) does.
  */
@@ -277,7 +274,7 @@ export interface JudgementSourceChoice {
  * The sources a judgement may name (decision 3 '판정 출처'): the rule's 1차 출처 at priority 0 and
  * its 대체 출처 at 1.. in order — the admin detail's `fallbackSources` are in priority order, and
  * the rules are frozen after the close (ADR-0101: no supplement then), so the API copies the same
- * source's name and address. None for a market opened before #23, which a VOID alone judges.
+ * source's name and address.
  */
 export function judgementSourceChoices(
   market: Pick<AdminMarket, 'primarySource' | 'fallbackSources'>,
@@ -304,13 +301,6 @@ type Registration = Pick<
   MarketJudgementPending,
   'result' | 'source' | 'fallbackReason' | 'voidReason' | 'evidence' | 'description' | 'ruleVersion'
 >;
-
-/** The rule version a judgement follows, or 규칙 버전 없음 for a market opened before #80. */
-export function judgementRuleVersionText(ruleVersion: number | null): string {
-  return ruleVersion === null
-    ? copy.adminMarketJudgementNoRuleVersion
-    : ruleVersionName(ruleVersion);
-}
 
 /**
  * A registration as rows: the result, the source, the fallback reason and the VOID reason (each
@@ -343,7 +333,7 @@ export function judgementRegistrationRows(
     { label: copy.adminMarketJudgementDescription, value: registration.description },
     {
       label: copy.adminMarketJudgementRuleVersion,
-      value: judgementRuleVersionText(registration.ruleVersion),
+      value: ruleVersionName(registration.ruleVersion),
     },
   );
   return rows;
@@ -371,7 +361,7 @@ export function judgementCurrentRows(
     { label: copy.adminMarketJudgementPublishedAt, value: time(current.publishedAt) },
     {
       label: copy.adminMarketJudgementWindow,
-      value: `${current.disputeWindowMinutes.toLocaleString('ko-KR')}${copy.adminMarketJudgementWindowMinutes}`,
+      value: minutesText(current.disputeWindowMinutes),
     },
     { label: copy.adminMarketJudgementDeadline, value: time(current.disputeDeadline) },
   ];
@@ -826,19 +816,19 @@ function correctionEndBody(first: string, end: CorrectionEnd, question?: string)
 // ---- what a refusal says ---------------------------------------------------------------------
 
 /**
- * The two-person rule's refusals as the judgement says them: the registrant's in its own words,
- * the rest as every approval screen says them (`creator` and `editor` are the review's, which no
- * judgement meets).
+ * The refusals a decision or a retraction of a judging registration meets — a judgement, a 판정 오류
+ * 사건 or its 보상 (APPROVAL_NOT_ALLOWED) — as every approval screen says them.
  */
-const JUDGEMENT_REFUSAL_MESSAGES: Readonly<Record<ApprovalRefusal, string>> = {
-  requester: copy.adminMarketJudgementExcludedRequester,
+const JUDGING_APPROVAL_REFUSALS: Readonly<Partial<Record<string, string>>> = {
   decided: copy.errApprovalDecided,
   retracted: copy.errApprovalRetracted,
   not_requester: copy.errApprovalNotRequester,
-  creator: copy.errApprovalCreator,
-  editor: copy.errApprovalEditor,
-  no_decider: copy.marketConflictNoDecider,
 };
+
+/** What an APPROVAL_NOT_ALLOWED refusal of a judging registration says. */
+export function judgingApprovalRefusal(error: ApiError): string {
+  return JUDGING_APPROVAL_REFUSALS[validationMessage(error) ?? ''] ?? copy.errUnknown;
+}
 
 /**
  * The write a refusal answers: the registration (`POST …/judgements`, a first judgement's or a
@@ -879,10 +869,9 @@ export type JudgementField =
  *   or not PROVISIONAL (a correction's, `notProvisional`), the version a correction replaces no
  *   longer the current one (`stale`), another registration waiting, the dispute window undecided,
  *   a source the rules no longer have, an unknown request,
- *   APPROVAL_NOT_ALLOWED by its reason (the registrant, decided, retracted, no other admin to
- *   decide), the market gone, a session ended or a role revoked, a request that never reached the
- *   API or an internal error. `refresh` when the screen behind is out of date: the caller reads the
- *   detail again;
+ *   APPROVAL_NOT_ALLOWED by its reason (decided, retracted, another admin's), the market gone, a
+ *   session ended or a role revoked, a request that never reached the API or an internal error.
+ *   `refresh` when the screen behind is out of date: the caller reads the detail again;
  * - `toast`: the cookie of another account (ADR-0092): nothing was done, the form or dialog closes
  *   and the session is asked again.
  */
@@ -911,13 +900,7 @@ export function judgementFailure(error: unknown, write: JudgementWrite): Judgeme
     );
   if (isApiError(error, 'VALIDATION_ERROR') && validationField(error) === 'noConflictConfirmed')
     return alert(copy.marketConflictConfirmRequired);
-  if (isApiError(error, 'APPROVAL_NOT_ALLOWED')) {
-    const refusal = APPROVAL_REFUSALS.find((reason) => reason === validationMessage(error));
-    return alert(
-      refusal === undefined ? copy.errUnknown : JUDGEMENT_REFUSAL_MESSAGES[refusal],
-      true,
-    );
-  }
+  if (isApiError(error, 'APPROVAL_NOT_ALLOWED')) return alert(judgingApprovalRefusal(error), true);
   if (isApiError(error, 'NOT_FOUND')) return alert(copy.adminMarketNotFound, true);
   if (!isApiError(error, 'VALIDATION_ERROR')) {
     // A rule version moved under an approval is the API's INTERNAL (it cannot after the close).

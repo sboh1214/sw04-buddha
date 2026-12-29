@@ -26,7 +26,7 @@ import { PostCard } from '@/components/post/post-card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
 import { copy } from '@/copy';
-import { useCategories } from '@/hooks/use-markets';
+import { useCategories } from '@/hooks/use-categories';
 import { useCommunityPosts } from '@/hooks/use-posts';
 import { type Category } from '@/lib/api';
 import { groupCategories } from '@/lib/category-tree';

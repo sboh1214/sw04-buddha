@@ -132,7 +132,7 @@ function Planner({ account, themeId }: { account: string; themeId?: string }) {
               <Text color="fg.muted">{planText.empty}</Text>
             )}
           </Stack>
-          <Heading size="md" as="h3">
+          <Heading size="md" as="h4">
             {planText.recent}
           </Heading>
           {!manual.length && <Text color="fg.muted">{planText.noRequests}</Text>}
@@ -140,7 +140,7 @@ function Planner({ account, themeId }: { account: string; themeId?: string }) {
             <Plan key={row.id} plan={row} actions={actions} />
           ))}
           {!!previous.length && (
-            <Heading size="md" as="h3">
+            <Heading size="md" as="h4">
               {planText.earlier}
             </Heading>
           )}

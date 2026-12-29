@@ -4,7 +4,7 @@ import { type DraftReview, type DraftReviews, type DraftReviewsQuery } from '@bu
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { type AdminMarket, type Me, api, isApiError, unwrap } from '@/lib/api';
-import { draftQueueKey, draftReviewerKey } from '@/lib/draft-reviews';
+import { draftQueueKey, draftReviewerKey, inDraftReview } from '@/lib/draft-reviews';
 import { adminMarketKey } from './use-admin-markets';
 import { ME_QUERY_KEY, refreshOwnMe, useMe } from './use-me';
 
@@ -47,13 +47,13 @@ export function useDraftQueue(operator: string, queue: DraftReviewsQuery['queue'
   return read;
 }
 
-type ReviewerTarget = { operator: string; runId: string; marketId: string };
+type ReviewerTarget = { operator: string; marketId: string };
 
 /** A marker may be the first reader to learn another admin submitted or
  * removed the draft. The refreshed market supplies the new actions. */
 export function refreshDraftReviewMarket(
   client: QueryClient,
-  { operator, runId, marketId }: ReviewerTarget,
+  { operator, marketId }: ReviewerTarget,
   review: DraftReview | undefined,
   error: unknown,
 ) {
@@ -61,30 +61,22 @@ export function refreshDraftReviewMarket(
   if (actor?.id !== operator || actor.profile.role !== 'admin') return;
   const queryKey = adminMarketKey(marketId);
   const market = client.getQueryData<AdminMarket>(queryKey);
-  if (market?.generatedDraft?.runId !== runId) return;
-  if (market.status !== 'draft' && market.status !== 'review') return;
-  if (market.generatedDraft.state !== 'draft' && market.generatedDraft.state !== 'submitted')
-    return;
+  if (!market || !inDraftReview(market)) return;
   if (error) {
     if (!isApiError(error) || error.status !== 404) return;
-  } else if (
-    review?.marketId !== marketId ||
-    review.runId !== runId ||
-    review.status === market.status
-  )
-    return;
+  } else if (review?.marketId !== marketId || review.status === market.status) return;
   return client.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false });
 }
 
-export function useDraftReviewer({ operator, runId, marketId }: ReviewerTarget) {
+export function useDraftReviewer({ operator, marketId }: ReviewerTarget) {
   const client = useQueryClient();
   const read = useQuery({
     ...refresh,
-    queryKey: draftReviewerKey(operator, runId),
+    queryKey: draftReviewerKey(operator, marketId),
     queryFn: async ({ signal }): Promise<DraftReview> =>
       unwrap(
         await api.GET('/api/v1/admin/draft-reviews/{id}', {
-          params: { path: { id: runId } },
+          params: { path: { id: marketId } },
           signal,
         }),
       ).data,
@@ -96,7 +88,7 @@ export function useDraftReviewer({ operator, runId, marketId }: ReviewerTarget) 
   // market read itself cannot retrigger it, even when the marker is gone.
   const { data, error } = read;
   useEffect(() => {
-    void refreshDraftReviewMarket(client, { operator, runId, marketId }, data, error);
-  }, [client, operator, runId, marketId, data, error]);
+    void refreshDraftReviewMarket(client, { operator, marketId }, data, error);
+  }, [client, operator, marketId, data, error]);
   return read;
 }

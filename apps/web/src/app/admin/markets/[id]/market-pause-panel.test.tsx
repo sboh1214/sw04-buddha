@@ -9,7 +9,6 @@ import {
   ApiError,
   type AdminMarket,
   type AdminMarketPause,
-  type MarketPauseDecisionPending,
   type MarketRuleContent,
   type MarketSupplementLogEntry,
 } from '@/lib/api';
@@ -25,9 +24,22 @@ import {
 } from './market-pause-dialogs';
 import { MarketPausePanel, PausePanelBody } from './market-pause-panel';
 
+/** What the panel holds open: the first paint of a test has no press. */
+const held = vi.hoisted(() => ({ action: null as 'pause' | null }));
+vi.mock('@/hooks/use-operator', async (actual) => ({
+  ...(await actual<object>()),
+  useHeldForOperator: () => [held.action, () => {}],
+}));
+vi.mock('./market-pause-dialogs', async (actual) => ({
+  ...(await actual<object>()),
+  PauseDialog: ({ market }: { market: AdminMarket }) => (
+    <div data-testid="market-pause-dialog">{market.status}</div>
+  ),
+}));
+
 const PAUSER = { id: 'pauser', nickname: '멈춘이' };
 const REQUESTER = { id: 'requester', nickname: '요청한이' };
-const APPROVER = { id: 'approver', nickname: '승인한이' };
+const DECIDER = { id: 'decider', nickname: '정한이' };
 const THIRD = 'third';
 const PAUSE_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
 const OLD_PAUSE_ID = 'a1b2c3d4-0000-4000-8000-000000000002';
@@ -38,6 +50,10 @@ const AFTER_CLOSE = Date.parse('2026-11-30T00:00:00.000Z');
 const V1: MarketRuleContent = {
   title: '첫눈이 올까?',
   description: '배경',
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
   yesCondition: '관측되면 YES',
   noCondition: '아니면 NO',
   eventDeadline: '2026-11-29T14:59:00.000Z',
@@ -55,6 +71,7 @@ const V1: MarketRuleContent = {
 
 /** An OPEN market, never paused. */
 const open: AdminMarket = {
+  disputeWindowMinutes: null,
   representativeTheme: null,
   series: null,
   id: '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
@@ -92,7 +109,7 @@ const open: AdminMarket = {
   openReadiness: { hold: null, knownResultHold: null, warnings: [] },
   review: {
     pending: null,
-    contentVersion: { version: 1, changedItems: [], by: null, at: null },
+    contentVersion: { version: 1, changedItems: [], by: null, at: '2026-10-01T00:00:00.000Z' },
     createdBy: { id: 'creator', nickname: '만든이' },
     editors: [],
     sameCondition: [],
@@ -111,8 +128,7 @@ const open: AdminMarket = {
   },
   ruleVersions: [],
   supplement: { pending: null, log: [] },
-  pause: { noticesSupported: true, history: [], pending: null, log: [] },
-  cancel: { pending: null, log: [] },
+  pause: { history: [] },
   // Not judged (#152): no judgement, none waiting, the dispute window decided.
   judgementVersion: null,
   disputeDeadline: null,
@@ -139,13 +155,15 @@ const lasting: AdminMarketPause = {
   resultPublishedAt: '2026-11-05T02:40:00.000Z',
   pausedAt: '2026-11-05T03:00:00.000Z',
   pausedBy: PAUSER,
+  notices: [],
   reviewResult: null,
   endKind: null,
   endedAt: null,
   endedBy: null,
+  endReason: null,
 };
 
-/** An earlier pause, resumed by an approval. */
+/** An earlier pause, resumed by an admin. */
 const earlier: AdminMarketPause = {
   id: OLD_PAUSE_ID,
   reason: 'ledger_failure',
@@ -153,60 +171,18 @@ const earlier: AdminMarketPause = {
   resultPublishedAt: null,
   pausedAt: '2026-11-03T01:00:00.000Z',
   pausedBy: PAUSER,
+  notices: [],
   reviewResult: null,
   endKind: 'resumed',
   endedAt: '2026-11-04T00:00:00.000Z',
-  endedBy: APPROVER,
+  endedBy: DECIDER,
+  endReason: '복구했습니다.',
 };
 
 const paused: AdminMarket = {
   ...open,
   status: 'paused',
-  pause: { noticesSupported: true, history: [lasting, earlier], pending: null, log: [] },
-};
-
-const pending: MarketPauseDecisionPending = {
-  requestId: 'r2',
-  pauseId: PAUSE_ID,
-  path: 'early_close',
-  reviewResult: null,
-  reason: '결과가 나와 마감합니다.',
-  requestedBy: REQUESTER,
-  requestedAt: '2026-11-05T04:00:00.000Z',
-};
-
-/** The paused market with `pending` waiting; the earlier pause's request approved. */
-const waiting: AdminMarket = {
-  ...paused,
-  pause: {
-    noticesSupported: true,
-    history: [lasting, earlier],
-    pending,
-    log: [
-      {
-        ...pending,
-        status: 'pending',
-        decidedBy: null,
-        decidedAt: null,
-        decisionReason: null,
-        retractedAt: null,
-      },
-      {
-        requestId: 'r1',
-        pauseId: OLD_PAUSE_ID,
-        path: 'resume',
-        reviewResult: null,
-        reason: '복구했습니다.',
-        requestedBy: REQUESTER,
-        requestedAt: '2026-11-03T05:00:00.000Z',
-        status: 'approved',
-        decidedBy: APPROVER,
-        decidedAt: '2026-11-04T00:00:00.000Z',
-        decisionReason: '확인',
-        retractedAt: null,
-      },
-    ],
-  },
+  pause: { history: [lasting, earlier] },
 };
 
 const draw = (market: AdminMarket, operatorId: string | undefined, readAt = BEFORE_CLOSE) =>
@@ -226,7 +202,6 @@ describe('publication from a cached market detail', () => {
     ...paused,
     statusEventId: '9',
     pause: {
-      ...paused.pause,
       history: [
         {
           ...lasting,
@@ -284,7 +259,7 @@ describe('publication from a cached market detail', () => {
     const timer = vi.spyOn(instant, 'useInstantReached');
     const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
     const market = published(1);
-    const next = market.pause.history[0]!.notices![0]!.nextNoticeAt;
+    const next = market.pause.history[0]!.notices[0]!.nextNoticeAt;
     const due = Date.parse(next);
     try {
       draw(market, THIRD, due - 1);
@@ -303,7 +278,7 @@ describe('publication from a cached market detail', () => {
   });
 
   const notice = published(2);
-  const pendingAfter = { ...notice, pause: { ...notice.pause, pending } };
+  const tradedAfter = { ...notice, tradeCount: 3 };
   const laterNotice = published(3);
   const resumed = { ...open, statusEventId: '10' };
   it.each([
@@ -314,17 +289,17 @@ describe('publication from a cached market detail', () => {
       expected: published(1),
     },
     {
-      change: 'unrelated decision',
-      held: { ...waiting, statusEventId: '9' },
+      change: 'refresh of the same pause',
+      held: { ...paused, statusEventId: '9', tradeCount: 2 },
       response: notice,
       expected: notice,
     },
     { change: 'previous notice', held: published(1), response: notice, expected: notice },
     {
-      change: 'same notice with newer decision',
-      held: pendingAfter,
+      change: 'same notice with a newer trade count',
+      held: tradedAfter,
       response: notice,
-      expected: pendingAfter,
+      expected: tradedAfter,
     },
     { change: 'newer notice', held: laterNotice, response: notice, expected: laterNotice },
     { change: 'resumption', held: resumed, response: notice, expected: resumed },
@@ -363,7 +338,7 @@ describe('PausePanelBody', () => {
     for (const reason of ['ledger_failure', 'basis_change', 'early_result'] as const) {
       const market: AdminMarket = {
         ...paused,
-        pause: { ...paused.pause, history: [{ ...lasting, reason }] },
+        pause: { history: [{ ...lasting, reason }] },
       };
       const html = draw(market, THIRD);
       expect(byTestId(html, 'market-pause-reconciliation')?.text).toContain(
@@ -377,8 +352,7 @@ describe('PausePanelBody', () => {
       ...paused,
       status: 'cancelled',
       pause: {
-        ...paused.pause,
-        history: [{ ...earlier, endKind: 'closed_at_close', endedBy: null }],
+        history: [{ ...earlier, endKind: 'closed_at_close', endedBy: null, endReason: null }],
       },
     };
     expect(byTestId(draw(closed, THIRD), 'market-pause-reconciliation')?.text).toContain(
@@ -393,7 +367,7 @@ describe('PausePanelBody', () => {
     expect(isOff(html, 'market-pause-start')).toBe(false);
     expect(isOff(draw(open, undefined), 'market-pause-start')).toBe(true);
     expect(byTestId(html, 'market-pause-current')).toBeUndefined();
-    expect(byTestId(html, 'market-pause-request')).toBeUndefined();
+    expect(byTestId(html, 'market-pause-decide')).toBeUndefined();
     expect(byTestId(html, 'market-pause-history-empty')?.text).toBe(
       copy.adminMarketPauseHistoryEmpty,
     );
@@ -414,7 +388,7 @@ describe('PausePanelBody', () => {
       reason: '조건을 고칩니다.',
       settlementImpact: '없음',
       status: 'rejected',
-      decidedBy: APPROVER,
+      decidedBy: DECIDER,
       decidedAt: '2026-11-06T01:00:00.000Z',
       decisionReason: '조건의 뜻이 바뀝니다.',
       rejectReason: 'meaning_change',
@@ -429,31 +403,18 @@ describe('PausePanelBody', () => {
     expect(byTestId(html, 'market-pause-start')).toBeUndefined();
   });
 
-  it('disables manual pauses on the old API, with no effect on resume or early close', () => {
-    const old = (market: AdminMarket) =>
-      draw({ ...market, pause: { ...market.pause, noticesSupported: undefined } }, THIRD);
-    expect(byTestId(old(open), 'market-pause-start')).toBeUndefined();
-    expect(byTestId(old(open), 'market-pause-unavailable')?.text).toBe(
-      copy.adminMarketPauseNoticesUnsupported,
-    );
-    expect(byTestId(old(paused), 'market-pause-notice-open')).toBeUndefined();
-    expect(isOff(old(paused), 'market-pause-request')).toBe(false);
-  });
-
-  it('marks a system pause without a notice, including while awaiting another decision', () => {
+  it('marks a system pause without a notice', () => {
     const system: AdminMarket = {
-      ...waiting,
-      pause: {
-        ...waiting.pause,
-        history: [{ ...lasting, pausedBy: null, reason: 'ledger_failure', notices: [] }],
-      },
+      ...paused,
+      pause: { history: [{ ...lasting, pausedBy: null, reason: 'ledger_failure' }] },
     };
     const html = draw(system, THIRD);
     expect(byTestId(html, 'market-pause-notice-missing')?.text).toBe('다음 안내 시각 필요');
     expect(byTestId(html, 'market-pause-notice-next')).toBeUndefined();
+    expect(byTestId(html, 'market-pause-current-by')?.text).toBe(copy.eventSystem);
     expect(isOff(html, 'market-pause-notice-open')).toBe(false);
-    expect(isOff(html, 'market-pause-approve')).toBe(false);
-    expect(isOff(draw(system, REQUESTER.id, AFTER_CLOSE), 'market-pause-notice-open')).toBe(false);
+    expect(isOff(html, 'market-pause-decide')).toBe(false);
+    expect(isOff(draw(system, THIRD, AFTER_CLOSE), 'market-pause-notice-open')).toBe(false);
     expect(isOff(draw(system, undefined), 'market-pause-notice-open')).toBe(true);
   });
 
@@ -471,7 +432,7 @@ describe('PausePanelBody', () => {
       nextNoticeAt: '2026-11-10T00:00:00.000Z',
     };
     const latest = { ...lasting, notices: [last, first] };
-    const market = { ...paused, pause: { ...paused.pause, history: [latest] } };
+    const market = { ...paused, pause: { history: [latest] } };
     const html = draw(market, THIRD);
     expect(byTestId(html, 'market-pause-notice-confirmed-at')?.text).toBe(
       formatKst(last.confirmedAt),
@@ -484,7 +445,7 @@ describe('PausePanelBody', () => {
       byTestId(draw(market, THIRD, BEFORE_CLOSE - 1), 'market-pause-notice-overdue'),
     ).toBeUndefined();
     const resumed = draw(
-      { ...open, pause: { ...open.pause, history: [{ ...earlier, notices: latest.notices }] } },
+      { ...open, pause: { history: [{ ...earlier, notices: latest.notices }] } },
       THIRD,
     );
     expect(byTestId(resumed, 'market-pause-notice-open')).toBeUndefined();
@@ -495,7 +456,7 @@ describe('PausePanelBody', () => {
     );
   });
 
-  it('shows the current pause whole and offers 재개·조기 마감 요청 on a paused market', () => {
+  it('shows the current pause whole and offers 재개·조기 마감 on a paused market', () => {
     const html = draw(paused, THIRD);
     expect(byTestId(html, 'market-pause')?.attributes['data-status']).toBe('paused');
     expect(byTestId(html, 'market-pause-start')).toBeUndefined();
@@ -506,165 +467,69 @@ describe('PausePanelBody', () => {
     expect(byTestId(html, 'market-pause-current-published-at')?.text).toBe(
       formatKst('2026-11-05T02:40:00.000Z'),
     );
-    expect(byTestId(html, 'market-pause-request')?.text).toBe(copy.adminMarketPauseRequest);
-    expect(isOff(html, 'market-pause-request')).toBe(false);
-    expect(isOff(draw(paused, undefined), 'market-pause-request')).toBe(true);
+    expect(byTestId(html, 'market-pause-decide')?.text).toBe(copy.adminMarketPauseDecide);
+    expect(isOff(html, 'market-pause-decide')).toBe(false);
+    expect(isOff(draw(paused, undefined), 'market-pause-decide')).toBe(true);
+    // The admin who paused decides like any other.
+    expect(isOff(draw(paused, PAUSER.id), 'market-pause-decide')).toBe(false);
     // Not an early result: no publication instant.
-    const ledger = draw({ ...paused, pause: { ...paused.pause, history: [earlier] } }, THIRD);
+    const ledger = draw({ ...paused, pause: { history: [earlier] } }, THIRD);
     expect(byTestId(ledger, 'market-pause-current')).toBeUndefined();
     const other = draw(
       {
         ...paused,
         pause: {
-          ...paused.pause,
           history: [{ ...lasting, reason: 'ledger_failure', resultPublishedAt: null }],
         },
       },
       THIRD,
     );
     expect(byTestId(other, 'market-pause-current-published-at')).toBeUndefined();
-    // Past its close: no request, and why — the worker closes it on schedule (#173 item 3).
+    // Past its close: no button, and why — the worker closes it on schedule (#173 item 3).
     const late = draw(paused, THIRD, AFTER_CLOSE);
-    expect(byTestId(late, 'market-pause-request')).toBeUndefined();
-    expect(byTestId(late, 'market-pause-request-unavailable')?.attributes['data-reason']).toBe(
+    expect(byTestId(late, 'market-pause-decide')).toBeUndefined();
+    expect(byTestId(late, 'market-pause-decide-unavailable')?.attributes['data-reason']).toBe(
       'closed',
     );
-  });
-
-  it('shows the waiting request to another admin, with 승인 and 반려; one at a time', () => {
-    const html = draw(waiting, THIRD);
-    expect(byTestId(html, 'market-pause-pending-by')?.text).toBe('요청한이');
-    expect(byTestId(html, 'market-pause-pending-at')?.text).toBe(formatKst(pending.requestedAt));
-    expect(byTestId(html, 'market-pause-pending-path')?.text).toBe('조기 마감');
-    expect(byTestId(html, 'market-pause-pending-review')).toBeUndefined();
-    expect(byTestId(html, 'market-pause-pending-reason')?.text).toBe(pending.reason);
-    expect(isOff(html, 'market-pause-approve')).toBe(false);
-    expect(isOff(html, 'market-pause-reject')).toBe(false);
-    expect(byTestId(html, 'market-pause-retract')).toBeUndefined();
-    expect(byTestId(html, 'market-pause-requester-note')).toBeUndefined();
-    expect(byTestId(html, 'market-pause-request')).toBeUndefined();
-    // The admin who paused decides like any other (#173 item 2: the requester alone is excluded).
-    expect(isOff(draw(waiting, PAUSER.id), 'market-pause-approve')).toBe(false);
-    const reviewed = draw(
-      {
-        ...waiting,
-        pause: { ...waiting.pause, pending: { ...pending, reviewResult: 'judgeable' } },
-      },
-      THIRD,
+    expect(byTestId(late, 'market-pause-decide-unavailable')?.text).toBe(
+      copy.adminMarketPauseDecideUnavailableClosed,
     );
-    expect(byTestId(reviewed, 'market-pause-pending-review')?.text).toBe('기존 규칙으로 판정 가능');
   });
 
-  it('turns 승인 and 반려 off for the requester with the note why, and offers 철회 alone', () => {
-    const html = draw(waiting, REQUESTER.id);
-    expect(byTestId(html, 'market-pause-requester-note')?.text).toContain(
-      copy.adminMarketPauseExcludedRequester,
-    );
-    expect(isOff(html, 'market-pause-approve')).toBe(true);
-    expect(isOff(html, 'market-pause-reject')).toBe(true);
-    expect(isOff(html, 'market-pause-retract')).toBe(false);
-    const unknown = draw(waiting, undefined);
-    expect(isOff(unknown, 'market-pause-approve')).toBe(true);
-    expect(isOff(unknown, 'market-pause-reject')).toBe(true);
-    expect(byTestId(unknown, 'market-pause-retract')).toBeUndefined();
-  });
-
-  it('leaves a request moot at the close to its 반려 or 철회, whatever the status', () => {
+  it('keeps the history of a market closed at its close, with nothing left to decide', () => {
     const closed: AdminMarket = {
-      ...waiting,
+      ...paused,
       status: 'closed',
       pause: {
-        ...waiting.pause,
         history: [
           { ...lasting, endKind: 'closed_at_close', endedAt: '2026-11-29T15:00:00.000Z' },
           earlier,
         ],
       },
     };
-    for (const [market, readAt] of [
-      [waiting, AFTER_CLOSE],
-      [closed, BEFORE_CLOSE],
-    ] as const) {
-      const html = draw(market, THIRD, readAt);
-      expect(byTestId(html, 'market-pause-pending-closed')?.text).toContain(
-        copy.adminMarketPausePendingClosed,
-      );
-      expect(isOff(html, 'market-pause-approve')).toBe(true);
-      expect(isOff(html, 'market-pause-reject')).toBe(false);
-      expect(isOff(draw(market, REQUESTER.id, readAt), 'market-pause-retract')).toBe(false);
-    }
-    // Closed: no current pause, no pause to start, and the history says how it ended.
     const html = draw(closed, THIRD);
     expect(byTestId(html, 'market-pause-current')).toBeUndefined();
     expect(byTestId(html, 'market-pause-start')).toBeUndefined();
+    expect(byTestId(html, 'market-pause-decide')).toBeUndefined();
+    expect(byTestId(html, 'market-pause-decide-unavailable')).toBeUndefined();
     expect(byTestId(html, 'market-pause-history-0')?.attributes['data-end']).toBe(
       'closed_at_close',
     );
     expect(byTestId(html, 'market-pause-history-0-end')?.text).toBe('예정 마감');
   });
 
-  it('approves no request for another pause, and says so', () => {
-    const stale = draw(
-      { ...waiting, pause: { ...waiting.pause, pending: { ...pending, pauseId: OLD_PAUSE_ID } } },
-      THIRD,
-    );
-    expect(byTestId(stale, 'market-pause-pending-stale')?.text).toContain(
-      copy.adminMarketPausePendingStale,
-    );
-    expect(isOff(stale, 'market-pause-approve')).toBe(true);
-    expect(isOff(stale, 'market-pause-reject')).toBe(false);
-  });
-
-  it('approves no 재개 of an early result asked before ADR-0223, and says why; 반려 and 철회 end it', () => {
-    const resume = { ...pending, path: 'resume' as const };
-    const market = { ...waiting, pause: { ...waiting.pause, pending: resume } };
-    const html = draw(market, THIRD);
-    expect(byTestId(html, 'market-pause-pending-path')?.text).toBe('재개');
-    expect(byTestId(html, 'market-pause-pending-early_close_only')?.text).toContain(
-      copy.adminMarketPausePendingEarlyCloseOnly,
-    );
-    expect(isOff(html, 'market-pause-approve')).toBe(true);
-    expect(isOff(html, 'market-pause-reject')).toBe(false);
-    expect(isOff(draw(market, REQUESTER.id), 'market-pause-retract')).toBe(false);
-    // The early close waiting on the same pause is approvable, with no note.
-    const close = draw(waiting, THIRD);
-    expect(byTestId(close, 'market-pause-pending-early_close_only')).toBeUndefined();
-    expect(isOff(close, 'market-pause-approve')).toBe(false);
-    // A ledger failure's 재개 is approvable as before.
-    const ledger = draw(
-      {
-        ...market,
-        pause: {
-          ...market.pause,
-          history: [{ ...lasting, reason: 'ledger_failure', resultPublishedAt: null }, earlier],
-        },
-      },
-      THIRD,
-    );
-    expect(byTestId(ledger, 'market-pause-pending-early_close_only')).toBeUndefined();
-    expect(isOff(ledger, 'market-pause-approve')).toBe(false);
-  });
-
-  it('lists every pause newest first with how it ended, and under each its requests', () => {
-    const html = draw(waiting, THIRD);
+  it('lists every pause newest first with how it ended, who ended it and why', () => {
+    const html = draw(paused, THIRD);
     expect(
       testIdsStartingWith(html, 'market-pause-history-').filter((id) => /-history-\d+$/.test(id)),
     ).toEqual(['market-pause-history-0', 'market-pause-history-1']);
     expect(byTestId(html, 'market-pause-history-0')?.attributes['data-end']).toBe('ongoing');
     expect(byTestId(html, 'market-pause-history-0-end')?.text).toBe(copy.pauseOngoing);
     expect(byTestId(html, 'market-pause-history-1-end')?.text).toBe('재개');
-    expect(byTestId(html, 'market-pause-history-1-rows')?.text).toContain('승인한이');
-    // Each request under its own pause: the waiting one under the current, the approved one under
-    // the earlier.
-    expect(byTestId(html, 'market-pause-history-0-log-0')?.attributes['data-status']).toBe(
-      'pending',
-    );
-    expect(byTestId(html, 'market-pause-history-0-log-1')).toBeUndefined();
-    expect(byTestId(html, 'market-pause-history-1-log-0-status')?.text).toBe('승인');
-    expect(byTestId(html, 'market-pause-history-1-log-0-by')?.text).toBe('요청한이');
-    expect(byTestId(html, 'market-pause-history-1-log-0-rows')?.text).toContain('복구했습니다.');
+    expect(byTestId(html, 'market-pause-history-1-rows')?.text).toContain('정한이');
+    expect(byTestId(html, 'market-pause-history-1-rows')?.text).toContain('복구했습니다.');
     // No account id is printed (ADR-0101 9-11's way): nicknames only.
-    for (const id of [PAUSER.id, REQUESTER.id, APPROVER.id]) {
+    for (const id of [PAUSER.id, DECIDER.id]) {
       expect(byTestId(html, 'market-pause-history')?.text).not.toContain(id);
     }
   });
@@ -673,22 +538,17 @@ describe('PausePanelBody', () => {
     const targets = {
       title: createRef<HTMLParagraphElement>(),
       current: createRef<HTMLParagraphElement>(),
-      pending: createRef<HTMLParagraphElement>(),
     };
     const html = renderWithQueries(
       <PausePanelBody
-        market={waiting}
+        market={paused}
         readAt={BEFORE_CLOSE}
         operatorId={THIRD}
         onOpen={() => {}}
         targets={targets}
       />,
     );
-    for (const id of [
-      'market-pause-title',
-      'market-pause-current-title',
-      'market-pause-pending-title',
-    ]) {
+    for (const id of ['market-pause-title', 'market-pause-current-title']) {
       expect(byTestId(html, id)?.attributes.tabindex, id).toBe('-1');
     }
   });
@@ -704,11 +564,27 @@ describe('MarketPausePanel', () => {
     }
     const closed = renderWithQueries(
       <MarketPausePanel
-        market={{ ...paused, status: 'closed', pause: { ...paused.pause, history: [earlier] } }}
+        market={{ ...paused, status: 'closed', pause: { history: [earlier] } }}
         readAt={BEFORE_CLOSE}
       />,
     );
     expect(byTestId(closed, 'market-pause-history-0')).toBeDefined();
+  });
+
+  // The dialog itself says the market is not OPEN any more.
+  it('keeps the dialog open when a market never paused closes under it', () => {
+    held.action = 'pause';
+    try {
+      for (const status of ['open', 'closed'] as const) {
+        const html = renderWithQueries(
+          <MarketPausePanel market={{ ...open, status }} readAt={BEFORE_CLOSE} />,
+        );
+        expect(byTestId(html, 'market-pause-dialog')?.text, status).toBe(status);
+        expect(byTestId(html, 'market-pause') !== undefined, status).toBe(status === 'open');
+      }
+    } finally {
+      held.action = null;
+    }
   });
 });
 
@@ -787,32 +663,32 @@ describe('PauseDecisionFields', () => {
 
   it('asks the review result of a 실질 기준 변경 pause alone (Q1)', () => {
     const basis = fields('basis_change');
-    expect(byTestId(basis, 'market-pause-request-review-judgeable')).toBeDefined();
-    expect(byTestId(basis, 'market-pause-request-review-not_judgeable')).toBeDefined();
-    expect(byTestId(basis, 'market-pause-request-pause-reason')?.text).toContain('실질 기준 변경');
+    expect(byTestId(basis, 'market-pause-decide-review-judgeable')).toBeDefined();
+    expect(byTestId(basis, 'market-pause-decide-review-not_judgeable')).toBeDefined();
+    expect(byTestId(basis, 'market-pause-decide-pause-reason')?.text).toContain('실질 기준 변경');
     const early = fields('early_result');
-    expect(byTestId(early, 'market-pause-request-review-judgeable')).toBeUndefined();
-    expect(byTestId(early, 'market-pause-request-path-resume')).toBeDefined();
-    expect(byTestId(early, 'market-pause-request-path-early_close')).toBeDefined();
-    expect(byTestId(early, 'market-pause-request-reason')).toBeDefined();
+    expect(byTestId(early, 'market-pause-decide-review-judgeable')).toBeUndefined();
+    expect(byTestId(early, 'market-pause-decide-path-resume')).toBeDefined();
+    expect(byTestId(early, 'market-pause-decide-path-early_close')).toBeDefined();
+    expect(byTestId(early, 'market-pause-decide-reason')).toBeDefined();
   });
 
   it('turns 재개 off under 판정 불가 and says the judgement applies the VOID rule (#173 item 4)', () => {
     const html = fields('basis_change', 'not_judgeable');
-    expect(byTestId(html, 'market-pause-request-path-resume')?.attributes).toHaveProperty(
+    expect(byTestId(html, 'market-pause-decide-path-resume')?.attributes).toHaveProperty(
       'data-disabled',
     );
-    expect(byTestId(html, 'market-pause-request-path-early_close')?.attributes).not.toHaveProperty(
+    expect(byTestId(html, 'market-pause-decide-path-early_close')?.attributes).not.toHaveProperty(
       'data-disabled',
     );
-    expect(byTestId(html, 'market-pause-request-early-close-only')?.text).toBe(
+    expect(byTestId(html, 'market-pause-decide-early-close-only')?.text).toBe(
       copy.pauseReviewNotJudgeableHint,
     );
-    expect(byTestId(html, 'market-pause-request-early-close-only')?.attributes['data-reason']).toBe(
+    expect(byTestId(html, 'market-pause-decide-early-close-only')?.attributes['data-reason']).toBe(
       'not_judgeable',
     );
     expect(
-      byTestId(fields('basis_change'), 'market-pause-request-early-close-only'),
+      byTestId(fields('basis_change'), 'market-pause-decide-early-close-only'),
     ).toBeUndefined();
     // Each choice is a radio of its group.
     expect(
@@ -822,13 +698,13 @@ describe('PauseDecisionFields', () => {
 
   it('turns 재개 off for an early result and says why in one sentence (ADR-0223)', () => {
     const html = fields('early_result', 'early_result');
-    expect(byTestId(html, 'market-pause-request-path-resume')?.attributes).toHaveProperty(
+    expect(byTestId(html, 'market-pause-decide-path-resume')?.attributes).toHaveProperty(
       'data-disabled',
     );
-    expect(byTestId(html, 'market-pause-request-path-early_close')?.attributes).not.toHaveProperty(
+    expect(byTestId(html, 'market-pause-decide-path-early_close')?.attributes).not.toHaveProperty(
       'data-disabled',
     );
-    const line = byTestId(html, 'market-pause-request-early-close-only');
+    const line = byTestId(html, 'market-pause-decide-early-close-only');
     expect(line?.text).toBe(copy.pauseEarlyResultEarlyCloseOnly);
     expect(line?.attributes['data-reason']).toBe('early_result');
     expect(html).not.toContain(copy.pauseReviewNotJudgeableHint);
@@ -838,9 +714,9 @@ describe('PauseDecisionFields', () => {
     ).toBe(2);
     // A ledger failure's 재개 stays a choice, with no line.
     const ledger = fields('ledger_failure');
-    expect(byTestId(ledger, 'market-pause-request-path-resume')?.attributes).not.toHaveProperty(
+    expect(byTestId(ledger, 'market-pause-decide-path-resume')?.attributes).not.toHaveProperty(
       'data-disabled',
     );
-    expect(byTestId(ledger, 'market-pause-request-early-close-only')).toBeUndefined();
+    expect(byTestId(ledger, 'market-pause-decide-early-close-only')).toBeUndefined();
   });
 });

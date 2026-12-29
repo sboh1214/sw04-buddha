@@ -83,8 +83,8 @@ describe('seed-opening E2E fixture database boundary', () => {
     expect(source).not.toMatch(/^import .*@buddha\/db/m);
     expect(source).toContain('createDb(urls.appUrl,');
     expect(source).not.toContain('urls.migrateUrl');
-    // The seed's market as the integration tests make it, never an INSERT of its own.
-    expect(source).toContain('createSeedScheduledMarket(db,');
+    // The seed's draft as the integration tests make it, never an INSERT of its own.
+    expect(source).toContain('createSeedDraftMarket(db,');
     expect(source).not.toMatch(/INSERT INTO/i);
   });
 });

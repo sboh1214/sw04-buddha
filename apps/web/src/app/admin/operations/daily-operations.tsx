@@ -30,8 +30,7 @@ type Count = keyof Omit<AdminDailyOperations, 'day' | 'asOf' | 'check'>;
 const destinations = {
   reconciliationHolds: [copy.adminDailyHolds, ADMIN_LEDGER_HOLDS_PATH],
   settlementRetries: [copy.adminDailyRetry, adminOperationsPath({ list: 'failures' })],
-  // Series drafts, too, appear on the filtered market list.
-  unreviewedDrafts: [copy.adminDailyDrafts, '/admin/markets?status=draft#admin-market-list'],
+  unreviewedDrafts: [copy.adminDailyDrafts, '/admin/markets/reviews'],
   pendingReviews: [copy.adminDailyReviews, '/admin/markets/reviews'],
   openingHolds: [copy.adminDailyOpenings, '/admin/markets'],
   reconciliationFailures: [copy.adminDailyReconciliation, ADMIN_LEDGER_HOLDS_PATH],
@@ -127,7 +126,7 @@ export function DailyOperations() {
     );
   if (me.isError)
     return <DailyError message={copy.adminDailyReadError} retry={() => void me.refetch()} />;
-  if (!me.data || me.data.profile?.role !== 'admin')
+  if (!me.data || me.data.profile.role !== 'admin')
     return <DailyError message={copy.adminOnly} retry={reload} />;
   if (session.data?.user.id !== me.data.id)
     return <DailyError message={copy.sessionChanged} retry={reload} />;

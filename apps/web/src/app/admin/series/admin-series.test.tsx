@@ -1,6 +1,6 @@
 import type { SeriesDetail, SeriesOccurrence, SeriesRule, SeriesSummary } from '@buddha/shared';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { type ComponentProps, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { ADMIN_CALENDAR_KEY } from '@/hooks/use-admin-calendar';
@@ -15,6 +15,7 @@ import {
 import * as seriesHooks from '@/hooks/use-admin-series';
 import { ADMIN_THEMES_KEY } from '@/hooks/use-admin-themes';
 import { type AdminCalendarEvent, ApiError } from '@/lib/api';
+import { formatKst } from '@/lib/datetime';
 import { CATEGORIES_QUERY_KEY } from '@/lib/market-keys';
 import { getQueryClient } from '@/lib/query-client';
 import * as sessions from '@/lib/use-session';
@@ -25,7 +26,8 @@ import { previewChanges, renderVersion, Review } from './[id]/review';
 import { calendarMatches, scheduleBody, ScheduleForm } from './[id]/schedule';
 import { useSeriesDenial } from './access';
 import { AdminSeries } from './admin-series';
-import { labels } from './series-copy';
+import { RuleForm, seriesRuleBody } from './rule';
+import { labels, SERIES_DRAFT_FAILURE_TEXT } from './series-copy';
 
 const account = { id: 'admin', profile: { role: 'admin' } };
 const category = { id: 1, parentId: null, isActive: true, nameKo: '경제' };
@@ -35,6 +37,7 @@ const event: AdminCalendarEvent = {
   id: '2df0c7eb-935f-4dbc-9633-97ab91621f71',
   title: '물가 발표',
   category,
+  respondFrom: '2028-02-16T01:00:00Z',
   startsAt: '2028-03-01T01:00:00Z',
   endsAt: '2028-03-01T02:00:00Z',
   sources: [source],
@@ -58,9 +61,18 @@ const series: SeriesSummary = {
 };
 const rule: SeriesRule = {
   title: '{end} 물가가 오를까?',
+  description: '{start} 이후의 물가를 매달 발표합니다. 지난달에는 올랐습니다.',
+  backgroundLinks: ['https://news.example/prices'],
+  yesExplanation: '물가가 오릅니다.',
+  noExplanation: '물가가 오르지 않습니다.',
   yesCondition: '{start}부터 상승',
   noCondition: '변화가 없거나 하락',
   primarySource: { name: source.name, url: 'https://stats.example/report' },
+  fallbackSources: [{ name: '중앙은행', url: 'https://bank.example/prices' }],
+  fallbackCondition: '통계청 발표가 없을 때',
+  judgementAsOf: '{end} 이후 첫 발표 시점 기준',
+  longDelayDays: 14,
+  delayHandling: '발표가 취소되거나 연기되면 14일을 기다린 뒤 무효로 처리합니다.',
   tags: ['CPI'],
 };
 const period: SeriesOccurrence = {
@@ -70,6 +82,8 @@ const period: SeriesOccurrence = {
   calendarEventId: event.id,
   calendarUpdatedAt: updatedAt,
   calendarChange: null,
+  draftFailure: null,
+  draftFailedAt: null,
   autoCreated: false,
   targetStart: '2028-02-01',
   targetEnd: '2028-02-29',
@@ -109,6 +123,11 @@ function draw(
     ],
     prepare,
   );
+}
+
+function SavedForm({ options }: Pick<ComponentProps<typeof RuleForm>, 'options'>) {
+  const save = useSeriesWrite();
+  return <RuleForm account={account.id} sources={[]} save={save} options={options} />;
 }
 
 describe('시리즈 관리 (#447)', () => {
@@ -216,6 +235,105 @@ describe('시리즈 관리 (#447)', () => {
     expect(byTestId(draw(active), 'series-pause')).toBeDefined();
   });
 
+  it('shows every rule item, in the summary and in the form', () => {
+    const html = draw();
+    for (const value of [
+      copy.adminMarketDescription,
+      rule.backgroundLinks[0]!,
+      rule.yesExplanation,
+      rule.noExplanation,
+      '중앙은행 · https://bank.example/prices',
+      rule.fallbackCondition,
+      rule.judgementAsOf,
+      '14일 (예정 판정 시각부터)',
+      rule.delayHandling,
+    ])
+      expect(html).toContain(value);
+    // The preview of the round fills in its dates.
+    expect(html).toContain('2028-02-01 이후의 물가를 매달 발표합니다.');
+    const form = renderWithQueries(
+      <SavedForm options={{ kind: 'edit', series, rule, cancel: () => undefined }} />,
+    );
+    for (const field of [
+      'description',
+      'backgroundLinks',
+      'yesExplanation',
+      'noExplanation',
+      'fallbackCondition',
+      'judgementAsOf',
+      'longDelayDays',
+      'delayHandling',
+    ])
+      expect(byTestId(form, 'series-' + field), field).toBeDefined();
+    expect(byTestId(form, 'market-fallback-0-name')).toBeDefined();
+    expect(byTestId(form, 'market-fallback-1-name')).toBeUndefined();
+    // Without a fallback source there is no condition to write.
+    const single = renderWithQueries(
+      <SavedForm
+        options={{
+          kind: 'edit',
+          series,
+          rule: { ...rule, fallbackSources: [], fallbackCondition: '' },
+          cancel: () => undefined,
+        }}
+      />,
+    );
+    expect(byTestId(single, 'series-fallbackCondition')).toBeUndefined();
+    expect(byTestId(single, 'market-fallback-none')).toBeDefined();
+  });
+
+  it('sends a complete rule and refuses one with an item missing', () => {
+    const values = {
+      name: series.name,
+      categoryId: '1',
+      sourceId: '4',
+      themeId: series.themeId,
+      ...rule,
+      backgroundLinks: ` ${rule.backgroundLinks[0]!} \n\n`,
+      sourceName: rule.primarySource.name,
+      sourceUrl: rule.primarySource.url,
+      longDelayDays: '14',
+      tags: 'CPI, ',
+    };
+    expect(seriesRuleBody(account.id, values).data?.rule).toEqual(rule);
+    expect(
+      seriesRuleBody(account.id, { ...values, fallbackSources: [], fallbackCondition: '' }).data
+        ?.rule.fallbackSources,
+    ).toEqual([]);
+    for (const key of [
+      'title',
+      'description',
+      'backgroundLinks',
+      'yesExplanation',
+      'noExplanation',
+      'yesCondition',
+      'noCondition',
+      'sourceName',
+      'sourceUrl',
+      'fallbackCondition',
+      'judgementAsOf',
+      'longDelayDays',
+      'delayHandling',
+      'tags',
+    ] as const)
+      expect(seriesRuleBody(account.id, { ...values, [key]: '' }).success, key).toBe(false);
+  });
+
+  it('says why a round has no draft until it gets one', () => {
+    const failed: SeriesOccurrence = {
+      ...period,
+      draftFailure: 'lead_close',
+      draftFailedAt: '2028-01-24T23:00:00.000Z',
+    };
+    const text = byTestId(
+      draw({ ...detail, occurrences: [failed] }),
+      `series-failure-${period.id}`,
+    )?.text;
+    expect(text).toContain(labels.failed(formatKst(failed.draftFailedAt!)));
+    expect(text).toContain(SERIES_DRAFT_FAILURE_TEXT.lead_close);
+    expect(byTestId(draw(), `series-failure-${period.id}`)).toBeUndefined();
+  });
+
   it('allows resume after a historical event disappears, prevents duplicate drafts and blocks ending with reviews open', () => {
     const generated: SeriesOccurrence = {
       ...period,
@@ -294,6 +412,33 @@ describe('시리즈 관리 (#447)', () => {
 
   it('preserves unrelated manual edits and blocks overwriting text, source and tag edits', () => {
     const original = renderVersion(detail, period)!;
+    // Every rule item is compared, and what the rule left alone is not a conflict.
+    const items = {
+      description: '새 배경입니다. 두 문장입니다.',
+      backgroundLinks: ['https://news.example/other'],
+      yesExplanation: '새 설명',
+      noExplanation: '새 설명',
+      yesCondition: '새 조건',
+      noCondition: '새 조건',
+      primarySource: { name: '새 출처', url: 'https://stats.example/new' },
+      fallbackSources: [],
+      fallbackCondition: '',
+      judgementAsOf: '새 기준',
+      longDelayDays: 21,
+      delayHandling: '새 처리',
+    };
+    for (const [item, value] of Object.entries(items)) {
+      const changed = previewChanges(original, { ...original, [item]: value }, original);
+      expect(changed.conflict).toBe(false);
+      expect(changed.next).toEqual({ ...original, [item]: value });
+      const edited = { ...original, [item]: value };
+      expect(previewChanges(original, { ...original, title: '바뀐 질문' }, edited).conflict).toBe(
+        false,
+      );
+      expect(previewChanges({ ...original, [item]: rule.title }, original, edited).conflict).toBe(
+        true,
+      );
+    }
     const next = { ...original, title: '바뀐 질문', tags: ['물가'] };
     const current = { ...original, noCondition: '직접 바꾼 조건', tags: ['cpi'] };
     expect(previewChanges(original, next, current)).toMatchObject({

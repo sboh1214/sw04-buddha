@@ -18,7 +18,6 @@ import {
   ALLOWED_SOURCE_DOMAIN_MAX,
   ALLOWED_SOURCE_FEED_URL_MAX,
   ALLOWED_SOURCE_KINDS,
-  ALLOWED_SOURCE_METHODS,
   ALLOWED_SOURCE_NAME_MAX,
   FEED_URL_KEY_SLOT,
   withinQ3,
@@ -45,7 +44,6 @@ import {
   INTERVAL_UNITS,
   INTERVAL_UNIT_LABEL,
   SOURCE_KIND_LABEL,
-  SOURCE_METHOD_LABEL,
   type SourceFormValues,
   changedSourceFields,
   collectionCategoryOptions,
@@ -54,6 +52,7 @@ import {
   formatSourceInterval,
   sourceFormSchema,
   sourceFormValues,
+  sourceRunText,
   toCreateSourceFields,
 } from '@/lib/admin-collection';
 import { type AdminAllowedSource, api, unwrap } from '@/lib/api';
@@ -65,13 +64,12 @@ import { RefreshFailedNotice } from '../markets/[id]/admin-market-detail';
  * and suggested ones too, in the order added — its name with its kind, 제안 for the seed's
  * suggested list and its collection state (수집 대상, 꺼짐, outside M15-Q3, 수집 주소 없음, an address
  * the API would not store, or a category the generator does not use), then its domain (several
- * sources may share one, each with its own address: ADR-0233 I-4), how and where it is read, its
- * category,
- * its expected update interval (AC4) and night collection, and the last change's admin and time.
+ * sources may share one, each with its own address: ADR-0233 I-4), the address it is read at, its
+ * category, its expected update interval (AC4) and night collection, how the last reading went, and
+ * the last change's admin and time.
  * Per row: 고치기 (every field but the domain, in place), 끄기 at once, and 켜기 after a
  * confirmation — which, for a suggested source, says the owner confirms the list first (M15-Q3),
- * and for a press outlet or a wire service by API that it stays uncollected. 출처 추가 above the
- * list adds one turned on. One admin, no reason; the API records each change (AC1). The
+ * and for a press outlet that it stays uncollected. 출처 추가 above the list adds one turned on. One admin, no reason; the API records each change (AC1). The
  * worker visits the address on its schedule (#438). Saving a source never visits it.
  *
  * The forms and the list wait for the category list, whose options the pickers need: a native
@@ -96,6 +94,9 @@ export function AdminSources() {
         </Text>
         <Text fontSize="sm" color="fg.muted">
           {copy.adminSourcesSchedule}
+        </Text>
+        <Text fontSize="sm" color="fg.muted">
+          {copy.adminSourcesHintRun}
         </Text>
         <Text fontSize="sm" color="fg.muted">
           {copy.adminSourcesHintSuggested}
@@ -260,7 +261,7 @@ function SourceList({ rows, options }: { rows: AdminAllowedSource[]; options: Ca
           {enabling?.suggested && (
             <Text data-testid="source-enable-suggested">{copy.adminSourceEnableSuggested}</Text>
           )}
-          {enabling && !withinQ3(enabling.kind, enabling.method) && (
+          {enabling && !withinQ3(enabling.kind) && (
             <Text data-testid="source-enable-outside-q3">{copy.adminSourceEnableOutsideQ3}</Text>
           )}
           {enabling?.feedUrl === null && <Text>{copy.adminSourceEnableNoFeedUrl}</Text>}
@@ -300,8 +301,8 @@ function SourceSummary({ source }: { source: AdminAllowedSource }) {
       <Text fontSize="xs" color="fg.muted" fontFamily="mono" wordBreak="break-all">
         {source.domain}
       </Text>
-      <Text fontSize="sm" wordBreak="break-all" data-testid={id('method')}>
-        {SOURCE_METHOD_LABEL[source.method]} · {source.feedUrl ?? copy.adminSourceNoFeedUrl}
+      <Text fontSize="sm" wordBreak="break-all" data-testid={id('feed')}>
+        {source.feedUrl ?? copy.adminSourceNoFeedUrl}
       </Text>
       <Text
         fontSize="xs"
@@ -319,6 +320,13 @@ function SourceSummary({ source }: { source: AdminAllowedSource }) {
         {source.kind === 'official' && source.nightCollection
           ? copy.adminSourceNightOn
           : copy.adminSourceNightOff}
+      </Text>
+      <Text
+        fontSize="sm"
+        color={source.lastRun?.status === 'failed' ? 'fg.error' : undefined}
+        data-testid={id('run')}
+      >
+        {copy.adminSourceLastRun}: {sourceRunText(source.lastRun)}
       </Text>
       <Text fontSize="xs" color="fg.muted" data-testid={id('changed')}>
         {source.updatedBy === null
@@ -444,35 +452,20 @@ function SourceForm({
             />
             <Field.ErrorText>{errors.name?.message}</Field.ErrorText>
           </Field.Root>
-          <Stack direction={{ base: 'column', md: 'row' }} gap="3">
-            <Field.Root invalid={!!errors.kind}>
-              <Field.Label>{copy.adminSourceKind}</Field.Label>
-              <NativeSelect.Root>
-                <NativeSelect.Field data-testid={testId('kind')} {...register('kind')}>
-                  {ALLOWED_SOURCE_KINDS.map((kind) => (
-                    <option key={kind} value={kind}>
-                      {SOURCE_KIND_LABEL[kind]}
-                    </option>
-                  ))}
-                </NativeSelect.Field>
-                <NativeSelect.Indicator />
-              </NativeSelect.Root>
-              <Field.ErrorText>{errors.kind?.message}</Field.ErrorText>
-            </Field.Root>
-            <Field.Root>
-              <Field.Label>{copy.adminSourceMethod}</Field.Label>
-              <NativeSelect.Root>
-                <NativeSelect.Field data-testid={testId('method')} {...register('method')}>
-                  {ALLOWED_SOURCE_METHODS.map((method) => (
-                    <option key={method} value={method}>
-                      {SOURCE_METHOD_LABEL[method]}
-                    </option>
-                  ))}
-                </NativeSelect.Field>
-                <NativeSelect.Indicator />
-              </NativeSelect.Root>
-            </Field.Root>
-          </Stack>
+          <Field.Root invalid={!!errors.kind}>
+            <Field.Label>{copy.adminSourceKind}</Field.Label>
+            <NativeSelect.Root>
+              <NativeSelect.Field data-testid={testId('kind')} {...register('kind')}>
+                {ALLOWED_SOURCE_KINDS.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {SOURCE_KIND_LABEL[kind]}
+                  </option>
+                ))}
+              </NativeSelect.Field>
+              <NativeSelect.Indicator />
+            </NativeSelect.Root>
+            <Field.ErrorText>{errors.kind?.message}</Field.ErrorText>
+          </Field.Root>
           <Field.Root invalid={!!errors.feedUrl}>
             <Field.Label>{copy.adminSourceFeedUrl}</Field.Label>
             <Input

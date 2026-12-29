@@ -441,9 +441,8 @@ export function useRetractDispute() {
  * Whether the market takes 판정 이의 now, as a screen shows it (#173 items 5·6, ADR-0104): the API's
  * `disputeOpen` — the server's clock at the read — until its 이의 기한 comes on this screen's
  * clock. A held market publishes nothing at its deadline (the worker skips it), so a one-shot timer
- * takes the link and the note away then, without a reload (`useInstantReached`, whose core this
- * was before #142 waited for a next review time the same way); a later read that says otherwise
- * wins (an approved correction's new deadline, #176, ADR-0105, starts a new wait).
+ * takes the link and the note away then, without a reload (`useInstantReached`); a later read that
+ * says otherwise wins (an approved correction's new deadline, #176, ADR-0105, starts a new wait).
  *
  * `anchor` is the server's own instant at the read when the screen has one (the detail's `now`,
  * `detailWindowEnd`): the deadline is then judged at that instant plus the time elapsed since, as

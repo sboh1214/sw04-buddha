@@ -34,9 +34,9 @@ import { postBodyErrorMessage } from './posts';
 // ---- addresses -----------------------------------------------------------------------------
 
 /**
- * A notice page: under the community, whose fixed area links to it (this PR's choice — a page of
- * its own rather than a row that opens in place, ADR-0077). The id is the notice's uuid. Only a
- * pinned notice's page is there (owner decision 2026-10-21): any other is the 404.
+ * A notice page: under the community, whose fixed area links to it (a page of its own rather than a
+ * row that opens in place, ADR-0077). The id is the notice's uuid. Only a pinned notice's page is
+ * there (owner decision 2026-10-21): any other is the 404.
  */
 export function noticePath(noticeId: string): string {
   return `/community/notices/${noticeId}`;

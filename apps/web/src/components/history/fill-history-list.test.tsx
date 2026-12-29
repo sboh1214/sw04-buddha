@@ -61,11 +61,6 @@ describe('FillHistoryRow', () => {
     expect(row()).toContain(copy.positionRealizedPnl);
   });
 
-  it('shows a dash for a sell with no record — never 0, which would be a claim', () => {
-    const html = row({ realizedPnlCoin: null });
-    expect(byTestId(html, 'history-fill-pnl')?.text).toBe('—');
-  });
-
   it('gives a buy line no 실현 손익 cell at all', () => {
     const html = row({ side: 'buy', realizedPnlCoin: null });
     expect(byTestId(html, 'history-fill-pnl')).toBeUndefined();
@@ -73,9 +68,13 @@ describe('FillHistoryRow', () => {
     expect(html).toContain(copy.buy);
   });
 
-  it('links its order’s detail and this market’s history, and names no counterparty', () => {
+  it('links its order’s detail, its wallet records and this market’s history, and names no counterparty', () => {
     const html = row();
     expect(byTestId(html, 'history-fill-detail')?.attributes.href).toBe(`/my/orders/${ORDER}`);
+    expect(byTestId(html, 'history-fill-ledger')).toMatchObject({
+      text: copy.walletRecords,
+      attributes: { href: `/my/wallet?kind=sell-fill&market=${MARKET}` },
+    });
     expect(byTestId(html, 'history-only-market')?.attributes.href).toBe(ONLY);
     expect(byTestId(row({}, false), 'history-only-market')).toBeUndefined();
     // B4, N01 §5: nothing of the other side, and nothing that marks a 운영 유동성 fill.
