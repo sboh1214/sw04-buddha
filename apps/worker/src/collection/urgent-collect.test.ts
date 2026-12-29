@@ -21,6 +21,7 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as generation from '../jobs/claude-generation.js';
 import { rssOf } from '../test/rss.js';
+import { collectSource, FEED_ARTICLES_MAX } from './collect.js';
 import { runScheduledCollection } from './scheduled.js';
 import * as triage from './triage.js';
 import { collectUrgentIssue } from './urgent-collect.js';
@@ -67,6 +68,16 @@ function feed(address: string, count = 1, includeOther = true) {
     redirectedFrom: [],
     ...rssOf(entries),
   };
+}
+
+/** A feed whose /release/0 is older than all the articles one response may add. */
+function longFeed(address: string) {
+  const long = feed(address, FEED_ARTICLES_MAX + 20);
+  let entry = 0;
+  const text = long.text.replaceAll(publishedAt, (time) =>
+    entry++ ? '2026-12-15T03:00:00Z' : time,
+  );
+  return { ...long, text };
 }
 
 describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
@@ -867,6 +878,78 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
       expect(await t.db.select().from(schema.claudeRuns)).toMatchObject([
         { kind: 'classification', status: 'succeeded' },
       ]);
+    },
+  );
+
+  it.each([true, false])(
+    'takes a link from the feed that lists it, however many newer ones there are (approved: %s)',
+    async (approved) => {
+      const adminId = await enable();
+      const source = await add('first.go.kr', approved ? adminId : undefined);
+      const link = 'https://first.go.kr/release/0';
+      plain.mockResolvedValue(longFeed(source.feedUrl!));
+      const result = await collect('link', link);
+      expect(result.issueIds).toHaveLength(1);
+      expect(result.reasons?.get(result.issueIds[0]!)).toBe(approved ? undefined : 'not_approved');
+      expect(plain).toHaveBeenCalledExactlyOnceWith(source.feedUrl, source.domain);
+      expect(
+        await t.db
+          .select()
+          .from(schema.collectedItems)
+          .where(eq(schema.collectedItems.canonicalUrl, link)),
+      ).toMatchObject([{ sourceId: source.id, sourceKind: 'official' }]);
+    },
+  );
+
+  it.each(['outage', 'provider error'])(
+    'keeps taking a link from its feed until a scan after the %s has classified it',
+    async (cause) => {
+      const { claudeOutages, claudeRuns, collectedItems, issueEvidence } = schema;
+      const admin = await enable();
+      const source = await add('first.go.kr', admin);
+      plain.mockResolvedValue(longFeed(source.feedUrl!));
+      const noon = new Date().setUTCHours(3, 0, 0, 0) - 86_400_000;
+      vi.mocked(Date.now).mockReturnValue(noon);
+      const now = new Date();
+      if (cause === 'outage')
+        await t.db.insert(claudeOutages).values({
+          fake: true,
+          cause: 'auth',
+          startedAt: now,
+          failedAt: now,
+          waitMinutes: 60,
+          retryAt: new Date(now.getTime() + 3_600_000),
+        });
+      const [request] = await t.db
+        .insert(schema.urgentIssueRequests)
+        .values({ adminId: admin, kind: 'link', input: 'https://first.go.kr/release/0' })
+        .returning();
+      const options = cause === 'outage' ? { fake: true } : { fake: false, apiKey: 'test-only' };
+      await runUrgentIssue(t.db, request!.id, undefined, options);
+      const [deferred] = await t.db.select().from(schema.urgentIssueRequests);
+      expect(deferred).toMatchObject({ reason: 'archive_pending' });
+      const itemId = deferred!.deferredItemId!;
+
+      await t.asOwner(`UPDATE collected_items SET collected_at = collected_at - interval '2 days'`);
+      await t.db.update(claudeOutages).set({ endedAt: now });
+      // The newer articles take too long to classify here, and are not what this is about.
+      const original = triage.triageItem;
+      vi.spyOn(triage, 'triageItem').mockImplementation((...args) =>
+        args[1] === itemId ? original(...args) : Promise.resolve(undefined),
+      );
+      await runScheduledCollection(t.db, new Date(noon), undefined, { fake: true });
+      expect(
+        await t.db.select().from(issueEvidence).where(eq(issueEvidence.itemId, itemId)),
+      ).toMatchObject([{ classification: 'classified' }]);
+      expect(
+        await t.db.select().from(claudeRuns).where(eq(claudeRuns.itemId, itemId)),
+      ).toHaveLength(cause === 'outage' ? 1 : 2);
+
+      // Its place in the feed goes back to a newer article.
+      const { itemIds } = await collectSource(t.db, source.id);
+      expect(itemIds).toHaveLength(FEED_ARTICLES_MAX);
+      expect(itemIds).not.toContain(itemId);
+      expect(await t.db.$count(collectedItems)).toBe(FEED_ARTICLES_MAX + 1);
     },
   );
 

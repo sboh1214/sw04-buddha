@@ -107,6 +107,10 @@ export const claudeRuns = pgTable(
     index('claude_runs_finished_idx')
       .on(t.fake, t.finishedAt)
       .where(sql`${t.reservedUsdE7} > 0 and ${t.finishedAt} is not null`),
+    // The latest draft, refused ones included: they reserve nothing and name no article.
+    index('claude_runs_draft_idx')
+      .on(t.fake, t.startedAt, t.id)
+      .where(sql`${t.kind} = 'draft'`),
     check(
       'claude_runs_item_check',
       sql`(${t.kind} = 'classification') = (${t.itemId} IS NOT NULL)`,

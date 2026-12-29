@@ -479,6 +479,7 @@ export {
   loadSeriesPlanInput,
   recordSeriesPlanInputs,
   saveSeriesIdeas,
+  weeklyPlanReplaced,
 } from './series-plan-input.js';
 export { activeMarketRecommendationSql } from './market-recommendations.js';
 export * from './beta-activity.js';

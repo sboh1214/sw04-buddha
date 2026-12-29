@@ -240,6 +240,7 @@ async function fromFeeds(
         },
         {
           keyFor,
+          wanted: canonical,
           allowed: (current) =>
             active() &&
             current.feedUrl === source.feedUrl &&

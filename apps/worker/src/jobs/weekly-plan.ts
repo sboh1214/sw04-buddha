@@ -1,4 +1,4 @@
-import { type Db, schema, clockTimestamp } from '@buddha/db';
+import { type Db, schema, clockTimestamp, weeklyPlanReplaced } from '@buddha/db';
 import { and, asc, eq, gt, gte, isNull, lt } from 'drizzle-orm';
 import { runClaudeGeneration } from './claude-generation.js';
 
@@ -19,6 +19,9 @@ export async function runWeeklyPlan(
   const daysLate = (at.getUTCDay() + 6) % 7;
   const scheduledAt = new Date(at.getTime() - daysLate * DAY);
   const until = new Date(scheduledAt.getTime() + 14 * DAY);
+  // The queue can keep a job for days. One that comes after the next plan was due is too late.
+  const now = await clockTimestamp(db);
+  if (now < scheduledAt || weeklyPlanReplaced(scheduledAt, now)) return;
   const find = async () =>
     (
       await db
@@ -33,8 +36,6 @@ export async function runWeeklyPlan(
     // a concurrent winner can be read without a serialization failure.
     const schedule = await db.transaction(
       async (tx) => {
-        const now = await clockTimestamp(tx);
-        if (now < scheduledAt || now >= until) return null;
         const calendar = await tx
           .select({
             id: events.id,
@@ -82,7 +83,6 @@ export async function runWeeklyPlan(
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
-    if (!schedule) return;
     const [saved] = await db
       .insert(seriesPlans)
       .values({ scheduledAt, until, schedule })

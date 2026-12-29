@@ -463,9 +463,17 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
       .orderBy(collectedItems.publishedAt);
     expect(rows[0]?.publishedAt).toEqual(new Date(start + 50 * 60_000));
     // Those left for another run are not entries that could not be read.
-    expect(await t.db.select().from(collectionRuns)).toMatchObject([
-      { status: 'succeeded', itemCount: 100, skippedCount: 0 },
-    ]);
+    const run = { status: 'succeeded', itemCount: 100, skippedCount: 0 };
+    expect(await t.db.select().from(collectionRuns)).toMatchObject([run]);
+
+    // The oldest one is taken too when it is the article an admin asked for.
+    const wanted = 'https://body.go.kr/release/0';
+    const scan = { allowed: () => true, keyFor: () => undefined, wanted };
+    expect((await collectSource(t.db, id, undefined, scan)).itemIds).toHaveLength(100);
+    expect(
+      await t.db.select().from(collectedItems).where(eq(collectedItems.canonicalUrl, wanted)),
+    ).toMatchObject([{ sourceId: id, publishedAt: new Date(start) }]);
+    expect(await t.db.select().from(collectionRuns)).toMatchObject([run, run]);
   });
 
   it('does not retain a bad input or failure text when no entry of a feed is usable', async () => {

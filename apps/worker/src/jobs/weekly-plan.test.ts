@@ -298,8 +298,7 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
     ] as const) {
       expect((await runClaudeGeneration(t.db, data, fake)).status).toBe('invalid_input');
     }
-    await runWeeklyPlan(t.db, at(-14), fake);
-    await runWeeklyPlan(t.db, at(7), fake);
+    for (const days of [-14, -7, 7]) await runWeeklyPlan(t.db, at(days), fake);
     await expect(runWeeklyPlan(t.db, at(1 / 24), fake)).rejects.toThrow();
     expect(await t.db.select().from(plans)).toHaveLength(1);
     expect(await t.db.select().from(ideas)).toEqual([]);
@@ -412,6 +411,27 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
         { id: plan!.id, trigger: 'scheduled', status: 'succeeded' },
       ]);
       expect(await t.db.select().from(ideas)).toMatchObject([{ planId: plan!.id }]);
+    });
+
+    it('never sends the plan of an earlier week, however late its retry arrives', async () => {
+      await configure();
+      const [plan] = await t.db
+        .insert(plans)
+        .values({
+          scheduledAt: at(-7),
+          until: at(7),
+          schedule: { calendar: [], occurrences: [] },
+        })
+        .returning();
+      // Last Sunday's job, kept in the queue until this week's plan was due.
+      await runWeeklyPlan(t.db, at(-1), live);
+      expect(await t.db.select().from(runs)).toEqual([]);
+      // Admission checks it again, since the hour may pass while it waits for a lock.
+      const late = { runId: plan!.id, kind: 'weekly', trigger: 'scheduled' } as const;
+      expect((await runClaudeGeneration(t.db, late, live)).status).toBe('invalid_input');
+      expect(fetch).not.toHaveBeenCalled();
+      await runWeeklyPlan(t.db, monday, fake);
+      expect(await t.db.select().from(ideas)).toHaveLength(1);
     });
 
     it('takes the next try of the outage and says when the week got no answer', async () => {

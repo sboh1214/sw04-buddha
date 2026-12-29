@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CLAUDE_FAILURES } from '@buddha/shared';
+import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { claudeRuns, collectedItems } from './schema/index.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
@@ -103,5 +104,35 @@ describe.skipIf(!hasTestDb())('what a Claude run may cost (#432)', () => {
       insert({ status: 'invalid_response', costUsdE7: 1n, failure: 'server' }),
     ).rejects.toMatchObject(wrong);
     for (const failure of CLAUDE_FAILURES) await insert({ status: 'provider_error', failure });
+  });
+
+  it('finds the latest draft, refused or not, without reading any other run', async () => {
+    const refused = { status: 'budget_blocked', reservedUsdE7: 0n, costUsdE7: 0n } as const;
+    for (let i = 0; i < 20; i++) await insert(refused);
+    await insert({ ...refused, kind: 'draft', itemId: null, model: 'claude-opus-5-5' });
+    await t.asOwner('ANALYZE claude_runs');
+    // As the worker asks before it records a refused draft, under the spend lock. A table this
+    // small would be scanned whole, or read through a bitmap and sorted, so the planner is told
+    // not to.
+    const { rows } = await t.db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL enable_seqscan = off`);
+      await tx.execute(sql`SET LOCAL enable_bitmapscan = off`);
+      const query = tx
+        .select({ runId: claudeRuns.id, status: claudeRuns.status })
+        .from(claudeRuns)
+        .where(
+          and(
+            eq(claudeRuns.fake, false),
+            eq(claudeRuns.kind, 'draft'),
+            gte(claudeRuns.startedAt, new Date(Date.now() - 86_400_000)),
+          ),
+        )
+        .orderBy(desc(claudeRuns.startedAt), desc(claudeRuns.id))
+        .limit(1);
+      return tx.execute<{ 'QUERY PLAN': string }>(sql`EXPLAIN ${query.getSQL()}`);
+    });
+    const plan = rows.map((row) => row['QUERY PLAN']).join('\n');
+    expect(plan).toMatch(/Index Scan Backward using claude_runs_draft_idx/);
+    expect(plan).not.toMatch(/Sort|Filter/);
   });
 });

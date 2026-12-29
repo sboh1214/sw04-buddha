@@ -15,11 +15,18 @@ import {
   fetchPublicDocument,
   publicUrl,
 } from '@buddha/shared/public-http';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { parseEmergency, parseFeed, type Article } from './parse.js';
 
-const { allowedSources, categories, collectedItems, collectionRuns, collectionObservations } =
-  schema;
+const {
+  allowedSources,
+  categories,
+  collectedItems,
+  collectionRuns,
+  collectionObservations,
+  issueEvidence,
+  urgentIssueRequests,
+} = schema;
 type Item = typeof collectedItems.$inferSelect;
 type Run = typeof collectionRuns.$inferSelect;
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -41,7 +48,10 @@ export type UseEvidence = (
   redirected: boolean,
 ) => Promise<void>;
 
-/** The most articles one response of a feed can add. A longer feed gives its newest ones. */
+/**
+ * The most articles one response of a feed can add. A longer feed gives its newest ones, but
+ * first those an admin asked for, until each has an issue: they only get older.
+ */
 export const FEED_ARTICLES_MAX = 100;
 
 const clean = (s: string) => s.normalize('NFC').replaceAll(/\s+/gu, ' ').trim();
@@ -92,6 +102,8 @@ type SourceRequest = {
   updatedAt: Date;
   key: string | undefined;
   allowed: ((source: CollectionSource) => boolean) | undefined;
+  /** The canonical addresses to take however old their articles are. */
+  wanted: ReadonlySet<string>;
 };
 
 async function read(input: SourceRequest | { link: string }) {
@@ -133,8 +145,12 @@ async function read(input: SourceRequest | { link: string }) {
     refuseKey(item.row.url, item.row.canonicalUrl, item.row.title, item.title, item.body);
     if (!unique.has(item.row.canonicalUrl)) unique.set(item.row.canonicalUrl, item);
   }
+  const wanted = (url: string) => Number('wanted' in input && input.wanted.has(url));
   const newest = [...unique]
-    .sort(([, a], [, b]) => b.row.publishedAt.getTime() - a.row.publishedAt.getTime())
+    .sort(
+      ([urlA, a], [urlB, b]) =>
+        wanted(urlB) - wanted(urlA) || b.row.publishedAt.getTime() - a.row.publishedAt.getTime(),
+    )
     .slice(0, FEED_ARTICLES_MAX);
   // A public feed can still include links to private hosts. Validate without crawling pages.
   const hosts = new Map(newest.map(([, { location }]) => [location.hostname, location]));
@@ -349,9 +365,11 @@ export async function collectSource(
   scan?: {
     allowed: (source: CollectionSource) => boolean;
     keyFor: (source: CollectionSource) => string | undefined;
+    /** The canonical address of the article an admin is asking for now. */
+    wanted?: string | undefined;
   },
 ): Promise<Outcome> {
-  let selected: Pick<SourceRequest, 'source' | 'updatedAt'> | undefined;
+  let selected: Pick<SourceRequest, 'source' | 'updatedAt' | 'wanted'> | undefined;
   try {
     // Categories and sources are separate statements. Use one snapshot and return the
     // connection before fetching, so no request can combine two incompatible revisions.
@@ -363,7 +381,16 @@ export async function collectSource(
           .select({ updatedAt: allowedSources.updatedAt })
           .from(allowedSources)
           .where(eq(allowedSources.id, id));
-        return { source, updatedAt: row!.updatedAt };
+        // Articles of this feed that an earlier request still waits for.
+        const deferred = await tx
+          .select({ url: collectedItems.canonicalUrl })
+          .from(urgentIssueRequests)
+          .innerJoin(collectedItems, eq(collectedItems.id, urgentIssueRequests.deferredItemId))
+          .leftJoin(issueEvidence, eq(issueEvidence.itemId, collectedItems.id))
+          .where(and(eq(collectedItems.sourceId, id), isNull(issueEvidence.itemId)));
+        const wanted = new Set(deferred.map(({ url }) => url));
+        if (scan?.wanted) wanted.add(scan.wanted);
+        return { source, updatedAt: row!.updatedAt, wanted };
       },
       {
         isolationLevel: 'repeatable read',

@@ -48,12 +48,32 @@ flock -w 600 9
 
 docker compose up -d --wait postgres redis
 
-# The api image .env names must run here and carry the migrator, the bucket's CLI and the baseline
-# migrations (0009_initial_rows is their last file). A deploy that failed before deploy.sh wrote
-# .env leaves this script beside the previous tag, whose image would rebuild the old schema.
-# Checked before anything is stopped, so a tag that cannot finish this leaves the site serving.
-if ! docker compose run --rm --no-deps migrate sh -c 'test -f packages/db/dist/migrate.js && test -f packages/storage/dist/empty-cli.js && grep -q "\"0009_initial_rows\"" packages/db/drizzle/meta/_journal.json'; then
-  echo "reset-db.sh: the api image of IMAGE_TAG in $ROOT/.env does not run, or has no packages/db/dist/migrate.js, packages/storage/dist/empty-cli.js or baseline migrations; nothing was changed. Deploy a tag that has them first" >&2
+# The api image .env names must run here and carry every file the steps below run or read: the
+# bucket's CLI, the migrator and the seed (compose.yaml's `migrate` command) and each migration the
+# journal lists, the baseline among them (0009_initial_rows is its last file). A deploy that failed
+# before deploy.sh wrote .env leaves this script beside the previous tag, whose image would rebuild
+# the old schema. Checked before anything is stopped, so a tag that cannot finish this leaves the
+# site serving.
+if ! docker compose run --rm --no-deps migrate node --input-type=module -e '
+import { readFileSync } from "node:fs";
+const check = (file) => {
+  const text = readFileSync(file, "utf8");
+  if (!text.trim()) throw new Error(`${file} is empty`);
+  return text;
+};
+try {
+  const drizzle = "packages/db/drizzle";
+  const tags = JSON.parse(check(`${drizzle}/meta/_journal.json`)).entries.map(({ tag }) => tag);
+  if (!tags.includes("0009_initial_rows")) throw new Error("the baseline migrations are missing");
+  for (const tag of tags) check(`${drizzle}/${tag}.sql`);
+  check("packages/storage/dist/empty-cli.js");
+  check("packages/db/dist/migrate.js");
+  check("packages/db/dist/seed.js");
+} catch (error) {
+  console.error(error.message);
+  process.exit(1);
+}'; then
+  echo "reset-db.sh: the api image of IMAGE_TAG in $ROOT/.env does not run, or lacks a file this needs; nothing was changed. Deploy a tag that has them all first" >&2
   exit 1
 fi
 

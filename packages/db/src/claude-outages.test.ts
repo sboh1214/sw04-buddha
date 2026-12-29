@@ -153,12 +153,15 @@ describe.skipIf(!hasTestDb())('Claude outages', () => {
     ]);
     expect(await stopped(2)).toBe(true);
     expect(await t.db.select().from(adminAlerts)).toEqual([]);
-    // Still refused: the outage goes on, and this time the admins hear of it.
+    // A call that was under way changes nothing about the outage, but this time the admins hear.
+    const before = await outages();
+    expect(await settle(2, 'timeout', { startedMinute: 0 })).toBe(true);
+    expect(await outages()).toEqual(before);
+    const told = [{ type: 'claude_unavailable', params: { cause: 'auth', fake: false } }];
+    expect(await t.db.select().from(adminAlerts)).toMatchObject(told);
     expect(await settle(32, 'billing')).toBe(true);
     expect(await outages()).toMatchObject([{ cause: 'auth', waitMinutes: 60, endedAt: null }]);
-    expect(await t.db.select().from(adminAlerts)).toMatchObject([
-      { type: 'claude_unavailable', params: { cause: 'auth', fake: false } },
-    ]);
+    expect(await t.db.select().from(adminAlerts)).toMatchObject(told);
   });
 
   it('never emails about a simulated outage', async () => {

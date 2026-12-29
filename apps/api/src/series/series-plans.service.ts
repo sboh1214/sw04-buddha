@@ -1,5 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { readCategorySelectability, readDraftCategories, schema, type Db } from '@buddha/db';
+import {
+  readCategorySelectability,
+  readDraftCategories,
+  schema,
+  weeklyPlanReplaced,
+  type Db,
+} from '@buddha/db';
 import { koreanDateAt } from '@buddha/shared';
 import type {
   DecideSeriesPlanInputBody,
@@ -37,11 +43,6 @@ const RUN_WINDOW_MS = 5 * 60_000;
 // is koreanDateAt(until - 24h), regardless of the time of day of the slot.
 function minimumUntil(now: Date) {
   return new Date(koreanDateAt(now.getTime() + 86_400_000) + 'T00:00:00+09:00');
-}
-
-// A weekly plan can wait for its one call until the next one takes its place.
-function replaced(scheduledAt: Date | null, now: Date) {
-  return scheduledAt !== null && now.getTime() - scheduledAt.getTime() >= 7 * 86_400_000;
 }
 
 // Select plans before grouping their suggestions. The history limit applies to plans
@@ -98,7 +99,9 @@ async function readPlans(tx: Tx, viewer: string, where: SQL) {
           (status === 'running' &&
             startedAt &&
             now.getTime() - startedAt.getTime() >= RUN_WINDOW_MS) ||
-          (status === null && (plan.until < minimumUntil(now) || replaced(plan.scheduledAt, now)))
+          (status === null &&
+            (plan.until < minimumUntil(now) ||
+              (plan.scheduledAt && weeklyPlanReplaced(plan.scheduledAt, now))))
             ? 'unavailable'
             : (status ?? (plan.themeId && !approvedTheme ? 'invalid_input' : 'queued')),
         ideas: [],

@@ -129,6 +129,8 @@ export async function settleClaudeOutage(tx: Tx, call: SettledCall): Promise<boo
   const open = await openOutage(tx, fake);
   if (failure === 'stopped') return open !== undefined;
   if (open) {
+    // The same alert once more, in case the first write failed.
+    if (failure !== null) await alertOutage(tx, open);
     // Calls already under way when the outage began or continued say nothing new.
     if (startedAt <= open.failedAt) return true;
     if (failure === null) {
@@ -143,8 +145,6 @@ export async function settleClaudeOutage(tx: Tx, call: SettledCall): Promise<boo
         .set({ failedAt: now, waitMinutes, retryAt: minutes(now, waitMinutes) })
         .where(eq(outages.id, open.id));
     }
-    // The same alert once more, in case the first write failed.
-    await alertOutage(tx, open);
     return true;
   }
   if (failure === null) return false;

@@ -2855,6 +2855,7 @@ CREATE INDEX "claude_runs_spend_idx" ON "claude_runs" USING btree ("fake","start
 CREATE INDEX "claude_runs_item_idx" ON "claude_runs" USING btree ("item_id","started_at","id") WHERE "claude_runs"."item_id" is not null;--> statement-breakpoint
 CREATE UNIQUE INDEX "claude_runs_item_running_idx" ON "claude_runs" USING btree ("item_id") WHERE "claude_runs"."status" = 'running';--> statement-breakpoint
 CREATE INDEX "claude_runs_finished_idx" ON "claude_runs" USING btree ("fake","finished_at") WHERE "claude_runs"."reserved_usd_e_7" > 0 and "claude_runs"."finished_at" is not null;--> statement-breakpoint
+CREATE INDEX "claude_runs_draft_idx" ON "claude_runs" USING btree ("fake","started_at","id") WHERE "claude_runs"."kind" = 'draft';--> statement-breakpoint
 CREATE UNIQUE INDEX "claude_outages_open_idx" ON "claude_outages" USING btree ("fake") WHERE "claude_outages"."ended_at" is null;--> statement-breakpoint
 CREATE INDEX "collected_items_source_idx" ON "collected_items" USING btree ("source_id","collected_at" desc);--> statement-breakpoint
 CREATE INDEX "collected_items_fingerprint_idx" ON "collected_items" USING btree ("fingerprint");--> statement-breakpoint

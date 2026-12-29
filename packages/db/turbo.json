@@ -5,6 +5,7 @@
     "test": {
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/deploy/compose.yaml",
         "$TURBO_ROOT$/deploy/reset-db.sh",
         "$TURBO_ROOT$/docker/postgres/init/01-roles.sql",
         "$TURBO_ROOT$/packages/storage/src/empty-cli.ts",

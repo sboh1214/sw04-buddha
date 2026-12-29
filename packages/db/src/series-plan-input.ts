@@ -18,6 +18,11 @@ import { clockTimestamp, lockAdminRoles } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
+/** A weekly plan can wait for its one call until the next one takes its place. */
+export function weeklyPlanReplaced(scheduledAt: Date, now: Date) {
+  return now.getTime() - scheduledAt.getTime() >= 7 * 86_400_000;
+}
+
 // Approval and revocation lock the source before the grant. Recheck the
 // exact version and hold both through reservation, never across a request.
 export async function loadSeriesPlanInput(tx: Tx, runId: string, trigger: 'manual' | 'scheduled') {
@@ -133,7 +138,8 @@ export async function loadSeriesPlanInput(tx: Tx, runId: string, trigger: 'manua
   await lockReleaseSettings(tx, keys, 'read');
   const now = await clockTimestamp(tx);
   const through = koreanDateAt(plan.until.getTime() - 86_400_000);
-  if (start > now || now >= plan.until || koreanDateAt(now) > through) return null;
+  const expired = plan.slot ? weeklyPlanReplaced(plan.slot, now) : now >= plan.until;
+  if (start > now || expired || koreanDateAt(now) > through) return null;
   const current = calendar.filter((row) => row.endsAt > now);
   return {
     categories,

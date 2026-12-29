@@ -17354,6 +17354,34 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "claude_runs_draft_idx": {
+          "name": "claude_runs_draft_idx",
+          "columns": [
+            {
+              "expression": "fake",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "started_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"claude_runs\".\"kind\" = 'draft'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {

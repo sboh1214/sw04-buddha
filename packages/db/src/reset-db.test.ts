@@ -1,6 +1,7 @@
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -19,11 +20,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
  * deploy/reset-db.sh (docs/RESET.md), run for real by bash against stand-ins for `docker`,
  * `findmnt` and `flock`, with its two host paths pointed into a temp directory. What it pins is
  * the owner's rule for the pre-reset dump (ADR-0048): deleted once every step has succeeded,
- * kept — and named — when any step after it fails; what is checked before anything stops (the
- * image's migrations, the migration service's two logins); the database dropped and created, so the
- * migrations run from the first file; and the media bucket emptied after that, under the same `--yes` (owner decision 2026-10-19, ADR-0073; the CLI's own `--yes` and its skip
- * of a deployment with no bucket — compose's empty MEDIA_S3_* — are packages/storage's empty.test.ts,
- * which runs the CLI's `runEmptyCli`). The script lives outside this package;
+ * kept — and named — when any step after it fails; what is checked before anything stops (every
+ * file the image must have, the migration service's two logins); the database dropped and created,
+ * so the migrations run from the first file; and the media bucket emptied after that, under the same
+ * `--yes` (owner decision 2026-10-19, ADR-0073; the CLI's own `--yes` and its skip of a deployment
+ * with no bucket — compose's empty MEDIA_S3_* — are packages/storage's empty.test.ts, which runs the
+ * CLI's `runEmptyCli`). The script lives outside this package;
  * packages/db/turbo.json names it as an input of `test`.
  */
 
@@ -31,20 +33,29 @@ const SCRIPT = readFileSync(new URL('../../../deploy/reset-db.sh', import.meta.u
 const ROOT_LINE = 'ROOT=/data/buddha\n';
 const DUMPS_LINE = 'DUMPS=/data\n';
 const DUMP_PREFIX = 'buddha-pre-reset-';
+const DRIZZLE = 'packages/db/drizzle';
+/** What the steps run in the image: compose.yaml's `migrate` command and the bucket's CLI. */
+const ENTRY_POINTS = [
+  'packages/db/dist/migrate.js',
+  'packages/db/dist/seed.js',
+  'packages/storage/dist/empty-cli.js',
+];
 
 /**
  * Logs every call to $CALLS (one line each), fails the one whose arguments contain $FAIL_ON, and
  * answers `pg_dump` with a few bytes so the dump file has something in it. The image check runs
- * for real in $IMAGE, a stand-in for the image's /app; the login check only when $LOGIN_FROM names
- * a directory to run it in; `buddha` exists unless $NO_DATABASE is set.
+ * for real in $IMAGE, a stand-in for the image's /app; the login check, which has a directory of
+ * its own (`-w`), only when $LOGIN_FROM names one to run it in; `buddha` exists unless $NO_DATABASE
+ * is set.
  */
 const DOCKER_STUB = `#!/usr/bin/env bash
 printf '%s\\n' "\${*//$'\\n'/ }" >>"$CALLS"
 if [ -n "\${FAIL_ON:-}" ] && [[ "$*" == *"$FAIL_ON"* ]]; then exit 1; fi
 if [[ "$*" == *pg_dump* ]]; then printf 'PGDMP'; fi
-if [[ "$*" == *'migrate sh -c'* ]]; then cd "$IMAGE" && exec sh -c "\${!#}"; fi
-if [[ "$*" == *'migrate node'* && -n "\${LOGIN_FROM:-}" ]]; then
-  cd "$LOGIN_FROM" && exec node --input-type=module -e "\${!#}"
+if [[ "$*" == *' -w '*'migrate node'* ]]; then
+  if [ -n "\${LOGIN_FROM:-}" ]; then cd "$LOGIN_FROM" && exec node --input-type=module -e "\${!#}"; fi
+elif [[ "$*" == *'migrate node'* ]]; then
+  cd "$IMAGE" && exec node --input-type=module -e "\${!#}"
 fi
 if [[ "$*" == *pg_database* && -z "\${NO_DATABASE:-}" ]]; then echo 1; fi
 exit 0
@@ -53,7 +64,8 @@ exit 0
 /** The calls a whole run makes, in order (each a substring of one logged `docker` call). */
 const STEPS = [
   'compose up -d --wait postgres redis',
-  'compose run --rm --no-deps migrate sh -c test -f packages/db/dist/migrate.js && test -f packages/storage/dist/empty-cli.js && grep -q',
+  // Every file of the image that the steps below need, before anything stops.
+  'compose run --rm --no-deps migrate node --input-type=module -e',
   // The two logins of the migration service, from packages/db, where `pg` resolves.
   'compose run --rm --no-deps -w /app/packages/db migrate node --input-type=module -e',
   // A database an unfinished DROP marked invalid counts as gone: nothing can connect to it.
@@ -97,12 +109,12 @@ beforeEach(() => {
     chmodSync(join(bin, name), 0o755);
   }
   image = join(dir, 'image');
-  for (const file of ['packages/db/dist/migrate.js', 'packages/storage/dist/empty-cli.js']) {
+  for (const file of ENTRY_POINTS) {
     mkdirSync(dirname(join(image, file)), { recursive: true });
-    writeFileSync(join(image, file), '');
+    writeFileSync(join(image, file), '// built');
   }
-  // This checkout's own journal: the script must accept the image built from it.
-  writeJournal(readFileSync(new URL('../drizzle/meta/_journal.json', import.meta.url), 'utf8'));
+  // This checkout's own migrations: the script must accept the image built from them.
+  cpSync(new URL('../drizzle/', import.meta.url), join(image, DRIZZLE), { recursive: true });
   // A failed replace would run the script against the real /data: refuse instead.
   expect(SCRIPT).toContain(ROOT_LINE);
   expect(SCRIPT).toContain(DUMPS_LINE);
@@ -116,12 +128,6 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
-
-function writeJournal(journal: string): void {
-  const meta = join(image, 'packages/db/drizzle/meta');
-  mkdirSync(meta, { recursive: true });
-  writeFileSync(join(meta, '_journal.json'), journal);
-}
 
 function run(
   args: string[],
@@ -211,16 +217,30 @@ describe.skipIf(process.platform === 'win32')('deploy/reset-db.sh (ADR-0048)', (
     expect(dumpFiles()).toEqual([]);
   });
 
-  it('stops before anything when the image lacks either file, the site still serving', () => {
-    const result = run(['--yes'], 'test -f packages/db/dist/migrate.js');
+  it.each(
+    [...ENTRY_POINTS, `${DRIZZLE}/0000_prelude.sql`, `${DRIZZLE}/0009_initial_rows.sql`].flatMap(
+      (file) => [[file, 'missing'] as const, [file, 'empty'] as const],
+    ),
+  )('stops before anything when %s is %s in the image, the site still serving', (file, state) => {
+    if (state === 'missing') rmSync(join(image, file));
+    else writeFileSync(join(image, file), '\n');
+    const result = run(['--yes']);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('packages/storage/dist/empty-cli.js');
-    expect(loggedCalls().join('\n')).not.toContain('stop api worker');
+    expect(result.stderr).toContain(file);
+    expect(result.stderr).toContain('IMAGE_TAG');
+    // Nothing after the check itself.
+    expect(loggedCalls()).toHaveLength(2);
     expect(dumpFiles()).toEqual([]);
   });
 
-  it('stops before anything when the image is older than the baseline migrations', () => {
-    writeJournal(JSON.stringify({ entries: [{ idx: 0, tag: '0000_init' }] }));
+  it('stops before anything when the image does not run or predates the baseline migrations', () => {
+    const broken = run(['--yes'], 'migrate node');
+    expect(broken.status).toBe(1);
+    expect(broken.stderr).toContain('IMAGE_TAG');
+    writeFileSync(
+      join(image, DRIZZLE, 'meta/_journal.json'),
+      JSON.stringify({ entries: [{ idx: 0, tag: '0000_prelude' }] }),
+    );
     const result = run(['--yes']);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('IMAGE_TAG');
@@ -261,10 +281,17 @@ describe.skipIf(process.platform === 'win32')('deploy/reset-db.sh (ADR-0048)', (
     expect(result.stdout).toContain(`an earlier run's dump is still on disk: ${earlier}`);
   });
 
-  it('runs what exists: the migrator, the bucket’s CLI and the role file the script names', () => {
-    for (const source of ['./migrate.ts', '../../storage/src/empty-cli.ts']) {
-      expect(existsSync(new URL(source, import.meta.url)), source).toBe(true);
+  it('runs what exists: the migrator, the seed, the bucket’s CLI and the role file it names', () => {
+    for (const file of ENTRY_POINTS) {
+      const source = file.replace('/dist/', '/src/').replace(/js$/, 'ts');
+      expect(existsSync(new URL(`../../../${source}`, import.meta.url)), source).toBe(true);
     }
+    // What the check looks for is what the service runs.
+    const compose = readFileSync(new URL('../../../deploy/compose.yaml', import.meta.url), 'utf8');
+    const command = /^ {2}migrate:\n(?: {4}.*\n)*? {4}command: (.*)$/m.exec(compose)?.[1] ?? '';
+    expect(Array.from(command.matchAll(/node ([\w./-]+)/g), ([, file]) => file)).toEqual(
+      ENTRY_POINTS.slice(0, 2),
+    );
     // Without its CREATE ROLE lines the file must still be the owner and the grants, and must not
     // name a role the server lacks: every other statement runs again on the new database.
     const roles = readFileSync(
