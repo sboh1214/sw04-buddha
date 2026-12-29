@@ -28,6 +28,9 @@ type Outcome = Pick<Run, 'id' | 'status' | 'failure' | 'createdAt'> & {
   itemIds: string[];
   // A discarded response is inconclusive even though monitoring ignores it.
   superseded?: true;
+  // The addresses of the entries that a successful response left out, undefined for one whose
+  // address is unknown. Such a response does not prove their absence. Never log or store them.
+  unread?: (string | undefined)[];
 };
 
 // A later classifier may consume the body in memory. Never return it to a job or put it in a
@@ -102,12 +105,11 @@ async function read(input: SourceRequest | { link: string }) {
   const redirected = document.redirectedFrom.length > 0;
   if (!source) {
     const item = evidence(parseEmergency(document));
-    return { batch: new Map([[item.row.canonicalUrl, item]]), redirected, skipped: 0 };
+    return { batch: new Map([[item.row.canonicalUrl, item]]), redirected, unread: [] };
   }
-  const { articles, skipped: unread } = parseFeed(document);
+  const { articles, unread } = parseFeed(document);
   const redirects = new Set(document.redirectedFrom.map(normaliseLink));
   const unique = new Map<string, Evidence>();
-  let skipped = unread;
   // Why the feed failed, should no entry be usable.
   let reason: unknown = new CollectionError('invalid_content');
   // A response that repeats the key is not kept, not even in part.
@@ -125,7 +127,7 @@ async function read(input: SourceRequest | { link: string }) {
       if (redirects.has(item.row.canonicalUrl)) throw new CollectionError('invalid_content');
     } catch (error) {
       reason = error;
-      skipped++;
+      unread.push(article.url);
       continue;
     }
     refuseKey(item.row.url, item.row.canonicalUrl, item.row.title, item.title, item.body);
@@ -150,9 +152,9 @@ async function read(input: SourceRequest | { link: string }) {
     }),
   );
   const batch = new Map(newest.filter(([, item]) => !refused.has(item.location.hostname)));
-  skipped += newest.length - batch.size;
-  if (skipped && !batch.size) throw reason;
-  return { batch, redirected, skipped };
+  unread.push(...newest.map(([url]) => url).filter((url) => !batch.has(url)));
+  if (unread.length && !batch.size) throw reason;
+  return { batch, redirected, unread };
 }
 
 async function record(
@@ -243,9 +245,9 @@ async function collect(
   }
   let batch: Map<string, Evidence>;
   let redirected: boolean;
-  let skipped: number;
+  let unread: (string | undefined)[];
   try {
-    ({ batch, redirected, skipped } = await read(input));
+    ({ batch, redirected, unread } = await read(input));
   } catch (error) {
     const reason = error instanceof CollectionError ? error.code : 'invalid_content';
     return failed(reason);
@@ -295,7 +297,7 @@ async function collect(
         'succeeded',
         null,
         items.map((item) => item.id),
-        skipped,
+        unread.length,
       );
       if (items.length) {
         await tx.insert(collectionObservations).values(
@@ -306,7 +308,7 @@ async function collect(
           })),
         );
       }
-      return { result, items };
+      return { result: { ...result, unread }, items };
     })
     .catch(async () => {
       // Record a failed attempt after rollback. Reuse the id so an ambiguous commit cannot

@@ -350,6 +350,59 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     ]);
   });
 
+  it.each(['got no answer', 'was abandoned'])(
+    'defers a link while the scheduled classification of its article %s',
+    async (mode) => {
+      const admin = await enable();
+      await add('first.go.kr', admin, 'feed', true);
+      plain.mockImplementation((address) => Promise.resolve(feed(address, 1, false)));
+      vi.mocked(Date.now).mockReturnValue(at('02:00'));
+      await runScheduledCollection(t.db, new Date(at('02:00')));
+      const [item] = await t.db.select().from(schema.collectedItems);
+      vi.mocked(Date.now).mockReturnValue(at('12:00'));
+      const intake = vi.spyOn(triage, 'triageItem');
+      const release = Promise.withResolvers<Response>();
+      let scheduled: Promise<unknown> | undefined;
+      if (mode === 'got no answer') {
+        vi.mocked(fetch).mockReturnValueOnce(release.promise);
+        scheduled = runScheduledCollection(t.db, new Date(at('12:00')), undefined, {
+          fake: false,
+          apiKey: 'test-only',
+        });
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce(), { timeout: 5_000 });
+      } else {
+        await t.db.insert(schema.claudeRuns).values({
+          id: randomUUID(),
+          itemId: item!.id,
+          kind: 'classification',
+          trigger: 'scheduled',
+          promptVersion: 'article-v2',
+          model: 'claude-haiku-5-5',
+          fake: true,
+          status: 'running',
+          reservedUsdE7: 1000n,
+          startedAt: sql`statement_timestamp() - interval '5 minutes'`,
+        });
+      }
+      const urgent = collect('link', item!.url);
+      try {
+        const calls = scheduled ? 2 : 1;
+        await vi.waitFor(() => expect(intake).toHaveBeenCalledTimes(calls), { timeout: 5_000 });
+        await expect(intake.mock.results[calls - 1]!.value).resolves.toBeUndefined();
+      } finally {
+        release.resolve(Response.json({ type: 'error', error: {} }, { status: 503 }));
+        await scheduled;
+      }
+      expect(await urgent).toEqual({
+        issueIds: [],
+        reason: 'archive_pending',
+        deferredItemId: item!.id,
+      });
+      expect(await t.db.select().from(schema.issueEvidence)).toEqual([]);
+      expect(await t.db.select().from(schema.claudeRuns)).toHaveLength(1);
+    },
+  );
+
   it('links an existing issue overnight when the HTML body differs from the stored feed excerpt', async () => {
     const admin = await enable();
     await add('first.go.kr', admin);
@@ -741,6 +794,46 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     expect(recovered.issueIds).toHaveLength(1);
     expect(plain.mock.calls.map(([address]) => address)).toEqual([source.feedUrl, source.feedUrl]);
     expect(await t.db.select().from(schema.claudeRuns)).toHaveLength(1);
+  });
+
+  it.each(['its own entry', 'an entry without an address'])(
+    'does not claim a canonical link manually while the feed cannot read %s',
+    async (entry) => {
+      const source = await add('first.go.kr', await enable());
+      const link = 'https://first.go.kr/release/0';
+      const broken = feed(source.feedUrl!);
+      broken.text =
+        entry === 'its own entry'
+          ? broken.text.replace(publishedAt, 'soon')
+          : broken.text.replace(`<link>${link}</link>`, '');
+      plain.mockResolvedValueOnce(broken);
+      expect(await collect('link', link)).toEqual({ issueIds: [], reason: 'collection_failed' });
+      expect(plain).toHaveBeenCalledExactlyOnceWith(source.feedUrl, source.domain);
+      expect(await t.db.select().from(schema.collectionRuns)).toMatchObject([
+        { status: 'succeeded', itemCount: 1, skippedCount: 1 },
+      ]);
+
+      expect((await collect('link', link)).issueIds).toHaveLength(1);
+      expect(
+        await t.db
+          .select()
+          .from(schema.collectedItems)
+          .where(eq(schema.collectedItems.canonicalUrl, link)),
+      ).toMatchObject([{ sourceId: source.id }]);
+      expect(await t.db.select().from(schema.claudeRuns)).toMatchObject([
+        { kind: 'classification', status: 'succeeded' },
+      ]);
+    },
+  );
+
+  it('still fetches an absent link when the feed left out a different article', async () => {
+    const source = await add('first.go.kr', await enable());
+    const link = 'https://first.go.kr/local-report';
+    const broken = feed(source.feedUrl!);
+    broken.text = broken.text.replace(publishedAt, 'soon');
+    plain.mockResolvedValueOnce(broken);
+    expect((await collect('link', link)).reason).toBe('not_approved');
+    expect(plain).toHaveBeenLastCalledWith(link);
   });
 
   it.each(['timeout', 'success'])(

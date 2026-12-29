@@ -411,6 +411,9 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
     );
     const result = await collectSource(t.db, id, use);
     expect(result).toMatchObject({ status: 'succeeded', failure: null });
+    expect(result.unread?.slice().sort()).toEqual(
+      [...unsafe, 'https://body.go.kr/release/2', 'https://body.go.kr/release/3'].sort(),
+    );
     expect(use).toHaveBeenCalledOnce();
     expect(await t.db.select().from(collectedItems)).toMatchObject([
       { id: result.itemIds[0], canonicalUrl: 'https://body.go.kr/release/1?id=55' },
@@ -432,7 +435,9 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
     );
     const inside = { ...article, url: 'https://intranet.body.go.kr/release/9' };
     fetch.mockResolvedValue(document([inside, article]));
-    expect((await collectSource(t.db, id)).itemIds).toHaveLength(1);
+    const result = await collectSource(t.db, id);
+    expect(result.itemIds).toHaveLength(1);
+    expect(result.unread).toEqual([inside.url]);
     fetch.mockResolvedValue(document([inside]));
     expect(await collectSource(t.db, id)).toMatchObject({ failure: 'unsafe_url', itemIds: [] });
     const runs = await t.db.select().from(collectionRuns).orderBy(collectionRuns.createdAt);

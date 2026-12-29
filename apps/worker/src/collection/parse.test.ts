@@ -30,7 +30,8 @@ function feedOf(items: (typeof item)[]) {
   return rss(`<rss><channel>${entries.join('')}</channel></rss>`);
 }
 
-const unusable = { articles: [], skipped: 1 };
+// Left out, but its address can still be told.
+const unusable = { articles: [], unread: [expect.any(String) as string] };
 
 function emergency(text: string) {
   return parseEmergency({ url, contentType: 'text/html; charset=UTF-8', text });
@@ -72,7 +73,7 @@ describe('feed extraction', () => {
           publishedAt: published,
         },
       ],
-      skipped: 0,
+      unread: [],
     });
   });
 
@@ -94,11 +95,11 @@ describe('feed extraction', () => {
         <content src="/outside"/><summary>본문 둘째 단락</summary>
       </entry>
     </feed>`;
-    expect(rss(feed, 'application/atom+xml')).toEqual({ articles: [article, article], skipped: 0 });
+    expect(rss(feed, 'application/atom+xml')).toEqual({ articles: [article, article], unread: [] });
     // The edit time does not stand in for a missing publication time.
     expect(rss(feed.replace(/<published>.*?<\/published>/, ''))).toEqual({
       articles: [article],
-      skipped: 1,
+      unread: [article.url],
     });
   });
 
@@ -191,7 +192,10 @@ describe('feed extraction', () => {
     expect(rss(feed).articles[0]?.url).toBe(
       'https://notice.example.org/bulletins/official/2026/dec/123',
     );
-    expect(rss(feed.replace('dec/', 'https://['))).toEqual(unusable);
+    expect(rss(feed.replace('dec/', 'https://['))).toEqual({
+      articles: [],
+      unread: [undefined],
+    });
     expect(() => rss(atom.replace('news/', 'x'.repeat(2049) + '/'))).toThrow(/^invalid_content$/);
   });
 
@@ -275,7 +279,7 @@ describe('feed extraction', () => {
     ).toEqual(new Date('0100-01-01T00:00:00Z'));
   });
 
-  it('keeps the readable entries of a feed and counts the others', () => {
+  it('keeps the readable entries of a feed and gives the address of the others', () => {
     for (const invalid of [
       { title: '' },
       { url: ' ' },
@@ -285,11 +289,12 @@ describe('feed extraction', () => {
       { publishedAt: '2026-12-15' },
     ]) {
       const other = { ...item, ...invalid };
+      const address = 'url' in invalid ? undefined : article.url;
       expect(feedOf([item, other, { ...item, url: '456' }])).toEqual({
         articles: [article, { ...article, url: 'https://notice.example.org/news/456' }],
-        skipped: 1,
+        unread: [address],
       });
-      expect(feedOf([other, other])).toEqual({ articles: [], skipped: 2 });
+      expect(feedOf([other, other])).toEqual({ articles: [], unread: [address, address] });
     }
     // An entry that names two links or two titles is ambiguous. The next one is not.
     expect(
@@ -297,12 +302,12 @@ describe('feed extraction', () => {
         <published>${publishedAt}</published><summary>본문</summary></entry>
         <entry><title>새 소식</title><link href="123"/><published>${publishedAt}</published>
         <summary>본문 둘째 단락</summary></entry></feed>`),
-    ).toEqual({ articles: [article], skipped: 1 });
+    ).toEqual({ articles: [article], unread: ['https://notice.example.org/news/1'] });
   });
 
   it('distinguishes a valid empty feed from a non-feed or missing channel', () => {
-    expect(rss('<rss><channel/></rss>', 'text/xml')).toEqual({ articles: [], skipped: 0 });
-    expect(rss('<feed/>')).toEqual({ articles: [], skipped: 0 });
+    expect(rss('<rss><channel/></rss>', 'text/xml')).toEqual({ articles: [], unread: [] });
+    expect(rss('<feed/>')).toEqual({ articles: [], unread: [] });
     expect(() => rss('<rss/>')).toThrow(/^invalid_content$/);
     expect(() => rss('<html><body>page</body></html>')).toThrow(/^invalid_content$/);
     expect(() => rss('<feed/>', 'text/html')).toThrow(/^invalid_content$/);
@@ -611,7 +616,7 @@ describe('untrusted response limits', () => {
     expect(() => rss('<feed>' + '<x/>'.repeat(20_001) + '</feed>')).toThrow(/^invalid_content$/);
     expect(
       feedOf([item, { ...item, body: '<div>'.repeat(65) + 'text' + '</div>'.repeat(65) }]),
-    ).toEqual({ articles: [article], skipped: 1 });
+    ).toEqual({ articles: [article], unread: [article.url] });
     expect(feedOf(Array.from({ length: 150 }, () => item)).articles).toHaveLength(150);
     expect(() => feedOf([{ ...item, body: '한'.repeat(350_000) }])).toThrow(/^invalid_content$/);
   });

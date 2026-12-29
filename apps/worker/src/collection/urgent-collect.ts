@@ -257,6 +257,9 @@ async function fromFeeds(
             .where(and(eq(items.canonicalUrl, canonical), inArray(items.id, outcome.itemIds)));
           if (match) localOnly.add(match.id);
         }
+        // An entry left out may be this very link, so the answer does not prove its absence.
+        if (canonical && outcome.unread?.some((url) => !url || normaliseLink(url) === canonical))
+          failed = true;
         if (active()) await add(source, batch);
       } else if (outcome.status === 'failed' || outcome.superseded) failed = true;
     } catch {
@@ -279,8 +282,8 @@ async function fromFeeds(
   if (!kept.length && canonical) {
     const [itemId] = localOnly;
     if (itemId) return localLink(db, itemId, active);
-    // A failed or superseded check says nothing about absence. A manual fetch would
-    // permanently claim the canonical URL ahead of the recovering feed.
+    // A failed, superseded or incomplete check says nothing about absence. A manual fetch
+    // would permanently claim the canonical URL ahead of the recovering feed.
     if (!failed) return null;
     const [archived] = await db
       .select({ id: items.id })
@@ -359,10 +362,9 @@ async function fromFeeds(
     if (!ids.size) return empty('collection_failed');
     return { issueIds: [...ids], reason: 'collection_failed', reasons };
   }
-  if (!ids.size && canonical && waiting) {
-    const [deferredItemId] = pending.keys();
-    return { ...empty('archive_pending'), deferredItemId: deferredItemId! };
-  }
+  // Whoever tried to classify it, a linked article without an issue waits for a later scan.
+  const [deferredItemId] = canonical ? pending.keys() : [];
+  if (!ids.size && deferredItemId) return { ...empty('archive_pending'), deferredItemId };
   if (!ids.size) return empty(failed ? 'collection_failed' : (waiting ?? 'unavailable'));
   // An exact link completes the request regardless of other feeds on the
   // same domain. A keyword search remains incomplete across publishers.

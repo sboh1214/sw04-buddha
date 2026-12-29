@@ -374,6 +374,58 @@ describe.skipIf(!hasTestDb())('scheduled issue intake (#439)', () => {
     },
   );
 
+  it.each(['still listed', 'dropped by the feed', 'feed switched off'])(
+    'keeps an article waiting until recovery settles a call whose worker died (%s)',
+    async (mode) => {
+      await approve();
+      await enable();
+      await scan('07:00');
+      const [item] = await t.db.select().from(collectedItems);
+      const id = randomUUID();
+      await t.db.insert(claudeRuns).values({
+        id,
+        itemId: item!.id,
+        kind: 'classification',
+        trigger: 'scheduled',
+        promptVersion: 'article-v2',
+        model: 'claude-haiku-5-5',
+        fake: false,
+        status: 'running',
+        reservedUsdE7: 1000n,
+        startedAt: sql`statement_timestamp() - interval '12 minutes'`,
+      });
+      const other = { ...article, url: article.url + '/2', title: 'Other', body: 'Another body.' };
+      if (mode === 'dropped by the feed') {
+        read.mockResolvedValue(page(other));
+        reply();
+      } else if (mode === 'feed switched off') {
+        await t.db
+          .update(allowedSources)
+          .set({ enabled: false })
+          .where(eq(allowedSources.id, source.id));
+      }
+      await scan('08:00');
+      const attached = async () => (await evidence()).filter((row) => row.itemId === item!.id);
+      expect(await attached()).toEqual([]);
+      expect(await runs()).toContainEqual(expect.objectContaining({ id, status: 'running' }));
+
+      if (mode !== 'still listed') return;
+      // What recoverAbandonedRuns records once the call is 15 minutes old.
+      await t.db
+        .update(claudeRuns)
+        .set({
+          status: 'provider_error',
+          failure: 'stopped',
+          finishedAt: sql`statement_timestamp()`,
+        })
+        .where(eq(claudeRuns.id, id));
+      reply();
+      await scan('08:15');
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(await attached()).toMatchObject([{ classification: 'classified' }]);
+    },
+  );
+
   it('marks an overnight item no longer in the feed as skipped instead of sending the excerpt', async () => {
     await approve();
     await enable();

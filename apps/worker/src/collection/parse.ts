@@ -205,11 +205,11 @@ function htmlFragment(html: string | undefined, count: Count, field: 'title' | '
   return text;
 }
 
-type Fields = Partial<Record<keyof Article, string>>;
+type Fields = Partial<Record<Exclude<keyof Article, 'url'>, string>>;
 
-function article(fields: Fields, base: string): Article {
+function article(url: string, fields: Fields): Article {
   return {
-    url: new URL(required(fields.url), base).href,
+    url,
     title: plain(fields.title),
     body: prose(fields.body),
     publishedAt: publication(fields.publishedAt),
@@ -318,8 +318,8 @@ function xmlBase(inherited: string, node?: Xml): string {
 
 export type Feed = {
   articles: Article[];
-  /** Entries that could not be read. */
-  skipped: number;
+  /** The address of each entry that could not be read, undefined when even that is unknown. */
+  unread: (string | undefined)[];
 };
 
 function parseEntries(document: Document, count: Count): Feed {
@@ -335,16 +335,23 @@ function parseEntries(document: Document, count: Count): Feed {
   const rootBase = xmlBase(document.url, root);
   const containerBase = atom ? rootBase : xmlBase(rootBase, container);
   const entries = children(container, atom ? 'entry' : 'item');
-  function read(entry: Xml): Article {
-    const entryBase = xmlBase(containerBase, entry);
+  // Read on its own, so that an entry left out for another reason still has its address.
+  function address(entry: Xml): string {
+    const links = children(entry, 'link');
+    const link = atom
+      ? links.find(
+          (node) =>
+            (node.tag.attributes.rel?.value ?? 'alternate') === 'alternate' &&
+            ['text/html', 'application/xhtml+xml', undefined].includes(atomType(node)),
+        )
+      : one(links);
+    const href = atom ? link?.tag.attributes.href?.value : xmlText(link);
+    return new URL(required(href), xmlBase(xmlBase(containerBase, entry), link)).href;
+  }
+  function read(entry: Xml, url: string): Article {
     const field = (name: string, ns?: string) => one(children(entry, name, ns));
     const title = field('title');
     if (atom) {
-      const link = children(entry, 'link').find(
-        (node) =>
-          (node.tag.attributes.rel?.value ?? 'alternate') === 'alternate' &&
-          ['text/html', 'application/xhtml+xml', undefined].includes(atomType(node)),
-      );
       const content = field('content');
       const inline =
         content &&
@@ -354,15 +361,11 @@ function parseEntries(document: Document, count: Count): Feed {
         );
       const body = atomText(inline ? content : field('summary'), count);
       // updated is an edit timestamp, not evidence for the publication time.
-      return article(
-        {
-          title: atomText(title, count),
-          body,
-          url: link?.tag.attributes.href?.value,
-          publishedAt: xmlText(field('published')),
-        },
-        xmlBase(entryBase, link),
-      );
+      return article(url, {
+        title: atomText(title, count),
+        body,
+        publishedAt: xmlText(field('published')),
+      });
     }
     const description =
       field('encoded', 'http://purl.org/rss/1.0/modules/content/') ?? field('description');
@@ -373,27 +376,28 @@ function parseEntries(document: Document, count: Count): Feed {
     const publishedAt = xmlText(
       field('pubDate') ?? field('date', 'http://purl.org/dc/elements/1.1/'),
     );
-    const link = field('link');
-    return article(
-      { title: xmlText(title, 'markup'), body, url: xmlText(link), publishedAt },
-      xmlBase(entryBase, link),
-    );
+    return article(url, { title: xmlText(title, 'markup'), body, publishedAt });
   }
   // Use the same canonical identity as persistence, including after an xml:base override.
   const feed = normaliseLink(document.url) ?? invalid();
   const articles: Article[] = [];
+  const unread: Feed['unread'] = [];
   for (const entry of entries) {
+    let url: string | undefined;
     try {
-      const item = read(entry);
-      if (normaliseLink(item.url) !== feed) articles.push(item);
+      url = address(entry);
+      const item = read(entry, url);
+      if (normaliseLink(url) === feed) unread.push(url);
+      else articles.push(item);
     } catch (error) {
       if (error instanceof BudgetError) throw error;
+      unread.push(url);
     }
   }
-  return { articles, skipped: entries.length - articles.length };
+  return { articles, unread };
 }
 
-/** Every entry of an RSS or Atom document that can be read, and how many cannot. */
+/** Every entry of an RSS or Atom document that can be read, and the addresses of the others. */
 export function parseFeed(document: Document): Feed {
   return read(document, (mime, count) =>
     ['application/rss+xml', 'application/atom+xml', 'application/xml', 'text/xml'].includes(mime)

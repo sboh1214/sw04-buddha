@@ -4,6 +4,7 @@ import {
   attachIssue,
   CLOSABLE_STATUSES,
   existingIssue,
+  readArticleReceipt,
   readCollectionSources,
   schema,
   type CollectionSource,
@@ -20,6 +21,7 @@ import {
   isNull,
   lt,
   lte,
+  ne,
   notExists,
   notInArray,
   or,
@@ -166,6 +168,9 @@ export async function triageItem(
   if (previous) return previous;
   const [item] = await db.select().from(collectedItems).where(eq(collectedItems.id, itemId));
   if (!item) throw new Error('missing_collected_item');
+  // Its owner attaches the article. If that worker died, recovery settles the call first and a
+  // later scan classifies the article again.
+  if ((await readArticleReceipt(db, itemId))?.status === 'running') return;
   if (input?.active && !input.active()) return;
   // A concurrent feed may report the same canonical URL and body. The feed
   // that created the record owns its metadata and any in-flight classification.
@@ -255,6 +260,8 @@ export async function triageArchived(
     .where(
       and(
         sql`${settled.endedAt} < statement_timestamp() - interval '2 minutes'`,
+        // Recovery has yet to settle a call without an answer.
+        ne(settled.status, 'running'),
         // Those still waiting must not crowd out the others.
         or(
           notInArray(settled.status, ['provider_error', 'budget_blocked']),
@@ -277,7 +284,7 @@ export async function triageArchived(
       and(
         isNull(issueEvidence.itemId),
         // Do not take a live worker's article between reservation and attachment.
-        // A crashed consumer is recoverable on the next 15-minute tick.
+        // A crashed consumer is recoverable once its call is settled.
         notExists(
           db
             .select({ id: claudeRuns.id })
@@ -285,7 +292,10 @@ export async function triageArchived(
             .where(
               and(
                 eq(claudeRuns.itemId, collectedItems.id),
-                sql`coalesce(${claudeRuns.finishedAt}, ${claudeRuns.startedAt}) >= statement_timestamp() - interval '2 minutes'`,
+                or(
+                  eq(claudeRuns.status, 'running'),
+                  sql`${claudeRuns.finishedAt} >= statement_timestamp() - interval '2 minutes'`,
+                ),
               ),
             ),
         ),
