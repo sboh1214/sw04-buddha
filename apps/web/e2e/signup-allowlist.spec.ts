@@ -53,11 +53,12 @@ async function dataOf<T>(response: APIResponse): Promise<T> {
 
 /** Empties the list as an admin does on the screen: at once, with a reason and the typed phrase. */
 async function emptyList(admin: APIRequestContext) {
-  const { summary } = await dataOf<SignupAllowlist>(await admin.get(LIST));
+  const { summary, revision } = await dataOf<SignupAllowlist>(await admin.get(LIST));
   if (summary.entryCount === 0) return;
   const list = await dataOf<SignupAllowlist>(
     await admin.post(`${LIST}/clear`, {
       data: {
+        expectedRevision: revision,
         reason: 'e2e 정리',
         confirmation: SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION,
         expectedAccountId: await accountIdOf(admin),

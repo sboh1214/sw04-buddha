@@ -74,7 +74,7 @@ export class MarketMakerStopAllService {
   async resumeAll(
     adminId: string,
     reason: string,
-    expectedUpdatedAt: string | null,
+    expectedRevision: string,
   ): Promise<ResumeAllMarketMakersResult> {
     const { key } = MARKET_MAKER_HALT_AT_BP_SETTING;
     const result = await withTransactionRetry(this.db, async (tx) => {
@@ -82,7 +82,7 @@ export class MarketMakerStopAllService {
         tx,
         adminId,
         reason,
-        expectedUpdatedAt,
+        expectedRevision,
       );
       await tx.insert(schema.adminActions).values({
         adminId,

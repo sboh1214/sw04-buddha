@@ -151,17 +151,22 @@ export async function adminAlertDeliveriesOf(executor: Executor, alertIds: reado
     .orderBy(asc(adminAlertDeliveries.alertId), asc(adminAlertDeliveries.recipientId));
 }
 
+/**
+ * The drafts that wait for a review to start and the reviews that wait for a decision. One
+ * statement counts both, so a draft submitted meanwhile is counted once.
+ */
 export async function readOperationsCounts(reader: Executor) {
   // A draft waits until someone starts its review. A submitted one belongs
   // only to the approval queue.
-  const [waiting] = await reader
-    .select({ n: count() })
+  const waiting = reader
+    .select({ drafts: count().as('drafts') })
     .from(draftReviews)
     .innerJoin(markets, eq(markets.id, draftReviews.marketId))
     .leftJoin(issueDraftRuns, eq(issueDraftRuns.runId, draftReviews.runId))
-    .where(and(queuedReview, eq(markets.status, 'draft'), isNull(draftReviews.startedAt)));
-  const [submitted] = await reader
-    .select({ n: count() })
+    .where(and(queuedReview, eq(markets.status, 'draft'), isNull(draftReviews.startedAt)))
+    .as('waiting');
+  const submitted = reader
+    .select({ reviews: count().as('reviews') })
     .from(approvalRequests)
     .innerJoin(markets, eq(sql`${markets.id}::text`, approvalRequests.targetId))
     .where(
@@ -171,6 +176,11 @@ export async function readOperationsCounts(reader: Executor) {
         eq(approvalRequests.targetType, 'market'),
         eq(markets.status, 'review'),
       ),
-    );
-  return { drafts: waiting!.n, reviews: submitted!.n };
+    )
+    .as('submitted');
+  const [counts] = await reader
+    .select({ drafts: waiting.drafts, reviews: submitted.reviews })
+    .from(waiting)
+    .crossJoin(submitted);
+  return counts!;
 }

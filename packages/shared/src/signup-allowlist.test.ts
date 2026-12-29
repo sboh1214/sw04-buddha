@@ -60,7 +60,8 @@ describe('가입 허용 목록 (#330, ADR-0174)', () => {
     ).toBe(false);
   });
 
-  it('takes a removal’s one number and a clear’s exact confirmation', () => {
+  it('takes a removal’s one number, and a clear’s list and exact confirmation', () => {
+    const expectedRevision = 'a'.repeat(64);
     expect(
       signupAllowlistRemoveBodySchema.parse({ ...account, phone: '010-1234-5678', reason: 'x' })
         .phone,
@@ -68,15 +69,19 @@ describe('가입 허용 목록 (#330, ADR-0174)', () => {
     expect(
       signupAllowlistClearBodySchema.parse({
         ...account,
+        expectedRevision,
         reason: '공개 출시',
         confirmation: ` ${SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION} `,
       }).confirmation,
     ).toBe('목록 비우기');
-    for (const confirmation of ['', '비우기', '목록비우기', 'clear']) {
+    const refused = (body: Record<string, unknown>) =>
       expect(
-        signupAllowlistClearBodySchema.safeParse({ ...account, reason: 'x', confirmation }).success,
+        signupAllowlistClearBodySchema.safeParse({ ...account, reason: 'x', ...body }).success,
       ).toBe(false);
+    for (const confirmation of ['', '비우기', '목록비우기', 'clear']) {
+      refused({ expectedRevision, confirmation });
     }
+    refused({ confirmation: SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION });
   });
 
   it('reads pasted lines for the screen: blank lines left out, bad ones named by number (I1)', () => {
@@ -92,7 +97,7 @@ describe('가입 허용 목록 (#330, ADR-0174)', () => {
   });
 
   it('names its refusals, and the confirmation’s `not_listed` (330-5)', () => {
-    expect(SIGNUP_ALLOWLIST_REFUSALS).toEqual(['last_entry', 'empty']);
+    expect(SIGNUP_ALLOWLIST_REFUSALS).toEqual(['last_entry', 'empty', 'stale']);
     expect(signupAllowlistNotAllowedDetailsSchema.parse({ reason: 'last_entry' })).toEqual({
       reason: 'last_entry',
     });

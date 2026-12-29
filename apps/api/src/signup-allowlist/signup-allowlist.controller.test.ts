@@ -93,8 +93,10 @@ describe.skipIf(!hasTestInfra)(
     }
     const remove = (phone: string, who = admin, reason = '참여 취소') =>
       post('/remove', who, { phone, reason });
-    const clear = (who = admin, body: Record<string, unknown> = {}) =>
+    /** A clear of the list as it stands now, unless `body` names another. */
+    const clear = async (who = admin, body: Record<string, unknown> = {}) =>
       post('/clear', who, {
+        expectedRevision: (await read()).revision,
         reason: '공개 출시',
         confirmation: SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION,
         ...body,
@@ -417,11 +419,34 @@ describe.skipIf(!hasTestInfra)(
 
       it('clears once when two admins do it together', async () => {
         await add([LISTED, OTHER_LISTED]);
-        const answers = await Promise.all([clear(), clear(second)]);
+        const expectedRevision = (await read()).revision;
+        const answers = await Promise.all([
+          clear(admin, { expectedRevision }),
+          clear(second, { expectedRevision }),
+        ]);
         expect(answers.map((res) => res.statusCode).sort()).toEqual([200, 409]);
         const refused = answers.find((res) => res.statusCode === 409)!;
         expect(refusal(refused, 409, 'SIGNUP_ALLOWLIST_NOT_ALLOWED')).toEqual({ reason: 'empty' });
         expect(await records('signup_allowlist_clear')).toHaveLength(1);
+      });
+
+      it('empties only the list the admin saw: a late repeat leaves the one filled since', async () => {
+        await add([LISTED, OTHER_LISTED]);
+        const { revision } = await read();
+        expect((await clear(admin, { expectedRevision: revision })).statusCode).toBe(200);
+        // The same numbers put back are other entries; one more or one fewer is another list.
+        const refilled = (await add([LISTED, OTHER_LISTED])).allowlist.revision;
+        const more = (await add([UNLISTED])).allowlist.revision;
+        for (const expectedRevision of [revision, refilled]) {
+          expect(
+            refusal(await clear(admin, { expectedRevision }), 409, 'SIGNUP_ALLOWLIST_NOT_ALLOWED'),
+          ).toEqual({ reason: 'stale' });
+        }
+        expect(await rows()).toHaveLength(3);
+        expect(await records('signup_allowlist_clear')).toHaveLength(1);
+        expect((await read()).revision).toBe(more);
+        expect((await clear(admin, { expectedRevision: more })).statusCode).toBe(200);
+        expect(await rows()).toEqual([]);
       });
 
       it('refuses a clear of an empty list, and one without the confirmation or a reason', async () => {

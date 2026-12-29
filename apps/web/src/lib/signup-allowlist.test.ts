@@ -42,6 +42,7 @@ describe('가입 허용 목록 helpers (#330, ADR-0174)', () => {
       signupAllowlistFailure(apiError(409, 'SIGNUP_ALLOWLIST_NOT_ALLOWED', { reason }));
     expect(notAllowed('last_entry')).toEqual({ message: copy.errSignupAllowlistLastEntry });
     expect(notAllowed('empty')).toEqual({ message: copy.errSignupAllowlistEmpty });
+    expect(notAllowed('stale')).toEqual({ message: copy.errSignupAllowlistStale });
     expect(notAllowed('other')).toEqual({ message: copy.errUnknown });
     expect(signupAllowlistFailure(apiError(404, 'NOT_FOUND'))).toEqual({
       message: copy.errSignupAllowlistNotFound,

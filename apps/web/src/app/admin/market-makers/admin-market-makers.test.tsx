@@ -56,7 +56,7 @@ describe('metrics query screen states', () => {
         [['me'], { id: 'admin-b', profile: { role: 'admin' } }],
         [
           [...ADMIN_RELEASE_SETTINGS_KEY, 'list'],
-          [{ key: MARKET_MAKER_HALT_AT_BP_SETTING.key, status, value: null, updatedAt: null }],
+          [{ key: MARKET_MAKER_HALT_AT_BP_SETTING.key, status, value: null, revision: 'unset' }],
         ],
       ]);
     const stopped = screen('undecided');

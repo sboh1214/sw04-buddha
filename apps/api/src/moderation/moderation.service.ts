@@ -40,6 +40,7 @@ import { AppError } from '../common/errors/app-error.js';
 import { PG_UNIQUE_VIOLATION, isPgError } from '../common/errors/pg-error.js';
 import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
+import { requireAdmin } from '../issues/issue-triage.service.js';
 import { NICKNAME_UNIQUE_INDEX } from '../me/nickname.service.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
 import { ModerationReadsService } from './moderation-reads.service.js';
@@ -65,6 +66,8 @@ export interface ActionRow {
   endsAt?: Date | null;
   /** An account restriction's operators' memo (null: none); none for the other types. */
   memo?: string | null;
+  /** An account restriction's request id; none for the other types. */
+  requestId?: string;
 }
 
 /** What a warning or a restriction is about, resolved against the member's items. */
@@ -471,12 +474,14 @@ export class ModerationService {
    * that nickname's lock (`lockNicknames`), the lock a pick of it takes: a pick in flight is
    * answered before the hold changes hands, and one that comes while this runs waits for it and
    * reads the hold as handed. The reports it resolved stay resolved (조치함 is what was done).
-   * Refused: an action on the acting operator but a hiding (`own`) and one cancelled already
-   * (`cancelled`). The member is told of the cancellation and the kind (#135, M8; 52-16 '그 취소' —
-   * an ended restriction's too), never the reason.
+   * Refused: an operator whose admin role was revoked meanwhile (FORBIDDEN, asked under the
+   * admin-roles lock, the first one taken), an action on the acting operator but a hiding (`own`)
+   * and one cancelled already (`cancelled`). The member is told of the cancellation and the kind
+   * (#135, M8; 52-16 '그 취소' — an ended restriction's too), never the reason.
    */
   async cancel(adminId: string, actionId: string, reason: string): Promise<AdminModerationAction> {
     const done = await this.db.transaction(async (tx) => {
+      await requireAdmin(tx, adminId);
       const { moderationActions, posts, postComments } = schema;
       const [action] = await tx
         .select()
@@ -594,6 +599,7 @@ export class ModerationService {
           reason: body.reason,
           note: body.note,
           memo: row.memo ?? null,
+          requestId: row.requestId ?? null,
           createdBy: adminId,
           createdAt: now,
           endsAt: row.endsAt ?? null,
@@ -760,11 +766,11 @@ export class ModerationService {
 
   /**
    * A writing or an account restriction's end brought forward (`shortenRestriction`,
-   * `liftRestriction`), in one transaction: the action locked, the rules, the new end, its
-   * `restriction_end_changes` row and the audit row. Refused: an action on the acting operator
-   * (`own` — another operator lifts an operator's, as they cancel it, decision 4 #50), another type
-   * (`not_restriction`), a cancelled one (`cancelled`), one ended already (`ended` — by the
-   * database clock, read after the lock),
+   * `liftRestriction`), in one transaction: the admin role read again under its lock (FORBIDDEN
+   * once revoked), the action locked, the rules, the new end, its `restriction_end_changes` row and
+   * the audit row. Refused: an action on the acting operator (`own` — another operator lifts an
+   * operator's, as they cancel it, decision 4 #50), another type (`not_restriction`), a cancelled
+   * one (`cancelled`), one ended already (`ended` — by the database clock, read after the lock),
    * and for a shortening an end not to come (`end_passed`) or not earlier than the end now
    * (`not_earlier`; any is, for 무기한). The trigger `moderation_actions_keep_record` holds the same:
    * earlier only, never 무기한 again, never once ended. No lock on the member's profile: an earlier
@@ -779,6 +785,7 @@ export class ModerationService {
     requested?: Date,
   ): Promise<Notified> {
     return this.db.transaction(async (tx) => {
+      await requireAdmin(tx, adminId);
       const { moderationActions, restrictionEndChanges } = schema;
       const [action] = await tx
         .select({
@@ -884,8 +891,11 @@ export class ModerationService {
     await tx.update(nicknameHolds).set({ userId }).where(eq(nicknameHolds.id, hold.id));
   }
 
-  /** The member's profile row, locked for the write (a report on the profile holds it shared). */
-  private async lockProfile(tx: Tx, userId: string) {
+  /**
+   * The member's profile row, locked for the write (a report on the profile holds it shared). Also
+   * AccountRestrictionService's.
+   */
+  async lockProfile(tx: Tx, userId: string) {
     const { profiles } = schema;
     const [profile] = await tx
       .select({
@@ -904,13 +914,13 @@ export class ModerationService {
 
   /**
    * The member's profile row locked as `lockProfile` does, for a new action against them — a
-   * warning, a writing restriction, an account restriction (AccountRestrictionService): refused
+   * warning, a writing restriction (an account restriction asks the same itself): refused
    * (`closed`) once the member closed the account (탈퇴 #140, owner decision 2026-10-23 (2차) 1,
    * ADR-0086). The closure holds the same row FOR UPDATE from its start, so an action in flight
    * commits before it (and the closure, refused by none of them but a standing restriction, sees
    * it), and one that comes later waits for the closure and reads the account closed.
    */
-  async lockOpenProfile(tx: Tx, userId: string) {
+  private async lockOpenProfile(tx: Tx, userId: string) {
     const profile = await this.lockProfile(tx, userId);
     if (profile.closedAt !== null) throw refused('closed');
     return profile;

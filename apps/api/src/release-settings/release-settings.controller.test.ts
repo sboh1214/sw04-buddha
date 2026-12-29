@@ -181,13 +181,8 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
   const get = (url: string, cookie = admin.cookie) =>
     t.app.inject({ method: 'GET', url, headers: { cookie } });
   /** The item's revision, as the screen shows it. */
-  const revision = async (key: string) => {
-    const [row] = await t.db
-      .select({ updatedAt: schema.releaseSettings.updatedAt })
-      .from(schema.releaseSettings)
-      .where(eq(schema.releaseSettings.key, key));
-    return row?.updatedAt.toISOString() ?? null;
-  };
+  const revision = async (key: string) =>
+    (await service().list()).find((item) => item.key === key)?.revision ?? 'unset';
   // A change names the admin on screen (ADR-0092) and the revision there: `who`'s own account and
   // the current one unless the payload names others.
   const patch = async (key: string, payload: Record<string, unknown>, who: TestUser = admin) =>
@@ -197,7 +192,7 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
       headers: { ...jsonHeaders, cookie: who.cookie },
       payload: {
         expectedAccountId: who.id,
-        expectedUpdatedAt: await revision(key),
+        expectedRevision: await revision(key),
         ...payload,
       },
     });
@@ -246,6 +241,7 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
       value: null,
       updatedAt: null,
       updatedBy: null,
+      revision: 'unset',
       launchValue: 48,
     });
     expect(items.slice(1).map((item) => item.launchValue)).toEqual([null, null, null, null]);
@@ -462,9 +458,9 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
       [hours.key, 10],
       [hours.key, 20],
     ] as const) {
-      const expectedUpdatedAt = await revision(key);
+      const expectedRevision = await revision(key);
       const before = (await records()).length;
-      const body = { status: 'test', value, reason: '동시', expectedUpdatedAt };
+      const body = { status: 'test', value, reason: '동시', expectedRevision };
       const answers = await Promise.all([patch(key, body), patch(key, body)]);
       expect(answers.map((res) => res.statusCode).sort()).toEqual([200, 409]);
       expect(errorOf(answers.find((res) => res.statusCode === 409)!)).toMatchObject({
@@ -482,12 +478,12 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
     );
     await patch(hours.key, { status: 'test', value: 36, reason: '다른 화면' });
     const before = { rows: await settingRows(), records: await records() };
-    for (const expectedUpdatedAt of [first.updatedAt, null]) {
+    for (const expectedRevision of [first.revision, 'unset']) {
       const stale = await patch(hours.key, {
         status: 'approved',
         value: 48,
         reason: '이전 화면',
-        expectedUpdatedAt,
+        expectedRevision,
       });
       expect(stale.statusCode, stale.body).toBe(409);
       expect(errorOf(stale)).toMatchObject({
@@ -499,16 +495,16 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
       status: 'approved',
       value: 48,
       reason: '개정 없음',
-      expectedUpdatedAt: undefined,
+      expectedRevision: undefined,
     });
     expect(unnamed.statusCode, unnamed.body).toBe(400);
-    expect(errorOf(unnamed).details?.map((detail) => detail.path)).toEqual([['expectedUpdatedAt']]);
+    expect(errorOf(unnamed).details?.map((detail) => detail.path)).toEqual([['expectedRevision']]);
     expect({ rows: await settingRows(), records: await records() }).toEqual(before);
   });
 
   describe('출시 값 한 번에 적용', () => {
     it('sets every undecided item that has a launch value, and nothing else', async () => {
-      const waiting = [{ key: hours.key, expectedUpdatedAt: null }];
+      const waiting = [{ key: hours.key, expectedRevision: 'unset' }];
       const res = await applyLaunch({ settings: waiting });
       expect(res.statusCode, res.body).toBe(200);
       const items = data<ReleaseSetting[]>(res);
@@ -542,7 +538,7 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
       // Decided since, whatever the status: the admin's own value stays.
       await patch(hours.key, { status: 'proposal', value: 5, reason: '제안' });
       const decided = await revision(hours.key);
-      const refusals = async (settings: { key: string; expectedUpdatedAt: string | null }[]) => {
+      const refusals = async (settings: { key: string; expectedRevision: string }[]) => {
         const res = await applyLaunch({ settings });
         expect(res.statusCode, res.body).toBe(409);
         expect(errorOf(res)).toMatchObject({
@@ -550,21 +546,21 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
           details: { reason: 'stale' },
         });
       };
-      await refusals([{ key: hours.key, expectedUpdatedAt: decided }]);
+      await refusals([{ key: hours.key, expectedRevision: decided }]);
       await patch(hours.key, { status: 'undecided', reason: '다시 미정' });
       const cleared = await revision(hours.key);
       const before = { rows: await settingRows(), records: await records() };
       // An older revision, an item with no launch value, an unknown one.
-      await refusals([{ key: hours.key, expectedUpdatedAt: decided }]);
-      await refusals([{ key: hours.key, expectedUpdatedAt: null }]);
-      await refusals([{ key: window.key, expectedUpdatedAt: null }]);
+      await refusals([{ key: hours.key, expectedRevision: decided }]);
+      await refusals([{ key: hours.key, expectedRevision: 'unset' }]);
+      await refusals([{ key: window.key, expectedRevision: 'unset' }]);
       await refusals([
-        { key: hours.key, expectedUpdatedAt: cleared },
-        { key: 'test.unknown', expectedUpdatedAt: null },
+        { key: hours.key, expectedRevision: cleared },
+        { key: 'test.unknown', expectedRevision: 'unset' },
       ]);
       expect({ rows: await settingRows(), records: await records() }).toEqual(before);
       // Back to 미정 and at the revision on screen, it is one that waits.
-      const res = await applyLaunch({ settings: [{ key: hours.key, expectedUpdatedAt: cleared }] });
+      const res = await applyLaunch({ settings: [{ key: hours.key, expectedRevision: cleared }] });
       expect(res.statusCode, res.body).toBe(200);
       expect(await settingRows()).toMatchObject([{ status: 'approved', value: 48 }]);
     });
@@ -577,7 +573,7 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
         .where(eq(schema.profiles.userId, other.id));
       await completeOnboarding(t.db, { userId: other.id });
       await t.app.get(AdminGuard).invalidate(other.id);
-      const settings = [{ key: hours.key, expectedUpdatedAt: null }];
+      const settings = [{ key: hours.key, expectedRevision: 'unset' }];
       const answers = await Promise.all([
         applyLaunch({ settings }),
         applyLaunch({ settings }, other),
@@ -587,12 +583,12 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
     });
 
     it('takes a reason, a list without a repeat and the account on screen', async () => {
-      const settings = [{ key: hours.key, expectedUpdatedAt: null }];
+      const settings = [{ key: hours.key, expectedRevision: 'unset' }];
       for (const [payload, path] of [
         [{ settings, reason: ' ' }, ['reason']],
         [{ settings: [] }, ['settings']],
         [{ settings: [...settings, ...settings] }, ['settings']],
-        [{ settings: [{ key: hours.key }] }, ['settings', 0, 'expectedUpdatedAt']],
+        [{ settings: [{ key: hours.key }] }, ['settings', 0, 'expectedRevision']],
         [{ settings, expectedAccountId: undefined }, ['expectedAccountId']],
       ] as const) {
         const res = await applyLaunch(payload);
@@ -832,13 +828,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     await t.app.get(AdminGuard).invalidate(admin.id);
   });
 
-  const revision = async (key: string) => {
-    const [row] = await t.db
-      .select({ updatedAt: schema.releaseSettings.updatedAt })
-      .from(schema.releaseSettings)
-      .where(eq(schema.releaseSettings.key, key));
-    return row?.updatedAt.toISOString() ?? null;
-  };
+  const revision = async (key: string) => (await list()).find((item) => item.key === key)!.revision;
   /** A change by `admin` at the current revision unless the payload names another. */
   const change = async (key: string, payload: Record<string, unknown>) =>
     t.app.inject({
@@ -847,7 +837,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       headers: { ...jsonHeaders, cookie: admin.cookie },
       payload: {
         expectedAccountId: admin.id,
-        expectedUpdatedAt: await revision(key),
+        expectedRevision: await revision(key),
         ...payload,
       },
     });
@@ -860,8 +850,8 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
   const waiting = (items: ReleaseSetting[]) =>
     items
       .filter((item) => awaitsLaunchValue(item))
-      .map(({ key, updatedAt }) => ({ key, expectedUpdatedAt: updatedAt }));
-  const applyLaunch = (settings: { key: string; expectedUpdatedAt: string | null }[]) =>
+      .map(({ key, revision }) => ({ key, expectedRevision: revision }));
+  const applyLaunch = (settings: { key: string; expectedRevision: string }[]) =>
     t.app.inject({
       method: 'POST',
       url: `${BASE}/launch-values`,
@@ -1022,6 +1012,33 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       expect(res.statusCode, res.body).toBe(200);
       expect(waiting(await list())).toEqual([]);
     });
+
+    it.each(['before', 'after'] as const)(
+      'answers TRANSACTION_BUSY when every attempt %s the market locks ends in a deadlock',
+      async (when) => {
+        const service = t.app.get<{
+          lockAndRead: () => Promise<unknown>;
+          stopTimedQuotes: () => Promise<unknown>;
+        }>(ReleaseSettingsService);
+        const settings = waiting(await list());
+        const { key } = BOT_ORDER_TTL_SECONDS_SETTING;
+        const before = { settings: await list(), records: await changeRecords() };
+        // The bots' order time takes the market locks, and only a change that takes them stops quotes.
+        const deadlock = vi
+          .spyOn(service, when === 'before' ? 'lockAndRead' : 'stopTimedQuotes')
+          .mockRejectedValue(Object.assign(new Error('deadlock detected'), { code: '40P01' }));
+        const answers = [
+          await change(key, { status: 'test', value: 47, reason: '바쁜 변경' }),
+          await applyLaunch(settings),
+        ];
+        deadlock.mockRestore();
+        for (const res of answers) {
+          expect(res.statusCode, res.body).toBe(409);
+          expect(res.json()).toMatchObject({ error: { code: 'TRANSACTION_BUSY' } });
+        }
+        expect({ settings: await list(), records: await changeRecords() }).toEqual(before);
+      },
+    );
   });
 
   it('dispatches a changed setting to the running bots only after commit (#425)', async () => {
@@ -1104,7 +1121,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
           status: 'approved',
           value: 120,
           reason: '이전 화면의 승인',
-          expectedUpdatedAt: new Date().toISOString(),
+          expectedRevision: new Date().toISOString(),
         });
         expect(stale.statusCode, stale.body).toBe(409);
       });
@@ -1146,7 +1163,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         await setBotQuoteTiming(t.db, admin.id, 60, 5);
         const initial = await change(key, { status: 'test', value: 30, reason: '시험 중' });
         expect(initial.statusCode, initial.body).toBe(200);
-        const seen = initial.json<{ data: ReleaseSetting }>().data.updatedAt;
+        const seen = initial.json<{ data: ReleaseSetting }>().data.revision;
         const approved = await approve(key, 30);
         expect(approved.statusCode, approved.body).toBe(200);
         await openOrderIntake(t.db, { adminId: admin.id });
@@ -1156,12 +1173,12 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         const runtime = await readMarketMakerRuntime(t.db, marketId);
         expect(current?.status).toBe('approved');
         expect(before).toHaveLength(2);
-        for (const expectedUpdatedAt of [seen, null]) {
+        for (const expectedRevision of [seen, 'unset']) {
           const stale = await change(key, {
             status: 'test',
             value: 40,
             reason: '이전 시험값 편집',
-            expectedUpdatedAt,
+            expectedRevision,
           });
           expect(stale.statusCode, stale.body).toBe(409);
           expect(stale.json()).toMatchObject({
@@ -1180,12 +1197,12 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       await setBotQuoteTiming(t.db, admin.id, 120, 5);
       const marketId = await quoted();
       const before = await orders();
-      const expectedUpdatedAt = (await setting(ttl))!.updatedAt.toISOString();
+      const expectedRevision = await revision(ttl);
       const other = (await createUser(t.db, { role: 'admin' })).user.id;
       let submitted!: Promise<Awaited<ReturnType<typeof change>>>;
       await t.db.transaction(async (tx) => {
         await lockMarket(tx, marketId);
-        submitted = Promise.resolve(change(ttl, { ...withdraw, expectedUpdatedAt }));
+        submitted = Promise.resolve(change(ttl, { ...withdraw, expectedRevision }));
         await waitForLockWaiter(t.db.$client, 'withdrawal waits for a busy market');
         // The first transaction released the setting lock. Simulate a writer
         // completing while the withdrawal waits to acquire all market locks.
@@ -1662,7 +1679,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         definition.launch ?? null,
       ]),
     );
-    expect(listed.map(({ launchValue: _launch, ...item }) => item)).toEqual([
+    expect(listed.map(({ launchValue: _launch, revision: _revision, ...item }) => item)).toEqual([
       {
         key: 'grant.start_coin',
         label: '시작 지급액',

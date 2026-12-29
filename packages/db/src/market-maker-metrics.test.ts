@@ -41,6 +41,7 @@ import {
   profiles,
 } from './schema/index.js';
 import {
+  createFill,
   createMarket,
   createMarketPause,
   createOpenedMarket,
@@ -191,6 +192,20 @@ describe.skipIf(!hasTestDb())('current market maker metrics (#182)', () => {
       },
     });
     expect(await economicRows()).toEqual(before);
+  });
+
+  it('gives the last fill’s id past the safe integer limit digit for digit', async () => {
+    const { market, owner } = await opened();
+    // It rounds to 9007199254740992 as a number.
+    const id = '9007199254740993';
+    await t.asOwner(`SELECT setval(pg_get_serial_sequence('fills', 'id'), ${id}, false)`);
+    const fill = await createFill(t.db, {
+      marketId: market.id,
+      makerId: owner,
+      amountCoin: 100n,
+      qty: 2,
+    });
+    expect((await detail(market.id))?.lastFill).toEqual({ id, at: fill.createdAt.toISOString() });
   });
 
   it('shows locked assets once, adversarial reservations and every converted bot/human depth level', async () => {

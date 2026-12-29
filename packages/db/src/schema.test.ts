@@ -6729,6 +6729,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       createdBy: admin,
       reason: 'abnormal_trading' as const,
       note: '이상 거래',
+      requestId: randomUUID(),
     });
 
     it('takes the owner’s reasons for it with an explanation, and keeps reports and every other action to the report reasons', async () => {
@@ -6774,6 +6775,34 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       ).toHaveLength(ACCOUNT_RESTRICTION_REASONS.length);
     });
 
+    it('keeps the id of its request, one per operator, and no other action has one', async () => {
+      const { member, admin } = await accountFixture();
+      const { user: second } = await createUser(t.db, { role: 'admin' });
+      const requestId = randomUUID();
+      const given = { ...base(member.id, admin.id), requestId };
+      const [action] = await t.db.insert(moderationActions).values(given).returning();
+      await expect(t.db.insert(moderationActions).values(given)).rejects.toSatisfy(
+        (e) => sqlState(e) === '23505' && sqlConstraint(e) === 'moderation_actions_request_unique',
+      );
+      await t.db.insert(moderationActions).values({ ...given, createdBy: second.id });
+      for (const values of [
+        { ...given, requestId: null },
+        { ...given, requestId: 'short' },
+        { ...given, type: 'writing_restriction', reason: 'spam' as const },
+      ]) {
+        await expect(t.db.insert(moderationActions).values(values)).rejects.toSatisfy(
+          (e) =>
+            sqlState(e) === '23514' && sqlConstraint(e) === 'moderation_actions_request_id_check',
+        );
+      }
+      await expect(
+        t.db
+          .update(moderationActions)
+          .set({ requestId: randomUUID() })
+          .where(eq(moderationActions.id, action!.id)),
+      ).rejects.toSatisfy((e) => errorMessage(e).includes('cannot change what was done'));
+    });
+
     it('is one operator’s, never on themselves, and keeps the operators’ memo as written', async () => {
       const { member, admin } = await accountFixture();
       await expect(
@@ -6800,6 +6829,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           type: 'writing_restriction',
           reason: 'spam' as const,
           memo: '메모',
+          requestId: null,
         },
       ]) {
         await expect(t.db.insert(moderationActions).values(values)).rejects.toSatisfy(

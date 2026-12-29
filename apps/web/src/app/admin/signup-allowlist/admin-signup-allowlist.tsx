@@ -24,14 +24,16 @@ import {
   useRemoveSignupAllowlist,
   useSignupAllowlist,
 } from '@/hooks/use-admin-signup-allowlist';
+import { MakerControlOffline } from '@/hooks/use-market-maker-controls';
 import { useOperatorId } from '@/hooks/use-operator';
-import { type SignupAllowlist } from '@/lib/api';
+import { isApiError, type SignupAllowlist } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import {
   signupAllowlistFailure,
   signupAllowlistLines,
   signupAllowlistPhoneError,
   signupAllowlistReasonError,
+  type SignupAllowlistFailure,
 } from '@/lib/signup-allowlist';
 
 /**
@@ -166,6 +168,12 @@ function FormAlert({ message, testId }: { message: string | null; testId: string
   );
 }
 
+/** What a form says of its write: refused by the server, or never sent. */
+const failureOf = (error: unknown): SignupAllowlistFailure =>
+  error instanceof MakerControlOffline
+    ? { message: copy.makerControlOffline }
+    : signupAllowlistFailure(error);
+
 /** Pasted lines, one number each (I1): one bad line sends nothing, and the screen names it. */
 function AddForm() {
   const add = useAddSignupAllowlist();
@@ -200,7 +208,7 @@ function AddForm() {
           setReason('');
         },
         onError: (error) => {
-          const outcome = signupAllowlistFailure(error);
+          const outcome = failureOf(error);
           if ('field' in outcome && outcome.field === 'reason') setReasonError(outcome.message);
           else if ('field' in outcome && outcome.field === 'phones') {
             setPhonesError(outcome.message);
@@ -280,7 +288,7 @@ function RemoveForm() {
           setReason('');
         },
         onError: (error) => {
-          const outcome = signupAllowlistFailure(error);
+          const outcome = failureOf(error);
           if ('field' in outcome && outcome.field === 'reason') setReasonError(outcome.message);
           else if ('field' in outcome && outcome.field === 'phone') setPhoneError(outcome.message);
           else setFailure(outcome.message);
@@ -338,12 +346,12 @@ function ClearSection({ allowlist }: { allowlist: SignupAllowlist }) {
       <Text fontSize="sm" color="fg.muted">
         {copy.adminSignupAllowlistClearIntro}
       </Text>
-      <ClearForm disabled={allowlist.summary.entryCount === 0} />
+      <ClearForm allowlist={allowlist} />
     </Stack>
   );
 }
 
-function ClearForm({ disabled }: { disabled: boolean }) {
+function ClearForm({ allowlist }: { allowlist: SignupAllowlist }) {
   const clear = useClearSignupAllowlist();
   const operatorId = useOperatorId();
   const [reason, setReason] = useState('');
@@ -364,7 +372,12 @@ function ClearForm({ disabled }: { disabled: boolean }) {
     setConfirmationError(badConfirmation);
     if (badReason !== undefined || badConfirmation !== undefined) return;
     clear.mutate(
-      { reason: reason.trim(), confirmation: confirmation.trim(), expectedAccountId: operatorId },
+      {
+        expectedRevision: allowlist.revision,
+        reason: reason.trim(),
+        confirmation: confirmation.trim(),
+        expectedAccountId: operatorId,
+      },
       {
         onSuccess: () => {
           toaster.create({ type: 'success', title: copy.adminSignupAllowlistCleared });
@@ -372,7 +385,9 @@ function ClearForm({ disabled }: { disabled: boolean }) {
           setConfirmation('');
         },
         onError: (error) => {
-          const outcome = signupAllowlistFailure(error);
+          // Another list than the one on screen: the phrase confirmed that one, not the next.
+          if (isApiError(error, 'SIGNUP_ALLOWLIST_NOT_ALLOWED')) setConfirmation('');
+          const outcome = failureOf(error);
           if ('field' in outcome && outcome.field === 'reason') setReasonError(outcome.message);
           else if ('field' in outcome && outcome.field === 'confirmation') {
             setConfirmationError(outcome.message);
@@ -411,7 +426,7 @@ function ClearForm({ disabled }: { disabled: boolean }) {
         variant="outline"
         colorPalette="red"
         loading={clear.isPending}
-        disabled={disabled || operatorId === undefined}
+        disabled={allowlist.summary.entryCount === 0 || operatorId === undefined}
         onClick={submit}
         data-testid="signup-allowlist-clear-submit"
       >

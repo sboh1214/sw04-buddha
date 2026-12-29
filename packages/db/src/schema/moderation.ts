@@ -63,6 +63,8 @@ const ACCOUNT_RESTRICTION_REASONS_SQL = sql.raw(
  *   among them, 시장과 무관 and 권리 침해 not) and its note is required (the CHECKs).
  * - `memo`: the operators' own memo on an account restriction (owner decision 2026-10-23), or null:
  *   operators read it with the action — not the operator it is about — and the member never does.
+ * - `request_id`: the `Idempotency-Key` an account restriction was asked with, unique per operator:
+ *   the same request sent again finds the one it made. Null for every other type (the CHECK).
  * - `ends_at`: a writing or an account restriction's end (#185, #139): its own time and the term
  *   picked (1, 3, 7 or 30 days), or null for 무기한 — and brought forward, never back, when an
  *   operator lifts it early or shortens it (감경, each a `restriction_end_changes` row). It stands
@@ -90,6 +92,7 @@ export const moderationActions = pgTable(
     reason: reportReasonEnum().notNull(),
     note: varchar({ length: MODERATION_NOTE_MAX_LENGTH }),
     memo: varchar({ length: MODERATION_REASON_MAX_LENGTH }),
+    requestId: text(),
     createdBy: text()
       .notNull()
       .references(() => user.id, { onDelete: 'restrict' }),
@@ -135,6 +138,11 @@ export const moderationActions = pgTable(
       'moderation_actions_memo_check',
       sql`${t.memo} IS NULL OR (${t.type} = 'account_restriction' AND btrim(${t.memo}) <> '')`,
     ),
+    /** An account restriction always has its request id, and no other action has one. */
+    check(
+      'moderation_actions_request_id_check',
+      sql`CASE WHEN ${t.type} = 'account_restriction' THEN ${t.requestId} IS NOT NULL AND ${t.requestId} ~ '^[A-Za-z0-9_-]{8,128}$' ELSE ${t.requestId} IS NULL END`,
+    ),
     check(
       'moderation_actions_cancellation_check',
       sql`(${t.cancelledAt} IS NULL) = (${t.cancelledBy} IS NULL) AND (${t.cancelledAt} IS NULL) = (${t.cancelReason} IS NULL) AND btrim(${t.cancelReason}) IS DISTINCT FROM ''`,
@@ -158,6 +166,10 @@ export const moderationActions = pgTable(
     uniqueIndex('moderation_actions_standing_comment_hide_idx')
       .on(t.commentId)
       .where(sql`${t.type} = 'hide' AND ${t.cancelledAt} IS NULL`),
+    /** One restriction per request of an operator. */
+    uniqueIndex('moderation_actions_request_unique')
+      .on(t.createdBy, t.requestId)
+      .where(sql`${t.requestId} IS NOT NULL`),
     /** A member's actions, newest first: MY (#45-13) and the operators' record of the member. */
     index('moderation_actions_user_id_created_at_id_idx').on(
       t.userId,

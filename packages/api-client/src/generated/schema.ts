@@ -792,7 +792,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** End a stop of all market makers: put back the halt ratio in force before it was set to undecided, or its launch value. Refused as `not_stopped` when the ratio is decided and as `stale` when it changed since `expectedUpdatedAt` */
+        /** End a stop of all market makers: put back the halt ratio in force before it was set to undecided, or its launch value. Refused as `not_stopped` when the ratio is decided and as `stale` when it changed, or all market makers were stopped again, since `expectedRevision` */
         post: operations["adminResumeAllMarketMakers"];
         delete?: never;
         options?: never;
@@ -2014,7 +2014,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Restrict a member’s account (계정 제한) from now for `days` (1, 3, 7 or 30) or with no end (`null`), with a reason and the explanation the member reads (required): no new order, market proposal, public profile item’s new value or account closing (RESTRICTED, with the end) — writing, likes, reports and the watchlist stay open — and the member’s waiting orders are cancelled in every market. A second restriction never shortens one that stands: the latest end governs. With a subject (the member’s post, comment or profile) its pending reports are resolved (조치함); one not the member’s is `not_theirs`; the acting admin is `own`; an account its member closed (탈퇴) is `closed`. An optional `memo` is for the operators (not the admin it is about), never the member */
+        /** Restrict a member’s account (계정 제한) from now for `days` (1, 3, 7 or 30) or with no end (`null`), with a reason and the explanation the member reads (required): no new order, market proposal, public profile item’s new value or account closing (RESTRICTED, with the end) — writing, likes, reports and the watchlist stay open — and the member’s waiting orders are cancelled in every market. A second restriction never shortens one that stands: the latest end governs. With a subject (the member’s post, comment or profile) its pending reports are resolved (조치함); one not the member’s is `not_theirs`; the acting admin is `own`; an account its member closed (탈퇴) is `closed`. An optional `memo` is for the operators (not the admin it is about), never the member. One Idempotency-Key restricts once */
         post: operations["adminRestrictAccount"];
         delete?: never;
         options?: never;
@@ -2735,7 +2735,7 @@ export type paths = {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a release setting's status and value with a reason; one admin's change applies at once. Undecided takes no value and every other status requires a valid one. Unchanged settings are refused. `expectedUpdatedAt` is the `updatedAt` of the displayed setting, null if it was never changed; a stale revision requires fresh confirmation. */
+        /** Change a release setting's status and value with a reason; one admin's change applies at once. Undecided takes no value and every other status requires a valid one. Unchanged settings are refused. `expectedRevision` is the `revision` of the displayed setting; a stale revision requires fresh confirmation. */
         patch: operations["adminChangeReleaseSetting"];
         trace?: never;
     };
@@ -3142,7 +3142,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Delete every entry of the signup allowlist (public launch: everyone may then sign up), with a reason (recorded) and the typed confirmation */
+        /** Delete every entry of the signup allowlist the admin saw (public launch: everyone may then sign up), with a reason (recorded) and the typed confirmation */
         post: operations["adminClearSignupAllowlist"];
         delete?: never;
         options?: never;
@@ -7454,8 +7454,7 @@ export type components = {
             expectedAccountId: string;
             reason: string;
             settings: {
-                /** Format: date-time */
-                expectedUpdatedAt: string | null;
+                expectedRevision: string;
                 key: string;
             }[];
         };
@@ -10225,6 +10224,7 @@ export type components = {
             key: string;
             label: string;
             launchValue: unknown;
+            revision: string;
             status: components["schemas"]["ReleaseSettingStatus"];
             unit: string | null;
             /** Format: date-time */
@@ -10253,8 +10253,7 @@ export type components = {
         };
         ReleaseSettingChangeBody: {
             expectedAccountId: string;
-            /** Format: date-time */
-            expectedUpdatedAt: string | null;
+            expectedRevision: string;
             reason: string;
             status: components["schemas"]["ReleaseSettingStatus"];
             value?: unknown;
@@ -10416,8 +10415,7 @@ export type components = {
         RestrictionKind: "writing" | "account";
         ResumeAllMarketMakersBody: {
             expectedAccountId: string;
-            /** Format: date-time */
-            expectedUpdatedAt: string | null;
+            expectedRevision: string;
             reason: string;
         };
         ResumeAllMarketMakersResult: {
@@ -10844,6 +10842,7 @@ export type components = {
         };
         SignupAllowlist: {
             entries: components["schemas"]["SignupAllowlistEntry"][];
+            revision: string;
             summary: components["schemas"]["SignupAllowlistSummary"];
         };
         SignupAllowlistAddBody: {
@@ -10859,6 +10858,7 @@ export type components = {
         SignupAllowlistClearBody: {
             confirmation: string;
             expectedAccountId: string;
+            expectedRevision: string;
             reason: string;
         };
         SignupAllowlistEntry: {
@@ -21707,7 +21707,10 @@ export interface operations {
     adminRestrictAccount: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The request id: client-generated, unique per administrator. Re-sending one answers the restriction it made, as that stands now, and restricts and notifies nothing more; with another member or other terms it is DUPLICATE_REQUEST. A refusal records nothing, so its id may be sent again. */
+                "Idempotency-Key": string;
+            };
             path: {
                 userId: string;
             };
@@ -21765,7 +21768,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | MODERATION_NOT_ALLOWED | TRANSACTION_BUSY */
+            /** @description ONBOARDING_REQUIRED | MODERATION_NOT_ALLOWED | DUPLICATE_REQUEST | TRANSACTION_BUSY */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25292,7 +25295,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | RELEASE_SETTING_NOT_ALLOWED */
+            /** @description ONBOARDING_REQUIRED | RELEASE_SETTING_NOT_ALLOWED | TRANSACTION_BUSY */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25433,7 +25436,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description ONBOARDING_REQUIRED | RELEASE_SETTING_NOT_ALLOWED */
+            /** @description ONBOARDING_REQUIRED | RELEASE_SETTING_NOT_ALLOWED | TRANSACTION_BUSY */
             409: {
                 headers: {
                     [name: string]: unknown;

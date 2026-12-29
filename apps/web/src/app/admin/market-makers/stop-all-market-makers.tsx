@@ -86,15 +86,15 @@ function StopAllDialog({
   );
 }
 
-/** `expectedUpdatedAt`: the stop the admin saw when the dialog opened, and no later one. */
+/** `expectedRevision`: the stop the admin saw when the dialog opened, and no later one. */
 function ResumeAllDialog({
   operator,
-  expectedUpdatedAt,
+  expectedRevision,
   close,
   onAccessDenied,
 }: {
   operator: string;
-  expectedUpdatedAt: string | null;
+  expectedRevision: string;
   close: (result: ResumeAllMarketMakersResult | null) => void;
   onAccessDenied: (() => void) | undefined;
 }) {
@@ -102,7 +102,7 @@ function ResumeAllDialog({
   const draft = resumeAllMarketMakersBodySchema.safeParse({
     expectedAccountId: operator,
     reason,
-    expectedUpdatedAt,
+    expectedRevision,
   });
   const mutation = useResumeAllMarketMakers(
     close,
@@ -203,7 +203,7 @@ export function StopAllReceipt({ result }: { result: StopAllMarketMakersResult }
 
 type Held =
   | { stage: 'stop' }
-  | { stage: 'resume'; expectedUpdatedAt: string | null }
+  | { stage: 'resume'; expectedRevision: string }
   | { stage: 'stopped'; result: StopAllMarketMakersResult }
   | { stage: 'resumed'; result: ResumeAllMarketMakersResult };
 
@@ -242,7 +242,7 @@ export function StopAllMarketMakers({
             variant="outline"
             data-testid="maker-resume-all-open"
             disabled={!operator}
-            onClick={() => open({ stage: 'resume', expectedUpdatedAt: halt.updatedAt })}
+            onClick={() => open({ stage: 'resume', expectedRevision: halt.revision })}
           >
             {copy.makerResumeAll}
           </Button>
@@ -263,7 +263,7 @@ export function StopAllMarketMakers({
       {state?.stage === 'resume' && operator && (
         <ResumeAllDialog
           operator={operator}
-          expectedUpdatedAt={state.expectedUpdatedAt}
+          expectedRevision={state.expectedRevision}
           close={(result) => hold(result && { stage: 'resumed', result })}
           onAccessDenied={onAccessDenied}
         />

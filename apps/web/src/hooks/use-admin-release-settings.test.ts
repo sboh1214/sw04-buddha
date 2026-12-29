@@ -16,7 +16,7 @@ describe('timing confirmations (#426)', () => {
       const body = {
         expectedAccountId: 'admin',
         reason: '주문 취소 확인',
-        expectedUpdatedAt: '2026-12-16T01:02:03.456Z',
+        expectedRevision: '2026-12-16T01:02:03.456Z',
         status: 'undecided' as const,
       };
       try {

@@ -401,7 +401,7 @@ test.describe('출시 설정 (#170)', () => {
         status: 'undecided',
         reason: 'e2e',
         expectedAccountId: await accountIdOf(admin),
-        expectedUpdatedAt: null,
+        expectedRevision: 'unset',
       },
     });
     expect(unknown.status()).toBe(404);
@@ -558,14 +558,14 @@ test.describe('출시 설정 (#170)', () => {
     // In force without a stored value on a fresh database, or what a run before this one left.
     const original = await releaseSettingItem(admin, key);
     const change = async (target: { status: ReleaseSettingStatus; value?: unknown }) => {
-      const { updatedAt } = await releaseSettingItem(admin, key);
+      const { revision } = await releaseSettingItem(admin, key);
       return dataOf<ReleaseSetting>(
         await admin.patch(`${LIST}/${key}`, {
           data: {
             ...target,
             reason: 'e2e: 하루 상한 시험',
             expectedAccountId: await accountIdOf(admin),
-            expectedUpdatedAt: updatedAt,
+            expectedRevision: revision,
           },
         }),
       );
@@ -691,7 +691,7 @@ test.describe('출시 설정 (#170)', () => {
       {
         reason,
         expectedAccountId: await accountIdOf(admin),
-        settings: applied.map(({ key, updatedAt }) => ({ key, expectedUpdatedAt: updatedAt })),
+        settings: applied.map(({ key, revision }) => ({ key, expectedRevision: revision })),
       },
     ]);
     expect(await dataOf<ReleaseSetting[]>(await admin.get(LIST))).toEqual(items);

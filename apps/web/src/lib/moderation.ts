@@ -1177,7 +1177,8 @@ const MODERATION_REFUSAL_MESSAGES: Readonly<Record<ModerationRefusal, string>> =
  * all but `own`, and the hook reads it again either way), the target gone, a session that ended
  * or an account no longer an admin (sending again cannot help, as the admin role dialogs say,
  * `adminRoleChangeRefusal`), more reports named than one dismissal takes, a 감경's end the server
- * could not read or a term it does not take (#185), a request that never reached the API. A 감경
+ * could not read or a term it does not take (#185), an account restriction sent again with other
+ * terms after one whose answer was lost went through, a request that never reached the API. A 감경
  * or a lift refused by the restriction's state (`not_restriction`, `ended`, `not_earlier`,
  * `end_passed`) is MODERATION_NOT_ALLOWED's with the rest.
  *
@@ -1195,6 +1196,8 @@ export type ModerationFailure =
 export function moderationFailure(error: unknown): ModerationFailure {
   const alert = (message: string): ModerationFailure => ({ kind: 'alert', message });
   if (isApiError(error, 'TRANSACTION_BUSY')) return alert(copy.errTransactionBusy);
+  if (isApiError(error, 'DUPLICATE_REQUEST'))
+    return alert(copy.errModerationAccountRestrictDuplicate);
   if (isForAnotherAccount(error)) return { kind: 'toast', message: copy.sessionChanged };
   if (isApiError(error, 'UNAUTHENTICATED')) return alert(copy.errUnauthenticated);
   // Not the account check above: AdminGuard's, once another admin revoked this one's role.

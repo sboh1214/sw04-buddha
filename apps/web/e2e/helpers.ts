@@ -2413,7 +2413,7 @@ export async function changeReleaseSettingAs(
       status: target.status,
       ...(target.status === 'undecided' ? {} : { value: target.value }),
       reason: target.reason,
-      expectedUpdatedAt: before.updatedAt,
+      expectedRevision: before.revision,
       expectedAccountId: await accountIdOf(admin),
     },
   });

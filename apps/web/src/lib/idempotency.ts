@@ -40,8 +40,15 @@ const PREFIX = 'buddha:';
  * (#449) uses one UUID per theme and category for recovery after an enqueue failure.
  * `treasury-issue-key` files an admin's 금고 발행 under its one intent (`TREASURY_ISSUE_INTENT`,
  * lib/treasury.ts), whatever the amount: the server makes at most one issuance per key.
+ * `account-restriction-key` files an admin's 계정 제한 (#139) under the member's id, whatever the
+ * terms: the server makes at most one restriction per key.
  */
-export type KeyNamespace = 'charge-key' | 'regrant-key' | 'series-plan-key' | 'treasury-issue-key';
+export type KeyNamespace =
+  | 'charge-key'
+  | 'regrant-key'
+  | 'series-plan-key'
+  | 'treasury-issue-key'
+  | 'account-restriction-key';
 
 /**
  * Client side of PLAN 5.4: one `Idempotency-Key` per intent, kept until the server has decided.

@@ -111,12 +111,12 @@ async function lastMakerFill(
   marketId: string,
 ): Promise<AdminMarketMakerMetrics['lastFill']> {
   const [fill] = await tx
-    .select({ id: fills.id, at: fills.createdAt })
+    .select({ id: sql<string>`${fills.id}::text`, at: fills.createdAt })
     .from(fills)
     .where(and(eq(fills.marketId, marketId), isMarketMakerTypeSql(fills.restingAccountType)))
     .orderBy(desc(fills.id))
     .limit(1);
-  return fill ? { id: String(fill.id), at: fill.at.toISOString() } : null;
+  return fill ? { id: fill.id, at: fill.at.toISOString() } : null;
 }
 
 /** The bot settings read once per snapshot. Without `asOf` no quote plan is made: the all-market

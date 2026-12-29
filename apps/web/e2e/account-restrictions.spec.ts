@@ -520,6 +520,7 @@ test.describe('계정 제한', () => {
       const res = await admin.post(
         `/api/v1/admin/moderation/users/${member.id}/account-restriction`,
         {
+          headers: { 'Idempotency-Key': crypto.randomUUID() },
           data: {
             reason: 'abnormal_trading',
             note: `이상 거래가 있었습니다 ${tag}`,
@@ -639,6 +640,7 @@ test.describe('계정 제한', () => {
     const restricted = await admin.post(
       `/api/v1/admin/moderation/users/${member.id}/account-restriction`,
       {
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
         data: {
           reason: 'multi_account',
           note: `여러 계정 ${tag}`,

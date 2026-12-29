@@ -428,7 +428,7 @@ test('주문 접수 설정이 바뀌면 이전 긴급 닫기 확인과 사유를
     const body = (await response.json()) as { data: ReleaseSetting[] };
     body.data = body.data.map((item) =>
       item.key === 'order.accepting'
-        ? { ...item, value: true, status: 'approved', updatedAt }
+        ? { ...item, value: true, status: 'approved', updatedAt, revision: updatedAt }
         : item,
     );
     return route.fulfill({ response, json: body });
@@ -445,7 +445,7 @@ test('주문 접수 설정이 바뀌면 이전 긴급 닫기 확인과 사유를
   expect(writes).toEqual([
     {
       expectedAccountId,
-      expectedUpdatedAt: revision,
+      expectedRevision: revision,
       status: 'approved',
       value: false,
       reason: '접수 중단 절차 확인',

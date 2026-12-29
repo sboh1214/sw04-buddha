@@ -17,7 +17,7 @@
  * unset.
  */
 import { randomUUID } from 'node:crypto';
-import { lockAdminRoles, lockMarket, schema } from '@buddha/db';
+import { lockAdminRoles, lockMarket, schema, TransactionBusyError } from '@buddha/db';
 import {
   balanceOf,
   checkOrderInvariants,
@@ -66,6 +66,7 @@ import { setNotificationSetting } from '../test/notification-settings.js';
 import { pngOf } from '../test/png.js';
 import { hasTestInfra } from '../test/setup-env.js';
 import { waitForLockWaiter } from '../test/wait.js';
+import { ModerationService } from './moderation.service.js';
 import {
   accountRestrictionOf,
   assertCanTrade,
@@ -130,11 +131,17 @@ describe.skipIf(!hasTestInfra)('/api/v1 account restriction (integration)', () =
     url: string,
     payload: Record<string, unknown>,
     who: TestUser,
+    headers: Record<string, string> = {},
   ) =>
     t.app.inject({
       method,
       url: `/api/v1${url}`,
-      headers: { origin: TRUSTED_ORIGIN, 'content-type': 'application/json', cookie: who.cookie },
+      headers: {
+        origin: TRUSTED_ORIGIN,
+        'content-type': 'application/json',
+        cookie: who.cookie,
+        ...headers,
+      },
       payload: JSON.stringify({ expectedAccountId: who.id, ...payload }),
     });
   const send = (url: string, payload: Record<string, unknown>, who: TestUser) =>
@@ -163,16 +170,20 @@ describe.skipIf(!hasTestInfra)('/api/v1 account restriction (integration)', () =
     adminModerationActionSchema.parse(dataOf(res));
 
   const NOTE = '여러 계정으로 같은 시장 거래';
+  /** Each call is a request of its own, unless `key` names one (null: none is sent). */
   const restricting = (
     days: number | null,
     who: TestUser = member,
     extra: Record<string, unknown> = {},
     by: TestUser = admin,
+    key: string | null = randomUUID(),
   ) =>
-    send(
+    call(
+      'POST',
       `/admin/moderation/users/${who.id}/account-restriction`,
       { reason: 'multi_account', note: NOTE, days, ...extra },
       by,
+      key === null ? {} : { 'idempotency-key': key },
     );
   /** The restriction `admin` puts in force. */
   const restrict = async (
@@ -210,6 +221,9 @@ describe.skipIf(!hasTestInfra)('/api/v1 account restriction (integration)', () =
       .select()
       .from(schema.moderationActions)
       .where(eq(schema.moderationActions.type, 'account_restriction'));
+  /** The member's inbox (#53), newest first. */
+  const inboxOf = async (who: TestUser) =>
+    notificationSchema.array().parse(dataOf<Notification[]>(await read('/me/notifications', who)));
 
   describe('one admin’s restriction', () => {
     it('is in force at once, recording who, why and when', async () => {
@@ -277,6 +291,99 @@ describe.skipIf(!hasTestInfra)('/api/v1 account restriction (integration)', () =
       const [unchanged] = await accountActions();
       expect(unchanged).toMatchObject({ cancelledAt: null, endsAt: new Date(onAdmin.endsAt!) });
       expect(await t.db.select().from(schema.restrictionEndChanges)).toEqual([]);
+    });
+
+    it.each(['restrict', 'shorten', 'lift', 'cancel'] as const)(
+      'is refused to %s once the admin’s role is revoked, though the guard passed before that',
+      async (kind) => {
+        const standing = kind === 'restrict' ? null : await restrict(7);
+        const before = { actions: await accountActions(), inbox: await inboxOf(member) };
+        const observer = await t.db.$client.connect();
+        try {
+          let asked: Promise<Res> | undefined;
+          await t.db.transaction(async (tx) => {
+            await lockAdminRoles(tx, 'exclusive');
+            await tx
+              .update(schema.profiles)
+              .set({ role: 'user' })
+              .where(eq(schema.profiles.userId, admin.id));
+            asked =
+              standing === null
+                ? restricting(7)
+                : changing(
+                    standing.id,
+                    kind as 'shorten',
+                    kind === 'shorten'
+                      ? { endsAt: new Date(Date.now() + DAY_MS).toISOString() }
+                      : {},
+                  );
+            await waitForLockWaiter(observer, 'the write behind the revocation');
+          });
+          errorOf(await asked!, 403, 'FORBIDDEN');
+        } finally {
+          observer.release();
+        }
+        expect({ actions: await accountActions(), inbox: await inboxOf(member) }).toEqual(before);
+      },
+    );
+
+    it('asks the role again at every attempt: revoked between two of them, nothing is restricted', async () => {
+      const lock = vi
+        .spyOn(t.app.get(ModerationService), 'lockProfile')
+        .mockImplementationOnce(async () => {
+          await t.db
+            .update(schema.profiles)
+            .set({ role: 'user' })
+            .where(eq(schema.profiles.userId, admin.id));
+          throw new TransactionBusyError();
+        });
+      errorOf(await restricting(7), 403, 'FORBIDDEN');
+      expect(lock).toHaveBeenCalledOnce();
+      lock.mockRestore();
+      expect(await accountActions()).toEqual([]);
+    });
+
+    it('restricts once per request id: a repeat answers the restriction it made, a new id gives another', async () => {
+      const key = randomUUID();
+      const extra = { subject: { type: 'post', postId: post.id }, memo: '메모' };
+      const ask = (days = 7, who = member, more = {}, by = admin) =>
+        restricting(days, who, { ...extra, ...more }, by, key);
+      errorOf(await restricting(7, member, {}, admin, null), 400, 'VALIDATION_ERROR');
+      // The answer to a send may be lost: the same one again, and at the same time.
+      const [first, twin] = (await Promise.all([ask(), ask()])).map(actionOf);
+      expect(twin).toEqual(first);
+      expect(actionOf(await ask())).toEqual(first);
+      expect(await accountActions()).toHaveLength(1);
+      expect(await audits('moderation_account_restriction')).toHaveLength(1);
+      expect(await inboxOf(member)).toHaveLength(1);
+      // The id is spent on those terms and that member.
+      for (const res of [
+        await ask(30),
+        await ask(7, member, { memo: null }),
+        await ask(7, member, { subject: null }),
+        await ask(7, other, { subject: null }),
+      ])
+        errorOf(res, 409, 'DUPLICATE_REQUEST');
+      // Lifted since: the answer is the restriction as it stands, not a new one.
+      const lifted = await change(first!.id, 'lift');
+      expect(actionOf(await ask())).toEqual(lifted);
+      expect(await accountActions()).toHaveLength(1);
+      // Another id, or another admin's same one, is another restriction.
+      const again = await restrict(7, member, extra);
+      const theirs = actionOf(await ask(7, member, {}, second));
+      expect(new Set([first!.id, again.id, theirs.id]).size).toBe(3);
+      expect(await accountActions()).toHaveLength(3);
+    });
+
+    it('takes one of two members restricted at once under one request id', async () => {
+      const key = randomUUID();
+      const answers = await Promise.all(
+        [member, other].map((who) => restricting(7, who, {}, admin, key)),
+      );
+      const refused = answers.filter((res) => res.statusCode !== 200);
+      expect(refused).toHaveLength(1);
+      errorOf(refused[0]!, 409, 'DUPLICATE_REQUEST');
+      expect(await accountActions()).toHaveLength(1);
     });
 
     it('takes the terms and the owner’s reasons with an explanation always', async () => {
@@ -1070,11 +1177,6 @@ describe.skipIf(!hasTestInfra)('/api/v1 account restriction (integration)', () =
         ]);
     };
 
-    /** The member's inbox (#53), newest first: its 거래 notices (#134). */
-    const inboxOf = async (who: TestUser) =>
-      notificationSchema
-        .array()
-        .parse(dataOf<Notification[]>(await read('/me/notifications', who)));
     /** The `user:notification` signals published from here on (#134), as [account, ts]. */
     const signals = () => {
       const spy = vi.spyOn(t.app.get(MarketPublisher), 'publishUser');

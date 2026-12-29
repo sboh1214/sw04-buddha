@@ -13,6 +13,7 @@ const listed: SignupAllowlist = {
     { id: ENTRY_B, createdAt: '2026-11-26T00:00:00.000Z' },
   ],
   summary: { entryCount: 2, outsideVerifiedMembers: 0, outsideVerifiedAdmins: 2 },
+  revision: 'a'.repeat(64),
 };
 
 const draw = (allowlist: SignupAllowlist, operatorId?: string) =>
@@ -31,7 +32,10 @@ describe('가입 허용 목록 screen (#330, ADR-0174)', () => {
     expect(byTestId(html, 'signup-allowlist-outside-hint')?.text).toBe(
       copy.adminSignupAllowlistOutsideHint,
     );
-    const empty = draw({ entries: [], summary: { ...listed.summary, entryCount: 0 } }, 'admin-a');
+    const empty = draw(
+      { ...listed, entries: [], summary: { ...listed.summary, entryCount: 0 } },
+      'admin-a',
+    );
     expect(byTestId(empty, 'signup-allowlist-status')?.text).toBe(copy.adminSignupAllowlistOff);
     expect(byTestId(empty, 'signup-allowlist-entries-empty')).toBeDefined();
     // Anyone may sign up while no list applies: members outside it are no reason for a reset.

@@ -15,7 +15,8 @@ import { phoneSchema } from './phone-verification.js';
  *   one by one (I2): only the clear empties the list, because an empty list opens the signup to
  *   everyone.
  * - The clear (330-2) takes one admin, a reason and the typed confirmation, and deletes every entry
- *   at once (330-4: the numbers go when the list is cleared at public launch).
+ *   at once (330-4: the numbers go when the list is cleared at public launch). It names the list the
+ *   admin saw (`revision`), so a late repeat never empties a list filled since.
  * - Stored as the keyed hash of the number (330-8, ADR-0071): the screen shows an entry's id and
  *   when it was added, and the admin records name entry ids and counts — never a number.
  * - The confirmation refuses a number off a non-empty list after its code matched (330-5,
@@ -36,9 +37,10 @@ export const SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION = '목록 비우기';
 /**
  * Why a write of the list is refused (SIGNUP_ALLOWLIST_NOT_ALLOWED, 409, `details.reason`):
  * - `last_entry`: a removal of the list's one entry — only the clear empties it (I2);
- * - `empty`: a clear of a list with no entry.
+ * - `empty`: a clear of a list with no entry;
+ * - `stale`: a clear of a list that is not the one the admin saw (`expectedRevision`).
  */
-export const SIGNUP_ALLOWLIST_REFUSALS = ['last_entry', 'empty'] as const;
+export const SIGNUP_ALLOWLIST_REFUSALS = ['last_entry', 'empty', 'stale'] as const;
 export type SignupAllowlistRefusal = (typeof SIGNUP_ALLOWLIST_REFUSALS)[number];
 export const signupAllowlistNotAllowedDetailsSchema = z.object({
   reason: z.enum(SIGNUP_ALLOWLIST_REFUSALS),
@@ -72,9 +74,15 @@ export const signupAllowlistRemoveBodySchema = expectedAccountBodySchema
   .meta({ id: 'SignupAllowlistRemoveBody' });
 export type SignupAllowlistRemoveBody = z.infer<typeof signupAllowlistRemoveBodySchema>;
 
-/** `POST /admin/signup-allowlist/clear`: the reason and the typed confirmation. */
+/** Which entries a list holds, as one value: another entry, or one fewer, is another revision. */
+const signupAllowlistRevisionSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
+/**
+ * `POST /admin/signup-allowlist/clear`: the list on screen, the reason and the typed confirmation.
+ */
 export const signupAllowlistClearBodySchema = expectedAccountBodySchema
   .extend({
+    expectedRevision: signupAllowlistRevisionSchema,
     reason: approvalReasonSchema,
     confirmation: z.string().trim().pipe(z.literal(SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION)),
   })
@@ -103,11 +111,16 @@ export const signupAllowlistSummarySchema = z
   .meta({ id: 'SignupAllowlistSummary' });
 export type SignupAllowlistSummary = z.infer<typeof signupAllowlistSummarySchema>;
 
-/** `GET /admin/signup-allowlist`, and a write's answer: every entry, newest first, and the summary. */
+/**
+ * `GET /admin/signup-allowlist`, and a write's answer: every entry, newest first, the summary and
+ * the revision.
+ */
 export const signupAllowlistSchema = z
   .object({
     entries: signupAllowlistEntrySchema.array(),
     summary: signupAllowlistSummarySchema,
+    /** What a clear of this list names (`expectedRevision`). */
+    revision: signupAllowlistRevisionSchema,
   })
   .meta({ id: 'SignupAllowlist' });
 export type SignupAllowlist = z.infer<typeof signupAllowlistSchema>;

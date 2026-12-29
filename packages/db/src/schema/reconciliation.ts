@@ -49,6 +49,10 @@ export const reconciliationResults = pgTable(
   (t) => [
     index('reconciliation_results_target_latest_idx').on(t.targetKey, desc(t.id)),
     index('reconciliation_results_checked_idx').on(desc(t.checkedAt), desc(t.id)),
+    // '불일치만 보기': the failures alone, which the index above finds only past every pass.
+    index('reconciliation_results_failed_idx')
+      .on(desc(t.checkedAt), desc(t.id))
+      .where(sql`NOT ${t.passed}`),
     check('reconciliation_results_scope_check', sql`${t.scope} IN ('market','account','supply')`),
     check(
       'reconciliation_results_target_check',

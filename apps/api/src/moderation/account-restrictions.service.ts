@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   cancelLockedOrders,
@@ -8,6 +9,7 @@ import {
   moderationActionNotificationInput,
   notifiedUserIds,
   orderEndNotificationInputs,
+  schema,
   withTransactionRetry,
   TransactionBusyError,
   type Db,
@@ -17,11 +19,24 @@ import {
   type AdminModerationAction,
   type ParsedAccountRestrictionBody,
 } from '@buddha/shared';
+import { and, eq, sql } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
+import { PG_UNIQUE_VIOLATION, isPgError } from '../common/errors/pg-error.js';
 import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
+import { requireAdmin } from '../issues/issue-triage.service.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
 import { ModerationService, refused, type ActionRow } from './moderation.service.js';
+
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+const AUDIT_TYPE = 'moderation_account_restriction';
+
+function requestReused(): AppError {
+  return new AppError('DUPLICATE_REQUEST', {
+    message: 'The Idempotency-Key was used for another restriction',
+  });
+}
 
 /**
  * 계정 제한 (#139; ADR-0069 decision 1 #57-12…#57-15, decision 2 #45-11, decision 3 #37-8, #37-9,
@@ -61,10 +76,15 @@ export class AccountRestrictionService {
    * ADR-0158) and one `moderation_action_taken` of the restriction with its end (#135, ADR-0161) —
    * never who, why nor the memo.
    *
-   * One transaction, its locks in this order: the member's profile FOR UPDATE — every order
-   * (`assertCanTrade`) and every public item write hold or lock it until they commit, so nothing
-   * slips past this commit — then the subject, the order an edit of it takes them in, then the
-   * markets of the member's live orders and the member's Coin accounts in them
+   * One request restricts once: `requestId` sent again (a retry after a lost answer) answers the
+   * action it recorded, as that stands now, and tells nobody again. With another member or other
+   * terms it is DUPLICATE_REQUEST. Another restriction of the same member takes an id of its own.
+   *
+   * One transaction, its locks in this order: the admin roles, shared, under which the operator
+   * must still be an admin (FORBIDDEN), at every attempt; the member's profile FOR UPDATE — every
+   * order (`assertCanTrade`) and every public item write hold or lock it until they commit, so
+   * nothing slips past this commit — then the subject, the order an edit of it takes them in, then
+   * the markets of the member's live orders and the member's Coin accounts in them
    * (`lockAccountOrders`). The markets are not waited for: a decision that holds one may need this
    * profile, so a busy one rolls everything back and the whole transaction is tried again
    * (TRANSACTION_BUSY at worst, nothing kept). The restriction's time is the database clock after
@@ -74,11 +94,16 @@ export class AccountRestrictionService {
   async restrict(
     adminId: string,
     userId: string,
+    requestId: string,
     body: ParsedAccountRestrictionBody,
   ): Promise<AdminModerationAction> {
     const done = await withTransactionRetry(this.db, async (tx) => {
+      await requireAdmin(tx, adminId);
       if (userId === adminId) throw refused('own');
-      await this.moderation.lockOpenProfile(tx, userId);
+      const profile = await this.moderation.lockProfile(tx, userId);
+      const prior = await this.replay(tx, adminId, userId, requestId, body);
+      if (prior) return prior;
+      if (profile.closedAt !== null) throw refused('closed');
       const subject = body.subject;
       const { postId, commentId, target } = await this.moderation.subjectOf(tx, userId, subject);
       const orders = await lockAccountOrders(tx, userId, { wait: 'nowait' });
@@ -92,6 +117,7 @@ export class AccountRestrictionService {
         commentId,
         endsAt,
         memo: body.memo,
+        requestId,
       };
       const { actionId } = await this.moderation.record(
         tx,
@@ -99,7 +125,7 @@ export class AccountRestrictionService {
         row,
         body,
         target,
-        'moderation_account_restriction',
+        AUDIT_TYPE,
         {
           subject,
           days: body.days,
@@ -137,9 +163,40 @@ export class AccountRestrictionService {
           cause: error,
         });
       }
+      // The same id for two members at once: no profile lock puts them in turn.
+      if (isPgError(error, PG_UNIQUE_VIOLATION, 'moderation_actions_request_unique'))
+        throw requestReused();
       throw error;
     });
     await this.publisher.publishBook(done.marketIds, done.at);
     return this.moderation.answered(done, adminId);
+  }
+
+  /**
+   * The restriction `requestId` made, or null; read under the member's profile lock, so that two
+   * sends of one request never both find nothing. What it asked is its audit row's.
+   */
+  private async replay(
+    tx: Tx,
+    adminId: string,
+    userId: string,
+    requestId: string,
+    body: ParsedAccountRestrictionBody,
+  ) {
+    const { adminActions, moderationActions: actions } = schema;
+    const [prior] = await tx
+      .select({ id: actions.id, at: actions.createdAt, payload: adminActions.payload })
+      .from(actions)
+      .innerJoin(
+        adminActions,
+        and(eq(adminActions.type, AUDIT_TYPE), eq(adminActions.targetId, sql`${actions.id}::text`)),
+      )
+      .where(and(eq(actions.createdBy, adminId), eq(actions.requestId, requestId)));
+    if (!prior) return null;
+    const { reason, note, days, subject, memo } = body;
+    const asked = { userId, reason, note, days, subject, memo };
+    if (!Object.entries(asked).every(([k, v]) => isDeepStrictEqual(prior.payload?.[k], v)))
+      throw requestReused();
+    return { id: prior.id, at: prior.at, notified: [], marketIds: [] };
   }
 }

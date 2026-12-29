@@ -169,7 +169,13 @@ describe.skipIf(!hasTestInfra)('관측 지표 (integration)', () => {
     t.app.inject({
       method: 'POST',
       url: `/api/v1${url}`,
-      headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: who.cookie },
+      headers: {
+        origin: ORIGIN,
+        'content-type': 'application/json',
+        cookie: who.cookie,
+        // An account restriction's request id; the other routes read none.
+        'idempotency-key': randomUUID(),
+      },
       payload: JSON.stringify({ expectedAccountId: who.id, ...payload }),
     });
   const order = (who: TestUser, marketId: string, body: Record<string, unknown>) =>

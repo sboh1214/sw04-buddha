@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { lockAdminRoles, lockSignupAllowlist, schema, type Db } from '@buddha/db';
 import {
   type SignupAllowlist,
   type SignupAllowlistAddBody,
   type SignupAllowlistAddResult,
+  type SignupAllowlistClearBody,
   type SignupAllowlistNotAllowedDetails,
   type SignupAllowlistRemoveBody,
 } from '@buddha/shared';
@@ -24,11 +26,18 @@ function signupAllowlistNotAllowed(details: SignupAllowlistNotAllowedDetails): A
   const messages = {
     last_entry: 'The last entry is removed only by a clear of the list',
     empty: 'The list has no entry to clear',
+    stale: 'The list is not the one the request saw',
   } as const satisfies Record<SignupAllowlistNotAllowedDetails['reason'], string>;
   return new AppError('SIGNUP_ALLOWLIST_NOT_ALLOWED', {
     message: messages[details.reason],
     details,
   });
+}
+
+/** The entries as one value. Ids are random and never come back, so no later list has the same. */
+function revisionOf(rows: readonly { id: string }[]): string {
+  const ids = rows.map((row) => row.id).sort();
+  return createHash('sha256').update(ids.join()).digest('hex');
 }
 
 /**
@@ -41,7 +50,8 @@ function signupAllowlistNotAllowed(details: SignupAllowlistNotAllowedDetails): A
  *   entry ids and counts, never a number.
  * - Emptying the list — public launch, which opens the signup to everyone — is one admin's too,
  *   with a reason and the typed confirmation: it deletes every entry at once, recorded as
- *   `signup_allowlist_clear` (330-2, 330-4).
+ *   `signup_allowlist_clear` (330-2, 330-4). It deletes the list it names and no other (`stale`):
+ *   a late repeat of a finished clear leaves a list filled since as it is.
  * - The last entry is never removed one by one (I2: `last_entry`), and every write takes the
  *   list's lock first (`lockSignupAllowlist`, after the admin-roles lock), so two removals of the
  *   last two entries cannot empty it between them: only the clear empties it.
@@ -119,18 +129,21 @@ export class SignupAllowlistService {
     });
   }
 
-  clear(adminId: string, reason: string): Promise<SignupAllowlist> {
+  clear(adminId: string, body: SignupAllowlistClearBody): Promise<SignupAllowlist> {
     return this.db.transaction(async (tx) => {
       await this.currentAdmin(tx, adminId);
       await lockSignupAllowlist(tx);
       const deleted = await tx.delete(entries).returning({ id: entries.id });
       if (deleted.length === 0) throw signupAllowlistNotAllowed({ reason: 'empty' });
+      if (revisionOf(deleted) !== body.expectedRevision) {
+        throw signupAllowlistNotAllowed({ reason: 'stale' });
+      }
       await tx.insert(schema.adminActions).values({
         adminId,
         type: 'signup_allowlist_clear',
         targetType: TARGET,
         targetId: null,
-        payload: { entryCount: deleted.length, reason },
+        payload: { entryCount: deleted.length, reason: body.reason },
       });
       return this.read(tx);
     });
@@ -157,6 +170,7 @@ export class SignupAllowlistService {
     return {
       entries: rows.map((row) => ({ id: row.id, createdAt: row.createdAt.toISOString() })),
       summary: { entryCount: rows.length, outsideVerifiedMembers, outsideVerifiedAdmins },
+      revision: revisionOf(rows),
     };
   }
 

@@ -36,6 +36,7 @@ import {
   type ReleaseSetting,
   type SeedOpeningApproveAnswer,
   type SeedOpeningPrepareAnswer,
+  type SignupAllowlist,
 } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
@@ -133,14 +134,14 @@ describe.skipIf(!hasTestInfra)('one admin alone (integration)', () => {
       reason: REASON,
       settings: items
         .filter((item) => awaitsLaunchValue(item))
-        .map(({ key, updatedAt }) => ({ key, expectedUpdatedAt: updatedAt })),
+        .map(({ key, revision }) => ({ key, expectedRevision: revision })),
     });
     const intake = after.find((item) => item.key === ORDER_ACCEPTING_SETTING.key)!;
     await send('PATCH', `/release-settings/${intake.key}`, {
       status: 'approved',
       value: true,
       reason: REASON,
-      expectedUpdatedAt: intake.updatedAt,
+      expectedRevision: intake.revision,
     });
   }
   const issueTreasury = (amountCoin: string) =>
@@ -285,7 +286,9 @@ describe.skipIf(!hasTestInfra)('one admin alone (integration)', () => {
     const rows = () => t.db.select().from(schema.signupAllowlist);
     await post('/signup-allowlist', { phones: ['01012345678', '01087654321'], reason: REASON });
     expect(await rows()).toHaveLength(2);
+    const { revision } = await get<SignupAllowlist>('/signup-allowlist');
     await post('/signup-allowlist/clear', {
+      expectedRevision: revision,
       reason: REASON,
       confirmation: SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION,
     });
@@ -348,7 +351,7 @@ describe.skipIf(!hasTestInfra)('one admin alone (integration)', () => {
     expect(stopped.status).toBe('undecided');
     await post('/market-makers/resume-all', {
       reason: REASON,
-      expectedUpdatedAt: stopped.updatedAt,
+      expectedRevision: stopped.revision,
     });
     expect((await halt()).status).toBe('approved');
   });
@@ -521,11 +524,12 @@ describe.skipIf(!hasTestInfra)('one admin alone (integration)', () => {
     const user = await member();
     const restrict = async () =>
       (
-        await post<AdminModerationAction>(`/moderation/users/${user.id}/account-restriction`, {
-          reason: 'multi_account',
-          note: '여러 계정으로 같은 시장을 거래함',
-          days: 7,
-        })
+        await send<AdminModerationAction>(
+          'POST',
+          `/moderation/users/${user.id}/account-restriction`,
+          { reason: 'multi_account', note: '여러 계정으로 같은 시장을 거래함', days: 7 },
+          { 'idempotency-key': randomUUID() },
+        )
       ).id;
     const change = (id: string, kind: string, payload: Record<string, unknown> = {}) =>
       post<AdminModerationAction>(`/moderation/actions/${id}/${kind}`, {

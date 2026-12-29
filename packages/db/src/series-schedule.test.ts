@@ -5,7 +5,7 @@ import {
   type SeriesRule,
   type SeriesState,
 } from '@buddha/shared';
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ensureAutomationAccount } from './account-types.js';
 import { readOperationsCounts } from './admin-alerts.js';
@@ -38,7 +38,10 @@ import {
 import { runSeriesSchedule } from './series-schedule.js';
 import { createCategory, createTheme, createUser } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import { waitForLockWaiter } from './test/wait.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
+
+type Tx = Parameters<Parameters<TestDb['db']['transaction']>[0]>[0];
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
@@ -155,6 +158,36 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
       })
       .returning();
     return period!;
+  }
+
+  /** The draft submitted for its review, as ApprovalService.request writes it. */
+  async function submit(tx: Tx, marketId: string) {
+    await lockMarket(tx, marketId);
+    const [draft] = await tx.select().from(markets).where(eq(markets.id, marketId)).for('update');
+    const at = await clockTimestamp(tx);
+    const [request] = await tx
+      .insert(approvalRequests)
+      .values({
+        kind: MARKET_REVIEW_APPROVAL_KIND,
+        targetType: 'market',
+        targetId: marketId,
+        payload: { title: draft!.title },
+        requestedBy: admin,
+        requestReason: MARKET_REVIEW_REQUEST_REASON,
+        requestedAt: at,
+      })
+      .returning();
+    const approvalId = request!.id;
+    await transitionMarket(tx, {
+      marketId,
+      from: 'draft',
+      to: 'review',
+      type: 'submitted',
+      actorId: admin,
+      at,
+      payload: { approvalId },
+    });
+    return { at, approvalId };
   }
 
   async function readPeriod(id: string) {
@@ -336,6 +369,22 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
     expect(await t.db.select().from(results)).toHaveLength(3);
   });
 
+  it('counts a draft submitted during the count once, as the draft or as the review', async () => {
+    await ensureAutomationAccount(t.db);
+    const period = await occurrence((await template()).id);
+    await runSeriesSchedule(t.db, slot);
+    const marketId = (await readPeriod(period.id)).marketId!;
+    let counted: ReturnType<typeof readOperationsCounts> | undefined;
+    await t.db.transaction(async (tx) => {
+      // The count of the submitted reviews waits here until the submission has committed.
+      await tx.execute(sql`LOCK TABLE approval_requests IN ACCESS EXCLUSIVE MODE`);
+      await submit(tx, marketId);
+      counted = readOperationsCounts(t.db);
+      await waitForLockWaiter(t.db.$client, 'the count behind the submission');
+    });
+    expect(await counted).toEqual({ drafts: 0, reviews: 1 });
+  });
+
   it('never regenerates a linked draft after a real review rejection', async () => {
     await ensureAutomationAccount(t.db);
     const period = await occurrence((await template()).id);
@@ -343,31 +392,7 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
     const marketId = (await readPeriod(period.id)).marketId!;
     expect(await readOperationsCounts(t.db)).toEqual({ drafts: 1, reviews: 0 });
     await t.db.transaction(async (tx) => {
-      await lockMarket(tx, marketId);
-      const [draft] = await tx.select().from(markets).where(eq(markets.id, marketId)).for('update');
-      const at = await clockTimestamp(tx);
-      const [request] = await tx
-        .insert(approvalRequests)
-        .values({
-          kind: MARKET_REVIEW_APPROVAL_KIND,
-          targetType: 'market',
-          targetId: marketId,
-          payload: { title: draft!.title },
-          requestedBy: admin,
-          requestReason: MARKET_REVIEW_REQUEST_REASON,
-          requestedAt: at,
-        })
-        .returning();
-      const approvalId = request!.id;
-      await transitionMarket(tx, {
-        marketId,
-        from: 'draft',
-        to: 'review',
-        type: 'submitted',
-        actorId: admin,
-        at,
-        payload: { approvalId },
-      });
+      const { at, approvalId } = await submit(tx, marketId);
       expect(await readOperationsCounts(tx)).toEqual({ drafts: 0, reviews: 1 });
       const decidedAt = new Date(at.getTime() + 1);
       await tx

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { eq, sql } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import { orderBookOf, quoteOrder, RECONCILIATION_SYSTEM_PAUSE_NOTE } from '@buddha/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeMarketAtClose } from './market-close.js';
@@ -1072,6 +1072,40 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     expect(await selectDueMarketReconciliationIds(t.db)).toEqual([first.market.id]);
     const third = await createMarket(t.db);
     expect(await selectDueMarketReconciliationIds(t.db, { limit: 1 })).toEqual([third.id]);
+  });
+
+  it('finds the latest failures without passing over the passes', async () => {
+    const base = Date.now();
+    await t.db.insert(reconciliationResults).values(
+      Array.from({ length: 400 }, (_, index): typeof reconciliationResults.$inferInsert => ({
+        scope: 'supply',
+        targetKey: 'supply',
+        source: 'scheduled',
+        passed: index % 100 !== 0,
+        checkedAt: new Date(base + index),
+        ledgerCursor: 0,
+        findings:
+          index % 100 === 0 ? [{ code: 'account_balance', expected: '1', actual: '0' }] : [],
+        facts: {},
+      })),
+    );
+    await t.asOwner('ANALYZE reconciliation_results');
+    // As ReconciliationService.listResults asks. A table this small would be scanned whole, or
+    // read through a bitmap and sorted, so the planner is told not to.
+    const { rows } = await t.db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL enable_seqscan = off`);
+      await tx.execute(sql`SET LOCAL enable_bitmapscan = off`);
+      const query = tx
+        .select()
+        .from(reconciliationResults)
+        .where(eq(reconciliationResults.passed, false))
+        .orderBy(desc(reconciliationResults.checkedAt), desc(reconciliationResults.id))
+        .limit(21);
+      return tx.execute<{ 'QUERY PLAN': string }>(sql`EXPLAIN ${query.getSQL()}`);
+    });
+    const plan = rows.map((row) => row['QUERY PLAN']).join('\n');
+    expect(plan).toMatch(/Index Scan using reconciliation_results_failed_idx/);
+    expect(plan).not.toMatch(/Sort|Filter/);
   });
 
   it('serializes a new order behind an account audit and rejects it after hold commit', async () => {

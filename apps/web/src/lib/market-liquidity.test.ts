@@ -48,6 +48,7 @@ describe('관리자 유동성 설정', () => {
         status: 'undecided',
         value: null,
         updatedAt: null,
+        revision: 'unset',
         updatedBy: null,
         launchValue: null,
       }),

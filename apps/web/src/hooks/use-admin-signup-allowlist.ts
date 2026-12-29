@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, isApiError, isForAnotherAccount, type SignupAllowlist, unwrap } from '@/lib/api';
 import { useSession } from '@/lib/use-session';
+import { immediateMakerWrite } from './use-market-maker-controls';
 
 /**
  * 가입 허용 목록 (#330, ADR-0174). Under the `admin` root (`PRIVATE_QUERY_ROOTS`): the list and its
@@ -48,35 +49,46 @@ interface Operator {
   expectedAccountId: string;
 }
 
-/** `POST /admin/signup-allowlist`: numbers (digits or as typed), one reason. */
+/**
+ * The writes. Each is confirmed for the list on screen, so none is sent later than it was
+ * confirmed: with the connection lost it is refused at once (`immediateMakerWrite`).
+ */
+export const signupAllowlistWrites = {
+  /** `POST /admin/signup-allowlist`: numbers (digits or as typed), one reason. */
+  add: immediateMakerWrite(
+    async (body: Operator & { phones: string[]; reason: string }) =>
+      unwrap(await api.POST('/api/v1/admin/signup-allowlist', { body })).data,
+  ),
+  /** `POST /admin/signup-allowlist/remove`: one number, with a reason — never the last. */
+  remove: immediateMakerWrite(
+    async (body: Operator & { phone: string; reason: string }) =>
+      unwrap(await api.POST('/api/v1/admin/signup-allowlist/remove', { body })).data,
+  ),
+  /**
+   * `POST /admin/signup-allowlist/clear`: every entry of the list on screen (`expectedRevision`)
+   * goes, with a reason and the typed phrase.
+   */
+  clear: immediateMakerWrite(
+    async (body: Operator & { expectedRevision: string; reason: string; confirmation: string }) =>
+      unwrap(await api.POST('/api/v1/admin/signup-allowlist/clear', { body })).data,
+  ),
+};
+
 export function useAddSignupAllowlist() {
   const { settle, onError } = useAllowlistWrite();
   return useMutation({
-    mutationFn: async (body: Operator & { phones: string[]; reason: string }) =>
-      unwrap(await api.POST('/api/v1/admin/signup-allowlist', { body })).data,
+    ...signupAllowlistWrites.add,
     onSuccess: (result) => settle(result.allowlist),
     onError,
   });
 }
 
-/** `POST /admin/signup-allowlist/remove`: one number, with a reason — never the last. */
 export function useRemoveSignupAllowlist() {
   const { settle, onError } = useAllowlistWrite();
-  return useMutation({
-    mutationFn: async (body: Operator & { phone: string; reason: string }) =>
-      unwrap(await api.POST('/api/v1/admin/signup-allowlist/remove', { body })).data,
-    onSuccess: settle,
-    onError,
-  });
+  return useMutation({ ...signupAllowlistWrites.remove, onSuccess: settle, onError });
 }
 
-/** `POST /admin/signup-allowlist/clear`: every entry goes, with a reason and the typed phrase. */
 export function useClearSignupAllowlist() {
   const { settle, onError } = useAllowlistWrite();
-  return useMutation({
-    mutationFn: async (body: Operator & { reason: string; confirmation: string }) =>
-      unwrap(await api.POST('/api/v1/admin/signup-allowlist/clear', { body })).data,
-    onSuccess: settle,
-    onError,
-  });
+  return useMutation({ ...signupAllowlistWrites.clear, onSuccess: settle, onError });
 }

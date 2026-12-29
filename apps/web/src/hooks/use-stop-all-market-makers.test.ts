@@ -200,7 +200,7 @@ describe('global market maker stop (#422)', () => {
 });
 
 describe('global market maker restart', () => {
-  const restart = { ...body, expectedUpdatedAt: '2026-12-23T00:00:00.000Z' };
+  const restart = { ...body, expectedRevision: '2026-12-23T00:00:00.000Z/1' };
   const resumed = { haltAtBp: 9000, status: 'approved' as const, undecided: [] };
 
   it('sends the stop on screen once and keeps the server receipt', async () => {

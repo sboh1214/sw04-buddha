@@ -56,6 +56,7 @@ function item(overrides: Partial<ReleaseSetting> = {}): ReleaseSetting {
     status: 'undecided',
     value: null,
     updatedAt: null,
+    revision: 'unset',
     updatedBy: null,
     launchValue: null,
     ...overrides,
@@ -197,7 +198,7 @@ describe('value input', () => {
         value: '',
         reason: '승인',
         expectedAccountId: 'admin-1',
-        expectedUpdatedAt: null,
+        expectedRevision: 'unset',
       },
     );
     expect(releaseSettingFormUnchanged(values, empty)).toBe(true);
@@ -243,20 +244,20 @@ describe('releaseSettingFormSchema', () => {
 
 describe('toReleaseSettingChangeBody', () => {
   it('names the revision the dialog opened on, whichever item and status it is', () => {
-    for (const updatedAt of [null, UPDATED_AT])
+    for (const revision of ['unset', `${UPDATED_AT}/2`])
       for (const status of ['test', 'approved', 'undecided'] as const)
         expect(
           toReleaseSettingChangeBody(
             { status, value: '30', reason: '검토' },
-            item({ updatedAt }),
+            item({ revision }),
             'admin-1',
           ),
-        ).toMatchObject({ status, expectedUpdatedAt: updatedAt });
+        ).toMatchObject({ status, expectedRevision: revision });
   });
 
   it('sends no value while 미정, and the parsed value otherwise — as the admin on screen', () => {
     // ADR-0092: every change names the admin on screen, which the server checks.
-    const account = { expectedAccountId: 'admin-1', expectedUpdatedAt: null };
+    const account = { expectedAccountId: 'admin-1', expectedRevision: 'unset' };
     expect(
       toReleaseSettingChangeBody(
         { status: 'undecided', value: '24', reason: '보류' },
@@ -363,6 +364,13 @@ describe('releaseSettingChangeRefusal', () => {
     expect(
       releaseSettingChangeRefusal(apiError(409, 'RELEASE_SETTING_NOT_ALLOWED', { reason })),
     ).toEqual({ toast, tone: 'error', keepDialog: false });
+  });
+  it('asks to try again and keeps the dialog when the server was busy', () => {
+    expect(releaseSettingChangeRefusal(apiError(409, 'TRANSACTION_BUSY'))).toEqual({
+      toast: copy.errTransactionBusy,
+      tone: 'error',
+      keepDialog: true,
+    });
   });
   it('puts a refused reason or value under its field', () => {
     expect(
@@ -482,7 +490,12 @@ describe('launch values', () => {
     item({ key: 'none' }),
     item({ key: 'in-force', status: 'approved', value: 5, launchValue: 5 }),
     item({ key: 'decided', status: 'test', value: 3, launchValue: 10, updatedAt: UPDATED_AT }),
-    item({ key: 'cleared', launchValue: false, updatedAt: UPDATED_AT }),
+    item({
+      key: 'cleared',
+      launchValue: false,
+      updatedAt: UPDATED_AT,
+      revision: UPDATED_AT,
+    }),
   ];
 
   it('sets every 미정 item that has a launch value and leaves the others 미정', () => {
@@ -499,8 +512,8 @@ describe('launch values', () => {
       reason: '출시 준비',
       expectedAccountId: 'admin-1',
       settings: [
-        { key: 'awaits', expectedUpdatedAt: null },
-        { key: 'cleared', expectedUpdatedAt: UPDATED_AT },
+        { key: 'awaits', expectedRevision: 'unset' },
+        { key: 'cleared', expectedRevision: UPDATED_AT },
       ],
     });
   });

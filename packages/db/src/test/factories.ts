@@ -2058,6 +2058,7 @@ export async function createModerationAction(db: Db, input: CreateModerationActi
         reason: input.reason ?? 'spam',
         note: input.note ?? (type === 'account_restriction' ? '계정 제한 설명' : null),
         memo: input.memo ?? null,
+        requestId: type === 'account_restriction' ? randomUUID() : null,
         createdBy: input.createdBy,
         ...(input.createdAt === undefined ? {} : { createdAt: input.createdAt }),
         endsAt: input.endsAt ?? null,

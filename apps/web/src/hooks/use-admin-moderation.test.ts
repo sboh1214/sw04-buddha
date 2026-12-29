@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '@/lib/api';
+import { IdempotencyKeys } from '@/lib/idempotency';
 import {
   ADMIN_ACTIONS_KEY,
   ADMIN_MODERATION_KEY,
@@ -18,6 +19,7 @@ import {
   adminReportQueueInfiniteQueryOptions,
   adminUserModerationQueryOptions,
   moderationOptions,
+  restrictAccount,
 } from './use-admin-moderation';
 
 /**
@@ -179,9 +181,71 @@ describe('the operators’ actions', () => {
       await mutationFn({ kind: 'account-restrict', userId: USER, body });
       expect(post).toHaveBeenLastCalledWith(
         '/api/v1/admin/moderation/users/{userId}/account-restriction',
-        { params: { path: { userId: USER } }, body },
+        {
+          params: {
+            path: { userId: USER },
+            header: { 'Idempotency-Key': expect.any(String) as string },
+          },
+          body,
+        },
       );
     }
+  });
+
+  it('restrict an account under one request id until the server judged that request', async () => {
+    const stored = new Map<string, string>();
+    const storage = {
+      getItem: (name: string) => stored.get(name) ?? null,
+      setItem: (name: string, value: string) => void stored.set(name, value),
+      removeItem: (name: string) => void stored.delete(name),
+    };
+    const post = vi.spyOn(api, 'POST');
+    /** A new handle each time, as a dialog opened again or a reloaded page has. */
+    const send = (userId = USER, days: 7 | 30 = 7) => {
+      const by = 'admin-1';
+      const note = '같은 사람의 계정 여럿';
+      return restrictAccount(
+        userId,
+        { reason: 'multi_account', note, days, subject: null, memo: null, expectedAccountId: by },
+        new IdempotencyKeys(by, storage, 'account-restriction-key'),
+      );
+    };
+    const keys = () =>
+      post.mock.calls.map(
+        (call) =>
+          (call[1] as { params: { header: Record<string, string> } }).params.header[
+            'Idempotency-Key'
+          ],
+      );
+    const refusal = (status: number, code: string) =>
+      ({
+        error: { error: { code, message: '' } },
+        response: new Response(null, { status }),
+      }) as never;
+
+    post.mockRejectedValueOnce(new TypeError('fetch failed'));
+    await expect(send()).rejects.toThrow('fetch failed');
+    // Neither says whether the first send restricted.
+    for (const [status, code] of [
+      [503, 'INTERNAL'],
+      [409, 'TRANSACTION_BUSY'],
+    ] as const) {
+      post.mockResolvedValueOnce(refusal(status, code));
+      await expect(send()).rejects.toMatchObject({ code });
+    }
+    // Another member's restriction is another request.
+    post.mockResolvedValueOnce(answer({}));
+    await send('another-member');
+    // Other terms under the spent id: it had restricted, and the next one is new.
+    post.mockResolvedValueOnce(refusal(409, 'DUPLICATE_REQUEST'));
+    await expect(send(USER, 30)).rejects.toMatchObject({ code: 'DUPLICATE_REQUEST' });
+    for (let sent = 0; sent < 2; sent += 1) {
+      post.mockResolvedValueOnce(answer({}));
+      await send(USER, 30);
+    }
+    const [first, second, third, other, fifth, sixth, seventh] = keys();
+    expect([second, third, fifth]).toEqual([first, first, first]);
+    expect(new Set([first, other, sixth, seventh]).size).toBe(4);
   });
 
   it('re-read the whole area on an answer and on a refusal, never on a lost request', async () => {

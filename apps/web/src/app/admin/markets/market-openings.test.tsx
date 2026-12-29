@@ -201,6 +201,7 @@ const intake: ReleaseSetting = {
   unit: null,
   status: 'approved',
   updatedAt: now,
+  revision: now,
   updatedBy: null,
   launchValue: null,
 };
@@ -315,7 +316,7 @@ describe('market emergency controls (#429)', () => {
       const values = schema.parse({ ...form, reason: ' 긴급 중단 ' });
       expect(toReleaseSettingChangeBody(values, item, operator)).toEqual({
         expectedAccountId: operator,
-        expectedUpdatedAt: now,
+        expectedRevision: now,
         status,
         value: false,
         reason: '긴급 중단',

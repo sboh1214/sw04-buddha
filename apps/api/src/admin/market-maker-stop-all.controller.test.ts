@@ -18,6 +18,7 @@ import {
 import {
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_REQUIRED_SETTINGS,
+  awaitsLaunchValue,
   resumeAllMarketMakersResultSchema,
   stopAllMarketMakersResultSchema,
 } from '@buddha/shared';
@@ -106,6 +107,9 @@ describe.skipIf(!hasTestInfra)('global market maker stop and restart (#422)', ()
     (
       await t.db.select().from(schema.releaseSettings).where(eq(schema.releaseSettings.key, key))
     )[0];
+  /** The halt ratio's revision, as the screen reads it. */
+  const revision = async () =>
+    (await t.app.get(ReleaseSettingsService).list()).find((item) => item.key === key)!.revision;
   const order = async (id: string) =>
     (await t.db.select().from(schema.orders).where(eq(schema.orders.id, id)))[0];
   async function postOrder(marketId: string, ownerId: string) {
@@ -124,7 +128,7 @@ describe.skipIf(!hasTestInfra)('global market maker stop and restart (#422)', ()
       payload: {
         expectedAccountId: who.id,
         reason: '  원인 해결  ',
-        expectedUpdatedAt: (await halt())?.updatedAt.toISOString() ?? null,
+        expectedRevision: await revision(),
         ...overrides,
       },
     });
@@ -353,17 +357,62 @@ describe.skipIf(!hasTestInfra)('global market maker stop and restart (#422)', ()
     };
     refusedWith(await resume(), 'not_stopped');
     await stopped();
-    const seen = (await halt())!.updatedAt.toISOString();
+    const seen = await revision();
     expect((await resume()).statusCode).toBe(200);
     // The second click finds the bots on.
-    refusedWith(await resume({ expectedUpdatedAt: seen }), 'not_stopped');
+    refusedWith(await resume({ expectedRevision: seen }), 'not_stopped');
     // Another stop since: an old screen does not undo it.
     await stopped();
     const before = { halt: await halt(), changes: await changes() };
-    refusedWith(await resume({ expectedUpdatedAt: seen }), 'stale');
-    refusedWith(await resume({ expectedUpdatedAt: null }), 'stale');
+    refusedWith(await resume({ expectedRevision: seen }), 'stale');
+    refusedWith(await resume({ expectedRevision: 'unset' }), 'stale');
     expect({ halt: await halt(), changes: await changes() }).toEqual(before);
     expect(await actions('market_maker_resume_all')).toHaveLength(1);
+  });
+
+  it('ends no stop of bots already stopped that the screen has not shown', async () => {
+    const second = await makeAdmin();
+    const settings = t.app.get(ReleaseSettingsService);
+    const launch = MARKET_MAKER_HALT_AT_BP_SETTING.launch;
+    // With no ratio ever decided, then with one: the second stop changes no setting either way.
+    for (const decided of [false, true]) {
+      if (decided)
+        await setReleaseSetting(t.db, { key, status: 'approved', value: 9_000, adminId: admin.id });
+      await stopped();
+      const seen = await revision();
+      const again = await stop({ reason: '다른 원인' }, second);
+      expect(again.statusCode, again.body).toBe(200);
+      const before = { halt: await halt(), changes: await changes() };
+      const refused = await resume({ expectedRevision: seen });
+      expect(refused.statusCode, refused.body).toBe(409);
+      expect(refused.json()).toMatchObject({ error: { details: { reason: 'stale' } } });
+      // The other ways to a ratio in force: the item's own change, and the launch values.
+      const stale = { code: 'RELEASE_SETTING_NOT_ALLOWED', details: { reason: 'stale' } };
+      const reason = '이전 화면';
+      await expect(
+        settings.change(admin.id, key, {
+          status: 'approved',
+          value: 9_000,
+          reason,
+          expectedRevision: seen,
+        }),
+      ).rejects.toMatchObject(stale);
+      const waiting = (await settings.list())
+        .filter((item) => awaitsLaunchValue(item))
+        .map((item) => ({ key: item.key, expectedRevision: item.revision }));
+      expect(waiting.map((item) => item.key)).toContain(key);
+      await expect(
+        settings.applyLaunchValues(admin.id, {
+          reason,
+          settings: waiting.map((item) =>
+            item.key === key ? { key, expectedRevision: seen } : item,
+          ),
+        }),
+      ).rejects.toMatchObject(stale);
+      expect({ halt: await halt(), changes: await changes() }).toEqual(before);
+      // Once the screen shows the last stop, it ends.
+      expect(await resumed()).toMatchObject({ haltAtBp: decided ? 9_000 : launch });
+    }
   });
 
   it('restarts once when two admins do it together', async () => {
@@ -384,7 +433,7 @@ describe.skipIf(!hasTestInfra)('global market maker stop and restart (#422)', ()
       { expectedAccountId: undefined },
       { reason: undefined },
       { reason: '  ' },
-      { expectedUpdatedAt: undefined },
+      { expectedRevision: undefined },
       { value: 9_000 },
     ])
       expect((await resume(overrides)).statusCode).toBe(400);

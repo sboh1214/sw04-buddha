@@ -32,7 +32,7 @@
 
 시험 전에 한 번, 시드 관리자로 돈다. 두 번 돌아도 안전하다.
 
-- 출시 설정을 `changeReleaseSettingAs`(`helpers.ts`)로 넣는다: 이의 기간 1분, 시작 지급 1,000,000 Coin, 재지급 여섯, 주문 접수 셋, 봇 설정(`market-maker-setup.ts`). 미정인 값만 넣고 이미 있는 값은 두며, 스펙은 그 DB의 값을 읽어 쓴다. Claude 초안 생성은 끄고 관리자 알림은 켠다. 도우미는 읽은 판(`expectedUpdatedAt`)을 대어 보내고, 거절되면 다시 읽어 값이 들어 있으면 통과한다.
+- 출시 설정을 `changeReleaseSettingAs`(`helpers.ts`)로 넣는다: 이의 기간 1분, 시작 지급 1,000,000 Coin, 재지급 여섯, 주문 접수 셋, 봇 설정(`market-maker-setup.ts`). 미정인 값만 넣고 이미 있는 값은 두며, 스펙은 그 DB의 값을 읽어 쓴다. Claude 초안 생성은 끄고 관리자 알림은 켠다. 도우미는 읽은 판(`expectedRevision`)을 대어 보내고, 거절되면 다시 읽어 값이 들어 있으면 통과한다.
 - 보존기간(`retention.*`)과 가격 변동 알림의 두 값(`price_alert.*`)은 넣지 않는다. 승인된 보존기간이 있으면 워커가 스펙이 쓴 기록을 지운다.
 - 시드 카테고리 다섯에는 하위가 없으므로 상위 'E2E 분류'와 하위 'E2E 하위'(`E2E_TREE`)를 관리자 API로 만들어 맨 뒤에 둔다(`ensureCategoryTree`). 하위를 고르는 `proposals`·`onboarding`·`profile` 스펙이 쓰고, 하위에 시장을 두는 `home`·`seed-categories` 스펙은 `e2eTreePosition`으로 그 자리를 읽는다.
 - 시드 관리자의 시작 지급이 끝나기를 기다리고, 시험 시장의 근거가 될 날짜 있는 자료 하나를 넣는다(`seedEvidence`).

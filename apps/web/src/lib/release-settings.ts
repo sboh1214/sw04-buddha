@@ -215,14 +215,14 @@ export function releaseSettingFormDefaults(item: ReleaseSetting): ReleaseSetting
  */
 export function toReleaseSettingChangeBody(
   values: ReleaseSettingFormValues,
-  item: Pick<ReleaseSetting, 'valueSchema' | 'updatedAt'>,
+  item: Pick<ReleaseSetting, 'valueSchema' | 'revision'>,
   operatorId: string,
 ): ReleaseSettingChangeBody {
   const body = {
     status: values.status,
     reason: values.reason,
     expectedAccountId: operatorId,
-    expectedUpdatedAt: item.updatedAt,
+    expectedRevision: item.revision,
   };
   if (values.status === 'undecided') return body;
   const parsed = parseReleaseSettingValueText(values.value, item.valueSchema);
@@ -266,8 +266,8 @@ const REFUSAL_MESSAGE: Readonly<Record<ReleaseSettingRefusal, string>> = {
  * - `toast`: anything else, with its `tone` — `info` for a change the API found unchanged
  *   (another admin made it first, or the item's schema made the value the stored one: the item
  *   already is what the admin asked for), `error` otherwise. `keepDialog` only when the request
- *   never came back (nothing was decided, so the admin may send it again); an answer from the API
- *   closes it, and the list is refreshed to what the server now holds — the cookie of another
+ *   never came back or found the server busy (nothing was decided, so the admin may send it
+ *   again); another answer from the API closes it, and the list is refreshed to what the server now holds — the cookie of another
  *   account too (`copy.sessionChanged`: nothing was changed, and the session is asked again,
  *   whose reset reads everything — ADR-0092).
  */
@@ -300,6 +300,9 @@ export function releaseSettingChangeRefusal(error: unknown): ReleaseSettingChang
       tone: 'error',
       keepDialog: false,
     };
+  }
+  if (isApiError(error, 'TRANSACTION_BUSY')) {
+    return { toast: copy.errTransactionBusy, tone: 'error', keepDialog: true };
   }
   if (isApiError(error, 'UNAUTHENTICATED')) {
     return { toast: copy.errUnauthenticated, tone: 'error', keepDialog: false };
@@ -379,13 +382,13 @@ export function launchValuePlan<T extends Pick<ReleaseSetting, 'status' | 'launc
 
 /** The request: exactly the items the dialog lists, each at the revision it was read at. */
 export function toApplyLaunchValuesBody(
-  applied: readonly Pick<ReleaseSetting, 'key' | 'updatedAt'>[],
+  applied: readonly Pick<ReleaseSetting, 'key' | 'revision'>[],
   reason: string,
   operatorId: string,
 ): ApplyLaunchValuesBody {
   return {
     reason: reason.trim(),
     expectedAccountId: operatorId,
-    settings: applied.map(({ key, updatedAt }) => ({ key, expectedUpdatedAt: updatedAt })),
+    settings: applied.map(({ key, revision }) => ({ key, expectedRevision: revision })),
   };
 }

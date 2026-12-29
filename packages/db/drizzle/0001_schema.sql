@@ -735,6 +735,7 @@ CREATE TABLE "moderation_actions" (
 	"reason" "report_reason" NOT NULL,
 	"note" varchar(500),
 	"memo" varchar(500),
+	"request_id" text,
 	"created_by" text NOT NULL,
 	"created_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
 	"ends_at" timestamp (3) with time zone,
@@ -748,6 +749,7 @@ CREATE TABLE "moderation_actions" (
 	CONSTRAINT "moderation_actions_other_note_check" CHECK ("moderation_actions"."reason" <> 'other' OR "moderation_actions"."note" IS NOT NULL),
 	CONSTRAINT "moderation_actions_ends_at_check" CHECK ("moderation_actions"."ends_at" IS NULL OR ("moderation_actions"."type" IN ('writing_restriction', 'account_restriction') AND "moderation_actions"."ends_at" >= "moderation_actions"."created_at")),
 	CONSTRAINT "moderation_actions_memo_check" CHECK ("moderation_actions"."memo" IS NULL OR ("moderation_actions"."type" = 'account_restriction' AND btrim("moderation_actions"."memo") <> '')),
+	CONSTRAINT "moderation_actions_request_id_check" CHECK (CASE WHEN "moderation_actions"."type" = 'account_restriction' THEN "moderation_actions"."request_id" IS NOT NULL AND "moderation_actions"."request_id" ~ '^[A-Za-z0-9_-]{8,128}$' ELSE "moderation_actions"."request_id" IS NULL END),
 	CONSTRAINT "moderation_actions_cancellation_check" CHECK (("moderation_actions"."cancelled_at" IS NULL) = ("moderation_actions"."cancelled_by" IS NULL) AND ("moderation_actions"."cancelled_at" IS NULL) = ("moderation_actions"."cancel_reason" IS NULL) AND btrim("moderation_actions"."cancel_reason") IS DISTINCT FROM ''),
 	CONSTRAINT "moderation_actions_not_own_check" CHECK ("moderation_actions"."type" = 'hide' OR ("moderation_actions"."created_by" <> "moderation_actions"."user_id" AND "moderation_actions"."cancelled_by" IS DISTINCT FROM "moderation_actions"."user_id"))
 );
@@ -2730,6 +2732,7 @@ CREATE INDEX "media_objects_unattached_created_at_idx" ON "media_objects" USING 
 CREATE INDEX "media_objects_owner_id_idx" ON "media_objects" USING btree ("owner_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "moderation_actions_standing_post_hide_idx" ON "moderation_actions" USING btree ("post_id") WHERE "moderation_actions"."type" = 'hide' AND "moderation_actions"."cancelled_at" IS NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "moderation_actions_standing_comment_hide_idx" ON "moderation_actions" USING btree ("comment_id") WHERE "moderation_actions"."type" = 'hide' AND "moderation_actions"."cancelled_at" IS NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "moderation_actions_request_unique" ON "moderation_actions" USING btree ("created_by","request_id") WHERE "moderation_actions"."request_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "moderation_actions_user_id_created_at_id_idx" ON "moderation_actions" USING btree ("user_id","created_at" desc,"id" desc);--> statement-breakpoint
 CREATE INDEX "moderation_actions_created_at_id_idx" ON "moderation_actions" USING btree ("created_at" desc,"id" desc);--> statement-breakpoint
 CREATE INDEX "moderation_actions_post_id_idx" ON "moderation_actions" USING btree ("post_id") WHERE "moderation_actions"."post_id" IS NOT NULL;--> statement-breakpoint
@@ -2813,6 +2816,7 @@ CREATE UNIQUE INDEX "reconciliation_holds_target_active_uidx" ON "reconciliation
 CREATE INDEX "reconciliation_holds_market_id_idx" ON "reconciliation_holds" USING btree ("market_id") WHERE "reconciliation_holds"."market_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "reconciliation_results_target_latest_idx" ON "reconciliation_results" USING btree ("target_key","id" desc);--> statement-breakpoint
 CREATE INDEX "reconciliation_results_checked_idx" ON "reconciliation_results" USING btree ("checked_at" desc,"id" desc);--> statement-breakpoint
+CREATE INDEX "reconciliation_results_failed_idx" ON "reconciliation_results" USING btree ("checked_at" desc,"id" desc) WHERE NOT "reconciliation_results"."passed";--> statement-breakpoint
 CREATE UNIQUE INDEX "reconciliation_corrections_approval_unique" ON "reconciliation_corrections" USING btree ("approval_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "reconciliation_corrections_event_unique" ON "reconciliation_corrections" USING btree ("event_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "reconciliation_corrections_ledger_unique" ON "reconciliation_corrections" USING btree ("ledger_entry_id");--> statement-breakpoint

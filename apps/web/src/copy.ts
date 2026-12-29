@@ -5720,6 +5720,8 @@ export const copy = {
   // 단추 대신 이 줄이 있고, 화면을 읽은 뒤 탈퇴한 회원에 대한 조치도 이 문장으로 거절된다. 글·댓글의 숨김과
   // 신고 기각, 앞선 조치의 취소는 그대로다.
   errModerationClosed: '탈퇴한 계정이라 경고·작성 제한·계정 제한을 할 수 없습니다.',
+  errModerationAccountRestrictDuplicate:
+    '앞서 보낸 계정 제한이 이미 적용됐습니다. 조치 기록을 확인하고, 더 필요하면 다시 제한해 주세요.',
   errModerationReportIds: '한 번에 기각할 수 있는 신고는 100건까지입니다. 화면을 새로 고쳐 주세요.',
 
   // 관리자 시장 폼의 미리보기 (Q-M3-6): 실제 카드·규칙 컴포넌트를 그대로 그린다.
@@ -7214,6 +7216,8 @@ export const copy = {
   errSignupAllowlistLastEntry:
     '마지막 번호는 뺄 수 없습니다. 목록을 비우려면 아래 ‘목록 비우기’를 사용해 주세요.',
   errSignupAllowlistEmpty: '목록이 이미 비어 있습니다. 지금은 누구나 가입할 수 있습니다.',
+  errSignupAllowlistStale:
+    '화면을 연 뒤 목록이 바뀌어 비우지 않았습니다. 지금 목록을 확인하고 확인 문구를 다시 입력해 주세요.',
   adminSignupAllowlistClearTitle: '목록 비우기(공개 출시)',
   adminSignupAllowlistClearIntro:
     '비우면 모든 번호가 바로 지워지고 누구나 가입할 수 있습니다. 지운 번호는 되돌릴 수 없어 다시 넣어야 합니다.',

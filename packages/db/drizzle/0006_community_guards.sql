@@ -161,10 +161,10 @@ BEGIN
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;
   IF (NEW.id, NEW.type, NEW.user_id, NEW.post_id, NEW.comment_id, NEW.reason, NEW.note, NEW.memo,
-      NEW.created_by, NEW.created_at)
+      NEW.request_id, NEW.created_by, NEW.created_at)
      IS DISTINCT FROM
      (OLD.id, OLD.type, OLD.user_id, OLD.post_id, OLD.comment_id, OLD.reason, OLD.note, OLD.memo,
-      OLD.created_by, OLD.created_at) THEN
+      OLD.request_id, OLD.created_by, OLD.created_at) THEN
     RAISE EXCEPTION 'moderation action % cannot change what was done', OLD.id
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;

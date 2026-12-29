@@ -306,7 +306,11 @@ test.describe('커뮤니티 알림 (#135)', () => {
       };
       /** An operator write answered 200 with the action: its id and end. */
       const act = async (path: string, data: Record<string, unknown>) => {
-        const res = await admin.post(path, { data: { ...data, expectedAccountId: operator } });
+        const res = await admin.post(path, {
+          // An account restriction's request id; the other actions read none.
+          headers: { 'Idempotency-Key': crypto.randomUUID() },
+          data: { ...data, expectedAccountId: operator },
+        });
         expect(res.status(), await res.text()).toBe(200);
         return (await res.json()) as { data: unknown };
       };

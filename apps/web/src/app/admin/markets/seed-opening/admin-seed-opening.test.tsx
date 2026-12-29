@@ -138,6 +138,7 @@ const setting = (
   status,
   value,
   updatedAt: null,
+  revision: 'unset',
   updatedBy: null,
   launchValue: null,
 });

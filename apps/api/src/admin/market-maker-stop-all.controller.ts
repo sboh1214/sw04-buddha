@@ -53,7 +53,7 @@ export class MarketMakerStopAllController {
   @ApiOperation({
     operationId: 'adminResumeAllMarketMakers',
     summary:
-      'End a stop of all market makers: put back the halt ratio in force before it was set to undecided, or its launch value. Refused as `not_stopped` when the ratio is decided and as `stale` when it changed since `expectedUpdatedAt`',
+      'End a stop of all market makers: put back the halt ratio in force before it was set to undecided, or its launch value. Refused as `not_stopped` when the ratio is decided and as `stale` when it changed, or all market makers were stopped again, since `expectedRevision`',
   })
   @ApiData(resumeAllMarketMakersResultSchema)
   @ApiErrors(
@@ -69,6 +69,6 @@ export class MarketMakerStopAllController {
     @Body({ schema: resumeAllMarketMakersBodySchema }) body: ResumeAllMarketMakersBody,
   ) {
     assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.service.resumeAll(admin.id, body.reason, body.expectedUpdatedAt);
+    return this.service.resumeAll(admin.id, body.reason, body.expectedRevision);
   }
 }

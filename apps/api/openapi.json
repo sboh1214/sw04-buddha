@@ -5931,7 +5931,7 @@
             "session": []
           }
         ],
-        "summary": "End a stop of all market makers: put back the halt ratio in force before it was set to undecided, or its launch value. Refused as `not_stopped` when the ratio is decided and as `stale` when it changed since `expectedUpdatedAt`",
+        "summary": "End a stop of all market makers: put back the halt ratio in force before it was set to undecided, or its launch value. Refused as `not_stopped` when the ratio is decided and as `stale` when it changed, or all market makers were stopped again, since `expectedRevision`",
         "tags": [
           "admin"
         ]
@@ -6531,7 +6531,7 @@
             }
           },
           "409": {
-            "description": "ONBOARDING_REQUIRED | RELEASE_SETTING_NOT_ALLOWED",
+            "description": "ONBOARDING_REQUIRED | RELEASE_SETTING_NOT_ALLOWED | TRANSACTION_BUSY",
             "content": {
               "application/json": {
                 "schema": {
@@ -6648,7 +6648,7 @@
             }
           },
           "409": {
-            "description": "ONBOARDING_REQUIRED | RELEASE_SETTING_NOT_ALLOWED",
+            "description": "ONBOARDING_REQUIRED | RELEASE_SETTING_NOT_ALLOWED | TRANSACTION_BUSY",
             "content": {
               "application/json": {
                 "schema": {
@@ -6673,7 +6673,7 @@
             "session": []
           }
         ],
-        "summary": "Change a release setting's status and value with a reason; one admin's change applies at once. Undecided takes no value and every other status requires a valid one. Unchanged settings are refused. `expectedUpdatedAt` is the `updatedAt` of the displayed setting, null if it was never changed; a stale revision requires fresh confirmation.",
+        "summary": "Change a release setting's status and value with a reason; one admin's change applies at once. Undecided takes no value and every other status requires a valid one. Unchanged settings are refused. `expectedRevision` is the `revision` of the displayed setting; a stale revision requires fresh confirmation.",
         "tags": [
           "admin"
         ]
@@ -27103,6 +27103,18 @@
               "minLength": 1,
               "maxLength": 255
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "The request id: client-generated, unique per administrator. Re-sending one answers the restriction it made, as that stands now, and restricts and notifies nothing more; with another member or other terms it is DUPLICATE_REQUEST. A refusal records nothing, so its id may be sent again.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
           }
         ],
         "requestBody": {
@@ -27176,7 +27188,7 @@
             }
           },
           "409": {
-            "description": "ONBOARDING_REQUIRED | MODERATION_NOT_ALLOWED | TRANSACTION_BUSY",
+            "description": "ONBOARDING_REQUIRED | MODERATION_NOT_ALLOWED | DUPLICATE_REQUEST | TRANSACTION_BUSY",
             "content": {
               "application/json": {
                 "schema": {
@@ -27201,7 +27213,7 @@
             "session": []
           }
         ],
-        "summary": "Restrict a member’s account (계정 제한) from now for `days` (1, 3, 7 or 30) or with no end (`null`), with a reason and the explanation the member reads (required): no new order, market proposal, public profile item’s new value or account closing (RESTRICTED, with the end) — writing, likes, reports and the watchlist stay open — and the member’s waiting orders are cancelled in every market. A second restriction never shortens one that stands: the latest end governs. With a subject (the member’s post, comment or profile) its pending reports are resolved (조치함); one not the member’s is `not_theirs`; the acting admin is `own`; an account its member closed (탈퇴) is `closed`. An optional `memo` is for the operators (not the admin it is about), never the member",
+        "summary": "Restrict a member’s account (계정 제한) from now for `days` (1, 3, 7 or 30) or with no end (`null`), with a reason and the explanation the member reads (required): no new order, market proposal, public profile item’s new value or account closing (RESTRICTED, with the end) — writing, likes, reports and the watchlist stay open — and the member’s waiting orders are cancelled in every market. A second restriction never shortens one that stands: the latest end governs. With a subject (the member’s post, comment or profile) its pending reports are resolved (조치함); one not the member’s is `not_theirs`; the acting admin is `own`; an account its member closed (탈퇴) is `closed`. An optional `memo` is for the operators (not the admin it is about), never the member. One Idempotency-Key restricts once",
         "tags": [
           "admin"
         ]
@@ -32796,7 +32808,7 @@
             "session": []
           }
         ],
-        "summary": "Delete every entry of the signup allowlist (public launch: everyone may then sign up), with a reason (recorded) and the typed confirmation",
+        "summary": "Delete every entry of the signup allowlist the admin saw (public launch: everyone may then sign up), with a reason (recorded) and the typed confirmation",
         "tags": [
           "admin"
         ]
@@ -41329,17 +41341,16 @@
             "minLength": 1,
             "maxLength": 500
           },
-          "expectedUpdatedAt": {
-            "nullable": true,
+          "expectedRevision": {
             "type": "string",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            "minLength": 1,
+            "maxLength": 100
           }
         },
         "required": [
           "expectedAccountId",
           "reason",
-          "expectedUpdatedAt"
+          "expectedRevision"
         ],
         "additionalProperties": false
       },
@@ -43364,6 +43375,9 @@
               }
             ]
           },
+          "revision": {
+            "type": "string"
+          },
           "launchValue": {
             "nullable": true
           }
@@ -43378,6 +43392,7 @@
           "value",
           "updatedAt",
           "updatedBy",
+          "revision",
           "launchValue"
         ],
         "additionalProperties": false
@@ -43484,16 +43499,15 @@
                   "maxLength": 64,
                   "pattern": "^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*$"
                 },
-                "expectedUpdatedAt": {
-                  "nullable": true,
+                "expectedRevision": {
                   "type": "string",
-                  "format": "date-time",
-                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  "minLength": 1,
+                  "maxLength": 100
                 }
               },
               "required": [
                 "key",
-                "expectedUpdatedAt"
+                "expectedRevision"
               ],
               "additionalProperties": false
             }
@@ -43523,18 +43537,17 @@
             "minLength": 1,
             "maxLength": 255
           },
-          "expectedUpdatedAt": {
-            "nullable": true,
+          "expectedRevision": {
             "type": "string",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            "minLength": 1,
+            "maxLength": 100
           }
         },
         "required": [
           "status",
           "reason",
           "expectedAccountId",
-          "expectedUpdatedAt"
+          "expectedRevision"
         ]
       },
       "MarketSummary": {
@@ -62155,11 +62168,16 @@
           },
           "summary": {
             "$ref": "#/components/schemas/SignupAllowlistSummary"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           }
         },
         "required": [
           "entries",
-          "summary"
+          "summary",
+          "revision"
         ],
         "additionalProperties": false
       },
@@ -62298,6 +62316,10 @@
             "minLength": 1,
             "maxLength": 255
           },
+          "expectedRevision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
           "reason": {
             "type": "string",
             "minLength": 1,
@@ -62309,6 +62331,7 @@
         },
         "required": [
           "expectedAccountId",
+          "expectedRevision",
           "reason",
           "confirmation"
         ],

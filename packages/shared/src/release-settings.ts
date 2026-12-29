@@ -1368,6 +1368,11 @@ export const releaseSettingSchema = z
      */
     updatedAt: z.iso.datetime().nullable(),
     updatedBy: releaseSettingActorSchema.nullable(),
+    /**
+     * What a change names as the state it saw (`expectedRevision`): another change moves it, and
+     * for the bots' halt ratio so does every stop of all bots, which changes nothing once it is 미정.
+     */
+    revision: z.string(),
     /** Its launch value (`ReleaseSettingDefinition.launch`); null when it has none. */
     launchValue: z.unknown().nullable(),
   })
@@ -1406,8 +1411,8 @@ const releaseSettingReasonSchema = z
     if (problem !== null) ctx.addIssue({ code: 'custom', message: problem });
   });
 
-/** The item's `updatedAt` on the admin's screen: null for one never changed. Outdated is `stale`. */
-const expectedUpdatedAtSchema = z.iso.datetime().nullable();
+/** The item's `revision` on the admin's screen. Outdated is `stale`. */
+const expectedRevisionSchema = z.string().min(1).max(100);
 
 /**
  * `PATCH /admin/release-settings/:key`: the new status and value, and why (required), applied at
@@ -1421,7 +1426,7 @@ export const releaseSettingChangeBodySchema = z
     value: z.unknown().optional(),
     reason: releaseSettingReasonSchema,
     expectedAccountId: expectedAccountIdSchema,
-    expectedUpdatedAt: expectedUpdatedAtSchema,
+    expectedRevision: expectedRevisionSchema,
   })
   .meta({ id: 'ReleaseSettingChangeBody' });
 export type ReleaseSettingChangeBody = z.infer<typeof releaseSettingChangeBodySchema>;
@@ -1439,7 +1444,7 @@ export const applyLaunchValuesBodySchema = z
     settings: z
       .array(
         z
-          .object({ key: releaseSettingKeySchema, expectedUpdatedAt: expectedUpdatedAtSchema })
+          .object({ key: releaseSettingKeySchema, expectedRevision: expectedRevisionSchema })
           .strict(),
       )
       .min(1)

@@ -1643,6 +1643,11 @@ describe('operators', () => {
         kind: 'alert',
         message: copy.errTransactionBusy,
       });
+      // The restriction before it went through, though its answer was lost.
+      expect(moderationFailure(refused(409, 'DUPLICATE_REQUEST'))).toEqual({
+        kind: 'alert',
+        message: copy.errModerationAccountRestrictDuplicate,
+      });
     });
   });
 

@@ -38,6 +38,7 @@ import {
   adminReportQueueKey,
   adminUserModerationKey,
 } from '@/lib/moderation';
+import { IdempotencyKeys } from '@/lib/idempotency';
 import { useSession } from '@/lib/use-session';
 
 /**
@@ -284,12 +285,31 @@ async function moderate(
     case 'dismiss':
       return unwrap(await api.POST('/api/v1/admin/reports/dismiss', { body: variables.body })).data;
     case 'account-restrict':
-      return unwrap(
-        await api.POST('/api/v1/admin/moderation/users/{userId}/account-restriction', {
-          params: { path: { userId: variables.userId } },
-          body: variables.body,
-        }),
-      ).data;
+      return restrictAccount(variables.userId, variables.body);
+  }
+}
+
+/**
+ * An account restriction (#139) under one request id per member, kept until the server judged that
+ * request, as a 금고 발행's is (`issueTreasury`): sent again after a lost answer, by the same dialog,
+ * another one or a reloaded page, it restricts once.
+ */
+export async function restrictAccount(
+  userId: string,
+  body: AccountRestrictionBody,
+  keys = new IdempotencyKeys(body.expectedAccountId, undefined, 'account-restriction-key'),
+): Promise<AdminModerationAction> {
+  const result = await api.POST('/api/v1/admin/moderation/users/{userId}/account-restriction', {
+    params: { path: { userId }, header: { 'Idempotency-Key': keys.take(userId) } },
+    body,
+  });
+  try {
+    const { data } = unwrap(result);
+    keys.settle(userId, result.response.status);
+    return data;
+  } catch (error) {
+    if (isApiError(error, 'DUPLICATE_REQUEST')) keys.settle(userId, result.response.status);
+    throw error;
   }
 }
 

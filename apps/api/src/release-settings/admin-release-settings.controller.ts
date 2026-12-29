@@ -94,13 +94,15 @@ export class AdminReleaseSettingsController {
   })
   @ApiData(releaseSettingSchema.array())
   // RELEASE_SETTING_NOT_ALLOWED: `stale`, `maker_timing_unavailable` or `loss_budget_unavailable`,
-  // as a change of one item; nothing is set.
+  // as a change of one item; nothing is set. TRANSACTION_BUSY: other work kept the settings or the
+  // bots' markets busy; nothing is set, and the same request may be sent again.
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',
     'ONBOARDING_REQUIRED',
     'VALIDATION_ERROR',
     'RELEASE_SETTING_NOT_ALLOWED',
+    'TRANSACTION_BUSY',
   )
   applyLaunchValues(
     @CurrentUser() admin: SessionUser,
@@ -115,7 +117,7 @@ export class AdminReleaseSettingsController {
   @ApiOperation({
     operationId: 'adminChangeReleaseSetting',
     summary:
-      "Change a release setting's status and value with a reason; one admin's change applies at once. Undecided takes no value and every other status requires a valid one. Unchanged settings are refused. `expectedUpdatedAt` is the `updatedAt` of the displayed setting, null if it was never changed; a stale revision requires fresh confirmation.",
+      "Change a release setting's status and value with a reason; one admin's change applies at once. Undecided takes no value and every other status requires a valid one. Unchanged settings are refused. `expectedRevision` is the `revision` of the displayed setting; a stale revision requires fresh confirmation.",
   })
   @ApiData(releaseSettingSchema)
   // NOT_FOUND: no registered item has this key. VALIDATION_ERROR: also a value that breaks the
@@ -123,7 +125,8 @@ export class AdminReleaseSettingsController {
   // current status and value (path `[]`, RELEASE_SETTING_UNCHANGED_MESSAGE). FORBIDDEN: also a
   // body whose `expectedAccountId` is not the cookie's account (details name the field) — refused
   // before the key is looked up or locked (ADR-0092). RELEASE_SETTING_NOT_ALLOWED: `stale`,
-  // `maker_timing_unavailable` or `loss_budget_unavailable`.
+  // `maker_timing_unavailable` or `loss_budget_unavailable`. TRANSACTION_BUSY: as for the launch
+  // values.
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',
@@ -131,6 +134,7 @@ export class AdminReleaseSettingsController {
     'NOT_FOUND',
     'VALIDATION_ERROR',
     'RELEASE_SETTING_NOT_ALLOWED',
+    'TRANSACTION_BUSY',
   )
   change(
     @CurrentUser() admin: SessionUser,

@@ -1,6 +1,7 @@
 import { Body, Controller, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
-import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiCookieAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  IDEMPOTENCY_KEY_HEADER,
   accountRestrictionBodySchema,
   adminAccountIdSchema,
   adminModerationActionSchema,
@@ -12,6 +13,10 @@ import { type SessionUser } from '../auth/auth.js';
 import { CurrentUser } from '../auth/current-user.decorator.js';
 import { assertExpectedAccount } from '../auth/expected-account.js';
 import { SessionGuard } from '../auth/session.guard.js';
+import {
+  IDEMPOTENCY_KEY_SCHEMA,
+  IdempotencyKey,
+} from '../common/decorators/idempotency-key.decorator.js';
 import { ApiData, ApiErrors } from '../common/openapi/api-response.decorators.js';
 import { OnboardedGuard } from '../onboarding/onboarded.guard.js';
 import { SESSION_SECURITY_SCHEME } from '../openapi/document.js';
@@ -44,7 +49,17 @@ export class AdminAccountRestrictionsController {
       'the latest end governs. With a subject (the member’s post, comment or profile) its pending ' +
       'reports are resolved (조치함); one not the member’s is `not_theirs`; the acting admin is ' +
       '`own`; an account its member closed (탈퇴) is `closed`. An optional `memo` is for the ' +
-      'operators (not the admin it is about), never the member',
+      'operators (not the admin it is about), never the member. One Idempotency-Key restricts once',
+  })
+  @ApiHeader({
+    name: IDEMPOTENCY_KEY_HEADER,
+    required: true,
+    description:
+      'The request id: client-generated, unique per administrator. Re-sending one answers the ' +
+      'restriction it made, as that stands now, and restricts and notifies nothing more; with ' +
+      'another member or other terms it is DUPLICATE_REQUEST. A refusal records nothing, so its ' +
+      'id may be sent again.',
+    schema: IDEMPOTENCY_KEY_SCHEMA,
   })
   @ApiData(adminModerationActionSchema)
   @ApiErrors(
@@ -54,14 +69,16 @@ export class AdminAccountRestrictionsController {
     'NOT_FOUND',
     'VALIDATION_ERROR',
     'MODERATION_NOT_ALLOWED',
+    'DUPLICATE_REQUEST',
     'TRANSACTION_BUSY',
   )
   restrict(
     @CurrentUser() admin: SessionUser,
     @Param('userId', { schema: adminAccountIdSchema }) userId: string,
+    @IdempotencyKey() requestId: string,
     @Body({ schema: accountRestrictionBodySchema }) body: ParsedAccountRestrictionBody,
   ): Promise<AdminModerationAction> {
     assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.restrictions.restrict(admin.id, userId, body);
+    return this.restrictions.restrict(admin.id, userId, requestId, body);
   }
 }

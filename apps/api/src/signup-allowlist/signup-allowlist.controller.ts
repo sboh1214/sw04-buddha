@@ -94,10 +94,10 @@ export class SignupAllowlistController {
   @ApiOperation({
     operationId: 'adminClearSignupAllowlist',
     summary:
-      'Delete every entry of the signup allowlist (public launch: everyone may then sign up), with a reason (recorded) and the typed confirmation',
+      'Delete every entry of the signup allowlist the admin saw (public launch: everyone may then sign up), with a reason (recorded) and the typed confirmation',
   })
   @ApiData(signupAllowlistSchema)
-  // SIGNUP_ALLOWLIST_NOT_ALLOWED: `empty`.
+  // SIGNUP_ALLOWLIST_NOT_ALLOWED: `empty`; `stale` when the list is not the one the body names.
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',
@@ -110,6 +110,6 @@ export class SignupAllowlistController {
     @Body({ schema: signupAllowlistClearBodySchema }) body: SignupAllowlistClearBody,
   ): Promise<SignupAllowlist> {
     assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.allowlist.clear(admin.id, body.reason);
+    return this.allowlist.clear(admin.id, body);
   }
 }

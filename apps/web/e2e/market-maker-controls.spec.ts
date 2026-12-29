@@ -447,6 +447,7 @@ test('전체 봇이 꺼져 있으면 그 옆에서 관리자 한 명이 사유�
   const expectedAccountId = await accountIdOf(admin);
   await signIn(page, adminAccount.email, adminAccount.password);
   const stoppedAt = '2026-12-16T01:02:03.456Z';
+  const revision = `${stoppedAt}/2`;
   await page.route(
     (url) => url.pathname === '/api/v1/admin/release-settings',
     async (route) => {
@@ -454,7 +455,7 @@ test('전체 봇이 꺼져 있으면 그 옆에서 관리자 한 명이 사유�
       const body = (await response.json()) as { data: ReleaseSetting[] };
       body.data = body.data.map((item) =>
         item.key === 'market_maker.halt_at_bp'
-          ? { ...item, status: 'undecided', value: null, updatedAt: stoppedAt }
+          ? { ...item, status: 'undecided', value: null, updatedAt: stoppedAt, revision }
           : item,
       );
       return route.fulfill({ response, json: body });
@@ -491,5 +492,5 @@ test('전체 봇이 꺼져 있으면 그 옆에서 관리자 한 명이 사유�
   await expect(receipt).toContainText('9,000bp');
   await expect(receipt).toContainText('마켓메이커 축소 시작 비율');
   await expect(dialog).toHaveCount(0);
-  expect(calls).toEqual([{ expectedAccountId, reason: '점검 완료', expectedUpdatedAt: stoppedAt }]);
+  expect(calls).toEqual([{ expectedAccountId, reason: '점검 완료', expectedRevision: revision }]);
 });

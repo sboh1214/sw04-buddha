@@ -11,6 +11,7 @@ import {
   lockReleaseSettings,
   schema,
   storedReleaseSettingValue,
+  TransactionBusyError,
   withTransactionRetry,
   type Db,
 } from '@buddha/db';
@@ -43,7 +44,7 @@ import {
   type ResumeAllMarketMakersResult,
   type WithoutExpectedAccount,
 } from '@buddha/shared';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
 import { keysetPredicate } from '../common/keyset.js';
 import { clockTimestamp } from '../infra/db/clock.js';
@@ -112,9 +113,14 @@ function releaseSettingNotAllowed(reason: ReleaseSettingNotAllowedDetails['reaso
   });
 }
 
-/** Whether the row moved on from the revision an admin saw (null: never changed). */
-function isOutdated(current: StoredState | undefined, expectedUpdatedAt: string | null): boolean {
-  return expectedUpdatedAt !== (current?.updatedAt.toISOString() ?? null);
+/**
+ * `ReleaseSetting.revision`: the item's last change, and for the halt ratio also how many times
+ * every bot was stopped (`stops`). A stop of bots already stopped changes no setting, yet an admin
+ * who saw only the one before must not end it.
+ */
+function revisionOf(key: string, updatedAt: Date | undefined, stops: number): string {
+  const changed = updatedAt?.toISOString() ?? 'unset';
+  return key === MARKET_MAKER_HALT_AT_BP_SETTING.key ? `${changed}/${String(stops)}` : changed;
 }
 
 /**
@@ -168,11 +174,9 @@ export class ReleaseSettingsService {
   async list(status?: ReleaseSettingStatus): Promise<ReleaseSetting[]> {
     const definitions = [...this.registry.values()];
     if (definitions.length === 0) return [];
-    const keys = definitions.map((definition) => definition.key);
-    const rows = await this.rows(this.db, keys);
-    return definitions
-      .map((definition) => this.toReleaseSetting(definition, rows.get(definition.key)))
-      .filter((item) => status === undefined || item.status === status);
+    return (await this.read(definitions)).filter(
+      (item) => status === undefined || item.status === status,
+    );
   }
 
   /** #422. After the market locks, keep the stop and cancellations in one
@@ -189,15 +193,15 @@ export class ReleaseSettingsService {
   /**
    * The end of a stop of every bot: the halt ratio as the change to 미정 found it, read from that
    * change's record, or its launch value when nothing was decided before. Refused unless the ratio
-   * is 미정 (`not_stopped`) and is the very revision on the admin's screen (`stale`), so that a
-   * stop made since is never undone unseen. Answers what is in force now, and the bot settings
-   * that still keep every bot stopped.
+   * is 미정 (`not_stopped`) and is the very revision on the admin's screen (`stale`), which every
+   * stop moves, so that a stop made since is never undone unseen. Answers what is in force now,
+   * and the bot settings that still keep every bot stopped.
    */
   async resumeMarketMakerSupply(
     tx: Tx,
     adminId: string,
     reason: string,
-    expectedUpdatedAt: string | null,
+    expectedRevision: string,
   ): Promise<ResumeAllMarketMakersResult> {
     const definition = this.definition(MARKET_MAKER_HALT_AT_BP_SETTING.key);
     const { key } = definition;
@@ -207,7 +211,8 @@ export class ReleaseSettingsService {
       new AppError('MARKET_MAKER_CONTROL_NOT_ALLOWED', { details: { reason } });
     if (releaseSettingState(definition, current).status !== 'undecided')
       throw refuse('not_stopped');
-    if (isOutdated(current, expectedUpdatedAt)) throw refuse('stale');
+    if (revisionOf(key, current?.updatedAt, await this.stops(tx)) !== expectedRevision)
+      throw refuse('stale');
     const [stop] = current
       ? await tx
           .select({ payload: schema.adminActions.payload })
@@ -265,9 +270,10 @@ export class ReleaseSettingsService {
       });
     }
     const after = parsed.state;
-    await this.apply(adminId, body.reason, [key], (states) => {
+    await this.apply(adminId, body.reason, [key], (states, stops) => {
       const current = states.get(key);
-      if (isOutdated(current, body.expectedUpdatedAt)) throw releaseSettingNotAllowed('stale');
+      if (revisionOf(key, current?.updatedAt, stops) !== body.expectedRevision)
+        throw releaseSettingNotAllowed('stale');
       if (isReleaseSettingUnchanged(releaseSettingState(definition, current), after)) {
         throw new AppError('VALIDATION_ERROR', {
           message: 'The status and value are already the current ones',
@@ -276,8 +282,7 @@ export class ReleaseSettingsService {
       }
       return [{ definition, current, after }];
     });
-    const rows = await this.rows(this.db, [key]);
-    return this.toReleaseSetting(definition, rows.get(key));
+    return (await this.read([definition]))[0]!;
   }
 
   /**
@@ -294,12 +299,12 @@ export class ReleaseSettingsService {
     const launched = [...this.registry.values()]
       .filter(({ launch }) => launch !== undefined)
       .sort((a, b) => (a.key < b.key ? -1 : 1));
-    const confirmed = new Map(body.settings.map((item) => [item.key, item.expectedUpdatedAt]));
+    const confirmed = new Map(body.settings.map((item) => [item.key, item.expectedRevision]));
     await this.apply(
       adminId,
       body.reason,
       launched.map(({ key }) => key),
-      (states) => {
+      (states, stops) => {
         const changes = launched
           .map((definition) => ({ definition, current: states.get(definition.key) }))
           .filter(({ definition, current }) =>
@@ -310,10 +315,10 @@ export class ReleaseSettingsService {
           );
         if (
           changes.length !== confirmed.size ||
-          changes.some(({ definition: { key }, current }) => {
-            const expected = confirmed.get(key);
-            return expected === undefined || isOutdated(current, expected);
-          })
+          changes.some(
+            ({ definition: { key }, current }) =>
+              confirmed.get(key) !== revisionOf(key, current?.updatedAt, stops),
+          )
         )
           throw releaseSettingNotAllowed('stale');
         return changes.map((change) => ({
@@ -331,18 +336,18 @@ export class ReleaseSettingsService {
    * their market locks come before the role and key locks: only a change that needs them starts
    * again with them, so a refused one never holds up supply. Work that holds several settings
    * may take them in another order (a bot's trial order), so a deadlock with it starts the whole
-   * transaction again.
+   * transaction again; when no attempt gets through, nothing is set (TRANSACTION_BUSY).
    */
   private async apply(
     adminId: string,
     reason: string,
     keys: string[],
-    decide: (states: ReadonlyMap<string, StoredState>) => Change[],
+    decide: (states: ReadonlyMap<string, StoredState>, stops: number) => Change[],
   ): Promise<void> {
     const attempt = (withMarkets: boolean) =>
       withTransactionRetry(this.db, async (tx) => {
         const locked = withMarkets ? await lockMakerTimingMarkets(tx) : null;
-        const changes = decide(await this.lockAndRead(tx, adminId, keys));
+        const changes = decide(await this.lockAndRead(tx, adminId, keys), await this.stops(tx));
         const timed = changes.some(
           ({ definition, current, after }) =>
             makerTimingKeys.has(definition.key) &&
@@ -353,10 +358,16 @@ export class ReleaseSettingsService {
         await this.write(tx, adminId, changes, reason);
         return { changed: changes.map(({ definition }) => definition.key), timing };
       });
-    const { changed, timing } = await attempt(false).catch((error: unknown) => {
-      if (error instanceof MakerTimingLocks) return attempt(true);
-      throw error;
-    });
+    const { changed, timing } = await attempt(false)
+      .catch((error: unknown) => {
+        if (error instanceof MakerTimingLocks) return attempt(true);
+        throw error;
+      })
+      .catch((error: unknown) => {
+        if (error instanceof TransactionBusyError)
+          throw new AppError('TRANSACTION_BUSY', { cause: error });
+        throw error;
+      });
     await this.refreshMakers(changed, timing);
   }
 
@@ -472,9 +483,33 @@ export class ReleaseSettingsService {
     return definition;
   }
 
+  /** The items as they stand. */
+  private async read(definitions: readonly ReleaseSettingDefinition[]): Promise<ReleaseSetting[]> {
+    // The stops first: one made between the two reads leaves the older revision, never the newer.
+    const stops = await this.stops(this.db);
+    const rows = await this.rows(
+      this.db,
+      definitions.map(({ key }) => key),
+    );
+    return definitions.map((item) => this.toReleaseSetting(item, rows.get(item.key), stops));
+  }
+
+  /**
+   * How many times every bot was stopped. The records are never deleted, and a stop writes its own
+   * under the halt ratio's lock, so under that lock no stop is missed. The stop never asks this.
+   */
+  private async stops(reader: Reader): Promise<number> {
+    const [row] = await reader
+      .select({ n: count() })
+      .from(schema.adminActions)
+      .where(eq(schema.adminActions.type, 'market_maker_stop_all'));
+    return row!.n;
+  }
+
   private toReleaseSetting(
     definition: ReleaseSettingDefinition,
     row: SettingRow | undefined,
+    stops: number,
   ): ReleaseSetting {
     return {
       key: definition.key,
@@ -489,6 +524,7 @@ export class ReleaseSettingsService {
       // Every account has a profile (`create_profile_for_user`); the join is LEFT only so that a
       // missing one could never hide a stored value behind `undecided`.
       updatedBy: row ? { id: row.updatedBy, nickname: row.nickname } : null,
+      revision: revisionOf(definition.key, row?.updatedAt, stops),
       launchValue: definition.launch ?? null,
     };
   }
@@ -598,7 +634,6 @@ export class ReleaseSettingsService {
 
   /** Stored rows of `keys` with the nickname of whoever changed each last. */
   private async rows(reader: Reader, keys: string[]): Promise<Map<string, SettingRow>> {
-    if (keys.length === 0) return new Map();
     const rows = await reader
       .select(settingColumns)
       .from(schema.releaseSettings)

@@ -7011,6 +7011,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_by": {
           "name": "created_by",
           "type": "text",
@@ -7078,6 +7084,28 @@
           ],
           "isUnique": true,
           "where": "\"moderation_actions\".\"type\" = 'hide' AND \"moderation_actions\".\"cancelled_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "moderation_actions_request_unique": {
+          "name": "moderation_actions_request_unique",
+          "columns": [
+            {
+              "expression": "created_by",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"moderation_actions\".\"request_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -7305,6 +7333,10 @@
         "moderation_actions_memo_check": {
           "name": "moderation_actions_memo_check",
           "value": "\"moderation_actions\".\"memo\" IS NULL OR (\"moderation_actions\".\"type\" = 'account_restriction' AND btrim(\"moderation_actions\".\"memo\") <> '')"
+        },
+        "moderation_actions_request_id_check": {
+          "name": "moderation_actions_request_id_check",
+          "value": "CASE WHEN \"moderation_actions\".\"type\" = 'account_restriction' THEN \"moderation_actions\".\"request_id\" IS NOT NULL AND \"moderation_actions\".\"request_id\" ~ '^[A-Za-z0-9_-]{8,128}$' ELSE \"moderation_actions\".\"request_id\" IS NULL END"
         },
         "moderation_actions_cancellation_check": {
           "name": "moderation_actions_cancellation_check",
@@ -13177,6 +13209,28 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "reconciliation_results_failed_idx": {
+          "name": "reconciliation_results_failed_idx",
+          "columns": [
+            {
+              "expression": "\"checked_at\" desc",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "\"id\" desc",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "NOT \"reconciliation_results\".\"passed\"",
           "concurrently": false,
           "method": "btree",
           "with": {}

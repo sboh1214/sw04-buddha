@@ -1298,8 +1298,8 @@ describe('launch values', () => {
       reason: '출시 값 입력',
       expectedAccountId: 'admin-1',
       settings: [
-        { key: 'grant.start_coin', expectedUpdatedAt: null },
-        { key: 'order.rate_limit', expectedUpdatedAt: '2027-01-01T00:00:00.000Z' },
+        { key: 'grant.start_coin', expectedRevision: 'unset' },
+        { key: 'order.rate_limit', expectedRevision: '2027-01-01T00:00:00.000Z' },
       ],
     };
     expect(applyLaunchValuesBodySchema.parse(body)).toEqual(body);
@@ -1316,24 +1316,25 @@ describe('launch values', () => {
 });
 
 describe('DTO schemas', () => {
-  it('requires the revision on screen, null for an item never changed', () => {
+  it('requires the revision on screen', () => {
     const body = { status: 'undecided', reason: '갱신 중지', expectedAccountId: 'admin-1' };
-    for (const expectedUpdatedAt of [null, '2026-12-16T01:02:03.456Z'])
-      expect(releaseSettingChangeBodySchema.parse({ ...body, expectedUpdatedAt })).toEqual({
-        ...body,
-        expectedUpdatedAt,
-      });
-    for (const bad of [body, { ...body, expectedUpdatedAt: '1' }])
+    const named = { ...body, expectedRevision: '2026-12-16T01:02:03.456Z' };
+    expect(releaseSettingChangeBodySchema.parse(named)).toEqual(named);
+    for (const bad of [
+      body,
+      { ...body, expectedRevision: '' },
+      { ...body, expectedRevision: null },
+    ])
       expect(
         releaseSettingChangeBodySchema.safeParse(bad).error?.issues.map(({ path }) => path),
-      ).toEqual([['expectedUpdatedAt']]);
+      ).toEqual([['expectedRevision']]);
   });
   it('requires a trimmed, non-empty reason of at most 500 characters', () => {
     const body = {
       status: 'test',
       value: 24,
       expectedAccountId: 'admin-1',
-      expectedUpdatedAt: null,
+      expectedRevision: 'unset',
     };
     expect(
       releaseSettingChangeBodySchema.parse({ ...body, reason: '  시뮬레이션 반영  ' }),
@@ -1349,7 +1350,7 @@ describe('DTO schemas', () => {
         status: 'final',
         reason: 'x',
         expectedAccountId: 'admin-1',
-        expectedUpdatedAt: null,
+        expectedRevision: 'unset',
       }).success,
     ).toBe(false);
   });
@@ -1359,7 +1360,7 @@ describe('DTO schemas', () => {
       status: 'test',
       value: 24,
       reason: '시뮬레이션 반영',
-      expectedUpdatedAt: null,
+      expectedRevision: 'unset',
     });
     expect(parsed.error?.issues.map(({ path }) => path)).toEqual([['expectedAccountId']]);
   });
@@ -1369,7 +1370,7 @@ describe('DTO schemas', () => {
       status: 'test',
       value: 24,
       expectedAccountId: 'admin-1',
-      expectedUpdatedAt: null,
+      expectedRevision: 'unset',
     };
     for (const [reason, message] of [
       [NUL, JSONB_NUL_MESSAGE],

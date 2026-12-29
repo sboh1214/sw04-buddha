@@ -44,6 +44,7 @@ export function signupAllowlistPhoneError(phone: string): string | undefined {
 const REFUSAL_MESSAGE: Readonly<Record<SignupAllowlistRefusal, string>> = {
   last_entry: copy.errSignupAllowlistLastEntry,
   empty: copy.errSignupAllowlistEmpty,
+  stale: copy.errSignupAllowlistStale,
 };
 
 /**

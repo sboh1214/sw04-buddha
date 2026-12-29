@@ -49,6 +49,7 @@ function shipped(key: string, overrides: Partial<ReleaseSetting> = {}): ReleaseS
     status: 'undecided',
     value: null,
     updatedAt: null,
+    revision: 'unset',
     updatedBy: null,
     launchValue: null,
     ...overrides,
