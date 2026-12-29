@@ -30,6 +30,7 @@ import {
   type LedgerAccountRef,
 } from './ledger.js';
 import { transitionMarket } from './market-transitions.js';
+import { marketMakerAccountId } from './account-types.js';
 import {
   balances,
   fillRealizations,
@@ -42,7 +43,13 @@ import {
 } from './schema/index.js';
 import { contractBook, positionOf } from './test/contracts.js';
 import { createMarket, createMarketPause, createPosition, createUser } from './test/factories.js';
-import { NO_MARKET_STATS, createFillRecord, createOrder, marketStatsOf } from './test/orders.js';
+import {
+  NO_MARKET_STATS,
+  createFillRecord,
+  createOrder,
+  marketStatsOf,
+  passMarketClose,
+} from './test/orders.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import {
   balanceOf,
@@ -109,10 +116,11 @@ describe.skipIf(!hasTestDb())('contracts (#118, docker test profile)', () => {
   const release = (marketId: string, ownerId: string, what: OrderLock) =>
     t.db.transaction((tx) => releaseForOrder(tx, { marketId, ownerId, lock: what }));
   /**
-   * The fill record (#119, `createFillRecord`) a test's fill events refer to — migration 0062
-   * binds every TRADE_FILL and PAIR_MINT_COLLATERAL to its fill — as its id. A refusal no record
-   * can stand for (one owner on both sides, an unknown owner, a malformed price or quantity) gets
-   * an id that names none: contracts.ts refuses it before any event.
+   * The fill record (#119, `createFillRecord`) a test's fill events refer to —
+   * `ledger_entries_fill_binding` binds every TRADE_FILL and PAIR_MINT_COLLATERAL to its fill — as
+   * its id. A refusal no record can stand for (one owner on both sides, an unknown owner, a
+   * malformed price or quantity) gets an id that names none: contracts.ts refuses it before any
+   * event.
    */
   const recordId = async (record: () => Promise<{ fill: { id: number } }>) => {
     try {
@@ -124,28 +132,46 @@ describe.skipIf(!hasTestDb())('contracts (#118, docker test profile)', () => {
   type MintTerms = Pick<PairMintFillInput, 'marketId' | 'qty' | 'yesPriceCoin' | 'yes' | 'no'>;
   type TradeTerms = Pick<TradeFillInput, 'marketId' | 'outcome' | 'qty' | 'priceCoin' | 'buyer'> &
     Pick<TradeFillInput, 'sellerId'>;
+  // The YES buyer of a mint and the buyer of a trade come in, unless it is the bot, which only
+  // rests.
   const mintRecordId = (input: MintTerms) =>
-    recordId(() =>
-      createFillRecord(t.db, {
-        marketId: input.marketId,
-        incomingOwnerId: input.yes.ownerId,
-        restingOwnerId: input.no.ownerId,
-        priceCoin: input.yesPriceCoin,
-        qty: input.qty,
-      }),
-    );
+    recordId(async () => {
+      const { marketId, qty, yesPriceCoin, yes, no } = input;
+      return createFillRecord(
+        t.db,
+        yes.ownerId === (await marketMakerAccountId(t.db))
+          ? {
+              marketId,
+              qty,
+              outcome: 'NO',
+              incomingOwnerId: no.ownerId,
+              restingOwnerId: yes.ownerId,
+              priceCoin: 100 - yesPriceCoin,
+            }
+          : {
+              marketId,
+              qty,
+              incomingOwnerId: yes.ownerId,
+              restingOwnerId: no.ownerId,
+              priceCoin: yesPriceCoin,
+            },
+      );
+    });
   const tradeRecordId = (input: TradeTerms) =>
-    recordId(() =>
-      createFillRecord(t.db, {
-        marketId: input.marketId,
-        incomingOwnerId: input.buyer.ownerId,
-        restingOwnerId: input.sellerId,
-        outcome: input.outcome,
+    recordId(async () => {
+      const { marketId, qty, outcome, priceCoin, buyer, sellerId } = input;
+      const buyerRests = buyer.ownerId === (await marketMakerAccountId(t.db));
+      return createFillRecord(t.db, {
+        marketId,
+        incomingOwnerId: buyerRests ? sellerId : buyer.ownerId,
+        restingOwnerId: buyerRests ? buyer.ownerId : sellerId,
+        side: buyerRests ? 'sell' : 'buy',
+        outcome,
         kind: 'trade',
-        priceCoin: input.priceCoin,
-        qty: input.qty,
-      }),
-    );
+        priceCoin,
+        qty,
+      });
+    });
   const mint = async (input: Omit<PairMintFillInput, 'fillId'> & { fillId?: string }) => {
     const fillId = input.fillId ?? (await mintRecordId(input));
     return t.db.transaction((tx) => applyPairMintFill(tx, { ...input, fillId }));
@@ -1069,7 +1095,7 @@ describe.skipIf(!hasTestDb())('contracts (#118, docker test profile)', () => {
       const a = await member(1_000n);
       await mintTestPairs(t.db, { marketId, yesHolderId: mm, noHolderId: a, qty: 2 });
       // The 운영 마켓메이커 sells a YES to a: its burns move its cost with no fill, so its sales
-      // are not recorded (and migration 0076 would refuse the row).
+      // are not recorded (and `fill_realizations_check` would refuse the row).
       await lock(marketId, mm, contracts('YES', 1));
       await lock(marketId, a, coin(45n));
       const sold = await fill({
@@ -1270,8 +1296,11 @@ describe.skipIf(!hasTestDb())('contracts (#118, docker test profile)', () => {
 
     it('refuses both fill processings on a market not OPEN, nothing written', async () => {
       for (const status of ['paused', 'closed', 'provisional', 'settling', 'cancelled'] as const) {
-        const market = await createMarket(t.db, { status });
+        // Cancelled from open: a cancelled market of the fixture never took a liquidity version.
+        const cancelled = status === 'cancelled';
+        const market = await createMarket(t.db, cancelled ? {} : { status });
         const { sale, pair } = await ready(market.id);
+        if (cancelled) await t.db.update(markets).set({ status }).where(eq(markets.id, market.id));
         const before = await snapshot();
         await expect(fill(sale), status).rejects.toSatisfy((e) => contractCode(e) === 'refused');
         await expect(mint(pair), status).rejects.toSatisfy((e) => contractCode(e) === 'refused');
@@ -1429,10 +1458,7 @@ describe.skipIf(!hasTestDb())('contracts (#118, docker test profile)', () => {
     it('refuses a burn of an OPEN market whose close has come by the clock (#120’s 서버 시각)', async () => {
       // The worker has not closed it yet: the status alone would let the burn through.
       const { marketId } = await burnable();
-      await t.db
-        .update(markets)
-        .set({ closeAt: new Date(Date.now() - 60_000), scheduledOpenAt: null })
-        .where(eq(markets.id, marketId));
+      await passMarketClose(t.db, marketId);
       const before = await snapshot();
       expect(await burn(marketId, 1)).toEqual({ outcome: 'refused', reason: 'close_passed' });
       expect(await snapshot()).toEqual(before);

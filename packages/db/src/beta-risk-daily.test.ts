@@ -18,6 +18,7 @@ import {
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { fundMarketMakerFunds, mintTestPairs, withLedgerGuardsOff } from './test/ledger.js';
 import { cancelTestOrder, createOrder, openOrderIntake, placeTestOrder } from './test/orders.js';
+import { decideMarketMakerSettings } from './test/market-maker.js';
 import { waitForLockWaiter } from './test/wait.js';
 import { clockTimestamp } from './tx-helpers.js';
 
@@ -45,6 +46,7 @@ describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
       missed: '0',
       maxHeldLossCoin: null,
       maxReservedLossCoin: null,
+      slowLossMarkets: '0',
     });
     const before = kstDateOf(await clockTimestamp(t.db));
     await recordBetaRisk(t.db);
@@ -57,6 +59,7 @@ describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
       missed: '0',
       maxHeldLossCoin: '0',
       maxReservedLossCoin: '0',
+      slowLossMarkets: '0',
     });
   });
 
@@ -76,6 +79,7 @@ describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
       missed: '1',
       maxHeldLossCoin: '0',
       maxReservedLossCoin: '0',
+      slowLossMarkets: '0',
     });
   });
 
@@ -142,6 +146,7 @@ describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
       missed: '0',
       maxHeldLossCoin: '100',
       maxReservedLossCoin: '340',
+      slowLossMarkets: '0',
     });
 
     await fillOne();
@@ -152,7 +157,7 @@ describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
     await recordBetaRisk(t.db);
     // Now 120 + 120 held, no pending orders. Adding each market's separate
     // reservation maximum (300 + 120) would report a peak that never occurred.
-    const peaks = { maxHeldLossCoin: '240', maxReservedLossCoin: '340' };
+    const peaks = { maxHeldLossCoin: '240', maxReservedLossCoin: '340', slowLossMarkets: '2' };
     expect(await read()).toEqual({ observations: '2', missed: '0', ...peaks });
 
     // One inconsistent live bid (no matching lock) invalidates the entire
@@ -172,6 +177,7 @@ describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
       missed: '1',
       maxHeldLossCoin: null,
       maxReservedLossCoin: null,
+      slowLossMarkets: '0',
     });
   });
 
@@ -194,6 +200,7 @@ describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
     missed: '1',
     maxHeldLossCoin: null,
     maxReservedLossCoin: null,
+    slowLossMarkets: '0',
   };
 
   it.each(['position', 'order'])(
@@ -226,6 +233,7 @@ describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
       missed: '0',
       maxHeldLossCoin: '120',
       maxReservedLossCoin: '120',
+      slowLossMarkets: '0',
     });
   });
 
@@ -261,6 +269,7 @@ describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
       missed: '1',
       maxHeldLossCoin: '120',
       maxReservedLossCoin: '120',
+      slowLossMarkets: '0',
     });
   });
 
@@ -301,7 +310,38 @@ describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
       missed: '0',
       maxHeldLossCoin: '0',
       maxReservedLossCoin: '0',
+      slowLossMarkets: '0',
     });
+  });
+
+  it('counts the markets whose held loss grew without ever reaching the cumulative-risk limit', async () => {
+    const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+    await decideMarketMakerSettings(t.db, adminId, { protectionLossCoin: 300 });
+    const members = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
+    const market = async () => {
+      const { id } = await createMarket(t.db);
+      const maker = await fundMarketMakerFunds(t.db, id, 5_000n);
+      return (qty: number) =>
+        mintTestPairs(t.db, {
+          marketId: id,
+          yesHolderId: maker,
+          noHolderId: members,
+          qty,
+          yesPriceCoin: 60,
+        });
+    };
+    const [slow, steady, limited] = [await market(), await market(), await market()];
+    for (const lose of [slow, steady, limited]) await lose(1);
+    await recordBetaRisk(t.db);
+    // Nothing has grown yet: one observation is each market's first.
+    expect(await read()).toMatchObject({ observations: '1', slowLossMarkets: '0' });
+    await slow(2);
+    await limited(4);
+    await recordBetaRisk(t.db);
+    // 180 grew below the limit of 300, 60 stayed, and 300 reached it.
+    expect(await read()).toMatchObject({ observations: '2', slowLossMarkets: '1' });
+    const day = kstDateOf(await clockTimestamp(t.db));
+    expect(await read(day, day)).toMatchObject({ slowLossMarkets: '0' });
   });
 
   it('sums counts but takes maxima over half-open day and Monday-to-Monday ranges', async () => {
@@ -327,12 +367,14 @@ describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
       missed: '0',
       maxHeldLossCoin: '10',
       maxReservedLossCoin: String(large),
+      slowLossMarkets: '0',
     });
     expect(await read('2024-02-26', '2024-03-04')).toEqual({
       observations: '4',
       missed: '3',
       maxHeldLossCoin: '40',
       maxReservedLossCoin: String(large),
+      slowLossMarkets: '0',
     });
   });
 });

@@ -1,19 +1,16 @@
 import {
-  MARKET_MAKER_CONTROL_KIND,
   MARKET_MAKER_OPERATION_KIND,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   approvalReasonSchema,
   MAX_COIN_AMOUNT,
-  runsM15Rules,
   marketLiquiditySettingsInputSchema,
-  marketMakerControlChangeSchema,
   marketMakerControlPayloadSchema,
   marketMakerDemandSnapshotSchema,
-  marketMakerSettingsChangeSchema,
   marketMakerSettingsGroup,
   type ApplyMarketMakerSettingsBody,
+  type IncreaseMarketMakerBudgetBody,
   type MarketMakerControlPayload,
-  type RequestMarketMakerControlBody,
+  type SwitchMarketMakerBody,
   type MARKET_MAKER_CONTROL_REFUSALS,
 } from '@buddha/shared';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
@@ -24,7 +21,7 @@ import { readMarketMakerConfig } from './market-liquidity.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { trialCapLockedSql } from './market-maker-trial-risk.js';
-import { lockMarketMakerStageSettings } from './market-maker-settings.js';
+import { lockMarketMakerSettings } from './market-maker-settings.js';
 import { readAdminTreasurySnapshot } from './treasury-snapshot.js';
 import { cancelOrder, prepareMakerOrderStop } from './order-cancel.js';
 import { checkMarketMakerBudget } from './market-maker-budget.js';
@@ -44,16 +41,20 @@ import { clockTimestamp, lockAdminRoles, lockMarket } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 export type MarketMakerControlRow = typeof marketMakerControls.$inferSelect;
+/** `forbidden`: the actor is no longer an admin. The other codes are the refusals an admin reads. */
 export class MarketMakerControlError extends Error {
-  readonly code: (typeof MARKET_MAKER_CONTROL_REFUSALS)[number];
-  constructor(code: MarketMakerControlError['code']) {
+  readonly code: (typeof MARKET_MAKER_CONTROL_REFUSALS)[number] | 'forbidden';
+  /** With `settings`: the bot settings to decide or correct first. */
+  readonly keys: readonly string[];
+  constructor(code: MarketMakerControlError['code'], keys: readonly string[] = []) {
     super(`Market maker control: ${code}`);
     this.name = 'MarketMakerControlError';
     this.code = code;
+    this.keys = keys;
   }
 }
-const refuse = (code: MarketMakerControlError['code']): never => {
-  throw new MarketMakerControlError(code);
+const refuse = (code: MarketMakerControlError['code'], keys?: readonly string[]): never => {
+  throw new MarketMakerControlError(code, keys);
 };
 
 export async function assertMarketMakerControlAdmin(tx: Tx, actorId: string): Promise<void> {
@@ -64,13 +65,12 @@ export async function assertMarketMakerControlAdmin(tx: Tx, actorId: string): Pr
     .where(
       and(eq(profiles.userId, actorId), eq(profiles.role, 'admin'), isNull(profiles.closedAt)),
     );
-  if (!actor) refuse('approval');
+  if (!actor) refuse('forbidden');
 }
 const configWire = (c: NonNullable<Awaited<ReturnType<typeof readMarketMakerConfig>>>) => ({
   budgetCoin: c.budgetCoin.toString(),
   maxLossCoin: c.maxLossCoin.toString(),
   b: c.b,
-  levels: c.levels,
   quantity: c.quantity,
   safetyTicks: c.safetyTicks,
 });
@@ -99,7 +99,7 @@ async function context(
     refuse('state');
   if ((await ledgerHeldMarketIds(tx, [marketId])).has(marketId)) refuse('held');
   if (market.closeAt <= (await clockTimestamp(tx))) refuse('close_passed');
-  if (action === 'resume' && runsM15Rules(config)) {
+  if (action === 'resume') {
     const [pending] = await tx
       .select({
         incident: sql<string | null>`public.market_maker_trial_incident(${marketId}::uuid)`,
@@ -114,36 +114,20 @@ async function context(
   )
     refuse('unchanged');
   const terms = configWire(config);
-  const caps = {
+  let caps = {
     supplyIncreaseCap: config.supplyIncreaseCap,
     supplyDecreaseCap: config.supplyDecreaseCap,
     trialCap: config.trialCap,
   };
   if (payload.change.action === 'settings') {
-    const checked = marketMakerSettingsChangeSchema.safeParse(payload.change);
-    if (!checked.success) return refuse('settings');
-    const { b, supplyIncreaseCap, supplyDecreaseCap, trialCap, ...volume } = checked.data.settings;
-    Object.assign(terms, volume);
-    if (b !== undefined) terms.b = b;
-    if (supplyIncreaseCap !== undefined || supplyDecreaseCap !== undefined) {
-      if (
-        !runsM15Rules(config) ||
-        supplyIncreaseCap === undefined ||
-        supplyDecreaseCap === undefined
-      )
-        return refuse('settings');
-      caps.supplyIncreaseCap = supplyIncreaseCap;
-      caps.supplyDecreaseCap = supplyDecreaseCap;
-    }
-    if (trialCap !== undefined) {
-      if (!runsM15Rules(config)) return refuse('settings');
-      caps.trialCap = trialCap;
-    }
+    const { supplyIncreaseCap, supplyDecreaseCap, trialCap, ...values } = payload.change.settings;
+    Object.assign(terms, values);
+    caps = { supplyIncreaseCap, supplyDecreaseCap, trialCap };
   }
   if (payload.change.action === 'increase')
     terms.budgetCoin = (config.budgetCoin + BigInt(payload.change.additionalCoin)).toString();
   const parsed = marketLiquiditySettingsInputSchema.safeParse(terms);
-  if (!parsed.success) return refuse('settings');
+  if (!parsed.success) return refuse('invalid');
   const next = { ...parsed.data, ...caps };
   if (action === 'settings') {
     const group = marketMakerSettingsGroup(config, next);
@@ -165,7 +149,7 @@ export async function prepareMarketMakerControlRequest(
   tx: Tx,
   marketId: string,
   actorId: string,
-  body: RequestMarketMakerControlBody | ApplyMarketMakerSettingsBody,
+  body: ApplyMarketMakerSettingsBody | SwitchMarketMakerBody | IncreaseMarketMakerBudgetBody,
 ): Promise<MarketMakerControlPayload> {
   await lockMarket(tx, marketId);
   await assertMarketMakerControlAdmin(tx, actorId);
@@ -185,7 +169,7 @@ export async function prepareMarketMakerControlRequest(
   if (change.action === 'increase') {
     const at = await clockTimestamp(tx);
     const { from, to } = change.demand;
-    if (new Date(to) > at) refuse('settings');
+    if (new Date(to) > at) refuse('invalid');
     const { rows } = await tx.execute<{ snapshot: unknown }>(
       sql`SELECT market_maker_demand_snapshot(${marketId}::uuid, ${from}::timestamptz, ${to}::timestamptz, ${at.toISOString()}::timestamptz, NULL) AS snapshot`,
     );
@@ -208,8 +192,9 @@ export async function lockMarketMakerControl(
   payload: MarketMakerControlPayload,
 ) {
   const current = await context(tx, marketId, payload);
-  if (payload.change.action === 'resume') {
-    if ((await lockMarketMakerStageSettings(tx)).kind !== 'ready') refuse('settings');
+  if (payload.change.action === 'resume' || payload.change.action === 'increase') {
+    const settings = await lockMarketMakerSettings(tx);
+    if (settings.kind !== 'ready') refuse('settings', settings.keys);
   }
   const collateral = await findLedgerAccount(tx, { kind: 'market_collateral', marketId });
   const refs = [
@@ -247,7 +232,7 @@ export async function lockMarketMakerControl(
   return { ...current, risk };
 }
 
-/** Same transaction as ApprovalService.approve. SQL independently binds every economic effect. */
+/** Same transaction as the request and its approval. SQL independently binds every economic effect. */
 export async function applyMarketMakerControl(tx: Tx, input: { approvalId: string }) {
   const [identity] = await tx
     .select()
@@ -255,8 +240,7 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
     .where(eq(approvalRequests.id, input.approvalId));
   if (
     !identity ||
-    (identity.kind !== MARKET_MAKER_CONTROL_KIND &&
-      identity.kind !== MARKET_MAKER_OPERATION_KIND) ||
+    identity.kind !== MARKET_MAKER_OPERATION_KIND ||
     identity.targetType !== 'market' ||
     !identity.targetId
   )
@@ -278,13 +262,6 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
       refreshRequested: false,
     };
   const payload = marketMakerControlPayloadSchema.parse(identity.payload);
-  const immediate = identity.kind === MARKET_MAKER_OPERATION_KIND;
-  if (
-    immediate
-      ? payload.change.action === 'increase'
-      : !marketMakerControlChangeSchema.safeParse(payload.change).success
-  )
-    return refuse('approval');
   const current = await lockMarketMakerControl(tx, marketId, payload);
   const [approval] = await tx
     .select()
@@ -292,23 +269,12 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
     .where(eq(approvalRequests.id, input.approvalId))
     .for('update');
   if (
-    !approval ||
-    approval.status !== 'approved' ||
+    approval?.status !== 'approved' ||
     !approval.decidedBy ||
-    (approval.decidedBy === approval.requestedBy) !== immediate
+    approval.decidedBy !== approval.requestedBy
   )
-    return refuse('approval');
-  const admins = await tx
-    .select({ id: profiles.userId })
-    .from(profiles)
-    .where(
-      and(
-        inArray(profiles.userId, [approval.requestedBy, approval.decidedBy]),
-        eq(profiles.role, 'admin'),
-        isNull(profiles.closedAt),
-      ),
-    );
-  if (admins.length !== (immediate ? 1 : 2)) refuse('requester');
+    throw new Error('A market maker control needs its own approved request');
+  await assertMarketMakerControlAdmin(tx, approval.decidedBy);
   if (
     JSON.stringify(payload.beforeConfig) !== JSON.stringify(configWire(current.config)) ||
     payload.beforeDesiredEnabled !== current.runtime.desiredEnabled
@@ -353,7 +319,8 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
       idempotencyKey: approval.id,
       at,
     });
-    if (transfer.outcome !== 'recorded') return refuse('approval');
+    if (transfer.outcome !== 'recorded')
+      throw new Error('A budget increase lacks its own transfer');
     ledgerEntryId = transfer.entry.id;
   }
   const nextVersion = current.config.version + (changesVersion ? 1 : 0);
@@ -387,8 +354,6 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
       marketId,
       version: nextVersion,
       ...current.next,
-      // Every control keeps the M15 운영 규칙 표시 the market opened with.
-      m15Rules: current.config.m15Rules,
       presetId: current.config.presetId,
       presetVersion: current.config.presetVersion,
       createdBy: approval.decidedBy,

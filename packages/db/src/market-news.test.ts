@@ -19,14 +19,7 @@ import {
   readMarketNews,
   type MarketNewsErrorCode,
 } from './market-news.js';
-import {
-  adminActions,
-  marketEvents,
-  marketNews,
-  markets,
-  notifications,
-  priceTicks,
-} from './schema/index.js';
+import { adminActions, marketEvents, marketNews, markets, notifications } from './schema/index.js';
 import { closeAccount, createMarket, createMarketNews, createUser } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { waitForLockWaiter } from './test/wait.js';
@@ -475,7 +468,7 @@ describe.skipIf(!hasTestDb())('관련 소식 reads and writes (#82, ADR-0184; in
     });
   });
 
-  it('changes nothing of the market: its row, events, ticks and notifications (82-4, 82-9)', async () => {
+  it('changes nothing of the market: its row, events and notifications (82-4, 82-9)', async () => {
     const admin = await newAdmin();
     const marketId = await marketIn('open');
     const snapshot = async () => ({
@@ -485,9 +478,6 @@ describe.skipIf(!hasTestDb())('관련 소식 reads and writes (#82, ADR-0184; in
           .select({ n: count() })
           .from(marketEvents)
           .where(eq(marketEvents.marketId, marketId))
-      )[0]!.n,
-      ticks: (
-        await t.db.select({ n: count() }).from(priceTicks).where(eq(priceTicks.marketId, marketId))
       )[0]!.n,
       notifications: (await t.db.select({ n: count() }).from(notifications))[0]!.n,
     });

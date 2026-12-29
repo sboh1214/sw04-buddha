@@ -13,7 +13,7 @@ import { timestampTz } from './columns.js';
  * `search-history`).
  *
  * Deletable, not append-only: the member deletes one term (every row of it) or all of them, so
- * buddha_app keeps SELECT, INSERT and DELETE. Not UPDATE (migration 0026): a recorded search is
+ * buddha_app keeps SELECT, INSERT and DELETE. Not UPDATE: a recorded search is
  * never changed in place, which is what lets `market_search_terms` follow inserts and deletes
  * alone. No retention limit (the owner, #137 writes the notice). The account FK is CASCADE like
  * `market_watches` and `profiles`: the rows are the account's own, and only the term rows below
@@ -37,8 +37,8 @@ export const marketSearches = pgTable(
   (t) => [
     /**
      * Every write is one account's, and by term: deleting a term finds its rows by (account,
-     * term), the delete trigger finds the newest row a term has left in this order (migration
-     * 0026), and clearing finds the account's by the leading column.
+     * term), the delete trigger finds the newest row a term has left in this order
+     * (`market_searches_restore_terms`), and clearing finds the account's by the leading column.
      */
     index('market_searches_user_id_query_searched_at_id_idx').on(
       t.userId,
@@ -56,11 +56,12 @@ export const marketSearches = pgTable(
  * read of the index below whatever the account's history holds (ADR-0066). No retention limit
  * comes with it: every search stays in `market_searches`; this is only the newest of each term.
  *
- * Kept by the database, not by the API (migration 0026), so every writer — the API, the test
- * factories, a script — leaves it exact: an AFTER INSERT trigger on `market_searches` upserts the
- * term (a newer search moves it, an older one does not), the `search_id` FK CASCADEs the row away
- * with its search, and an AFTER DELETE statement trigger points a term whose newest search went
- * at the newest one it has left. buddha_app keeps the default DML; the trigger writes as it.
+ * Kept by the database (`market_searches_keep_term`, `market_searches_restore_terms`), not by the
+ * API, so every writer — the API, the test factories, a script — leaves it exact: an AFTER INSERT
+ * trigger on `market_searches` upserts the term (a newer search moves it, an older one does not),
+ * the `search_id` FK CASCADEs the row away with its search, and an AFTER DELETE statement trigger
+ * points a term whose newest search went at the newest one it has left. buddha_app keeps the
+ * default DML; the trigger writes as it.
  */
 export const marketSearchTerms = pgTable(
   'market_search_terms',

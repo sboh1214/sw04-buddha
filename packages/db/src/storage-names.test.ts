@@ -1,21 +1,18 @@
 import {
-  ACCOUNT_RESTRICTION_APPROVAL_KINDS,
   ADMIN_ACTION_TYPES,
   ADMIN_ALERT_CHANNELS,
   ADMIN_ALERT_DELIVERY_STATUSES,
   ADMIN_ALERT_NOT_SENT_REASONS,
   ADMIN_ALERT_URGENCIES,
   ALLOWED_SOURCE_KINDS,
-  ALLOWED_SOURCE_METHODS,
   AUDIT_FAILURE_KINDS,
   CATEGORY_SLUGS,
+  COLLECTION_FAILURES,
   CONSENT_ITEMS,
   IMAGE_CONTENT_TYPES,
   LEDGER_ACCOUNT_KINDS,
   LEDGER_ENTRY_TYPES,
   LEDGER_REF_TYPES,
-  LEGACY_CATEGORY_SLUGS,
-  LEGACY_SUBCATEGORY_SLUGS,
   LINK_FLAG_REASONS,
   MARKET_CANCEL_APPROVAL_KIND,
   MARKET_DISPUTE_STATUSES,
@@ -40,7 +37,10 @@ import {
   PAYMENT_PROVIDERS,
   PHONE_VERIFICATION_SEND_OUTCOMES,
   RELEASE_SETTINGS,
+  MARKET_MAKER_OPERATION_KIND,
+  RECONCILIATION_CORRECTION_APPROVAL_KIND,
   RECONCILIATION_RECOVERY_APPROVAL_KIND,
+  TREASURY_ISSUE_APPROVAL_KIND,
   RECONCILIATION_SCOPES,
   RECONCILIATION_SOURCES,
   RESTRICTION_END_CHANGE_KINDS,
@@ -49,7 +49,6 @@ import {
   RULE_VERSION_ITEMS,
   SETTLEMENT_STEPS,
   SETTLEMENT_STEP_STATUSES,
-  SIGNUP_ALLOWLIST_CLEAR_APPROVAL_KIND,
   START_GRANT_NUMBER_SOURCES,
   WATCH_EVENT_ACTIONS,
   WRITE_LIMIT_ACTIONS,
@@ -70,6 +69,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
+import { FILL_CLASSIFICATION_KIND } from './fill-classification.js';
 import * as schema from './schema/index.js';
 
 /**
@@ -118,15 +118,10 @@ const VARCHAR_VALUES: Readonly<Record<string, readonly string[]>> = {
   'reconciliation_holds.scope': ['market', 'account'],
   'admin_actions.type': ADMIN_ACTION_TYPES,
   'audit_failures.kind': AUDIT_FAILURE_KINDS,
-  // The slugs the seed starts the tree with (ADR-0231), and the legacy tree's, which databases
-  // made before it hold (the deployed site's until its reset, M15-Q6). An operator's own (#17,
+  // The slugs the seed starts the tree with (ADR-0231). An operator's own (#17,
   // `/admin/categories`) are typed on the admin screen, like a tag's name: no fixed list holds
   // them.
-  'categories.slug': [
-    ...CATEGORY_SLUGS,
-    ...LEGACY_CATEGORY_SLUGS,
-    ...Object.values(LEGACY_SUBCATEGORY_SLUGS).flat(),
-  ],
+  'categories.slug': CATEGORY_SLUGS,
   'release_settings.key': [...RELEASE_SETTINGS.keys()],
   'market_watch_events.action': WATCH_EVENT_ACTIONS,
   'phone_verification_codes.send_outcome': PHONE_VERIFICATION_SEND_OUTCOMES,
@@ -137,30 +132,31 @@ const VARCHAR_VALUES: Readonly<Record<string, readonly string[]>> = {
   // Generated (#141): the profile image's kind its foreign key requires, NULL without an image.
   'profiles.image_kind': MEDIA_KINDS.filter((kind) => kind === 'profile_image'),
   // #50: what an operator did to a member, held by a CHECK that a type's migration replaces —
-  // #185's writing restriction did (0040), #139's account restriction (0042).
+  // #185's writing restriction, #139's account restriction.
   'moderation_actions.type': MODERATION_ACTION_TYPES,
   // #185: how an operator brought a writing restriction's end forward (감경, 조기 해제).
   'restriction_end_changes.kind': RESTRICTION_END_CHANGE_KINDS,
   // #187 (ADR-0083): what a write limit counts, and why a link is on the review list.
   'write_limit_events.action': WRITE_LIMIT_ACTIONS,
   'link_flags.reason': LINK_FLAG_REASONS,
-  // #171's two-person rule: each consumer's kinds — the account restriction's four (#139) the
-  // first, the market review (#78), the rule supplement (#80), a paused market's next path (#114),
-  // a market's judgement — a CLOSED one's (#152) and a PROVISIONAL one's correction (#176), one
-  // kind — and a SCHEDULED market's cancel (#20); #130's bot control and the rest add theirs here.
+  // #171's approval requests: each consumer's kinds — the market review (#78), the rule supplement
+  // (#80), a paused market's next path (#114), a market's judgement — a CLOSED one's (#152) and a
+  // PROVISIONAL one's correction (#176), one kind — a SCHEDULED market's cancel (#20), a bot's
+  // operations, the treasury's issue and the ledger's recovery, correction and fill classification.
   'approval_requests.kind': [
-    ...Object.values(ACCOUNT_RESTRICTION_APPROVAL_KINDS),
     MARKET_REVIEW_APPROVAL_KIND,
     MARKET_SUPPLEMENT_APPROVAL_KIND,
     MARKET_PAUSE_DECISION_APPROVAL_KIND,
     MARKET_JUDGEMENT_APPROVAL_KIND,
     MARKET_CANCEL_APPROVAL_KIND,
+    MARKET_MAKER_OPERATION_KIND,
+    TREASURY_ISSUE_APPROVAL_KIND,
     RECONCILIATION_RECOVERY_APPROVAL_KIND,
+    RECONCILIATION_CORRECTION_APPROVAL_KIND,
+    FILL_CLASSIFICATION_KIND,
     // #144: a SETTLED market's judgement incident (ADR-0165) and its compensation (ADR-0166).
     MARKET_JUDGEMENT_INCIDENT_APPROVAL_KIND,
     MARKET_JUDGEMENT_COMPENSATION_APPROVAL_KIND,
-    // #330: emptying the 가입 허용 목록 at public launch (ADR-0174, 330-2).
-    SIGNUP_ALLOWLIST_CLEAR_APPROVAL_KIND,
   ],
   // #144 (ADR-0166): what became of a listed account at the approval — paid, or 'closed' (탈퇴로
   // 지급 못 함, 144-7; never the cash-out's `withdraw*`), held by a CHECK.
@@ -172,18 +168,16 @@ const VARCHAR_VALUES: Readonly<Record<string, readonly string[]>> = {
   'market_pauses.reason': MARKET_PAUSE_REASONS,
   'market_pauses.review_result': MARKET_PAUSE_REVIEW_RESULTS,
   'market_pauses.end_kind': MARKET_PAUSE_END_KINDS,
-  // #175: a 판정 이의's status, held by a CHECK — #176's migration 0057 added
-  // 'closed_by_correction' ('retracted', never the cash-out's `withdraw*`; 'dismissed', never
-  // 'review' or 'appeal').
+  // #175: a 판정 이의's status, held by a CHECK — 'closed_by_correction' is #176's ('retracted', never
+  // the cash-out's `withdraw*`; 'dismissed', never 'review' or 'appeal').
   'market_disputes.status': MARKET_DISPUTE_STATUSES,
   // #184's purge records: the kinds a run counts (no personal content), and whether a kind was
   // done or failed (owner decision 2026-10-24 14).
   'retention_purges.kind': RETENTION_PURGE_KINDS,
   'retention_purges.outcome': RETENTION_PURGE_OUTCOMES,
   // #53 (ADR-0157): a notification's type — the product's list, which the write path holds (the
-  // database holds the shape only; empty in #53, 52-20, and the 거래 three since #134, ADR-0158) — on
-  // the row and on its dedupe key, and its category, held by a CHECK regenerated from the shared
-  // list (52-21).
+  // database holds the shape only) — on the row and on its dedupe key, and its category, held by a
+  // CHECK regenerated from the shared list (52-21).
   'notifications.type': NOTIFICATION_TYPE_NAMES,
   'notifications.category': NOTIFICATION_CATEGORIES,
   'notification_keys.type': NOTIFICATION_TYPE_NAMES,
@@ -201,13 +195,12 @@ const VARCHAR_VALUES: Readonly<Record<string, readonly string[]>> = {
   // checks' codes are jsonb, MARKET_VALIDATION_CHECKS (read below).
   'market_validation_runs.occasion': MARKET_VALIDATION_OCCASIONS,
   'market_validation_runs.result': MARKET_VALIDATION_RESULTS,
-  // #434 (ADR-0233): an allowed source's kind and how it is read, each held by a CHECK.
+  // #434 (ADR-0233): an allowed source's kind, held by a CHECK.
   'allowed_sources.kind': ALLOWED_SOURCE_KINDS,
-  'allowed_sources.method': ALLOWED_SOURCE_METHODS,
   'collected_items.source_kind': schema.collectedItems.sourceKind.enumValues,
   'collection_runs.origin': schema.collectionRuns.origin.enumValues,
   'collection_runs.status': schema.collectionRuns.status.enumValues,
-  'collection_runs.failure': schema.COLLECTION_FAILURES,
+  'collection_runs.failure': COLLECTION_FAILURES,
 };
 
 /**
@@ -353,7 +346,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the market times and their CHECKs explicitly, each read by the test above (#22)', () => {
-    // ADR-0098, migration 0051: the scheduled times, the judgement zone and the lead-close gap
+    // ADR-0098: the scheduled times, the judgement zone and the lead-close gap
     // the submission stored beside the close, and the order CHECKs and the gap's own, under the
     // names the API's tests and the migration spell.
     const marketsTable = TABLES.find((table) => table.name === 'markets');
@@ -381,7 +374,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the market records’ index and the review’s stored values, each read above (#78)', () => {
-    // ADR-0099, migration 0052: one market's admin records (the review's editors) under the name
+    // ADR-0099: one market's admin records (the review's editors) under the name
     // the migration and the schema test spell; the review's approval kind, market event types and
     // admin action types, which the test above reads for an excluded feature.
     expect(storageNames()).toEqual(
@@ -404,7 +397,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the rule versions, their CHECKs and the supplement’s stored values, each read above (#80)', () => {
-    // ADR-0101, migration 0053: the table of a market's rule versions, the current version on the
+    // ADR-0101: the table of a market's rule versions, the current version on the
     // market, their CHECKs under the names the schema test spells, and the supplement's approval
     // kind, market event type and admin action types, which the test above reads for an excluded
     // feature ('version', 'supplement', 'impact' name none).
@@ -454,7 +447,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the pauses, their CHECKs and the pause’s stored values, each read above (#114)', () => {
-    // ADR-0102, migration 0054: the table of a market's pauses, its CHECKs and indexes under the
+    // ADR-0102: the table of a market's pauses, its CHECKs and indexes under the
     // names the schema test spells, and the pause's approval kind, market event types and admin
     // action types, which the test above reads for an excluded feature ('pause', 'resume',
     // 'judgeable', 'early_close' name none).
@@ -492,13 +485,10 @@ describe('excluded features in stored data (#113)', () => {
         ].map((name) => ({ where: 'market_pauses constraint', name })),
         { where: 'approval_requests.kind value', name: 'market_pause_decision' },
         ...['paused', 'resumed'].map((name) => ({ where: 'market_events.type value', name })),
-        ...[
-          'market_pause',
-          'market_pause_decision_request',
-          'market_pause_decision_approve',
-          'market_pause_decision_reject',
-          'market_pause_decision_retract',
-        ].map((name) => ({ where: 'admin_actions.type value', name })),
+        ...['market_pause', 'market_pause_decision'].map((name) => ({
+          where: 'admin_actions.type value',
+          name,
+        })),
         ...MARKET_PAUSE_REASONS.map((name) => ({ where: 'market_pauses.reason value', name })),
         ...MARKET_PAUSE_REVIEW_RESULTS.map((name) => ({
           where: 'market_pauses.review_result value',
@@ -510,7 +500,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the judgements, their CHECKs and the judgement’s stored values, each read above (#152)', () => {
-    // ADR-0103, migration 0055: the table of a market's approved judgements, the current version
+    // ADR-0103: the table of a market's approved judgements, the current version
     // and deadline on the market, the CHECKs and the scan's index under the names the schema test
     // spells, and the judgement's approval kind, market event type, admin action types and release
     // setting key, which the test above reads for an excluded feature ('judgement', 'provisional',
@@ -534,7 +524,7 @@ describe('excluded features in stored data (#113)', () => {
       'disputeWindowMinutes',
       'publishedAt',
       'disputeDeadline',
-      // 정정 사유 (#176, migration 0057).
+      // 정정 사유 (#176).
       'correctionReason',
       'approvalId',
       'registeredBy',
@@ -546,7 +536,6 @@ describe('excluded features in stored data (#113)', () => {
     expect(marketColumns?.map((column) => column.name)).toEqual(
       expect.arrayContaining(['judgementVersion', 'disputeDeadline']),
     );
-    expect(marketColumns?.map((column) => column.name)).not.toContain('disputeUntil');
     expect(storageNames()).toEqual(
       expect.arrayContaining([
         { where: 'table', name: 'market_judgements' },
@@ -559,11 +548,10 @@ describe('excluded features in stored data (#113)', () => {
           'market_judgements_void_reason_check',
           'market_judgements_evidence_check',
           'market_judgements_dispute_check',
-          'market_judgements_approver_check',
         ].map((name) => ({ where: 'market_judgements constraint', name })),
         ...[
           'markets_judgement_version_check',
-          'markets_provisional_check',
+          'markets_judged_check',
           'markets_provisional_dispute_deadline_idx',
         ].map((name) => ({ where: 'markets constraint', name })),
         { where: 'approval_requests.kind value', name: 'market_judgement' },
@@ -580,7 +568,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the judgement incidents, their CHECKs and the incident’s stored values, each read above (#144)', () => {
-    // ADR-0165, migration 0080: the table of a SETTLED market's confirmed judgement incident, its
+    // ADR-0165: the table of a SETTLED market's confirmed judgement incident, its
     // keys and CHECKs under the names the schema test spells, and the incident's approval kind and
     // admin action types, which the test above reads for an excluded feature ('incident', 'corrected',
     // 'original', 'evidence' name none).
@@ -589,7 +577,7 @@ describe('excluded features in stored data (#113)', () => {
         { where: 'table', name: 'market_judgement_incidents' },
         ...[
           'market_judgement_incidents_result_check',
-          'market_judgement_incidents_confirmer_check',
+          'market_judgement_incidents_confirmed_at_check',
           'market_judgement_incidents_evidence_check',
         ].map((name) => ({ where: 'market_judgement_incidents constraint', name })),
         { where: 'approval_requests.kind value', name: 'market_judgement_incident' },
@@ -604,7 +592,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the judgement compensations, their CHECKs and the compensation’s stored values, each read above (#144)', () => {
-    // ADR-0166, migration 0081: the table of a confirmed incident's compensation, its keys and
+    // ADR-0166: the table of a confirmed incident's compensation, its keys and
     // CHECKs under the names the schema test spells, its outcome values, the ledger type and
     // reference, and the compensation's approval kind and admin action types, which the test above
     // reads for an excluded feature ('compensation', 'judgement', 'closed', 'paid' name none —
@@ -616,7 +604,6 @@ describe('excluded features in stored data (#113)', () => {
           'judgement_compensations_amount_check',
           'judgement_compensations_outcome_check',
           'judgement_compensations_user_reason_check',
-          'judgement_compensations_approver_check',
           'judgement_compensations_incident_fk',
           'judgement_compensations_incident_id_user_id_unique',
           'judgement_compensations_market_id_user_id_idx',
@@ -640,7 +627,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the disputes, their CHECKs and the dispute’s stored values, each read above (#175)', () => {
-    // ADR-0104, migration 0056: the table of the 판정 이의, the hold mirror on the market, the
+    // ADR-0104: the table of the 판정 이의, the hold mirror on the market, the
     // CHECKs and indexes under the names the schema test spells, the dispute's admin action types
     // and the purge kind, which the test above reads for an excluded feature ('dispute', 'retract',
     // 'dismiss', 'hold', 'purge' name none). Not `disputes` nor `dispute_status`: those M5 names
@@ -659,7 +646,7 @@ describe('excluded features in stored data (#113)', () => {
       'decidedAt',
       'decisionReason',
       'retractedAt',
-      // 정정으로 종결's instant (#176, migration 0057).
+      // 정정으로 종결's instant (#176).
       'closedAt',
       'purgedAt',
     ]);
@@ -701,7 +688,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the correction’s columns, CHECKs and stored values, each read above (#176)', () => {
-    // ADR-0105, migration 0057: the 정정 사유 on a judgement version, the closure's instant on a
+    // ADR-0105: the 정정 사유 on a judgement version, the closure's instant on a
     // dispute, the correction mirror on the market and their CHECKs, the new dispute status and
     // the correction's market event type, which the test above reads for an excluded feature
     // ('correction', 'corrected', 'closed', 'pending' name none). No new approval kind or admin
@@ -730,7 +717,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the delay records, their CHECKs and the record’s stored values, each read above (#142)', () => {
-    // ADR-0106, migration 0058: the table of a market's 판정 지연 기록, its CHECKs and index under
+    // ADR-0106: the table of a market's 판정 지연 기록, its CHECKs and index under
     // the names the schema test spells, and the record's market event type and admin action type,
     // which the test above reads for an excluded feature ('delay', 'review', 'recorded' name
     // none). Its status column is the `market_status` enum (no varchar list), and no word of it
@@ -772,7 +759,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the inbox, the notifications and their keys, their CHECKs and indexes, each read above (#53)', () => {
-    // ADR-0157, migration 0078: three personal tables — an inbox per person's account, its
+    // ADR-0157: three personal tables — an inbox per person's account, its
     // notifications and their dedupe keys — under the names the schema test spells, read by the
     // test above for an excluded feature ('notification', 'inbox', 'unread', 'merge' and 'kept'
     // name none; the screen's '안 읽은 수' is never stored as a 'badge', a `scoring` token).
@@ -829,7 +816,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the price-alert switch, its index, the fourth category, the type and the settings, each read above (#146)', () => {
-    // ADR-0183, migration 0085: 'price' and 'alert' name no excluded feature ('pricing' is a
+    // ADR-0183: 'price' and 'alert' name no excluded feature ('pricing' is a
     // paid-purchase token; a price is the 시장가격, never a personal probability — the test below
     // reads `market_watches`, a personal table, for one).
     expect(storageNames()).toEqual(
@@ -850,47 +837,34 @@ describe('excluded features in stored data (#113)', () => {
     expect(personalTables().map((table) => table.name)).toContain('market_watches');
   });
 
-  it('names the visit records, their marker and their purge kind, each read above (#151)', () => {
-    // ADR-0170, migration 0082: a market-detail visit is exactly the shape an attendance feature
+  it('names the visit records and their purge kind, each read above (#151)', () => {
+    // ADR-0170: a market-detail visit is exactly the shape an attendance feature
     // would store, so its names are the plain 'visit' ones — no check-in, attendance, streak or
-    // daily bonus (excluded `activity-reward` tokens, read by the test above) — and its marker
-    // holds when the records began, nothing personal.
+    // daily bonus (excluded `activity-reward` tokens, read by the test above).
     expect(storageNames()).toEqual(
       expect.arrayContaining([
         { where: 'table', name: 'market_visits' },
-        { where: 'table', name: 'market_visit_collection' },
         { where: 'market_visits constraint', name: 'market_visits_visit_date_idx' },
-        { where: 'market_visit_collection constraint', name: 'market_visit_collection_id_check' },
         { where: 'retention_purges.kind value', name: 'market_visits' },
       ]),
     );
     const columnsOf = (name: string) =>
       TABLES.find((table) => table.name === name)?.columns.map((column) => column.name);
     expect(columnsOf('market_visits')).toEqual(['userId', 'marketId', 'visitDate']);
-    expect(columnsOf('market_visit_collection')).toEqual(['id', 'startedAt']);
-    // The visits are a person's table, holding no personal probability (the test below); the
-    // marker names no account.
-    const personal = personalTables().map((table) => table.name);
-    expect(personal).toContain('market_visits');
-    expect(personal).not.toContain('market_visit_collection');
+    // The visits are a person's table, holding no personal probability (the test below).
+    expect(personalTables().map((table) => table.name)).toContain('market_visits');
   });
 
   it('names the signup allowlist, its keys and its admin action types, each read above (#330)', () => {
-    // ADR-0174, migration 0083: the closed test's 가입 허용 목록 — the keyed hash of a number and
-    // when it was added, nothing else (330-8, 330-10) — and what its writes record and ask.
+    // ADR-0174: the closed test's 가입 허용 목록 — the keyed hash of a number and
+    // when it was added, nothing else (330-8, 330-10) — and what its writes record.
     expect(storageNames()).toEqual(
       expect.arrayContaining([
         { where: 'table', name: 'signup_allowlist' },
         { where: 'signup_allowlist constraint', name: 'signup_allowlist_phone_hash_check' },
-        { where: 'approval_requests.kind value', name: 'signup_allowlist_clear' },
-        ...[
-          'signup_allowlist_add',
-          'signup_allowlist_remove',
-          'signup_allowlist_clear_request',
-          'signup_allowlist_clear_approve',
-          'signup_allowlist_clear_reject',
-          'signup_allowlist_clear_retract',
-        ].map((name) => ({ where: 'admin_actions.type value', name })),
+        ...['signup_allowlist_add', 'signup_allowlist_remove', 'signup_allowlist_clear'].map(
+          (name) => ({ where: 'admin_actions.type value', name }),
+        ),
       ]),
     );
     expect(
@@ -903,7 +877,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the market news, its CHECKs, index and admin action types, each read above (#82)', () => {
-    // ADR-0184, migration 0086: a market's 관련 소식 — title, source name, source
+    // ADR-0184: a market's 관련 소식 — title, source name, source
     // address and publish time (82-5), who added it and when — and what its writes record (82-6).
     // 'news', 'source' and 'published' name no excluded feature (the test above reads each).
     expect(storageNames()).toEqual(
@@ -945,7 +919,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the validation runs, their CHECKs, index and stored codes, each read above (#402)', () => {
-    // ADR-0224, migration 0092: the 자동 검증 기록 — a run of a market's 내용 버전 at the draft
+    // ADR-0224: the 자동 검증 기록 — a run of a market's 내용 버전 at the draft
     // write that made it, its submission or its approval, its checks (jsonb: the codes below),
     // result and 경고 무시 사유.
     expect(storageNames()).toEqual(
@@ -992,19 +966,14 @@ describe('excluded features in stored data (#113)', () => {
 
   it('names the market cancel’s stored values, each read above (#20)', () => {
     // ADR-0117, no migration: the SCHEDULED cancel's approval kind, the one market event type of
-    // every path to CANCELLED and the cancel's admin action types — varchar values the test above
+    // every path to CANCELLED and the cancel's admin action type — varchar values the test above
     // reads for an excluded feature ('cancel', 'cancelled' name none). A cancelling pause ends
     // with the kinds it had (`early_closed`, `closed_at_close`): no new one.
     expect(storageNames()).toEqual(
       expect.arrayContaining([
         { where: 'approval_requests.kind value', name: 'market_cancel' },
         { where: 'market_events.type value', name: 'cancelled' },
-        ...[
-          'market_cancel_request',
-          'market_cancel_approve',
-          'market_cancel_reject',
-          'market_cancel_retract',
-        ].map((name) => ({ where: 'admin_actions.type value', name })),
+        { where: 'admin_actions.type value', name: 'market_cancel' },
       ]),
     );
     expect(MARKET_PAUSE_END_KINDS).toEqual(['resumed', 'early_closed', 'closed_at_close']);
@@ -1021,7 +990,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the account type, its values and its index, each read above (#115)', () => {
-    // ADR-0108, migration 0059: better-auth's "user" row carries the type (an enum of two values,
+    // ADR-0108: better-auth's "user" row carries the type (an enum of two values,
     // no varchar list), and the partial unique index keeps one 운영 마켓메이커. The test above reads
     // each for an excluded feature ('member', 'market maker' name none).
     const users = TABLES.find((table) => table.name === 'user');
@@ -1041,7 +1010,7 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the ledger accounts, their kinds, the events’ columns and types, each read above (#116)', () => {
-    // ADR-0109, migration 0060: the ledger moves Coin between ledger accounts of four kinds, and
+    // ADR-0109: the ledger moves Coin between ledger accounts of four kinds, and
     // each type names its source — no `transfer`, `reward` or other excluded token (ADR-0107
     // 결정 2 #73 1항 '기획의 말과 이름'), and the 마켓메이커 자금 never as the bare account type.
     const accounts = TABLES.find((table) => table.name === 'ledger_accounts');
@@ -1127,7 +1096,7 @@ describe('excluded features in stored data (#113)', () => {
         .sort(),
     ).toEqual(['fill_marks', 'watch_notes']);
     expect(personalTables().map((table) => table.name)).not.toContain('categories');
-    // #124 (migration 0076): a sale's record has no account column — its fill names the seller —
+    // #124: a sale's record has no account column — its fill names the seller —
     // and is one person's all the same, as the planted `fill_marks` above.
     const realizations = TABLES.find((table) => table.name === 'fill_realizations');
     expect(realizations?.columns.map((column) => column.name)).toEqual([

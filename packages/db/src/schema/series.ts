@@ -1,4 +1,9 @@
-import type { MarketValidationCheck, SeriesCalendarChange, SeriesRule } from '@buddha/shared';
+import {
+  SERIES_DRAFT_FAILURES,
+  type MarketValidationCheck,
+  type SeriesCalendarChange,
+  type SeriesRule,
+} from '@buddha/shared';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -106,6 +111,9 @@ export const seriesOccurrences = pgTable(
     marketId: uuid().references(() => markets.id, { onDelete: 'restrict' }),
     pendingRuleVersion: integer(),
     pendingContentVersion: integer(),
+    /** Why the last daily run could not draft this round. Cleared once it has a market. */
+    draftFailure: varchar({ length: 24, enum: SERIES_DRAFT_FAILURES }),
+    draftFailedAt: timestampTz(),
     createdBy: actor(),
     createdAt: createdAt(),
     updatedAt: timestampTz().notNull().defaultNow(),
@@ -127,6 +135,12 @@ export const seriesOccurrences = pgTable(
     check(
       'series_occurrence_dates_check',
       sql`${t.targetStart}<=${t.targetEnd} AND ${t.scheduledOpenAt}<${t.closeAt} AND ${t.closeAt}<=${t.scheduledJudgementAt}`,
+    ),
+    check(
+      'series_occurrence_failure_check',
+      sql`(${t.draftFailure} IS NULL)=(${t.draftFailedAt} IS NULL)
+    AND (${t.draftFailure} IS NULL OR (${t.marketId} IS NULL
+      AND ${t.draftFailure} IN (${sql.raw(SERIES_DRAFT_FAILURES.map((v) => `'${v}'`).join(', '))})))`,
     ),
     check(
       'series_occurrence_pending_check',

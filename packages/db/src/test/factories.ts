@@ -1,3 +1,4 @@
+import { STANDARD_LIQUIDITY_PRESET_ID } from '../liquidity-presets.js';
 import { setMarketLiquidity } from '../market-liquidity.js';
 /**
  * Test data factories (PLAN 14). They write through the ORM as whatever role `db` is
@@ -6,9 +7,12 @@ import { setMarketLiquidity } from '../market-liquidity.js';
  */
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { ledgerHeldMarketIds } from '../ledger-held-markets.js';
-import { runMarketReconciliation } from '../reconciliation-audit.js';
 import {
-  ACCOUNT_CLOSURE_DECISION_REASON,
+  activeReconciliationHold,
+  reconciliationMarketKey,
+  runMarketReconciliation,
+} from '../reconciliation-audit.js';
+import {
   AUTH_USER_NAME,
   CONSENT_ITEMS,
   DEFAULT_JUDGEMENT_TIME_ZONE,
@@ -19,10 +23,13 @@ import {
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_REQUEST_REASON,
   MARKET_SUPPLEMENT_APPROVAL_KIND,
+  MARKET_VALIDATION_CHECKS,
   ORPHAN_MEDIA_RETRY_SLACK_MINUTES,
   PRICE_MAX,
   PRICE_MIN,
   currentConsentVersion,
+  RELEASE_SETTINGS,
+  releaseSettingState,
   SETTLEMENT_STEPS,
   applySupplementChanges,
   ceilToMinute,
@@ -31,6 +38,7 @@ import {
   isBeforeScheduledJudgement,
   isFallbackSourcePriority,
   isHoldingDisputeStatus,
+  marketJudgementRequestPayloadSchema,
   marketSupplementChangesSchema,
   orphanMediaRetryHours,
   normalizeTagName,
@@ -39,8 +47,11 @@ import {
   readPostDocument,
   relatedMarketPair,
   tagKey,
+  validationSeverity,
+  type ContentVersionRecord,
   type ImageContentType,
   type JudgementSource,
+  type MarketApprovedPayload,
   type MarketCancelRequestPayload,
   type MarketJudgementRequestPayload,
   type MarketLiquiditySettingsInput,
@@ -53,6 +64,7 @@ import {
   type MarketRulesSupplementedPayload,
   type MarketSource,
   type MarketStatus,
+  type MarketSubmittedPayload,
   type MarketSupplementChanges,
   type MarketSupplementRequestPayload,
   type ModerationActionType,
@@ -70,7 +82,7 @@ import {
   type LinkFlagReason,
   type WriteLimitAction,
 } from '@buddha/shared';
-import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { ensureMarketMakerAccount } from '../account-types.js';
 import type { Db } from '../client.js';
 import {
@@ -96,6 +108,7 @@ import {
   type MarketPauseRow,
 } from '../market-pause.js';
 import {
+  RULE_SUPPLEMENT_SETTING,
   allowRuleSupplement,
   insertRuleVersion,
   readRuleContent,
@@ -103,7 +116,7 @@ import {
 } from '../market-rules-content.js';
 import { transitionMarket } from '../market-transitions.js';
 import { lockMarketOrders } from '../order-cancel.js';
-import { SEED_DRAFT_PAYLOAD, SEED_SCHEDULED_PAYLOAD } from '../seed-scheduled.js';
+import { SEED_DRAFT_PAYLOAD } from '../seed-drafts.js';
 import {
   account,
   adminActions,
@@ -114,17 +127,20 @@ import {
   consentRecords,
   linkFlags,
   linkUses,
+  liquidityPresetVersions,
   marketDisputes,
   marketEvents,
+  marketJudgements,
   marketLinks,
+  marketLiquidityVersions,
   marketNews,
-  marketPauses,
   marketProposals,
   marketRuleVersions,
   marketSearches,
   marketSettlementSteps,
   marketSources,
   marketTags,
+  marketValidationRuns,
   marketWatchEvents,
   marketWatches,
   markets,
@@ -159,9 +175,10 @@ import {
   writeLimitEvents,
 } from '../schema/index.js';
 import { ledgerKeys, lockLedgerAccounts, recordLedgerEntry } from '../ledger.js';
+import type { MarketRowWrite } from '../market-stats.js';
 import { storedReleaseSettingValue } from '../release-settings.js';
 import { payStartGrant, recordStartGrant } from '../start-grants.js';
-import { clockTimestamp, lockMarket } from '../tx-helpers.js';
+import { clockTimestamp, lockAdminRoles, lockMarket } from '../tx-helpers.js';
 import { createFillRecord, priceAndQtyOf, type FillRow } from './orders.js';
 
 /**
@@ -170,6 +187,9 @@ import { createFillRecord, priceAndQtyOf, type FillRow } from './orders.js';
  * `createMarketInReview`'s submission fills.
  */
 export const TEST_PRICE_PROTECTION_TICKS = 5;
+
+/** The tags a market past its draft has here unless given: a submission needs 1 to 5. */
+export const TEST_MARKET_TAGS: string[] = ['검수'];
 
 /**
  * Explicit, permissive settings for matching/cancel/statistics fixtures that include the MM.
@@ -180,10 +200,19 @@ export const TEST_MM_TRADING_LIQUIDITY = {
   budgetCoin: 1_000_000n,
   maxLossCoin: 1_000_000n,
   b: 100,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
 } satisfies MarketLiquiditySettingsInput;
+
+/** What a market made here records when the test gives no settings. */
+const TEST_LIQUIDITY = {
+  budgetCoin: 10_000n,
+  maxLossCoin: 5_000n,
+  b: 100,
+  quantity: 10,
+  safetyTicks: 1,
+} satisfies MarketLiquiditySettingsInput;
+const TEST_LIQUIDITY_PRESET_ID = '00000000-0000-4000-8000-00000000a001';
 
 /** Short unique tag for generated emails/slugs/nicknames. */
 const tag = () => randomUUID().replaceAll('-', '').slice(0, 8);
@@ -195,18 +224,18 @@ export interface CreateUserInput {
   nickname?: string;
   role?: Role;
   /**
-   * Balance the user should end up with. Every account is created with 0 and no ledger entry by
-   * the trigger (migration 0031: no sign-up grant, #70); asking for more pays it as the account's
-   * start grant, the one way Coin comes to a new person's account (ADR-0107 결정 2 #73 3·7항): a
-   * 본인확인 record (a random number), the grant recorded and paid with this amount — a real
-   * START_GRANT. So such an account has its grant already (`createStartGrant` on it throws) and a
-   * verified number. Omit to keep 0, as a new account, with neither.
+   * Balance the user should end up with. Every account is created with 0 and no ledger entry by the
+   * trigger (no sign-up grant, #70); asking for more pays it as the account's start grant, the one
+   * way Coin comes to a new person's account (ADR-0107 결정 2 #73 3·7항): a 본인확인 record (a random
+   * number), the grant recorded and paid with this amount — a real START_GRANT. So such an account
+   * has its grant already (`createStartGrant` on it throws) and a verified number. Omit to keep 0,
+   * as a new account, with neither.
    */
   balanceCoin?: bigint;
 }
 
 /**
- * Inserts a `user` row (better-auth table). The AFTER INSERT trigger (migrations 0002, 0060)
+ * Inserts a `user` row (better-auth table). The AFTER INSERT trigger (`create_profile_for_user`)
  * creates `profiles`, the user ledger account and its `balances` row in the same transaction,
  * exactly as a real sign-up does; the factory then applies the requested nickname/role/balance.
  */
@@ -231,7 +260,9 @@ export async function createUser(db: Db, input: CreateUserInput = {}) {
       .returning();
     let [balance] = await tx.select().from(balances).where(eq(balances.userId, id));
     if (!userRow || !profile || !balance) {
-      throw new Error('user trigger did not create profiles/balances (migration 0060 missing?)');
+      throw new Error(
+        'user trigger did not create profiles/balances (`user_after_insert` missing?)',
+      );
     }
     if (balanceCoin < 0n) throw new Error('createUser: a balance is never negative');
     if (balanceCoin > 0n) {
@@ -301,9 +332,9 @@ export interface CreateMarketInput {
    * in — texts naming the market, an event deadline a day after `closeAt`, a 1차 출처 at
    * https://example.com/source, no 대체 출처 ('없음') and a 14-day long delay — so a market made here
    * misses no rule item of the open-items check, and a draft is submitted for review through the
-   * route once it has tags. A test of a missing item blanks it: '' for a text (or `null` for 배경),
-   * `null` for the deadline, the primary source or the days, or a source with a blank name or
-   * address. A switch condition is written by default only when fallbacks are given. Stored as
+   * route once it has tags. A draft's test of a missing item blanks it: '' for a text (or `null`
+   * for 배경), `null` for the deadline, the primary source or the days, or a source with a blank name
+   * or address. A switch condition is written by default only when fallbacks are given. Stored as
    * given: untrimmed, and checked by the database alone.
    */
   description?: string | null;
@@ -325,20 +356,16 @@ export interface CreateMarketInput {
   longDelayDays?: number | null;
   delayHandling?: string;
   /**
-   * Every rule item blank, 배경 included, but those given above: a market made before #23 as
-   * migration 0050 left it (which kept its 배경, if it had one). Default false.
+   * `markets.seed_draft_exempt` (#400, ADR-0221): exempt from N07 §4.1's added open items, as every
+   * seed draft is. Default false, as the admin's form makes a draft; `createSeedDraftMarket` writes
+   * true.
    */
-  blankRuleItems?: boolean;
+  seedDraftExempt?: boolean;
   /**
-   * `markets.legacy_open_items` (#400, ADR-0221): held to the open items as they stood before
-   * N07 §4.1's additions, as every market migration 0090 found and every seed draft is. Default
-   * false, as the admin's form makes a draft; `createSeedScheduledMarket` writes true.
-   */
-  legacyOpenItems?: boolean;
-  /**
-   * `markets.assigned_admin_id` (#401, ADR-0222): the 담당 관리자 — an admin account, which
-   * migration 0091's trigger holds. Default the creator when it is an admin now (the one made
-   * here is), else none; null writes none.
+   * `markets.assigned_admin_id` (#401, ADR-0222): the 담당 관리자 — an admin account, which the trigger
+   * `markets_assigned_admin_is_admin` holds. Default the creator when it is an admin now (the one
+   * made here is), else none on a draft or a REVIEW market and a fresh admin on any later one,
+   * which always has one. Null writes none, for a draft or a REVIEW market.
    */
   assignedAdminId?: string | null;
   /**
@@ -346,9 +373,9 @@ export interface CreateMarketInput {
    * `createMarketInReview` and `createScheduledMarket` make one as the review's routes leave it,
    * and `createOpenedMarket` an `open` one with that history, its `opened` event (#21) and rule v1
    * (#80); a `paused` one has no pause row either, which `createPausedMarket` writes with that
-   * history (#114). A market of any status made here has no rule version (`rule_version` null), as
-   * one opened before #80 (D4): its rules are not held by migration 0053's guard, and it takes no
-   * supplement.
+   * history (#114). A market that has opened (`openAt`) is at rule version 1 with its
+   * `market_rule_versions` row, as the open writes them: its rules change by a supplement only
+   * (`markets_keep_rule_version`; `updateMarketRules` for a test that sets them up).
    */
   status?: MarketStatus;
   /**
@@ -372,38 +399,32 @@ export interface CreateMarketInput {
   traderCount?: number;
   /**
    * The actual open time. Default: now for every status that has opened, none for `draft`,
-   * `review` and `scheduled` (the open path stamps it). A list-order test sets it, or sets `null`
-   * for a public market with no open time, which 신규 puts after every opened market and 추천 after the
-   * opened markets of its own 24-hour volume (the open time is 추천's tie-break; ADR-0065).
+   * `review` and `scheduled` (the open path stamps it). A list-order test sets it; `null` is a
+   * CANCELLED market that never opened (`markets_opened_check`).
    */
   openAt?: Date | null;
   closeAt?: Date;
   /**
    * The market times beside `closeAt` (#22, ADR-0098), TIME_ITEMS of @buddha/shared. By default
    * every required one is filled in and in order with the close and 사건 기한 as they end up, so a
-   * market made here misses no time item, passes every order CHECK of migration 0051 and is
+   * market made here misses no time item, passes every order CHECK of `markets` and is
    * submitted for review through the route at once with its tags:
    *
    * - the scheduled open one minute before the earlier of now and the close, floored to the minute
-   *   — passed, so an approval opens the market at once and the worker's open job opens a
-   *   `createScheduledMarket` one (#21), and before the close even when that is past;
+   *   — passed, so the worker's open job opens a `createScheduledMarket` one at once (#21), and
+   *   before the close even when that is past;
    * - the scheduled judgement 24 hours after the later of the close and 사건 기한, raised to the
    *   minute first;
    * - the judgement zone DEFAULT_JUDGEMENT_TIME_ZONE;
    * - no announcement ('없음'), so the undecided `market.lead_close_gap` never blocks the submission.
    *
-   * A test of a missing time gives `null`, or `blankTimes` for all of them; a given value is stored
-   * as given, held by the CHECKs alone.
+   * A draft's test of a missing time gives `null`; a given value is stored as given, held by the
+   * CHECKs alone.
    */
   scheduledOpenAt?: Date | null;
   scheduledAnnouncementAt?: Date | null;
   scheduledJudgementAt?: Date | null;
   judgementTimeZone?: string | null;
-  /**
-   * Every time item null but those given above: a market made before #22 as migration 0051 left
-   * it. Default false.
-   */
-  blankTimes?: boolean;
   /**
    * The 선행 마감 gap the market's lead close was last checked against (`lead_close_gap_minutes`).
    * Default null: never submitted for review, or submitted with the setting undecided.
@@ -413,16 +434,15 @@ export interface CreateMarketInput {
    * The market's 가격 보호 폭 in ticks (`price_protection_ticks`, #119). Default: null for a draft
    * (created while the default is undecided, filled at the submission — `createMarketInReview`
    * fills TEST_PRICE_PROTECTION_TICKS), TEST_PRICE_PROTECTION_TICKS (5, the test value) for every
-   * other status, so an order reaches an open market with no setup. A test of a market with none
-   * passes null.
+   * other status, so an order reaches an open market with no setup.
    */
   priceProtectionTicks?: number | null;
   /**
    * Resolution columns, stored as given and null by default: a test that needs a market
    * mid-settlement sets `status: 'settling'` with a result. The factory writes no market event,
    * so `statusEventId` stays null unless given — the rank fallback of `statusSupersedes` is what
-   * such a row orders by. A `provisional` market has a result by default: YES (migration 0055's
-   * `markets_provisional_check` wants one).
+   * such a row orders by. A market from `provisional` on has a result by default: YES
+   * (`markets_judged_check` wants one).
    */
   resolvedResult?: MarketResult | null;
   resolvedAt?: Date | null;
@@ -430,10 +450,12 @@ export interface CreateMarketInput {
   statusEventId?: number | null;
   /**
    * The current judgement's version and dispute deadline (#152, ADR-0103), stored as given. Null
-   * by default — a market not judged yet, or judged by the interim route before #152 — but for a
-   * `provisional` market, which has both (`markets_provisional_check`): version 1 and a deadline a
-   * day from now. A market made here has no `market_judgements` row, whatever its status:
-   * `createProvisionalMarket` writes one with its history, and `resolveMarketNow` confirms it.
+   * by default — a market not judged yet — but for a market from `provisional` on, which has both
+   * (`markets_judged_check`): version 1, and a deadline a day from now (`provisional`) or at its
+   * confirmation. A `resolved`, `settling` or `settled` market whose version is not given also has
+   * version 1's `market_judgements` row (`createJudgementRow`), so it can settle; with a version
+   * given the test writes the rows itself. A `provisional` one has none: `createProvisionalMarket`
+   * writes it with its history, and `resolveMarketNow` confirms it.
    */
   judgementVersion?: number | null;
   disputeDeadline?: Date | null;
@@ -463,57 +485,45 @@ export interface CreateMarketInput {
   /**
    * Tag names (#17), linked in this order as `market_tags` positions 1..n; a name no tag has makes
    * the tag, one differing from an existing tag only in case links that tag (as the API does).
-   * Default none — which the submission refuses (the open-items check): a draft a test submits
-   * through the route gives some.
+   * Default none on a draft — which the submission refuses (the open-items check): a draft a test
+   * submits through the route gives some — and TEST_MARKET_TAGS on any other status.
    */
   tags?: string[];
 }
 
-/** The rule items `createMarket` writes (#23): complete, blank or as given. */
+/** The rule items `createMarket` writes (#23): complete, or as given. */
 function ruleItemsOf(input: CreateMarketInput, t: string, closeAt: Date) {
-  const blank = input.blankRuleItems === true;
-  const pick = <T>(given: T | undefined, filled: T, empty: T): T =>
-    given !== undefined ? given : blank ? empty : filled;
+  const pick = <T>(given: T | undefined, filled: T): T => (given !== undefined ? given : filled);
   const fallbackSources = input.fallbackSources ?? [];
   return {
     // Two sentences and the three 예외 cases (#402): a default market passes every validation check.
     description: pick<string | null>(
       input.description,
       `테스트 시장 ${t}의 배경. 확인된 사실만 적는다.`,
-      null,
     ),
-    backgroundLinks: pick<string[]>(
-      input.backgroundLinks,
-      [`https://example.com/background/${t}`],
-      [],
-    ),
-    yesExplanation: pick(input.yesExplanation, `테스트 사건 ${t}이 일어난다.`, ''),
-    noExplanation: pick(input.noExplanation, `테스트 사건 ${t}이 일어나지 않는다.`, ''),
-    yesCondition: pick(input.yesCondition, `사건 기한까지 테스트 사건 ${t}이 일어나면 YES.`, ''),
-    noCondition: pick(input.noCondition, '사건 기한까지 YES 조건이 충족되지 않으면 NO.', ''),
+    backgroundLinks: pick(input.backgroundLinks, [`https://example.com/background/${t}`]),
+    yesExplanation: pick(input.yesExplanation, `테스트 사건 ${t}이 일어난다.`),
+    noExplanation: pick(input.noExplanation, `테스트 사건 ${t}이 일어나지 않는다.`),
+    yesCondition: pick(input.yesCondition, `사건 기한까지 테스트 사건 ${t}이 일어나면 YES.`),
+    noCondition: pick(input.noCondition, '사건 기한까지 YES 조건이 충족되지 않으면 NO.'),
     eventDeadline: pick<Date | null>(
       input.eventDeadline,
       new Date(closeAt.getTime() + 24 * 60 * 60 * 1000),
-      null,
     ),
-    // The URL a market's source had before #23, so the link review exempts what it did.
-    primarySource: pick<MarketSource | null>(
-      input.primarySource,
-      { name: `테스트 출처 ${t}`, url: 'https://example.com/source' },
-      null,
-    ),
+    primarySource: pick<MarketSource | null>(input.primarySource, {
+      name: `테스트 출처 ${t}`,
+      url: 'https://example.com/source',
+    }),
     fallbackSources,
     fallbackCondition: pick(
       input.fallbackCondition,
       fallbackSources.length > 0 ? '1차 출처에 발표가 없으면 대체 출처를 순서대로 확인한다.' : '',
-      '',
     ),
-    judgementAsOf: pick(input.judgementAsOf, `테스트 출처 ${t}의 발표 게시 시점 기준.`, ''),
-    longDelayDays: pick<number | null>(input.longDelayDays, 14, null),
+    judgementAsOf: pick(input.judgementAsOf, `테스트 출처 ${t}의 발표 게시 시점 기준.`),
+    longDelayDays: pick<number | null>(input.longDelayDays, 14),
     delayHandling: pick(
       input.delayHandling,
       '사건이 취소되거나 연기되어 장기 지연 기한까지 발표가 없으면 무효로 판정한다. 늦게 발표된 것만으로 NO로 판정하지 않는다.',
-      '',
     ),
   };
 }
@@ -523,11 +533,11 @@ const HOUR_MS = 60 * MINUTE_MS;
 
 /**
  * The market times `createMarket` writes (#22, ADR-0098): complete and in order with the close and
- * 사건 기한 as they end up, blank or as given.
+ * 사건 기한 as they end up, or as given.
  */
 function timesOf(input: CreateMarketInput, now: Date, closeAt: Date, eventDeadline: Date | null) {
   const pick = <T>(given: T | null | undefined, filled: T): T | null =>
-    given !== undefined ? given : input.blankTimes === true ? null : filled;
+    given !== undefined ? given : filled;
   const opens = floorToMinute(Math.min(now.getTime(), closeAt.getTime())) - MINUTE_MS;
   const closeOrDeadline = Math.max(closeAt.getTime(), eventDeadline?.getTime() ?? -Infinity);
   return {
@@ -541,6 +551,113 @@ function timesOf(input: CreateMarketInput, now: Date, closeAt: Date, eventDeadli
   };
 }
 
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/**
+ * The preset a market made here pins: the current standard once its caps are decided, else a
+ * custom one of this file's, made at its first use. Every liquidity version copies its caps.
+ */
+async function fixturePreset(tx: Tx, adminId: string) {
+  const latest = async (id: string) =>
+    (
+      await tx
+        .select()
+        .from(liquidityPresetVersions)
+        .where(eq(liquidityPresetVersions.id, id))
+        .orderBy(desc(liquidityPresetVersions.version))
+        .limit(1)
+    )[0];
+  const standard = await latest(STANDARD_LIQUIDITY_PRESET_ID);
+  if (standard && standard.supplyIncreaseCap !== null && standard.trialCap !== null)
+    return standard;
+  const made = await latest(TEST_LIQUIDITY_PRESET_ID);
+  if (made) return made;
+  await lockAdminRoles(tx, 'shared');
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtext('buddha:liquidity_presets'),hashtext(${TEST_LIQUIDITY_PRESET_ID}))`,
+  );
+  const meanwhile = await latest(TEST_LIQUIDITY_PRESET_ID);
+  if (meanwhile) return meanwhile;
+  const [row] = await tx
+    .insert(liquidityPresetVersions)
+    .values({
+      id: TEST_LIQUIDITY_PRESET_ID,
+      version: 1,
+      name: '시험 프리셋',
+      ...TEST_LIQUIDITY,
+      supplyIncreaseCap: 20,
+      supplyDecreaseCap: 100,
+      trialCap: 5,
+      reason: '시험',
+      createdBy: adminId,
+      createdAt: sql`clock_timestamp()`,
+    })
+    .returning();
+  return row!;
+}
+
+/** Liquidity version 1 of a fresh draft, its 내용 버전 left at 1 as `createMarket` says. */
+async function recordFixtureLiquidity(tx: Tx, marketId: string, createdBy: string) {
+  const [admin] = await tx
+    .select({ id: profiles.userId })
+    .from(profiles)
+    .where(and(eq(profiles.role, 'admin'), isNull(profiles.closedAt)))
+    .orderBy(desc(eq(profiles.userId, createdBy)))
+    .limit(1);
+  const adminId = admin?.id ?? (await createUser(tx as unknown as Db, { role: 'admin' })).user.id;
+  const preset = await fixturePreset(tx, adminId);
+  await tx.insert(marketLiquidityVersions).values({
+    marketId,
+    version: 1,
+    ...TEST_LIQUIDITY,
+    presetId: preset.id,
+    presetVersion: preset.version,
+    supplyIncreaseCap: preset.supplyIncreaseCap!,
+    supplyDecreaseCap: preset.supplyDecreaseCap!,
+    trialCap: preset.trialCap!,
+    reason: '시험용 유동성 설정',
+    createdBy: adminId,
+    createdAt: sql`clock_timestamp()`,
+  });
+}
+
+/** Gives a draft written without `createMarket` the fixture's liquidity version 1. */
+export async function giveFixtureLiquidity(
+  db: Db,
+  { id, createdBy }: Pick<typeof markets.$inferSelect, 'id' | 'createdBy'>,
+) {
+  await db.transaction(async (tx) => {
+    await recordFixtureLiquidity(tx, id, createdBy);
+    await tx.update(markets).set({ currentLiquidityVersion: 1 }).where(eq(markets.id, id));
+  });
+}
+
+/**
+ * Takes a fresh draft to `status`. A market takes its liquidity version as a draft and past the
+ * review always has one (`markets_liquidity_check`), so it goes there through the draft, the
+ * scheduled and the open row, in one transaction and with no event. `ended` is what a judged row
+ * holds.
+ */
+async function advanceMarket(
+  tx: Tx,
+  { id, createdBy, updatedAt }: typeof markets.$inferSelect,
+  status: MarketStatus,
+  openAt: Date | null,
+  ended: MarketRowWrite,
+) {
+  const own = eq(markets.id, id);
+  await giveFixtureLiquidity(tx as unknown as Db, { id, createdBy });
+  if (status !== 'review')
+    await tx.update(markets).set({ status: 'scheduled', updatedAt }).where(own);
+  if (status !== 'review' && status !== 'scheduled')
+    await tx
+      .update(markets)
+      .set({ status: 'open', openAt, ruleVersion: 1, openedLiquidityVersion: 1, updatedAt })
+      .where(own);
+  const last: MarketRowWrite = { ...ended, status, updatedAt };
+  return (await tx.update(markets).set(last).where(own).returning())[0]!;
+}
+
 /** Whether `userId` holds the admin role now, its account open (the 담당 관리자's rule, #401). */
 async function isAdminNow(db: Db, userId: string): Promise<boolean> {
   const [row] = await db
@@ -550,12 +667,19 @@ async function isAdminNow(db: Db, userId: string): Promise<boolean> {
   return row !== undefined;
 }
 
+/** `userId` when it is an admin now, else a fresh admin. */
+async function adminOr(db: Db, userId: string): Promise<string> {
+  return (await isAdminNow(db, userId))
+    ? userId
+    : (await createUser(db, { role: 'admin' })).user.id;
+}
+
 /**
  * Inserts a market as the admin create path leaves it, in the given status: no price until a
- * fill (`lastPrice` null) and statistics at 0 unless given, its rule items complete unless
- * blanked (`CreateMarketInput.blankRuleItems`, or an item given blank), the sources as
- * `market_sources` rows, and its times complete and in order unless blanked (`blankTimes`, or a
- * time given null). Writes no tick and no event.
+ * fill (`lastPrice` null) and statistics at 0 unless given, its rule items and its times complete
+ * and in order unless given, and the sources as `market_sources` rows. From review on it has
+ * liquidity version 1 with test settings, which its open pins, and once opened rule version 1; its
+ * 내용 버전 is 1. Writes no tick and no event.
  */
 export async function createMarket(db: Db, input: CreateMarketInput = {}) {
   const lastPrice = input.lastPrice ?? null;
@@ -572,104 +696,124 @@ export async function createMarket(db: Db, input: CreateMarketInput = {}) {
   const closeAt = input.closeAt ?? new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
   const items = ruleItemsOf(input, t, closeAt);
   const times = timesOf(input, now, closeAt, items.eventDeadline);
+  const confirmed = status === 'resolved' || status === 'settling' || status === 'settled';
+  const judged = status === 'provisional' || confirmed;
+  const mayMissTerms = status === 'draft' || status === 'review';
+  const openAt =
+    input.openAt !== undefined ? input.openAt : mayMissTerms || status === 'scheduled' ? null : now;
+  const assignedAdminId =
+    input.assignedAdminId !== undefined
+      ? input.assignedAdminId
+      : mayMissTerms
+        ? (await isAdminNow(db, createdBy))
+          ? createdBy
+          : null
+        : await adminOr(db, createdBy);
 
-  const [row] = await db
-    .insert(markets)
-    .values({
-      slug: input.slug ?? `market-${t}`,
-      title: input.title ?? `테스트 시장 ${t}`,
-      description: items.description,
-      backgroundLinks: items.backgroundLinks,
-      yesExplanation: items.yesExplanation,
-      noExplanation: items.noExplanation,
-      yesCondition: items.yesCondition,
-      noCondition: items.noCondition,
-      eventDeadline: items.eventDeadline,
-      fallbackCondition: items.fallbackCondition,
-      judgementAsOf: items.judgementAsOf,
-      longDelayDays: items.longDelayDays,
-      delayHandling: items.delayHandling,
-      legacyOpenItems: input.legacyOpenItems ?? false,
-      assignedAdminId:
-        input.assignedAdminId !== undefined
-          ? input.assignedAdminId
-          : (await isAdminNow(db, createdBy))
-            ? createdBy
+  const ended: MarketRowWrite = {
+    resolvedResult:
+      input.resolvedResult !== undefined ? input.resolvedResult : judged ? 'YES' : null,
+    resolvedAt: input.resolvedAt ?? null,
+    settledAt: input.settledAt ?? null,
+    judgementVersion:
+      input.judgementVersion !== undefined ? input.judgementVersion : judged ? 1 : null,
+    disputeDeadline:
+      input.disputeDeadline !== undefined
+        ? input.disputeDeadline
+        : status === 'provisional'
+          ? new Date(now.getTime() + DAY_MS)
+          : confirmed
+            ? (input.resolvedAt ?? input.settledAt ?? now)
             : null,
-      categoryId,
-      status,
-      lastPrice,
-      lastFillAt:
-        input.lastFillAt !== undefined
-          ? input.lastFillAt
-          : lastPrice === null
-            ? null
-            : sql`date_trunc('milliseconds', clock_timestamp())`,
-      volumeCoin: input.volumeCoin ?? 0n,
-      tradeCount: input.tradeCount ?? 0,
-      traderCount: input.traderCount ?? 0,
-      openAt:
-        input.openAt !== undefined
-          ? input.openAt
-          : status === 'draft' || status === 'review' || status === 'scheduled'
-            ? null
-            : now,
-      scheduledOpenAt: times.scheduledOpenAt,
-      closeAt,
-      scheduledAnnouncementAt: times.scheduledAnnouncementAt,
-      scheduledJudgementAt: times.scheduledJudgementAt,
-      judgementTimeZone: times.judgementTimeZone,
-      leadCloseGapMinutes: input.leadCloseGapMinutes ?? null,
-      priceProtectionTicks:
-        input.priceProtectionTicks !== undefined
-          ? input.priceProtectionTicks
-          : status === 'draft'
-            ? null
-            : TEST_PRICE_PROTECTION_TICKS,
-      resolvedResult:
-        input.resolvedResult !== undefined
-          ? input.resolvedResult
-          : status === 'provisional'
-            ? 'YES'
-            : null,
-      resolvedAt: input.resolvedAt ?? null,
-      settledAt: input.settledAt ?? null,
-      statusEventId: input.statusEventId ?? null,
-      judgementVersion:
-        input.judgementVersion !== undefined
-          ? input.judgementVersion
-          : status === 'provisional'
-            ? 1
-            : null,
-      disputeDeadline:
-        input.disputeDeadline !== undefined
-          ? input.disputeDeadline
-          : status === 'provisional'
-            ? new Date(now.getTime() + DAY_MS)
-            : null,
-      disputeHoldCount: input.disputeHoldCount ?? 0,
-      correctionPending: input.correctionPending ?? false,
-      createdBy,
-    })
-    .returning();
-  const market = row!;
+    disputeHoldCount: input.disputeHoldCount ?? 0,
+    correctionPending: input.correctionPending ?? false,
+  };
+  // Every other status starts as a draft (`advanceMarket`).
+  const staged = status !== 'draft' && status !== 'cancelled';
+  const atOnce: MarketRowWrite = staged ? {} : ended;
+
   const sources = [
     ...(items.primarySource === null ? [] : [{ ...items.primarySource, priority: 0 }]),
     ...items.fallbackSources.map((source, index) => ({ ...source, priority: index + 1 })),
   ];
-  if (sources.length > 0) {
-    await db
-      .insert(marketSources)
-      .values(sources.map((source) => ({ marketId: market.id, ...source })));
-  }
-  if (input.tags && input.tags.length > 0) {
-    // `tags` takes no UPDATE (migration 0049): insert what is new, then read every id by its key
+
+  const market = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(markets)
+      .values({
+        slug: input.slug ?? `market-${t}`,
+        title: input.title ?? `테스트 시장 ${t}`,
+        description: items.description,
+        backgroundLinks: items.backgroundLinks,
+        yesExplanation: items.yesExplanation,
+        noExplanation: items.noExplanation,
+        yesCondition: items.yesCondition,
+        noCondition: items.noCondition,
+        eventDeadline: items.eventDeadline,
+        fallbackCondition: items.fallbackCondition,
+        judgementAsOf: items.judgementAsOf,
+        longDelayDays: items.longDelayDays,
+        delayHandling: items.delayHandling,
+        seedDraftExempt: input.seedDraftExempt ?? false,
+        assignedAdminId,
+        categoryId,
+        status: staged ? 'draft' : status,
+        lastPrice,
+        lastFillAt:
+          input.lastFillAt !== undefined
+            ? input.lastFillAt
+            : lastPrice === null
+              ? null
+              : sql`date_trunc('milliseconds', clock_timestamp())`,
+        volumeCoin: input.volumeCoin ?? 0n,
+        tradeCount: input.tradeCount ?? 0,
+        traderCount: input.traderCount ?? 0,
+        openAt: staged ? null : openAt,
+        ruleVersion: staged || openAt === null ? null : 1,
+        scheduledOpenAt: times.scheduledOpenAt,
+        closeAt,
+        scheduledAnnouncementAt: times.scheduledAnnouncementAt,
+        scheduledJudgementAt: times.scheduledJudgementAt,
+        judgementTimeZone: times.judgementTimeZone,
+        leadCloseGapMinutes: input.leadCloseGapMinutes ?? null,
+        priceProtectionTicks:
+          input.priceProtectionTicks !== undefined
+            ? input.priceProtectionTicks
+            : status === 'draft'
+              ? null
+              : TEST_PRICE_PROTECTION_TICKS,
+        statusEventId: input.statusEventId ?? null,
+        ...atOnce,
+        createdBy,
+      })
+      .returning();
+    const id = row!.id;
+    if (row!.ruleVersion !== null) await allowRuleSupplement(tx, id);
+    if (sources.length > 0) {
+      await tx.insert(marketSources).values(sources.map((source) => ({ marketId: id, ...source })));
+    }
+    const made = staged ? await advanceMarket(tx, row!, status, openAt, ended) : row!;
+    if (openAt !== null) {
+      await insertRuleVersion(tx, {
+        marketId: id,
+        version: 1,
+        createdAt: openAt,
+        createdBy: null,
+        supplement: null,
+      });
+      await tx.execute(sql`SELECT set_config(${RULE_SUPPLEMENT_SETTING}, '', true)`);
+    }
+    return made;
+  });
+  const tagNames = input.tags ?? (status === 'draft' ? [] : TEST_MARKET_TAGS);
+  if (tagNames.length > 0) {
+    // `tags` takes no UPDATE: insert what is new, then read every id by its key
     // (`name_key` is `lower(name)`, the API's `tagKey` on a normalised name).
     await db
       .insert(tags)
-      .values(input.tags.map((name) => ({ name: normalizeTagName(name) })))
+      .values(tagNames.map((name) => ({ name: normalizeTagName(name) })))
       .onConflictDoNothing({ target: tags.nameKey });
-    const keys = input.tags.map((name) => tagKey(name));
+    const keys = tagNames.map((name) => tagKey(name));
     const stored = await db
       .select({ id: tags.id, nameKey: tags.nameKey })
       .from(tags)
@@ -683,10 +827,8 @@ export async function createMarket(db: Db, input: CreateMarketInput = {}) {
       })),
     );
   }
-  if (
-    input.settlementSteps !== false &&
-    (status === 'resolved' || status === 'settling' || status === 'settled')
-  ) {
+  if (confirmed && input.judgementVersion === undefined) await createJudgementRow(db, market);
+  if (input.settlementSteps !== false && confirmed) {
     for (const step of SETTLEMENT_STEPS) {
       await createSettlementStep(db, {
         marketId: market.id,
@@ -700,10 +842,144 @@ export async function createMarket(db: Db, input: CreateMarketInput = {}) {
   return market;
 }
 
+/**
+ * Writes a market's guarded version items as a test's setup, past `markets_keep_rule_version`:
+ * the row alone, with no supplement and no new version — so its version 1 keeps the text it was
+ * made with. A market with no rule version needs none of this.
+ */
+export async function updateMarketRules(
+  db: Db,
+  marketId: string,
+  items: MarketRowWrite,
+): Promise<typeof markets.$inferSelect> {
+  const rules: MarketRowWrite = { ...items };
+  return db.transaction(async (tx) => {
+    await allowRuleSupplement(tx, marketId);
+    const [row] = await tx.update(markets).set(rules).where(eq(markets.id, marketId)).returning();
+    if (!row) throw new Error(`updateMarketRules: market ${marketId} not found`);
+    return row;
+  });
+}
+
+/**
+ * Version 1's `market_judgements` row of a market `createMarket` wrote as confirmed, with what the
+ * row names — its approved request and its `provisional` event — published a window before the
+ * market's dispute deadline and registered and approved by the admin who made the market. The
+ * market row is left as it is, `status_event_id` included.
+ */
+async function createJudgementRow(db: Db, market: typeof markets.$inferSelect) {
+  const result = market.resolvedResult!;
+  const publishedAt = new Date(
+    market.disputeDeadline!.getTime() - JUDGEMENT_DISPUTE_WINDOW_MINUTES * MINUTE_MS,
+  );
+  const by = (await isAdminNow(db, market.createdBy))
+    ? market.createdBy
+    : (await createUser(db, { role: 'admin' })).user.id;
+  const request = await createJudgementRequest(db, {
+    marketId: market.id,
+    result,
+    source:
+      result === 'VOID'
+        ? null
+        : { priority: 0, name: '테스트 출처', url: 'https://example.com/source' },
+    by,
+    requestedAt: new Date(publishedAt.getTime() - 1),
+    approved: { by, reason: JUDGEMENT_APPROVAL_REASON, at: publishedAt },
+  });
+  const registration = marketJudgementRequestPayloadSchema.parse(request.payload);
+  const [event] = await db
+    .insert(marketEvents)
+    .values({
+      marketId: market.id,
+      type: 'provisional',
+      fromStatus: 'closed',
+      toStatus: 'provisional',
+      actorId: by,
+      payload: {
+        version: 1,
+        result,
+        approvalId: request.id,
+        requestedBy: by,
+        disputeDeadline: market.disputeDeadline!.toISOString(),
+      },
+      createdAt: publishedAt,
+    })
+    .returning({ id: marketEvents.id });
+  await db.insert(marketJudgements).values({
+    marketId: market.id,
+    version: 1,
+    result,
+    sourcePriority: registration.source?.priority ?? null,
+    sourceName: registration.source?.name ?? null,
+    sourceUrl: registration.source?.url ?? null,
+    voidReason: registration.voidReason,
+    evidenceLinks: registration.evidence.links,
+    evidenceDescription: request.requestReason,
+    collectedAt: new Date(registration.evidence.collectedAt),
+    ruleVersion: registration.ruleVersion,
+    eventDeadlineConfirmed: false,
+    disputeWindowMinutes: JUDGEMENT_DISPUTE_WINDOW_MINUTES,
+    publishedAt,
+    disputeDeadline: market.disputeDeadline!,
+    approvalId: request.id,
+    registeredBy: by,
+    approvedBy: by,
+    provisionalEventId: event!.id,
+    createdAt: publishedAt,
+  });
+}
+
+/**
+ * A market a test traded on, moved straight to a confirmed status with its judgement, as
+ * `createMarket` writes one: the result, version 1 and its row. No transition event and no
+ * settlement step: the real path is `createProvisionalMarket` and `resolveMarketNow`.
+ */
+export async function moveMarketToConfirmed(
+  db: Db,
+  marketId: string,
+  input: { status?: 'resolved' | 'settling' | 'settled'; result?: MarketResult } = {},
+) {
+  const [market] = await db
+    .update(markets)
+    .set({
+      status: input.status ?? 'settling',
+      resolvedResult: input.result ?? 'YES',
+      judgementVersion: 1,
+      disputeDeadline: await clockTimestamp(db),
+    })
+    .where(eq(markets.id, marketId))
+    .returning();
+  if (!market) throw new Error(`moveMarketToConfirmed: market ${marketId} not found`);
+  await createJudgementRow(db, market);
+  return market;
+}
+
+/** The `market_update` record of a fixture's first liquidity version, the 내용 버전 it made named. */
+async function recordLiquidityVersion(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  draft: typeof markets.$inferSelect,
+  adminId: string,
+  configured: { version: number; reason: string; createdAt: Date },
+) {
+  await tx.insert(adminActions).values({
+    adminId,
+    type: 'market_update',
+    targetType: 'market',
+    targetId: draft.id,
+    payload: {
+      liquidity: { beforeVersion: null, afterVersion: configured.version },
+      reason: configured.reason,
+      newContentVersion: {
+        version: draft.contentVersion + 1,
+        changedItems: ['liquidity'],
+      } satisfies ContentVersionRecord,
+    },
+    createdAt: configured.createdAt,
+  });
+}
+
 export type CreateConfiguredOpenMarketInput = Omit<CreateMarketInput, 'status' | 'openAt'> & {
   liquiditySettings: MarketLiquiditySettingsInput;
-  /** The liquidity version's 'M15 운영 규칙' 표시 (#410, ADR-0232). Default false. */
-  m15Rules?: boolean;
 };
 
 /**
@@ -714,16 +990,15 @@ export type CreateConfiguredOpenMarketInput = Omit<CreateMarketInput, 'status' |
  * Review/approval and opening events remain the responsibility of createOpenedMarket.
  */
 export async function createConfiguredOpenMarket(db: Db, input: CreateConfiguredOpenMarketInput) {
-  const { liquiditySettings, m15Rules, ...fields } = input;
+  const { liquiditySettings, ...fields } = input;
   const createdBy = fields.createdBy ?? (await createUser(db, { role: 'admin' })).user.id;
   const draft = await createMarket(db, {
     ...fields,
     createdBy,
+    tags: fields.tags ?? TEST_MARKET_TAGS,
+    assignedAdminId: fields.assignedAdminId ?? (await adminOr(db, createdBy)),
     status: 'draft',
-    priceProtectionTicks:
-      fields.priceProtectionTicks !== undefined
-        ? fields.priceProtectionTicks
-        : TEST_PRICE_PROTECTION_TICKS,
+    priceProtectionTicks: fields.priceProtectionTicks ?? TEST_PRICE_PROTECTION_TICKS,
   });
   return db.transaction(async (tx) => {
     const config = await setMarketLiquidity(tx, {
@@ -731,20 +1006,25 @@ export async function createConfiguredOpenMarket(db: Db, input: CreateConfigured
       actorId: createdBy,
       baseVersion: null,
       settings: liquiditySettings,
-      ...(m15Rules === undefined ? {} : { m15Rules }),
+      preset: await fixturePreset(tx, createdBy).then(({ id, version }) => ({ id, version })),
       reason: '명시적 MM 거래 회귀 시험 설정',
     });
+    await recordLiquidityVersion(tx, draft, createdBy, config);
     // Both fixture transitions retain the configuration writer's market lock.
     await tx.update(markets).set({ status: 'scheduled' }).where(eq(markets.id, draft.id));
+    const openAt = await clockTimestamp(tx);
     const [opened] = await tx
       .update(markets)
-      .set({
-        status: 'open',
-        openAt: await clockTimestamp(tx),
-        openedLiquidityVersion: config.version,
-      })
+      .set({ status: 'open', openAt, ruleVersion: 1, openedLiquidityVersion: config.version })
       .where(eq(markets.id, draft.id))
       .returning();
+    await insertRuleVersion(tx, {
+      marketId: draft.id,
+      version: 1,
+      createdAt: openAt,
+      createdBy: null,
+      supplement: null,
+    });
     return opened!;
   });
 }
@@ -820,7 +1100,7 @@ export async function createPosition(db: Db, input: CreatePositionInput) {
 }
 
 export interface CreateSettlementRecordInput {
-  /** A SETTLING market with a YES or NO result (`createMarket`, `status: 'settling'`). */
+  /** A SETTLING market with its judgement, YES or NO (`createMarket`, `status: 'settling'`). */
   marketId: string;
   /** The holder: an account that is not closed, with no position of `outcome` there yet. */
   userId: string;
@@ -839,10 +1119,11 @@ export interface CreateSettlementRecordInput {
 /**
  * One permanent settlement record of a losing holding (#126, `position_settlements`), written
  * straight to the table for the reads of #124 (`GET /me/settlements`): the live holding first
- * (`createPosition`), then — in one transaction under the market lock, as migration 0064 asks —
- * the record that snapshots it (payout 0, settlement P&L minus the cost) and the holding's
- * retirement (settled, quantity and cost 0, realised P&L the record's before plus its own). The
- * record carries the market row's result, judgement version and rule version.
+ * (`createPosition`), then — in one transaction under the market lock, as
+ * `position_settlements_retired` asks — the record that snapshots it (payout 0, settlement P&L
+ * minus the cost) and the holding's retirement (settled, quantity and cost 0, realised P&L the
+ * record's before plus its own). The record carries the market row's result, judgement version and
+ * rule version.
  *
  * A losing contract only: a record with a payout names its exact SETTLEMENT_PAYOUT ledger entry
  * at the record's instant, which only the real settlement writes (`settleMarketPositions`) — a
@@ -862,13 +1143,13 @@ export async function createSettlementRecord(db: Db, input: CreateSettlementReco
     })
     .from(markets)
     .where(eq(markets.id, input.marketId));
-  if (market?.status !== 'settling' || market.result === null) {
-    throw new Error('createSettlementRecord: the market must be SETTLING with a result');
+  if (market?.status !== 'settling' || market.result === null || market.judgementVersion === null) {
+    throw new Error('createSettlementRecord: the market must be SETTLING with its judgement');
   }
   if (market.result === 'VOID' || market.result === input.outcome) {
     throw new Error('createSettlementRecord: only a losing contract (a zero payout) is made here');
   }
-  const result = market.result;
+  const { result, judgementVersion } = market;
   await createPosition(db, {
     userId: input.userId,
     marketId: input.marketId,
@@ -886,8 +1167,8 @@ export async function createSettlementRecord(db: Db, input: CreateSettlementReco
         marketId: input.marketId,
         userId: input.userId,
         outcome: input.outcome,
-        judgementVersion: market.judgementVersion,
-        ruleVersion: market.ruleVersion,
+        judgementVersion,
+        ruleVersion: market.ruleVersion!,
         result,
         qty: input.qty,
         costBasisCoin,
@@ -899,7 +1180,7 @@ export async function createSettlementRecord(db: Db, input: CreateSettlementReco
         settledAt,
       })
       .returning();
-    // The retirement 0064's deferred trigger looks for at COMMIT.
+    // The retirement the deferred `position_settlements_retired` looks for at COMMIT.
     await tx
       .update(positions)
       .set({
@@ -1031,17 +1312,17 @@ export interface CreateSearchInput {
   searchedAt?: Date;
   /**
    * The row's id. Default: the database's random uuid. A test of a tie within one millisecond
-   * sets it, since the larger id wins the tie (migration 0026) and random ones would leave which
-   * is written first to chance.
+   * sets it, since the larger id wins the tie (`market_searches_keep_term`) and random ones would
+   * leave which is written first to chance.
    */
   id?: string;
 }
 
 /**
  * A recorded search (#15, ADR-0066) as `POST /me/search-history` leaves it: one `market_searches`
- * row, and its term in `market_search_terms` — which the database's insert trigger writes, for
- * this insert as for the API's (migration 0026), so the factory adds nothing of its own. The term
- * is stored as given; the API trims it first.
+ * row, and its term in `market_search_terms` — which the database's insert trigger writes, for this
+ * insert as for the API's (`market_searches_keep_term`), so the factory adds nothing of its own.
+ * The term is stored as given; the API trims it first.
  */
 export async function createSearch(db: Db, input: CreateSearchInput) {
   const [row] = await db
@@ -1241,9 +1522,10 @@ export interface CreateSessionInput {
 /**
  * A better-auth session (`session`) as a sign-in leaves it: a random id and token, the client's
  * address and browser, and its expiry. `updated_at` has no database default (schema/auth.ts), so
- * it is set here. The account must be an open person's: migrations 0043 and 0059 refuse a closed
- * account's session and the 운영 마켓메이커's. For a test whose subject is what happens to a
- * session row (the retention purge of #339), not the sign-in itself.
+ * it is set here. The account must be an open person's: `refuse_closed_account_sign_in` and
+ * `refuse_operating_account_rows` refuse a closed account's session and the 운영 마켓메이커's. For a test
+ * whose subject is what happens to a session row (the retention purge of #339), not the sign-in
+ * itself.
  */
 export async function createSession(db: Db, input: CreateSessionInput) {
   const now = new Date();
@@ -1343,10 +1625,11 @@ export interface SetReleaseSettingInput {
 }
 
 /**
- * A release setting changed as the admin screen changes it (#170, migration 0020): the row and its
+ * A release setting changed as the admin screen changes it (#170): the row and its
  * `release_setting_change` record in one transaction, at the database clock's instant after the
  * key's last change. For a suite that needs an item's value where the API's ReleaseSettingsService
- * is not at hand (the worker); it checks neither the registry nor the item's schema.
+ * is not at hand (the worker); it checks neither the registry nor the item's schema. The state it
+ * replaces is the one the shipped RELEASE_SETTINGS gives a key with no row.
  */
 export async function setReleaseSetting(db: Db, input: SetReleaseSettingInput) {
   const { adminId, key, status, value } = input;
@@ -1372,7 +1655,7 @@ export async function setReleaseSetting(db: Db, input: SetReleaseSettingInput) {
       targetId: key,
       payload: {
         key,
-        before: { status: current?.status ?? 'undecided', value: current?.value ?? null },
+        before: releaseSettingState(RELEASE_SETTINGS.get(key), current),
         after: { status, value },
         reason: input.reason ?? '시험',
       },
@@ -1387,16 +1670,17 @@ export async function setReleaseSetting(db: Db, input: SetReleaseSettingInput) {
 }
 
 /**
- * The two supply caps' standard values (#411, ADR-0235) as 시험값: a marked liquidity version
- * saved after this records them (`setMarketLiquidity`).
+ * The two supply caps' (#411, ADR-0235) and the trial cap's standard values as 시험값: a market
+ * takes the standard preset once all three are decided. `trial` is 5 by default.
  */
 export async function setSupplyCapStandards(
   db: Db,
-  input: { adminId: string; increase: number; decrease: number },
+  input: { adminId: string; increase: number; decrease: number; trial?: number },
 ) {
   for (const [key, value] of [
     ['market_maker.default_supply_increase_cap', input.increase],
     ['market_maker.default_supply_decrease_cap', input.decrease],
+    ['market_maker.default_trial_cap', input.trial ?? 5],
   ] as const) {
     await setReleaseSetting(db, { adminId: input.adminId, key, value, status: 'test' });
   }
@@ -1743,17 +2027,10 @@ export interface CreateModerationActionInput {
    * 무기한. Nothing else has one.
    */
   endsAt?: Date | null;
-  /**
-   * An `account_restriction`'s approval (#139): the other admin who approves the request `createdBy`
-   * asks for — a request of the kind `account_restriction` for the member, made and approved here
-   * (migration 0042 refuses the row without one). Required for that type, refused for the others.
-   */
-  approvedBy?: string;
-  /**
-   * A cancellation: when, by whom and why — and for an `account_restriction`, the other admin who
-   * approves the request to cancel it (`approvedBy`).
-   */
-  cancelled?: { at: Date; by: string; reason: string; approvedBy?: string };
+  /** An `account_restriction`'s operators' memo. Default: none. */
+  memo?: string | null;
+  /** A cancellation: when, by whom and why. */
+  cancelled?: { at: Date; by: string; reason: string };
   /**
    * What a profile action took away (#37-10): kept in `profile_item_removals` for the
    * `nickname_reset`, `bio_clear` and `image_remove` types. Default: a nickname, a 소개 or no image
@@ -1769,67 +2046,27 @@ export interface CreateModerationActionInput {
  */
 export async function createModerationAction(db: Db, input: CreateModerationActionInput) {
   const type = input.type ?? (input.postId || input.commentId ? 'hide' : 'warning');
-  const account = type === 'account_restriction';
-  if (account !== (input.approvedBy !== undefined)) {
-    throw new Error(
-      'createModerationAction: approvedBy is an account_restriction’s, and its alone',
-    );
-  }
+  const cancelled = input.cancelled;
   return db.transaction(async (tx) => {
-    const id = randomUUID();
-    const approvalId = account
-      ? (
-          await createApprovalRequest(tx as unknown as Db, {
-            kind: 'account_restriction',
-            targetType: 'user',
-            targetId: input.userId,
-            requestedBy: input.createdBy,
-            ...(input.createdAt === undefined ? {} : { requestedAt: input.createdAt }),
-            decision: { status: 'approved', by: input.approvedBy! },
-          })
-        ).id
-      : null;
-    const cancelled = input.cancelled;
-    if (account && cancelled !== undefined && cancelled.approvedBy === undefined) {
-      throw new Error('createModerationAction: an account restriction is cancelled by an approval');
-    }
-    const cancelApprovalId =
-      account && cancelled !== undefined
-        ? (
-            await createApprovalRequest(tx as unknown as Db, {
-              kind: 'account_restriction_cancel',
-              targetType: 'moderation_action',
-              targetId: id,
-              // As AccountRestrictionService writes a change's request: the member it is about,
-              // which migration 0044's retention_delete_approval_requests reads.
-              payload: { userId: input.userId, actionId: id },
-              requestedBy: cancelled.by,
-              requestedAt: cancelled.at,
-              decision: { status: 'approved', by: cancelled.approvedBy! },
-            })
-          ).id
-        : null;
     const [action] = await tx
       .insert(moderationActions)
       .values({
-        id,
         type,
         userId: input.userId,
         postId: input.postId ?? null,
         commentId: input.commentId ?? null,
         reason: input.reason ?? 'spam',
-        note: input.note ?? (account ? '계정 제한 설명' : null),
+        note: input.note ?? (type === 'account_restriction' ? '계정 제한 설명' : null),
+        memo: input.memo ?? null,
         createdBy: input.createdBy,
         ...(input.createdAt === undefined ? {} : { createdAt: input.createdAt }),
         endsAt: input.endsAt ?? null,
-        approvalId,
         ...(cancelled === undefined
           ? {}
           : {
               cancelledAt: cancelled.at,
               cancelledBy: cancelled.by,
               cancelReason: cancelled.reason,
-              cancelApprovalId,
             }),
       })
       .returning();
@@ -1847,7 +2084,7 @@ export async function createModerationAction(db: Db, input: CreateModerationActi
 }
 
 export interface CreateApprovalRequestInput {
-  /** The two-person rule's kind (approvals.ts), a consumer's: `account_restriction` and the rest. */
+  /** The request's kind (approvals.ts), its consumer's. */
   kind: string;
   targetType?: string | null;
   targetId?: string | null;
@@ -1859,21 +2096,21 @@ export interface CreateApprovalRequestInput {
   /** Default: the database clock. */
   requestedAt?: Date;
   /**
-   * The decision, by an admin other than the requester (migration 0021 refuses the rest), a
-   * millisecond after the request unless `at` is given. Left out: pending.
+   * The decision, by an admin, a millisecond after the request unless `at` is given. Left out:
+   * pending.
    */
   decision?: { status: 'approved' | 'rejected'; by: string; reason?: string; at?: Date };
   /**
-   * Retracted by its requester instead (#139, migration 0042), a millisecond after the request
-   * unless `at` is given. Not with `decision`.
+   * Retracted by its requester instead, a millisecond after the request unless `at` is given. Not
+   * with `decision`.
    */
   retracted?: { at?: Date };
 }
 
 /**
- * A two-person rule request (#171), pending, decided or retracted — inserted pending and closed by
- * the one UPDATE migration 0021 allows, as ApprovalService does. The deciding account must hold
- * the admin role (the trigger reads it).
+ * An approval request, pending, decided or retracted — inserted pending and closed by the one
+ * UPDATE `approval_requests_keep_record` allows, as ApprovalService does. The deciding account, the
+ * requester's or another, must hold the admin role (the trigger reads it).
  */
 export async function createApprovalRequest(db: Db, input: CreateApprovalRequestInput) {
   const requestedAt =
@@ -1936,8 +2173,8 @@ type ReviewedMarketFields = Omit<
 
 export interface CreateMarketInReviewInput extends ReviewedMarketFields {
   /**
-   * Tag names, as createMarket takes them. Default `['검수']`: a market under review passed the
-   * open-items check, which wants 1..5.
+   * Tag names, as createMarket takes them. Default TEST_MARKET_TAGS: a market under review passed
+   * the open-items check, which wants 1..5.
    */
   tags?: string[];
   /**
@@ -1952,23 +2189,13 @@ export interface CreateMarketInReviewInput extends ReviewedMarketFields {
    * each on the market, a millisecond apart and the last a millisecond before the submission — the
    * editors the review shows as a record (#78; ADR-0219: they may decide it too). An admin may be
    * named twice. The record's before and after are empty (the API writes snapshots there, which
-   * nothing reads back). Default none.
+   * nothing reads back). Default none: the creator alone, who set the liquidity.
    */
   editedBy?: string[];
-  /**
-   * A submission from before #119 (migration 0062): the market reaches REVIEW with no 가격 보호 폭,
-   * which the approval refuses (ADR-0112 결정 5). Default false: the draft's own width, else
-   * TEST_PRICE_PROTECTION_TICKS, as the submission fills it in.
-   */
-  withoutPriceProtection?: boolean;
-  /** A review predating #72, for the approval gate that must send it back to configuration. */
-  withoutLiquidity?: boolean;
   /** Private immutable liquidity-version reason, for public privacy sentinels. */
   liquidityReason?: string;
   /** Explicit draft settings for liquidity/runtime integration fixtures. */
   liquiditySettings?: MarketLiquiditySettingsInput;
-  /** The liquidity version's 'M15 운영 규칙' 표시 (#410, ADR-0232). Default false. */
-  m15Rules?: boolean;
 }
 
 /** A market under review, scheduled or opened from it, with its `market_review` request (#78). */
@@ -1979,65 +2206,54 @@ export interface ReviewedMarket {
 
 /**
  * A market submitted for review (#78, ADR-0099) as `POST /admin/markets/:id/submit` leaves it: a
- * complete draft (createMarket, with tags), its editors' `market_update` records, a pending
- * `market_review` request about it by the submitter (target `market`, payload `{title}`,
- * MARKET_REVIEW_REQUEST_REASON), and the `submitted` transition — the `market_events` row (payload
- * `{approvalId, leadCloseGapMinutes}`) and the market in `review` with its `status_event_id` —
+ * complete draft (createMarket, with tags), its liquidity version and that version's
+ * `market_update` record by the creator, its editors' records, a pending
+ * `market_review` request about it by the submitter (target `market`, payload `{title, version}`,
+ * MARKET_REVIEW_REQUEST_REASON), and the `submitted` transition — the `market_events` row
+ * (`MarketSubmittedPayload`) and the market in `review` with its `status_event_id` —
  * made by `transitionMarket`, at one instant, in one transaction. The submission stores the gap it
  * checked: `leadCloseGapMinutes` as given (default null), and the 가격 보호 폭 (the draft's own, else
- * TEST_PRICE_PROTECTION_TICKS, #119). Writes no `market_submit` record, as no
- * factory writes the admin records of a route (but the editors', which are the point here).
+ * TEST_PRICE_PROTECTION_TICKS, #119). Writes no `market_submit` record, as no factory writes the
+ * admin records of a route but those the review reads back.
  *
- * Its payloads name no 내용 버전 (#399, ADR-0220): they read as a submission from before it,
- * version 1 (`recordedContentVersion`), while the market's `content_version` is 2 once its
- * liquidity version is set (`setMarketLiquidity`) — 1 `withoutLiquidity` — and an approval names
- * that.
+ * The version it submits is the market's `content_version` (#399, ADR-0220): 2, its liquidity
+ * version being set in the draft (`setMarketLiquidity`).
  */
 export async function createMarketInReview(
   db: Db,
   input: CreateMarketInReviewInput = {},
 ): Promise<ReviewedMarket> {
-  const {
-    submittedBy,
-    submittedAt,
-    editedBy,
-    withoutPriceProtection,
-    withoutLiquidity,
-    liquidityReason,
-    liquiditySettings,
-    m15Rules,
-    ...fields
-  } = input;
+  const { submittedBy, submittedAt, editedBy, liquidityReason, liquiditySettings, ...fields } =
+    input;
   const createdBy = fields.createdBy ?? (await createUser(db, { role: 'admin' })).user.id;
   const draft = await createMarket(db, {
     ...fields,
     createdBy,
-    tags: fields.tags ?? ['검수'],
+    tags: fields.tags ?? TEST_MARKET_TAGS,
     status: 'draft',
   });
   return db.transaction(async (tx) => {
-    if (!withoutLiquidity)
-      await setMarketLiquidity(tx, {
-        marketId: draft.id,
-        actorId: createdBy,
-        baseVersion: null,
-        reason: liquidityReason ?? '시험용 유동성 설정',
-        ...(m15Rules === undefined ? {} : { m15Rules }),
-        settings: liquiditySettings ?? {
-          budgetCoin: 10_000n,
-          maxLossCoin: 5_000n,
-          b: 100,
-          levels: 3,
-          quantity: 10,
-          safetyTicks: 1,
-        },
-      });
+    const configured = await setMarketLiquidity(tx, {
+      marketId: draft.id,
+      actorId: createdBy,
+      baseVersion: null,
+      reason: liquidityReason ?? '시험용 유동성 설정',
+      preset: await fixturePreset(tx, createdBy).then(({ id, version }) => ({ id, version })),
+      settings: liquiditySettings ?? TEST_LIQUIDITY,
+    });
+    await recordLiquidityVersion(tx, draft, createdBy, configured);
+    const editors = editedBy ?? [];
+    // The editors' records, a millisecond apart, fit between the liquidity version's and this.
+    const room = editors.length === 0 ? 0 : (editors.length + 1) / 1000;
     const at =
       submittedAt ??
       new Date(
-        (await tx.execute<{ now: Date }>(sql`SELECT clock_timestamp() AS now`)).rows[0]!.now,
+        (
+          await tx.execute<{ now: Date }>(
+            sql`SELECT clock_timestamp() AS now FROM pg_sleep(${room}::float8)`,
+          )
+        ).rows[0]!.now,
       );
-    const editors = editedBy ?? [];
     if (editors.length > 0) {
       await tx.insert(adminActions).values(
         editors.map((adminId, index) => ({
@@ -2051,28 +2267,34 @@ export async function createMarketInReview(
       );
     }
     const requester = submittedBy ?? createdBy;
+    const [current] = await tx
+      .select({ version: markets.contentVersion })
+      .from(markets)
+      .where(eq(markets.id, draft.id));
+    const { version } = current!;
     const request = await createApprovalRequest(tx as unknown as Db, {
       kind: MARKET_REVIEW_APPROVAL_KIND,
       targetType: 'market',
       targetId: draft.id,
-      payload: { title: draft.title },
+      payload: { title: draft.title, version },
       requestedBy: requester,
       reason: MARKET_REVIEW_REQUEST_REASON,
       requestedAt: at,
     });
     const leadCloseGapMinutes = draft.leadCloseGapMinutes;
     // The submission fills a draft with no width of its own with the default (#119).
-    const priceProtectionTicks =
-      withoutPriceProtection === true
-        ? null
-        : (draft.priceProtectionTicks ?? TEST_PRICE_PROTECTION_TICKS);
+    const priceProtectionTicks = draft.priceProtectionTicks ?? TEST_PRICE_PROTECTION_TICKS;
     await transitionMarket(tx, {
       marketId: draft.id,
       from: 'draft',
       to: 'review',
       type: 'submitted',
       actorId: requester,
-      payload: { approvalId: request.id, leadCloseGapMinutes },
+      payload: {
+        approvalId: request.id,
+        leadCloseGapMinutes,
+        version,
+      } satisfies MarketSubmittedPayload,
       at,
       set: { leadCloseGapMinutes, priceProtectionTicks },
     });
@@ -2092,34 +2314,25 @@ export interface CreateScheduledMarketInput extends CreateMarketInReviewInput {
   approvedAt?: Date;
   /** The approval's reason (the request's decision reason). Default '검수 승인'. */
   approvalReason?: string;
-  /**
-   * The 승인 버전 its `approved` payload names (#399, ADR-0220) — an approval since #399 names the
-   * version it approved; 'current' the market's own as the review left it. Default: none, an
-   * approval from before #399.
-   */
-  approvedVersion?: number | 'current';
 }
 
 /**
  * A market approved for opening (#78, ADR-0099) as `POST /admin/markets/:id/approve` leaves it:
- * `createMarketInReview`'s market, its request approved by an admin with a reason, and the
- * `approved` transition — the `market_events` row (payload `{approvalId, checklist, reason}`, every
- * MARKET_REVIEW_CHECKLIST item) and the market in `scheduled` — in one transaction. Writes no
- * `market_approve` record. The `approved` payload names no 내용 버전 either unless `approvedVersion`
- * gives one: an approval from before #399, read as version 1 (ADR-0220), which the open's re-check
- * passes (#406, ADR-0228).
+ * `createMarketInReview`'s market, its request approved by an admin with a reason, the approval's
+ * passed 자동 검증 run and the `approved` transition — the `market_events` row
+ * (`MarketApprovedPayload`: the market's 내용 버전 as the 승인 버전, every MARKET_REVIEW_CHECKLIST
+ * item, the stored scheduled open) and the market in `scheduled`, its 담당 관리자 the approver when
+ * it had none — in one transaction. Writes no `market_approve` record.
  *
  * The scheduled open is createMarket's (a minute before now) unless given: due, as a SCHEDULED
  * market is once its time comes and before the worker's `market.open` job runs, which opens it
- * (`createOpenedMarket`). The route itself opens a market approved past its scheduled open in the
- * same transaction (#21, ADR-0100), so a test of a market as the approval left it gives a later
- * scheduled open.
+ * (`createOpenedMarket`). A test of a market still waiting for its open gives a later one.
  */
 export async function createScheduledMarket(
   db: Db,
   input: CreateScheduledMarketInput = {},
 ): Promise<ReviewedMarket> {
-  const { approvedBy, approvedAt, approvalReason, approvedVersion, ...reviewInput } = input;
+  const { approvedBy, approvedAt, approvalReason, ...reviewInput } = input;
   const approver = approvedBy ?? (await createUser(db, { role: 'admin' })).user.id;
   const createdBy = reviewInput.createdBy ?? (await createUser(db, { role: 'admin' })).user.id;
   const { market: review, request } = await createMarketInReview(db, {
@@ -2134,6 +2347,27 @@ export async function createScheduledMarket(
       .set({ status: 'approved', decidedBy: approver, decisionReason: reason, decidedAt: at })
       .where(eq(approvalRequests.id, request.id))
       .returning();
+    const [run] = await tx
+      .insert(marketValidationRuns)
+      .values({
+        marketId: review.id,
+        contentVersion: review.contentVersion,
+        occasion: 'approval',
+        result: 'passed',
+        checks: MARKET_VALIDATION_CHECKS.map((check) => ({
+          check,
+          severity: validationSeverity(check),
+          passed: true,
+          details: [],
+        })),
+        ranBy: approver,
+        ranAt: at,
+      })
+      .returning({ id: marketValidationRuns.id });
+    const scheduledOpenAt = review.scheduledOpenAt!;
+    // Version 2 is the liquidity version `createMarketInReview` set as the creator.
+    const configured = review.contentVersion > 1;
+    const namedAdmin = review.assignedAdminId === null ? approver : null;
     await transitionMarket(tx, {
       marketId: review.id,
       from: 'review',
@@ -2144,106 +2378,24 @@ export async function createScheduledMarket(
         approvalId: request.id,
         checklist: [...MARKET_REVIEW_CHECKLIST],
         reason,
-        ...(approvedVersion === undefined
-          ? {}
-          : {
-              version: approvedVersion === 'current' ? review.contentVersion : approvedVersion,
-            }),
-      },
+        version: review.contentVersion,
+        authorId: createdBy,
+        sinceVersion: null,
+        changedItems: configured ? ['liquidity'] : [],
+        editorIds: configured ? [createdBy] : [],
+        ...(namedAdmin === null ? {} : { assignedAdminId: namedAdmin }),
+        validationRunId: run!.id,
+        warnings: [],
+        warningReason: null,
+        // A stored open already passed is a seed batch's, which chooses none.
+        openTiming: scheduledOpenAt.getTime() > at.getTime() ? 'scheduled' : null,
+        scheduledOpenAt: scheduledOpenAt.toISOString(),
+      } satisfies MarketApprovedPayload,
       at,
+      ...(namedAdmin === null ? {} : { set: { assignedAdminId: namedAdmin } }),
     });
     const [market] = await tx.select().from(markets).where(eq(markets.id, review.id));
     return { market: market!, request: approved! };
-  });
-}
-
-export interface CreateSeedScheduledMarketInput extends Omit<
-  CreateMarketInput,
-  'status' | 'scheduledOpenAt' | 'statusEventId'
-> {
-  /**
-   * Which of the seed's two moves into SCHEDULED it went through (ADR-0210,
-   * `isSeedScheduledEvent`): `created` — inserted SCHEDULED, one `created` event from none to
-   * `scheduled` (the display insert before ADR-0227); `promoted` — a seed draft (its `created` to
-   * `draft`, payload `{source: 'seed'}`) moved by `seed_scheduled` (the promotion before ADR-0227).
-   * Default `created`.
-   */
-  shape?: 'created' | 'promoted';
-}
-
-/**
- * A seed 개장 예정 market (ADR-0210) as a seed before ADR-0227 left it — the state of a database
- * seeded before it, which the seed makes no more (M15-D15): SCHEDULED with no scheduled open, no
- * 가격 보호 폭, no liquidity version, no review request and no admin record, its status event the
- * seed's (`shape`), and #400's items blank under the seed's exemption (ADR-0221). Its close is a
- * week ahead unless given — one already past is what the worker's withdraw takes. `createdBy` is
- * the seed admin, the actor of its events. The `promoted` shape writes the `seed_scheduled` event
- * and the status as that seed did: the lifecycle has had no draft → scheduled edge since ADR-0227,
- * so `transitionMarket` refuses it.
- */
-export async function createSeedScheduledMarket(
-  db: Db,
-  input: CreateSeedScheduledMarketInput = {},
-): Promise<typeof markets.$inferSelect> {
-  const { shape = 'created', ...fields } = input;
-  const createdBy = fields.createdBy ?? (await createUser(db, { role: 'admin' })).user.id;
-  const row = await createMarket(db, {
-    priceProtectionTicks: null,
-    // Seed data (M15-D40, ADR-0221), as the seed scripts write it: exempt from #400's items, which
-    // the seed leaves blank.
-    legacyOpenItems: true,
-    backgroundLinks: [],
-    yesExplanation: '',
-    noExplanation: '',
-    judgementAsOf: '',
-    // Nor a 담당 관리자 (#401): the seed writes none; its approval names the approving admin.
-    assignedAdminId: null,
-    ...fields,
-    createdBy,
-    status: shape === 'created' ? 'scheduled' : 'draft',
-    scheduledOpenAt: shape === 'created' ? null : undefined,
-  });
-  return db.transaction(async (tx) => {
-    const [created] = await tx
-      .insert(marketEvents)
-      .values({
-        marketId: row.id,
-        type: 'created',
-        actorId: createdBy,
-        toStatus: shape === 'created' ? 'scheduled' : 'draft',
-        payload: shape === 'created' ? { ...SEED_SCHEDULED_PAYLOAD } : { ...SEED_DRAFT_PAYLOAD },
-        createdAt: row.createdAt,
-      })
-      .returning({ id: marketEvents.id });
-    await tx.update(markets).set({ statusEventId: created!.id }).where(eq(markets.id, row.id));
-    if (shape === 'promoted') {
-      await lockMarket(tx, row.id);
-      const at = await clockTimestamp(tx);
-      const [promoted] = await tx
-        .insert(marketEvents)
-        .values({
-          marketId: row.id,
-          type: 'seed_scheduled',
-          actorId: createdBy,
-          fromStatus: 'draft',
-          toStatus: 'scheduled',
-          payload: { ...SEED_SCHEDULED_PAYLOAD },
-          createdAt: at,
-        })
-        .returning({ id: marketEvents.id });
-      await tx
-        .update(markets)
-        .set({
-          status: 'scheduled',
-          statusEventId: promoted!.id,
-          scheduledOpenAt: null,
-          leadCloseGapMinutes: null,
-          updatedAt: at,
-        })
-        .where(and(eq(markets.id, row.id), eq(markets.status, 'draft')));
-    }
-    const [market] = await tx.select().from(markets).where(eq(markets.id, row.id));
-    return market!;
   });
 }
 
@@ -2266,7 +2418,7 @@ export async function createSeedDraftMarket(
     db,
     {
       priceProtectionTicks: null,
-      legacyOpenItems: true,
+      seedDraftExempt: true,
       backgroundLinks: [],
       yesExplanation: '',
       noExplanation: '',
@@ -2396,7 +2548,7 @@ export interface CreateSupplementRequestInput {
   /** The request's instant. Default: the database clock. */
   requestedAt?: Date;
   /**
-   * A 반려 by another admin instead (`createApprovalRequest`'s decision), a millisecond after the
+   * A 반려 instead (`createApprovalRequest`'s decision), a millisecond after the
    * request unless `at` is given. No record of its reason from the list: that is the route's
    * `admin_actions` row, which no factory writes. Left out with `retracted`: pending.
    */
@@ -2455,10 +2607,7 @@ export interface CreateRuleSupplementInput extends Omit<
   CreateSupplementRequestInput,
   'baseVersion' | 'rejected' | 'retracted'
 > {
-  /**
-   * The approving admin, never the requester: the factory throws, as the route refuses. Default: a
-   * fresh admin.
-   */
+  /** The approving admin, the requester or another. Default: a fresh admin. */
   approvedBy?: string;
   /** The approval's reason (the request's decision reason). Default '보충 승인'. */
   approvalReason?: string;
@@ -2480,7 +2629,7 @@ export interface RuleSupplement {
  * A supplement approved (#80, ADR-0101; ADR-0093 decision 2 #172 item 15) as `POST
  * /admin/markets/:id/supplements/:requestId/approve` leaves it, against the market's current
  * version, in one transaction under the market lock with the row FOR UPDATE: the request
- * (`createSupplementRequest`'s) approved by another admin with a reason; the market's new text —
+ * (`createSupplementRequest`'s) approved by `approvedBy` with a reason; the market's new text —
  * the changed columns and, when the sources change, its `market_sources` rows, written with the
  * guard opened for it (`allowRuleSupplement`) — with `rule_version` one more and `updated_at` the
  * approval's instant; the version (`insertRuleVersion`: the full text read back, the changed items,
@@ -2492,8 +2641,7 @@ export interface RuleSupplement {
  * The request's instant is the database clock, and never at or before the market's last write, so
  * a version follows the one before. The route's checks are not made — the status, the close, the
  * item rules, the lead close: a test gives changes the route would take. Throws, writing nothing,
- * for a market with no rule version, an approval by the requester, and changes that change nothing
- * (`insertRuleVersion`).
+ * for a market with no rule version and changes that change nothing (`insertRuleVersion`).
  */
 export async function createRuleSupplement(
   db: Db,
@@ -2505,9 +2653,6 @@ export async function createRuleSupplement(
   );
   const requestedBy = input.requestedBy ?? (await createUser(db, { role: 'admin' })).user.id;
   const approvedBy = input.approvedBy ?? (await createUser(db, { role: 'admin' })).user.id;
-  if (approvedBy === requestedBy) {
-    throw new Error('createRuleSupplement: the requester never approves the supplement');
-  }
   const reason = input.reason ?? SUPPLEMENT_REASON;
   const settlementImpact = input.settlementImpact ?? SETTLEMENT_IMPACT;
   return db.transaction(async (tx) => {
@@ -2551,14 +2696,14 @@ export async function createRuleSupplement(
       .set({
         title: after.title,
         description: after.description,
-        backgroundLinks: after.backgroundLinks ?? [],
-        yesExplanation: after.yesExplanation ?? '',
-        noExplanation: after.noExplanation ?? '',
+        backgroundLinks: after.backgroundLinks,
+        yesExplanation: after.yesExplanation,
+        noExplanation: after.noExplanation,
         yesCondition: after.yesCondition,
         noCondition: after.noCondition,
         eventDeadline: instant(after.eventDeadline),
         fallbackCondition: after.fallbackCondition,
-        judgementAsOf: after.judgementAsOf ?? '',
+        judgementAsOf: after.judgementAsOf,
         longDelayDays: after.longDelayDays,
         delayHandling: after.delayHandling,
         closeAt: new Date(after.closeAt),
@@ -2651,15 +2796,12 @@ export async function createSupplementedMarket(
 /** The note a pause factory writes unless given (what happened, the pausing admin's). */
 const PAUSE_NOTE = '사건 일정이 바뀌어 거래를 멈추고 판정 기준을 검토한다.';
 
-/** The reason a next-path request factory writes unless given (the request's reason). */
+/** The reason a next-path factory writes unless given. */
 const PAUSE_DECISION_REASON = '검토를 마쳤다.';
-
-/** The approval's reason a next-path factory writes unless given (the decision reason). */
-const PAUSE_DECISION_APPROVAL_REASON = '요청한 경로가 맞다.';
 
 /**
  * The review result a next-path factory gives a pause of `reason` unless told: `judgeable` for
- * `basis_change` (the request needs one, Q1), none for the other reasons.
+ * `basis_change` (it needs one, Q1), none for the other reasons.
  */
 const defaultReviewResult = (reason: MarketPauseReason): MarketPauseReviewResult | null =>
   pauseReasonNeedsReview(reason) ? 'judgeable' : null;
@@ -2671,8 +2813,6 @@ export interface CreateMarketPauseInput {
   reason?: MarketPauseReason;
   /** What happened. Default: a sentence. Stored as given (the database holds 1–500, trimmed). */
   note?: string;
-  /** Explicit public-note provenance; omitted fixtures represent legacy/private notes. */
-  notePublic?: true;
   /**
    * The result's publication instant: for `early_result` alone, a minute before the pause unless
    * given; null (or left out) for the other reasons — given for one, the factory throws, as
@@ -2697,9 +2837,9 @@ export interface MarketPauseMade {
  * database clock after it — the `paused` event (actor `by`, payload `{pauseId, reason,
  * resultPublishedAt}`), the market `paused` and its lasting `market_pauses` row, and its resting
  * orders cancelled 일시 중단 as the route does (but for `ledger_failure`, #178: the orders locked after
- * the row, before the clock). No `market_pause` record, as no factory writes a route's. The route's
- * checks are `pauseMarket`'s: a market not OPEN, a close that has come or a publication instant
- * after the pause pauses nothing, and the factory throws with the skip reason.
+ * the row, before the clock). No `market_pause` record and no notice, as no factory writes a
+ * route's. The route's checks are `pauseMarket`'s: a market not OPEN, a close that has come or a
+ * publication instant after the pause pauses nothing, and the factory throws with the skip reason.
  */
 export async function createMarketPause(
   db: Db,
@@ -2730,7 +2870,7 @@ export async function createMarketPause(
       actorId: by,
       reason,
       note: input.note ?? PAUSE_NOTE,
-      ...(input.notePublic === true ? { notePublic: input.notePublic } : {}),
+      nextNoticeAt: new Date(now.getTime() + MINUTE_MS),
       resultPublishedAt,
     });
     if (!result.paused) {
@@ -2761,117 +2901,29 @@ export async function createPausedMarket(
   db: Db,
   input: CreatePausedMarketInput = {},
 ): Promise<PausedMarket> {
-  const { reason, note, notePublic, resultPublishedAt, by, ...openedInput } = input;
+  const { reason, note, resultPublishedAt, by, ...openedInput } = input;
   const opened = await createOpenedMarket(db, openedInput);
   const paused = await createMarketPause(db, {
     marketId: opened.market.id,
     ...(reason === undefined ? {} : { reason }),
     ...(note === undefined ? {} : { note }),
-    ...(notePublic === true ? { notePublic } : {}),
     ...(resultPublishedAt === undefined ? {} : { resultPublishedAt }),
     ...(by === undefined ? {} : { by }),
   });
   return { ...paused, request: opened.request };
 }
 
-export interface CreatePauseDecisionInput {
-  /** A market with a pause: its lasting one is the request's unless `pauseId` names another. */
-  marketId: string;
-  /** 재개 or 조기 마감. Not checked against the review result (the route's rule). */
-  path: MarketPausePath;
-  /**
-   * The review result. Default: `judgeable` for a `basis_change` pause, null for the others. Stored
-   * as given: a test of the route's refusal gives what it would refuse.
-   */
-  reviewResult?: MarketPauseReviewResult | null;
-  /** The pause it decides. Default: the market's lasting one (the factory throws when none). */
-  pauseId?: string;
-  /** The requesting admin. Default: a fresh admin. */
-  by?: string;
-  /** The request's reason. Default: a sentence. */
-  reason?: string;
-  /** The request's instant. Default: the database clock. */
-  requestedAt?: Date;
-  /**
-   * A 반려 by another admin instead (`createApprovalRequest`'s decision), a millisecond after the
-   * request unless `at` is given. Left out with `retracted`: pending.
-   */
-  rejected?: { by: string; reason?: string; at?: Date };
-  /** The requester's 철회 instead, a millisecond after the request unless `at` is given. */
-  retracted?: { at?: Date };
-}
-
-/**
- * A next-path request (#114, ADR-0102) as `POST /admin/markets/:id/pause-decisions` leaves it: a
- * `market_pause_decision` approval request about the market (target `market`, payload `{pauseId,
- * path, reviewResult}` — MarketPauseDecisionRequestPayload — and the request's reason), pending,
- * or rejected or retracted as asked. Changes nothing of the market and writes no event, as the
- * route; nor its `market_pause_decision_request` record. The route's checks are not made (the
- * status, the close, the pause named being the lasting one, one waiting per market, the reason's
- * rules): a test gives what the route would take, or tests the route's refusal of it — an ended
- * pause's request (`pauseId`) is the approval's 'stale'. `closeMarketEarly` and `resumeMarket`
- * make an approved one, with the pause's end.
- */
-export async function createPauseDecision(db: Db, input: CreatePauseDecisionInput) {
-  const [pause] = await db
-    .select()
-    .from(marketPauses)
-    .where(
-      input.pauseId === undefined
-        ? and(eq(marketPauses.marketId, input.marketId), isNull(marketPauses.endedAt))
-        : eq(marketPauses.id, input.pauseId),
-    );
-  if (!pause) {
-    throw new Error(`createPauseDecision: market ${input.marketId} has no such pause`);
-  }
-  const by = input.by ?? (await createUser(db, { role: 'admin' })).user.id;
-  const payload: MarketPauseDecisionRequestPayload = {
-    pauseId: pause.id,
-    path: input.path,
-    reviewResult:
-      input.reviewResult === undefined ? defaultReviewResult(pause.reason) : input.reviewResult,
-  };
-  if ((await ledgerHeldMarketIds(db, [input.marketId])).has(input.marketId)) {
-    const run = await db.transaction((tx) =>
-      runMarketReconciliation(tx, input.marketId, { source: 'recovery', actorId: by }),
-    );
-    payload.recovery = run.hold
-      ? {
-          holdId: run.hold.id,
-          failureResultId:
-            run.hold.failureResultId === null ? null : String(run.hold.failureResultId),
-        }
-      : null;
-  }
-  return createApprovalRequest(db, {
-    kind: MARKET_PAUSE_DECISION_APPROVAL_KIND,
-    targetType: 'market',
-    targetId: input.marketId,
-    payload: { ...payload },
-    requestedBy: by,
-    reason: input.reason ?? PAUSE_DECISION_REASON,
-    ...(input.requestedAt === undefined ? {} : { requestedAt: input.requestedAt }),
-    ...(input.rejected === undefined
-      ? {}
-      : { decision: { status: 'rejected', ...input.rejected } }),
-    ...(input.retracted === undefined ? {} : { retracted: input.retracted }),
-  });
-}
-
 export interface DecidePauseInput {
-  /** The admin who asks for the path. Default: a fresh admin. */
-  requestedBy?: string;
-  /** The approving admin, never the requester (the factory throws). Default: a fresh admin. */
-  approvedBy?: string;
+  /** The admin who takes the path. Default: a fresh admin. */
+  by?: string;
   /** Default: `judgeable` for a `basis_change` pause, null for the others. */
   reviewResult?: MarketPauseReviewResult | null;
-  /** The request's reason. Default: a sentence. */
+  /** The decision's reason. Default: a sentence. */
   reason?: string;
-  /** The approval's reason (the request's decision reason). Default: a sentence. */
-  approvalReason?: string;
   /**
    * The pause first, for a market still OPEN (`createMarketPause`'s fields; the pausing admin is
-   * `requestedBy` unless `by` is given). Ignored for a PAUSED market, whose lasting pause is used.
+   * the decision's `by` unless its own is given). Ignored for a PAUSED market, whose lasting pause
+   * is used.
    */
   pause?: Omit<CreateMarketPauseInput, 'marketId'>;
 }
@@ -2886,11 +2938,11 @@ export interface CloseMarketEarlyInput extends DecidePauseInput {
   humanFill?: boolean;
 }
 
-/** A next path a factory approved: the market after it, the ended pause, the request, the event. */
+/** A next path a factory took: the market after it, the ended pause, the request, the event. */
 export interface PauseDecided {
   /**
-   * The market read back after the approval: `open`, `closed`, or `cancelled` for an early close
-   * of a market with no fill a person's account is on (#20).
+   * The market read back after the end: `open`, `closed`, or `cancelled` for an early close of a
+   * market with no fill a person's account is on (#20).
    */
   market: typeof markets.$inferSelect;
   /** The pause, ended (`resumed` or `early_closed`). */
@@ -2902,13 +2954,13 @@ export interface PauseDecided {
 }
 
 /**
- * A next path approved (#114, ADR-0102) as `POST /admin/markets/:id/pause-decisions/:requestId
- * /approve` leaves it: the market paused first if it is OPEN (`createMarketPause`, its own
- * transaction), then in one transaction under the market lock with the row FOR UPDATE a
- * `market_pause_decision` request about its lasting pause, approved by another admin with a
- * reason, a millisecond and two after the later of the database clock and the market's last
- * write, and `endMarketPause` at the approval's instant. For 재개, and for the 조기 마감 of a market
- * held for a ledger failure, the market's live orders are cancelled 일시 중단 first (a
+ * A next path (#114, ADR-0102) as `POST /admin/markets/:id/pause-decisions` leaves it: the market
+ * paused first if it is OPEN (`createMarketPause`, its own transaction), then in one transaction
+ * under the market lock with the row FOR UPDATE a `market_pause_decision` request about its lasting
+ * pause, asked for and approved by the same admin with the same reason, a millisecond and two after
+ * the later of the database clock and the market's last write — a held market's with the hold it
+ * recovers — and `endMarketPause` at the approval's instant. For 재개, and for the 조기 마감 of a
+ * market held for a ledger failure, the market's live orders are cancelled 일시 중단 first (a
  * `ledger_failure` pause's recovery, #178), then the event, the market `open` or `closed` and the
  * pause's end. For the 조기 마감 of a market not held: the event, the market `closed`, the pause's
  * end, then every live order ends 만료 at that instant (`expireLockedOrders`, #120). A pause this
@@ -2918,104 +2970,92 @@ export interface PauseDecided {
  * come, or a path or review result the pause's reason refuses — the 재개 of an `early_result`
  * pause among them (ADR-0223) — throws.
  */
-async function approvePauseDecision(
+async function decidePause(
   db: Db,
   marketId: string,
   path: MarketPausePath,
   input: DecidePauseInput,
 ): Promise<PauseDecided> {
-  const requestedBy = input.requestedBy ?? (await createUser(db, { role: 'admin' })).user.id;
-  const approvedBy = input.approvedBy ?? (await createUser(db, { role: 'admin' })).user.id;
-  if (approvedBy === requestedBy) {
-    throw new Error('approvePauseDecision: the requester never approves the next path');
-  }
+  const by = input.by ?? (await createUser(db, { role: 'admin' })).user.id;
   const [market] = await db
     .select({ status: markets.status })
     .from(markets)
     .where(eq(markets.id, marketId));
-  if (!market) throw new Error(`approvePauseDecision: market ${marketId} not found`);
+  if (!market) throw new Error(`decidePause: market ${marketId} not found`);
   if (market.status === 'open') {
-    await createMarketPause(db, { by: requestedBy, ...input.pause, marketId });
+    await createMarketPause(db, { by, ...input.pause, marketId });
   }
   return db.transaction(async (tx) => {
     await lockMarket(tx, marketId);
     const [current] = await tx.select().from(markets).where(eq(markets.id, marketId)).for('update');
     const pause = await currentMarketPause(tx, marketId);
     if (!current || !pause) {
-      throw new Error(`approvePauseDecision: market ${marketId} has no lasting pause`);
+      throw new Error(`decidePause: market ${marketId} has no lasting pause`);
     }
     const orders = await lockMarketOrders(tx, marketId);
+    const held = (await ledgerHeldMarketIds(tx, [marketId])).has(marketId);
+    // The hold a held market's end recovers: its active one, or the one this check opens.
+    const hold = held
+      ? ((await activeReconciliationHold(tx, reconciliationMarketKey(marketId))) ??
+        (await runMarketReconciliation(tx, marketId, { source: 'recovery', actorId: by })).hold)
+      : null;
     const base = Math.max((await clockTimestamp(tx)).getTime(), current.updatedAt.getTime());
-    const reviewResult =
-      input.reviewResult === undefined ? defaultReviewResult(pause.reason) : input.reviewResult;
     const at = new Date(base + 2);
-    const request = await createPauseDecision(tx as unknown as Db, {
-      marketId,
-      path,
-      reviewResult,
+    const reason = input.reason ?? PAUSE_DECISION_REASON;
+    const payload: MarketPauseDecisionRequestPayload = {
       pauseId: pause.id,
-      by: requestedBy,
-      reason: input.reason ?? PAUSE_DECISION_REASON,
+      path,
+      reviewResult:
+        input.reviewResult === undefined ? defaultReviewResult(pause.reason) : input.reviewResult,
+      recovery: hold
+        ? {
+            holdId: hold.id,
+            failureResultId: hold.failureResultId === null ? null : String(hold.failureResultId),
+          }
+        : null,
+    };
+    const request = await createApprovalRequest(tx as unknown as Db, {
+      kind: MARKET_PAUSE_DECISION_APPROVAL_KIND,
+      targetType: 'market',
+      targetId: marketId,
+      payload: { ...payload },
+      requestedBy: by,
+      reason,
       requestedAt: new Date(base + 1),
+      decision: { status: 'approved', by, reason, at },
     });
-    const [approved] = await tx
-      .update(approvalRequests)
-      .set({
-        status: 'approved',
-        decidedBy: approvedBy,
-        decisionReason: input.approvalReason ?? PAUSE_DECISION_APPROVAL_REASON,
-        decidedAt: at,
-      })
-      .where(eq(approvalRequests.id, request.id))
-      .returning();
     const result = await endMarketPause(tx, {
       market: current,
       orders,
       pause,
       now: at,
-      approverId: approvedBy,
+      approverId: by,
       path,
-      reviewResult,
+      reviewResult: payload.reviewResult,
       approvalId: request.id,
-      requestedBy,
-      recovery: request.payload?.recovery
-        ? {
-            holdId: (request.payload.recovery as { holdId: string }).holdId,
-            failureResultId:
-              (request.payload.recovery as { failureResultId: string | null }).failureResultId ===
-              null
-                ? null
-                : Number((request.payload.recovery as { failureResultId: string }).failureResultId),
-          }
-        : null,
+      recovery: hold ? { holdId: hold.id, failureResultId: hold.failureResultId } : null,
     });
     if (!result.ended) {
-      throw new Error(`approvePauseDecision: the pause did not end (${result.reason})`);
+      throw new Error(`decidePause: the pause did not end (${result.reason})`);
     }
-    return {
-      market: result.market,
-      pause: result.pause,
-      request: approved!,
-      eventId: result.eventId,
-    };
+    return { market: result.market, pause: result.pause, request, eventId: result.eventId };
   });
 }
 
 /**
- * 조기 마감 (#114, ADR-0102; ADR-0093 decision 1 #173 items 2·4) as the routes leave it — a pause if
- * the market is OPEN, then a next-path request `early_close` approved by another admin — through
- * `approvePauseDecision` above: the market `closed` by the approver's `closed` event (payload
- * `{closedAt, source: 'early_close', pauseId, approvalId, requestedBy, reviewResult}`), `close_at`
- * as it was, the pause `early_closed`. The way a test reaches CLOSED now that the one-admin close
- * is gone: a `basis_change` pause reviewed `judgeable` unless told (Q2). Works on `createMarket`'s
- * bare OPEN market as on `createOpenedMarket`'s.
+ * 조기 마감 (#114, ADR-0102; ADR-0093 decision 1 #173 item 4) as the routes leave it — a pause if
+ * the market is OPEN, then the next path `early_close` — through `decidePause` above: the market
+ * `closed` by the admin's `closed` event (payload `{closedAt, source: 'early_close', pauseId,
+ * approvalId, reviewResult}`), `close_at` as it was, the pause `early_closed`. The way a test
+ * reaches CLOSED before `close_at`: a `basis_change` pause reviewed `judgeable` unless told (Q2).
+ * Works on `createMarket`'s bare OPEN market as on `createOpenedMarket`'s.
  *
- * Since #20 an early close of a market with no fill a person's account is on cancels it, so the
+ * An early close of a market with no fill a person's account is on cancels it (#20), so the
  * factory first records one such fill when the market has none (`humanFill`, default true; a
  * market that traded already gets nothing more). `{ humanFill: false }` leaves the market as it
- * is: with no such fill it ends `cancelled` by the approver's `cancelled` event (payload
- * `{cancelledAt, source: 'early_close', reason, pauseId, approvalId, requestedBy, reviewResult}`),
- * the pause `early_closed` all the same.
+ * is: with no such fill it ends `cancelled` by the admin's `cancelled` event (payload
+ * `{cancelledAt, source: 'early_close', reason, pauseId, approvalId, reviewResult}`), the pause
+ * `early_closed` all the same.
  */
 export async function closeMarketEarly(
   db: Db,
@@ -3026,15 +3066,14 @@ export async function closeMarketEarly(
   if (humanFill && !(await marketHasHumanFill(db, marketId))) {
     await createFill(db, { marketId, amountCoin: 50n, qty: 1 });
   }
-  return approvePauseDecision(db, marketId, 'early_close', decide);
+  return decidePause(db, marketId, 'early_close', decide);
 }
 
 /**
- * 재개 (#114, ADR-0102; ADR-0093 decision 1 #173 item 2) as the routes leave it — a pause if the
- * market is OPEN, then a next-path request `resume` approved by another admin — through
- * `approvePauseDecision` above: the market `open` again by the approver's `resumed` event (payload
- * `{pauseId, approvalId, requestedBy, reviewResult}`), `open_at` as the first open left it, the
- * pause `resumed`. A `basis_change` pause is reviewed `judgeable` unless told; an `early_result`
+ * 재개 (#114, ADR-0102) as the routes leave it — a pause if the market is OPEN, then the next path
+ * `resume` — through `decidePause` above: the market `open` again by the admin's `resumed` event
+ * (payload `{pauseId, approvalId, reviewResult}`), `open_at` as the first open left it, the pause
+ * `resumed`. A `basis_change` pause is reviewed `judgeable` unless told; an `early_result`
  * pause is not resumed (ADR-0223 — it throws).
  */
 export async function resumeMarket(
@@ -3042,143 +3081,73 @@ export async function resumeMarket(
   marketId: string,
   input: DecidePauseInput = {},
 ): Promise<PauseDecided> {
-  return approvePauseDecision(db, marketId, 'resume', input);
+  return decidePause(db, marketId, 'resume', input);
 }
 
-/** The reason a market cancel factory writes unless given (the request's, the public one). */
+/** The reason a market cancel factory writes unless given (the public one). */
 const MARKET_CANCEL_REASON = '사건이 개장 전에 끝나 결과가 이미 정해졌다.';
 
-/** The approval's reason a market cancel factory writes unless given. */
-const MARKET_CANCEL_APPROVAL_REASON = '개장 전 결과 확정을 확인함';
-
-export interface CreateMarketCancelRequestInput {
-  /** A SCHEDULED market: its current `status_event_id` is the request's pin unless given. */
-  marketId: string;
-  /** The requesting admin. Default: a fresh admin. */
-  by?: string;
-  /** The request's reason. Default: a sentence. */
-  reason?: string;
-  /** The pinned status event. Default: the market's `status_event_id` now. */
-  statusEventId?: number;
-  /** The request's instant. Default: the database clock. */
-  requestedAt?: Date;
-  /** A 반려 by another admin instead, a millisecond after the request unless `at` is given. */
-  rejected?: { by: string; reason?: string; at?: Date };
-  /** The requester's 철회 instead, a millisecond after the request unless `at` is given. */
-  retracted?: { at?: Date };
-}
-
-/**
- * A SCHEDULED market's cancel request (#20, ADR-0117) as `POST /admin/markets/:id/cancel-requests`
- * leaves it: a `market_cancel` approval request about the market (target `market`, payload
- * `{statusEventId}` — MarketCancelRequestPayload — and the request's reason), pending, or
- * rejected or retracted as asked. Changes nothing of the market and writes no event, as the route;
- * nor its `market_cancel_request` record. The route's checks are not made (the status, one waiting
- * per market, a decider): a test gives what the route would take, or tests its refusal.
- */
-export async function createMarketCancelRequest(db: Db, input: CreateMarketCancelRequestInput) {
-  const [market] = await db
-    .select({ statusEventId: markets.statusEventId })
-    .from(markets)
-    .where(eq(markets.id, input.marketId));
-  if (!market) throw new Error(`createMarketCancelRequest: market ${input.marketId} not found`);
-  const statusEventId = input.statusEventId ?? market.statusEventId;
-  if (statusEventId === null) {
-    throw new Error(`createMarketCancelRequest: market ${input.marketId} has no status event`);
-  }
-  const by = input.by ?? (await createUser(db, { role: 'admin' })).user.id;
-  const payload: MarketCancelRequestPayload = { statusEventId };
-  return createApprovalRequest(db, {
-    kind: MARKET_CANCEL_APPROVAL_KIND,
-    targetType: 'market',
-    targetId: input.marketId,
-    payload: { ...payload },
-    requestedBy: by,
-    reason: input.reason ?? MARKET_CANCEL_REASON,
-    ...(input.requestedAt === undefined ? {} : { requestedAt: input.requestedAt }),
-    ...(input.rejected === undefined
-      ? {}
-      : { decision: { status: 'rejected', ...input.rejected } }),
-    ...(input.retracted === undefined ? {} : { retracted: input.retracted }),
-  });
-}
-
 export interface CancelScheduledMarketNowInput {
-  /** The requesting admin. Default: a fresh admin. */
-  requestedBy?: string;
-  /** The approving admin, never the requester (the factory throws). Default: a fresh admin. */
-  approvedBy?: string;
-  /** The request's reason. Default: a sentence. */
+  /** The admin who cancels it. Default: a fresh admin. */
+  by?: string;
+  /** Why. Default: a sentence. */
   reason?: string;
-  /** The approval's reason. Default: a sentence. */
-  approvalReason?: string;
 }
 
 /** A SCHEDULED market a factory cancelled: `cancelScheduledMarket`'s result and the request. */
-export type ScheduledMarketCancelled = Extract<CancelScheduledMarketResult, { cancelled: true }> & {
+export type ScheduledMarketCancelled = CancelScheduledMarketResult & {
   /** The `market_cancel` request, approved. */
   request: typeof approvalRequests.$inferSelect;
 };
 
 /**
  * 시장 취소 of a SCHEDULED market (#20, ADR-0117; ADR-0107 결정 5 '#20 운영자의 취소 경로') as
- * `POST /admin/markets/:id/cancel-requests/:requestId/approve` leaves it, in one transaction under
- * the market lock with the row FOR UPDATE: a `market_cancel` request pinning the market's status
- * event, approved by another admin with a reason a millisecond and two after the later of the
+ * `POST /admin/markets/:id/cancel` leaves it, in one transaction under the market lock with the
+ * row FOR UPDATE: a `market_cancel` request naming the market's status event, asked for and
+ * approved by the same admin with the same reason a millisecond and two after the later of the
  * database clock and the market's last write, its orders locked (`lockMarketOrders`), then
- * `cancelScheduledMarket` at the approval's instant — the approver's `cancelled` event (payload
- * `{cancelledAt, source: 'operator', reason, approvalId, requestedBy}`), the market `cancelled`
- * with its result type null, every live order 만료. No admin records and no job change (the API's).
- * A market not SCHEDULED throws with the skip reason.
+ * `cancelScheduledMarket` at the approval's instant — the admin's `cancelled` event (payload
+ * `{cancelledAt, source: 'operator', reason, approvalId}`), the market `cancelled` with its result
+ * type null, every live order 만료. No admin records and no job change (the API's). A market not
+ * SCHEDULED throws.
  */
 export async function cancelScheduledMarketNow(
   db: Db,
   marketId: string,
   input: CancelScheduledMarketNowInput = {},
 ): Promise<ScheduledMarketCancelled> {
-  const requestedBy = input.requestedBy ?? (await createUser(db, { role: 'admin' })).user.id;
-  const approvedBy = input.approvedBy ?? (await createUser(db, { role: 'admin' })).user.id;
-  if (approvedBy === requestedBy) {
-    throw new Error('cancelScheduledMarketNow: the requester never approves the cancel');
-  }
+  const by = input.by ?? (await createUser(db, { role: 'admin' })).user.id;
   return db.transaction(async (tx) => {
     await lockMarket(tx, marketId);
     const [current] = await tx.select().from(markets).where(eq(markets.id, marketId)).for('update');
     if (!current) throw new Error(`cancelScheduledMarketNow: market ${marketId} not found`);
+    if (current.statusEventId === null) {
+      throw new Error(`cancelScheduledMarketNow: market ${marketId} has no status event`);
+    }
     const orders = await lockMarketOrders(tx, marketId);
     const base = Math.max((await clockTimestamp(tx)).getTime(), current.updatedAt.getTime());
     const at = new Date(base + 2);
     const reason = input.reason ?? MARKET_CANCEL_REASON;
-    const request = await createMarketCancelRequest(tx as unknown as Db, {
-      marketId,
-      by: requestedBy,
+    const payload: MarketCancelRequestPayload = { statusEventId: current.statusEventId };
+    const request = await createApprovalRequest(tx as unknown as Db, {
+      kind: MARKET_CANCEL_APPROVAL_KIND,
+      targetType: 'market',
+      targetId: marketId,
+      payload: { ...payload },
+      requestedBy: by,
       reason,
       requestedAt: new Date(base + 1),
+      decision: { status: 'approved', by, reason, at },
     });
-    const [approved] = await tx
-      .update(approvalRequests)
-      .set({
-        status: 'approved',
-        decidedBy: approvedBy,
-        decisionReason: input.approvalReason ?? MARKET_CANCEL_APPROVAL_REASON,
-        decidedAt: at,
-      })
-      .where(eq(approvalRequests.id, request.id))
-      .returning();
     const result = await cancelScheduledMarket(tx, {
       market: current,
       orders,
       now: at,
-      approverId: approvedBy,
+      approverId: by,
       approvalId: request.id,
-      requestedBy,
       reason,
-      statusEventId: (request.payload as MarketCancelRequestPayload).statusEventId,
     });
-    if (!result.cancelled) {
-      throw new Error(`cancelScheduledMarketNow: the market was not cancelled (${result.reason})`);
-    }
-    return { ...result, request: approved! };
+    return { ...result, request };
   });
 }
 
@@ -3227,7 +3196,7 @@ export interface CreateJudgementRequestInput {
   /** 확인한 내용의 설명: the request's reason. Default: a sentence. */
   description?: string;
   /** The rule version the judgement follows. Default: the market's `rule_version` now. */
-  ruleVersion?: number | null;
+  ruleVersion?: number;
   /**
    * A 판정 정정's part of the payload (#176, ADR-0105): the version it corrects, the 정정 사유
    * (default a sentence) and the accepted disputes it answers (default none), stored as given —
@@ -3239,10 +3208,12 @@ export interface CreateJudgementRequestInput {
   /** The registration's instant. Default: the database clock. */
   requestedAt?: Date;
   /**
-   * A 반려 by another admin instead (`createApprovalRequest`'s decision), a millisecond after the
-   * request unless `at` is given. Left out with `retracted`: pending.
+   * A 반려 instead (`createApprovalRequest`'s decision), a millisecond after the request unless
+   * `at` is given. Left out with the two below: pending.
    */
   rejected?: { by: string; reason?: string; at?: Date };
+  /** The approval of the request alone, for a caller that writes what it publishes itself. */
+  approved?: { by: string; reason?: string; at?: Date };
   /** The registrant's 철회 instead, a millisecond after the request unless `at` is given. */
   retracted?: { at?: Date };
 }
@@ -3252,13 +3223,13 @@ export interface CreateJudgementRequestInput {
  * a `market_judgement` approval request about the market (target `market`, payload `{result,
  * source, fallbackReason, voidReason, evidence, ruleVersion, correction}` —
  * MarketJudgementRequestPayload, the source's name and address copied from the rules, `correction`
- * null unless given (#176) — and the description as its reason), pending, or rejected or retracted
- * as asked. Changes nothing of the market and writes no event, as a first judgement's route; nor
- * its `market_judgement_request` record — a correction's mirror is `createCorrectionRequest`'s.
- * The route's checks are not made (the status, one waiting per market, the setting, the result and
- * source rules, the evidence's instant, a correction's base version and change): a test gives what
- * the route would take, or tests the approval's refusal of it. Stored as given otherwise.
- * `createProvisionalMarket` approves one.
+ * null unless given (#176) — and the description as its reason), pending, or rejected, approved or
+ * retracted as asked. Changes nothing of the market and writes no event, as a first judgement's
+ * route; nor its `market_judgement_request` record — a correction's mirror is
+ * `createCorrectionRequest`'s. The route's checks are not made (the status, one waiting per market,
+ * the setting, the result and source rules, the evidence's instant, a correction's base version and
+ * change): a test gives what the route would take, or tests the approval's refusal of it. Stored as
+ * given otherwise. `createProvisionalMarket` approves one.
  */
 export async function createJudgementRequest(db: Db, input: CreateJudgementRequestInput) {
   const [market] = await db
@@ -3308,7 +3279,7 @@ export async function createJudgementRequest(db: Db, input: CreateJudgementReque
         input.evidence?.collectedAt ?? new Date(requestedAt.getTime() - MINUTE_MS)
       ).toISOString(),
     },
-    ruleVersion: input.ruleVersion !== undefined ? input.ruleVersion : market.ruleVersion,
+    ruleVersion: input.ruleVersion ?? market.ruleVersion!,
     correction:
       input.correction == null
         ? null
@@ -3317,6 +3288,7 @@ export async function createJudgementRequest(db: Db, input: CreateJudgementReque
             reason: input.correction.reason ?? JUDGEMENT_CORRECTION_REASON,
             disputeIds: input.correction.disputeIds ?? [],
           },
+    noConflictConfirmed: true,
   };
   const by = input.by ?? (await createUser(db, { role: 'admin' })).user.id;
   return createApprovalRequest(db, {
@@ -3330,13 +3302,16 @@ export async function createJudgementRequest(db: Db, input: CreateJudgementReque
     ...(input.rejected === undefined
       ? {}
       : { decision: { status: 'rejected', ...input.rejected } }),
+    ...(input.approved === undefined
+      ? {}
+      : { decision: { status: 'approved', ...input.approved } }),
     ...(input.retracted === undefined ? {} : { retracted: input.retracted }),
   });
 }
 
 export interface CreateProvisionalMarketInput extends Omit<
   CreateJudgementRequestInput,
-  'marketId' | 'by' | 'requestedAt' | 'rejected' | 'retracted'
+  'marketId' | 'by' | 'requestedAt' | 'rejected' | 'approved' | 'retracted'
 > {
   /**
    * A CLOSED market to judge — `closeMarketEarly`'s, or one the worker closed. Default: a market
@@ -3358,7 +3333,7 @@ export interface CreateProvisionalMarketInput extends Omit<
   >;
   /** The registering admin: the request's requester. Default: a fresh admin. */
   registeredBy?: string;
-  /** The approving admin, never the registrant (the factory throws). Default: a fresh admin. */
+  /** The approving admin, who may be the registrant. Default: a fresh admin. */
   approvedBy?: string;
   /** The approval's reason (the request's decision reason). Default: a sentence. */
   approvalReason?: string;
@@ -3390,7 +3365,7 @@ export interface ProvisionalMarket {
  * A PROVISIONAL market (#152, ADR-0103) as the routes leave it: a CLOSED market (`marketId`, or
  * a fresh one), its judgement registered by one admin (`createJudgementRequest`, a millisecond
  * before the approval), then in one transaction under the market lock with the row FOR UPDATE that
- * request approved by another admin with a reason, and `approveMarketJudgement` at the approval's
+ * request approved with a reason, and `approveMarketJudgement` at the approval's
  * instant — the `provisional` event, the market `provisional` with its result, version and dispute
  * deadline (the instant plus the window), and the `market_judgements` row. No admin records and
  * no job (the API's). `approveMarketJudgement`'s checks are made: a market not CLOSED, a rule
@@ -3413,9 +3388,6 @@ export async function createProvisionalMarket(
   } = input;
   const registrant = registeredBy ?? (await createUser(db, { role: 'admin' })).user.id;
   const approver = approvedBy ?? (await createUser(db, { role: 'admin' })).user.id;
-  if (approver === registrant) {
-    throw new Error('createProvisionalMarket: the registrant never approves the judgement');
-  }
   const at = publishedAt ?? (await clockTimestamp(db));
   const id =
     marketId ??
@@ -3453,7 +3425,7 @@ export async function createProvisionalMarket(
       approverId: approver,
       eventDeadlineConfirmed:
         eventDeadlineConfirmed ??
-        isBeforeScheduledJudgement(current.scheduledJudgementAt, at.getTime()),
+        isBeforeScheduledJudgement(current.scheduledJudgementAt!, at.getTime()),
       disputeWindowMinutes: disputeWindowMinutes ?? JUDGEMENT_DISPUTE_WINDOW_MINUTES,
     });
     if (!result.published) {
@@ -3472,7 +3444,7 @@ export async function createProvisionalMarket(
 
 export interface CreateCorrectionRequestInput extends Omit<
   CreateJudgementRequestInput,
-  'correction' | 'rejected' | 'retracted'
+  'correction' | 'rejected' | 'approved' | 'retracted'
 > {
   /**
    * A PROVISIONAL market with its judgement — `createProvisionalMarket`'s, or
@@ -3562,7 +3534,7 @@ export interface CreateCorrectedMarketInput extends Omit<
   result?: MarketResult;
   /** The correction's registrant. Default: a fresh admin. */
   registeredBy?: string;
-  /** The approving admin, never the registrant (the factory throws). Default: a fresh admin. */
+  /** The approving admin, who may be the registrant. Default: a fresh admin. */
   approvedBy?: string;
   /** The approval's reason. Default: a sentence. */
   approvalReason?: string;
@@ -3596,7 +3568,7 @@ export interface CorrectedMarket {
  * (`marketId`, or a fresh `createProvisionalMarket` one), a correction of its current version
  * registered by one admin (`createCorrectionRequest`, a millisecond before the approval, its
  * accepted disputes answered), then in one transaction under the market lock with the row FOR
- * UPDATE that request approved by another admin with a reason, and `correctMarketJudgement` at the
+ * UPDATE that request approved with a reason, and `correctMarketJudgement` at the
  * approval's instant — the base version's pending disputes closed, the `judgement_corrected`
  * event, the next `market_judgements` row (the base version's window, the deadline from the
  * approval), and the market at the new version with its mirrors reset. No admin records and no job
@@ -3618,9 +3590,6 @@ export async function createCorrectedMarket(
   } = input;
   const registrant = registeredBy ?? (await createUser(db, { role: 'admin' })).user.id;
   const approver = approvedBy ?? (await createUser(db, { role: 'admin' })).user.id;
-  if (approver === registrant) {
-    throw new Error('createCorrectedMarket: the registrant never approves the correction');
-  }
   const id = marketId ?? (await createProvisionalMarket(db, provisional)).market.id;
   const at = correctedAt ?? (await clockTimestamp(db));
   const [base] = await db
@@ -3656,7 +3625,7 @@ export async function createCorrectedMarket(
       approverId: approver,
       eventDeadlineConfirmed:
         eventDeadlineConfirmed ??
-        isBeforeScheduledJudgement(current.scheduledJudgementAt, at.getTime()),
+        isBeforeScheduledJudgement(current.scheduledJudgementAt!, at.getTime()),
     });
     if (!result.corrected) {
       throw new Error(`createCorrectedMarket: the correction was not made (${result.reason})`);
@@ -3786,7 +3755,7 @@ export interface DisputeMade {
  * retracted, or closed by a correction (#176), as asked — and `markets.dispute_hold_count` one
  * more for a pending or accepted dispute of the market's current version, as the dispute writers
  * keep it. The routes' checks are not made (the status, the deadline, the role, the one per
- * version; the decider's not being the registrant): a test gives what a route would take — a
+ * version, a conflict of the decider): a test gives what a route would take — a
  * dispute submitted before a deadline that has since passed included — or tests the helpers'
  * refusals with `submitMarketDispute`. The database's are (the CHECKs, the keys, the foreign key
  * to the judgement).
@@ -4045,15 +4014,15 @@ export async function createLinkFlag(db: Db, input: CreateLinkFlagInput) {
 /**
  * A member's closure of the account (#140) as the API's AccountClosureService leaves it, in one
  * transaction — for a test whose subject needs a closed account rather than the closure itself
- * (a read, an audit): a waiting start grant cancelled (its numbers freed by migration 0031's
- * trigger), the Coin left forfeited by a CLOSURE_FORFEIT entry, the nickname held unlinked and the
- * holds naming the account unlinked, the profile closed without its public items, the interest
- * categories, the profile image's row with its object's key queued for removal (`media_deletions`;
- * the object is the test's store's), the time zone, the 본인확인 record, the watchlist (each
- * watch's unwatch event written), the search history, the sessions, sign-in methods and reset
- * tokens gone, the address replaced and the name and photo emptied, and the account restriction
- * requests about the member still waiting rejected by no admin, '탈퇴'. Returns the closure's
- * instant. Throws where migration 0043 would refuse the commit (Coin reserved, say).
+ * (a read, an audit): a waiting start grant cancelled (its numbers freed by
+ * `start_grants_release_numbers`), the Coin left forfeited by a CLOSURE_FORFEIT entry, the nickname
+ * held unlinked and the holds naming the account unlinked, the profile closed without its public
+ * items, the interest categories, the profile image's row with its object's key queued for removal
+ * (`media_deletions`; the object is the test's store's), the time zone, the 본인확인 record, the
+ * watchlist (each watch's unwatch event written), the search history, the sessions, sign-in methods
+ * and reset tokens gone, and the address replaced and the name and photo emptied. Returns the
+ * closure's instant. Throws where `profiles_closed_completely` would refuse the commit (Coin
+ * reserved, say).
  */
 export async function closeAccount(db: Db, userId: string): Promise<Date> {
   return db.transaction(async (tx) => {
@@ -4148,26 +4117,6 @@ export async function closeAccount(db: Db, userId: string): Promise<Date> {
         image: null,
       })
       .where(eq(user.id, userId));
-    const actions = tx
-      .select({ id: sql<string>`${moderationActions.id}::text` })
-      .from(moderationActions)
-      .where(eq(moderationActions.userId, userId));
-    await tx
-      .update(approvalRequests)
-      .set({
-        status: 'rejected',
-        decisionReason: ACCOUNT_CLOSURE_DECISION_REASON,
-        decidedAt: sql`greatest(${at}::timestamptz, ${approvalRequests.requestedAt} + interval '1 millisecond')`,
-      })
-      .where(
-        and(
-          eq(approvalRequests.status, 'pending'),
-          sql`((${approvalRequests.kind} = 'account_restriction' AND ${approvalRequests.targetType} = 'user' AND ${approvalRequests.targetId} = ${userId})
-            OR (${approvalRequests.kind} IN ('account_restriction_shorten', 'account_restriction_lift', 'account_restriction_cancel')
-                AND ${approvalRequests.targetType} = 'moderation_action'
-                AND ${approvalRequests.targetId} IN (${actions})))`,
-        ),
-      );
     return at;
   });
 }
@@ -4334,8 +4283,9 @@ export interface CreateProposalInput {
 /**
  * A market proposal (#77) as the API's steps leave it: inserted 접수, then moved along the owner's
  * steps to `status` — 검토 for 채택 (and for 반려 unless `rejectUnreviewed`), then the decision, or
- * 철회 — one UPDATE per step, which the table's trigger holds to those steps (migration 0046). Only
- * the row: no `admin_actions` rows, which the API writes beside each move.
+ * 철회 — one UPDATE per step, which the table's trigger holds to those steps
+ * (`market_proposals_keep_record`). Only the row: no `admin_actions` rows, which the API writes
+ * beside each move.
  */
 export async function createProposal(db: Db, input: CreateProposalInput) {
   const status = input.status ?? 'submitted';

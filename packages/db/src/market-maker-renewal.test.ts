@@ -11,7 +11,6 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { marketMakerAccountId } from './account-types.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
-import { enterMarketMakerProtection } from './market-maker-protection.js';
 import { marketMakerRenewalCandidates, renewMarketMakerOrders } from './market-maker-renewal.js';
 import {
   readMarketMakerRuntime,
@@ -38,8 +37,8 @@ import {
   setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import { enterTestProtection } from './test/market-maker.js';
 import {
-  cancelTestOrder,
   checkOrderInvariants,
   openOrderIntake,
   passMarketClose,
@@ -54,7 +53,6 @@ const liquiditySettings = {
   budgetCoin: 10_000n,
   maxLossCoin: 5_000n,
   b: 100_000,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
 };
@@ -88,9 +86,8 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
       status: value === null ? 'undecided' : status,
     });
   }
-  const open = async (m15Rules = true) =>
-    (await createOpenedMarket(t.db, { m15Rules, liquiditySettings, priceProtectionTicks: 5 }))
-      .market.id;
+  const open = async () =>
+    (await createOpenedMarket(t.db, { liquiditySettings, priceProtectionTicks: 5 })).market.id;
   const run = (marketId: string) => t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
   const renew = (id: string) => renewMarketMakerOrders(t.db, id);
   const candidates = (ids: string[], now: Date) => marketMakerRenewalCandidates(t.db, ids, now);
@@ -123,6 +120,7 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
         generation: current.generation,
         controlGeneration: current.controlGeneration,
         startedAt: current.createdAt,
+        configVersion: current.lastConfigVersion,
         outcome,
         ...(outcome === 'error' ? { error: 'failed' } : {}),
       }),
@@ -378,7 +376,7 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
         WHERE id=${bot.id}`),
     ).rejects.toMatchObject({ cause: { constraint: 'orders_renewal_signal_pending' } });
     expect(await row(bot.id)).toEqual(partial);
-    await setting(flow.minQty, null);
+    await setting(flow.minQty, 1_000);
     expect(await renew(marketId)).toBe(1);
     const next = await row(bot.id);
     expect(next.renewedAt).not.toBeNull();
@@ -393,44 +391,40 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
 
-  it('requires approved compatible timing, leaves pre-activation and unmarked orders alone and respects global stops', async () => {
-    const legacy = await open(false);
-    await run(legacy);
-    await setting(ttl, null);
-    const untimed = await open();
-    await run(untimed);
-    await setting(ttl, 10);
+  it('requires every bot setting, compatible timing and open intake', async () => {
     const id = await open();
     await run(id);
     const initial = await rows(id);
     const at = new Date(Math.max(...initial.map((o) => o.createdAt.getTime())) + 1000);
     await waitUntil(at.getTime());
-    expect(await candidates([legacy, id, untimed], at)).toEqual([id]);
-    for (const old of [legacy, untimed]) expect(await renew(old)).toBe(0);
-    for (const [key, value] of [
-      [cadence, 1],
-      [ttl, 10],
-    ] as const) {
-      for (const status of ['proposal', 'test', 'undecided'] as const) {
-        if (status === 'undecided') await setting(key, null);
-        else await setting(key, value, status);
-        expect(await candidates([id], at)).toEqual([]);
-        expect(await renew(id)).toBe(0);
-      }
+    expect(await candidates([id], at)).toEqual([id]);
+    for (const { key, value } of [
+      { key: cadence, value: 1 },
+      { key: ttl, value: 10 },
+      { key: MARKET_MAKER_HALT_AT_BP_SETTING, value: 9000 },
+    ]) {
+      await setting(key, null);
+      expect(await candidates([id], at)).toEqual([]);
+      expect(await renew(id)).toBe(0);
       await setting(key, value);
     }
+    // A renewal at the deadline renews nothing: the two values contradict each other.
     await setting(cadence, 10);
+    expect(await candidates([id], at)).toEqual([]);
     expect(await renew(id)).toBe(0);
     await setting(cadence, 1);
+    // Quotes keep the lifetime they were made with.
     await setting(ttl, 30);
     expect(await renew(id)).toBe(0);
     await setting(ttl, 10);
     await setting(ORDER_ACCEPTING_SETTING, false);
     expect(await renew(id)).toBe(0);
     await setting(ORDER_ACCEPTING_SETTING, true);
-    await setting(MARKET_MAKER_HALT_AT_BP_SETTING, null);
-    expect(await renew(id)).toBe(0);
     expect(await rows(id)).toEqual(initial);
+    // Any decided value counts, a proposal too.
+    await setting(cadence, 1, 'proposal');
+    await setting(ttl, 10, 'proposal');
+    expect(await renew(id)).toBe(2);
   });
 
   it('does not renew stale, dirty, failed, held or closed markets', async () => {
@@ -626,7 +620,7 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     await expect(
       t.db.transaction(async (tx) => {
         await tx.execute(extend(early.id));
-        // This was previously a session variable that a direct writer could overwrite.
+        // A session variable of a direct writer changes nothing.
         await tx.execute(sql`SELECT set_config('buddha.renewal_deadline_ms','9999999999999',true)`);
         await tx.execute(extend(late.id));
         await tx.execute(sql`SELECT pg_sleep_until(${firstDeadline.toISOString()}::timestamptz)`);
@@ -636,21 +630,14 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     expect(await rows(id)).toEqual(before);
   });
 
-  async function approvedTrial(observe: boolean) {
+  async function approvedTrial() {
     await setting(MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING, 5);
     await setting(observation.windowSeconds, 3);
-    if (observe) await setting(observation.minQty, 1);
+    await setting(observation.minQty, 1);
     await setting(observation.biasBp, 4000);
     const marketId = await open();
     const runtime = (await readMarketMakerRuntime(t.db, marketId))!;
-    await t.db.transaction((tx) =>
-      enterMarketMakerProtection(tx, {
-        marketId,
-        controlGeneration: runtime.controlGeneration,
-        liquidityVersion: runtime.lastConfigVersion,
-        reason: 'directional_flow',
-      }),
-    );
+    await enterTestProtection(t.db, marketId);
     const [incident] = await t.db
       .select({ key: sql<string>`public.market_maker_trial_incident(${marketId}::uuid)` })
       .from(marketMakerRuntime);
@@ -671,53 +658,8 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     await waitUntil(start + 1000);
     return { marketId, start, initial };
   }
-  it('does not renew old trial orders when newly configured criteria require a first quote', async () => {
-    const { marketId, initial } = await approvedTrial(false);
-    await setting(observation.minQty, 1);
-    expect(await renew(marketId)).toBe(0);
-
-    await expect(
-      t.db.transaction((tx) =>
-        tx.execute(sql`UPDATE orders
-        SET renewed_at=created_at+interval '1 second',expires_at=expires_at+interval '1 second'
-        WHERE market_id=${marketId}`),
-      ),
-    ).rejects.toMatchObject({ cause: { constraint: 'orders_renewal_unobserved' } });
-    expect(await rows(marketId)).toEqual(initial);
-  });
-
-  it('renews only observed arrivals when a replacement starts the trial window', async () => {
-    const { marketId, initial } = await approvedTrial(false);
-    expect(initial).toHaveLength(2);
-    const [old, replaced] = [initial[0]!, initial[1]!];
-    await setting(observation.minQty, 1);
-    const ownerId = old.userId;
-    await cancelTestOrder(t.db, { ownerId, orderId: replaced.id });
-    const observed = await placed({
-      marketId,
-      ownerId,
-      outcome: replaced.outcome,
-      qty: replaced.qty!,
-      limitPriceCoin: replaced.limitPrice,
-    });
-    await waitUntil(observed.createdAt.getTime() + 1000);
-    // A direct writer cannot mix an older arrival into a fresh batch.
-    await expect(
-      t.db.transaction(async (tx) => {
-        for (const order of [old, observed]) {
-          await tx.execute(sql`UPDATE orders
-          SET renewed_at=created_at+interval '1 second',expires_at=expires_at+interval '1 second'
-          WHERE id=${order.id}`);
-        }
-      }),
-    ).rejects.toMatchObject({ cause: { constraint: 'orders_renewal_unobserved' } });
-    expect(await renew(marketId)).toBe(1);
-    expect(await row(old.id)).toEqual(old);
-    expect((await row(observed.id)).renewedAt).not.toBeNull();
-    expect(await checkOrderInvariants(t.db)).toEqual([]);
-  });
   it('extends an approved active trial only before the fixed observation deadline', async () => {
-    const { marketId, initial, start } = await approvedTrial(true);
+    const { marketId, initial, start } = await approvedTrial();
     expect(await renew(marketId)).toBe(initial.length);
     await waitUntil(start + 3000);
     expect(await renew(marketId)).toBe(0);

@@ -137,11 +137,11 @@ export async function newestConsentRowsOf(executor: Db | Tx, userId: string) {
 }
 
 /**
- * Takes the lock on a nickname, ignoring case, until the transaction ends (`lock_nickname()`,
- * migration 0032): whoever gives a nickname up and whoever takes one hold it, the auto nickname's
- * generator included, so a nickname is not taken while its hold is being written. A change locks
- * both the nickname it gives up and the one it takes; pass them together, and they are locked in
- * one order whoever asks, so two changes swapping nicknames wait instead of deadlocking.
+ * Takes the lock on a nickname, ignoring case, until the transaction ends (`lock_nickname()`):
+ * whoever gives a nickname up and whoever takes one hold it, the auto nickname's generator
+ * included, so a nickname is not taken while its hold is being written. A change locks both the
+ * nickname it gives up and the one it takes; pass them together, and they are locked in one order
+ * whoever asks, so two changes swapping nicknames wait instead of deadlocking.
  */
 export async function lockNicknames(
   tx: StatementExecutor,
@@ -152,7 +152,7 @@ export async function lockNicknames(
 }
 
 /**
- * Whether `nickname` is held from `userId` (`nickname_held()`, migration 0032): another account —
+ * Whether `nickname` is held from `userId` (`nickname_held()`): another account —
  * or a withdrawn one — gave it up less than NICKNAME_HOLD_DAYS ago, ignoring case (#57-6, #37-16).
  * Read under `lockNicknames` of the same nickname.
  */

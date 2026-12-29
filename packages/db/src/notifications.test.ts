@@ -409,13 +409,11 @@ describe.skipIf(!hasTestDb())('notifications (integration, #53)', () => {
     it('delivers to a restricted account like any other (53-6)', async () => {
       const userId = await member();
       const { user: admin } = await createUser(t.db, { role: 'admin' });
-      const { user: approver } = await createUser(t.db, { role: 'admin' });
       await createModerationAction(t.db, {
         userId,
         createdBy: admin.id,
         type: 'account_restriction',
         reason: ACCOUNT_RESTRICTION_REASON,
-        approvedBy: approver.id,
       });
       expect((await deliver([notice(userId, await slug(), 'e')]))[0]!.kind).toBe('created');
     });
@@ -522,7 +520,7 @@ describe.skipIf(!hasTestDb())('notifications (integration, #53)', () => {
         mergeable(userId, market, 'fill-1', 'order-1', 2, { occurredAt: t0 }),
       ]);
       const id = idOf(created);
-      // What an earlier version of the type stored: no `total`, which the type now requires.
+      // Params the type refuses: no `total`.
       await t.db
         .update(notifications)
         .set({ params: { label: 'fill-1' } })
@@ -1487,7 +1485,7 @@ describe.skipIf(!hasTestDb())('notifications (integration, #53)', () => {
             marketTitle: title,
             reason: '지연 사유',
             nextReviewAt: at,
-            judgementTimeZone: null,
+            judgementTimeZone: 'Asia/Seoul',
           },
           target: slugTarget,
         },
@@ -1505,7 +1503,7 @@ describe.skipIf(!hasTestDb())('notifications (integration, #53)', () => {
             marketTitle: title,
             result: 'NO',
             disputeDeadline: at,
-            judgementTimeZone: null,
+            judgementTimeZone: 'Asia/Seoul',
           },
           target: slugTarget,
         },
@@ -1514,7 +1512,7 @@ describe.skipIf(!hasTestDb())('notifications (integration, #53)', () => {
           target: slugTarget,
         },
         market_dispute_closed_by_correction: {
-          params: { marketTitle: title, disputeDeadline: at, judgementTimeZone: null },
+          params: { marketTitle: title, disputeDeadline: at, judgementTimeZone: 'Asia/Seoul' },
           target: slugTarget,
         },
         market_settled: {
@@ -1776,7 +1774,7 @@ describe.skipIf(!hasTestDb())('notifications (integration, #53)', () => {
             'SELECT 1 FROM notification_inboxes WHERE user_id = $1 FOR UPDATE',
             [userId],
           );
-          // The gate skips it as before (no_inbox), whatever its settings.
+          // The gate skips it (no_inbox), whatever its settings.
           expect(await deliver([mergeable(userId, market, 'f', 'o')])).toEqual([
             { kind: 'skipped', userId, reason: 'no_inbox' },
           ]);

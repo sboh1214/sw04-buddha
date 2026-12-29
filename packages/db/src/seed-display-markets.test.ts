@@ -23,7 +23,7 @@ import {
 import { SEED_MARKETS, SEED_RULE_NO_DELAY_NO, type SeedMarket } from './seed-markets.js';
 
 /**
- * The seed's 개장 예정 list (ADR-0210, the markets of ADR-0211) held to SEED_MARKETS' copy rules
+ * The seed's display list (ADR-0210, the markets of ADR-0211) held to SEED_MARKETS' copy rules
  * (seed-markets.test.ts): each check is a function over a list, run on SEED_DISPLAY_MARKETS and on a
  * sample made from a SEED_MARKETS entry, so a check that never finds anything is caught here too.
  * The count per leaf is the owner's (more than 10 in each of the 30 sub-categories, still public on
@@ -69,10 +69,14 @@ function screenTexts(market: SeedMarket): { field: string; text: string }[] {
 function openItemsOf(market: SeedMarket, leadCloseGapMinutes: number | null) {
   return {
     ...market,
+    backgroundLinks: [],
+    yesExplanation: '',
+    noExplanation: '',
+    judgementAsOf: '',
     fallbackSources: [...market.fallbackSources],
     scheduledOpenAt: null,
-    // Seed data: the open items as they stood before #400 (M15-D40), as the seed writes it.
-    legacyOpenItems: true,
+    // Seed data, which the added items never block (M15-D40), as the seed writes it.
+    seedDraftExempt: true,
     categorySelectable: true,
     tagCount: market.tags.length,
     leadCloseGapMinutes,
@@ -207,9 +211,9 @@ function copyProblems(list: readonly SeedMarket[]): string[] {
     if (Date.parse(market.closeAt) < Date.parse(EARLIEST_CLOSE)) {
       fail(slug, `closes before ${EARLIEST_CLOSE}`);
     }
-    // Seeded with no scheduled open and no liquidity setting (ADR-0210): what keeps it from
-    // opening. The open-items check finds the liquidity alone missing at the proposed gap — the
-    // scheduled open is a draft's choice since #404 (ADR-0226; M15-D11), the approval's to pick.
+    // Seeded with no scheduled open and no liquidity setting: the bulk opening gives both
+    // (ADR-0213). The open-items check finds the liquidity alone missing at the proposed gap — the
+    // scheduled open is a draft's choice (ADR-0226; M15-D11), the approval's to pick.
     const missing = missingOpenItems(openItemsOf(market, PROPOSED_GAP_MINUTES));
     if (JSON.stringify(missing) !== JSON.stringify(['liquidity'])) {
       fail(slug, `open items missing: ${missing.join(', ')}`);
@@ -227,7 +231,7 @@ const SAMPLE: SeedMarket = {
   slug: 'display-sample-korea-winter-mean-temp-2027',
 };
 
-describe('seed 개장 예정 list copy (ADR-0210)', () => {
+describe('seed display list copy (ADR-0210)', () => {
   it('keeps every copy rule of the seed markets', () => {
     expect(copyProblems(SEED_DISPLAY_MARKETS)).toEqual([]);
   });
@@ -308,7 +312,7 @@ describe('seed 개장 예정 list copy (ADR-0210)', () => {
   });
 });
 
-describe('seed 개장 예정 timing (ADR-0210)', () => {
+describe('seed display list timing (ADR-0210)', () => {
   it('keeps 11 per category visible until 2026-12-31 23:59:59 KST (owner answer 2026-12-05)', () => {
     expect(SEED_DISPLAY_VISIBLE_UNTIL).toBe('2026-12-31T14:59:59Z');
     expect(new Date(Date.parse(SEED_DISPLAY_VISIBLE_UNTIL) + KST_OFFSET_MS).toISOString()).toBe(
@@ -316,10 +320,9 @@ describe('seed 개장 예정 timing (ADR-0210)', () => {
     );
     // The earliest close a list entry may have is before it, so it can be checked against both.
     expect(Date.parse(EARLIEST_CLOSE)).toBeLessThan(Date.parse(SEED_DISPLAY_VISIBLE_UNTIL));
-    // A seed 개장 예정 market is public until its close (the worker then withdraws it): each of the
-    // legacy tree's 30 sub-categories kept at least 11 that close at that instant or later
-    // (ADR-0211) — one closing at 23:59:59 itself is public through the whole of 2026-12-31 — and
-    // so does each of the five that took their markets over (ADR-0231).
+    // An approved list market is public before its close: each of the five categories keeps at
+    // least 11 that close at that instant or later (ADR-0211) — one closing at 23:59:59 itself
+    // trades through the whole of 2026-12-31.
     const visible = new Map<string, number>();
     for (const market of SEED_DISPLAY_MARKETS) {
       if (Date.parse(market.closeAt) >= Date.parse(SEED_DISPLAY_VISIBLE_UNTIL)) {

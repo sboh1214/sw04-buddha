@@ -352,20 +352,21 @@ const OPAQUE_WRITES: Record<string, Record<string, Pin>> = {
   },
   'packages/db/src/seed.ts': {
     '...seedRuleColumns(seed)': {
-      count: 2,
+      count: 1,
       why: 'satisfies MarketRowWrite',
       helperIn: 'packages/db/src/seed-writes.ts',
     },
-    '...(blank.description ? { description: seed.description } : {})': {
-      count: 1,
-      why: 'literals the scan reads',
-    },
     '...times': {
-      count: 2,
+      count: 1,
       why: 'declared MarketRowWrite (from seedTimeColumns, which satisfies it)',
     },
   },
-  // ADR-0210: the seed's 개장 예정 insert, with the helpers seed.ts shares (seed-writes.ts).
+  'packages/db/src/test/factories.ts': {
+    '...atOnce': { count: 1, why: "a cancelled row's judgement columns, typed MarketRowWrite" },
+    last: { count: 1, why: 'the last step of a market made past the draft, typed MarketRowWrite' },
+    rules: { count: 1, why: 'the test setup’s version items, typed MarketRowWrite' },
+  },
+  // The display list's insert (ADR-0227), with the helpers seed.ts shares (seed-writes.ts).
   'packages/db/src/seed-display.ts': {
     '...seedRuleColumns(seed)': {
       count: 1,

@@ -233,19 +233,15 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
     expect(await versionsOf(market.id)).toEqual([]);
   });
 
-  it('skips a scheduled open still ahead, or unset, as not_due, writing nothing', async () => {
-    const ahead = await createScheduledMarket(t.db, {
+  it('skips a scheduled open still ahead as not_due, writing nothing', async () => {
+    const { market } = await createScheduledMarket(t.db, {
       scheduledOpenAt: new Date(Date.now() + HOUR_MS),
     });
-    // No path leaves a SCHEDULED market without one; a row written so waits rather than opens.
-    const unset = await createScheduledMarket(t.db, { scheduledOpenAt: null });
-    for (const { market } of [ahead, unset]) {
-      const review = await eventsOf(market.id);
-      expect((await open(market.id)).result).toEqual({ opened: false, reason: 'not_due' });
-      expect(await eventsOf(market.id)).toEqual(review);
-      expect(await rowOf(market.id)).toEqual(market);
-      expect(await versionsOf(market.id)).toEqual([]);
-    }
+    const review = await eventsOf(market.id);
+    expect((await open(market.id)).result).toEqual({ opened: false, reason: 'not_due' });
+    expect(await eventsOf(market.id)).toEqual(review);
+    expect(await rowOf(market.id)).toEqual(market);
+    expect(await versionsOf(market.id)).toEqual([]);
   });
 
   it.each(NOT_SCHEDULED)(
@@ -253,10 +249,11 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
     async (status) => {
       // createMarket's times: the scheduled open a minute ago, the close a week ahead.
       const market = await createMarket(t.db, { status });
+      const [events, versions] = [await eventsOf(market.id), await versionsOf(market.id)];
       expect((await open(market.id)).result).toEqual({ opened: false, reason: 'not_scheduled' });
-      expect(await eventsOf(market.id)).toEqual([]);
+      expect(await eventsOf(market.id)).toEqual(events);
       expect(await rowOf(market.id)).toEqual(market);
-      expect(await versionsOf(market.id)).toEqual([]);
+      expect(await versionsOf(market.id)).toEqual(versions);
     },
   );
 
@@ -326,40 +323,24 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
     });
   });
 
-  it('checks no open item again: a hidden category, no tag, no rule', async () => {
+  it('checks no open item again but the times: a hidden category, no tag', async () => {
     // The approval was the last gate for the content: a hidden category keeps its markets
-    // (ADR-0093 #172 item 1). The lead close is judged again since #406 (ADR-0228) — here the
-    // close leads the announcement by exactly the 60 minutes its submission stored, which holds.
+    // (ADR-0093 #172 item 1). The lead close is judged again (#406, ADR-0228) — here the close
+    // leads the announcement by exactly the 60 minutes its submission stored, which holds.
     const hidden = await createCategory(t.db, { isActive: false });
     const closeAt = new Date(Date.now() + 7 * 24 * HOUR_MS);
     const { market } = await createScheduledMarket(t.db, {
       categoryId: hidden.id,
       tags: [],
-      blankRuleItems: true,
       closeAt,
       scheduledAnnouncementAt: new Date(closeAt.getTime() + 60 * 60_000),
       leadCloseGapMinutes: 60,
     });
     expect((await open(market.id)).result).toMatchObject({
       opened: true,
-      row: { status: 'open', categoryId: hidden.id, leadCloseGapMinutes: 60, yesCondition: '' },
+      row: { status: 'open', categoryId: hidden.id, leadCloseGapMinutes: 60 },
       ruleVersion: 1,
     });
-    // And v1 keeps the blanks as they are (#80): the content of a market with no rule written.
-    const [v1] = await versionsOf(market.id);
-    expect(v1?.content).toMatchObject({
-      description: null,
-      yesCondition: '',
-      noCondition: '',
-      eventDeadline: null,
-      primarySource: null,
-      fallbackSources: [],
-      fallbackCondition: '',
-      longDelayDays: null,
-      delayHandling: '',
-      scheduledAnnouncementAt: new Date(closeAt.getTime() + 60 * 60_000).toISOString(),
-    });
-    expect(marketRuleContentSchema.safeParse(v1?.content).success).toBe(true);
   });
 
   describe('공개 직전 재확인 (#406, ADR-0228)', () => {
@@ -406,9 +387,7 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
       });
     }
 
-    it('opens a market approved before #399 (no 승인 버전) as before, and records the check (AC5)', async () => {
-      // createScheduledMarket's approval names no version, as one written before #399; the market
-      // has no attempt row and none of #406's fields — it opens at its time as it did.
+    it('opens a market whose approval names the 내용 버전 it has, and records the check (AC5)', async () => {
       const { market } = await createScheduledMarket(t.db);
       expect(await attemptOf(market.id)).toBeNull();
       const { result } = await open(market.id);
@@ -421,20 +400,30 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
       });
     });
 
-    it('opens a market whose approval names the 내용 버전 it has', async () => {
-      const { market } = await createScheduledMarket(t.db, { approvedVersion: 'current' });
-      expect((await open(market.id)).result).toMatchObject({ opened: true });
-    });
-
     it('holds a market whose 내용 버전 moved past its 승인 버전 (AC1)', async () => {
-      const { market } = await createScheduledMarket(t.db, { approvedVersion: 'current' });
+      const { market } = await createScheduledMarket(t.db);
       await forceContentVersionForTest(market.id, market.contentVersion + 1);
       await expectHeld(market.id, ['approved_version_mismatch']);
-      // An approval with no version passes whatever the market's version (#406 '버전 없는 기존
-      // 승인은 통과').
-      const { market: legacy } = await createScheduledMarket(t.db);
-      await forceContentVersionForTest(legacy.id, legacy.contentVersion + 1);
-      expect((await open(legacy.id)).result).toMatchObject({ opened: true });
+    });
+
+    it('holds a market with no approval that names a version', async () => {
+      // No status event at all, and one that is not an approval.
+      const { market: bare } = await createScheduledMarket(t.db);
+      await t.db.update(markets).set({ statusEventId: null }).where(eq(markets.id, bare.id));
+      await expectHeld(bare.id, ['approved_version_mismatch']);
+      const { market } = await createScheduledMarket(t.db);
+      const [event] = await t.db
+        .insert(marketEvents)
+        .values({
+          marketId: market.id,
+          type: 'submitted',
+          fromStatus: 'draft',
+          toStatus: 'review',
+          payload: { version: market.contentVersion },
+        })
+        .returning({ id: marketEvents.id });
+      await t.db.update(markets).set({ statusEventId: event!.id }).where(eq(markets.id, market.id));
+      await expectHeld(market.id, ['approved_version_mismatch']);
     });
 
     it('holds a market whose 사건 기한 has passed (M15-D9·D12, ADR-0224 I-15)', async () => {
@@ -445,7 +434,7 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
       await expectHeld(market.id, ['known_result_by_date']);
     });
 
-    it('holds a market whose close is short of the stored lead gap; none stored opens', async () => {
+    it('holds a market whose close is short of the stored lead gap', async () => {
       const closeAt = new Date(Date.now() + 7 * 24 * HOUR_MS);
       const announcement = new Date(closeAt.getTime() + 59 * 60_000);
       const { market: short } = await createScheduledMarket(t.db, {
@@ -454,15 +443,14 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
         leadCloseGapMinutes: 60,
       });
       await expectHeld(short.id, ['lead_close_short']);
-      // No gap stored with an announcement set — a market from before #22 stored gaps: not
-      // judged, it opens as before (#406 AC 5, ADR-0228 I-3).
-      const { market: legacy } = await createScheduledMarket(t.db, {
+      // An announcement and no stored gap: nothing says the lead is long enough.
+      const { market: unknown } = await createScheduledMarket(t.db, {
         closeAt,
         scheduledAnnouncementAt: announcement,
         leadCloseGapMinutes: null,
       });
-      expect((await open(legacy.id)).result).toMatchObject({ opened: true });
-      // No announcement: nothing to lead, as before.
+      await expectHeld(unknown.id, ['lead_close_short']);
+      // No announcement: nothing to lead.
       const { market: none } = await createScheduledMarket(t.db, { leadCloseGapMinutes: null });
       expect((await open(none.id)).result).toMatchObject({ opened: true });
     });

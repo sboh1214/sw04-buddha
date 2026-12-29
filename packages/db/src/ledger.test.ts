@@ -38,12 +38,12 @@ import { createFillRecord, priceAndQtyOf } from './test/orders.js';
 import {
   fundMarketMakerFunds,
   fundTestTreasury,
-  recordLegacyMarketMakerCapitalForTest,
+  recordUnboundMarketMakerCapitalForTest,
   ledgerAccountBalance,
   ledgerOf,
   ledgerSupply,
   mintTestPairs,
-  recordLegacyCorrectionForTest,
+  recordUnboundCorrectionForTest,
   withLedgerGuardsOff,
 } from './test/ledger.js';
 import { waitForLockWaiter } from './test/wait.js';
@@ -71,7 +71,7 @@ const codeOf = (error: unknown) => (error instanceof LedgerEntryError ? error.co
 const SIDES: readonly LedgerSide[] = [null, ...LEDGER_ACCOUNT_KINDS];
 
 /**
- * The ledger write API and migration 0060's guards (#116, ADR-0109; ADR-0107 결정 2 #73): every
+ * The ledger write API and the database's guards (#116, ADR-0109; ADR-0107 결정 2 #73): every
  * type's directions, the keys that make a source one event, the locks that keep a balance from
  * going below 0, the UPDATE and COMMIT checks that no balance moves without its event (and that an
  * account whose total left its ledger keeps that gap and its events, ADR-0107 결정 2 #73 10항), the
@@ -98,11 +98,12 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
     Partial<Pick<LedgerEntryInput, 'idempotencyKey' | 'refType' | 'refId'>>;
 
   /**
-   * The fill a TRADE_FILL or PAIR_MINT_COLLATERAL refers to, as migration 0062 binds them (#119):
-   * a fill record (`createFillRecord`) of the event's owners — a trade from its buyer to its
-   * seller, a pair mint's YES leg from its payer, the NO buyer a fresh member — at a price × qty of
-   * its amount, with its ref and key. Null for an event no fill can stand for (no market, one
-   * owner, an amount no price × qty makes): the write API or 0060's trigger refuses it first.
+   * The fill a TRADE_FILL or PAIR_MINT_COLLATERAL refers to, as `ledger_entries_fill_binding` binds
+   * them (#119): a fill record (`createFillRecord`) of the event's owners — a trade from its buyer
+   * to its seller, a pair mint's YES leg from its payer, the NO buyer a fresh member — at a price ×
+   * qty of its amount, with its ref and key. Null for an event no fill can stand for (no market,
+   * one owner, an amount no price × qty makes): the write API or `ledger_entries_check` refuses it
+   * first.
    */
   async function fillRefOf(
     input: RecordInput,
@@ -124,10 +125,13 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
     if (input.type === 'TRADE_FILL') {
       const payee = await ownerOf(input.to);
       if (!payer || !payee || payer === payee || !input.marketId) return null;
+      // The bot only rests: what it buys comes in as the seller's order.
+      const botPays = input.from?.kind === 'market_maker_funds';
       const { fill } = await createFillRecord(t.db, {
         marketId: input.marketId,
-        incomingOwnerId: payer,
-        restingOwnerId: payee,
+        incomingOwnerId: botPays ? payee : payer,
+        restingOwnerId: botPays ? payer : payee,
+        side: botPays ? 'sell' : 'buy',
         kind: 'trade',
         ...size,
       });
@@ -138,12 +142,21 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
       };
     }
     if (!payer || input.to?.kind !== 'market_collateral') return null;
-    const { fill } = await createFillRecord(t.db, {
-      marketId: input.to.marketId,
-      incomingOwnerId: payer,
-      restingOwnerId: (await createUser(t.db)).user.id,
-      ...size,
-    });
+    const { marketId } = input.to;
+    const other = (await createUser(t.db)).user.id;
+    const { fill } = await createFillRecord(
+      t.db,
+      input.from?.kind === 'market_maker_funds'
+        ? {
+            marketId,
+            incomingOwnerId: other,
+            restingOwnerId: payer,
+            outcome: 'NO',
+            priceCoin: 100 - size.priceCoin,
+            qty: size.qty,
+          }
+        : { marketId, incomingOwnerId: payer, restingOwnerId: other, ...size },
+    );
     const refId = String(fill.id);
     return { refType: 'fill', refId, idempotencyKey: ledgerKeys.fillLeg(refId, 'YES') };
   }
@@ -171,7 +184,7 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
       entry.type === 'BOT_ALLOCATION' ||
       entry.type === 'BOT_RECALL'
     )
-      return recordLegacyMarketMakerCapitalForTest({ ...entry, type: entry.type });
+      return recordUnboundMarketMakerCapitalForTest({ ...entry, type: entry.type });
     return t.db.transaction((tx) => recordLedgerEntry(tx, entry));
   };
 
@@ -234,9 +247,9 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
 
   describe('directions', () => {
     it('agrees with LEDGER_ENTRY_RULES for every type and every pair of sides (drift)', async () => {
-      // The SQL copy of the pairs (`ledger_entry_direction_allowed`, migration 0060) and the shared
+      // The SQL copy of the pairs (`ledger_entry_direction_allowed`) and the shared
       // table answer alike for each of the 16 × 5 × 5 combinations, mint and burn sides included
-      // (REGRANT's row came with migration 0077, #74; JUDGEMENT_COMPENSATION's with 0081, #144).
+      // (REGRANT's, #74, and JUDGEMENT_COMPENSATION's, #144, too).
       const combos = LEDGER_ENTRY_TYPES.flatMap((type) =>
         SIDES.flatMap((from) => SIDES.map((to) => [type, from, to] as const)),
       );
@@ -261,9 +274,9 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
     it('records every allowed pair of every type, moving the amount and each side’s total', async () => {
       await createMarketMakerAccount(t.db);
       // A forfeiture is the closure's own (schema.test.ts, and the conservation case below), a
-      // re-grant `applyRegrant`'s with its record (migration 0077; regrants.test.ts), and a 판정
-      // 오류 보상 `payJudgementCompensation`'s with its record and approved request (migration 0081;
-      // judgement-compensation.test.ts).
+      // re-grant `applyRegrant`'s with its record (regrants.test.ts), and a 판정
+      // 오류 보상 `payJudgementCompensation`'s with its record and approved request
+      // (judgement-compensation.test.ts).
       const own = ['CLOSURE_FORFEIT', 'REGRANT', 'JUDGEMENT_COMPENSATION'];
       for (const type of LEDGER_ENTRY_TYPES.filter((type) => !own.includes(type))) {
         for (const [fromKind, toKind] of LEDGER_ENTRY_RULES[type].pairs) {
@@ -282,7 +295,7 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
             to: to && (await balanceOf(to)),
           };
           // #93 keeps the direction table, but no ordinary caller may execute a correction
-          // without the exact permanent two-admin record. Its four modes have dedicated tests.
+          // without its exact permanent record. Its four modes have dedicated tests.
           if (type === 'RECONCILIATION_CORRECTION') {
             await expect(record({ type, amountCoin: 100n, from, to })).rejects.toThrow();
             continue;
@@ -374,7 +387,7 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
     });
 
     it('refuses at INSERT an event the write API would refuse, whoever writes it', async () => {
-      // The database's own copy of the rules (migration 0060's BEFORE INSERT trigger): a raw row
+      // The database's own copy of the rules (`ledger_entries_check`): a raw row
       // with the wrong pair, market or total after is refused before anything else.
       await createMarketMakerAccount(t.db);
       const { user: a } = await createUser(t.db);
@@ -445,7 +458,7 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
           /names the market of its accounts/,
         ],
         [
-          // #144 (migration 0081): the compensation names the market it compensates.
+          // #144: the compensation names the market it compensates.
           'a judgement compensation naming no market',
           {
             type: 'JUDGEMENT_COMPENSATION',
@@ -540,8 +553,8 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
           });
         }),
       ).rejects.toSatisfy(refusedAtInsert(/a TRADE_FILL event does not continue/));
-      // A judgement compensation naming its market passes the INSERT check (migration 0081 widened
-      // its market clause for that type alone), and only its missing record refuses it, at COMMIT
+      // A judgement compensation naming its market passes the INSERT check (`ledger_entries_check`
+      // lets that type alone name one), and only its missing record refuses it, at COMMIT
       // (`ledger_entries_judgement_compensation_record`; the whole write is
       // judgement-compensation.test.ts's).
       await expect(
@@ -591,7 +604,8 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
       const { user: c } = await createUser(t.db);
       await fund({ kind: 'market_collateral', marketId: market.id }, 1_000n);
       const requestId = randomUUID();
-      // The fill the TRADE_FILL records (#119: migration 0062 binds it): a buys 1 @ 60 of b.
+      // The fill the TRADE_FILL records (#119: `ledger_entries_fill_binding` binds it): a buys 1 @
+      // 60 of b.
       const { fill: traded } = await createFillRecord(t.db, {
         marketId: market.id,
         incomingOwnerId: a.id,
@@ -655,8 +669,8 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
           (e) => codeOf(e) === 'key_conflict',
         );
       }
-      // Unique per type, and since #119 bound to its fill: a pair-mint leg never takes a trade
-      // fill's key (migration 0062's `ledger_entries_fill_binding`; a fill and its legs differ).
+      // Unique per type, and bound to its fill: a pair-mint leg never takes a trade
+      // fill's key (`ledger_entries_fill_binding`; a fill and its legs differ).
       await expect(
         record({
           type: 'PAIR_MINT_COLLATERAL',
@@ -726,20 +740,19 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
       expect(await findLedgerEntry(t.db, 'BOT_ALLOCATION', key)).toBeNull();
     });
 
-    it('records one event when the same key is recorded by two transactions at once', async () => {
+    it('mints one approval once when two transactions apply it at once', async () => {
       await fund({ kind: 'treasury' }, 1n);
-      const requestedBy = (await createUser(t.db, { role: 'admin' })).user.id;
-      const by = (await createUser(t.db, { role: 'admin' })).user.id;
+      const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
       const approved = await createApprovalRequest(t.db, {
         kind: 'treasury_issue',
         targetType: 'treasury',
         targetId: 'treasury',
-        requestedBy,
+        requestedBy: adminId,
         payload: { amountCoin: '700' },
-        decision: { status: 'approved', by },
+        decision: { status: 'approved', by: adminId },
       });
       const mint = (tx: Parameters<Parameters<typeof t.db.transaction>[0]>[0]) =>
-        mintTreasury(tx, { approvalId: approved.id });
+        mintTreasury(tx, { approvalId: approved.id, requestId: randomUUID() });
       let release!: () => void;
       const released = new Promise<void>((resolve) => (release = resolve));
       let written!: () => void;
@@ -754,9 +767,9 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
       const second = t.db.transaction((tx) => mint(tx));
       await waitForLockWaiter(t.db.$client, 'the second mint waits on the treasury');
       release();
-      const [one, two] = await Promise.all([first, second]);
-      expect([one.outcome, two.outcome]).toEqual(['recorded', 'duplicate']);
-      expect(two.entry.id).toBe(one.entry.id);
+      const [one, two] = await Promise.allSettled([first, second]);
+      expect(one.status).toBe('fulfilled');
+      expect(two).toMatchObject({ status: 'rejected', reason: { code: 'approval' } });
       expect((await ledgerAccountBalance(t.db, { kind: 'treasury' }))?.availableCoin).toBe(701n);
     });
   });
@@ -835,7 +848,7 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
       expect(done.map((d) => d.outcome)).toEqual(Array(6).fill('recorded'));
       expect((await balanceOf({ kind: 'user', userId: a.id })).availableCoin).toBe(1_000n);
       expect((await balanceOf({ kind: 'user', userId: b.id })).availableCoin).toBe(1_000n);
-      // Each account's chain of totals holds in id order, the one 0060's guards follow.
+      // Each account's chain of totals holds in id order, the one the database's guards follow.
       for (const id of [a.id, b.id]) {
         let total = 0n;
         for (const entry of await ledgerOf(t.db, id)) {
@@ -997,7 +1010,8 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
       const { user: b } = await createUser(t.db);
       const market = await createMarket(t.db);
       const [ownB] = await t.db.select().from(balances).where(eq(balances.userId, b.id));
-      // A real fill of 10 Coin from a to b (#119: migration 0062 binds the event to it).
+      // A real fill of 10 Coin from a to b (#119: `ledger_entries_fill_binding` binds the event to
+      // it).
       const { fill: record10 } = await createFillRecord(t.db, {
         marketId: market.id,
         incomingOwnerId: a.id,
@@ -1056,8 +1070,8 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
     });
 
     it('locks an event’s balance rows for a writer that did not: a raw event racing the write API', async () => {
-      // 0060's INSERT check takes the balance rows itself, so a writer that skips
-      // `lockLedgerAccounts` waits for the write API and reads its event, or makes it wait.
+      // The INSERT check `ledger_entries_check` takes the balance rows itself, so a writer that
+      // skips `lockLedgerAccounts` waits for the write API and reads its event, or makes it wait.
       const { user: a } = await createUser(t.db, { balanceCoin: 100n });
       const own: LedgerAccountRef = { kind: 'user', userId: a.id };
       const [row] = await t.db.select().from(balances).where(eq(balances.userId, a.id));
@@ -1311,7 +1325,7 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
     });
 
     it('closes no account whose total left its ledger: a closed account ends at 0 on both', async () => {
-      // ADR-0109 결정 12-8, migration 0060's copy of 0043's closure check (#140, ADR-0086): a
+      // ADR-0109 결정 12-8, the closure check (`ledger_balances_agree`; #140, ADR-0086): a
       // forfeiture moves the buckets and the ledger total by one amount, so it cannot take both to
       // 0 while they differ — the closure waits for #93's 대사 정정.
       const { user: short } = await createUser(t.db, { balanceCoin: 100n });
@@ -1569,9 +1583,9 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
 
     it('reads its own tables, never an app session’s temporary ones by the same names', async () => {
       // PUBLIC may create temporary tables, and a session's pg_temp is searched first for a
-      // relation unless the search path puts it last: 0060's guards fix theirs, and
+      // relation unless the search path puts it last: the ledger's guards fix theirs, and
       // `ledger_account_last_after` names its table's schema, so tables of buddha_app's own answer
-      // none of them (0034, Codex review on PR #220).
+      // none of them (Codex review on PR #220).
       const operating = await createMarketMakerAccount(t.db);
       const { user: a } = await createUser(t.db, { balanceCoin: 100n });
       const [own] = await t.db.select().from(balances).where(eq(balances.userId, a.id));
@@ -1759,7 +1773,7 @@ describe.skipIf(!hasTestDb())('the ledger (#116, docker test profile)', () => {
     const left = (await ledgerAccountBalance(t.db, funds))!.availableCoin;
     await record({ type: 'BOT_RECALL', amountCoin: left, from: funds, to: { kind: 'treasury' } });
     await check('recall');
-    await recordLegacyCorrectionForTest({
+    await recordUnboundCorrectionForTest({
       amountCoin: 5n,
       from: { kind: 'treasury' },
       to: { kind: 'user', userId: b.id },

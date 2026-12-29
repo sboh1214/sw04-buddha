@@ -68,8 +68,8 @@ import { clockTimestamp, lockMarket } from './tx-helpers.js';
  * that lock and write nothing, the close of an OPEN and a PAUSED market with every live order of
  * every account type ended 만료 and its lock back (a held market's kept), the books it never moves,
  * and the races on the market lock (an own cancel, a second closer, an account's batch, another
- * market's pause of the same people). Since #20 (ADR-0117) a market with no fill a person's
- * account is on is CANCELLED instead, with the same 만료: both outcomes below.
+ * market's pause of the same people). A market with no fill a person's account is on is
+ * CANCELLED instead (#20, ADR-0117), with the same 만료: both outcomes below.
  */
 describe.skipIf(!hasTestDb())('the close at close_at (#120, docker test profile)', () => {
   let t: TestDb;

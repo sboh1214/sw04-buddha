@@ -8,7 +8,7 @@ const ROOT = new URL('../../../', import.meta.url);
  * 잡는 것은 #119가 지킨다'; #178, ADR-0113): orders.ts takes every order and writes every fill, and
  * order-cancel.ts ends live orders as 취소 완료 or 만료 (the close's expiry, #120, ADR-0115 —
  * market-close.ts and market-pause.ts call it and write no order themselves), each under the
- * market's `lockMarket` — the arrival key is drawn under it, `fills_check` (migration 0062) reads
+ * market's `lockMarket` — the arrival key is drawn under it, `fills_check` reads
  * both orders by key trusting it, and a cancel or an expiry re-reads the row under it. Every other
  * writer is listed with its reason.
  */

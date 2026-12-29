@@ -5,14 +5,13 @@ import {
   MARKET_STATUSES,
   type MarketJudgementRequestPayload,
 } from '@buddha/shared';
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, ne } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { confirmationHold } from './market-dispute.js';
 import {
   approveMarketJudgement,
   correctMarketJudgement,
   currentMarketJudgement,
-  readMarketJudgements,
   resolveProvisionalMarket,
   setCorrectionPending,
   type ApproveMarketJudgementInput,
@@ -24,6 +23,7 @@ import {
   marketEvents,
   marketJudgements,
   marketSettlementSteps,
+  marketSources,
   markets,
 } from './schema/index.js';
 import {
@@ -75,8 +75,13 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
     return row!;
   };
 
+  /** Every version of the market, the newest first. */
   const judgementsOf = (marketId: string) =>
-    t.db.select().from(marketJudgements).where(eq(marketJudgements.marketId, marketId));
+    t.db
+      .select()
+      .from(marketJudgements)
+      .where(eq(marketJudgements.marketId, marketId))
+      .orderBy(desc(marketJudgements.version));
 
   const stepsOf = (marketId: string) =>
     t.db.select().from(marketSettlementSteps).where(eq(marketSettlementSteps.marketId, marketId));
@@ -120,8 +125,7 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
 
   /**
    * As the API approves a correction (#176): the same locks and clock as `approve`, and the
-   * request approved in the transaction first (`approvals.approve`) — unless the approver is its
-   * registrant, a caller's bug the helper is to throw on.
+   * request approved in the transaction first (`approvals.approve`).
    */
   function correct(marketId: string, requestId: string, input: Correcting, at?: Date) {
     return t.db.transaction(async (tx) => {
@@ -247,10 +251,10 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
         resolvedAt: null,
       });
       // The judgement: the registration as the request froze it, the source copied from the rules.
-      const [source] = await t.db.query.marketSources.findMany({
-        where: (sources, { and: both, eq: is }) =>
-          both(is(sources.marketId, market.id), is(sources.priority, 0)),
-      });
+      const [source] = await t.db
+        .select()
+        .from(marketSources)
+        .where(and(eq(marketSources.marketId, market.id), eq(marketSources.priority, 0)));
       expect(await judgementsOf(market.id)).toEqual([result.judgement]);
       expect(result.judgement).toEqual({
         marketId: market.id,
@@ -299,8 +303,7 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
           publishedAt: at,
           disputeWindowMinutes: 1,
           disputeDeadline: new Date(at.getTime() + MINUTE_MS),
-          // A market from before #80 has no rule version, and its judgement follows none.
-          ruleVersion: null,
+          ruleVersion: 1,
         },
       });
     });
@@ -356,11 +359,13 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
       });
     });
 
-    it.each(MARKET_STATUSES.filter((status) => status !== 'closed'))(
+    // From the open on: no judgement is registered on a market without a rule version.
+    it.each(MARKET_STATUSES.filter((s) => !['draft', 'review', 'scheduled', 'closed'].includes(s)))(
       'skips a %s market as not_closed, writing nothing',
       async (status) => {
         // A PROVISIONAL one too: another approval published its judgement first.
         const market = await createMarket(t.db, { status });
+        const [events, judgements] = [await eventsOf(market.id), await judgementsOf(market.id)];
         const request = await createJudgementRequest(t.db, { marketId: market.id });
         const { result } = await approve(market.id, request.id, {
           approverId: await admin(),
@@ -369,8 +374,8 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
         });
         expect(result).toEqual({ published: false, reason: 'not_closed' });
         expect(await rowOf(market.id)).toEqual(market);
-        expect(await eventsOf(market.id)).toEqual([]);
-        expect(await judgementsOf(market.id)).toEqual([]);
+        expect(await eventsOf(market.id)).toEqual(events);
+        expect(await judgementsOf(market.id)).toEqual(judgements);
       },
     );
 
@@ -406,19 +411,7 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
         published: true,
         judgement: { eventDeadlineConfirmed: false },
       });
-      // A market with no scheduled judgement (opened before #22) needs nothing either, and a
-      // confirmation sent where none is asked is not recorded as one.
-      const before22 = await createMarket(t.db, { status: 'closed', blankTimes: true });
-      const other = await createJudgementRequest(t.db, { marketId: before22.id });
-      expect(
-        (
-          await approve(before22.id, other.id, {
-            ...unconfirmed,
-            eventDeadlineConfirmed: true,
-            disputeWindowMinutes: 1,
-          })
-        ).result,
-      ).toMatchObject({ published: true, judgement: { eventDeadlineConfirmed: false } });
+      // A confirmation sent where none is asked is not recorded as one.
       const late = await createMarket(t.db, {
         status: 'closed',
         closeAt: new Date(Date.now() - 2 * HOUR_MS),
@@ -473,11 +466,6 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
       const cases: [string, Approving, string | RegExp][] = [
         [othersRequest.id, approving, `is no judgement of market ${market.id}`],
         [pauseRequest.id, approving, `is no judgement of market ${market.id}`],
-        [
-          request.id,
-          { ...approving, approverId: registrant },
-          'A judgement is approved by an admin other than its registrant',
-        ],
         [malformed.id, approving, /invalid/i],
         [request.id, { ...approving, disputeWindowMinutes: 0 }, 'out of range'],
         [request.id, { ...approving, disputeWindowMinutes: 10_081 }, 'out of range'],
@@ -582,10 +570,10 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
         createdAt: now,
       });
       // (3) v2: the registration, the trimmed 정정 사유, v1's window from the approval, its event.
-      const [primary] = await t.db.query.marketSources.findMany({
-        where: (sources, { and: both, eq: is }) =>
-          both(is(sources.marketId, market.id), is(sources.priority, 0)),
-      });
+      const [primary] = await t.db
+        .select()
+        .from(marketSources)
+        .where(and(eq(marketSources.marketId, market.id), eq(marketSources.priority, 0)));
       expect(result.judgement).toEqual({
         marketId: market.id,
         version: 2,
@@ -611,7 +599,7 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
         createdAt: now,
       });
       expect(result.previous).toEqual(v1);
-      expect(await readMarketJudgements(t.db, market.id)).toEqual([result.judgement, v1]);
+      expect(await judgementsOf(market.id)).toEqual([result.judgement, v1]);
       expect(await currentMarketJudgement(t.db, market.id)).toEqual(result.judgement);
       // (4) The market: still PROVISIONAL, the new result, version and deadline, the mirrors
       // reset, the key on the correction's event.
@@ -719,11 +707,6 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
         [blank.id, approving, 'A correction has a reason of 1 to 500 characters'],
         [long.id, approving, 'A correction has a reason of 1 to 500 characters'],
         [ruleMoved.id, approving, 'its judgement followed 3'],
-        [
-          own.id,
-          { ...approving, approverId: registrant },
-          'A judgement is approved by an admin other than its registrant',
-        ],
         // createMarket's scheduled judgement is two days after the close: still ahead.
         [
           own.id,
@@ -854,12 +837,13 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
           disputeDeadline: new Date(Date.now() - DAY_MS),
           settlementSteps: false,
         });
+        const events = await eventsOf(market.id);
         expect((await confirm(market.id)).result).toEqual({
           resolved: false,
           reason: 'not_provisional',
         });
         expect(await rowOf(market.id)).toEqual(market);
-        expect(await eventsOf(market.id)).toEqual([]);
+        expect(await eventsOf(market.id)).toEqual(events);
         expect(await stepsOf(market.id)).toEqual([]);
       },
     );
@@ -908,9 +892,8 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
   });
 
   describe('readers', () => {
-    it('reads a market’s judgements newest first, and its current one by judgement_version', async () => {
+    it('reads a market’s current judgement by judgement_version', async () => {
       const { market, judgement, request } = await createProvisionalMarket(t.db);
-      expect(await readMarketJudgements(t.db, market.id)).toEqual([judgement]);
       // A second version written by hand before the market points at it (its own request, event
       // and 정정 사유; correctMarketJudgement writes both at once, below).
       const approverId = judgement.approvedBy;
@@ -937,25 +920,16 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
           provisionalEventId: event!.id,
         })
         .returning();
-      expect(await readMarketJudgements(t.db, market.id)).toEqual([v2, judgement]);
       expect(await currentMarketJudgement(t.db, market.id)).toEqual(judgement);
       await t.db.update(markets).set({ judgementVersion: 2 }).where(eq(markets.id, market.id));
       expect(await currentMarketJudgement(t.db, market.id)).toEqual(v2);
-      // A corrected market's: every version, the newest first, the current one the correction's.
+      // A corrected market's: the latest correction's.
       const corrected = await createCorrectedMarket(t.db);
       const third = await createCorrectedMarket(t.db, { marketId: corrected.market.id });
-      expect(await readMarketJudgements(t.db, corrected.market.id)).toEqual([
-        third.judgement,
-        corrected.judgement,
-        corrected.previous,
-      ]);
       expect(await currentMarketJudgement(t.db, corrected.market.id)).toEqual(third.judgement);
-      // None for a market not judged yet, or judged by the interim route before #152 (D4).
-      for (const status of ['closed', 'resolved'] as const) {
-        const none = await createMarket(t.db, { status, resolvedResult: null });
-        expect(await readMarketJudgements(t.db, none.id)).toEqual([]);
-        expect(await currentMarketJudgement(t.db, none.id)).toBeNull();
-      }
+      // None for a market not judged yet.
+      const none = await createMarket(t.db, { status: 'closed' });
+      expect(await currentMarketJudgement(t.db, none.id)).toBeNull();
     });
   });
 
@@ -972,10 +946,10 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
         by,
         requestedAt,
       });
-      const [primary] = await t.db.query.marketSources.findMany({
-        where: (sources, { and: both, eq: is }) =>
-          both(is(sources.marketId, market.id), is(sources.priority, 0)),
-      });
+      const [primary] = await t.db
+        .select()
+        .from(marketSources)
+        .where(and(eq(marketSources.marketId, market.id), eq(marketSources.priority, 0)));
       expect(request).toMatchObject({
         kind: MARKET_JUDGEMENT_APPROVAL_KIND,
         targetType: 'market',
@@ -993,7 +967,7 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
             links: ['https://example.com/evidence'],
             collectedAt: new Date(requestedAt.getTime() - MINUTE_MS).toISOString(),
           },
-          ruleVersion: null,
+          ruleVersion: 1,
         },
       });
       // A fallback takes a reason by default; a name given is stored as given.
@@ -1051,18 +1025,21 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
       expect(made.market.closeAt.getTime()).toBe(made.judgement.publishedAt.getTime() - HOUR_MS);
       expect((await eventsOf(made.market.id)).map((event) => event.type)).toEqual(['provisional']);
 
-      // A given CLOSED market keeps its history; the same admin both ways throws.
+      // A given CLOSED market keeps its history; one admin may register and approve.
       const closed = await closedWithHistory();
       const someone = await admin();
-      await expect(
-        createProvisionalMarket(t.db, {
-          marketId: closed.id,
-          registeredBy: someone,
-          approvedBy: someone,
-        }),
-      ).rejects.toThrow('the registrant never approves the judgement');
-      const given = await createProvisionalMarket(t.db, { marketId: closed.id, result: 'NO' });
-      expect(given.judgement).toMatchObject({ ruleVersion: 1, result: 'NO' });
+      const given = await createProvisionalMarket(t.db, {
+        marketId: closed.id,
+        result: 'NO',
+        registeredBy: someone,
+        approvedBy: someone,
+      });
+      expect(given.judgement).toMatchObject({
+        ruleVersion: 1,
+        result: 'NO',
+        registeredBy: someone,
+        approvedBy: someone,
+      });
       expect((await eventsOf(closed.id)).map((event) => event.type)).toEqual([
         'submitted',
         'approved',
@@ -1185,14 +1162,18 @@ describe.skipIf(!hasTestDb())('market judgements (#152, #176, docker test profil
         'judgement_corrected',
       ]);
       expect(made.closedDisputes).toEqual([]);
+      // One admin may register and approve a correction too.
       const someone = await admin();
-      await expect(
-        createCorrectedMarket(t.db, {
-          marketId: made.market.id,
-          registeredBy: someone,
-          approvedBy: someone,
-        }),
-      ).rejects.toThrow('the registrant never approves the correction');
+      const again = await createCorrectedMarket(t.db, {
+        marketId: made.market.id,
+        registeredBy: someone,
+        approvedBy: someone,
+      });
+      expect(again.judgement).toMatchObject({
+        version: 3,
+        registeredBy: someone,
+        approvedBy: someone,
+      });
       // Confirmed: nothing to correct — the registration's mirror refuses it
       // (markets_correction_pending_status_check), and the factory throws.
       const { market: confirmed } = await resolveMarketNow(t.db, made.market.id);

@@ -22,7 +22,7 @@ import { orders } from './orders.js';
  * with one YES price (11항); every fill the server recorded is valid. Written only by @buddha/db
  * orders.ts, before the asset move that names it (`String(id)` is the key of its ledger events),
  * and never changed: `fills_check` proves it against both orders and `fills_keep_record` refuses
- * UPDATE and DELETE (migration 0062). Both owners and their account types are recorded at the
+ * UPDATE and DELETE. Both owners and their account types are recorded at the
  * write for the operators' and the metrics' reads (#20 '사람이 낀 체결', #121) and never leave in
  * a response: the public fill (`Fill`) and an owner's own fill (`MyFill`) name no counterparty
  * (ADR-0107 결정 5 '#179·#119'). No rule version (결정 5) and no personal probability (N04 §5).
@@ -75,15 +75,12 @@ export const fills = pgTable(
     // (market_id, created_at, id): the market's price history (#121) read as one index scan in
     // either direction — the public recent fills (`created_at DESC, id DESC LIMIT n`), the
     // chart's raw series, grid samples and truncation probe, the 24-hours-ago price
-    // (`marketPriceAt`) and 추천's `(asOf − 24h, asOf]` volume. The key shape of
-    // `price_ticks_market_id_ts_id_idx` (migration 0010), which the chart read before.
+    // (`marketPriceAt`) and 추천's `(asOf − 24h, asOf]` volume.
     index('fills_market_id_created_at_id_idx').on(t.marketId, t.createdAt, t.id),
     // Trial supply counts only this maker's volume after a market-local fill cursor.
     index('fills_maker_market_id_id_idx')
       .on(t.marketId, t.id)
-      .where(
-        sql`${t.incomingAccountType} = 'market_maker' OR ${t.restingAccountType} = 'market_maker'`,
-      ),
+      .where(sql`${t.restingAccountType} = 'market_maker'`),
     // #98 bounded global time-range report; does not change any execution or price record.
     index('fills_created_at_id_idx').on(t.createdAt, t.id),
     index('fills_incoming_order_id_idx').on(t.incomingOrderId),
@@ -98,9 +95,10 @@ export const fills = pgTable(
     index('fills_market_id_incoming_owner_id_idx').on(t.marketId, t.incomingOwnerId),
     index('fills_market_id_resting_owner_id_idx').on(t.marketId, t.restingOwnerId),
     check('fills_qty_check', sql`${t.qty} BETWEEN 1 AND 1000000`),
+    /** The bot's quotes are Post-only: it is never the incoming side. */
     check(
       'fills_trading_types_check',
-      sql`${t.incomingAccountType} IN ('member', 'market_maker') AND ${t.restingAccountType} IN ('member', 'market_maker')`,
+      sql`${t.incomingAccountType} = 'member' AND ${t.restingAccountType} IN ('member', 'market_maker')`,
     ),
     check('fills_price_coin_check', sql`${t.priceCoin} BETWEEN 1 AND 99`),
     check(

@@ -203,7 +203,7 @@ describe('independent reporting and priority (ADR-0215 D8, D38)', () => {
 describe('calendar evidence', () => {
   const event = {
     categoryId: 5,
-    startsAt: new Date('2026-11-19T00:00:00Z'),
+    respondFrom: new Date('2026-11-19T00:00:00Z'),
     endsAt: new Date('2026-11-20T00:00:00Z'),
     cancelledAt: null,
     keywords: ['수능', '대입 시험'],
@@ -211,24 +211,23 @@ describe('calendar evidence', () => {
     title: '교육부 대입 시험',
   };
 
-  it('uses publication in [start, end), cancellation and the category when specified', () => {
+  it('uses publication from the response start until the end, cancellation and the category', () => {
     expect(matchesCalendar(article(1), 5, event)).toBe(true);
     expect(matchesCalendar(article(1), null, event)).toBe(true);
     expect(matchesCalendar(article(1), 3, event)).toBe(false);
-    expect(matchesCalendar(article(1), 5, { ...event, cancelledAt: event.startsAt })).toBe(false);
-    for (const publishedAt of [new Date(+event.startsAt - 1), event.endsAt, new Date(NaN)]) {
+    expect(matchesCalendar(article(1), 5, { ...event, cancelledAt: event.endsAt })).toBe(false);
+    for (const publishedAt of [new Date(+event.respondFrom - 1), event.endsAt, new Date(NaN)]) {
       expect(matchesCalendar(article(1, { publishedAt }), 5, event)).toBe(false);
     }
   });
 
-  it('honors every configured filter, with any one keyword in the title or full body', () => {
+  it('takes any one keyword in the title or full body from any publisher', () => {
     const other = article(1, { title: '별도 발표' });
-    expect(matchesCalendar(other, 5, event)).toBe(false);
     expect(matchesCalendar(other, 5, event, '관계 부처의 수능 일정')).toBe(true);
-    expect(matchesCalendar(article(3), 5, event)).toBe(false);
-    expect(matchesCalendar(article(1, { sourceId: null }), 5, event)).toBe(false);
-    expect(matchesCalendar(other, 5, { ...event, keywords: [] })).toBe(true);
-    expect(matchesCalendar(article(3), 5, { ...event, sourceIds: [] })).toBe(true);
+    expect(matchesCalendar(article(3), 5, event)).toBe(true);
+    expect(matchesCalendar(article(1, { sourceId: null }), 5, event)).toBe(true);
+    // An unrelated notice of a linked source does not count while there are keywords.
+    expect(matchesCalendar(other, 5, event)).toBe(false);
     expect(
       matchesCalendar(
         other,
@@ -239,12 +238,15 @@ describe('calendar evidence', () => {
     ).toBe(true);
   });
 
-  it('falls back to a nonempty event title only when neither filter exists', () => {
-    const bare = { ...event, sourceIds: [], keywords: [] };
-    expect(matchesCalendar(article(1), null, bare)).toBe(true);
-    expect(matchesCalendar(article(1), null, { ...bare, title: '기준금리' })).toBe(false);
-    expect(matchesCalendar(article(1), null, { ...bare, title: '  ' })).toBe(false);
-    expect(matchesCalendar(article(1), null, { ...bare, keywords: ['다른 행사'] })).toBe(false);
+  it('takes the title or a linked source of an event without keywords', () => {
+    const bare = { ...event, keywords: [] };
+    const other = article(1, { title: '별도 발표' });
+    expect(matchesCalendar(other, 5, bare)).toBe(true);
+    expect(matchesCalendar({ ...other, sourceId: 3 }, 5, bare)).toBe(false);
+    expect(matchesCalendar({ ...other, sourceId: null }, 5, bare)).toBe(false);
+    expect(matchesCalendar(article(3), null, bare)).toBe(true);
+    expect(matchesCalendar(article(3), null, { ...bare, title: '기준금리' })).toBe(false);
+    expect(matchesCalendar(article(3), null, { ...bare, title: '  ' })).toBe(false);
   });
 });
 

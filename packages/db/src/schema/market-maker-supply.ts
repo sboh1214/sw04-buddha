@@ -29,7 +29,7 @@ const stateColumns = () => ({
   noAsk: boolean().notNull(),
 });
 
-/** Only the deferred final-state observer writes this row. No historical backfill. */
+/** Only the deferred final-state observer writes this row. */
 export const marketMakerSupplyStates = pgTable(
   'market_maker_supply_states',
   {

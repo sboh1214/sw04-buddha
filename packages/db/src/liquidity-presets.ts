@@ -8,7 +8,6 @@ import {
   type LiquidityPresetPin,
   type LiquidityPresetRef,
   type LiquidityPresetValues,
-  type ReleaseSettingsRegistry,
 } from '@buddha/shared';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
@@ -55,7 +54,6 @@ function project(row: PresetRow): LiquidityPreset {
       budgetCoin: row.budgetCoin?.toString() ?? null,
       maxLossCoin: row.maxLossCoin?.toString() ?? null,
       b: row.b,
-      levels: row.levels,
       quantity: row.quantity,
       safetyTicks: row.safetyTicks,
       supplyCaps:
@@ -73,10 +71,7 @@ function project(row: PresetRow): LiquidityPreset {
 /** One snapshot, newest first within each preset. The SQL standard follows
  * all existing defaults even through withdrawals. A GET after a reset must
  * not need a write to expose the undecided first version. */
-export async function listLiquidityPresets(
-  reader: Reader,
-  _registry?: ReleaseSettingsRegistry,
-): Promise<LiquidityPreset[]> {
+export async function listLiquidityPresets(reader: Reader): Promise<LiquidityPreset[]> {
   const rows = await reader
     .select()
     .from(versions)
@@ -102,7 +97,6 @@ export async function listLiquidityPresets(
         budgetCoin: null,
         maxLossCoin: null,
         b: null,
-        levels: null,
         quantity: null,
         safetyTicks: null,
         supplyCaps: null,
@@ -130,7 +124,7 @@ function requireActive(row: PresetRow | undefined, version?: number) {
   return row;
 }
 
-/** Same per-preset lock as migration 0125. Separate SELECT after waiting
+/** Same per-preset lock as `liquidity_preset_guard`. Separate SELECT after waiting
  * sees a revision/withdrawal that committed during the wait. */
 export async function resolveLiquidityPreset(
   tx: Reader & StatementExecutor,
@@ -151,7 +145,8 @@ export async function resolveLiquidityPreset(
 }
 
 /** The caller has checked the expected account and owns the transaction.
- * Each new version, including archive, appends a matching admin_actions row in 0125. */
+ * Each new version, including archive, appends a matching admin_actions row
+ * (`record_liquidity_preset_change`). */
 export async function changeLiquidityPreset(
   tx: Writer,
   actorId: string,
@@ -214,30 +209,15 @@ export function liquidityPresetPinKey(row: MarketVersion) {
 }
 
 function deviates(config: typeof configs.$inferSelect, preset: PresetRow) {
-  for (const key of [
-    'budgetCoin',
-    'maxLossCoin',
-    'b',
-    'levels',
-    'quantity',
-    'safetyTicks',
-  ] as const) {
+  for (const key of ['budgetCoin', 'maxLossCoin', 'b', 'quantity', 'safetyTicks'] as const) {
     if (preset[key] !== null && preset[key] !== config[key]) return true;
   }
-  if (config.m15Rules) {
-    for (const key of ['supplyIncreaseCap', 'supplyDecreaseCap', 'trialCap'] as const) {
-      if (
-        (preset.id !== STANDARD_LIQUIDITY_PRESET_ID || preset[key] !== null) &&
-        preset[key] !== config[key]
-      )
-        return true;
-    }
-  }
-  return false;
+  return (['supplyIncreaseCap', 'supplyDecreaseCap', 'trialCap'] as const).some(
+    (key) => preset[key] !== config[key],
+  );
 }
 
-/** Historical pins survive both revision and archive. Legacy rows have no
- * pin and are not silently compared to today's standard. One batched read. */
+/** Historical pins survive both revision and archive. One batched read. */
 export async function readLiquidityPresetPins(
   reader: Reader,
   rows: readonly MarketVersion[],

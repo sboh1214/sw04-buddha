@@ -86,7 +86,7 @@ export interface MarketJudgementIncidentRequestRead {
 
 /**
  * A request's payload, parsed. Anything but the frozen registration is a broken invariant: the
- * API writes it whole and migration 0021 freezes it.
+ * API writes it whole and `approval_requests_keep_record` freezes it.
  */
 export function judgementIncidentPayloadOf(request: {
   id: string;
@@ -161,31 +161,25 @@ export interface RecordMarketJudgementIncidentInput {
     | 'decidedBy'
     | 'decidedAt'
   >;
-  /**
-   * The paid judgement version's registrant (`market_judgements.registered_by` at the market's
-   * `judgement_version`), whom 144-4 bars from the confirmation — the caller has refused them
-   * (`judgementIncidentDecisionRefusal`); the CHECK and migration 0080's trigger hold it again.
-   */
-  paidRegisteredBy: string;
 }
 
 /**
  * 오류 확인's permanent record (144-3, 144-13): writes the market's `market_judgement_incidents`
  * row from its approved request — the frozen payload's version, results and evidence, the
  * request's reason as the description, its requester and instant, its decider and decision
- * instant, the paid version's registrant, and this transaction's id. Called under `lockMarket`
+ * instant, and this transaction's id. Called under `lockMarket`
  * with the market row FOR UPDATE, after `approvals.approve` in the same transaction (the deferred
  * `approval_requests_incident_record` needs the row by COMMIT). The approver and the registrant
  * are checked for a conflict on the market again (#143, ADR-0120 decision 5, as
- * `approveMarketJudgement` does — MarketConflictError). Migration 0080's trigger refuses a market
- * that is not SETTLED, a version or result that is not the market's, a request that does not
- * match; the UNIQUE `market_id` a second incident (144-14).
+ * `approveMarketJudgement` does — MarketConflictError). `market_judgement_incidents_check` refuses
+ * a market that is not SETTLED, a version or result that is not the market's, a request that does
+ * not match; the UNIQUE `market_id` a second incident (144-14).
  */
 export async function recordMarketJudgementIncident(
   tx: Executor,
   input: RecordMarketJudgementIncidentInput,
 ): Promise<MarketJudgementIncidentRow> {
-  const { marketId, request, paidRegisteredBy } = input;
+  const { marketId, request } = input;
   if (
     request.kind !== MARKET_JUDGEMENT_INCIDENT_APPROVAL_KIND ||
     request.status !== 'approved' ||
@@ -209,7 +203,6 @@ export async function recordMarketJudgementIncident(
       evidenceCollectedAt: new Date(payload.evidence.collectedAt),
       approvalId: request.id,
       registeredBy: request.requestedBy,
-      paidRegisteredBy,
       confirmedBy: request.decidedBy,
       registeredAt: request.requestedAt,
       confirmedAt: request.decidedAt,

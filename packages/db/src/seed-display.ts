@@ -1,4 +1,4 @@
-// The seed's display list step (ADR-0210, ADR-0211; drafts since ADR-0227), apart from the CLI
+// The seed's display list step (ADR-0210, ADR-0211, ADR-0227), apart from the CLI
 // entry seed.ts, which runs at import: its main block calls it after `seedMarkets`, and the tests
 // call it on the test database.
 import { eq, inArray } from 'drizzle-orm';
@@ -6,8 +6,8 @@ import type { Db } from './client.js';
 import type { MarketRowWrite } from './market-stats.js';
 import { marketCreationTimestamp } from './role-boundary.js';
 import { SEED_DISPLAY_MARKETS, seedDisplayInsertable } from './seed-display-markets.js';
+import { SEED_DRAFT_PAYLOAD } from './seed-drafts.js';
 import { type SeedMarket, seedScheduledOpenAt } from './seed-markets.js';
-import { SEED_DRAFT_PAYLOAD } from './seed-scheduled.js';
 import {
   type Tx,
   assertSeedMarketLiteral,
@@ -64,7 +64,7 @@ export interface SeedDisplayOptions {
  * top-level one with no sub-category (`seedMarketCategoryIds`, ADR-0231) is inserted in one
  * transaction under the seed lock, exactly as `seedMarkets` (seed.ts) inserts a SEED_MARKETS
  * draft: the market row with its rule items and times — the scheduled open the run's clock floored
- * to the minute (`seedScheduledOpenAt`), `legacy_open_items` true (M15-D40) and no 담당 관리자 — its
+ * to the minute (`seedScheduledOpenAt`), `seed_draft_exempt` true (M15-D40) and no 담당 관리자 — its
  * sources, its tags and one `created` event (actor the seed admin, from none to `draft`, payload
  * SEED_DRAFT_PAYLOAD) that its `status_event_id` names. A draft is public to nobody: no member
  * list, no detail, no bot. It opens only once an admin approves it — one at a time, or with the
@@ -139,10 +139,9 @@ export async function seedDisplayMarkets(
           .values({
             slug: seed.slug,
             title: seed.title,
-            description: seed.description,
             ...seedRuleColumns(seed),
-            // Seed data: the open items as they stood before #400 (M15-D40, ADR-0221).
-            legacyOpenItems: true,
+            // M15-D40 (ADR-0221): seed data has no 쉬운 설명, 판정 기준 시점 or 근거 링크.
+            seedDraftExempt: true,
             categoryId,
             status: 'draft',
             openAt: null,

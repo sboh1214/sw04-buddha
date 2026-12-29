@@ -23,11 +23,10 @@ import {
 } from './seed-markets.js';
 
 /**
- * The phrasings the seed rules used before #125 to turn a late or missing publication into a
- * NO — "…까지 (공식) 발표가 없으면 '아니오'", "결과가 발표되지 않으면", "그마저 없으면 '아니오'",
- * "자료가 공개되지 않으면 '아니오'". N03 §4 forbids that; a NO for an event that did not happen
- * by its deadline (N03 §2) is phrased around the event and stays. The label is NO since #14, and
- * the old '아니오' is matched too.
+ * The phrasings that would turn a late or missing publication into a NO — "…까지 (공식) 발표가
+ * 없으면 '아니오'", "결과가 발표되지 않으면", "그마저 없으면 '아니오'", "자료가 공개되지 않으면
+ * '아니오'" — whichever label they use, NO or '아니오'. N03 §4 forbids that; a NO for an event that
+ * did not happen by its deadline (N03 §2) is phrased around the event and stays.
  */
 const PUBLICATION_MISSING_NO = [
   /(발표|공표|공개|고시)[가이]? 없으면[^.]*(NO|'아니오')/,
@@ -140,10 +139,14 @@ const PROPOSED_GAP_MINUTES = 60;
 function openItemsOf(market: SeedMarket, now: Date, leadCloseGapMinutes: number | null) {
   return {
     ...market,
+    backgroundLinks: [],
+    yesExplanation: '',
+    noExplanation: '',
+    judgementAsOf: '',
     fallbackSources: [...market.fallbackSources],
     scheduledOpenAt: seedScheduledOpenAt(new Date(market.closeAt), now).toISOString(),
-    // Seed data: the open items as they stood before #400 (M15-D40), as the seed writes it.
-    legacyOpenItems: true,
+    // Seed data, which the added items never block (M15-D40), as the seed writes it.
+    seedDraftExempt: true,
     // The seed files it under one of its five, which have no sub-category (ADR-0231), and gives
     // it its tags (`seedMarkets`).
     categorySelectable: true,
@@ -508,8 +511,7 @@ describe('seed market times (#22, ADR-0098)', () => {
       ),
     ).toEqual(EXPECTED_TIMES);
     // '없음' where the publisher has no calendar: observations, ad-hoc announcements, data with no
-    // stated time (#172 item 13). 36 before ADR-0231 left out the six 스포츠 markets, one of them
-    // without a release (KBO's FA signings).
+    // stated time (#172 item 13).
     expect(SEED_MARKETS.filter((market) => market.scheduledAnnouncementAt === null)).toHaveLength(
       35,
     );
@@ -606,17 +608,7 @@ describe('seed market times (#22, ADR-0098)', () => {
 });
 
 describe("seed markets in N07 §2.1's five categories (#408, ADR-0231)", () => {
-  /** ADR-0209's six 스포츠 markets, left out since M15-D1. */
-  const SPORTS = [
-    'korea-men-basketball-world-cup-qualify-2027',
-    'kbl-seoul-samsung-sole-first-jan-31-2027',
-    'vleague-women-gs-caltex-first-after-round-3-2027',
-    'acl-elite-jeonbuk-round-of-16-2027',
-    'acl-two-fc-seoul-quarter-final-2027',
-    'kbo-2027-fa-all-22-signed-by-jan-31-2027',
-  ];
-
-  it('files each under one of the five, by the legacy sub-category it was written under', () => {
+  it('files each under one of the five, and none under 스포츠 (M15-D1)', () => {
     const count = (category: string) =>
       SEED_MARKETS.filter((market) => market.category === category).length;
     expect(Object.fromEntries(CATEGORY_SLUGS.map((slug) => [slug, count(slug)]))).toEqual({
@@ -633,11 +625,6 @@ describe("seed markets in N07 §2.1's five categories (#408, ADR-0231)", () => {
       expect(market.tags.includes('날씨'), market.slug).toBe(market.category === 'society');
       if (market.category === 'society') expect(market.tags[0], market.slug).toBe('날씨');
     }
-  });
-
-  it('lists no sports market (M15-D1)', () => {
-    const slugs = new Set(SEED_MARKETS.map((market) => market.slug));
-    for (const slug of SPORTS) expect(slugs.has(slug), slug).toBe(false);
   });
 });
 

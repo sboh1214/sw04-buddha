@@ -36,14 +36,14 @@ import {
 
 /*
  * 판정 오류 보상 (#144 part 2, ADR-0166; @buddha/shared judgement-compensation.ts): what a confirmed
- * 판정 오류 사건 owes each account (`judgementCompensationTargets`, over migration 0081's
+ * 판정 오류 사건 owes each account (`judgementCompensationTargets`, over the database's
  * `judgement_compensation_owed`), the approval's checks under its locks
  * (`prepareJudgementCompensationPayout`: the #93 market hold, the frozen list against the live one,
  * the recipients' profiles and balance rows, and 144-16's ledger check), the one writer of
  * `judgement_compensations` and of JUDGEMENT_COMPENSATION entries (`payJudgementCompensation`, the
  * API's 보상 승인 in the approving transaction), the notice inputs of its payout (52-20, 144-18) and
- * the readers the admin detail and the public 판정 정정 take. Nothing here touches the market row,
- * its judgements, its settlement records, the positions, the collateral or a SETTLEMENT_PAYOUT
+ * the readers the admin detail and the public 판정 정정 take. Nothing here touches the market row, its
+ * judgements, its settlement records, the positions, the collateral or a SETTLEMENT_PAYOUT
  * (ADR-0165 decision 2), and nothing takes Coin from anyone (N03 §7, #144 AC 3). Nothing here
  * publishes, decides a request or writes an admin action (the API's).
  */
@@ -68,7 +68,7 @@ export interface JudgementCompensationTarget {
   readonly closed: boolean;
   /**
    * Open, but its balance row's ledger-total copy left its ledger (`balances.ledger_coin <>
-   * ledger_account_last_after`, migration 0060), so no ledger event can be written for it — '원장
+   * ledger_account_last_after`), so no ledger event can be written for it — '원장
    * 확인 필요' (144-16: the approval is refused whole while any is).
    */
   readonly blocked: boolean;
@@ -78,15 +78,15 @@ export interface JudgementCompensationTarget {
  * The accounts a market's confirmed correction to `corrected` owes something (144-1): every
  * person's account with a settlement record on the market (`position_settlements`, one row per
  * account and outcome — the 운영 마켓메이커's excluded by `is_human_account`, ADR-0166 T16), each
- * owed `judgement_compensation_owed` (migration 0081: Σ qty × the corrected result's per-contract
+ * owed `judgement_compensation_owed` (Σ qty × the corrected result's per-contract
  * payout − Σ the paid payouts, YES and NO netted), those above 0 only, in bytewise account order
  * (`COLLATE "C"`, the order of `compareAccountIdsBytewise` — the frozen list's, the stale check's
  * and the lock order, ADR-0166 T23). Each with whether it is closed now and whether it is blocked
  * (`JudgementCompensationTarget`). An account that sold out before the payout has no record and is
- * owed nothing (144-1 "정산 기록으로"). One statement: the amount is the database's own function, so
- * the list and migration 0081's row check cannot disagree; @buddha/shared
- * `judgementCompensationOwed` is its twin (the db tests hold them equal). No row lock: the
- * approval locks the recipients afterwards (`prepareJudgementCompensationPayout`).
+ * owed nothing (144-1 "정산 기록으로"). One statement: the amount is the database's own function, so the
+ * list and the row check `judgement_compensations_check` cannot disagree; @buddha/shared
+ * `judgementCompensationOwed` is its twin (the db tests hold them equal). No row lock: the approval
+ * locks the recipients afterwards (`prepareJudgementCompensationPayout`).
  */
 export async function judgementCompensationTargets(
   reader: Reader,
@@ -128,7 +128,8 @@ export async function judgementCompensationTargets(
 
 /**
  * A request's payload, parsed (`marketJudgementCompensationRequestPayloadSchema`). Anything but
- * the frozen list is a broken invariant: the API writes it whole and migration 0021 freezes it.
+ * the frozen list is a broken invariant: the API writes it whole and
+ * `approval_requests_keep_record` freezes it.
  */
 export function judgementCompensationPayloadOf(request: {
   id: string;
@@ -248,7 +249,8 @@ export async function readJudgementCompensationFacts(
           AND r.target_id = ${incident.marketId} AND r.status = 'pending'
         ORDER BY r.requested_at DESC LIMIT 1) AS pending_count`);
   const row = rows[0]!;
-  // An approved request always wrote one row per listed account (migration 0081), at least one.
+  // An approved request always wrote one row per listed account
+  // (`approval_requests_compensation_record`), at least one.
   const paid =
     row.paid_rows > 0
       ? { accountCount: row.paid_rows, paidCount: row.paid_count, paidCoin: BigInt(row.paid_coin) }
@@ -306,9 +308,9 @@ export type JudgementCompensationPayoutCheck =
  *    and seen, and none starts until COMMIT (a closure takes the profile FOR UPDATE first, and
  *    locks no SETTLED market) — split open/closed; then every open recipient's balance row at once
  *    (`lockLedgerAccounts`, ascending id).
- * 4. `blocked`: an open recipient whose `ledger_coin` left its ledger takes no event (migration
- *    0060) — refused whole with the count (144-16), instead of failing inside the ledger's INSERT
- *    check as an untyped error (ADR-0166 T18).
+ * 4. `blocked`: an open recipient whose `ledger_coin` left its ledger takes no event
+ * (`ledger_entries_check`) — refused whole with the count (144-16), instead of failing inside the
+ *    ledger's INSERT check as an untyped error (ADR-0166 T18).
  * No restriction check and no account-level #93 hold check: a restricted or account-held member is
  * paid (144-7 "제한과 상관없이"; ADR-0107 결정 2 #73 10항).
  */
@@ -452,16 +454,16 @@ export interface PayJudgementCompensationResult {
  * account in bytewise order: an open one gets its JUDGEMENT_COMPENSATION entry (a mint into its
  * user ledger account naming the market, keyed `ledgerKeys.judgementCompensation(request,
  * account)`) and then its `paid` row, entry first — the row's own-entry check needs the entry, the
- * entry's deferred record check the row by COMMIT (0077's order); a closed one only its `closed`
+ * entry's deferred record check the row by COMMIT; a closed one only its `closed`
  * row (144-7). Throws — and the caller's transaction, the approval with it, rolls back (ADR-0166
  * T6) — when the request is not an approved compensation of this incident, when the recipients are
  * not exactly its frozen list, when an open recipient's ledger copy left its ledger
  * (`JudgementCompensationBlockedError`: the caller skipped the check), or when an entry was
  * recorded before (`duplicate` is impossible once the request was pending: one approval). The
- * database holds all of it again (migration 0081): the amount recomputed, the closure, the market
- * hold, the paid version's registrant as approver, one row per listed account at COMMIT. No
- * restriction or account-level hold check (144-7, #73 10항); never touches positions, settlement
- * records, the collateral, the treasury or a 마켓메이커 자금.
+ * database holds all of it again (`judgement_compensations_check`): the amount recomputed, the
+ * closure, the market hold, one row per listed account at COMMIT. No restriction or account-level
+ * hold check (144-7, #73 10항); never touches positions, settlement records, the collateral, the
+ * treasury or a 마켓메이커 자금.
  */
 export async function payJudgementCompensation(
   tx: Tx,

@@ -5,7 +5,6 @@ import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { expireLockedOrders, lockMarketOrders, type ExpiredOrders } from './order-cancel.js';
 import {
   activeReconciliationHold,
-  latestReconciliationResult,
   lockReconciliationUser,
   reconciliationMarketKey,
   runAccountReconciliation,
@@ -36,7 +35,6 @@ export interface ReconciliationRecoveryEvidence {
 }
 export interface RecoverReconciliationInput extends ReconciliationRecoveryEvidence {
   approvalId: string;
-  requestedBy: string;
   approverId: string;
 }
 
@@ -73,7 +71,6 @@ async function validateEvidence(
   if (!hold) throw new ReconciliationError('not_found');
   if (hold.recoveredAt !== null || hold.failureResultId !== input.failureResultId)
     throw new ReconciliationError('stale');
-  if (input.requestedBy === input.approverId) throw new ReconciliationError('requester');
   const [approval] = await tx
     .select()
     .from(approvalRequests)
@@ -83,7 +80,6 @@ async function validateEvidence(
     !approval ||
     approval.status !== 'approved' ||
     approval.kind !== expectedKind ||
-    approval.requestedBy !== input.requestedBy ||
     approval.decidedBy !== input.approverId ||
     approval.targetType !== (paused ? 'market' : 'reconciliation_hold') ||
     approval.targetId !== (paused ? hold.marketId : hold.id)
@@ -100,8 +96,6 @@ async function validateEvidence(
       (input.failureResultId === null ? null : String(input.failureResultId))
   )
     throw new ReconciliationError('approval');
-  const latest = await latestReconciliationResult(tx, hold.targetKey);
-  if (!latest?.passed) throw new ReconciliationError('not_passed');
   return hold;
 }
 async function writeRecovery(
@@ -116,9 +110,8 @@ async function writeRecovery(
     holdId: hold.id,
     resultId: run.result.id,
     approvalId: input.approvalId,
-    legacyPauseId: hold.legacyPauseId,
-    requestedBy: input.requestedBy,
-    approvedBy: input.approverId,
+    pauseId: hold.pauseId,
+    recoveredBy: input.approverId,
     recoveredAt: at,
   });
   const [recovered] = await tx
@@ -191,15 +184,14 @@ export async function recoverReconciliationHold(
   return { ...run, hold: recoveredHold, expired, market: recovered };
 }
 
-/** Called by endMarketPause inside the existing approved resume/early-close transaction. */
+/** Called by endMarketPause inside the transaction of an approved resume or early close. */
 export async function recoverPausedMarketReconciliation(
   tx: Tx,
   input: {
     marketId: string;
     approvalId: string;
-    requestedBy: string;
     approverId: string;
-    recovery?: ReconciliationRecoveryEvidence | null;
+    recovery: ReconciliationRecoveryEvidence | null;
   },
 ): Promise<void> {
   const held = (await ledgerHeldMarketIds(tx, [input.marketId])).has(input.marketId);

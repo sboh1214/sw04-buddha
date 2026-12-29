@@ -9,9 +9,12 @@ import { asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ensureAutomationAccount } from './account-types.js';
 import { readOperationsCounts } from './admin-alerts.js';
+import { readDraftReviews } from './draft-review-queue.js';
 import { transitionMarket } from './market-transitions.js';
 import {
   adminActions,
+  adminAlertDeliveries,
+  adminAlerts,
   allowedSources,
   approvalRequests,
   calendarEventAdmins,
@@ -19,6 +22,7 @@ import {
   calendarEvents,
   categories,
   claudeRuns,
+  draftReviews,
   marketEvents,
   markets,
   marketSources,
@@ -44,9 +48,18 @@ const slot = new Date(Date.parse(koreanDateAt(Date.now()) + 'T08:00:00+09:00') -
 const at = (offset: number) => new Date(slot.getTime() + offset);
 const rule: SeriesRule = {
   title: '{start}부터 {end}까지 기준금리가 내려갈까?',
+  description: '{end} 회의의 기준금리 결정을 묻습니다.',
+  backgroundLinks: ['https://news.example.com/rate'],
+  yesExplanation: '{end}까지 금리를 내리면 YES입니다.',
+  noExplanation: '{end}까지 금리를 내리지 않으면 NO입니다.',
   yesCondition: '{start} 이후 인하 결정이 있으면 YES',
   noCondition: '{end}까지 인하 결정이 없으면 NO',
   primarySource: { name: '한국은행', url: 'https://www.example.org/rate' },
+  fallbackSources: [{ name: '정책 브리핑', url: 'https://www.example.org/briefing' }],
+  fallbackCondition: '{end}까지 1차 출처를 열 수 없을 때',
+  judgementAsOf: '{end} 첫 공식 발표 기준',
+  longDelayDays: 14,
+  delayHandling: '{end} 이후 발표가 미뤄지면 새 일정까지 기다립니다.',
   tags: ['금리', 'BOK'],
 };
 
@@ -78,7 +91,6 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
         domain: 'example.org',
         categoryId,
         kind: 'official',
-        method: 'rss',
         expectedIntervalMinutes: 60,
         enabled: false,
       })
@@ -90,6 +102,7 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
         .values({
           title: '기준금리 발표',
           categoryId,
+          respondFrom: at(-DAY),
           startsAt: at(13 * DAY),
           endsAt: at(14 * DAY),
           updatedBy: admin,
@@ -175,7 +188,8 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
         (r) => r.finishedAt && r.failed === 0 && r.scheduledAt.getTime() === slot.getTime(),
       ),
     ).toBe(true);
-    expect(invocations.reduce((sum, r) => sum + r.skipped, 0)).toBe(4);
+    // A round that already has its draft is not a skipped one.
+    expect(invocations.reduce((sum, r) => sum + r.skipped, 0)).toBe(0);
   });
 
   it('creates only the automation author’s private draft, template tags, source, creation event and local validation', async () => {
@@ -196,6 +210,14 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
       title: `${period.targetStart}부터 ${period.targetEnd}까지 기준금리가 내려갈까?`,
       yesCondition: `${period.targetStart} 이후 인하 결정이 있으면 YES`,
       noCondition: `${period.targetEnd}까지 인하 결정이 없으면 NO`,
+      description: `${period.targetEnd} 회의의 기준금리 결정을 묻습니다.`,
+      backgroundLinks: rule.backgroundLinks,
+      yesExplanation: `${period.targetEnd}까지 금리를 내리면 YES입니다.`,
+      noExplanation: `${period.targetEnd}까지 금리를 내리지 않으면 NO입니다.`,
+      fallbackCondition: `${period.targetEnd}까지 1차 출처를 열 수 없을 때`,
+      judgementAsOf: `${period.targetEnd} 첫 공식 발표 기준`,
+      longDelayDays: 14,
+      delayHandling: `${period.targetEnd} 이후 발표가 미뤄지면 새 일정까지 기다립니다.`,
       scheduledOpenAt: slot,
       closeAt: period.closeAt,
       eventDeadline: period.eventDeadline,
@@ -213,12 +235,11 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
         payload: { seriesId: row.id, occurrenceId: period.id, ruleVersion: 1, tags: rule.tags },
       },
     ]);
-    expect(await t.db.select().from(marketSources)).toMatchObject([
-      {
-        marketId: id,
-        priority: 0,
-        ...rule.primarySource,
-      },
+    expect(
+      await t.db.select().from(marketSources).orderBy(asc(marketSources.priority)),
+    ).toMatchObject([
+      { marketId: id, priority: 0, ...rule.primarySource },
+      { marketId: id, priority: 1, ...rule.fallbackSources[0] },
     ]);
     const linked = await t.db
       .select({ name: tags.name })
@@ -232,11 +253,16 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
     expect(receipt!.checks).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ check: 'timeOrder', passed: true }),
-        expect.objectContaining({ check: 'requiredItems', passed: false }),
+        // The template carries every text and source. Only the admin's own choices are left.
+        expect.objectContaining({
+          check: 'requiredItems',
+          passed: false,
+          details: ['priceProtection', 'liquidity', 'assignedAdmin'],
+        }),
         expect.objectContaining({
           check: 'sourceUnreachable',
           passed: false,
-          details: ['primarySource'],
+          details: ['primarySource', 'fallbackSources.0'],
         }),
       ]),
     );
@@ -244,6 +270,20 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
     expect(await t.db.select().from(adminActions)).toEqual([]);
     expect(await t.db.select().from(approvalRequests)).toEqual([]);
     expect(await t.db.select().from(claudeRuns)).toEqual([]);
+    // It waits in the regular review queue without an alert of its own.
+    expect(await t.db.select().from(draftReviews)).toMatchObject([
+      { marketId: id, runId: null, urgentAt: null, reviewerId: null },
+    ]);
+    expect(await readDraftReviews(t.db, { queue: 'general', offset: 0 })).toMatchObject({
+      reviews: [
+        {
+          marketId: id,
+          urgent: false,
+          origin: { kind: 'series', id: row.id, title: row.name },
+        },
+      ],
+    });
+    expect(await t.db.select().from(adminAlertDeliveries)).toEqual([]);
   });
 
   it('proposes a revised calendar once on both linked and unlinked occurrences without editing the market or confirmed schedule', async () => {
@@ -375,6 +415,8 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
     );
     await runSeriesSchedule(t.db, slot);
     expect(await t.db.select().from(runs)).toMatchObject([{ skipped: 2, failed: 0 }]);
+    const failures = (await t.db.select().from(periods)).map((period) => period.draftFailure);
+    expect(failures.sort()).toEqual(['source_changed', 'sports', null, null, null].sort());
     expect(await t.db.select().from(markets)).toEqual([]);
     expect(await t.db.select().from(results)).toEqual([]);
   });
@@ -396,6 +438,67 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
     expect(await t.db.select().from(results)).toEqual([]);
   });
 
+  it('keeps why a round has no draft and alerts once for each reason', async () => {
+    const row = await template();
+    const period = await occurrence(row.id, 2 * DAY);
+    const alerts = async () =>
+      (await t.db.select().from(adminAlerts).orderBy(asc(adminAlerts.createdAt))).map(
+        ({ type, params }) => ({ type, params }),
+      );
+    const failed = (reason: string) => ({
+      type: 'generation_failed',
+      params: { kind: 'series', reason, seriesId: row.id },
+    });
+    await runSeriesSchedule(t.db, slot);
+    const first = await readPeriod(period.id);
+    expect(first).toMatchObject({ marketId: null, draftFailure: 'no_automation_account' });
+    expect(first.draftFailedAt).toBeInstanceOf(Date);
+    // The same reason the next morning and on a redelivery.
+    await runSeriesSchedule(t.db, at(DAY));
+    await runSeriesSchedule(t.db, at(DAY));
+    expect(await alerts()).toEqual([failed('no_automation_account')]);
+    await ensureAutomationAccount(t.db);
+    await t.db
+      .update(categories)
+      .set({ autoGenerationAllowed: false })
+      .where(eq(categories.id, categoryId));
+    await runSeriesSchedule(t.db, at(DAY));
+    expect(await alerts()).toEqual([
+      failed('no_automation_account'),
+      failed('category_not_allowed'),
+    ]);
+    await t.db
+      .update(categories)
+      .set({ autoGenerationAllowed: true })
+      .where(eq(categories.id, categoryId));
+    await runSeriesSchedule(t.db, at(DAY));
+    expect(await readPeriod(period.id)).toMatchObject({
+      marketId: expect.any(String) as string,
+      draftFailure: null,
+      draftFailedAt: null,
+    });
+    expect(await alerts()).toHaveLength(2);
+  });
+
+  it('names a changed calendar for a round without a draft and says nothing for an unchanged one', async () => {
+    await ensureAutomationAccount(t.db);
+    const row = await template();
+    const linked = await occurrence(row.id);
+    await runSeriesSchedule(t.db, slot);
+    const waiting = await occurrence(row.id, 2 * DAY, 1);
+    await t.db
+      .update(calendarEvents)
+      .set({ title: '발표 시각 변경', updatedAt: new Date(event.updatedAt.getTime() + 1_000) })
+      .where(eq(calendarEvents.id, event.id));
+    await runSeriesSchedule(t.db, at(DAY));
+    await runSeriesSchedule(t.db, at(DAY));
+    expect((await readPeriod(linked.id)).draftFailure).toBeNull();
+    expect((await readPeriod(waiting.id)).draftFailure).toBe('calendar_changed');
+    expect(await t.db.select().from(adminAlerts)).toMatchObject([
+      { params: { kind: 'series', reason: 'calendar_changed', seriesId: row.id } },
+    ]);
+  });
+
   it('rolls back a draft whose receipt failed, finishes the next occurrence, and retries only the missing result', async () => {
     await ensureAutomationAccount(t.db);
     const row = await template();
@@ -412,7 +515,11 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
         'ALTER TABLE series_schedule_results DROP CONSTRAINT test_refuse_series_receipt',
       );
     }
-    expect(await readPeriod(first.id)).toEqual(first);
+    expect(await readPeriod(first.id)).toEqual({
+      ...first,
+      draftFailure: 'error',
+      draftFailedAt: expect.any(Date) as Date,
+    });
     const committed = await readPeriod(next.id);
     expect(committed.marketId).toBeTruthy();
     expect(await t.db.select().from(markets)).toMatchObject([{ id: committed.marketId }]);
@@ -420,6 +527,7 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
       { marketId: committed.marketId },
     ]);
     expect(await t.db.select().from(marketSources)).toMatchObject([
+      { marketId: committed.marketId },
       { marketId: committed.marketId },
     ]);
     expect(await t.db.select().from(marketTags)).toHaveLength(rule.tags.length);
@@ -436,7 +544,7 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
     expect(await t.db.select().from(results)).toHaveLength(2);
     expect(await t.db.select().from(series)).toMatchObject([{ revision: 3 }]);
     const retry = await t.db.select().from(runs).where(eq(runs.failed, 0));
-    expect(retry).toMatchObject([{ skipped: 1 }]);
+    expect(retry).toMatchObject([{ skipped: 0 }]);
     expect(retry[0]!.finishedAt).toBeInstanceOf(Date);
   });
 

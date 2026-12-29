@@ -59,11 +59,11 @@ it('pins the plan’s argument to #118’s input keys (a drift fails `tsc`)', ()
 
 /**
  * The matching rule (#117, ADR-0111, `@buddha/shared` matching.ts) composed with #118's contract
- * processes the way #119 will call them (ADR-0110 결정 4·5, 결과 5): the holders locked first with
- * the plan's counterparties, the incoming order's intake lock, one process per planned fill with
- * `fillProcessInput`'s argument, then the remainder or the unspent budget released. Resting orders
- * exist only as their locks; each fill gets a stand-in record (`createFillRecord`), which the
- * intake (#119) replaces with its own order and fill rows.
+ * processes the way the intake (#119) calls them (ADR-0110 결정 4·5, 결과 5): the holders locked first
+ * with the plan's counterparties, the incoming order's intake lock, one process per planned fill
+ * with `fillProcessInput`'s argument, then the remainder or the unspent budget released. Resting
+ * orders exist only as their locks; each fill gets a stand-in record (`createFillRecord`) for the
+ * intake's own order and fill rows.
  */
 describe.skipIf(!hasTestDb())('matching × contracts (#117, docker test profile)', () => {
   let t: TestDb;
@@ -131,8 +131,8 @@ describe.skipIf(!hasTestDb())('matching × contracts (#117, docker test profile)
       expect(locked.locked).toBe(true);
       for (const fill of result.fills) {
         const call = fillProcessInput(incoming, fill);
-        // The fill's record first, as the intake writes it (migration 0062 binds the events to
-        // it): a stand-in pair of orders per fill, in this processing.
+        // The fill's record first, as the intake writes it (`ledger_entries_fill_binding` binds the
+        // events to it): a stand-in pair of orders per fill, in this processing.
         const { fill: recorded } = await createFillRecord(tx as unknown as Db, {
           marketId,
           incomingOwnerId: ownerId,

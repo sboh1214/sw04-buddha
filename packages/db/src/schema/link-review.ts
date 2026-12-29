@@ -30,9 +30,9 @@ import { posts } from './posts.js';
  * - `used_at`: the database clock read under the lock.
  *
  * Kept a day: the rules look 24 hours back, and the worker deletes rows an hour past that
- * (`community.records_purge`). buddha_app inserts, reads and deletes, never rewrites one (migration
- * 0041: no UPDATE) — an operator's change of a member's number moves the last day's rows to the new
- * number by deleting them and inserting them again (docs/OPERATIONS.md, owner decision 2026-10-22).
+ * (`community.records_purge`). buddha_app inserts, reads and deletes, never rewrites one (no
+ * UPDATE) — an operator's change of a member's number moves the last day's rows to the new number
+ * by deleting them and inserting them again (docs/OPERATIONS.md, owner decision 2026-10-22).
  */
 export const linkUses = pgTable(
   'link_uses',
@@ -64,7 +64,8 @@ export const linkUses = pgTable(
  * 2026-10-22) — the `admin_actions` row of type `link_flag_review` that says who, when, what came
  * of it and the note. NULL until then; the default list is the entries with none. Set once: an
  * operator's mark sets it on the group's unmarked entries (`WHERE review_action_id IS NULL`), and a
- * trigger refuses changing it once set (migration 0041). buddha_app may update this column only.
+ * trigger refuses changing it once set (`link_flags_review_once`). buddha_app may update this
+ * column only.
  *
  * Kept for the retention period of #57-18 (owner decision 2026-10-22, ADR-0083 결과 5): buddha_app
  * may delete rows, and #184's `retention.purge` deletes each once the 신고·제재 기록 period has passed
@@ -97,7 +98,7 @@ export const linkFlags = pgTable(
     /** The entries one mark covered, newest first with the same cursor. */
     index('link_flags_review_action_id_idx').on(t.reviewActionId, desc(t.flaggedAt), desc(t.id)),
     /**
-     * #184's scan (migration 0044, ADR-0087): the entries flagged before the cutoff, the oldest
+     * #184's scan (ADR-0087): the entries flagged before the cutoff, the oldest
      * first — an entry is due once the later of its flagging and its mark is.
      */
     index('link_flags_flagged_at_idx').on(t.flaggedAt),

@@ -148,7 +148,7 @@ function judgementNoticeOf(
   notice: JudgementNotice,
 ): { type: string; params: NotificationParamValues } {
   const marketTitle = market.title;
-  const judgementTimeZone = market.judgementTimeZone;
+  const judgementTimeZone = market.judgementTimeZone!; // set: `markets_approved_terms_check`
   switch (notice.kind) {
     case 'delayed': {
       if (isBlank(notice.reason)) callerBug('a delay notice needs its public reason');
@@ -309,7 +309,7 @@ export function disputeClosureNotificationInputs(
   const params: MarketDisputeClosedByCorrectionParams = {
     marketTitle: market.title,
     disputeDeadline: notice.disputeDeadline.toISOString(),
-    judgementTimeZone: market.judgementTimeZone,
+    judgementTimeZone: market.judgementTimeZone!, // set: `markets_approved_terms_check`
   };
   return closed.map((dispute) => {
     if (dispute.status !== 'closed_by_correction') {

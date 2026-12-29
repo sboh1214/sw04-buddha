@@ -429,22 +429,14 @@ describe.skipIf(!hasTestDb())('market disputes (#175, #176, docker test profile)
       const { market } = await createProvisionalMarket(t.db);
       const marketMaker = await createMarketMakerAccount(t.db);
       const { user: taker } = await createUser(t.db);
-      const { user: maker } = await createUser(t.db);
       await createFill(t.db, {
         marketId: market.id,
         userId: taker.id,
         makerId: marketMaker,
         amountCoin: 50n,
       });
-      await createFill(t.db, {
-        marketId: market.id,
-        userId: marketMaker,
-        makerId: maker.id,
-        amountCoin: 50n,
-      });
       expect(await hasMarketFill(t.db, marketMaker, market.id)).toBe(false);
       expect(await hasMarketFill(t.db, taker.id, market.id)).toBe(true);
-      expect(await hasMarketFill(t.db, maker.id, market.id)).toBe(true);
     });
 
     it('asks no restriction: an account or writing restriction leaves 판정 이의 open (#173 item 6, #45-12)', async () => {
@@ -453,7 +445,6 @@ describe.skipIf(!hasTestDb())('market disputes (#175, #176, docker test profile)
       await createModerationAction(t.db, {
         userId,
         createdBy: await admin(),
-        approvedBy: await admin(),
         type: 'account_restriction',
         endsAt: new Date(Date.now() + DAY_MS),
       });
@@ -542,7 +533,7 @@ describe.skipIf(!hasTestDb())('market disputes (#175, #176, docker test profile)
       const { market, judgement } = await createProvisionalMarket(t.db);
       const first = (await createDispute(t.db, { marketId: market.id })).dispute;
       const second = (await createDispute(t.db, { marketId: market.id })).dispute;
-      // The judgement's approver may decide (#173 item 2: only the registrant is out).
+      // The judgement's approver may decide, as its registrant may below.
       const { now, result } = await decide(first.id, judgement.approvedBy, 'dismiss', {
         reason: `  ${DECISION}  `,
       });
@@ -582,7 +573,7 @@ describe.skipIf(!hasTestDb())('market disputes (#175, #176, docker test profile)
       expect(await confirmationHold(t.db, await rowOf(market.id))).toBe(true);
     });
 
-    it('refuses a retracted (retracted) or decided or correction-closed (decided) dispute, and throws for the registrant and the submitter', async () => {
+    it('refuses a retracted (retracted) or decided or correction-closed (decided) dispute, and throws for the submitter', async () => {
       const { market, judgement } = await createProvisionalMarket(t.db);
       const decider = await admin();
       for (const [status, reason] of [
@@ -596,7 +587,6 @@ describe.skipIf(!hasTestDb())('market disputes (#175, #176, docker test profile)
             decided: false,
             reason,
           });
-          // The status comes first: the registrant is told the same.
           expect((await decide(dispute.id, judgement.registeredBy, decision)).result).toEqual({
             decided: false,
             reason,
@@ -605,9 +595,6 @@ describe.skipIf(!hasTestDb())('market disputes (#175, #176, docker test profile)
         expect(await disputeOf(dispute.id)).toEqual(dispute);
       }
       const { dispute } = await createDispute(t.db, { marketId: market.id });
-      await expect(decide(dispute.id, judgement.registeredBy, 'dismiss')).rejects.toThrow(
-        /other than its judgement’s registrant/,
-      );
       await expect(decide(dispute.id, dispute.userId, 'accept')).rejects.toThrow(
         /other than its submitter/,
       );
@@ -621,7 +608,7 @@ describe.skipIf(!hasTestDb())('market disputes (#175, #176, docker test profile)
       expect(await mirrorOf(market.id)).toBe(2);
 
       // closed_by_correction (#176): the pending one, closed when a correction replaced its
-      // version — decided, status first: its version's registrant and its submitter are told so.
+      // version — decided, status first: its submitter is told so too.
       const corrected = await createCorrectedMarket(t.db, { marketId: market.id });
       const [closed] = corrected.closedDisputes;
       expect(closed).toMatchObject({ id: dispute.id, status: 'closed_by_correction' });
@@ -637,27 +624,20 @@ describe.skipIf(!hasTestDb())('market disputes (#175, #176, docker test profile)
       expect(await mirrorOf(market.id)).toBe(0);
     });
 
-    it('decides a corrected version’s dispute by any admin but that version’s registrant, the replaced one’s included (#176)', async () => {
-      const { market, judgement: first } = await createProvisionalMarket(t.db);
+    it('decides a corrected version’s dispute by the admin who registered that version (#176)', async () => {
+      const { market } = await createProvisionalMarket(t.db);
       const corrected = await createCorrectedMarket(t.db, { marketId: market.id });
       const { dispute } = await createDispute(t.db, { marketId: market.id });
       expect(dispute.judgementVersion).toBe(corrected.judgement.version);
-      // The correction's registrant registered v2: out, as v1's registrant is for v1's disputes.
-      for (const decision of ['dismiss', 'accept'] as const) {
-        await expect(
-          decide(dispute.id, corrected.judgement.registeredBy, decision),
-        ).rejects.toThrow(/other than its judgement’s registrant/);
-      }
-      expect(await disputeOf(dispute.id)).toEqual(dispute);
-      // v1's registrant did not register v2, and decides its dispute.
-      const { now, result } = await decide(dispute.id, first.registeredBy, 'dismiss');
+      const by = corrected.judgement.registeredBy;
+      const { now, result } = await decide(dispute.id, by, 'dismiss');
       expect(result).toEqual({
         decided: true,
         held: false,
         dispute: {
           ...dispute,
           status: 'dismissed',
-          decidedBy: first.registeredBy,
+          decidedBy: by,
           decidedAt: now,
           decisionReason: DECISION,
         },
@@ -768,8 +748,8 @@ describe.skipIf(!hasTestDb())('market disputes (#175, #176, docker test profile)
       expect(await mirrorOf(market.id)).toBe(3);
 
       // Pending again: in the 검토 대기 queue by its submission — ahead of the one submitted after
-      // it, though reopened since — retractable again before the deadline, and decided again — by
-      // an admin other than the registrant, the one who accepted it before included.
+      // it, though reopened since — retractable again before the deadline, and decided again,
+      // by the one who accepted it before included.
       const queue = await readAdminDisputes(t.db, { status: 'pending', limit: 10 });
       expect(queue.items.map((item) => item.id)).toEqual([answered.id, pending.id]);
       expect((await decide(answered.id, decider, 'dismiss')).result).toMatchObject({

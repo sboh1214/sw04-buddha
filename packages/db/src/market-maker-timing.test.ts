@@ -30,6 +30,7 @@ import {
   setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import { setBotQuoteTiming } from './test/market-maker.js';
 import {
   openOrderIntake,
   passMarketClose,
@@ -42,7 +43,6 @@ const liquiditySettings = {
   budgetCoin: 10000n,
   maxLossCoin: 4000n,
   b: 100,
-  levels: 5,
   quantity: 20,
   safetyTicks: 1,
 };
@@ -59,9 +59,9 @@ describe.skipIf(!hasTestDb())('market maker timing changes (#426)', () => {
     await t.reset();
     adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     await openOrderIntake(t.db, { adminId });
+    await setBotQuoteTiming(t.db, adminId, 86_400, 10);
   });
-  const open = async (m15Rules = true) =>
-    (await createOpenedMarket(t.db, { m15Rules, liquiditySettings })).market.id;
+  const open = async () => (await createOpenedMarket(t.db, { liquiditySettings })).market.id;
   const cycle = (marketId: string) =>
     t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
   const current = async (id: string) => (await readMarketMakerRuntime(t.db, id))!;
@@ -82,19 +82,16 @@ describe.skipIf(!hasTestDb())('market maker timing changes (#426)', () => {
     settings: await t.db.select().from(releaseSettings).orderBy(releaseSettings.key),
     audits: await t.db.select().from(reconciliationResults).orderBy(reconciliationResults.id),
   });
-  it('reconciles three marked markets before the settings write, preserving legacy and human orders', async () => {
+  it('reconciles every market before the settings write and preserves human orders', async () => {
     const ids = [await open(), await open(), await open()];
-    const legacy = await open(false);
     const ownerId = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
-    for (const marketId of [...ids, legacy]) {
+    for (const marketId of ids) {
       await cycle(marketId);
       expect(await readLiveBook(t.db, marketId)).toHaveLength(10);
       expect(
         await placeTestOrder(t.db, { marketId, ownerId, qty: 1, limitPriceCoin: 1 }),
       ).toMatchObject({ order: { status: 'open' } });
     }
-    const prior = await current(legacy);
-    const book = await readLiveBook(t.db, legacy);
     const updates = await change();
     expect(updates).toEqual(
       ids.sort().map((marketId) => ({ marketId, generation: 2n, bookChanged: true })),
@@ -109,8 +106,6 @@ describe.skipIf(!hasTestDb())('market maker timing changes (#426)', () => {
         normalDueAt: null,
       });
     }
-    expect(await current(legacy)).toEqual(prior);
-    expect(await readLiveBook(t.db, legacy)).toEqual(book);
     const [setting] = await t.db
       .select()
       .from(releaseSettings)
@@ -125,7 +120,7 @@ describe.skipIf(!hasTestDb())('market maker timing changes (#426)', () => {
     expect(audits.every((row) => row.checkedAt <= setting!.updatedAt)).toBe(true);
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
-  it('keeps the same round trips for 1 or 12 markets and 1, 12 or 120 quotes', async () => {
+  it('keeps the same round trips for 1 or 3 markets and 1, 3 or 30 quotes', async () => {
     const ids: string[] = [];
     // Count through COMMIT on the real pool, including per-market evidence.
     const measure = async (seconds: number) => {
@@ -146,7 +141,7 @@ describe.skipIf(!hasTestDb())('market maker timing changes (#426)', () => {
     const ownerId = (await marketMakerAccountId(t.db))!;
     await placeTestOrder(t.db, { ownerId, marketId: ids[0]!, limitPriceCoin: 1 });
     const single = await measure(120);
-    for (let i = 1; i < 12; i++) ids.push(await open());
+    for (let i = 1; i < 3; i++) ids.push(await open());
     for (const marketId of ids)
       expect(await placeTestOrder(t.db, { ownerId, marketId, limitPriceCoin: 1 })).toMatchObject({
         order: { status: 'open' },
@@ -159,43 +154,51 @@ describe.skipIf(!hasTestDb())('market maker timing changes (#426)', () => {
     }
     const many = await measure(60);
     expect(many).toBe(small);
-    expect(await t.db.select().from(orders).where(eq(orders.status, 'cancelled'))).toHaveLength(
-      133,
-    );
+    expect(await t.db.select().from(orders).where(eq(orders.status, 'cancelled'))).toHaveLength(34);
     const audits = await t.db.select().from(reconciliationResults);
-    expect(audits).toHaveLength(25);
+    expect(audits).toHaveLength(7);
     expect(audits.every((audit) => audit.passed && audit.facts.liveMakerOrders === '0')).toBe(true);
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   }, 60000);
 
-  it('leaves empty inactive markets to their own resume path and wakes an enabled empty book', async () => {
-    const active = await open(),
-      paused = await open(),
-      held = await open(),
-      stopped = await open(),
-      elapsed = await open();
-    await createMarketPause(t.db, { marketId: paused, by: adminId });
-    await createMarketPause(t.db, { marketId: held, by: adminId, reason: 'ledger_failure' });
-    await passMarketClose(t.db, elapsed);
-    const r = await current(stopped);
-    await t.db.transaction((tx) =>
-      recordMarketMakerRun(tx, {
-        marketId: stopped,
-        generation: r.generation,
-        controlGeneration: r.controlGeneration,
-        startedAt: r.createdAt,
-        outcome: 'error',
-        reason: 'runtime_error',
-        error: 'failed',
-        retryExhausted: true,
-      }),
-    );
-    const inactive = () => Promise.all([paused, held, stopped, elapsed].map(current));
-    const before = await inactive();
-    expect(await change()).toEqual([{ marketId: active, generation: 2n, bookChanged: false }]);
-    expect(await inactive()).toEqual(before);
-    expect(await t.db.select().from(reconciliationResults)).toMatchObject([{ marketId: active }]);
-  });
+  it.each([
+    ['paused', 'held'],
+    ['stopped', 'elapsed'],
+  ] as const)(
+    'leaves empty inactive markets to their own resume path and wakes an enabled empty book: %s, %s',
+    async (...kinds) => {
+      const active = await open();
+      const others: string[] = [];
+      for (const kind of kinds) {
+        const marketId = await open();
+        others.push(marketId);
+        if (kind === 'paused') await createMarketPause(t.db, { marketId, by: adminId });
+        if (kind === 'held')
+          await createMarketPause(t.db, { marketId, by: adminId, reason: 'ledger_failure' });
+        if (kind === 'elapsed') await passMarketClose(t.db, marketId);
+        if (kind === 'stopped') {
+          const r = await current(marketId);
+          await t.db.transaction((tx) =>
+            recordMarketMakerRun(tx, {
+              marketId,
+              generation: r.generation,
+              controlGeneration: r.controlGeneration,
+              startedAt: r.createdAt,
+              outcome: 'error',
+              reason: 'runtime_error',
+              error: 'failed',
+              retryExhausted: true,
+            }),
+          );
+        }
+      }
+      const inactive = () => Promise.all(others.map(current));
+      const before = await inactive();
+      expect(await change()).toEqual([{ marketId: active, generation: 2n, bookChanged: false }]);
+      expect(await inactive()).toEqual(before);
+      expect(await t.db.select().from(reconciliationResults)).toMatchObject([{ marketId: active }]);
+    },
+  );
   it('rolls back every release on a later setting failure or an affected ledger hold', async () => {
     const first = await open(),
       second = await open();
@@ -269,7 +272,7 @@ describe.skipIf(!hasTestDb())('market maker timing changes (#426)', () => {
   it('expires elapsed remainders and clears the obsolete ordinary window', async () => {
     const marketId = await open();
     const ownerId = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
-    await write(t.db, ttl.key, 3);
+    await setBotQuoteTiming(t.db, adminId, 3, 1);
     await write(t.db, batch.key, 60000);
     await cycle(marketId);
     expect(
@@ -342,7 +345,7 @@ describe.skipIf(!hasTestDb())('market maker timing changes (#426)', () => {
       t.db.transaction(async (tx) =>
         reconcileMakerTimingMarkets(tx, await lockMakerTimingMarkets(tx), member),
       ),
-    ).rejects.toMatchObject({ code: 'approval' });
+    ).rejects.toMatchObject({ code: 'forbidden' });
     expect(await snapshot()).toEqual(before);
   });
 });

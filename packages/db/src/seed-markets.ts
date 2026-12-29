@@ -119,32 +119,28 @@ export function seedScheduledOpenAt(closeAt: Date, now: Date): Date {
 export const SEED_RULE_NO_DELAY_NO = '늦어진 것만으로 NO로 판정하지 않습니다.';
 
 /**
- * 14 markets, 2-3 per top-level category (PLAN 13 M3's 12, plus 주택 and 일자리 with the second
- * level), each with every rule item (#23, ADR-0097): the YES criterion and its boundary, the NO
- * side against the event deadline, one official source (and a fallback only where the rule names
- * one), the long-delay deadline and what a delay, a VOID and a cancelled event mean — and its
- * times (#22, ADR-0098): the publisher's scheduled release or '없음', the scheduled judgement and
- * the judgement zone. The seed inserts them as drafts for a reviewer to check and approve (N03
- * §2, #125; #78). The slug is the idempotency key of the seed: a market whose slug exists is left
- * exactly as it is, copy and tags included — an admin may have edited it, and the seed never
- * overwrites (Q-M3: copy refresh cadence) — except for the items it never had (`seedMarkets` in
- * seed.ts: tags, #17; the rule items, #23; the times, #22).
+ * 14 markets, 2-3 per top-level category, each with every rule item (#23, ADR-0097): the YES
+ * criterion and its boundary, the NO side against the event deadline, one official source (and a
+ * fallback only where the rule names one), the long-delay deadline and what a delay, a VOID and a
+ * cancelled event mean — and its times (#22, ADR-0098): the publisher's scheduled release or '없음',
+ * the scheduled judgement and the judgement zone. The seed inserts them as drafts for a reviewer to
+ * check and approve (N03 §2, #125; #78). The slug is the idempotency key of the seed: a market
+ * whose slug exists is left exactly as it is, copy and tags included — an admin may have edited it,
+ * and the seed never overwrites (Q-M3: copy refresh cadence) — except for the items it never had
+ * (`seedMarkets` in seed.ts: tags, #17; the rule items, #23; the times, #22).
  *
  * Seven of them have passed their close as of 2026-12-04 (bok, cpi, the November apartment
  * price, unemployment, first snow, October rain, November cold; Q-M3-4): their times are still the
  * true schedule of the event they ask about.
  *
- * Then 35 Korean markets on events still open on 2026-12-04 (ADR-0209), for the deployed site
- * to have real markets to open: economy, 정치, entertainment, tech, weather and culture, each event,
- * name, figure and schedule checked against its publisher on that day, closing from 2026-12-15 to
- * 2027-03-31. They follow the same rules as the 14 — drafts, every rule item and time, no
- * liquidity setting — and an operator still checks and approves each before it opens.
+ * Then 35 Korean markets on events still open on 2026-12-04 (ADR-0209), real markets to open:
+ * economy, 정치, entertainment, tech, weather and culture, each event, name, figure and schedule
+ * checked against its publisher on that day, closing from 2026-12-15 to 2027-03-31. They follow the
+ * same rules as the 14 — drafts, every rule item and time, no liquidity setting — and an operator
+ * still checks and approves each before it opens.
  *
- * Since ADR-0231 (N07 §2.1, M15-D1) each is filed under one of the seed's five categories, by the
- * legacy sub-category it was written under: 경제's under 경제·기업; 정치's under 정치·정책; 테크's and
- * 게임 under 과학·IT; 문화's and 엔터테인먼트's other three under 문화·엔터; 날씨's under 사회·교육 with
- * the tag 날씨 first. The six 스포츠 markets ADR-0209 added are gone: sports is out of the seed.
- * The deployed site's markets keep the categories they have (M15-Q6): the seed changes no row.
+ * Each is filed under one of the seed's five categories (N07 §2.1, M15-D1): games under 과학·IT,
+ * weather under 사회·교육 with the tag 날씨 first. Sports is out of the seed.
  */
 export const SEED_MARKETS: readonly SeedMarket[] = [
   {
@@ -172,8 +168,8 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     // (잠정) for 2026.10.19~10.26, BOK's own approximate time:
     // https://www.bok.or.kr/portal/bbs/P0001726/view.do?nttId=11065650&menuNo=200039
     scheduledAnnouncementAt: '2026-10-22T01:30:00Z',
-    // 2026-11-02 10:00 KST (Mon): the first weekday 10:00 after the 10-31 deadline. Stale — the
-    // close passed before #22 (Q-M3-4) — but still the event's true schedule.
+    // 2026-11-02 10:00 KST (Mon): the first weekday 10:00 after the 10-31 deadline. The close
+    // is past (Q-M3-4), and this is the event's true schedule.
     scheduledJudgementAt: '2026-11-02T01:00:00Z',
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },

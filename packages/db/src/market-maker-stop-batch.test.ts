@@ -1,8 +1,4 @@
-import {
-  BOT_ORDER_TTL_SECONDS_SETTING,
-  MARKET_MAKER_HALT_AT_BP_SETTING,
-  type Outcome,
-} from '@buddha/shared';
+import { MARKET_MAKER_HALT_AT_BP_SETTING, type Outcome } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -18,6 +14,7 @@ import {
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { ledgerAccountBalance } from './test/ledger.js';
+import { setBotQuoteTiming } from './test/market-maker.js';
 import {
   checkOrderInvariants,
   openOrderIntake,
@@ -49,8 +46,7 @@ describe.skipIf(!hasTestDb())('global maker cancellation batch (#422)', () => {
   afterAll(async () => {
     await t?.close();
   });
-  const open = async (m15Rules = true) =>
-    (await createOpenedMarket(t.db, { m15Rules, priceProtectionTicks: 5 })).market.id;
+  const open = async () => (await createOpenedMarket(t.db, { priceProtectionTicks: 5 })).market.id;
   beforeEach(async () => {
     await t.reset();
     adminId = (await createUser(t.db, { role: 'admin' })).user.id;
@@ -106,22 +102,15 @@ describe.skipIf(!hasTestDb())('global maker cancellation batch (#422)', () => {
   }
 
   it('releases each remaining lock once, expires elapsed quotes and leaves held markets and member orders intact', async () => {
-    const second = await open(false);
+    const second = await open();
     const held = await open();
     const yes = await mixed(first, 'YES');
     const no = await mixed(second, 'NO');
     const untouched = await mixed(held, 'YES');
     await createMarketPause(t.db, { marketId: held, reason: 'ledger_failure', by: adminId });
-    const ttl = (value: number) =>
-      setReleaseSetting(t.db, {
-        adminId,
-        key: BOT_ORDER_TTL_SECONDS_SETTING.key,
-        value,
-        status: 'approved',
-      });
-    await ttl(1);
+    await setBotQuoteTiming(t.db, adminId, 2);
     const due = await placed({ marketId: first, ownerId, limitPriceCoin: 14, qty: 2 });
-    await ttl(120);
+    await setBotQuoteTiming(t.db, adminId, 120);
     const live = await placed({ marketId: first, ownerId, limitPriceCoin: 15, qty: 2 });
     expect(live.expiresAt).toBeInstanceOf(Date);
     const before = await book();
@@ -248,7 +237,7 @@ describe.skipIf(!hasTestDb())('global maker cancellation batch (#422)', () => {
     expect(one.result.cancelledOrders).toBe(1);
     expect(one.count).toBeGreaterThan(0);
     await setReleaseSetting(t.db, { adminId, key: halt, value: 9000, status: 'test' });
-    for (const marketId of [first, await open(), await open(false)]) {
+    for (const marketId of [first, await open(), await open()]) {
       for (const price of [10, 20, 30, 40])
         await placed({ marketId, ownerId, limitPriceCoin: price, qty: 1 });
     }

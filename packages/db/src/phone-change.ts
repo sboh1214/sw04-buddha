@@ -78,7 +78,7 @@
  *    and a live account's like is its own (7-3), never deleted for another's — and the one coming
  *    with the account gives way to it (ADR-0076 7-26, Codex review on PR #222). Then the rows are
  *    deleted and inserted again under the new hash with their account, target and time (buddha_app
- *    has no UPDATE on them, migration 0035) — the account's own first, then the inherited ones,
+ *    has no UPDATE on them) — the account's own first, then the inherited ones,
  *    which give way where the account's own like of the same target is there already (only a number
  *    changed outside this procedure leaves the two on different hashes, ADR-0076 7-23). Every one
  *    of those inserts skips a row whose target the new number's hash still holds a like of — a live
@@ -99,7 +99,7 @@
  *    how it was processed stay as they are — and the reports' keep-record trigger takes that
  *    change from this transaction alone: to the hash its SET LOCAL names, for a report of the
  *    account it names or one under the old number's hash whose reporter has withdrawn
- *    (`reports_keep_record`, migration 0039). No report of another live account is ever moved,
+ *    (`reports_keep_record`). No report of another live account is ever moved,
  *    and none is deleted or given way (the rule the Codex review on PR #222 set the likes,
  *    ADR-0076 7-26): no rule holds one report per number, so the reports coming with the account
  *    meet nothing under the new hash — a withdrawn or a live account's reports there stay as they
@@ -128,7 +128,7 @@
  *    and no one's looser. Nothing under the new hash is deleted or given way: neither table holds
  *    one row per number, so the rows coming with the account meet nothing there. Older rows stay
  *    to the worker's purge (they count for no one). Deleted and inserted again with their kind,
- *    link, item and time (buddha_app has no UPDATE on them, migration 0041). A fourth DO block
+ *    link, item and time (buddha_app has no UPDATE on them). A fourth DO block
  *    with the SET LOCAL values; it answers `DO` and nothing to read. After step 1 as step 4 is: a
  *    counted write of the account in flight holds the 본인확인 row FOR KEY SHARE
  *    (WriteLimitsService.lockWriter) and has committed by then, and a later one waits for the
@@ -147,7 +147,7 @@
  *    it again. Only the hash changes — the form, the status and its processing stay as they are —
  *    and the proposals' keep-record trigger takes that change from this transaction alone: to the
  *    hash its SET LOCAL names, for a proposal of the account it names or one under the old
- *    number's hash whose proposer has withdrawn (`market_proposals_keep_record`, migration 0046).
+ *    number's hash whose proposer has withdrawn (`market_proposals_keep_record`).
  *    No proposal of another live account is ever moved, and none is deleted or given way (the
  *    likes' rule, ADR-0076 7-26): no rule holds one proposal per number, so the ones coming with
  *    the account meet nothing under the new hash. Nothing else takes several proposals at once

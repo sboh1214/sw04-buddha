@@ -2,15 +2,16 @@ import { createHash, randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ensureAutomationAccount } from './account-types.js';
-import { attachIssue as attach, existingIssue } from './issue-intake.js';
-import { issueEligibleForDraft, lockIssue, readIssueQueue } from './issue-queue.js';
+import { attachIssue as attach, existingIssue, readArticleReceipt } from './issue-intake.js';
+import { lockIssue, readDraftQueue, readIssueQueue } from './issue-queue.js';
 import { issueBlocksOpening, reviewGeneratedQuestion } from './issue-review.js';
-import { matchingQuestions, recordIssueStage, rememberMatchingQuestions } from './issue-stages.js';
+import { recordIssueStage, rememberMatchingQuestions } from './issue-stages.js';
 import {
   allowedSources,
   calendarEventAdmins,
   calendarEventSources,
   calendarEvents,
+  claudeOutages,
   claudeRuns,
   collectedItems,
   collectionObservations,
@@ -20,12 +21,11 @@ import {
   issuePromotions,
   issueQuestionCandidates,
   issueStageDecisions,
-  markets,
   sourceArticleApprovals,
   urgentIssueRequests,
   urgentIssueResults,
 } from './schema/index.js';
-import { createCategory, createMarket, createUser } from './test/factories.js';
+import { createCategory, createMarket, createUser, updateMarketRules } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 
 const skipped = { classification: 'skipped_unapproved' } as const;
@@ -55,7 +55,9 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
   async function article(
     title: string,
     minutes = 1,
-    fields: Partial<Pick<Item, 'fingerprint' | 'publishedAt' | 'wire'>> = {},
+    fields: Partial<
+      Pick<Item, 'collectedAt' | 'fingerprint' | 'publishedAt' | 'sourceCategoryId' | 'wire'>
+    > = {},
   ) {
     const domain = randomUUID() + '.example';
     const [source] = await t.db
@@ -64,7 +66,6 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
         domain,
         name: domain,
         kind: 'official',
-        method: 'rss',
         enabled: true,
         feedUrl: 'https://' + domain + '/rss',
         expectedIntervalMinutes: 60,
@@ -78,6 +79,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
         sourceName: domain,
         sourceId: source!.id,
         title,
+        titleFingerprint: createHash('sha256').update(title).digest('hex'),
         url,
         canonicalUrl: url,
         publishedAt: published,
@@ -89,6 +91,8 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
       .returning();
     return item!;
   }
+
+  const eligible = async (id: string) => (await readDraftQueue(t.db, [id])).length === 1;
 
   async function approvalFor(item: Item) {
     const [source] = await t.db
@@ -129,6 +133,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
       .returning();
     await t.db.insert(claudeRuns).values({
       id: item.id,
+      itemId: item.id,
       kind: 'classification',
       promptVersion: 'article-v2',
       trigger: 'scheduled',
@@ -152,7 +157,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
 
   async function eventFor(
     item: Item,
-    options: { categoryId?: number; startsAt?: Date; keywords?: string[] } = {},
+    options: { categoryId?: number; endsAt?: Date; keywords?: string[]; title?: string } = {},
   ) {
     const { user } = await createUser(t.db, { role: 'admin' });
     const categoryId = options.categoryId ?? (await createCategory(t.db)).id;
@@ -160,11 +165,12 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
       const [event] = await tx
         .insert(calendarEvents)
         .values({
-          title: '입시 공지',
+          title: options.title ?? '입시 공지',
           keywords: options.keywords ?? ['정시 모집'],
           categoryId,
-          startsAt: options.startsAt ?? published,
-          endsAt: minutesLater(60),
+          respondFrom: published,
+          startsAt: minutesLater(120),
+          endsAt: options.endsAt ?? minutesLater(180),
           updatedBy: user.id,
         })
         .returning();
@@ -212,7 +218,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
     ).rejects.toMatchObject({ code: '23514', constraint: 'issue_promotions_no_automation' });
   });
 
-  it('recovers article-v1 matches but requires an explicit stage review for the current reports', async () => {
+  it('recovers the matches of an unclear stage, which needs a review for the current reports', async () => {
     // Distinct headlines and fingerprints cannot produce these matches via local grouping.
     const lead = await article('공공시설 개관 준비');
     const issueId = await attachIssue(t.db, lead, skipped);
@@ -234,8 +240,9 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
       .returning();
     await t.db.insert(claudeRuns).values({
       id: item.id,
+      itemId: item.id,
       kind: 'classification',
-      promptVersion: 'article-v1',
+      promptVersion: 'article-v2',
       trigger: 'scheduled',
       model: 'claude-haiku-5-5',
       fake: true,
@@ -247,6 +254,8 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
       articleApprovalId: approval!.id,
       matchedIssueId: issueId,
       matchedMarketId: market.id,
+      articleStage: 'unclear',
+      articleResultKnown: false,
       result: { categoryIds: [category.id] },
       startedAt: sql`statement_timestamp() - interval '4 minutes'`,
       finishedAt: sql`statement_timestamp() - interval '3 minutes'`,
@@ -369,7 +378,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
     ]);
   });
 
-  it.each(['closed', 'expired', 'private', 'grouped'] as const)(
+  it.each(['closed', 'expired'] as const)(
     'excludes a %s market even when both its title and its classification match',
     async (kind) => {
       const item = await article('기상 관측 위성 발사 일정');
@@ -381,13 +390,6 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
         scheduledOpenAt: new Date(now - 3_600_000),
         closeAt: new Date(now + (kind === 'expired' ? -60_000 : 3_600_000)),
       });
-      if (kind === 'private')
-        await t.asOwner("UPDATE markets SET visibility = 'group' WHERE id = $1", [market.id]);
-      if (kind === 'grouped')
-        await t.asOwner('UPDATE markets SET group_id = $1 WHERE id = $2', [
-          randomUUID(),
-          market.id,
-        ]);
       await classifiedReceipt(item, { sameQuestionMarketId: market.id });
       const issueId = await attachIssue(t.db, item, skipped);
       expect(await t.db.select().from(issueQuestionCandidates)).toEqual([]);
@@ -406,9 +408,6 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
     const issueId = await attachIssue(t.db, item, skipped);
     expect(await t.db.select().from(issueQuestionCandidates)).toMatchObject([
       { issueId, marketId: same.id, basis: 'title' },
-    ]);
-    expect(await t.db.transaction((tx) => matchingQuestions(tx, item))).toEqual([
-      { id: same.id, title: same.title },
     ]);
   });
 
@@ -449,6 +448,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
   });
 
   it('does not link different events by a shared deadline and generic YES rule', async () => {
+    const issueId = await attachIssue(t.db, await article('교육부 정례 브리핑'), skipped);
     const eventDeadline = new Date(Date.now() + 10 * 86_400_000);
     const question = { title: '교육부가 수능 연기를 공식 발표할까?', eventDeadline };
     for (const yesCondition of [
@@ -463,8 +463,10 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
         yesCondition,
       });
       expect(
-        await t.db.transaction((tx) => matchingQuestions(tx, { ...question, yesCondition })),
-      ).toEqual([]);
+        await t.db.transaction((tx) =>
+          rememberMatchingQuestions(tx, issueId, { ...question, yesCondition }),
+        ),
+      ).toBe(false);
     }
     const same = await createMarket(t.db, {
       eventDeadline,
@@ -473,9 +475,12 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
     });
     expect(
       await t.db.transaction((tx) =>
-        matchingQuestions(tx, { ...question, yesCondition: same.yesCondition }),
+        rememberMatchingQuestions(tx, issueId, { ...question, yesCondition: same.yesCondition }),
       ),
-    ).toEqual([{ id: same.id, title: same.title }]);
+    ).toBe(true);
+    expect(await t.db.select().from(issueQuestionCandidates)).toMatchObject([
+      { issueId, marketId: same.id, basis: 'condition' },
+    ]);
   });
 
   it('matches an identical YES condition only with the same event deadline', async () => {
@@ -503,18 +508,22 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
       yesCondition,
       eventDeadline,
     });
-    expect(
-      await t.db.transaction((tx) =>
-        matchingQuestions(tx, {
-          title: '한국은행이 금리를 3% 이상으로 정할까?',
-          yesCondition,
-          eventDeadline,
-        }),
-      ),
-    ).toEqual([{ id: paraphrase.id, title: paraphrase.title }]);
-    expect(await t.db.select().from(issueQuestionCandidates)).toMatchObject([
-      { issueId, marketId: same.id, basis: 'condition' },
-    ]);
+    const otherId = await attachIssue(t.db, await article('한국은행 정례 브리핑', 2), skipped);
+    await t.db.transaction((tx) =>
+      rememberMatchingQuestions(tx, otherId, {
+        title: '한국은행이 금리를 3% 이상으로 정할까?',
+        yesCondition,
+        eventDeadline,
+      }),
+    );
+    const linked = await t.db.select().from(issueQuestionCandidates);
+    expect(linked).toHaveLength(2);
+    expect(linked).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ issueId, marketId: same.id, basis: 'condition' }),
+        expect.objectContaining({ issueId: otherId, marketId: paraphrase.id, basis: 'condition' }),
+      ]),
+    );
     expect(await readIssueQueue(t.db, issueId)).toMatchObject([
       { stageReview: { sameQuestionMarketIds: [same.id] } },
     ]);
@@ -570,18 +579,20 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
   ] as const)(
     'recovers an expired %s receipt as %s with its run and source category',
     async (status, classification) => {
-      const item = await article('원문 보존 기간 만료');
       const category = await createCategory(t.db);
+      const item = await article('원문 보존 기간 만료', 1, { sourceCategoryId: category.id });
       const metered = status === 'invalid_response';
       const reserved = metered || status === 'running' || status === 'provider_error';
       await t.db.insert(claudeRuns).values({
         id: item.id,
+        itemId: item.id,
         kind: 'classification',
-        promptVersion: 'article-v1',
+        promptVersion: 'article-v2',
         trigger: 'scheduled',
         model: 'claude-haiku-5-5',
         fake: true,
         status,
+        failure: status === 'provider_error' ? 'timeout' : null,
         reservedUsdE7: reserved ? 1000n : 0n,
         costUsdE7: metered ? 300n : reserved ? null : 0n,
         inputTokens: metered ? 10 : null,
@@ -589,10 +600,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
         startedAt: sql`statement_timestamp() - interval '4 minutes'`,
         finishedAt: status === 'running' ? null : sql`statement_timestamp() - interval '3 minutes'`,
       });
-      const id = await attachIssue(t.db, item, {
-        classification: 'skipped_no_body',
-        categoryId: category.id,
-      });
+      const id = await attachIssue(t.db, item, { classification: 'skipped_no_body' });
       expect(await t.db.select().from(issueEvidence)).toMatchObject([
         {
           itemId: item.id,
@@ -610,12 +618,14 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
     const item = await article('기관별 공지 사항');
     await t.db.insert(claudeRuns).values({
       id: item.id,
+      itemId: item.id,
       kind: 'classification',
-      promptVersion: 'article-v1',
+      promptVersion: 'article-v2',
       trigger: 'scheduled',
       model: 'claude-haiku-5-5',
       fake: true,
       status: 'provider_error',
+      failure: 'timeout',
       reservedUsdE7: 1000n,
       startedAt: sql`statement_timestamp() - interval '1 minute'`,
       finishedAt: sql`statement_timestamp()`,
@@ -633,6 +643,83 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
         runId: item.id,
         approvalId: null,
       },
+    ]);
+  });
+
+  const failedRun = (item: Item, status: 'provider_error' | 'budget_blocked', hoursAgo: number) => {
+    const at = new Date(Date.now() - hoursAgo * 3_600_000);
+    const id = randomUUID();
+    return {
+      id,
+      itemId: item.id,
+      kind: 'classification' as const,
+      promptVersion: 'article-v2',
+      trigger: 'scheduled' as const,
+      model: 'claude-haiku-5-5' as const,
+      fake: true,
+      status,
+      ...(status === 'provider_error'
+        ? { failure: 'server' as const, reservedUsdE7: 1000n, costUsdE7: 0n }
+        : { reservedUsdE7: 0n, costUsdE7: 0n }),
+      startedAt: at,
+      finishedAt: at,
+    };
+  };
+
+  it.each([
+    ['provider_error', 'failed'],
+    ['budget_blocked', 'skipped_budget'],
+  ] as const)(
+    'lets a recent article wait after %s, but not one that is no longer sent',
+    async (status, classification) => {
+      const item = await article('부처 합동 발표 예고', 1, { collectedAt: new Date() });
+      const receipt = failedRun(item, status, 1);
+      await t.db.insert(claudeRuns).values(receipt);
+      const own = { classification, runId: receipt.id };
+      expect(await attach(t.db, item, own)).toBeUndefined();
+      expect(await attach(t.db, item, { classification: 'pending' })).toBeUndefined();
+      expect(await existingIssue(t.db, item.id)).toBeUndefined();
+      // The article left its feed. Its last receipt still says what happened.
+      await attachIssue(t.db, item, { classification: 'skipped_no_body' });
+      expect(await t.db.select().from(issueEvidence)).toMatchObject([
+        { classification, runId: receipt.id },
+      ]);
+
+      const old = await article('지난 주 안내', 1, {
+        collectedAt: new Date(Date.now() - 73 * 3_600_000),
+      });
+      const last = failedRun(old, status, 1);
+      await t.db.insert(claudeRuns).values(last);
+      await attachIssue(t.db, old, { classification, runId: last.id });
+    },
+  );
+
+  it('files an article after three failures of its own, not after failures of an outage', async () => {
+    const item = await article('부처 합동 발표 예고', 1, { collectedAt: new Date() });
+    await t.db.insert(claudeOutages).values({
+      fake: true,
+      cause: 'server',
+      startedAt: new Date(Date.now() - 5.5 * 3_600_000),
+      failedAt: new Date(Date.now() - 3.5 * 3_600_000),
+      waitMinutes: 60,
+      retryAt: new Date(Date.now() - 3 * 3_600_000),
+      endedAt: new Date(Date.now() - 2.5 * 3_600_000),
+    });
+    // Hours 5, 4 and 3 fall within the outage.
+    for (const hours of [7, 6, 5, 4, 3]) {
+      await t.db.insert(claudeRuns).values(failedRun(item, 'provider_error', hours));
+    }
+    expect(await readArticleReceipt(t.db, item.id)).toMatchObject({ retry: true, waits: true });
+    const last = failedRun(item, 'provider_error', 1);
+    await t.db.insert(claudeRuns).values(last);
+    expect(await readArticleReceipt(t.db, item.id)).toMatchObject({
+      id: last.id,
+      retry: false,
+      waits: false,
+    });
+    await attachIssue(t.db, item, { classification: 'pending' });
+    expect(await t.db.select().from(issueEvidence)).toMatchObject([
+      { classification: 'failed', runId: last.id },
     ]);
   });
 
@@ -691,7 +778,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
         evidence: [{ id: copy.id }, { id: first.id }],
       },
     ]);
-    expect(await issueEligibleForDraft(t.db, id)).toBe(false);
+    expect(await eligible(id)).toBe(false);
   });
 
   it('counts publishers crediting one wire once and keeps the grade 4 gate closed until promotion', async () => {
@@ -709,7 +796,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
       { title: first.title, grade: 4, reports: 2, independent: 1, eligible: false },
     ]);
     expect(JSON.stringify(queue)).not.toContain('현장 소식');
-    expect(await issueEligibleForDraft(t.db, id)).toBe(false);
+    expect(await eligible(id)).toBe(false);
     const { user } = await createUser(t.db, { role: 'admin' });
     await t.db.transaction(async (tx) => {
       await lockIssue(tx, id);
@@ -720,14 +807,14 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
     expect(await readIssueQueue(t.db, id)).toMatchObject([
       { grade: 4, promoted: true, eligible: true },
     ]);
-    expect(await issueEligibleForDraft(t.db, id)).toBe(true);
-    expect(await issueEligibleForDraft(t.db, randomUUID())).toBe(false);
+    expect(await eligible(id)).toBe(true);
+    expect(await eligible(randomUUID())).toBe(false);
   });
 
   it('automatically admits a second independent report and keeps the first title', async () => {
     const lead = await article('교육부 대학 입시 일정 발표');
     const id = await attachIssue(t.db, lead, skipped);
-    expect(await issueEligibleForDraft(t.db, id)).toBe(false);
+    expect(await eligible(id)).toBe(false);
     const followUp = await article('[종합] 교육부 대학 입시 일정 발표', 2);
     expect(await attachIssue(t.db, followUp, skipped)).toBe(id);
     expect(await readIssueQueue(t.db, id)).toMatchObject([
@@ -742,7 +829,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
         latestAt: followUp.collectedAt.toISOString(),
       },
     ]);
-    expect(await issueEligibleForDraft(t.db, id)).toBe(true);
+    expect(await eligible(id)).toBe(true);
     expect(await t.db.select().from(issuePromotions)).toEqual([]);
   });
 
@@ -796,7 +883,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
         evidence: [{ id: item.id, sourceName: item.sourceName }],
       },
     ]);
-    expect(await issueEligibleForDraft(t.db, id)).toBe(false);
+    expect(await eligible(id)).toBe(false);
     await attachIssue(t.db, await article('관련 기관 자료', 4), { ...skipped, issueId: id });
     expect(await readIssueQueue(t.db, id)).toMatchObject([
       {
@@ -812,22 +899,17 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
   it.each(['cancel', 'edit'] as const)(
     'rechecks overlapping events after %s without sharing the original body match',
     async (action) => {
-      const item = await article('학생 선발 요강');
-      const original = await eventFor(item);
-      const categoryId = original.categoryId;
+      const { id: categoryId } = await createCategory(t.db);
+      const item = await article('학생 선발 요강', 1, { sourceCategoryId: categoryId });
+      const original = await eventFor(item, { categoryId });
       // Same terms and category as the first event, but absent from the stored text.
-      await eventFor(item, { categoryId, startsAt: minutesLater(-1) });
+      await eventFor(item, { categoryId, endsAt: minutesLater(181) });
       const other = await eventFor(item, {
         categoryId,
-        startsAt: minutesLater(-2),
+        endsAt: minutesLater(182),
         keywords: [action === 'cancel' ? '학생 선발' : '짧은 요약'],
       });
-      const id = await attachIssue(
-        t.db,
-        item,
-        { ...skipped, categoryId },
-        '짧은 요약 이후의 정시 모집',
-      );
+      const id = await attachIssue(t.db, item, skipped, '짧은 요약 이후의 정시 모집');
       expect(await readIssueQueue(t.db)).toMatchObject([
         { id, calendarEventId: original.id, grade: 2, reports: 1, independent: 1 },
       ]);
@@ -846,7 +928,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
           evidence: [{ id: item.id }],
         },
       ]);
-      expect(await issueEligibleForDraft(t.db, id)).toBe(true);
+      expect(await eligible(id)).toBe(true);
       await t.db
         .update(calendarEvents)
         .set({ cancelledAt: new Date() })
@@ -862,15 +944,42 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
     },
   );
 
+  it('gives an article grade 2 before the event starts, whoever published it', async () => {
+    const ministry = await article('기관 일반 공지');
+    const event = await eventFor(ministry);
+    const wire = await article('정시 모집 앞두고 설명회');
+    expect(wire.publishedAt.getTime()).toBeLessThan(event.startsAt.getTime());
+    const id = await attachIssue(t.db, wire, skipped);
+    expect(await readIssueQueue(t.db, id)).toMatchObject([
+      { grade: 2, calendarEventId: event.id, eligible: true, urgent: true },
+    ]);
+    // A linked source publishes unrelated notices too.
+    const other = await attachIssue(t.db, ministry, skipped);
+    expect(await readIssueQueue(t.db, other)).toMatchObject([{ grade: 4, calendarEventId: null }]);
+  });
+
+  it('does not take a match by source alone for a match by text', async () => {
+    const item = await article('기관 일반 공지');
+    const event = await eventFor(item, { keywords: [] });
+    const id = await attachIssue(t.db, item, skipped);
+    expect(await t.db.select().from(issueEvidence)).toMatchObject([
+      { calendarEventId: event.id, calendarMatchKey: null },
+    ]);
+    expect(await eligible(id)).toBe(true);
+    const other = await article('다른 기관의 자료');
+    await t.db
+      .insert(calendarEventSources)
+      .values({ eventId: event.id, sourceId: other.sourceId! });
+    await t.db
+      .delete(calendarEventSources)
+      .where(eq(calendarEventSources.sourceId, item.sourceId!));
+    expect(await eligible(id)).toBe(false);
+  });
+
   it('matches publication time and a linked calendar keyword, then drops a cancelled event', async () => {
     const item = await article('대학교 발표 일정 변경', 90);
     const event = await eventFor(item);
-    const id = await attachIssue(
-      t.db,
-      item,
-      { ...skipped, categoryId: event.categoryId },
-      '정시 모집 계획',
-    );
+    const id = await attachIssue(t.db, item, skipped, '정시 모집 계획');
     expect(await readIssueQueue(t.db, id)).toMatchObject([
       {
         grade: 2,
@@ -880,7 +989,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
         urgent: true,
       },
     ]);
-    expect(await issueEligibleForDraft(t.db, id)).toBe(true);
+    expect(await eligible(id)).toBe(true);
     await t.db
       .update(calendarEvents)
       .set({ cancelledAt: new Date() })
@@ -893,7 +1002,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
         urgent: false,
       },
     ]);
-    expect(await issueEligibleForDraft(t.db, id)).toBe(false);
+    expect(await eligible(id)).toBe(false);
   });
 
   it('keeps a body-only match across cosmetic edits and rechecks changed terms against retained text', async () => {
@@ -911,25 +1020,30 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
       updatedAt: new Date(event.updatedAt.getTime() + 60_000),
       keywords: ['원서 접수', '정시   모집'],
     });
-    expect(await issueEligibleForDraft(t.db, id)).toBe(true);
+    expect(await eligible(id)).toBe(true);
 
     // A changed expression cannot reuse the old body match, even at the same timestamp.
     await edit({ keywords: ['최종 합격자 발표'] });
     expect(await readIssueQueue(t.db, id)).toMatchObject([
       { calendarEventId: null, grade: 4, eligible: false, urgent: false },
     ]);
-    expect(await issueEligibleForDraft(t.db, id)).toBe(false);
+    expect(await eligible(id)).toBe(false);
     await edit({ keywords: ['학생 선발'] });
-    expect(await issueEligibleForDraft(t.db, id)).toBe(true);
+    expect(await eligible(id)).toBe(true);
   });
 
   it.each(['category', 'source', 'window'] as const)(
-    'drops the calendar priority after an incompatible %s edit even when the headline still matches',
+    'drops the calendar priority after an incompatible %s edit',
     async (field) => {
-      const item = await article('정시 모집 요강 안내');
-      const event = await eventFor(item);
-      const id = await attachIssue(t.db, item, { ...skipped, categoryId: event.categoryId });
-      expect(await issueEligibleForDraft(t.db, id)).toBe(true);
+      const { id: categoryId } = await createCategory(t.db);
+      const item = await article('정시 모집 요강 안내', 1, { sourceCategoryId: categoryId });
+      const event = await eventFor(item, {
+        categoryId,
+        // A linked source is enough only without keywords.
+        ...(field === 'source' && { keywords: [] }),
+      });
+      const id = await attachIssue(t.db, item, skipped);
+      expect(await eligible(id)).toBe(true);
       const row = eq(calendarEvents.id, event.id);
       if (field === 'category') {
         const next = await createCategory(t.db);
@@ -946,13 +1060,13 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
       } else {
         await t.db
           .update(calendarEvents)
-          .set({ startsAt: minutesLater(1) })
+          .set({ respondFrom: minutesLater(1) })
           .where(row);
       }
       expect(await readIssueQueue(t.db, id)).toMatchObject([
         { calendarEventId: null, grade: 4, eligible: false, urgent: false },
       ]);
-      expect(await issueEligibleForDraft(t.db, id)).toBe(false);
+      expect(await eligible(id)).toBe(false);
     },
   );
 
@@ -981,11 +1095,8 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
           stageReview: { sameQuestionMarketIds: [market.id] },
         },
       ]);
-      expect(await issueEligibleForDraft(t.db, id)).toBe(true);
-      await t.db
-        .update(markets)
-        .set({ closeAt: new Date(now - 60_000) })
-        .where(eq(markets.id, market.id));
+      expect(await eligible(id)).toBe(true);
+      await updateMarketRules(t.db, market.id, { closeAt: new Date(now - 60_000) });
       expect(await readIssueQueue(t.db, id)).toMatchObject([
         {
           grade: 4,
@@ -999,7 +1110,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
       expect(await t.db.select().from(issueQuestionCandidates)).toMatchObject([
         { issueId: id, marketId: market.id, basis: 'title' },
       ]);
-      expect(await issueEligibleForDraft(t.db, id)).toBe(false);
+      expect(await eligible(id)).toBe(false);
       const other = await article('신규 버스 정류장 설치 안내');
       const second = await attachIssue(t.db, other, { ...skipped, marketId: market.id });
       expect(await readIssueQueue(t.db, second)).toMatchObject([{ marketId: null, grade: 4 }]);

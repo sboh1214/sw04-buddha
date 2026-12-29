@@ -47,9 +47,8 @@ import {
   setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { mintTestPairs } from './test/ledger.js';
 import { createTestPriceAlert } from './test/notifications.js';
-import { approveFillClassification, requestFillClassification } from './test/observation.js';
+import { classifyFill } from './test/observation.js';
 import {
   cancelTestOrder,
   createFillRecord,
@@ -62,9 +61,9 @@ import { waitForLockWaiter } from './test/wait.js';
 
 /*
  * 관심 시장 가격 변동 알림 (#146, ADR-0183; owner answers 146-1…146-16): the pure gates and
- * builders, the producer through the real intakes of both fill paths (`placeTestOrder` delivers
- * like the API's F1, `runMarketMakerCycle` is F2), the switch's own reads and writes, the races,
- * and the static pins of who builds the alerts and of the fill paths they ride on (ADR-0183 I-23).
+ * builders, the producer through the real intake (`placeTestOrder` delivers like the API), the
+ * switch's own reads and writes, the races, and the static pins of who builds the alerts and of the
+ * fill path they ride on (ADR-0183 I-23).
  */
 
 const HOUR = 3_600_000;
@@ -169,7 +168,7 @@ function functionText(source: string, name: string): string {
   return source.slice(start, source.indexOf('\n}\n', start) + 2);
 }
 
-describe('who builds the price alerts, and the fill paths they ride on (#146, static; ADR-0183 I-23)', () => {
+describe('who builds the price alerts, and the fill path they ride on (#146, static; ADR-0183 I-23)', () => {
   const files = sourceFiles();
   const callers = (name: string) =>
     files.filter((file) => callOf(name).test(codeOf(read(file)))).sort();
@@ -212,23 +211,13 @@ describe('who builds the price alerts, and the fill paths they ride on (#146, st
     expect(audience).toMatch(/NOT EXISTS/);
   });
 
-  it('(c) has F1 and F2 pass the intake’s notifications verbatim to their one createNotifications', () => {
-    const one = (file: string, argument: RegExp) => {
-      const code = codeOf(read(file));
-      expect(code.match(/\bcreateNotifications\(/g), file).toHaveLength(1);
-      expect(code, file).toMatch(argument);
-    };
-    one(
-      'apps/api/src/trades/order.service.ts',
-      /createNotifications\(tx,\s*placed\.notifications\)/,
-    );
-    one(
-      'packages/db/src/market-maker-cycle.ts',
-      /createNotifications\(\s*tx,\s*placed\.flatMap\(\(result\) => result\.notifications\),?\s*\)/,
-    );
+  it('(c) has the intake’s caller pass its notifications verbatim to its one createNotifications', () => {
+    const code = codeOf(read('apps/api/src/trades/order.service.ts'));
+    expect(code.match(/\bcreateNotifications\(/g)).toHaveLength(1);
+    expect(code).toMatch(/createNotifications\(tx,\s*placed\.notifications\)/);
   });
 
-  it('(d) runs both fill paths in the default READ COMMITTED: no isolation level set', () => {
+  it('(d) runs every intake in the default READ COMMITTED: no isolation level set', () => {
     for (const file of [
       'apps/api/src/trades/order.service.ts',
       'apps/worker/src/jobs/market-maker.ts',
@@ -239,10 +228,10 @@ describe('who builds the price alerts, and the fill paths they ride on (#146, st
     }
   });
 
-  it('(e) keeps F2 to one filling placement per transaction: the cycle returns after the first', () => {
-    expect(codeOf(read('packages/db/src/market-maker-cycle.ts'))).toMatch(
-      /if \(result\.fills\.length > 0\) return await finish\('ready', null\);/,
-    );
+  it('(e) keeps the bot’s cycle out of it: its orders only rest, and it notifies nobody', () => {
+    const cycle = codeOf(read('packages/db/src/market-maker-cycle.ts'));
+    expect(cycle).toMatch(/if \(result\.fills\.length > 0\) throw new Error\(/);
+    expect(cycle).not.toMatch(/\bcreateNotifications\(/);
   });
 });
 
@@ -553,11 +542,11 @@ describe.skipIf(!hasTestDb())('가격 변동 알림 against the test database (#
 
     it('reads the rule in one statement and the later reads only once the earlier gates passed', async () => {
       const m = await market();
-      const w = await member();
+      const [w, taker] = [await member(), await member()];
       await watch(w, m.id);
       const { fill } = await createFillRecord(t.db, {
         marketId: m.id,
-        incomingOwnerId: await member(),
+        incomingOwnerId: taker,
         restingOwnerId: await member(),
         priceCoin: 45,
       });
@@ -568,7 +557,7 @@ describe.skipIf(!hasTestDb())('가격 변동 알림 against the test database (#
         priceBefore: 40,
         lastFill: fill,
         lastPrice: 45,
-        requesterId: null,
+        requesterId: taker,
         registry: RELEASE_SETTINGS,
       };
       /** The statements `priceAlertInputs` makes, by the builder method that makes each. */
@@ -754,7 +743,6 @@ describe.skipIf(!hasTestDb())('가격 변동 알림 against the test database (#
       });
       expect(await placeTestOrder(t.db, { ownerId: poor, marketId: m.id })).toEqual({
         kind: 'closed',
-        why: 'intake',
       });
       expect(await alertsOf(w)).toHaveLength(1);
     });
@@ -860,19 +848,13 @@ describe.skipIf(!hasTestDb())('가격 변동 알림 against the test database (#
 
     it('keeps the price an abnormal-fill classification marks (#132, ADR-0131 결정 3)', async () => {
       await settings(5, 1);
-      const decider = (await createUser(t.db, { role: 'admin' })).user.id;
       const m = await market({ baseline: 40 });
       const [baselineFill] = await t.db.select().from(fills).where(eq(fills.marketId, m.id));
-      const request = await requestFillClassification(t.db, {
+      await classifyFill(t.db, {
         fillId: baselineFill!.id,
         marketId: m.id,
         action: 'mark',
-        askerId: adminId,
-      });
-      await approveFillClassification(t.db, {
-        approvalId: request.id,
-        marketId: m.id,
-        deciderId: decider,
+        adminId,
       });
       const w = await member();
       await watch(w, m.id);
@@ -933,7 +915,7 @@ describe.skipIf(!hasTestDb())('가격 변동 알림 against the test database (#
             slug: m.slug,
             at,
             intervalHours: 6,
-            requesterId: null,
+            requesterId: adminId,
           }),
         ),
       ).toEqual([fresh, old, elsewhere, otherType].sort());
@@ -1217,112 +1199,50 @@ describe.skipIf(!hasTestDb())('가격 변동 알림 against the test database (#
     });
   });
 
-  describe('the bot’s cycle (F2)', () => {
-    const SETTINGS = {
-      budgetCoin: 10_000n,
-      maxLossCoin: 5_000n,
-      b: 100_000,
-      levels: 3,
-      quantity: 10,
-      safetyTicks: 1,
-    };
-
-    /** An opened market with the bot, a fill a day ago at `baseline` and `priceBefore` now. */
-    const botMarket = async (baseline: number, priceBefore: number) => {
-      const { market: m } = await createOpenedMarket(t.db, { liquiditySettings: SETTINGS });
-      const [x, y] = [await member(), await member()];
+  describe('the bot’s cycle', () => {
+    it('posts and cancels quotes silently, and its filled quote moves the price for every watcher but the requester', async () => {
+      await settings(5, 6);
+      const { market: m } = await createOpenedMarket(t.db, {
+        liquiditySettings: {
+          budgetCoin: 10_000n,
+          maxLossCoin: 5_000n,
+          b: 100_000,
+          quantity: 10,
+          safetyTicks: 1,
+        },
+      });
       await createFillRecord(t.db, {
         marketId: m.id,
-        incomingOwnerId: x,
-        restingOwnerId: y,
-        priceCoin: baseline,
+        incomingOwnerId: await member(),
+        restingOwnerId: await member(),
+        priceCoin: 30,
         createdAt: hoursAgo(25),
       });
       await t.db
         .update(markets)
-        .set({ lastPrice: priceBefore, lastFillAt: hoursAgo(1) })
+        .set({ lastPrice: 30, lastFillAt: hoursAgo(1) })
         .where(eq(markets.id, m.id));
-      return m;
-    };
-    const run = (marketId: string) =>
-      t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
-
-    /** A's resting YES sell at 1, which the bot's first YES buy fills (a fill at YES 1). */
-    const sellToTheBot = async (marketId: string) => {
-      const [a, b] = [await member(), await member()];
-      await mintTestPairs(t.db, { marketId, yesHolderId: a, noHolderId: b, qty: 1 });
-      await placeTestOrder(t.db, {
-        marketId,
-        ownerId: a,
+      const [taker, w] = [await member(), await member()];
+      await watch(taker, m.id);
+      await watch(w, m.id);
+      const run = await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId: m.id }));
+      expect(run).toMatchObject({ outcome: 'ready' });
+      expect(await allAlerts()).toEqual([]);
+      const taken = await placeTestOrder(t.db, {
+        marketId: m.id,
+        ownerId: taker,
         outcome: 'YES',
-        side: 'sell',
-        limitPriceCoin: 1,
+        side: 'buy',
+        limitPriceCoin: 60,
         qty: 1,
       });
-      return a;
-    };
-
-    it('tells the opted-in watchers of a bot fill that moved the price, the filled member too (no requester), and names them', async () => {
-      await settings(5, 6);
-      const m = await botMarket(50, 50);
-      const a = await sellToTheBot(m.id);
-      const w = await member();
-      await watch(a, m.id);
-      await watch(w, m.id);
-      const result = await run(m.id);
-      if (result.outcome !== 'ready') throw new Error(`cycle: ${result.outcome}`);
-      expect(result.orders[0]!.fills.map((fill) => fill.yesPriceCoin)).toEqual([1]);
-      expect([...result.notifiedUserIds].sort()).toEqual([a, w].sort());
-      // The job's count is the fill notices' alone: A, not W (ADR-0183 결정 8).
-      expect(result.fillNotified).toBe(1);
-      for (const userId of [a, w]) {
-        expect(
-          (await alertsOf(userId)).map((row) => row.params),
-          userId,
-        ).toEqual([expect.objectContaining({ lastPrice: 1, change: -49 })]);
-      }
-      expect(await typesOf(a)).toEqual(['market_price_moved', 'order_filled']);
-    });
-
-    it('tells nobody of a bot fill at the price as it stood, and posts and cancels quotes silently', async () => {
-      await settings(5, 6);
-      const quiet = await botMarket(50, 50);
-      const w = await member();
-      await watch(w, quiet.id);
-      // Quotes only: no fill, no alert.
-      expect(await run(quiet.id)).toMatchObject({
-        outcome: 'ready',
-        notifiedUserIds: [],
-        fillNotified: 0,
-      });
-      const m = await botMarket(50, 1);
-      const a = await sellToTheBot(m.id);
-      await watch(a, m.id);
-      await watch(w, m.id);
-      const result = await run(m.id);
-      if (result.outcome !== 'ready') throw new Error(`cycle: ${result.outcome}`);
-      expect(result.orders[0]!.fills.map((fill) => fill.yesPriceCoin)).toEqual([1]);
-      // Only A's fill notice: the price stayed 1 (ADR-0183 I-8), −49 a day on.
-      expect(result.notifiedUserIds).toEqual([a]);
-      expect(result.fillNotified).toBe(1);
-      expect(await allAlerts()).toEqual([]);
-    });
-
-    it('counts only the fill notices that reached someone: a resting owner with 거래 off told of the price alone is not counted (ADR-0183 결정 8; #56)', async () => {
-      await settings(5, 6);
-      const m = await botMarket(50, 50);
-      const a = await sellToTheBot(m.id);
-      const w = await member();
-      await watch(a, m.id);
-      await watch(w, m.id);
-      await setNotificationCategory(t.db, a, 'trade', false);
-      const result = await run(m.id);
-      if (result.outcome !== 'ready') throw new Error(`cycle: ${result.outcome}`);
-      expect(result.orders[0]!.fills.map((fill) => fill.yesPriceCoin)).toEqual([1]);
-      // Both get the signal; neither is a fill notice's recipient.
-      expect([...result.notifiedUserIds].sort()).toEqual([a, w].sort());
-      expect(result.fillNotified).toBe(0);
-      expect(await typesOf(a)).toEqual(['market_price_moved']);
+      if (taken.kind !== 'placed') throw new Error(`the taker's order: ${taken.kind}`);
+      const lastPrice = taken.fills.at(-1)!.yesPriceCoin;
+      expect(lastPrice).toBeGreaterThan(50);
+      expect((await alertsOf(w)).map((row) => row.params)).toEqual([
+        expect.objectContaining({ lastPrice, change: lastPrice - 30 }),
+      ]);
+      expect(await alertsOf(taker)).toEqual([]);
     });
   });
 

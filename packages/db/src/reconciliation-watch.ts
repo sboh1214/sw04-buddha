@@ -46,8 +46,7 @@ const accountFindings = new Set<ReconciliationFinding['code']>([
 ]);
 
 // Classify only the differences that actually triggered this audit's
-// alert. A previous watch alone cannot reveal an intervening repair by an
-// older worker. Keep category names, not holder IDs or balances, here.
+// alert. Keep category names, not holder IDs or balances, here.
 export function freshAssetCategories(
   findings: readonly ReconciliationFinding[],
   collateralId?: number,
@@ -91,24 +90,20 @@ export async function marketWatch(
   const current = await readMakerWatch(tx, marketId, at);
   const prior = await readPriorMakerWatch(tx, marketId);
   // The same unmatched payout can first appear before SETTLING. Observe
-  // its immutable identity throughout, even when a legacy gap is suppressed.
+  // its immutable identity throughout.
   const settlement =
     earlyPayout || existing.some((f) => f.code === 'settlement_books')
       ? await readSettlementWatch(tx, marketId)
       : [];
-  const { active, baseline, known } = await watchAssets(
-    tx,
-    marketId,
-    [...existing, ...settlement],
-    prior,
-  );
-  const assets = [...new Set(active.map(watchSignature))].sort();
+  const found = await watchAssets(tx, marketId, [...existing, ...settlement]);
+  const known = new Set(prior?.assets);
+  const assets = [...new Set(found.map(watchSignature))].sort();
   // Keep every measured discrepancy, including the payout entry identity,
-  // even if the legacy hold carries only the first settlement error.
-  const watch = { ...current, assets, baseline, ...(settlement.length ? { settlement } : {}) };
+  // even if the audit's own finding carries only the first settlement error.
+  const watch = { ...current, assets, ...(settlement.length ? { settlement } : {}) };
   const fresh: Cause[] = [];
   const extra: ReconciliationFinding[] = [];
-  const freshAssets = active.filter((f) => !known.has(watchSignature(f)));
+  const freshAssets = found.filter((f) => !known.has(watchSignature(f)));
   if (freshAssets.length) fresh.push('asset_mismatch');
   // The credit's identity is independent of any aggregate collateral gap.
   if (earlyPayout)

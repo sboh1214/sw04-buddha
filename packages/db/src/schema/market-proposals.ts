@@ -17,9 +17,9 @@ import { markets } from './markets.js';
  * 시장 제안 (#77, ADR-0069 decision 4 #77): one row per proposal a member submitted, with the
  * operators' review of it. What was submitted never changes (no edits), the status moves only
  * along PROPOSAL_TRANSITIONS (@buddha/shared) — 접수 → 검토 → 채택·반려, 접수 → 반려, 접수 → 철회 —
- * and 채택, 반려 and 철회 are final; triggers (migration 0046) hold both whoever writes, and the
- * CHECKs below tie each status to the columns it fills. The operators' internal memo, and once
- * the market of a 채택 that had none, are what change after a decision.
+ * and 채택, 반려 and 철회 are final; the trigger `market_proposals_keep_record` holds both whoever
+ * writes, and the CHECKs below tie each status to the columns it fills. The operators' internal
+ * memo, and once the market of a 채택 that had none, are what change after a decision.
  *
  * - `phone_hash` is the keyed hash of the proposer's verified number when it proposed (HMAC under
  *   PHONE_HASH_KEY, apps/api identity/phone-hash.ts, ADR-0071): the pending and daily limits count

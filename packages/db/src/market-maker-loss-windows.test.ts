@@ -4,7 +4,6 @@ import { approveMarketMakerTrial } from './market-maker-trial.js';
 import {
   MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   MARKET_MAKER_PROTECTION_SETTINGS as settings,
-  BOT_ORDER_TTL_SECONDS_SETTING,
   bookDepth,
   quoteOrder,
 } from '@buddha/shared';
@@ -31,6 +30,7 @@ import {
   setSupplyCapStandards,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import { setBotQuoteTiming } from './test/market-maker.js';
 import {
   checkOrderInvariants,
   openOrderIntake,
@@ -66,12 +66,10 @@ describe.skipIf(!hasTestDb())('real-time holdings loss window (#419)', () => {
   });
   async function openMarket() {
     const { market } = await createOpenedMarket(t.db, {
-      m15Rules: true,
       liquiditySettings: {
         budgetCoin: 10_000n,
         maxLossCoin: 5000n,
         b: 10000,
-        levels: 3,
         quantity: 20,
         safetyTicks: 1,
       },
@@ -163,12 +161,11 @@ describe.skipIf(!hasTestDb())('real-time holdings loss window (#419)', () => {
             no: null,
           });
           expect(quoteOrder(book, { ...facts, now: at }, terms, null, risk)).toMatchObject({
-            kind: 'quoted',
-            figures: { filledQty: 4, filledAmountCoin: 200n },
+            filledQty: 4,
+            filledAmountCoin: 200n,
           });
           expect(quoteOrder(book, facts, { ...terms, outcome: 'NO' }, null, risk)).toMatchObject({
-            kind: 'quoted',
-            figures: { filledQty: 0 },
+            filledQty: 0,
           });
         },
         { isolationLevel: 'repeatable read', accessMode: 'read only' },
@@ -196,12 +193,7 @@ describe.skipIf(!hasTestDb())('real-time holdings loss window (#419)', () => {
   it('announces a book change even when protection only expires bot orders on an empty IOC', async () => {
     await set(settings.holdSeconds.key, 60);
     await fill('YES', 70);
-    await setReleaseSetting(t.db, {
-      adminId,
-      key: BOT_ORDER_TTL_SECONDS_SETTING.key,
-      status: 'approved',
-      value: 1,
-    });
+    await setBotQuoteTiming(t.db, adminId, 2);
     const quote = await placeTestOrder(t.db, { marketId, ownerId: bot, outcome: 'NO' });
     if (quote.kind !== 'placed' || !quote.order.expiresAt) throw new Error('expected timed quote');
     await t.db.execute(
@@ -252,7 +244,7 @@ describe.skipIf(!hasTestDb())('real-time holdings loss window (#419)', () => {
         adminId,
         baseVersion: 1,
         baseControlGeneration: '1',
-        incidentKey: detail!.operation!.incidentKey!,
+        incidentKey: detail!.operation.incidentKey!,
         reason: '누적 위험 재확인',
       }),
     );

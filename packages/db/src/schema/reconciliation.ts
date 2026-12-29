@@ -77,7 +77,8 @@ export const reconciliationHolds = pgTable(
     failureResultId: bigint({ mode: 'number' }).references(() => reconciliationResults.id, {
       onDelete: 'restrict',
     }),
-    legacyPauseId: uuid().references(() => marketPauses.id, { onDelete: 'restrict' }),
+    /** The ledger-failure pause this hold covers, while the pause is its evidence. */
+    pauseId: uuid().references(() => marketPauses.id, { onDelete: 'restrict' }),
     startedAt: timestampTz().notNull(),
     recoveredAt: timestampTz(),
   },
@@ -95,39 +96,30 @@ export const reconciliationHolds = pgTable(
     ),
     check(
       'reconciliation_holds_evidence_check',
-      sql`${t.failureResultId} IS NOT NULL OR ${t.legacyPauseId} IS NOT NULL`,
+      sql`${t.failureResultId} IS NOT NULL OR ${t.pauseId} IS NOT NULL`,
     ),
   ],
 );
 
-/** A recovery binds a fresh pass and another administrator's approval to exactly one hold. */
-export const reconciliationRecoveries = pgTable(
-  'reconciliation_recoveries',
-  {
-    id: uuid().primaryKey().defaultRandom(),
-    holdId: uuid()
-      .notNull()
-      .unique('reconciliation_recoveries_hold_unique')
-      .references(() => reconciliationHolds.id, { onDelete: 'restrict' }),
-    resultId: bigint({ mode: 'number' })
-      .notNull()
-      .references(() => reconciliationResults.id, { onDelete: 'restrict' }),
-    approvalId: uuid()
-      .notNull()
-      .unique('reconciliation_recoveries_approval_unique')
-      .references(() => approvalRequests.id, { onDelete: 'restrict' }),
-    legacyPauseId: uuid()
-      .unique('reconciliation_recoveries_pause_unique')
-      .references(() => marketPauses.id, { onDelete: 'restrict' }),
-    requestedBy: text()
-      .notNull()
-      .references(() => user.id, { onDelete: 'restrict' }),
-    approvedBy: text()
-      .notNull()
-      .references(() => user.id, { onDelete: 'restrict' }),
-    recoveredAt: timestampTz().notNull(),
-  },
-  (t) => [
-    check('reconciliation_recoveries_other_admin_check', sql`${t.requestedBy} <> ${t.approvedBy}`),
-  ],
-);
+/** A recovery binds a fresh pass and the approval of the admin who ran it to exactly one hold. */
+export const reconciliationRecoveries = pgTable('reconciliation_recoveries', {
+  id: uuid().primaryKey().defaultRandom(),
+  holdId: uuid()
+    .notNull()
+    .unique('reconciliation_recoveries_hold_unique')
+    .references(() => reconciliationHolds.id, { onDelete: 'restrict' }),
+  resultId: bigint({ mode: 'number' })
+    .notNull()
+    .references(() => reconciliationResults.id, { onDelete: 'restrict' }),
+  approvalId: uuid()
+    .notNull()
+    .unique('reconciliation_recoveries_approval_unique')
+    .references(() => approvalRequests.id, { onDelete: 'restrict' }),
+  pauseId: uuid()
+    .unique('reconciliation_recoveries_pause_unique')
+    .references(() => marketPauses.id, { onDelete: 'restrict' }),
+  recoveredBy: text()
+    .notNull()
+    .references(() => user.id, { onDelete: 'restrict' }),
+  recoveredAt: timestampTz().notNull(),
+});

@@ -1,14 +1,8 @@
-import { MAX_COIN_AMOUNT } from '@buddha/shared';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { MAX_COIN_AMOUNT, TREASURY_ISSUE_APPROVAL_KIND } from '@buddha/shared';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { findLedgerAccount, ledgerKeys, lockLedgerAccounts, recordLedgerEntry } from './ledger.js';
-import {
-  approvalRequests,
-  balances,
-  ledgerEntries,
-  profiles,
-  treasuryIssuances,
-} from './schema/index.js';
+import { approvalRequests, balances, profiles, treasuryIssuances } from './schema/index.js';
 import { clockTimestamp, lockAdminRoles } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -22,11 +16,31 @@ export class MintTreasuryError extends Error {
   }
 }
 
+/**
+ * The admin's issuance made under this request id, or null. Read it under the treasury's lock: two
+ * sends of one request then never both find nothing.
+ */
+export async function findTreasuryIssuance(
+  tx: Tx,
+  input: { issuedBy: string; requestId: string },
+): Promise<TreasuryIssuanceRow | null> {
+  const [row] = await tx
+    .select()
+    .from(treasuryIssuances)
+    .where(
+      and(
+        eq(treasuryIssuances.issuedBy, input.issuedBy),
+        eq(treasuryIssuances.requestId, input.requestId),
+      ),
+    );
+  return row ?? null;
+}
+
 /** Caller approves under roles → treasury assets → approval row, in this same transaction.
  * The stored payload is the only amount. The deferred DB binding independently rejects a raw
  * unapproved/mismatched mint. No limit setting, automatic refill or direct bucket adjustment.
  */
-export async function mintTreasury(tx: Tx, input: { approvalId: string }) {
+export async function mintTreasury(tx: Tx, input: { approvalId: string; requestId: string }) {
   await lockAdminRoles(tx, 'shared');
   await lockLedgerAccounts(tx, [{ kind: 'treasury' }]);
   const [approval] = await tx
@@ -36,25 +50,25 @@ export async function mintTreasury(tx: Tx, input: { approvalId: string }) {
     .for('update');
   if (!approval) throw new MintTreasuryError('not_found');
   if (
-    approval.kind !== 'treasury_issue' ||
+    approval.kind !== TREASURY_ISSUE_APPROVAL_KIND ||
     approval.targetType !== 'treasury' ||
     approval.targetId !== 'treasury' ||
     approval.status !== 'approved' ||
     !approval.decidedBy ||
-    approval.requestedBy === approval.decidedBy
+    approval.requestedBy !== approval.decidedBy
   )
     throw new MintTreasuryError('approval');
-  const admins = await tx
+  const [admin] = await tx
     .select({ id: profiles.userId })
     .from(profiles)
     .where(
       and(
-        inArray(profiles.userId, [approval.requestedBy, approval.decidedBy]),
+        eq(profiles.userId, approval.decidedBy),
         eq(profiles.role, 'admin'),
         isNull(profiles.closedAt),
       ),
     );
-  if (admins.length !== 2) throw new MintTreasuryError('approval');
+  if (!admin) throw new MintTreasuryError('approval');
   const raw = approval.payload?.['amountCoin'];
   if (typeof raw !== 'string' || !/^[1-9]\d{0,15}$/.test(raw))
     throw new MintTreasuryError('amount');
@@ -64,18 +78,6 @@ export async function mintTreasury(tx: Tx, input: { approvalId: string }) {
   if (!account) throw new Error('Locked treasury disappeared');
   const [balance] = await tx.select().from(balances).where(eq(balances.accountId, account.id));
   if (!balance) throw new Error('Locked treasury balance disappeared');
-  const [prior] = await tx
-    .select()
-    .from(treasuryIssuances)
-    .where(eq(treasuryIssuances.approvalId, input.approvalId));
-  if (prior) {
-    const [entry] = await tx
-      .select()
-      .from(ledgerEntries)
-      .where(eq(ledgerEntries.id, prior.ledgerEntryId));
-    if (!entry) throw new Error('Treasury issuance ledger disappeared');
-    return { outcome: 'duplicate' as const, issuance: prior, entry, balance };
-  }
   const { rows } = await tx.execute<{ actual: string; sum: string }>(
     sql`SELECT public.ledger_account_last_after(${account.id})::text AS actual,
       (SELECT coalesce(sum(CASE WHEN to_account_id=${account.id} THEN amount_coin ELSE -amount_coin END),0)::text
@@ -99,23 +101,19 @@ export async function mintTreasury(tx: Tx, input: { approvalId: string }) {
     idempotencyKey: ledgerKeys.approvalRequest(approval.id),
     at,
   });
-  if (result.outcome !== 'recorded') throw new Error('An unbound treasury mint already exists');
+  // One approval mints once.
+  if (result.outcome !== 'recorded') throw new MintTreasuryError('approval');
   const [issuance] = await tx
     .insert(treasuryIssuances)
     .values({
       approvalId: approval.id,
       amountCoin,
       ledgerEntryId: result.entry.id,
-      requestedBy: approval.requestedBy,
-      approvedBy: approval.decidedBy,
+      issuedBy: approval.decidedBy,
+      requestId: input.requestId,
       appliedTxid: sql`pg_current_xact_id()::text`,
       createdAt: at,
     })
     .returning();
-  return {
-    outcome: 'recorded' as const,
-    issuance: issuance!,
-    entry: result.entry,
-    balance: result.to!,
-  };
+  return { issuance: issuance!, entry: result.entry, balance: result.to! };
 }

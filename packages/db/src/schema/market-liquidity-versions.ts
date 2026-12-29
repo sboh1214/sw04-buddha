@@ -2,7 +2,6 @@ import { MAX_COIN_AMOUNT, ORDER_QTY_MAX } from '@buddha/shared';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
-  boolean,
   check,
   doublePrecision,
   foreignKey,
@@ -17,7 +16,7 @@ import { timestampTz } from './columns.js';
 import { liquidityPresetVersions } from './liquidity-presets.js';
 import { markets } from './markets.js';
 
-/** Immutable versions. After opening, only an approved control advances the current pointer. */
+/** Immutable versions. After opening, only a control advances the current pointer. */
 export const marketLiquidityVersions = pgTable(
   'market_liquidity_versions',
   {
@@ -25,37 +24,25 @@ export const marketLiquidityVersions = pgTable(
       .notNull()
       .references(() => markets.id, { onDelete: 'restrict' }),
     version: integer().notNull(),
-    /** #427. Absent on legacy versions and their live control descendants. */
-    presetId: uuid(),
-    presetVersion: integer(),
+    /** #427. The preset revision these values were chosen from. A control's version keeps it. */
+    presetId: uuid().notNull(),
+    presetVersion: integer().notNull(),
     budgetCoin: bigint({ mode: 'bigint' }).notNull(),
     maxLossCoin: bigint({ mode: 'bigint' }).notNull(),
     b: doublePrecision().notNull(),
-    levels: bigint({ mode: 'number' }).notNull(),
     quantity: integer().notNull(),
     safetyTicks: bigint({ mode: 'number' }).notNull(),
     /**
-     * 'M15 운영 규칙' 표시 (#410, ADR-0232): the market runs the per-market and per-quote market
-     * maker and realtime rules of M15 (N07 — `runsM15Rules` of @buddha/shared asks). An admin
-     * chooses it with a new version on a draft or in review. Every subsequent control keeps the
-     * current marker, including settings changes during a trading pause (#426). False on
-     * every version before 0097 — production's 547 demo markets' among them (M15-Q6) — with no
-     * backfill.
-     */
-    m15Rules: boolean().notNull().default(false),
-    /**
      * 공급 상한 (#411, ADR-0235; M15-D19·D20): risk-increasing and risk-decreasing contracts per
-     * side (`planCappedBotQuotes` of @buddha/shared), both or neither, only on a marked version.
-     * `setMarketLiquidity` copies both caps from the selected preset (#427) as
-     * they stand when an admin saves a marked version, and none while either is 미정 (M15-D6).
-     * After opening, only an explicit settings approval can replace the pair (#426, 0123).
-     * No backfill for versions before 0099.
+     * side (`planCappedBotQuotes` of @buddha/shared). `setMarketLiquidity` copies both caps from
+     * the selected preset (#427) and refuses a preset that lacks one. After opening, only an
+     * explicit settings control can replace the pair (#426).
      */
-    supplyIncreaseCap: integer(),
-    supplyDecreaseCap: integer(),
+    supplyIncreaseCap: integer().notNull(),
+    supplyDecreaseCap: integer().notNull(),
     /** #420. One trial approval's total increasing supply, independent of the
-     * two directional caps. Null on legacy versions. An active trial keeps its approved limit. */
-    trialCap: integer(),
+     * two directional caps. An active trial keeps its approved limit. */
+    trialCap: integer().notNull(),
     reason: text().notNull(),
     createdBy: text()
       .notNull()
@@ -69,10 +56,6 @@ export const marketLiquidityVersions = pgTable(
       foreignColumns: [liquidityPresetVersions.id, liquidityPresetVersions.version],
       name: 'market_liquidity_versions_preset_fk',
     }).onDelete('restrict'),
-    check(
-      'market_liquidity_versions_preset_check',
-      sql`(${t.presetId} IS NULL) = (${t.presetVersion} IS NULL)`,
-    ),
     check('market_liquidity_versions_version_check', sql`${t.version} >= 1`),
     check(
       'market_liquidity_versions_coin_check',
@@ -84,15 +67,15 @@ export const marketLiquidityVersions = pgTable(
     ),
     check(
       'market_liquidity_versions_ladder_check',
-      sql`${t.levels} BETWEEN 1 AND 9007199254740991 AND ${t.quantity} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))} AND ${t.safetyTicks} BETWEEN 0 AND 9007199254740991`,
+      sql`${t.quantity} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))} AND ${t.safetyTicks} BETWEEN 0 AND 9007199254740991`,
     ),
     check(
       'market_liquidity_versions_supply_caps_check',
-      sql`(${t.supplyIncreaseCap} IS NULL AND ${t.supplyDecreaseCap} IS NULL) OR (${t.m15Rules} AND ${t.supplyIncreaseCap} IS NOT NULL AND ${t.supplyDecreaseCap} IS NOT NULL AND ${t.supplyIncreaseCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))} AND ${t.supplyDecreaseCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))})`,
+      sql`${t.supplyIncreaseCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))} AND ${t.supplyDecreaseCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))}`,
     ),
     check(
       'market_liquidity_versions_trial_cap_check',
-      sql`${t.trialCap} IS NULL OR (${t.m15Rules} AND ${t.trialCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))})`,
+      sql`${t.trialCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))}`,
     ),
     check(
       'market_liquidity_versions_reason_check',

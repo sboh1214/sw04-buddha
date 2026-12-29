@@ -30,7 +30,6 @@ async function countOpeningHolds(tx: Tx, at: Date) {
       scheduledOpenAt: markets.scheduledOpenAt,
       closeAt: markets.closeAt,
       statusEventAt: marketEvents.createdAt,
-      version: markets.currentLiquidityVersion,
     })
     .from(markets)
     .leftJoin(marketEvents, eq(marketEvents.id, markets.statusEventId))
@@ -49,7 +48,8 @@ async function countOpeningHolds(tx: Tx, at: Date) {
           scheduledOpenAt: row.scheduledOpenAt,
           closeAt: row.closeAt,
           statusEventAt: row.statusEventAt,
-          liquidityConfigured: row.version !== null,
+          // Only whether it is held is counted, not which settings hold it.
+          settingKeys: [],
           knownResultHoldActive: holds.has(row.id),
           attempt: attempts.get(row.id) ?? null,
         },

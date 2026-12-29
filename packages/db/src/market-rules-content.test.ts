@@ -23,6 +23,7 @@ import {
 import {
   createMarket,
   createOpenedMarket,
+  updateMarketRules,
   createRuleSupplement,
   createSupplementRequest,
   createSupplementedMarket,
@@ -118,7 +119,24 @@ describe.skipIf(!hasTestDb())('rule versions (#80, docker test profile)', () => 
     });
 
     it('keeps blank items blank, and throws for a market that does not exist', async () => {
-      const market = await createMarket(t.db, { blankRuleItems: true, blankTimes: true });
+      const market = await createMarket(t.db, {
+        status: 'draft',
+        description: null,
+        backgroundLinks: [],
+        yesExplanation: '',
+        noExplanation: '',
+        yesCondition: '',
+        noCondition: '',
+        eventDeadline: null,
+        primarySource: null,
+        fallbackCondition: '',
+        judgementAsOf: '',
+        longDelayDays: null,
+        delayHandling: '',
+        scheduledOpenAt: null,
+        scheduledJudgementAt: null,
+        judgementTimeZone: null,
+      });
       expect(await readRuleContent(t.db, market.id)).toEqual({
         title: market.title,
         description: null,
@@ -203,20 +221,20 @@ describe.skipIf(!hasTestDb())('rule versions (#80, docker test profile)', () => 
       await expect(insert(1, false)).rejects.toSatisfy((error) => sqlState(error) === '23505');
       expect(await versionsOf(market.id)).toHaveLength(1);
 
-      // A market at v2 with no v1 (written outside the open): nothing to compare with.
-      const bare = await createMarket(t.db);
-      await t.db.update(markets).set({ ruleVersion: 2 }).where(eq(markets.id, bare.id));
+      // A market moved past the version its rows reach: nothing to compare with.
+      const skipped = await createMarket(t.db);
+      await updateMarketRules(t.db, skipped.id, { ruleVersion: 3 });
       await expect(
         t.db.transaction((tx) =>
           insertRuleVersion(tx, {
-            marketId: bare.id,
-            version: 2,
+            marketId: skipped.id,
+            version: 3,
             createdAt: new Date(),
             createdBy: approver.id,
             supplement,
           }),
         ),
-      ).rejects.toThrow(`Market ${bare.id} has no rule version 1`);
+      ).rejects.toThrow(`Market ${skipped.id} has no rule version 2`);
     });
 
     it('records the full text read back and the items changed from the version before', async () => {
@@ -348,7 +366,7 @@ describe.skipIf(!hasTestDb())('rule versions (#80, docker test profile)', () => 
       expect(stale.payload).toMatchObject({ baseVersion: 7 });
 
       // Not on a market with no version, and not with a change no supplement makes.
-      const unversioned = await createMarket(t.db);
+      const unversioned = await createMarket(t.db, { status: 'scheduled' });
       await expect(createSupplementRequest(t.db, { marketId: unversioned.id })).rejects.toThrow(
         'the market has no rule version',
       );
@@ -384,7 +402,7 @@ describe.skipIf(!hasTestDb())('rule versions (#80, docker test profile)', () => 
         settlementImpact: '판정 기준이 같다',
         approvalReason: '확인함',
       });
-      // The request, approved by the other admin a millisecond after it was made.
+      // The request, approved a millisecond after it was made.
       expect(request).toMatchObject({
         kind: MARKET_SUPPLEMENT_APPROVAL_KIND,
         targetId: market.id,
@@ -462,21 +480,13 @@ describe.skipIf(!hasTestDb())('rule versions (#80, docker test profile)', () => 
 
     it('createRuleSupplement throws, writing nothing, where the route would refuse', async () => {
       const { market } = await createOpenedMarket(t.db);
-      const { user: admin } = await createUser(t.db, { role: 'admin' });
       const count = async () => (await t.db.select().from(approvalRequests)).length;
       const requests = await count();
-      await expect(
-        createRuleSupplement(t.db, {
-          marketId: market.id,
-          requestedBy: admin.id,
-          approvedBy: admin.id,
-        }),
-      ).rejects.toThrow('the requester never approves the supplement');
       // A change to what the market already says: no version, and the request is not left behind.
       await expect(
         createRuleSupplement(t.db, { marketId: market.id, changes: { title: market.title } }),
       ).rejects.toThrow('changes nothing');
-      const unversioned = await createMarket(t.db);
+      const unversioned = await createMarket(t.db, { status: 'scheduled' });
       await expect(createRuleSupplement(t.db, { marketId: unversioned.id })).rejects.toThrow(
         'the market has no rule version',
       );

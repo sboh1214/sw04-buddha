@@ -10,10 +10,10 @@ import {
   type MarketJudgementCorrectedPayload,
   type MarketJudgementRequestPayload,
   type MarketProvisionalPayload,
-  type MarketResolvedByDeadlinePayload,
+  type MarketResolvedPayload,
   type MarketResult,
 } from '@buddha/shared';
-import { and, asc, desc, eq, lte, not, sql } from 'drizzle-orm';
+import { and, asc, eq, lte, not, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import {
   closeDisputesForCorrection,
@@ -46,8 +46,8 @@ type Reader = Pick<NodePgDatabase<typeof schema>, 'select'>;
 /*
  * 판정 (#152, ADR-0103; ADR-0093 decision 1 #173 items 1·5·9, decision 3 the #152 rows): the one
  * place each edge of the judgement is taken, as the open is `openScheduledMarket`'s and the pause
- * `pauseMarket`'s — `approveMarketJudgement` (CLOSED → PROVISIONAL, an admin other than the
- * registrant approving a `market_judgement` request; the API's), `correctMarketJudgement` (판정
+ * `pauseMarket`'s — `approveMarketJudgement` (CLOSED → PROVISIONAL, an admin approving
+ * a `market_judgement` request, the registrant included; the API's), `correctMarketJudgement` (판정
  * 정정: a PROVISIONAL market's next version, the same approval of a request whose `correction` is
  * set; #176, ADR-0105) and `resolveProvisionalMarket` (PROVISIONAL → RESOLVED once the dispute
  * deadline has passed with nothing held; the worker's `market.resolve` alone — after #175's last
@@ -85,7 +85,7 @@ export interface ApproveMarketJudgementInput {
   >;
   /** The DB clock read after the locks: what is judged, the publication's instant. */
   now: Date;
-  /** The approving admin — never the registrant (throws) — the event's actor. */
+  /** The approving admin, who may be the registrant: the event's actor. */
   approverId: string;
   /**
    * Whether the approver confirmed the NO condition's event deadline (decision 3 '등록 시점').
@@ -113,13 +113,12 @@ type JudgementRequest = ApproveMarketJudgementInput['request'];
 
 /**
  * A `market_judgement` request's registration (its frozen payload), checked as an approval reads
- * it: a request of another kind or market, an approval by its registrant (decision 3 '역할') and a
- * payload the shared schema refuses each throw — the API refuses the two first, so a caller's bug.
+ * it: a request of another kind or market and a payload the shared schema refuses each throw — the
+ * API refuses the first, so a caller's bug.
  */
 function registrationOf(
   market: { id: string },
   request: JudgementRequest,
-  approverId: string,
 ): MarketJudgementRequestPayload {
   if (
     request.kind !== MARKET_JUDGEMENT_APPROVAL_KIND ||
@@ -127,9 +126,6 @@ function registrationOf(
     request.targetId !== market.id
   ) {
     throw new Error(`Request ${request.id} is no judgement of market ${market.id}`);
-  }
-  if (approverId === request.requestedBy) {
-    throw new Error('A judgement is approved by an admin other than its registrant');
   }
   return marketJudgementRequestPayloadSchema.parse(request.payload);
 }
@@ -153,7 +149,8 @@ function approvalConfirmation(
         `followed ${String(registration.ruleVersion)}`,
     );
   }
-  const early = isBeforeScheduledJudgement(market.scheduledJudgementAt, now.getTime());
+  // `markets_approved_terms_check`: a market past its approval has a scheduled judgement.
+  const early = isBeforeScheduledJudgement(market.scheduledJudgementAt!, now.getTime());
   if (early && !eventDeadlineConfirmed) {
     throw new Error('A judgement approved before its scheduled time confirms the event deadline');
   }
@@ -220,16 +217,15 @@ async function insertJudgement(tx: Executor, row: JudgementRowInput): Promise<Ma
 }
 
 /**
- * CLOSED → PROVISIONAL (#152; ADR-0093 decision 1 #173 items 1·5·9 — '별도 검토자가 판정을 승인할
- * 때'), in the approval's transaction: it publishes a CLOSED market's judgement and fixes its
- * dispute deadline; a market not CLOSED is left as it was (`not_closed`). VOID goes the same way
- * (#173 item 9). Refused at the API first, so a caller's bug here, each throws before anything is
- * written: a request of another kind or market, an approval by its registrant (decision 3 '역할'),
- * a payload the shared schema refuses, a correction's (`correctMarketJudgement` approves those:
- * the payload's `correction` tells them apart, never the status — #176), a window out of range, a
- * rule version that moved since the registration (nothing moves it after the close: ADR-0101
- * takes no supplement then — C5), and an approval before the scheduled judgement without the
- * event deadline confirmed.
+ * CLOSED → PROVISIONAL (#152; ADR-0093 decision 1 #173 items 1·5·9), in the approval's transaction:
+ * it publishes a CLOSED market's judgement and fixes its dispute deadline; a market not CLOSED is
+ * left as it was (`not_closed`). VOID goes the same way (#173 item 9). Refused at the API first, so
+ * a caller's bug here, each throws before anything is written: a conflict of the approver or the
+ * registrant on the market (MarketConflictError), a request of another kind or market, a payload
+ * the shared schema refuses, a correction's (`correctMarketJudgement` approves those: the payload's
+ * `correction` tells them apart, never the status — #176), a window out of range, a rule version
+ * that moved since the registration (nothing moves it after the close: ADR-0101 takes no supplement
+ * then — C5), and an approval before the scheduled judgement without the event deadline confirmed.
  *
  * `transitionMarket`'s `provisional` event — from `closed`, to `provisional`, the approver, payload
  * `{version, result, approvalId, requestedBy, disputeDeadline}` (MarketProvisionalPayload) at
@@ -249,7 +245,7 @@ export async function approveMarketJudgement(
 ): Promise<ApproveMarketJudgementResult> {
   const { market, request, now, approverId, disputeWindowMinutes } = input;
   await assertNoMarketConflict(tx, market.id, [approverId, request.requestedBy]);
-  const registration = registrationOf(market, request, approverId);
+  const registration = registrationOf(market, request);
   if (registration.correction !== null) {
     throw new Error(`Request ${request.id} is a correction: correctMarketJudgement approves it`);
   }
@@ -324,7 +320,7 @@ export interface CorrectMarketJudgementInput {
   request: JudgementRequest;
   /** The DB clock read after the locks: what is judged, the new version's publication. */
   now: Date;
-  /** The approving admin — never the registrant (throws) — the event's actor. */
+  /** The approving admin, who may be the registrant: the event's actor. */
   approverId: string;
   /** As `approveMarketJudgement`'s: required true before the scheduled judgement. */
   eventDeadlineConfirmed: boolean;
@@ -352,16 +348,16 @@ export type CorrectMarketJudgementResult =
 
 /**
  * 판정 정정 (#176, ADR-0105; ADR-0093 decision 1 #173 items 2·5·8, decision 3 '#176 정정 대기'), in
- * the approval's transaction: an admin other than the registrant approves a correction of a
- * PROVISIONAL market's current version, which makes the next version — the status unchanged (no
+ * the approval's transaction: an admin approves a correction of a PROVISIONAL market's current
+ * version, which makes the next version — the status unchanged (no
  * PROVISIONAL → PROVISIONAL transition: `transitionMarket` is not used). A market not PROVISIONAL
  * (`not_provisional`) or no longer at the correction's base version (`stale`) is left as it was.
  * Refused at the API first, so a caller's bug here, each throws before anything is written: a
- * request of another kind or market, an approval by its registrant, a payload the shared schema
- * refuses, a first judgement's (`approveMarketJudgement`'s), a 정정 사유 out of approvalReasonSchema,
- * a rule version that moved since the registration, an approval before the scheduled judgement
- * without the event deadline confirmed (as a first judgement's, decision 3 '등록 시점'), and a base
- * version with no judgement row.
+ * conflict of the approver or the registrant on the market (MarketConflictError), a request of
+ * another kind or market, a payload the shared schema refuses, a first judgement's
+ * (`approveMarketJudgement`'s), a 정정 사유 out of approvalReasonSchema, a rule version that moved
+ * since the registration, an approval before the scheduled judgement without the event deadline
+ * confirmed (as a first judgement's, decision 3 '등록 시점'), and a base version with no judgement row.
  *
  * In one go, in this order: (1) the base version's pending disputes closed as 정정으로 종결 at
  * `now` (`closeDisputesForCorrection`, before the version moves — ADR-0104 결과 5; the accepted
@@ -386,7 +382,7 @@ export async function correctMarketJudgement(
 ): Promise<CorrectMarketJudgementResult> {
   const { market, request, now, approverId } = input;
   await assertNoMarketConflict(tx, market.id, [approverId, request.requestedBy]);
-  const registration = registrationOf(market, request, approverId);
+  const registration = registrationOf(market, request);
   const { correction } = registration;
   if (correction === null) {
     throw new Error(`Request ${request.id} is a first judgement: approveMarketJudgement takes it`);
@@ -553,13 +549,12 @@ export type ResolveProvisionalMarketResult =
  * correction it confirms the current version, by its own deadline.
  *
  * `transitionMarket`'s `resolved` event — from `provisional`, to `resolved`, no actor, payload
- * `{version, result, source: 'deadline'}` (MarketResolvedByDeadlinePayload: the judgement version
+ * `{version, result, source: 'deadline'}` (MarketResolvedPayload: the judgement version
  * confirmed, `markets.judgement_version`, and its result) at `now` — with `resolved_at` `now` (the
  * 확정 시각 theme results read, ADR-0095 결과 5), then one `pending` `market_settlement_steps` row
- * per SETTLEMENT_STEPS step, so the step table never lags the status (ADR-0046 D5; the API's
- * interim judgement wrote them before #152). A VOID is confirmed too; its payout fails loudly in
- * SETTLING until #126 (ADR-0095 8-5). The caller registers `market.finalize` after COMMIT
- * (`marketFinalizeJobId(marketId, now)`): RESOLVED → SETTLING is the finalize's own transaction.
+ * per SETTLEMENT_STEPS step, so the step table never lags the status (ADR-0046 D5), a VOID's
+ * too. The caller registers `market.finalize` after COMMIT (`marketFinalizeJobId(marketId, now)`):
+ * RESOLVED → SETTLING is the finalize's own transaction.
  */
 export async function resolveProvisionalMarket(
   tx: Executor,
@@ -569,7 +564,7 @@ export async function resolveProvisionalMarket(
   if (!market) return { resolved: false, reason: 'not_found' };
   if (market.status !== 'provisional') return { resolved: false, reason: 'not_provisional' };
   const { disputeDeadline, judgementVersion, resolvedResult } = market;
-  // markets_provisional_check holds all three on a PROVISIONAL market.
+  // markets_judged_check holds all three on a PROVISIONAL market.
   if (disputeDeadline === null || judgementVersion === null || resolvedResult === null) {
     throw new Error(`Market ${marketId} is provisional without its judgement`);
   }
@@ -577,7 +572,7 @@ export async function resolveProvisionalMarket(
   // Under the market lock every dispute writer takes, so no dispute lands or ends meanwhile.
   if (await confirmationHold(tx, market)) return { resolved: false, reason: 'held' };
 
-  const payload: MarketResolvedByDeadlinePayload = {
+  const payload: MarketResolvedPayload = {
     version: judgementVersion,
     result: resolvedResult,
     source: 'deadline',
@@ -621,11 +616,10 @@ export async function resolveProvisionalMarket(
  * their current version pending or accepted (#175) and no correction waiting (#176;
  * `marketConfirmationHeld`) — the earliest deadline first, at most `limit` (MARKET_SCAN_BATCH_MAX
  * by default): so a held market takes no slot of a batch, and one whose hold cleared after its
- * deadline is confirmed within the minute. Served by `markets_provisional_dispute_deadline_idx`
- * (migration 0055), each market's hold read in `market_disputes_holding_idx` (0056) and an index
- * of `approval_requests` (`marketConfirmationHeld`). A plain read: `resolveProvisionalMarket`
- * re-checks everything under the lock. The query itself, not run, so the schema test reads its
- * plan.
+ * deadline is confirmed within the minute. Served by `markets_provisional_dispute_deadline_idx`,
+ * each market's hold read in `market_disputes_holding_idx` and an index of `approval_requests`
+ * (`marketConfirmationHeld`). A plain read: `resolveProvisionalMarket` re-checks everything under
+ * the lock. The query itself, not run, so the schema test reads its plan.
  */
 export function dueProvisionalMarkets(executor: Reader, limit: number = MARKET_SCAN_BATCH_MAX) {
   return executor
@@ -643,25 +637,8 @@ export function dueProvisionalMarkets(executor: Reader, limit: number = MARKET_S
 }
 
 /**
- * Every judgement of a market, the newest version first — the current one and those corrections
- * replaced (#176's 판정 버전 이력), each as it was published, with its 정정 사유: the admin detail's
- * record, and #24's public one (without the two accounts). Empty until one is approved, and for a
- * market judged by the interim route before #152 (D4).
- */
-export async function readMarketJudgements(
-  executor: Reader,
-  marketId: string,
-): Promise<MarketJudgementRow[]> {
-  return executor
-    .select()
-    .from(marketJudgements)
-    .where(eq(marketJudgements.marketId, marketId))
-    .orderBy(desc(marketJudgements.version));
-}
-
-/**
  * The market's current judgement — the one `markets.judgement_version` names — or null when it
- * has none (not judged yet, or judged by the interim route before #152).
+ * has none yet.
  */
 export async function currentMarketJudgement(
   executor: Reader,

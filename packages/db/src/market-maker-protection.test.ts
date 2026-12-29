@@ -1,4 +1,4 @@
-import { BOT_ORDER_TTL_SECONDS_SETTING, bookDepth, quoteOrder } from '@buddha/shared';
+import { bookDepth, quoteOrder, type MarketMakerProtectionReason } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
@@ -21,13 +21,9 @@ import {
   reconciliationHolds,
   reconciliationResults,
 } from './schema/index.js';
-import {
-  createOpenedMarket,
-  createUser,
-  setReleaseSetting,
-  setSupplyCapStandards,
-} from './test/factories.js';
+import { createOpenedMarket, createUser, setSupplyCapStandards } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import { setBotQuoteTiming, testProtectionSignal } from './test/market-maker.js';
 import {
   checkMarketStats,
   checkOrderInvariants,
@@ -42,7 +38,6 @@ const liquiditySettings = {
   budgetCoin: 10_000n,
   maxLossCoin: 5_000n,
   b: 10_000,
-  levels: 3,
   quantity: 20,
   safetyTicks: 1,
 };
@@ -70,19 +65,19 @@ describe.skipIf(!hasTestDb())('market maker protection (#417)', () => {
     if (result.kind !== 'ready') throw new Error(result.reason);
     return result;
   }
-  async function opened(m15Rules = true) {
-    const { market } = await createOpenedMarket(t.db, { m15Rules, liquiditySettings });
+  async function opened() {
+    const { market } = await createOpenedMarket(t.db, { liquiditySettings });
     return { marketId: market.id, ownerId: (await risk(market.id)).ownerId };
   }
   async function signal(
     marketId: string,
-    reason: Signal['reason'] = 'directional_flow',
+    reason: MarketMakerProtectionReason = 'directional_flow',
   ): Promise<Signal> {
     const row = await readMarketMakerRuntime(t.db, marketId);
     if (!row) throw new Error('Expected an allocated runtime');
     return {
       marketId,
-      reason,
+      signal: testProtectionSignal(reason),
       controlGeneration: row.controlGeneration,
       liquidityVersion: row.lastConfigVersion,
     };
@@ -146,7 +141,10 @@ describe.skipIf(!hasTestDb())('market maker protection (#417)', () => {
     expect(result.bookChanged).toBe(true);
     expect(result.cancelledOrderIds.slice().sort()).toEqual([risky, tail].sort());
     const after = await state(marketId);
-    expect(after.events).toMatchObject([{ ...input, state: 'protected' }]);
+    // The event keeps what caused it, next to the version and the generation it saw.
+    expect(after.events).toMatchObject([
+      { ...input, reason: 'directional_flow', state: 'protected' },
+    ]);
     expect(after.runtime).toMatchObject({ desiredEnabled: true, generation: result.generation });
     expect(result.generation).toBeGreaterThan(before.runtime!.generation);
     expect(after.risk.book).toEqual(before.risk.book);
@@ -207,17 +205,19 @@ describe.skipIf(!hasTestDb())('market maker protection (#417)', () => {
     const results = await Promise.all([enter(input), enter(input)]);
     expect(results.map((r) => r.outcome).sort()).toEqual(['entered', 'unchanged']);
     expect(results).toContainEqual({ outcome: 'unchanged', reason: 'protected' });
-    expect(await events(marketId)).toMatchObject([{ ...input, state: 'protected' }]);
+    expect(await events(marketId)).toMatchObject([
+      { ...input, reason: 'cumulative_risk', state: 'protected' },
+    ]);
     expect(await readLiveBook(t.db, marketId)).toEqual([]);
     expect(await cycle(marketId)).toMatchObject({ outcome: 'ready', orders: [] });
     expect((await risk(marketId)).liveOrders).toEqual([]);
     await invariants();
   });
 
-  it.each(['unmarked', 'inactive', 'not_trading', 'ledger_hold'] as const)(
+  it.each(['inactive', 'not_trading', 'ledger_hold'] as const)(
     'does not touch existing orders or dirty the runtime when entry is refused: %s',
     async (reason) => {
-      const { marketId } = await opened(reason !== 'unmarked');
+      const { marketId } = await opened();
       await cycle(marketId);
       const input = await signal(marketId);
       if (reason === 'not_trading') await passMarketClose(t.db, marketId);
@@ -275,25 +275,22 @@ describe.skipIf(!hasTestDb())('market maker protection (#417)', () => {
       }
       const current = await signal(marketId);
       await expect(
-        t.db.insert(marketMakerProtectionEvents).values({ ...current, state: 'protected' }),
+        t.db
+          .insert(marketMakerProtectionEvents)
+          .values({ ...current, reason: 'directional_flow', state: 'protected' }),
       ).rejects.toMatchObject({ cause: { code: '23514' } });
       expect(await state(marketId)).toEqual(before);
     },
   );
 
   it('reports expired quotes separately from live cancellations on entry', async () => {
-    await setReleaseSetting(t.db, {
-      adminId,
-      key: BOT_ORDER_TTL_SECONDS_SETTING.key,
-      value: 1,
-      status: 'approved',
-    });
+    await setBotQuoteTiming(t.db, adminId, 2);
     const { marketId } = await opened();
     await cycle(marketId);
     const quotes = await readLiveBook(t.db, marketId);
     expect(quotes).toHaveLength(2);
     expect(quotes.every((o) => o.expiresAt !== undefined)).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 1100));
+    await new Promise((resolve) => setTimeout(resolve, 2100));
     const result = await enter(await signal(marketId));
     expect(result).toMatchObject({
       outcome: 'entered',
@@ -304,7 +301,7 @@ describe.skipIf(!hasTestDb())('market maker protection (#417)', () => {
     expect([...result.expiredOrderIds].sort()).toEqual(quotes.map((o) => o.id).sort());
   });
 
-  it('keeps the uncapped planner and standalone intake within the surviving imbalance across partial fills', async () => {
+  it('keeps the planner and standalone intake within the surviving imbalance across partial fills', async () => {
     const bot = await opened();
     const { marketId } = bot;
     await tradeOnce(t.db, marketId, { yesOwner: bot.ownerId, noOwner: member, qty: 6 });
@@ -357,8 +354,8 @@ describe.skipIf(!hasTestDb())('market maker protection (#417)', () => {
         expect(depth.bids).toEqual([]);
         const filledAmountCoin = 4n * BigInt(depth.asks[0]!.priceCoin);
         expect(quoteOrder(data.book, facts, terms, null, data.risk)).toMatchObject({
-          kind: 'quoted',
-          figures: { filledQty: 4, filledAmountCoin },
+          filledQty: 4,
+          filledAmountCoin,
         });
         return filledAmountCoin;
       },
@@ -391,7 +388,7 @@ describe.skipIf(!hasTestDb())('market maker protection (#417)', () => {
     await invariants();
   });
 
-  it('checks standalone bot GTC remainders and entire budget walks before persisting any fill', async () => {
+  it('admits a standalone bot order only whole, within the surviving imbalance and never matching', async () => {
     const bot = await opened();
     const { marketId } = bot;
     await tradeOnce(t.db, marketId, { yesOwner: bot.ownerId, noOwner: member, qty: 3 });
@@ -405,25 +402,18 @@ describe.skipIf(!hasTestDb())('market maker protection (#417)', () => {
     await rest({ marketId, ownerId: member, qty: 3, limitPriceCoin: 54 });
     const before = await state(marketId);
     const buy = { ...bot, outcome: 'NO', limitPriceCoin: 45 } as const;
-    // The first order could fill one and rest three. The second could fill four
-    // at 45 then 46. Both would go beyond the three YES available to burn.
-    expect(await placeTestOrder(t.db, { ...buy, qty: 4 })).toEqual(refusal);
-    expect(await placeTestOrder(t.db, { ...buy, limitPriceCoin: 99, budgetCoin: 200n })).toEqual(
-      refusal,
-    );
-    expect(await state(marketId)).toEqual(before);
-    expect(
-      await placeTestOrder(t.db, { ...buy, limitPriceCoin: 99, budgetCoin: 137n }),
-    ).toMatchObject({
-      order: { filledQty: 3, filledAmountCoin: 137n },
-      fills: [
-        { qty: 1, priceCoin: 45 },
-        { qty: 2, priceCoin: 46 },
-      ],
+    // Four would go beyond the three YES available to burn, and 45 matches the first bid at once.
+    expect(await placeTestOrder(t.db, { ...buy, qty: 4, limitPriceCoin: 44 })).toEqual(refusal);
+    expect(await placeTestOrder(t.db, { ...buy, qty: 1 })).toEqual({
+      kind: 'bot_post_only_rejected',
     });
-    expect((await risk(marketId)).book).toMatchObject({ yesQty: 0, noQty: 0 });
+    expect(await state(marketId)).toEqual(before);
+    await rest({ ...buy, qty: 3, limitPriceCoin: 44 });
+    expect(await placeTestOrder(t.db, { ...buy, qty: 1, limitPriceCoin: 43 })).toEqual(refusal);
     expect(await readLiveBook(t.db, marketId)).toMatchObject([
       { owner: { human: true }, remainingQty: 1 },
+      { owner: { human: true }, remainingQty: 3 },
+      { owner: { human: false }, remainingQty: 3 },
     ]);
     await invariants();
   });

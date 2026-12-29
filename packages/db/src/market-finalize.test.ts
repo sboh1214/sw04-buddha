@@ -104,12 +104,8 @@ describe.skipIf(!hasTestDb())('the shared payout core (#145, ADR-0163; integrati
   });
 
   /** A SETTLING market with two holders of three pairs, its `coin` step pending. */
-  async function settlingMarket(result: MarketResult | null = 'YES') {
-    const market = await createMarket(t.db, {
-      status: 'settling',
-      resolvedResult: result,
-      judgementVersion: null,
-    });
+  async function settlingMarket(result: MarketResult = 'YES') {
+    const market = await createMarket(t.db, { status: 'settling', resolvedResult: result });
     const yes = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
     const no = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
     await mintTestPairs(t.db, {
@@ -273,7 +269,7 @@ describe.skipIf(!hasTestDb())('the shared payout core (#145, ADR-0163; integrati
   });
 
   describe('recordSettlementFailure', () => {
-    it('records the worker’s attempt as before: failed, attempts + 1, the error cut', async () => {
+    it('records the worker’s attempt: failed, attempts + 1, the error cut', async () => {
       const { market } = await settlingMarket();
       await holdLedger(market.id);
       const progress: SettlementProgress = {};
@@ -470,19 +466,16 @@ describe.skipIf(!hasTestDb())('the shared payout core (#145, ADR-0163; integrati
       expect((await marketOf(market.id)).status).toBe('settling');
     });
 
-    it('records a settling market without a result as a failed attempt (the worker’s own case)', async () => {
-      const market = await createMarket(t.db, {
-        status: 'settling',
-        resolvedResult: null,
-        judgementVersion: null,
-      });
+    it('records a settling market without its judgement as a failed attempt (the worker’s own case)', async () => {
+      // The version names no judgement row.
+      const market = await createMarket(t.db, { status: 'settling', judgementVersion: 1 });
       const admin = await withAdmin(market.id);
       const progress: SettlementProgress = {};
       const err = await retry(market.id, progress).then(
         () => undefined,
         (e: unknown) => e,
       );
-      expect(errorMessageOf(err)).toMatch(/without a result/);
+      expect(errorMessageOf(err)).toMatch(/approved judgement does not match the final result/);
       expect(progress.started).toBe(true);
       expect(
         await recordSettlementFailure(t.db, market.id, progress.running, err, {

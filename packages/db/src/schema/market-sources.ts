@@ -11,7 +11,7 @@ import { markets } from './markets.js';
  * the plan leaves out (#113, storage-names.test.ts). #152 picks a source by it — above 0 needs a
  * reason the primary could not be used — and a rule version copies the sources in its order
  * (#80, `readRuleContent`). A market with a rule version (`markets.rule_version`) changes its
- * sources only with a supplement, as its version items (migration 0053's trigger).
+ * sources only with a supplement, as its version items (`market_sources_keep_rule_version`).
  *
  * A source is a name and an http(s) address, each at most 500 characters and stored as entered
  * (ADR-0093 decision 3 '#23 출처 주소'); a blank one is '' and is a missing item of the open-items

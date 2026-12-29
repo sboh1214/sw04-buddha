@@ -7,7 +7,7 @@ import { createCategory } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 
 /**
- * 자동 생성 허용 카테고리 (#407, ADR-0229): what the generator is to read — a category with its flag
+ * 자동 생성 허용 카테고리 (#407, ADR-0229): what the generator reads — a category with its flag
  * on that a new market may be filed under (shown, its parent shown, no shown sub-category) and is
  * not sports, in the public order, with its 범위 설명. A new category starts off.
  */

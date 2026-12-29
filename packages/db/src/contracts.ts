@@ -75,8 +75,9 @@ import { clockTimestamp, lockMarket } from './tx-helpers.js';
  * `key_conflict` when its Coin event differs (accounts, amount, market). That pins a mint's price
  * and qty (its two legs) and a burn's qty, but not a trade fill's outcome or (price, qty) of the
  * same product: the fill row (#119) holds them, and a fill's replay is checked against it
- * (`key_conflict` too). The fill row comes first and names the events: migration 0062 binds each
- * TRADE_FILL and PAIR_MINT_COLLATERAL to its row's accounts and amounts (ADR-0112).
+ * (`key_conflict` too). The fill row comes first and names the events:
+ * `ledger_entries_fill_binding` binds each TRADE_FILL and PAIR_MINT_COLLATERAL to its row's
+ * accounts and amounts (ADR-0112).
  */
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -235,8 +236,8 @@ function assertBuyerCovers(balance: BalanceRow, paidCoin: bigint, releasedCoin: 
 /**
  * A replayed fill's terms against its fill row (#119, ADR-0112): the Coin events pin only price ×
  * qty (and a mint's two legs), so the row's outcome, qty and price must be the call's too — or
- * `key_conflict`, nothing moved. No row is `key_conflict` too: migration 0062 binds every fill
- * event to its row, so a recorded event without one is a books' breach.
+ * `key_conflict`, nothing moved. No row is `key_conflict` too: `ledger_entries_fill_binding` binds
+ * every fill event to its row, so a recorded event without one is a books' breach.
  */
 async function assertReplayOfFill(
   tx: Tx,
@@ -470,7 +471,7 @@ export interface BuyLeg {
   ownerId: string;
   /**
    * Its limit: (limit − its price) × qty goes back to it at this fill. null for a Coin-amount
-   * buy: the difference stays in its budget lock until #119 releases the unspent budget.
+   * buy: the difference stays in its budget lock until the intake releases the unspent budget.
    */
   limitPriceCoin: number | null;
 }
@@ -738,7 +739,7 @@ export async function applyTradeFill(tx: Tx, input: TradeFillInput): Promise<Tra
   // difference of the state just written, never worked out again, so the records of a position
   // add up to its realised P&L to the Coin. The 운영 마켓메이커's sales are left out: its pair
   // burns move cost and realised P&L without a fill, so its records would not add up (and
-  // migration 0076 refuses one). A replay returned above, so a fill is recorded once.
+  // `fill_realizations_check` refuses one). A replay returned above, so a fill is recorded once.
   if (sellerHolder.kind === 'user') {
     await tx.insert(fillRealizations).values({
       // Keep the same exact bigserial as the ledger's fill reference.

@@ -182,7 +182,7 @@ describe.skipIf(!hasTestDb())('order intake (#119, docker test profile)', () => 
         });
         const before = await written();
         for (const input of tries) {
-          expect(await placeTestOrder(t.db, input)).toEqual({ kind: 'closed', why: 'intake' });
+          expect(await placeTestOrder(t.db, input)).toEqual({ kind: 'closed' });
         }
         expect(await written()).toEqual(before);
       }
@@ -210,15 +210,9 @@ describe.skipIf(!hasTestDb())('order intake (#119, docker test profile)', () => 
       expect(await coin(a)).toEqual({ available: 1_000n, locked: 0n });
     });
 
-    it('answers closed for an immediate order on a market with no width; a GTC order rests', async () => {
-      const m = await market({ priceProtectionTicks: null });
+    it('records no width on a GTC order', async () => {
+      const m = await market();
       const a = await member();
-      const before = await written();
-      expect(await placeTestOrder(t.db, { ownerId: a, marketId: m, timeInForce: 'ioc' })).toEqual({
-        kind: 'closed',
-        why: 'price_protection',
-      });
-      expect(await written()).toEqual(before);
       const gtc = await order(a, m, 'YES', 'buy', 'gtc', 40, 2);
       expect(gtc.order).toMatchObject({ status: 'open', protectionTicks: null });
       expect(await coin(a)).toEqual({ available: 920n, locked: 80n });
@@ -263,18 +257,10 @@ describe.skipIf(!hasTestDb())('order intake (#119, docker test profile)', () => 
         settled: 'closed',
         cancelled: 'closed',
       };
-      // The market's status is the first refusal: a market with no 가격 보호 폭 (submitted before
-      // #119) rejects an immediate order for its status too, never 'closed' for the width.
-      const cases = MARKET_STATUSES.flatMap((status) =>
-        expected[status] === undefined
-          ? []
-          : ([undefined, null] as const).map((width) => ({ status, width })),
-      );
-      for (const { status, width } of cases) {
-        const reason = expected[status]!;
-        const m = await market(
-          width === undefined ? { status } : { status, priceProtectionTicks: width },
-        );
+      for (const status of MARKET_STATUSES) {
+        const reason = expected[status];
+        if (reason === undefined) continue;
+        const m = await market({ status });
         for (const input of [
           { timeInForce: 'gtc' as const, qty: 2 },
           { timeInForce: 'ioc' as const, qty: 2 },
@@ -282,7 +268,7 @@ describe.skipIf(!hasTestDb())('order intake (#119, docker test profile)', () => 
         ]) {
           const requestId = randomUUID();
           const done = await placed({ ownerId: a, marketId: m, requestId, ...input });
-          expect(done.order, `${status} (${String(width)}) ${input.timeInForce}`).toMatchObject({
+          expect(done.order, `${status} ${input.timeInForce}`).toMatchObject({
             status: 'rejected',
             rejectReason: reason,
             idempotencyKey: requestId,
@@ -836,10 +822,7 @@ describe.skipIf(!hasTestDb())('order intake (#119, docker test profile)', () => 
           kind: 'conflict',
         });
         // A fresh request id is what the closed intake refuses.
-        expect(await placeTestOrder(t.db, { ownerId: a, marketId: m })).toEqual({
-          kind: 'closed',
-          why: 'intake',
-        });
+        expect(await placeTestOrder(t.db, { ownerId: a, marketId: m })).toEqual({ kind: 'closed' });
         expect(await written()).toEqual(before);
       }
     });
@@ -1117,6 +1100,7 @@ describe.skipIf(!hasTestDb())('order intake (#119, docker test profile)', () => 
               actorId: adminId,
               reason: 'basis_change',
               note: '시험',
+              nextNoticeAt: new Date(now.getTime() + 3_600_000),
               resultPublishedAt: null,
             });
             expect(done.paused).toBe(true);
@@ -1160,6 +1144,7 @@ describe.skipIf(!hasTestDb())('order intake (#119, docker test profile)', () => 
           actorId: adminId,
           reason: 'basis_change',
           note: '시험',
+          nextNoticeAt: new Date(now.getTime() + 3_600_000),
           resultPublishedAt: null,
         });
         return now;
@@ -1391,17 +1376,21 @@ describe.skipIf(!hasTestDb())('order intake (#119, docker test profile)', () => 
         lockedCoin: 40n,
       });
 
-      const self = await order(mm, m, 'YES', 'buy', 'ioc', 99, 1);
-      expect(self.order).toMatchObject({ status: 'rejected', rejectReason: 'self_trade' });
+      // Post-only: an order that would match at once, its own quote included, is not written.
+      const own = { ownerId: mm, marketId: m, outcome: 'YES', side: 'buy' } as const;
+      expect(await placeTestOrder(t.db, { ...own, limitPriceCoin: 99, qty: 1 })).toEqual({
+        kind: 'bot_post_only_rejected',
+      });
       expect(await ledgerAccountBalance(t.db, funds)).toMatchObject({
         availableCoin: 880n,
         lockedCoin: 40n,
       });
 
-      // A market with no funds yet: 잔액 부족, and no funds account made by the refusal.
+      // A market with no funds yet: nothing is written, and the refusal makes no funds account.
       const bare = await riskMarket();
-      const none = await order(mm, bare, 'NO', 'buy', 'gtc', 40, 1);
-      expect(none.order).toMatchObject({ rejectReason: 'insufficient_coin' });
+      expect(
+        await placeTestOrder(t.db, { ...own, marketId: bare, limitPriceCoin: 40, qty: 1 }),
+      ).toEqual({ kind: 'bot_risk_rejected', reason: 'unavailable' });
       expect(
         await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId: bare }),
       ).toBeNull();
@@ -1497,19 +1486,25 @@ describe.skipIf(!hasTestDb())('order intake (#119, docker test profile)', () => 
         }
         const owners = [...people, mms[0]!];
         for (let step = 0; step < 60; step += 1) {
-          const budget = pick(6) === 0;
+          const ownerId = owners[pick(owners.length)]!;
+          const bot = ownerId === mms[0];
+          const budget = !bot && pick(6) === 0;
           const result = await placeTestOrder(t.db, {
-            ownerId: owners[pick(owners.length)]!,
+            ownerId,
             marketId: marketIds[pick(2)]!,
             outcome: pick(2) === 0 ? 'YES' : 'NO',
             side: budget || pick(3) > 0 ? 'buy' : 'sell',
-            timeInForce: budget || pick(2) === 0 ? 'ioc' : 'gtc',
+            timeInForce: !bot && (budget || pick(2) === 0) ? 'ioc' : 'gtc',
             limitPriceCoin: 20 + pick(61),
             qty: budget ? null : 1 + pick(4),
             budgetCoin: budget ? BigInt(30 + pick(200)) : null,
           });
-          expect(result.kind).toBe('placed');
-          if (result.kind !== 'placed') continue;
+          if (result.kind !== 'placed') {
+            // Only the bot's own order can be held back: one that would match at once, or its risk.
+            expect(bot, result.kind).toBe(true);
+            seen.set(result.kind, (seen.get(result.kind) ?? 0) + 1);
+            continue;
+          }
           const key = result.order.rejectReason ?? result.order.cancelReason ?? result.order.status;
           seen.set(key, (seen.get(key) ?? 0) + 1);
           if (result.fills.length > 0)
@@ -1630,6 +1625,7 @@ describe.skipIf(!hasTestDb())('order intake (#119, docker test profile)', () => 
         'open',
         'filled',
         'no_quote',
+        'bot_post_only_rejected',
         'by_owner',
         'restricted',
         'paused',

@@ -1,5 +1,5 @@
 import type { IssueStageReview, SetIssueStageBody, WithoutExpectedAccount } from '@buddha/shared';
-import { and, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { compactMarketTitle } from './market-candidates.js';
 import { CLOSABLE_STATUSES } from './market-close.js';
@@ -21,8 +21,6 @@ type Reader = Pick<Db, 'select' | 'selectDistinctOn'>;
 type Proposal = { stage: IssueStageReview['stage'] | null; resultKnown: boolean | null };
 
 const trading = and(
-  eq(markets.visibility, 'public'),
-  isNull(markets.groupId),
   inArray(markets.status, CLOSABLE_STATUSES),
   gt(markets.closeAt, sql`statement_timestamp()`),
 );
@@ -48,7 +46,7 @@ export async function stageReviews(db: Reader, ids: string[]) {
     .innerJoin(markets, eq(candidates.marketId, markets.id))
     .where(and(inArray(candidates.issueId, ids), trading, notDismissed(candidates.issueId)))
     .orderBy(candidates.issueId, markets.id);
-  // Reads include issues from before 0108 and newly opened exact matches,
+  // Reads include issues with no stage decision and newly opened exact matches,
   // even if a known result prevents an admission attempt. Do not mutate on GET.
   const live = await db
     .select({ issueId: issueEvidence.issueId, id: markets.id })
@@ -215,11 +213,6 @@ async function questionMatches(
 
 export async function duplicatesOpenDraft(tx: Tx, question: Question) {
   return (await questionMatches(tx, question, null, undefined, true)).length > 0;
-}
-
-export async function matchingQuestions(tx: Tx, question: Question, suggested?: string | null) {
-  const rows = await questionMatches(tx, question, suggested);
-  return rows.map(({ id, title }) => ({ id, title }));
 }
 
 export async function rememberMatchingQuestions(

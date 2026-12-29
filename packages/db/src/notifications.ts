@@ -62,7 +62,7 @@ export type NotificationRow = typeof notifications.$inferSelect;
  *   (the property the foreign keys to the inbox already rely on), so the gate neither waits for an
  *   open settings write nor skips the member (it reads the old value until that write commits).
  *   A settings write that took the row FOR UPDATE would make the gate skip the member as
- *   `no_inbox` while open — never do it (the static pin, and the column grant of migration 0079).
+ *   `no_inbox` while open — never do it (the static pin, and the column grant).
  * - Dedupe (53-4): a key per member, type and event id (`notification_keys`). The same event
  *   reprocessed for a member is `duplicate` (silently: the event goes on); another type is its own
  *   notification. A concurrent duplicate waits on the key's unique index and ends `duplicate` once
@@ -79,18 +79,16 @@ export type NotificationRow = typeof notifications.$inferSelect;
  *   up by one, its 발생 시각 raised to the event's (the row moves to the top) — keeping its target,
  *   category and creation. A read notification is never a merge target: the next event after
  *   reading makes a new one.
- * - Stored params never fail an event. An unread row may hold params an earlier version of its
- *   type wrote, so a mergeable type's params schema should only gain optional fields, and its
- *   `merge` should accept every shape it ever stored. When the held params no longer parse, the
- *   merge throws on them or its result does not parse, the event's own params replace them — the
- *   count still goes up by one and the 발생 시각 is still raised — and the outcome says so
- *   (`merged` with `paramsReset`): a safety net, not a design; the producer's event commits.
+ * - Stored params never fail an event. When the held params do not parse, the merge throws on them
+ *   or its result does not parse, the event's own params replace them — the count still goes up by
+ *   one and the 발생 시각 is still raised — and the outcome says so (`merged` with `paramsReset`), so
+ *   the producer's event commits.
  * - Never publish inside the transaction: after COMMIT, the API publishes `notificationEvent(at)`
  *   (`MarketPublisher.publishUser`) and the worker on `userChannel` to `notifiedUserIds(outcomes)`.
  *
  * Inputs are processed in one fixed order — (account, type, merge key, event key) — so concurrent
  * writers take the rows they lock in the same order: the non-merging ones first, in that order in
- * their one statement, then the merging ones. F1 and F2 (the intake's `notifications`, #146) mix
+ * their one statement, then the merging ones. An intake's `notifications` (#146) mix
  * `order_filled` (merging) with `market_price_moved` (non-merging): the non-merging statement
  * first, then the merges; the statement inserts only new rows and locks no existing notification.
  */
@@ -391,7 +389,7 @@ async function createMany(
 /**
  * The held params folded with the event's by the type's `merge`, or null when they cannot be: the
  * stored params no longer fit the type's current schema, the merge throws on them, or its result
- * does not fit. Stored data never fails the producer's event (the module doc's compatibility rule).
+ * does not fit. Stored data never fails the producer's event (the module doc's rule).
  */
 function foldParams(checked: CheckedInput, stored: unknown): NotificationParamValues | null {
   const { definition } = checked;

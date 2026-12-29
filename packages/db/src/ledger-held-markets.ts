@@ -42,7 +42,7 @@ export function ledgerHeldMarketSql(marketId: SQLWrapper): SQL<boolean> {
     SELECT 1 FROM ${marketPauses} AS held_pause
     WHERE held_pause.market_id = ${marketId} AND held_pause.reason = 'ledger_failure'
       AND (held_pause.ended_at IS NULL OR held_pause.end_kind = 'closed_at_close')
-      AND NOT EXISTS (SELECT 1 FROM ${reconciliationRecoveries} r WHERE r.legacy_pause_id=held_pause.id)))`;
+      AND NOT EXISTS (SELECT 1 FROM ${reconciliationRecoveries} r WHERE r.pause_id=held_pause.id)))`;
 }
 
 /**

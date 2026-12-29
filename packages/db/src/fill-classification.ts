@@ -3,7 +3,7 @@ import {
   type FillClassificationPayload,
   type FillClassificationRefusal,
 } from '@buddha/shared';
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { approvalRequests, fillClassifications, fills, profiles, markets } from './schema/index.js';
 import { lockAdminRoles, lockMarket, clockTimestamp } from './tx-helpers.js';
@@ -50,7 +50,7 @@ export async function lockClassifiableFill(tx: Tx, fillId: number) {
   await lockMarket(tx, fill.marketId);
   return fill;
 }
-export async function assertFillClassificationCurrent(tx: Tx, payload: FillClassificationPayload) {
+async function assertFillClassificationCurrent(tx: Tx, payload: FillClassificationPayload) {
   const fill = await lockClassifiableFill(tx, Number(payload.fillId));
   if (fill.marketId !== payload.marketId) return refuse('not_found');
   const current = await readFillClassification(tx, fill.id);
@@ -85,13 +85,6 @@ export async function applyFillClassification(tx: Tx, approvalId: string) {
   const parsed = fillClassificationPayloadSchema.safeParse(identity.payload);
   if (!parsed.success || identity.targetId !== parsed.data.fillId) return refuse('approval');
   const payload = parsed.data;
-  await lockClassifiableFill(tx, Number(payload.fillId));
-  await lockAdminRoles(tx, 'shared');
-  const [prior] = await tx
-    .select()
-    .from(fillClassifications)
-    .where(eq(fillClassifications.approvalId, approvalId));
-  if (prior) return { outcome: 'duplicate' as const, execution: prior, stats: null };
   const { clock } = await lockFillClassificationDecision(tx, payload);
   const [approval] = await tx
     .select()
@@ -102,20 +95,10 @@ export async function applyFillClassification(tx: Tx, approvalId: string) {
     !approval ||
     approval.status !== 'approved' ||
     !approval.decidedBy ||
-    approval.requestedBy === approval.decidedBy
+    approval.requestedBy !== approval.decidedBy
   )
     return refuse('approval');
-  const admins = await tx
-    .select({ id: profiles.userId })
-    .from(profiles)
-    .where(
-      and(
-        inArray(profiles.userId, [approval.requestedBy, approval.decidedBy]),
-        eq(profiles.role, 'admin'),
-        isNull(profiles.closedAt),
-      ),
-    );
-  if (admins.length !== 2) return refuse('requester');
+  await assertFillClassificationAdmin(tx, approval.decidedBy);
   const [market] = await tx
     .select({ statsRevision: markets.statsRevision })
     .from(markets)
@@ -133,12 +116,11 @@ export async function applyFillClassification(tx: Tx, approvalId: string) {
       baseRevision: BigInt(payload.baseRevision),
       beforeStatsRevision: market.statsRevision,
       afterStatsRevision: market.statsRevision + 1n,
-      requestedBy: approval.requestedBy,
-      approvedBy: approval.decidedBy,
+      performedBy: approval.decidedBy,
       performedAt: await clockTimestamp(tx),
       appliedTxid: sql`pg_current_xact_id()::text`,
     })
     .returning();
   const stats = await recountClassifiedParticipants(tx, payload.marketId);
-  return { outcome: 'recorded' as const, execution: execution!, stats };
+  return { execution: execution!, stats };
 }

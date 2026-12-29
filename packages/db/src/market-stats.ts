@@ -82,7 +82,7 @@ export async function newHumanParticipants(
  * 시장가격 after the intake (`recordFillStats`' `last_price`, the badge's `lastPrice`). An intake's
  * fills share one instant, so it is the last in walk order. RangeError on an empty list.
  */
-export function lastFillOf<Fill extends Pick<FillRow, 'id' | 'idText' | 'createdAt'>>(
+export function lastFillOf<Fill extends Pick<FillRow, 'idText' | 'createdAt'>>(
   fills: readonly Fill[],
 ): Fill {
   if (fills.length === 0) throw new RangeError('an intake with no fill has no last fill');
@@ -90,12 +90,7 @@ export function lastFillOf<Fill extends Pick<FillRow, 'id' | 'idText' | 'created
   for (const fill of fills) {
     const at = fill.createdAt.getTime();
     const lastAt = last.createdAt.getTime();
-    if (
-      at > lastAt ||
-      (at === lastAt && supersedes(fill.idText ?? fill.id, last.idText ?? last.id))
-    ) {
-      last = fill;
-    }
+    if (at > lastAt || (at === lastAt && supersedes(fill.idText, last.idText))) last = fill;
   }
   return last;
 }
@@ -117,7 +112,7 @@ export interface RecordFillStatsInput {
  *   11항: a NO fill at 37 is 63, a pair mint one fill at 100 − its NO price);
  * - `volume_coin` += Σ `amount_coin` (#177 12항: each match once, at the incoming contract's price
  *   × qty — the sum of the public recent fills' amounts), `trade_count` += the fills;
- * - `trader_count` += `newParticipants` (#177 13항); an independent approval may later recount it.
+ * - `trader_count` += `newParticipants` (#177 13항); a fill classification later recounts it.
  *
  * Relative increments under the market's lock, after the intake's fills (a duplicate fill key
  * throws before, and the whole intake rolls back). `updated_at` is left as it is: a fill is no
@@ -136,7 +131,7 @@ export async function recordFillStats(
   let volume = 0n;
   for (const fill of input.fills) {
     if (fill.marketId !== marketId) {
-      throw new RangeError(`fill ${String(fill.id)} is not of market ${marketId}`);
+      throw new RangeError(`fill ${fill.idText} is not of market ${marketId}`);
     }
     volume += fill.amountCoin;
   }
@@ -164,7 +159,7 @@ export async function recordFillStats(
     });
   if (row === undefined) throw new RangeError(`market ${marketId} does not exist`);
   return {
-    fillId: last.idText ?? String(last.id),
+    fillId: last.idText,
     quantity: last.qty,
     lastPrice: row.lastPrice!,
     lastFillAt: row.lastFillAt!,

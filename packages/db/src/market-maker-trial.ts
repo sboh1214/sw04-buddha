@@ -1,4 +1,4 @@
-import { runsM15Rules } from '@buddha/shared';
+import { approvalReasonSchema } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { isMarketMakerTypeSql } from './account-types.js';
 import type { Db } from './client.js';
@@ -13,7 +13,7 @@ import {
 import { latestTrial } from './market-maker-trial-observation.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
-import { lockMarketMakerStageSettings } from './market-maker-settings.js';
+import { lockMarketMakerSettings } from './market-maker-settings.js';
 import { cancelOrder } from './order-cancel.js';
 import {
   adminActions,
@@ -39,8 +39,7 @@ type Decision = {
 };
 async function verifyTrialDecision(tx: Tx, input: Decision) {
   const { marketId, adminId, baseVersion, baseControlGeneration } = input;
-  const reason = input.reason.trim();
-  if (!reason || reason.length > 500) throw new MarketMakerControlError('approval');
+  const reason = approvalReasonSchema.parse(input.reason);
   await lockMarket(tx, marketId);
   await assertMarketMakerControlAdmin(tx, adminId);
   const [market] = await tx.select().from(markets).where(eq(markets.id, marketId)).for('update');
@@ -58,12 +57,8 @@ async function verifyTrialDecision(tx: Tx, input: Decision) {
     throw new MarketMakerControlError('stale');
   // A failure before retry exhaustion hides the incident key but does not advance its generation.
   if (runtime.state === 'error') throw new MarketMakerControlError('state');
-  if (
-    !runsM15Rules(config) ||
-    config.trialCap === null ||
-    (await lockMarketMakerStageSettings(tx)).kind !== 'ready'
-  )
-    throw new MarketMakerControlError('settings');
+  const settings = await lockMarketMakerSettings(tx);
+  if (settings.kind !== 'ready') throw new MarketMakerControlError('settings', settings.keys);
   const risk = await readMarketMakerRiskSnapshot(tx, marketId);
   if (risk.kind !== 'ready') throw new MarketMakerControlError('assets');
   await lockOrderHolders(tx, marketId, [risk.ownerId]);
@@ -74,8 +69,7 @@ async function verifyTrialDecision(tx: Tx, input: Decision) {
       count: sql<string>`public.market_maker_trial_fault_count(${key})::text`,
       valid: sql<boolean>`public.market_maker_control_assets_valid(${key})`,
       cursor: sql<string>`(select coalesce(max(${fills.id}),0)::text from ${fills}
-        where ${fills.marketId}=${key}
-        and (${isMarketMakerTypeSql(fills.incomingAccountType)} or ${isMarketMakerTypeSql(fills.restingAccountType)}))`,
+        where ${fills.marketId}=${key} and ${isMarketMakerTypeSql(fills.restingAccountType)})`,
     })
     .from(marketMakerRuntime)
     .where(eq(marketMakerRuntime.marketId, marketId));
@@ -186,8 +180,8 @@ export async function expandMarketMakerTrial(tx: Tx, input: Decision) {
       payload: { baseVersion, baseControlGeneration, trialId: String(trial.id), reason },
     })
     .returning({ id: adminActions.id, performedAt: adminActions.createdAt });
-  // 0120 stamps the decision after locking all signal inputs. A refusal
-  // rolls back this audit insert along with the rest of the decision.
+  // `market_maker_trial_expansion_clock` stamps the decision after locking all signal inputs. A
+  // refusal rolls back this audit insert along with the rest of the decision.
   const { performedAt } = action!;
   if (market.closeAt <= performedAt) throw new MarketMakerControlError('close_passed');
   if (await trialExpansionSignal(tx, marketId, risk.book, performedAt))

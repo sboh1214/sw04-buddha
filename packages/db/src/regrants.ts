@@ -443,7 +443,7 @@ async function regrantByRequest(
  * in the caller's transaction. Its locks come in this order, which keeps every other writer's
  * (ledger.ts's lock order; the profile first, as the closure and an account restriction take it):
  * 1. The account's profile row FOR KEY SHARE — `assertCanTrade`'s lock, which the API takes first
- *    for the RESTRICTED answer (taking it again is a no-op): an approved account restriction and a
+ *    for the RESTRICTED answer (taking it again is a no-op): an account restriction and a
  *    closure lock it FOR UPDATE before they write, so one in flight commits first and is seen.
  *    The same statement reads the role (ADR-0156): a role grant locks the grantee's profile FOR
  *    UPDATE NOWAIT before it writes `admin` (AdminAccountsService.grant, the seed's promotion;
@@ -467,9 +467,10 @@ async function regrantByRequest(
  * 7. The six settings, in one statement (12), and the clock after the last lock; then the
  *    account's re-grants: the wait, the period and the cap (5·6).
  * With no reason, the REGRANT entry — a mint into the account's own user ledger account, ref and
- * key the new row's id, at that instant (`recordLedgerEntry`) — and the row naming it (migration
- * 0077 checks both ways). The 운영 마켓메이커 (no profile) is answered `no_start_grant` after (3)
- * and locks nothing more (#115; the table refuses its row too).
+ * key the new row's id, at that instant (`recordLedgerEntry`) — and the row naming it
+ * (`regrants_own_entry` and `ledger_entries_regrant_record` check both ways). The 운영 마켓메이커 (no
+ * profile) is answered `no_start_grant` after (3) and locks nothing more (#115; the table refuses
+ * its row too).
  *
  * Throws RangeError for a request id no request can carry (the API's header schema refuses it
  * first). A closed account is refused by the row's trigger (`regrants_open_account`, 23000), which
@@ -604,13 +605,4 @@ export async function readAdminRegrantPage(
           : null,
     },
   };
-}
-
-/** The account's re-grants, newest first (a reader's; no member route lists them). */
-export async function regrantsOf(executor: Executor, userId: string): Promise<RegrantRow[]> {
-  return executor
-    .select()
-    .from(regrants)
-    .where(eq(regrants.userId, userId))
-    .orderBy(desc(regrants.createdAt), desc(regrants.id));
 }

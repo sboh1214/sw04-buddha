@@ -1,12 +1,9 @@
 import {
   OUTCOMES,
-  runsM15Rules,
-  supplyCapsOf,
   type BookOrder,
   type BotMatchSnapshot,
   type HoldingFacts,
   type MarketTradingFacts,
-  type SupplyCaps,
 } from '@buddha/shared';
 import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
@@ -17,10 +14,7 @@ import {
   publicLossDeadline,
   type CurrentMakerLossWindow,
 } from './market-maker-protection-signals.js';
-import {
-  readMarketMakerRiskWithConfig,
-  type MarketMakerRiskSnapshot,
-} from './market-maker-risk.js';
+import { readMarketMakerRiskSnapshot, type MarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { executableBookAt, readLiveBook, type LiveBookOrder } from './orders.js';
 import { markets, positions } from './schema/index.js';
@@ -72,16 +66,8 @@ export async function readMarketTradingFacts(
     .where(eq(markets.id, marketId));
   if (!row || row.status === 'draft' || row.status === 'review') return null;
   const now = await clockTimestamp(executor);
-  return { ...row, now };
-}
-
-/**
- * The live book as the matcher and the public reads take it (`readLiveBook` without the owners'
- * account types): each field copied by name, so an account type cannot ride a spread into an
- * answer (ADR-0107 결정 5 '#179·#119'). The owners stay inside the walk (its self-trade rule).
- */
-export async function readPublicBook(executor: Reader, marketId: string): Promise<BookOrder[]> {
-  return publicOrders(executor, await readLiveBook(executor, marketId));
+  // `markets_approved_terms_check`: a public market has a width.
+  return { ...row, widthTicks: row.widthTicks!, now };
 }
 
 /** Use the market gate's instant. Only a standalone read needs its own DB clock (#424). */
@@ -106,7 +92,7 @@ async function publicOrders(
 
 /**
  * Internal input for public depth/quotes: the whole raw book and its risk share one snapshot.
- * Call in REPEATABLE READ READ ONLY after the market gate. Normal legacy absence removes only
+ * Call in REPEATABLE READ READ ONLY after the market gate. A market without a bot removes only
  * MM participation; damaged MM assets cannot be silently treated as zero. This reader never
  * writes a hold/cancellation or takes a market/balance lock. Only aggregate mappers may expose it.
  */
@@ -121,17 +107,14 @@ export async function readPublicBookSnapshot(
     return { book: await publicOrders(executor, raw, asOf), risk: null };
   // Pending expiry still locks Coin or contracts. Validate every lock before removing elapsed
   // bot orders from depth and price protection, just as the intake does.
-  const { snapshot, config } = await readMarketMakerRiskWithConfig(executor, marketId, raw);
+  const snapshot = await readMarketMakerRiskSnapshot(executor, marketId, raw);
   if (snapshot.kind === 'inconsistent')
     throw new Error('Market maker risk snapshot is inconsistent');
   // An exhausted bot stops participating before its separate cancellation can finish. Keep
   // the same ordering as intake: damaged assets still fail closed, then omit stopped liquidity.
   const runtime = await readMarketMakerRuntime(executor, marketId);
   const [window] =
-    runtime?.desiredEnabled &&
-    runsM15Rules(config) &&
-    snapshot.kind === 'ready' &&
-    !snapshot.decreaseOnly
+    runtime?.desiredEnabled && snapshot.kind === 'ready' && !snapshot.decreaseOnly
       ? await currentMakerLossWindows(executor, [marketId], asOf)
       : [];
   return publicBookFromRows(
@@ -140,7 +123,7 @@ export async function readPublicBookSnapshot(
     snapshot,
     runtime?.desiredEnabled,
     window ? new Date(Number(window.ms)) : asOf,
-    window && config ? { window, supplyCaps: supplyCapsOf(config) } : null,
+    window,
   );
 }
 
@@ -152,19 +135,19 @@ export async function publicBookFromRows(
   snapshot: MarketMakerRiskSnapshot | null,
   desiredEnabled: boolean | undefined,
   asOf?: Date,
-  timer: { window: CurrentMakerLossWindow; supplyCaps: SupplyCaps | null } | null = null,
+  window?: CurrentMakerLossWindow,
 ): Promise<{ book: BookOrder[]; risk: BotMatchSnapshot | null }> {
   const trialDeadline = snapshot?.kind === 'ready' ? snapshot.trialDeadline : undefined;
   const at =
-    asOf ?? (timer || trialDeadline !== undefined ? await clockTimestamp(executor) : undefined);
+    asOf ?? (window || trialDeadline !== undefined ? await clockTimestamp(executor) : undefined);
   const book = await publicOrders(executor, raw, at);
   if (
     snapshot?.kind === 'ready' &&
     desiredEnabled &&
     !snapshot.decreaseOnly &&
-    (timer || trialDeadline !== undefined)
+    (window || trialDeadline !== undefined)
   ) {
-    const lossDeadline = timer ? publicLossDeadline(snapshot.book, timer.window) : null;
+    const lossDeadline = window ? publicLossDeadline(snapshot.book, window) : null;
     const projected = pendingProtection(
       book,
       snapshot,
@@ -173,7 +156,6 @@ export async function publicBookFromRows(
           trialDeadline === undefined
             ? lossDeadline
             : Math.min(lossDeadline ?? Infinity, trialDeadline),
-        supplyCaps: timer?.supplyCaps ?? snapshot.supplyCaps ?? null,
       },
       at,
     );
@@ -195,9 +177,8 @@ export async function publicBookFromRows(
           ...(snapshot.trialRemainingQty !== undefined
             ? { trialRemainingQty: snapshot.trialRemainingQty }
             : {}),
-          ...(snapshot.decreaseOnly
-            ? { decreaseOnly: true, supplyCaps: snapshot.supplyCaps ?? null }
-            : {}),
+          supplyCaps: snapshot.supplyCaps,
+          ...(snapshot.decreaseOnly ? { decreaseOnly: true } : {}),
           ...(book.length < raw.length ? { liveOrders: snapshot.liveOrders } : {}),
         },
       }

@@ -7,13 +7,8 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { errorMessageOf } from './error-message.js';
 import { readMarketMakerConfig, type MarketLiquidityVersionRow } from './market-liquidity.js';
-import {
-  applyMarketMakerControl,
-  prepareMarketMakerControlRequest,
-} from './market-maker-control.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { readMarketMakerMetrics } from './market-maker-metrics.js';
-import { enterMarketMakerProtection } from './market-maker-protection.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { approveMarketMakerTrial, expandMarketMakerTrial } from './market-maker-trial.js';
@@ -43,6 +38,7 @@ import {
   setSupplyCapStandards,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import { applyTestControl, enterTestProtection } from './test/market-maker.js';
 import { checkOrderInvariants, openOrderIntake, placeTestOrder, tradeOnce } from './test/orders.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
@@ -50,12 +46,20 @@ const initial = {
   budgetCoin: 10_000n,
   maxLossCoin: 5_000n,
   b: 100_000,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
 };
 const reason = '호가와 한도를 다시 확인함';
-const volume = { maxLossCoin: '5000', levels: 3, quantity: 10, safetyTicks: 1 };
+/** What a new market here runs with. A request states every value, changed or not. */
+const current = {
+  b: initial.b,
+  maxLossCoin: '5000',
+  quantity: 10,
+  safetyTicks: 1,
+  supplyIncreaseCap: 20,
+  supplyDecreaseCap: 100,
+  trialCap: 5,
+};
 const caps = { supplyIncreaseCap: 15, supplyDecreaseCap: 50, trialCap: 4 };
 
 describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', () => {
@@ -71,16 +75,10 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
     await t.reset();
     adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     await openOrderIntake(t.db, { adminId });
-    await setReleaseSetting(t.db, {
-      adminId,
-      key: 'market_maker.default_trial_cap',
-      value: 5,
-      status: 'test',
-    });
     await setSupplyCapStandards(t.db, { adminId, increase: 20, decrease: 100 });
   });
-  const opened = async (m15Rules = true) =>
-    (await createOpenedMarket(t.db, { liquiditySettings: initial, m15Rules })).market.id;
+  const opened = async () =>
+    (await createOpenedMarket(t.db, { liquiditySettings: initial })).market.id;
 
   const apply = (
     marketId: string,
@@ -88,26 +86,13 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
     baseVersion = 1,
     baseControlGeneration = '1',
   ) =>
-    t.db.transaction(async (tx) => {
-      const payload = await prepareMarketMakerControlRequest(tx, marketId, adminId, {
-        expectedAccountId: adminId,
-        baseVersion,
-        baseControlGeneration,
-        reason,
-        change: { action: 'settings', settings },
-      });
-      const at = await clockTimestamp(tx);
-      const request = await createApprovalRequest(tx as unknown as TestDb['db'], {
-        kind: MARKET_MAKER_OPERATION_KIND,
-        targetType: 'market',
-        targetId: marketId,
-        requestedBy: adminId,
-        requestedAt: new Date(at.getTime() - 1),
-        reason,
-        payload,
-        decision: { status: 'approved', by: adminId, reason, at },
-      });
-      return applyMarketMakerControl(tx, { approvalId: request.id });
+    applyTestControl(t.db, {
+      marketId,
+      adminId,
+      change: { action: 'settings', settings },
+      reason,
+      baseVersion,
+      baseControlGeneration,
     });
 
   it('cancels only bot remainders, reconciles and saves exactly one revision in a race', async () => {
@@ -131,8 +116,8 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
     const human = old.filter((order) => order.owner.human);
     expect(human).toHaveLength(1);
     const results = await Promise.allSettled([
-      apply(marketId, { ...volume, ...caps }),
-      apply(marketId, { ...volume, ...caps }),
+      apply(marketId, { ...current, ...caps }),
+      apply(marketId, { ...current, ...caps }),
     ]);
     expect(results.filter((r) => r.status === 'rejected')).toMatchObject([
       { reason: { code: 'stale' } },
@@ -170,38 +155,34 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
     ]);
   });
 
-  it('validates the actual group, stale generation, marker and trading pause before writing', async () => {
+  it('validates the changed group, the version, the generation and the trading pause before writing', async () => {
     const marketId = await opened();
-    await expect(apply(marketId, volume)).rejects.toMatchObject({ code: 'unchanged' });
-    await expect(apply(marketId, { ...volume, b: 200, ...caps })).rejects.toMatchObject({
+    await expect(apply(marketId, current)).rejects.toMatchObject({ code: 'unchanged' });
+    await expect(apply(marketId, { ...current, b: 200, ...caps })).rejects.toMatchObject({
       code: 'mixed_settings',
     });
-    await expect(apply(marketId, { ...volume, b: 200 })).rejects.toMatchObject({
+    await expect(apply(marketId, { ...current, b: 200 })).rejects.toMatchObject({
       code: 'pause_required',
     });
-    await expect(apply(marketId, { ...volume, ...caps }, 1, '2')).rejects.toMatchObject({
+    await expect(apply(marketId, { ...current, ...caps }, 1, '2')).rejects.toMatchObject({
       code: 'stale',
     });
-    await expect(apply(marketId, { ...volume, maxLossCoin: '10001' })).rejects.toMatchObject({
-      code: 'settings',
-    });
-    await expect(apply(await opened(false), { ...volume, ...caps })).rejects.toMatchObject({
-      code: 'settings',
+    await expect(apply(marketId, { ...current, maxLossCoin: '10001' })).rejects.toMatchObject({
+      code: 'invalid',
     });
     await createMarketPause(t.db, { marketId, by: adminId });
-    await expect(apply(marketId, { ...volume, b: 200, quantity: 3 })).rejects.toMatchObject({
+    await expect(apply(marketId, { ...current, b: 200, quantity: 3 })).rejects.toMatchObject({
       code: 'mixed_settings',
     });
-    await apply(marketId, { ...volume, b: 200 });
+    await apply(marketId, { ...current, b: 200 });
     await apply(
       marketId,
-      { ...volume, levels: 2, safetyTicks: 2, quantity: 4, maxLossCoin: '3000' },
+      { ...current, b: 200, safetyTicks: 2, quantity: 4, maxLossCoin: '3000' },
       2,
       '2',
     );
     expect(await readMarketMakerConfig(t.db, marketId)).toMatchObject({
       b: 200,
-      levels: 2,
       safetyTicks: 2,
       quantity: 4,
       maxLossCoin: 3000n,
@@ -244,7 +225,7 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
         return reconcile(tx, marketId, input);
       });
     try {
-      await expect(apply(id, { ...volume, ...caps })).rejects.toMatchObject({
+      await expect(apply(id, { ...current, ...caps })).rejects.toMatchObject({
         code: 'reconciliation',
       });
       expect(fault).toHaveBeenCalledOnce();
@@ -293,7 +274,6 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
             budgetCoin: String(v.budgetCoin),
             maxLossCoin: String(v.maxLossCoin),
             b: v.b,
-            levels: v.levels,
             quantity: v.quantity,
             safetyTicks: v.safetyTicks,
           },
@@ -367,21 +347,18 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
   it('keeps the original preset on a live control even when the standard has changed (#427)', async () => {
     const id = await opened();
     const before = (await readMarketMakerConfig(t.db, id))!;
-    expect(before.presetVersion).not.toBeNull();
     await setReleaseSetting(t.db, {
       adminId,
       key: 'market_maker.default_quantity',
       value: 11,
       status: 'test',
     });
-    const settings = { ...volume, quantity: 6 };
+    const settings = { ...current, quantity: 6 };
     await refused(
-      write(id, settings, { quantity: 6, presetVersion: before.presetVersion! + 1 }),
+      write(id, settings, { quantity: 6, presetVersion: before.presetVersion + 1 }),
       /original preset/,
     );
-    // A legacy writer omits both references. The live version inherits the
-    // opening pin even though the standard has since advanced.
-    await write(id, settings, { quantity: 6, presetId: null, presetVersion: null });
+    await write(id, settings, { quantity: 6 });
     expect(await readMarketMakerConfig(t.db, id)).toMatchObject({
       version: 2,
       quantity: 6,
@@ -399,7 +376,7 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
 
   it('accepts only the approved volume values and preserves opening terms and capital', async () => {
     const id = await opened();
-    await write(id, { ...volume, ...caps, quantity: 6, b: initial.b }, { ...caps, quantity: 6 });
+    await write(id, { ...current, ...caps, quantity: 6 }, { ...caps, quantity: 6 });
     expect(await readMarketMakerConfig(t.db, id)).toMatchObject({
       ...caps,
       quantity: 6,
@@ -412,16 +389,20 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
     expect(await t.db.select().from(reconciliationResults)).toMatchObject([
       { marketId: id, actorId: adminId, passed: true },
     ]);
-    await refused(write(id, { ...volume, quantity: 7 }, { quantity: 8 }), /one authorized group/);
-    await refused(write(id, { ...volume, quantity: 6 }, {}), /one authorized group/);
-    await refused(write(id, volume, { quantity: 10, budgetCoin: 11000n }), /one authorized group/);
+    const later = { ...current, ...caps, quantity: 6 };
+    await refused(write(id, { ...later, quantity: 7 }, { quantity: 8 }), /one authorized group/);
+    await refused(write(id, later, {}), /one authorized group/);
     await refused(
-      write(id, volume, { quantity: 10 }, { extra: { additionalCoin: '50' } }),
+      write(id, { ...later, quantity: 10 }, { quantity: 10, budgetCoin: 11000n }),
       /one authorized group/,
     );
     await refused(
-      write(id, volume, { quantity: 10 }, { increase: true }),
-      /current authorized approval/,
+      write(id, { ...later, quantity: 10 }, { quantity: 10 }, { extra: { additionalCoin: '50' } }),
+      /one authorized group/,
+    );
+    await refused(
+      write(id, { ...later, quantity: 10 }, { quantity: 10 }, { increase: true }),
+      /fresh passing reconciliation/,
     );
     expect(await t.db.select().from(marketMakerControls)).toHaveLength(1);
     expect((await readMarketMakerRuntime(t.db, id))?.controlGeneration).toBe(2n);
@@ -430,51 +411,42 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
   it('changes sensitivity only by itself during a trading pause and never reopens the market', async () => {
     const id = await opened();
     const b = 200;
-    await refused(write(id, { ...volume, b }, { b }), /requires paused trading/);
+    await refused(write(id, { ...current, b }, { b }), /requires paused trading/);
     await createMarketPause(t.db, { marketId: id, by: adminId });
-    await refused(write(id, { ...volume, b, levels: 4 }, { b, levels: 4 }), /one authorized group/);
-    await refused(write(id, { ...volume, b, ...caps }, { b, ...caps }), /one authorized group/);
-    await refused(write(id, volume, { b }), /one authorized group/);
-    await refused(write(id, { ...volume, b }, { b: b + 1 }), /one authorized group/);
-    await write(id, { ...volume, b }, { b });
-    await write(id, { ...volume, ...caps }, caps);
+    await refused(
+      write(id, { ...current, b, quantity: 4 }, { b, quantity: 4 }),
+      /one authorized group/,
+    );
+    await refused(write(id, { ...current, b, ...caps }, { b, ...caps }), /one authorized group/);
+    await refused(write(id, current, { b }), /one authorized group/);
+    await refused(write(id, { ...current, b }, { b: b + 1 }), /one authorized group/);
+    await write(id, { ...current, b }, { b });
+    await write(id, { ...current, b, ...caps }, caps);
     expect(await readMarketMakerConfig(t.db, id)).toMatchObject({ ...caps, b, version: 3 });
     expect(await t.db.select().from(markets)).toMatchObject([
       { openedLiquidityVersion: 1, currentLiquidityVersion: 3, status: 'paused' },
     ]);
   });
 
-  it('rejects a partial pair, dropped limits, cap substitution and unmarked cap requests', async () => {
+  it('rejects a request that leaves out a value and a version that differs from its request', async () => {
     const id = await opened();
-    await refused(
-      write(id, { ...volume, supplyIncreaseCap: 15 }, { supplyIncreaseCap: 15 }),
-      /supply caps/,
-    );
-    await refused(
-      write(id, { ...volume, ...caps }, { ...caps, supplyDecreaseCap: 40 }),
-      /supply caps/,
-    );
-    await refused(write(id, { ...volume, ...caps }, { ...caps, trialCap: 6 }), /trial cap/);
-    await refused(write(id, { ...volume, trialCap: null }, { trialCap: null }), /trial cap/);
-    await refused(
-      write(id, volume, { supplyIncreaseCap: null, supplyDecreaseCap: null }),
-      /supply caps/,
-    );
-    const old = await opened(false);
-    await refused(
-      write(old, { ...volume, ...caps, quantity: 6 }, { quantity: 6 }),
-      /one authorized group/,
-    );
-    await refused(
-      write(old, { ...volume, ...caps }, { m15Rules: true, ...caps }),
-      /M15 rules marker/,
-    );
+    for (const key of Object.keys(current) as (keyof typeof current)[]) {
+      const partial: Record<string, unknown> = { ...current, quantity: 6 };
+      delete partial[key];
+      await refused(write(id, partial, { quantity: 6 }), /one authorized group/);
+    }
+    for (const changed of [{ supplyDecreaseCap: 40 }, { trialCap: 6 }, { quantity: 6 }]) {
+      await refused(
+        write(id, { ...current, ...caps }, { ...caps, ...changed }),
+        /one authorized group/,
+      );
+    }
     expect(await t.db.select().from(marketMakerControls)).toEqual([]);
   });
 
   it('requires fresh reconciliation by the deciding admin after cancelling outstanding orders', async () => {
     const id = await opened();
-    const change = () => write(id, { ...volume, ...caps }, caps, { skipCheck: true });
+    const change = () => write(id, { ...current, ...caps }, caps, { skipCheck: true });
     const failure = /fresh passing reconciliation/;
     await refused(change(), failure);
     await t.db.transaction((tx) =>
@@ -482,11 +454,11 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
     );
     await refused(change(), failure);
     const by = (await createUser(t.db, { role: 'admin' })).user.id;
-    await refused(write(id, { ...volume, ...caps }, caps, { by }), failure);
+    await refused(write(id, { ...current, ...caps }, caps, { by }), failure);
     await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId: id }));
     const before = await readLiveBook(t.db, id);
     expect(before.length).toBeGreaterThan(0);
-    await refused(write(id, { ...volume, ...caps }, caps), failure);
+    await refused(write(id, { ...current, ...caps }, caps), failure);
     expect(await readLiveBook(t.db, id)).toEqual(before);
     expect(await t.db.select().from(marketMakerControls)).toEqual([]);
     expect(await t.db.select().from(reconciliationResults)).toHaveLength(1);
@@ -513,7 +485,7 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
     if (placed.kind !== 'placed') throw new Error(placed.kind);
     expect(placed.order.status).toBe('open');
     await refused(
-      write(marketId, { ...volume, ...caps }, caps, {
+      write(marketId, { ...current, ...caps }, caps, {
         lateCancel: { ownerId, orderId: placed.order.id },
       }),
       /fresh passing reconciliation/,
@@ -522,7 +494,7 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
       { id: placed.order.id, side: 'sell' },
     ]);
     expect(await t.db.select().from(reconciliationResults)).toEqual([]);
-    expect((await apply(marketId, { ...volume, ...caps })).cancelledOrderIds).toEqual([
+    expect((await apply(marketId, { ...current, ...caps })).cancelledOrderIds).toEqual([
       placed.order.id,
     ]);
     expect(await t.db.select().from(reconciliationResults)).toMatchObject([
@@ -533,19 +505,8 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
 
   async function startTrial() {
     const marketId = await opened();
-    const protect = (controlGeneration: bigint) =>
-      t.db.transaction((tx) =>
-        enterMarketMakerProtection(tx, {
-          marketId,
-          liquidityVersion: 1,
-          controlGeneration,
-          reason: 'directional_flow',
-        }),
-      );
-    expect((await protect(1n)).outcome).toBe('entered');
-    const first = await operation(marketId);
-    expect(first?.state).toBe('protected');
-    expect(first?.trialCapLocked).toBeUndefined();
+    expect((await enterTestProtection(t.db, marketId)).outcome).toBe('entered');
+    expect(await operation(marketId)).toMatchObject({ state: 'protected', trialCapLocked: false });
     const incident = await t.db.execute<{ key: string }>(
       sql`SELECT market_maker_trial_incident(${marketId}::uuid) AS key`,
     );
@@ -560,33 +521,32 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
       }),
     );
     expect(await operation(marketId)).toMatchObject({ state: 'trial', trialCapLocked: true });
-    return { marketId, protect };
+    return marketId;
   }
 
   it('preserves the latest unexpanded trial cap even after a return to protection', async () => {
-    const { marketId, protect } = await startTrial();
-    const change = () => write(marketId, { ...volume, trialCap: 6 }, { trialCap: 6 });
+    const marketId = await startTrial();
+    const change = () => write(marketId, { ...current, trialCap: 6 }, { trialCap: 6 });
     await refused(change(), /unexpanded trial/);
-    await expect(apply(marketId, { ...volume, trialCap: 6 }, 1, '2')).rejects.toMatchObject({
+    await expect(apply(marketId, { ...current, trialCap: 6 }, 1, '2')).rejects.toMatchObject({
       code: 'trial_locked',
     });
-    expect((await protect(2n)).outcome).toBe('entered');
-    const returned = await operation(marketId);
-    expect(returned).toMatchObject({
+    expect((await enterTestProtection(t.db, marketId)).outcome).toBe('entered');
+    expect(await operation(marketId)).toMatchObject({
       state: 'protected',
       trialRequired: true,
       trialCapLocked: true,
+      trial: null,
     });
-    expect(returned?.trial).toBeUndefined();
     const evidence = await t.db
       .select()
       .from(marketMakerProtectionEvents)
       .orderBy(marketMakerProtectionEvents.id);
     await refused(change(), /unexpanded trial/);
-    await expect(apply(marketId, { ...volume, trialCap: 6 }, 1, '2')).rejects.toMatchObject({
+    await expect(apply(marketId, { ...current, trialCap: 6 }, 1, '2')).rejects.toMatchObject({
       code: 'trial_locked',
     });
-    await apply(marketId, { ...volume, quantity: 6 }, 1, '2');
+    await apply(marketId, { ...current, quantity: 6 }, 1, '2');
     expect((await readMarketMakerConfig(t.db, marketId))?.trialCap).toBe(5);
     expect(
       await t.db.select().from(marketMakerProtectionEvents).orderBy(marketMakerProtectionEvents.id),
@@ -605,7 +565,7 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
         value: limits[key],
         status: 'test',
       });
-    const { marketId } = await startTrial();
+    const marketId = await startTrial();
     const risk = await readMarketMakerRiskSnapshot(t.db, marketId);
     if (risk.kind !== 'ready') throw new Error(risk.reason);
     const member = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
@@ -622,7 +582,7 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
         }),
       ).toMatchObject({ fills: [{ qty: 1 }] });
     }
-    const changed = { ...volume, trialCap: 6 };
+    const changed = { ...current, trialCap: 6 };
     await refused(write(marketId, changed, { trialCap: 6 }), /unexpanded trial/);
     await expect(apply(marketId, changed, 1, '2')).rejects.toMatchObject({ code: 'trial_locked' });
     await t.db.transaction((tx) =>
@@ -634,9 +594,7 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
         baseControlGeneration: '2',
       }),
     );
-    const expanded = await operation(marketId);
-    expect(expanded?.state).toBeNull();
-    expect(expanded?.trialCapLocked).toBeUndefined();
+    expect(await operation(marketId)).toMatchObject({ state: null, trialCapLocked: false });
     await apply(marketId, changed, 1, '3');
     expect((await readMarketMakerConfig(t.db, marketId))?.trialCap).toBe(6);
   });

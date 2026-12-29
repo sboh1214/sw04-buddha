@@ -450,6 +450,7 @@ describe.skipIf(!hasTestDb())('시장 상태 알림 against the test database (#
           actorId: adminId,
           reason: 'basis_change',
           note: '기준이 바뀌었습니다.',
+          nextNoticeAt: new Date(Date.now() + 3_600_000),
           resultPublishedAt: null,
         });
         if (!result.paused) throw new Error(`not paused: ${result.reason}`);
@@ -608,7 +609,7 @@ const STATUS_CHANGERS: Record<string, StatusChanger> = {
       'J1 provisional, J2 correction (#188, ADR-0160); its `resolved` transition is the worker’s and silent (52-12)',
     builds: BUILDS_JUDGEMENT,
   },
-  // The payout core moved here for the operator retry (#145, ADR-0163): the file holds the
+  // The payout core, shared with the operator retry (#145, ADR-0163): the file holds the
   // builder call and the one `createNotifications`, so its callers (the worker's finalize, the
   // API's retry) hold neither — `notifies`, not `core`.
   'packages/db/src/market-finalize.ts': {
@@ -619,12 +620,6 @@ const STATUS_CHANGERS: Record<string, StatusChanger> = {
   'apps/worker/src/jobs/market-finalize.ts': {
     class: 'excluded',
     reason: '지급 시작(settling) — 52-12, silent; its 지급 완료 is the shared core’s',
-  },
-  // ADR-0210: the seed's 개장 예정 markets, never opened and never traded. The seed changes no
-  // status since ADR-0227 (it inserts drafts, and its promotion of them is gone).
-  'packages/db/src/seed-scheduled.ts': {
-    class: 'excluded',
-    reason: '시드 개장 예정 시장 내림 at its close, no notice (ADR-0210)',
   },
 };
 
@@ -702,8 +697,6 @@ describe('who tells of a market’s state (#54, static)', () => {
       'apps/api/src/markets/market-admin.service.ts',
       'apps/worker/src/jobs/market-finalize.ts',
       'packages/db/src/market-open.ts',
-      // ADR-0210: the worker's withdraw of a seed 개장 예정 market at the close.
-      'packages/db/src/seed-scheduled.ts',
     ]);
     for (const [file, changer] of Object.entries(STATUS_CHANGERS)) {
       if (changer.class !== 'excluded') continue;
@@ -763,13 +756,8 @@ describe('who tells of a market’s state (#54, static)', () => {
       const source = read(file);
       expect(source, file).not.toMatch(/\btransitionMarket\(/);
       expect(source, file).not.toMatch(ANY_MARKET_NOTICE);
-    }
-    // The control's own file writes no notification at all (the cycle's are its fills', F2).
-    for (const file of [
-      'packages/db/src/market-maker-control.ts',
-      'apps/api/src/admin/market-maker-control.service.ts',
-    ]) {
-      expect(read(file), file).not.toMatch(WRITES);
+      // Its orders only rest, so none of them writes a notification at all.
+      expect(source, file).not.toMatch(WRITES);
     }
   });
 });

@@ -5,8 +5,9 @@ import {
   type AdminAlertInput,
   type AdminAlertUrgency,
 } from '@buddha/shared';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
+import { queuedReview } from './draft-review-queue.js';
 import {
   adminAlertDeliveries,
   adminAlerts,
@@ -15,8 +16,6 @@ import {
   draftReviews,
   issueDraftRuns,
   markets,
-  seriesScheduleResults,
-  marketEvents,
 } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -153,30 +152,25 @@ export async function adminAlertDeliveriesOf(executor: Executor, alertIds: reado
 }
 
 export async function readOperationsCounts(reader: Executor) {
-  // Count checked drafts even before the reminder scan creates their
-  // review row. A submitted draft belongs only to the approval queue.
-  const {
-    rows: [counts],
-  } = await reader.execute<{ drafts: number; reviews: number }>(sql`
-      SELECT (SELECT count(*)::int FROM (
-        SELECT d.market_id FROM ${issueDraftRuns} d
-        JOIN ${markets} m ON m.id=d.market_id
-        LEFT JOIN ${draftReviews} r ON r.run_id=d.run_id
-        WHERE d.lifecycle='active' AND d.draft_checks IS NOT NULL
-          AND m.status='draft' AND r.started_at IS NULL
-        UNION
-        -- Series drafts have no issue review row. Returning to draft after
-        -- rejection does not undo their first submission.
-        SELECT s.market_id FROM ${seriesScheduleResults} s
-        JOIN ${markets} m ON m.id=s.market_id
-        WHERE s.checks IS NOT NULL AND m.status='draft'
-          AND NOT EXISTS (SELECT 1 FROM ${marketEvents} e
-                          WHERE e.market_id=m.id AND e.type='submitted')
-        ) waiting) AS drafts,
-        (SELECT count(*)::int FROM ${approvalRequests} a
-        JOIN ${markets} m ON m.id::text=a.target_id
-        WHERE a.status='pending' AND a.kind=${MARKET_REVIEW_APPROVAL_KIND}
-          AND a.target_type='market' AND m.status='review') AS reviews`);
-  if (!counts) throw new Error('Missing digest counts');
-  return counts;
+  // A draft waits until someone starts its review. A submitted one belongs
+  // only to the approval queue.
+  const [waiting] = await reader
+    .select({ n: count() })
+    .from(draftReviews)
+    .innerJoin(markets, eq(markets.id, draftReviews.marketId))
+    .leftJoin(issueDraftRuns, eq(issueDraftRuns.runId, draftReviews.runId))
+    .where(and(queuedReview, eq(markets.status, 'draft'), isNull(draftReviews.startedAt)));
+  const [submitted] = await reader
+    .select({ n: count() })
+    .from(approvalRequests)
+    .innerJoin(markets, eq(sql`${markets.id}::text`, approvalRequests.targetId))
+    .where(
+      and(
+        eq(approvalRequests.status, 'pending'),
+        eq(approvalRequests.kind, MARKET_REVIEW_APPROVAL_KIND),
+        eq(approvalRequests.targetType, 'market'),
+        eq(markets.status, 'review'),
+      ),
+    );
+  return { drafts: waiting!.n, reviews: submitted!.n };
 }

@@ -9,12 +9,12 @@ import { markets } from './markets.js';
  * 원장 계정 (#116, ADR-0109; ADR-0107 결정 2 #73 1·11항): what the ledger moves Coin between —
  * identity only; the money is the account's `balances` row. Four kinds:
  * - `user`: a person's own, one per person's account (admins and closed accounts too), made with
- *   the account by the "user" trigger (migration 0060). The 운영 마켓메이커 has none.
+ *   the account by the "user" trigger. The 운영 마켓메이커 has none.
  * - `treasury`: the operating treasury, one, with no owner.
  * - `market_collateral`: a market's collateral, one per market, with no owner.
  * - `market_maker_funds`: a market's 마켓메이커 자금, one per market, owned by the 운영 마켓메이커.
  * The last three are made when an event first names them (`ensureLedgerAccount`, @buddha/db).
- * A row never changes and is never deleted (migration 0060's trigger, every role); buddha_app holds
+ * A row never changes and is never deleted (`ledger_accounts_check`, every role); buddha_app holds
  * INSERT and SELECT. Whose an account is, is asked of `isHumanAccountSql(owner_id)` — false for
  * the treasury and the collateral (no owner) and for the 마켓메이커 자금 — never of `kind`.
  */

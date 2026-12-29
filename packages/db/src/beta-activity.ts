@@ -72,7 +72,7 @@ export async function readBetaActivity(tx: Tx, from: Date, to: Date) {
           AND f.created_at>=c.created_at AND f.created_at<c.ends),0) AS resting
       FROM cohort c
     ), activity AS (
-      SELECT coalesce(sum(qty-incoming) FILTER(WHERE NOT human),0)::text AS "botPostedQty",
+      SELECT coalesce(sum(qty) FILTER(WHERE NOT human),0)::text AS "botPostedQty",
         coalesce(sum(resting) FILTER(WHERE NOT human),0)::text AS "botFilledQty",
         coalesce(sum(qty) FILTER(WHERE human),0)::text AS "memberSellQty",
         coalesce(sum(incoming+resting) FILTER(WHERE human),0)::text AS "memberSoldQty"

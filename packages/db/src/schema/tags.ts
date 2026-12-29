@@ -23,8 +23,8 @@ import { markets } from './markets.js';
  * holding no cased letter but Latin), generated so it never disagrees with the name, and what the
  * exact-match search compares a term with.
  *
- * A tag is never deleted or renamed: nothing manages tags but the market entry (migration 0049
- * revokes DELETE from buddha_app). One no market uses any more stays, unseen.
+ * A tag is never deleted or renamed: nothing manages tags but the market entry, and buddha_app has
+ * no DELETE. One no market uses any more stays, unseen.
  */
 export const tags = pgTable('tags', {
   id: serial().primaryKey(),

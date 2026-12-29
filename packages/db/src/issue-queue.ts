@@ -24,7 +24,7 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 // multiplying the report count by the number of sources assigned to the event.
 export const calendarMatchFields = {
   id: calendarEvents.id,
-  startsAt: calendarEvents.startsAt,
+  respondFrom: calendarEvents.respondFrom,
   endsAt: calendarEvents.endsAt,
   categoryId: calendarEvents.categoryId,
   title: calendarEvents.title,
@@ -129,7 +129,7 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
           eq(calendarEvents.categoryId, issueEvidence.categoryId),
         ),
         isNull(calendarEvents.cancelledAt),
-        lte(calendarEvents.startsAt, collectedItems.publishedAt),
+        lte(calendarEvents.respondFrom, collectedItems.publishedAt),
         gt(calendarEvents.endsAt, collectedItems.publishedAt),
       ),
     )
@@ -144,7 +144,7 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
       desc(collectedItems.collectedAt),
       collectedItems.id,
       desc(sql`${calendarEvents.id} = ${issueEvidence.calendarEventId}`),
-      desc(calendarEvents.startsAt),
+      calendarEvents.endsAt,
       calendarEvents.id,
     );
 
@@ -221,8 +221,4 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
       b.latestAt.localeCompare(a.latestAt) ||
       a.id.localeCompare(b.id),
   );
-}
-
-export async function issueEligibleForDraft(db: Db | Tx, id: string) {
-  return (await readIssueQueue(db, id))[0]?.eligible === true;
 }

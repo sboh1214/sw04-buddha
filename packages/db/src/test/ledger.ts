@@ -9,10 +9,11 @@
  * treasury (`fundMarketMakerFunds`).
  */
 import { randomUUID } from 'node:crypto';
-import { MARKET_MAKER_HALT_AT_BP_SETTING, pairPrices, type Outcome } from '@buddha/shared';
+import { pairPrices, type Outcome } from '@buddha/shared';
 import { asc, eq, isNull, or, sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { marketMakerAccountId } from '../account-types.js';
 import type { Db } from '../client.js';
 import { applyPairMintFill, lockForOrder, lockOrderHolders } from '../contracts.js';
 import {
@@ -34,8 +35,8 @@ import {
   createMarket,
   createMarketMakerAccount,
   createUser,
-  setReleaseSetting,
 } from './factories.js';
+import { decideMarketMakerSettings } from './market-maker.js';
 import { createFillRecord, priceAndQtyOf } from './orders.js';
 import { testDbUrls } from './harness.js';
 
@@ -52,9 +53,9 @@ export interface AccountLedgerRow {
 }
 
 /**
- * The events of a ledger account in order — by id, the chain's (migration 0060 follows it, not
- * the clock) — as that account sees them (`ledgerEntryForAccount`). A person's by account id; []
- * when it has no ledger account.
+ * The events of a ledger account in order — by id, the chain's (`ledger_account_last_after` follows
+ * it, not the clock) — as that account sees them (`ledgerEntryForAccount`). A person's by account
+ * id; [] when it has no ledger account.
  */
 export async function ledgerOf(
   db: Db,
@@ -121,12 +122,12 @@ export interface SpendCoinOptions {
  * Takes `amountCoin` out of a person's available Coin as one pair-mint leg with no pair: a fill
  * record (`createFillRecord`: the person's YES buy at the price × qty `priceAndQtyOf` makes of
  * the amount, against the 운영 마켓메이커's resting NO buy) and its YES PAIR_MINT_COLLATERAL into
- * the market's collateral — the leg migration 0062 binds to that fill — and no NO leg, lock or
- * position: collateral without contracts, which only a test makes (no production path records one
- * leg alone: contract-writes.test.ts). For a test that needs a person to have spent Coin — a
- * refund's shortfall, a closure's balance — and nothing of the trade itself; the person then has a
- * fill on the market (`hasMarketFill`). Throws for an amount no price × qty makes. Returns the
- * event.
+ * the market's collateral — the leg `ledger_entries_fill_binding` binds to that fill — and no NO
+ * leg, lock or position: collateral without contracts, which only a test makes (no production path
+ * records one leg alone: contract-writes.test.ts). For a test that needs a person to have spent
+ * Coin — a refund's shortfall, a closure's balance — and nothing of the trade itself; the person
+ * then has a fill on the market (`hasMarketFill`). Throws for an amount no price × qty makes.
+ * Returns the event.
  */
 export async function spendCoin(
   db: Db,
@@ -157,11 +158,12 @@ export async function spendCoin(
 }
 
 /**
- * Legacy, already-open/arbitrary-capital fixture. Production initial funding goes through
- * prepareMarketMakerOpening + the common opening. Old tests of fills, settlement and corruption
- * need pre-0069 capital at a chosen amount (sometimes several allocations); only the TEST owner
- * can bypass the new INSERT binding for that historical row. The treasury mint is still a real
- * two-admin issuance and all Coin moves through recordLedgerEntry. Never imported by runtime.
+ * A market's bot capital at a chosen amount, for tests of fills, settlement and corruption that
+ * place standalone bot orders. Production funds a market only at its open, together with its
+ * allocation and runtime (`prepareMarketMakerOpening` and the common opening); here the TEST owner
+ * bypasses that binding and the market has neither. The treasury mint is a real issuance and all
+ * Coin moves through recordLedgerEntry. The bot gets its settings (`decideMarketMakerSettings`).
+ * Never imported by runtime.
  */
 export async function fundMarketMakerFunds(
   db: Db,
@@ -169,17 +171,9 @@ export async function fundMarketMakerFunds(
   amountCoin: bigint,
 ): Promise<string> {
   const owner = await createMarketMakerAccount(db);
-  const adminId = await fundTestTreasury(db, amountCoin);
-  // Pre-0069 tests place standalone maker orders without a worker. Give them
-  // the supply prerequisite only, preserving any explicit stop or test value.
-  const key = MARKET_MAKER_HALT_AT_BP_SETTING.key;
-  const [stage] = await db
-    .select({ key: schema.releaseSettings.key })
-    .from(schema.releaseSettings)
-    .where(eq(schema.releaseSettings.key, key));
-  if (!stage) await setReleaseSetting(db, { key, value: 9000, status: 'test', adminId });
+  await decideMarketMakerSettings(db, await fundTestTreasury(db, amountCoin));
   const requestId = randomUUID();
-  await recordLegacyMarketMakerCapitalForTest({
+  await recordUnboundMarketMakerCapitalForTest({
     type: 'BOT_ALLOCATION',
     amountCoin,
     from: { kind: 'treasury' },
@@ -192,8 +186,9 @@ export async function fundMarketMakerFunds(
   return owner;
 }
 
-/** Owner-only pre-0069/0070 capital, preserving the chain and existing financial guards. */
-export async function recordLegacyMarketMakerCapitalForTest(
+/** Owner-only capital with no allocation or recall record, preserving the chain and existing
+ * financial guards. */
+export async function recordUnboundMarketMakerCapitalForTest(
   input: LedgerEntryInput & { type: 'TREASURY_MINT' | 'BOT_ALLOCATION' | 'BOT_RECALL' },
 ): Promise<RecordLedgerEntryResult> {
   return withLedgerGuardsOff(
@@ -205,26 +200,15 @@ export async function recordLegacyMarketMakerCapitalForTest(
   );
 }
 
-/** Explicit TEST-stage settings and real approved funds for a normal opening. Never fills
+/** TEST-stage settings and real approved funds for a normal opening. Never fills
  * existing/invalid setting rows or repairs damaged books. A test of an unmet prerequisite calls
  * createScheduledMarket directly and prepares only the prerequisites that it actually wants.
  */
 export async function prepareMarketMakerOpening(db: Db, marketId: string): Promise<void> {
   const config = await readMarketMakerConfig(db, marketId);
-  if (!config) throw new Error('Opening fixture needs explicit liquidity settings');
+  if (!config) throw new Error('Opening fixture needs a liquidity version');
   await createMarketMakerAccount(db);
-  const adminId = (await createUser(db, { role: 'admin' })).user.id;
-  for (const [key, value] of [
-    ['market_maker.reduce_at_bp', 7000],
-    ['market_maker.halt_at_bp', 9000],
-    ['market_maker.reduce_ratio_bp', 5000],
-  ] as const) {
-    const [existing] = await db
-      .select({ key: schema.releaseSettings.key })
-      .from(schema.releaseSettings)
-      .where(eq(schema.releaseSettings.key, key));
-    if (!existing) await setReleaseSetting(db, { key, value, status: 'test', adminId });
-  }
+  await decideMarketMakerSettings(db, (await createUser(db, { role: 'admin' })).user.id);
   const account = await findLedgerAccount(db, { kind: 'treasury' });
   const [balance] = account
     ? await db.select().from(balances).where(eq(balances.accountId, account.id))
@@ -247,13 +231,13 @@ export interface MintTestPairsInput {
 
 /**
  * Mints pairs the real way (#118, contracts.ts): the fill record first (`createFillRecord`: the
- * YES holder's IOC buy filled against the NO holder's resting GTC buy, one pair-mint fill — the
- * row migration 0062 binds the two events to), then in one transaction both buyers' accounts
- * locked (`lockOrderHolders`), each buyer's lock of its price × qty (`lockForOrder`, as the intake
- * takes it) and one `applyPairMintFill` at limits equal to the prices — each buyer's collateral
- * moved into the market's collateral account (PAIR_MINT_COLLATERAL, 100 per pair between the two)
- * and each one's position (qty and cost added). So the collateral holds exactly unsettled pairs ×
- * 100, which a settlement test pays out of, and both holders have a fill on the market
+ * YES holder's IOC buy filled against the NO holder's resting GTC buy, one pair-mint fill — the row
+ * `ledger_entries_fill_binding` binds the two events to), then in one transaction both buyers'
+ * accounts locked (`lockOrderHolders`), each buyer's lock of its price × qty (`lockForOrder`, as
+ * the intake takes it) and one `applyPairMintFill` at limits equal to the prices — each buyer's
+ * collateral moved into the market's collateral account (PAIR_MINT_COLLATERAL, 100 per pair between
+ * the two) and each one's position (qty and cost added). So the collateral holds exactly unsettled
+ * pairs × 100, which a settlement test pays out of, and both holders have a fill on the market
  * (`hasMarketFill`). The holders must hold the Coin, be two owners, not both non-person accounts
  * and neither an admin (`orders_refuse_admin_owner`). Returns the fill id the two events refer to.
  *
@@ -265,11 +249,15 @@ export interface MintTestPairsInput {
  */
 export async function mintTestPairs(db: Db, input: MintTestPairsInput): Promise<string> {
   const prices = pairPrices(input.yesPriceCoin ?? 50);
+  // The bot's order only ever rests, whichever side it takes.
+  const incoming = input.yesHolderId === (await marketMakerAccountId(db)) ? 'NO' : 'YES';
+  const holders = { YES: input.yesHolderId, NO: input.noHolderId };
   const { fill } = await createFillRecord(db, {
     marketId: input.marketId,
-    incomingOwnerId: input.yesHolderId,
-    restingOwnerId: input.noHolderId,
-    priceCoin: prices.YES,
+    incomingOwnerId: holders[incoming],
+    restingOwnerId: holders[incoming === 'YES' ? 'NO' : 'YES'],
+    outcome: incoming,
+    priceCoin: prices[incoming],
     qty: input.qty,
   });
   const fillId = String(fill.id);
@@ -329,24 +317,24 @@ export async function ledgerAccountBalance(db: Db, ref: LedgerAccountRef) {
 export interface LedgerGuardsOffOptions {
   /**
    * Also lets `ledger_entries` take a row that does not follow its accounts (no chain check, no
-   * COMMIT check, no binding of a fill event to its fill — migration 0062) — for a test that
-   * forges an event. Default: only a balance may be changed alone.
+   * COMMIT check, no binding of a fill event to its fill, `ledger_entries_fill_binding`) — for a
+   * test that forges an event. Default: only a balance may be changed alone.
    */
   entries?: boolean;
-  /** Only #129/#181 bindings, for an explicitly historical capital fixture. */
+  /** Only the capital bindings (#129, #181), for capital with no allocation. */
   capital?: boolean;
 }
 
 /**
- * Runs `tamper` on a migrate-role connection, in one transaction with migration 0060's guards of
- * the books switched off — the UPDATE check that a balance's total moves only with its ledger
- * total (`balances_keep_ledger_gap`) and the COMMIT check that the ledger total is its ledger's
- * (and, with `entries`, the INSERT and COMMIT checks of an event, its fill binding too) — then
- * switches them on again and commits. The one way a test breaks the books on purpose (the ledger
- * audit's mismatches, an account whose total left its ledger): the app role holds no INSERT or
- * DELETE of `balances`, a total changed alone is refused at once, and a ledger total changed
- * without an event never commits. ALTER TABLE locks the tables until the commit, so nothing else
- * writes Coin meanwhile.
+ * Runs `tamper` on a migrate-role connection, in one transaction with the ledger's guards of the
+ * books switched off — the UPDATE check that a balance's total moves only with its ledger total
+ * (`balances_keep_ledger_gap`) and the COMMIT check that the ledger total is its ledger's (and,
+ * with `entries`, the INSERT and COMMIT checks of an event, its fill binding too) — then switches
+ * them on again and commits. The one way a test breaks the books on purpose (the ledger audit's
+ * mismatches, an account whose total left its ledger): the app role holds no INSERT or DELETE of
+ * `balances`, a total changed alone is refused at once, and a ledger total changed without an event
+ * never commits. ALTER TABLE locks the tables until the commit, so nothing else writes Coin
+ * meanwhile.
  */
 export async function withLedgerGuardsOff<T>(
   tamper: (client: Client) => Promise<T>,
@@ -400,9 +388,10 @@ export async function withLedgerGuardsOff<T>(
 
 /**
  * Owner-only fixture in the configured TEST database (#406, ADR-0228): a SCHEDULED market whose
- * 내용 버전 moved past the version its approval approved — what migration 0093's guard
- * (`markets_keep_content_version`) refuses every writer, so only the owner's disabled-guard
- * transaction makes it. The open's re-check must hold such a market ('approved_version_mismatch').
+ * 내용 버전 moved past the version its approval approved — what `markets_keep_content_version` refuses
+ * every writer, so only the owner's disabled-guard transaction makes it. The open's re-check must
+ * hold such a market ('approved_version_mismatch'). The version is recorded as an edit of the title
+ * by the market's creator, as every version has its record.
  */
 export async function forceContentVersionForTest(marketId: string, version: number): Promise<void> {
   const urls = testDbUrls();
@@ -418,6 +407,15 @@ export async function forceContentVersionForTest(marketId: string, version: numb
         marketId,
       ]);
       if (changed.rowCount !== 1) throw new Error(`Market ${marketId} not found`);
+      await client.query(
+        `INSERT INTO admin_actions (admin_id, type, target_type, target_id, payload)
+         SELECT created_by, 'market_update', 'market', id, jsonb_build_object(
+           'reason', '시험: 승인 뒤의 내용 버전',
+           'newContentVersion',
+           jsonb_build_object('version', content_version, 'changedItems', jsonb_build_array('title')))
+         FROM markets WHERE id=$1`,
+        [marketId],
+      );
       // The update queued deferred checks, and a table with a pending trigger event takes no ALTER.
       await client.query('SET CONSTRAINTS ALL IMMEDIATE');
       await client.query('ALTER TABLE markets ENABLE TRIGGER markets_keep_content_version');
@@ -444,30 +442,30 @@ export async function damageActualCoinForTest(accountId: number, deltaCoin: bigi
   });
 }
 
-/** A real two-admin approved treasury issuance, with its permanent #129 binding.
- * Return the requester for fixture setup without adding another ledger account. */
+/** A real approved treasury issuance, with its permanent #129 binding.
+ * Return its admin for fixture setup without adding another ledger account. */
 export async function fundTestTreasury(db: Db, amountCoin: bigint): Promise<string> {
-  const requestedBy = (await createUser(db, { role: 'admin' })).user.id;
-  const by = (await createUser(db, { role: 'admin' })).user.id;
+  const adminId = (await createUser(db, { role: 'admin' })).user.id;
   await db.transaction(async (tx) => {
     const request = await createApprovalRequest(tx as unknown as Db, {
       kind: 'treasury_issue',
       targetType: 'treasury',
       targetId: 'treasury',
       payload: { amountCoin: String(amountCoin) },
-      requestedBy,
-      decision: { status: 'approved', by },
+      requestedBy: adminId,
+      decision: { status: 'approved', by: adminId },
     });
-    await mintTreasury(tx, { approvalId: request.id });
+    await mintTreasury(tx, { approvalId: request.id, requestId: randomUUID() });
   });
-  return requestedBy;
+  return adminId;
 }
 
-/** A pre-0065 unbound correction entry, or an owner-created corruption incident. Only TEST
- * migrate credentials and the owner's explicit disabled-guard transaction may make this fixture.
- * Production/app callers must use the actual two-admin correction path.
+/** A correction transfer without its correction record: an owner-created corruption incident, which
+ * the guards refuse to everyone else. Only TEST migrate credentials and the owner's explicit
+ * disabled-guard transaction may make this fixture. A real correction is
+ * `applyReconciliationCorrection`'s.
  */
-export async function recordLegacyCorrectionForTest(
+export async function recordUnboundCorrectionForTest(
   input: Omit<LedgerEntryInput, 'type'>,
 ): Promise<void> {
   await withLedgerGuardsOff(

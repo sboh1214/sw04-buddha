@@ -47,7 +47,7 @@ type Reader = Pick<NodePgDatabase<typeof schema>, 'select'>;
  * 대기', the owner's answers of 2026-11-02 and 2026-11-03): the one place a dispute is written, as a
  * judgement is `approveMarketJudgement`'s — `submitMarketDispute` (a member, while the 이의 기한 is
  * ahead), `retractMarketDispute` (its submitter, likewise), `decideMarketDispute` (기각·수용, one
- * admin other than the version's registrant), and for a 판정 정정 (#176, ADR-0105)
+ * admin other than its submitter), and for a 판정 정정 (#176, ADR-0105)
  * `closeDisputesForCorrection` (정정으로 종결, inside `correctMarketJudgement`) and
  * `reopenAcceptedDisputes` (a rejected or retracted correction's accepted disputes back to
  * pending) — each keeping `markets.dispute_hold_count` in the same transaction (the closing's is
@@ -134,19 +134,17 @@ export function marketConfirmationHeld(): SQL {
 }
 
 /**
- * Whether `userId` has a fill on `marketId` (#173 item 6 '자격': 그 시장에 체결 이력이 있는 사용자):
- * an order of theirs on it with anything filled — the taker's and the resting order's alike, so
- * either side of a fill counts — whatever became of the order (a cancelled remainder keeps its
- * filled part, and a Coin-amount order counts its contracts like any other — #119, ADR-0112: a
- * rejected order filled none). The one place eligibility reads the orders.
- * A 사용자 is a person's account (`isHumanAccountSql`, #115 — the participants' rule, #177 13항):
- * the 운영 마켓메이커's own fills give it nothing to dispute with, while a member whose fill's other
- * side was the 운영 마켓메이커 has one like any other. Fills exist from #119's intake on, which the
- * deployed environment opens with `order.accepting` (ADR-0107 결정 3). The same basis as
- * `markets.trader_count` (#121, market-stats.ts): it counts the accounts this answers true for, so
- * `trader_count = 0` is #20's '사용자 체결 0건', until #132 leaves abnormal fills out (#177 13항);
- * #20 decides from the fills on this basis, abnormal or not (#177 14항, ADR-0107 결정 5): its
- * market-wide twin is `marketHasHumanFill` (market-cancel.ts).
+ * Whether `userId` has a fill on `marketId` (#173 item 6 '자격': 그 시장에 체결 이력이 있는 사용자): an order of
+ * theirs on it with anything filled — the taker's and the resting order's alike, so either side of
+ * a fill counts — whatever became of the order (a cancelled remainder keeps its filled part, and a
+ * Coin-amount order counts its contracts like any other — #119, ADR-0112: a rejected order filled
+ * none). The one place eligibility reads the orders. A 사용자 is a person's account
+ * (`isHumanAccountSql`, #115 — the participants' rule, #177 13항): the 운영 마켓메이커's own fills give it
+ * nothing to dispute with, while a member whose fill's other side was the 운영 마켓메이커 has one like any
+ * other. Every fill counts, abnormal or not (#177 14항, ADR-0107 결정 5), unlike
+ * `markets.trader_count` (market-stats.ts), which leaves out the fills an admin classified as
+ * abnormal (#177 13항). Its market-wide twin is `marketHasHumanFill` (market-cancel.ts), #20's '사용자
+ * 체결 0건'.
  */
 export async function hasMarketFill(
   executor: Reader,
@@ -206,7 +204,7 @@ async function submissionRefusal(
 ): Promise<DisputeSubmissionRefusal | null> {
   if (market.status !== 'provisional') return 'not_provisional';
   if (judgementVersion !== market.judgementVersion) return 'stale_version';
-  // markets_provisional_check holds the deadline on a PROVISIONAL market.
+  // markets_judged_check holds the deadline on a PROVISIONAL market.
   if (market.disputeDeadline === null) {
     throw new Error(`Market ${market.id} is provisional without its dispute deadline`);
   }
@@ -366,7 +364,7 @@ export interface DecideMarketDisputeInput {
   market: Pick<MarketRow, 'id' | 'judgementVersion'>;
   /** The dispute row the caller read `FOR UPDATE` after the market and `lockAdminRoles`. */
   dispute: Pick<MarketDisputeRow, 'id' | 'marketId' | 'judgementVersion' | 'status' | 'userId'>;
-  /** The deciding admin — never the registrant of the dispute's version, nor its submitter. */
+  /** The deciding admin — never the dispute's submitter. */
   adminId: string;
   decision: MarketDisputeDecision;
   /** The decision's reason (approvalReasonSchema: trimmed, 1–500), which the submitter reads. */
@@ -389,20 +387,19 @@ export type DecideMarketDisputeResult =
        */
       held: boolean;
     }
-  | { decided: false; reason: Exclude<DisputeDecisionRefusal, 'registrant' | 'own'> };
+  | { decided: false; reason: Exclude<DisputeDecisionRefusal, 'own'> };
 
 /**
- * 기각·수용 (#175; ADR-0093 decision 1 #173 items 2·7): one admin who did not register the dispute's
- * judgement version — its approver may — dismisses a pending dispute (nothing to change) or accepts
- * it (a correction, #176), with a reason the submitter reads. A dispute no longer pending is
- * refused (`disputeDecisionRefusal` of @buddha/shared, status first: `retracted`, `decided`); a
- * decision by the registrant or by the submitter throws — the API refuses it first (`registrant`,
- * `own`), and here it is a caller's bug, as an approval by its registrant is. A dismissal is final;
+ * 기각·수용 (#175; ADR-0093 decision 1 #173 items 2·7): one admin — the version's registrant and its
+ * approver may — dismisses a pending dispute (nothing to change) or accepts it (a correction,
+ * #176), with a reason the submitter reads. A dispute no longer pending is refused
+ * (`disputeDecisionRefusal` of @buddha/shared, status first: `retracted`, `decided`); a decision by
+ * the submitter throws — the API refuses it first (`own`), and here it is a caller's bug — and so
+ * does one by an admin with a conflict on the market (MarketConflictError). A dismissal is final;
  * an acceptance is undone only when the correction registered for it is rejected or retracted
  * (`reopenAcceptedDisputes`, owner answer 2026-11-02; #176), and the dispute, pending again, is
  * decided here again. The market's status is not asked again: a pending dispute exists only on a
- * PROVISIONAL market of its version. Admins who declared an interest (#173 item 15) are #143's to
- * keep out.
+ * PROVISIONAL market of its version.
  *
  * The dispute `dismissed` or `accepted`, the admin, `now` and the reason; a dismissal takes one
  * off `markets.dispute_hold_count` — an accepted dispute still holds until a correction moves the
@@ -418,20 +415,7 @@ export async function decideMarketDispute(
   }
   const reason = approvalReasonSchema.safeParse(input.reason);
   if (!reason.success) throw new Error('A dispute is decided with a reason of 1 to 500 characters');
-  const [judgement] = await tx
-    .select({ registeredBy: marketJudgements.registeredBy })
-    .from(marketJudgements)
-    .where(
-      and(
-        eq(marketJudgements.marketId, dispute.marketId),
-        eq(marketJudgements.version, dispute.judgementVersion),
-      ),
-    );
-  if (!judgement) throw new Error(`Dispute ${dispute.id} has no judgement`);
-  const refusal = disputeDecisionRefusal(dispute, adminId, judgement.registeredBy, dispute.userId);
-  if (refusal === 'registrant') {
-    throw new Error('A dispute is decided by an admin other than its judgement’s registrant');
-  }
+  const refusal = disputeDecisionRefusal(dispute, adminId, dispute.userId);
   if (refusal === 'own')
     throw new Error('A dispute is decided by an admin other than its submitter');
   if (refusal !== null) return { decided: false, reason: refusal };
@@ -519,16 +503,16 @@ export interface ReopenAcceptedDisputesResult {
 
 /**
  * accepted → pending (#176, ADR-0105; owner answer 2026-11-02): when a correction is rejected —
- * or retracted by its registrant, this PR's choice: the correction the dispute waited for is gone
- * either way — the disputes it was registered for (`disputeIds`) that are still `accepted` on the
- * market's current version go back to pending, their decision cleared (`decided_by`, `decided_at`
- * and `decision_reason`, as market_disputes_decision_check holds; the acceptance stays in
+ * or retracted by its registrant: the correction the dispute waited for is gone either way — the
+ * disputes it was registered for (`disputeIds`) that are still `accepted` on the market's current
+ * version go back to pending, their decision cleared (`decided_by`, `decided_at` and
+ * `decision_reason`, as market_disputes_decision_check holds; the acceptance stays in
  * `admin_actions` `market_dispute_accept` and the frozen request) and their submission kept, so
- * they rejoin the queue by their submission. An admin who did not register the version dismisses
- * one or accepts it again with a new correction (`decideMarketDispute`); its submitter may retract
- * it again before the deadline. A dispute accepted after the registration is not among them and
- * stays accepted; one of another market or version, or no longer accepted, is left as it is. The
- * market stays PROVISIONAL at its version, its deadline as it was; the mirror does not move.
+ * they rejoin the queue by their submission. An admin dismisses one or accepts it again with a new
+ * correction (`decideMarketDispute`); its submitter may retract it again before the deadline. A
+ * dispute accepted after the registration is not among them and stays accepted; one of another
+ * market or version, or no longer accepted, is left as it is. The market stays PROVISIONAL at its
+ * version, its deadline as it was; the mirror does not move.
  */
 export async function reopenAcceptedDisputes(
   tx: Executor,
@@ -678,7 +662,7 @@ const endedAt = sql<Date>`coalesce(${marketDisputes.decidedAt}, ${marketDisputes
  * over `(submitted_at, id)` ascending (`market_disputes_pending_submitted_at_idx`), the keyset the
  * submission's, a dispute a rejected or retracted correction reopened among them by its
  * submission (#176) — or `decided` — 처리됨, every dispute no longer pending (dismissed, accepted,
- * retracted, closed by a correction; ADMIN_DISPUTE_LIST_STATUS_MEMBERS), the latest end first over
+ * retracted, closed by a correction), the latest end first over
  * `(coalesce(decided_at, retracted_at, closed_at), id)` descending
  * (`market_disputes_ended_at_idx`), the keyset that instant's. Each with its market (its current
  * version too) and the two nicknames; no price, majority or position (N03 §5).

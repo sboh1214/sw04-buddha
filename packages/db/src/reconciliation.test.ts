@@ -6,7 +6,7 @@ import { closeMarketAtClose } from './market-close.js';
 import { endMarketPause } from './market-pause.js';
 import { openScheduledMarket } from './market-open.js';
 import { lockForOrder } from './contracts.js';
-import { readMarketTradingFacts, readPublicBook } from './order-book.js';
+import { readMarketTradingFacts, readPublicBookSnapshot } from './order-book.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { ensureLedgerAccount } from './ledger.js';
 import { expireLockedOrders, lockMarketOrders } from './order-cancel.js';
@@ -52,7 +52,9 @@ import {
   createPosition,
   createProvisionalMarket,
   createWatch,
+  moveMarketToConfirmed,
   resolveMarketNow,
+  updateMarketRules,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { plantNotificationInsertFailure } from './test/notifications.js';
@@ -86,12 +88,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     t.db.transaction((tx) => runMarketReconciliation(tx, id, { source: 'manual' }));
   const account = (id: string) =>
     t.db.transaction((tx) => runAccountReconciliation(tx, { userId: id }, { source: 'manual' }));
-  async function admins() {
-    return {
-      requester: (await createUser(t.db, { role: 'admin' })).user.id,
-      approver: (await createUser(t.db, { role: 'admin' })).user.id,
-    };
-  }
+  const admin = async () => (await createUser(t.db, { role: 'admin' })).user.id;
   async function bumpUser(userId: string, amount: bigint) {
     await withLedgerGuardsOff((c) =>
       c.query('UPDATE balances SET available_coin=available_coin+$1 WHERE user_id=$2', [
@@ -121,10 +118,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     });
     return { market, yes, no };
   }
-  async function approve(
-    hold: typeof reconciliationHolds.$inferSelect,
-    actors: Awaited<ReturnType<typeof admins>>,
-  ) {
+  async function approve(hold: typeof reconciliationHolds.$inferSelect, adminId: string) {
     const approval = await createApprovalRequest(t.db, {
       kind: 'reconciliation_recovery',
       targetType: 'reconciliation_hold',
@@ -133,15 +127,14 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
         holdId: hold.id,
         failureResultId: hold.failureResultId === null ? null : String(hold.failureResultId),
       },
-      requestedBy: actors.requester,
-      decision: { status: 'approved', by: actors.approver },
+      requestedBy: adminId,
+      decision: { status: 'approved', by: adminId },
     });
     return {
       holdId: hold.id,
       failureResultId: hold.failureResultId,
       approvalId: approval.id,
-      requestedBy: actors.requester,
-      approverId: actors.approver,
+      approverId: adminId,
     };
   }
 
@@ -164,11 +157,8 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     'records and holds a closed positive holder in %s',
     async (status) => {
       const { market, yes } = await paired();
-      await t.db
-        .update(markets)
-        .set({ status, resolvedResult: status === 'settling' ? 'YES' : null })
-        .where(eq(markets.id, market.id));
-      // The closure fixture preserves legacy positive holdings, unlike normal closure intake.
+      if (status === 'settling') await moveMarketToConfirmed(t.db, market.id);
+      // The closure fixture preserves positive holdings, unlike normal closure intake.
       await closeAccount(t.db, yes);
       const before = {
         positions: await t.db.select().from(positions),
@@ -196,10 +186,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     'records and holds orphan cost on a zero holding in %s without swallowing execution errors',
     async (status) => {
       const { market } = await paired();
-      await t.db
-        .update(markets)
-        .set({ status, resolvedResult: status === 'settling' ? 'YES' : null })
-        .where(eq(markets.id, market.id));
+      if (status === 'settling') await moveMarketToConfirmed(t.db, market.id);
       const empty = (await createUser(t.db)).user.id;
       await createPosition(t.db, {
         marketId: market.id,
@@ -228,10 +215,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     'never offers a Coin correction to cover orphan zero-holding cost in %s',
     async (status) => {
       const { market } = await paired();
-      await t.db
-        .update(markets)
-        .set({ status, resolvedResult: status === 'settling' ? 'YES' : null })
-        .where(eq(markets.id, market.id));
+      if (status === 'settling') await moveMarketToConfirmed(t.db, market.id);
       await bumpCollateral(market.id, 10n);
       const failed = await audit(market.id);
       expect(
@@ -263,10 +247,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     });
     await closeAccount(t.db, empty);
     expect((await audit(market.id)).result.passed).toBe(true);
-    await t.db
-      .update(markets)
-      .set({ status: 'settling', resolvedResult: 'YES' })
-      .where(eq(markets.id, market.id));
+    await moveMarketToConfirmed(t.db, market.id);
     await t.db.transaction((tx) => settleMarketPositions(tx, market.id));
     await t.db.update(markets).set({ status: 'settled' }).where(eq(markets.id, market.id));
     await closeAccount(t.db, yes);
@@ -322,7 +303,6 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     { name: 'missing judgement', fields: { judgementVersion: 2 }, reason: 'final result' },
     { name: 'different result', fields: { resolvedResult: 'NO' as const }, reason: 'final result' },
     { name: 'different rules', fields: { ruleVersion: 2 }, reason: 'final rules' },
-    { name: 'missing result', fields: { resolvedResult: null }, reason: 'result is missing' },
   ];
 
   it.each(judgementFaults)(
@@ -332,7 +312,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
       expect((await audit(market.id)).result.passed).toBe(true);
       const beforeLedger = await t.db.select().from(ledgerEntries);
       const beforePositions = await t.db.select().from(positions);
-      await t.db.update(markets).set(fields).where(eq(markets.id, market.id));
+      await updateMarketRules(t.db, market.id, fields);
       const failed = await audit(market.id);
       expect(failed.result.passed).toBe(false);
       const finding = failed.result.findings.find((item) => item.code === 'settlement_books');
@@ -357,8 +337,8 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
       await bumpCollateral(market.id, -1n);
       const passed = await audit(market.id);
       expect(passed.result.passed).toBe(true);
-      const input = await approve(failed.hold!, await admins());
-      await t.db.update(markets).set(fields).where(eq(markets.id, market.id));
+      const input = await approve(failed.hold!, await admin());
+      await updateMarketRules(t.db, market.id, fields);
       const beforeResults = await t.db.select().from(reconciliationResults);
       const beforeLedger = await t.db.select().from(ledgerEntries);
       await expect(
@@ -371,33 +351,25 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     },
   );
 
-  it.each(['modern', 'legacy'] as const)(
-    'accepts a valid %s judgement both before payment and after settled',
-    async (kind) => {
-      const { market } = kind === 'modern' ? await judgedPair() : await paired();
-      if (kind === 'legacy')
-        await t.db
-          .update(markets)
-          .set({ status: 'settling', resolvedResult: 'YES', judgementVersion: null })
-          .where(eq(markets.id, market.id));
-      expect((await audit(market.id)).result.passed).toBe(true);
-      const paid = await t.db.transaction((tx) => settleMarketPositions(tx, market.id));
-      expect(paid.paidCoin).toBe(200n);
-      await t.db.update(markets).set({ status: 'settled' }).where(eq(markets.id, market.id));
-      const done = await audit(market.id);
-      expect(done.result.passed).toBe(true);
-      expect(done.hold).toBeNull();
-    },
-  );
+  it('accepts a valid judgement both before payment and after settled', async () => {
+    const { market } = await judgedPair();
+    expect((await audit(market.id)).result.passed).toBe(true);
+    const paid = await t.db.transaction((tx) => settleMarketPositions(tx, market.id));
+    expect(paid.paidCoin).toBe(200n);
+    await t.db.update(markets).set({ status: 'settled' }).where(eq(markets.id, market.id));
+    const done = await audit(market.id);
+    expect(done.result.passed).toBe(true);
+    expect(done.hold).toBeNull();
+  });
 
-  it('does not offer a Coin repair when a settling market has lost its result', async () => {
+  it('does not offer a Coin repair when a settling market has lost its judgement', async () => {
     const { market } = await judgedPair();
     await bumpCollateral(market.id, 10n);
     const failed = await audit(market.id);
     expect(
       await t.db.transaction((tx) => previewReconciliationCorrections(tx, failed.result.id)),
     ).toHaveLength(1);
-    await t.db.update(markets).set({ resolvedResult: null }).where(eq(markets.id, market.id));
+    await t.db.update(markets).set({ judgementVersion: 2 }).where(eq(markets.id, market.id));
     expect(
       await t.db.transaction((tx) => previewReconciliationCorrections(tx, failed.result.id)),
     ).toEqual([]);
@@ -407,10 +379,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     'reuses settlement books after %s and keeps CANCELLED bot assets',
     async (result) => {
       const { market } = await paired();
-      await t.db
-        .update(markets)
-        .set({ status: 'settling', resolvedResult: result })
-        .where(eq(markets.id, market.id));
+      await moveMarketToConfirmed(t.db, market.id, { result });
       await t.db.transaction((tx) => settleMarketPositions(tx, market.id));
       await t.db.update(markets).set({ status: 'settled' }).where(eq(markets.id, market.id));
       expect((await audit(market.id)).result.passed).toBe(true);
@@ -421,8 +390,8 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
   );
 
   it('auto-pauses an overdue OPEN with broken locks and lets its scheduled close escape', async () => {
-    const actors = await admins();
-    await openOrderIntake(t.db, { adminId: actors.requester });
+    const adminId = await admin();
+    await openOrderIntake(t.db, { adminId });
     const market = await createMarket(t.db);
     const person = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
     const placed = await placeTestOrder(t.db, { marketId: market.id, ownerId: person });
@@ -452,7 +421,6 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
       pauseId: pause!.id,
       reason: 'ledger_failure',
       resultPublishedAt: null,
-      notePublic: true,
     });
     expect(await t.db.transaction((tx) => closeMarketAtClose(tx, market.id))).toMatchObject({
       closed: true,
@@ -464,10 +432,10 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
 
   it('records a separate hold for a market already paused for another reason', async () => {
     const { market } = await paired();
-    const actors = await admins();
+    const adminId = await admin();
     const pause = await createMarketPause(t.db, {
       marketId: market.id,
-      by: actors.requester,
+      by: adminId,
       reason: 'basis_change',
     });
     await bumpCollateral(market.id, 1n);
@@ -668,7 +636,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     });
 
     it('answers a failing recovery run of a held OPEN market not_passed, its pause rolled back', async () => {
-      const actors = await admins();
+      const adminId = await admin();
       const { market } = await paired();
       // A hold made while the market was not OPEN (no automatic pause), then a pass.
       await t.db.update(markets).set({ status: 'paused' }).where(eq(markets.id, market.id));
@@ -680,7 +648,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
       // OPEN again, and broken again: the recovery's own run would pause it.
       await t.db.update(markets).set({ status: 'open' }).where(eq(markets.id, market.id));
       await bumpCollateral(market.id, 1n);
-      const input = await approve(failed.hold!, actors);
+      const input = await approve(failed.hold!, adminId);
       await expect(
         t.db.transaction((tx) => recoverReconciliationHold(tx, input)),
       ).rejects.toSatisfy(
@@ -760,13 +728,13 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
   );
 
   it('keeps a passing scheduled market closed to opening, orders and quotes until recovery', async () => {
-    const actors = await admins();
-    await openOrderIntake(t.db, { adminId: actors.requester });
+    const adminId = await admin();
+    await openOrderIntake(t.db, { adminId });
     const { market } = await createScheduledMarket(t.db);
     const person = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
     await prepareMarketMakerOpening(t.db, market.id);
     // Damage an unused funds account: #129's initial capital belongs to the eventual opening,
-    // so a legacy allocation before SCHEDULED recovery would independently forbid that open.
+    // so an allocation before SCHEDULED recovery would independently forbid that open.
     await t.db.transaction((tx) =>
       ensureLedgerAccount(tx, { kind: 'market_maker_funds', marketId: market.id }),
     );
@@ -803,7 +771,12 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     // Keep the immutable configuration pin valid while isolating that status/hold violation.
     await t.db
       .update(markets)
-      .set({ status: 'open', openedLiquidityVersion: market.currentLiquidityVersion })
+      .set({
+        status: 'open',
+        openAt: new Date(),
+        ruleVersion: 1,
+        openedLiquidityVersion: market.currentLiquidityVersion,
+      })
       .where(eq(markets.id, market.id));
     const facts = (await readMarketTradingFacts(t.db, market.id))!;
     expect(facts.ledgerHeld).toBe(true);
@@ -811,7 +784,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
       kind: 'placed',
       order: { status: 'rejected', rejectReason: 'paused' },
     });
-    const book = await readPublicBook(t.db, market.id);
+    const { book } = await readPublicBookSnapshot(t.db, market.id);
     expect(orderBookOf(market.id, facts, book)).toMatchObject({ marketRejectReason: 'paused' });
     expect(
       quoteOrder(
@@ -827,10 +800,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
         },
         null,
       ),
-    ).toMatchObject({
-      kind: 'quoted',
-      figures: { status: 'rejected', rejectReason: 'paused', filledQty: 0 },
-    });
+    ).toMatchObject({ status: 'rejected', rejectReason: 'paused', filledQty: 0 });
     await expect(
       t.db.transaction((tx) =>
         lockForOrder(tx, {
@@ -841,8 +811,12 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
       ),
     ).rejects.toThrow('held for reconciliation');
 
-    await t.db.update(markets).set({ status: 'scheduled' }).where(eq(markets.id, market.id));
-    const input = await approve(failed.hold!, actors);
+    await updateMarketRules(t.db, market.id, {
+      status: 'scheduled',
+      openAt: null,
+      ruleVersion: null,
+    });
+    const input = await approve(failed.hold!, adminId);
     await t.db.transaction((tx) => recoverReconciliationHold(tx, input));
     expect(await open()).toMatchObject({ opened: true });
     expect(await placeTestOrder(t.db, { marketId: market.id, ownerId: person })).toMatchObject({
@@ -852,8 +826,8 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
   });
 
   it('keeps a user hold after a pass, refuses only new orders, and recovers once', async () => {
-    const actors = await admins();
-    await openOrderIntake(t.db, { adminId: actors.requester });
+    const adminId = await admin();
+    await openOrderIntake(t.db, { adminId });
     const { market, yes } = await paired();
     const placed = await placeTestOrder(t.db, { marketId: market.id, ownerId: yes });
     if (placed.kind !== 'placed') throw new Error('order');
@@ -872,7 +846,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     const clean = await account(yes);
     expect(clean.result.passed).toBe(true);
     expect(clean.hold?.recoveredAt).toBeNull();
-    const input = await approve(clean.hold!, actors);
+    const input = await approve(clean.hold!, adminId);
     const done = await t.db.transaction((tx) => recoverReconciliationHold(tx, input));
     expect(done.hold?.recoveredAt).not.toBeNull();
     // An account hold touches no order: no market, nothing expired (#134: no notice).
@@ -889,8 +863,8 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
   it.each(['quantity', 'budget'] as const)(
     "persists a held account's IOC %s rejection before quote lookup and replays it without spending",
     async (size) => {
-      const actors = await admins();
-      await openOrderIntake(t.db, { adminId: actors.requester });
+      const adminId = await admin();
+      await openOrderIntake(t.db, { adminId });
       const market = await createMarket(t.db);
       const person = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
       await bumpUser(person, 1n);
@@ -931,7 +905,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
         order: refused.order,
       });
       expect(await balanceOf(t.db, person)).toEqual(before);
-      const inputRecovery = await approve(failed.hold!, actors);
+      const inputRecovery = await approve(failed.hold!, adminId);
       await t.db.transaction((tx) => recoverReconciliationHold(tx, inputRecovery));
       expect(await placeTestOrder(t.db, { ...input, requestId: randomUUID() })).toMatchObject({
         kind: 'placed',
@@ -941,18 +915,18 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
   );
 
   it('rejects stale failure evidence and a new mismatch after the last pass', async () => {
-    const actors = await admins();
+    const adminId = await admin();
     const person = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
     await bumpUser(person, 1n);
     const first = await account(person);
-    const oldInput = await approve(first.hold!, actors);
+    const oldInput = await approve(first.hold!, adminId);
     await account(person);
     await bumpUser(person, -1n);
     const clean = await account(person);
     await expect(t.db.transaction((tx) => recoverReconciliationHold(tx, oldInput))).rejects.toThrow(
       'stale',
     );
-    const input = await approve(clean.hold!, actors);
+    const input = await approve(clean.hold!, adminId);
     await bumpUser(person, 1n);
     await expect(t.db.transaction((tx) => recoverReconciliationHold(tx, input))).rejects.toThrow(
       'not_passed',
@@ -963,15 +937,15 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     expect(await t.db.select().from(reconciliationRecoveries)).toEqual([]);
   });
 
-  it('recovers a closed-at-close legacy pause and expires its orders without rewinding CANCELLED', async () => {
-    const actors = await admins();
-    await openOrderIntake(t.db, { adminId: actors.requester });
+  it('recovers a market paused for its ledger that closed on schedule and expires its orders without rewinding CANCELLED', async () => {
+    const adminId = await admin();
+    await openOrderIntake(t.db, { adminId });
     const market = await createMarket(t.db);
     const person = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
     await placeTestOrder(t.db, { marketId: market.id, ownerId: person });
     await createMarketPause(t.db, {
       marketId: market.id,
-      by: actors.requester,
+      by: adminId,
       reason: 'ledger_failure',
     });
     await passMarketClose(t.db, market.id);
@@ -984,7 +958,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     const clean = await audit(market.id);
     expect(clean.result.passed).toBe(true);
     expect(clean.hold?.failureResultId).toBeNull();
-    const input = await approve(clean.hold!, actors);
+    const input = await approve(clean.hold!, adminId);
     // As the API's approval (H, #134): the recovery, then its 만료 notice from the market row the
     // recovery read, in the same transaction.
     const { done, outcomes } = await t.db.transaction(async (tx) => {
@@ -1018,13 +992,13 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     expect((await t.db.select().from(markets).where(eq(markets.id, market.id)))[0]?.status).toBe(
       'cancelled',
     );
-    expect((await t.db.select().from(reconciliationRecoveries))[0]?.legacyPauseId).toBe(
-      clean.hold?.legacyPauseId,
+    expect((await t.db.select().from(reconciliationRecoveries))[0]?.pauseId).toBe(
+      clean.hold?.pauseId,
     );
   });
 
-  it('couples a paused market recovery with the existing different-admin resume approval', async () => {
-    const actors = await admins();
+  it('couples a paused market recovery with its resume approval', async () => {
+    const by = await admin();
     const { market } = await paired();
     await bumpCollateral(market.id, 1n);
     await audit(market.id);
@@ -1041,8 +1015,8 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
       targetType: 'market',
       targetId: market.id,
       payload: { pauseId: pause!.id, path: 'resume', reviewResult: null, recovery },
-      requestedBy: actors.requester,
-      decision: { status: 'approved', by: actors.approver },
+      requestedBy: by,
+      decision: { status: 'approved', by },
     });
     const resumed = await t.db.transaction(async (tx) => {
       await lockMarket(tx, market.id);
@@ -1053,11 +1027,10 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
         orders,
         pause: pause!,
         now: await clockTimestamp(tx),
-        approverId: actors.approver,
+        approverId: by,
         path: 'resume',
         reviewResult: null,
         approvalId: approval.id,
-        requestedBy: actors.requester,
         recovery: { holdId: hold.id, failureResultId: hold.failureResultId },
       });
     });
@@ -1102,8 +1075,8 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
   });
 
   it('serializes a new order behind an account audit and rejects it after hold commit', async () => {
-    const actors = await admins();
-    await openOrderIntake(t.db, { adminId: actors.requester });
+    const adminId = await admin();
+    await openOrderIntake(t.db, { adminId });
     const { market, yes } = await paired();
     await bumpUser(yes, 1n);
     let order: ReturnType<typeof placeTestOrder> | undefined;
@@ -1123,10 +1096,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
     await bumpUser(yes, 1n);
     const failed = await account(yes);
     expect(failed.hold).not.toBeNull();
-    await t.db
-      .update(markets)
-      .set({ status: 'settling', resolvedResult: 'YES' })
-      .where(eq(markets.id, market.id));
+    await moveMarketToConfirmed(t.db, market.id);
     expect(await t.db.transaction((tx) => settleMarketPositions(tx, market.id))).toMatchObject({
       paidCoin: 200n,
     });

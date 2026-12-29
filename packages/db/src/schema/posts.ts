@@ -41,14 +41,14 @@ import { mediaObjects } from './media-objects.js';
  *   `moderation_actions`). Out of the list, no new replies, no edits by the author; deletable.
  * - `purged_at`: #184's retention emptied the deleted original once its period had passed (the
  *   deletion's, or the withdrawal's for a withdrawn author) — or a withdrawn author's post an
- *   operator still hides (owner decision 2026-10-24 3: «내용을 비우고 조치도 지움», once the
- *   신고·제재 기록 period has passed since the later of the withdrawal and the hiding; it stays
- *   hidden, its hiding's action deleted): no title, an empty body, text and image list, the
- *   images it alone used gone (`post_images`, `media_objects` and their objects). The row stays —
- *   what names it (comments under it, likes, reports, actions) keeps naming it, and the public
- *   placeholder reads `deleted_at` and `hidden_at` as before. Set once, never cleared, and the
- *   content stays empty from then on (the CHECK and migration 0044's `posts_keep_purged`); an
- *   emptied post that was not deleted stays hidden (the CHECK).
+ *   operator still hides (owner decision 2026-10-24 3: «내용을 비우고 조치도 지움», once the 신고·제재 기록 period
+ *   has passed since the later of the withdrawal and the hiding; it stays hidden, its hiding's
+ *   action deleted): no title, an empty body, text and image list, the images it alone used gone
+ *   (`post_images`, `media_objects` and their objects). The row stays — what names it (comments
+ *   under it, likes, reports, actions) keeps naming it, and the public placeholder reads
+ *   `deleted_at` and `hidden_at`. Set once, never cleared, and the content stays empty from then on
+ *   (the CHECK and `posts_keep_purged`); an emptied post that was not deleted stays hidden (the
+ *   CHECK).
  *
  * The market and the author are RESTRICT: markets are never deleted, and a withdrawn author's
  * posts stay with the author anonymised (#37-17, #140).
@@ -122,7 +122,7 @@ export const posts = pgTable(
 /**
  * 수정 이력 (#45-4: «이전 내용은 운영자만 보는 이력»): every version an edit replaced, title and
  * body as they were, for operators only (#50's moderation page,
- * `GET /admin/moderation/posts/:postId`). Append-only: buddha_app loses UPDATE (migration 0033);
+ * `GET /admin/moderation/posts/:postId`). Append-only: buddha_app loses UPDATE;
  * DELETE stays for #184, which removes a version after the retention period counted from
  * `replaced_at` (ADR-0069 decision 7).
  *

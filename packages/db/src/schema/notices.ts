@@ -74,13 +74,12 @@ export const notices = pgTable(
 );
 
 /**
- * 수정 이력 (#138: «수정 전 내용은 근거 글과 같이 운영자 전용 이력으로 남긴다»): every version an edit
- * replaced, title and body as they were, for operators only — the admin's notice screen lists them
- * and shows each whole (`GET /admin/notices/:noticeId/revisions`, owner decision 2026-10-21). Never
- * rewritten: buddha_app loses UPDATE (migration 0036), as on `post_revisions`. Kept with no
- * retention period (owner decision 2026-10-21: «지우지 않음, 보존기간 대상 아님»), so nothing
- * deletes a version; buddha_app keeps DELETE so that a later decision to delete needs no privilege
- * migration («DB는 나중에 지울 수 있게»).
+ * 수정 이력 (#138: «수정 전 내용은 근거 글과 같이 운영자 전용 이력으로 남긴다»): every version an edit replaced, title and body
+ * as they were, for operators only — the admin's notice screen lists them and shows each whole
+ * (`GET /admin/notices/:noticeId/revisions`, owner decision 2026-10-21). Never rewritten:
+ * buddha_app loses UPDATE, as on `post_revisions`. Kept with no retention period (owner decision
+ * 2026-10-21: «지우지 않음, 보존기간 대상 아님»), so nothing deletes a version; buddha_app keeps DELETE so that
+ * a later decision to delete needs no change of privileges («DB는 나중에 지울 수 있게»).
  *
  * - `written_at`: when that version began — the notice's creation or the edit before.
  * - `replaced_at`: when an edit replaced it.

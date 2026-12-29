@@ -13,7 +13,7 @@ const literal = (value: number) => sql.raw(String(value));
 
 /**
  * 판정 오류 사건 (#144 part 1, ADR-0165; owner answers 144-3·144-4·144-5·144-13·144-14): one row
- * per market whose paid result another admin confirmed wrong — written by
+ * per market whose paid result an admin confirmed wrong — written by
  * `recordMarketJudgementIncident` (@buddha/db) in the transaction that approves a
  * `market_judgement_incident` approval request (#171), at the decision's instant, and never
  * changed. A waiting, dismissed or retracted incident stays in `approval_requests` alone, like a
@@ -31,19 +31,16 @@ const literal = (value: number) => sql.raw(String(value));
  * - `description` (오류 내용, the request's reason), `evidence_links` (1..JUDGEMENT_EVIDENCE_LINKS_MAX)
  *   and `evidence_collected_at` — the request's, public with the record (#173 item 13).
  * - `approval_id` (one incident per request), `registered_by` (its requester) and `registered_at`
- *   (its `requested_at`), `confirmed_by` and `confirmed_at` (its decider and `decided_at`), and
- *   `paid_registered_by` — the paid version's `market_judgements.registered_by`, whom 144-4 bars
- *   from the review as the CHECK holds. Admins only: the public record names no one.
+ *   (its `requested_at`), `confirmed_by` and `confirmed_at` (its decider and `decided_at`). Admins
+ *   only: the public record names no one.
  * - `applied_txid`: the confirming transaction (`pg_current_xact_id()`), so a row written later
- *   than its approval is refused (migration 0080's triggers).
+ *   than its approval is refused (`market_judgement_incidents_check`).
  *
  * Permanent facts (N04 §5): buddha_app may INSERT and SELECT only, and a trigger refuses an UPDATE
- * or a DELETE whoever writes. Migration 0080's BEFORE INSERT trigger holds a row to its SETTLED
- * market (144-13), the market's paid version and result, the paid version's registrant and its
- * approved request (kind, target, requester, decider, instants, reason and frozen payload); its
- * triggers on `approval_requests` refuse the paid version's registrant as the decider of an
- * incident, on a confirmation and a dismissal alike, and an approved incident request that
- * commits without its row.
+ * or a DELETE whoever writes. `market_judgement_incidents_check` holds a row to its SETTLED
+ * market (144-13), the market's paid version and result and its approved request (kind, target,
+ * requester, decider, instants, reason and frozen payload); `approval_requests_incident_record`
+ * refuses an approved incident request that commits without its row.
  */
 export const marketJudgementIncidents = pgTable(
   'market_judgement_incidents',
@@ -71,10 +68,6 @@ export const marketJudgementIncidents = pgTable(
     registeredBy: text()
       .notNull()
       .references(() => user.id, { onDelete: 'restrict' }),
-    /** The paid version's registrant (144-4: never the confirmer). */
-    paidRegisteredBy: text()
-      .notNull()
-      .references(() => user.id, { onDelete: 'restrict' }),
     confirmedBy: text()
       .notNull()
       .references(() => user.id, { onDelete: 'restrict' }),
@@ -95,10 +88,10 @@ export const marketJudgementIncidents = pgTable(
       'market_judgement_incidents_result_check',
       sql`${t.correctedResult} <> ${t.originalResult} AND ${t.judgementVersion} >= 1`,
     ),
-    /** Two people (#171), neither of them the paid version's registrant (144-4). */
+    /** Confirmed after it was registered: two steps, whoever takes them. */
     check(
-      'market_judgement_incidents_confirmer_check',
-      sql`${t.confirmedBy} <> ${t.registeredBy} AND ${t.confirmedBy} <> ${t.paidRegisteredBy} AND ${t.confirmedAt} > ${t.registeredAt}`,
+      'market_judgement_incidents_confirmed_at_check',
+      sql`${t.confirmedAt} > ${t.registeredAt}`,
     ),
     /**
      * The evidence as a judgement's: 1..JUDGEMENT_EVIDENCE_LINKS_MAX links in one dimension with no

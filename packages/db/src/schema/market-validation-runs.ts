@@ -32,7 +32,7 @@ const sqlList = (values: readonly string[]) =>
  *   instant (the database clock of its transaction — the creation's, the edit's, the liquidity
  *   version's, the `submitted` or the `approved` event's), the instant the checks ran at.
  *
- * Append-only (migration 0092 takes UPDATE and DELETE from buddha_app): a run is a fact of the
+ * Append-only (buddha_app has no UPDATE or DELETE): a run is a fact of the
  * review, as its market event. Both FKs are RESTRICT like every other reference to a market or an
  * admin (markets and accounts are never deleted). Written by MarketAdminService's draft writes,
  * submission and approval in their own transactions; nothing of the order, tick, judgement or

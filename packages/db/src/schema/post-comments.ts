@@ -44,7 +44,7 @@ import { posts } from './posts.js';
  *   deletion's, or the withdrawal's for a withdrawn author) — or a withdrawn author's comment an
  *   operator still hides, as a post (owner decision 2026-10-24 3): the body is '' from then on.
  *   The row stays, as a post's does (its 대댓글, likes, reports and actions name it). Set once,
- *   never cleared (the CHECKs and migration 0044's `post_comments_keep_purged`); one emptied while
+ *   never cleared (the CHECKs and `post_comments_keep_purged`); one emptied while
  *   hidden and not deleted stays hidden (the CHECK).
  * - `is_reply` and `parent_is_reply`: generated, for the parent's foreign key only.
  *
@@ -164,7 +164,7 @@ export const postComments = pgTable(
 /**
  * 수정 이력 (#45-4: «댓글·대댓글도 같은 규칙»): every body an edit replaced, for operators only (#50's
  * moderation page, `GET /admin/moderation/comments/:commentId`). Append-only like
- * `post_revisions`: buddha_app loses UPDATE (migration 0034); DELETE stays for #184, which removes
+ * `post_revisions`: buddha_app loses UPDATE; DELETE stays for #184, which removes
  * a version after the retention period counted from `replaced_at` (ADR-0069 decision 7).
  *
  * - `written_at`: when that version began — the comment's creation or the edit before.
@@ -197,14 +197,14 @@ export const postCommentRevisions = pgTable(
  * PR #220: a post's read and every card of the list walked all of its comments in view, without
  * bound). A row per post that ever had a comment in view; a post with none has no row and reads 0.
  *
- * The trigger of migration 0034 on `post_comments` writes it — inserts, deletions and the changes
- * of `deleted_at`, `hidden_at` or `post_id` (#50's hiding and #184's removals included), and a
- * TRUNCATE — and nothing else does: buddha_app may only read it (the trigger runs as the table's
- * owner and names it `public.post_comment_counts`, with pg_temp last on its search path, so no
- * temporary table of the same name takes its writes). `count` never goes below 0, and a comment
- * that leaves the count of a post with no row is refused, so a count that drifted would show at
- * once. The post CASCADEs: a post has no comments left when it can be removed (`post_comments`
- * RESTRICTs), and its row goes with it.
+ * The trigger `post_comment_counts_follow` on `post_comments` writes it — inserts, deletions and
+ * the changes of `deleted_at`, `hidden_at` or `post_id` (#50's hiding and #184's removals
+ * included), and a TRUNCATE — and nothing else does: buddha_app may only read it (the trigger runs
+ * as the table's owner and names it `public.post_comment_counts`, with pg_temp last on its search
+ * path, so no temporary table of the same name takes its writes). `count` never goes below 0, and a
+ * comment that leaves the count of a post with no row is refused, so a count that drifted would
+ * show at once. The post CASCADEs: a post has no comments left when it can be removed
+ * (`post_comments` RESTRICTs), and its row goes with it.
  */
 export const postCommentCounts = pgTable(
   'post_comment_counts',

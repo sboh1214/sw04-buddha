@@ -180,7 +180,7 @@ export function issueGrade(
 
 interface CalendarMatch {
   categoryId: number;
-  startsAt: Date;
+  respondFrom: Date;
   endsAt: Date;
   cancelledAt: Date | null;
   keywords: string[];
@@ -188,13 +188,11 @@ interface CalendarMatch {
   title: string;
 }
 
-function calendarTerms(event: CalendarMatch) {
-  if (event.keywords.length) return event.keywords;
-  return event.sourceIds.length ? [] : [event.title];
-}
+const calendarTerms = (event: CalendarMatch) =>
+  event.keywords.length ? event.keywords : [event.title];
 
-// The body is discarded after intake. Fingerprint only the calendar criteria
-// that justified a text match. Recheck publication time and source links live.
+// The body is discarded after intake. Fingerprint only the terms that
+// justified a text match. Recheck publication time and source links live.
 export function calendarMatchKey(event: CalendarMatch): string {
   const terms = [...new Set(calendarTerms(event).map(fold))].sort();
   return createHash('sha256')
@@ -202,6 +200,20 @@ export function calendarMatchKey(event: CalendarMatch): string {
     .digest('hex');
 }
 
+/** Whether the article names the event: one of its keywords, or its title when it has none. */
+export function namesCalendarEvent(article: IssueArticle, event: CalendarMatch, body?: string) {
+  const title = fold(article.title);
+  const text = fold(body ?? article.excerpt);
+  return calendarTerms(event).some((value) => {
+    const term = fold(value);
+    return term.length > 0 && (title.includes(term) || text.includes(term));
+  });
+}
+
+/**
+ * From the response start until the end, an article that names the event belongs to it, whoever
+ * published it. A linked source is enough by itself only while the event has no keywords.
+ */
 export function matchesCalendar(
   article: IssueArticle,
   categoryId: number | null,
@@ -211,19 +223,16 @@ export function matchesCalendar(
 ): boolean {
   if (event.cancelledAt !== null || (categoryId !== null && categoryId !== event.categoryId))
     return false;
-  if (!(event.startsAt <= article.publishedAt && article.publishedAt < event.endsAt)) return false;
-  const linked = event.sourceIds.length > 0;
-  if (linked && (article.sourceId === null || !event.sourceIds.includes(article.sourceId)))
+  if (!(event.respondFrom <= article.publishedAt && article.publishedAt < event.endsAt))
     return false;
-  const terms = calendarTerms(event);
-  if (!terms.length) return true;
+  if (
+    !event.keywords.length &&
+    article.sourceId !== null &&
+    event.sourceIds.includes(article.sourceId)
+  )
+    return true;
   if (priorMatchKey && priorMatchKey === calendarMatchKey(event)) return true;
-  const title = fold(article.title);
-  const text = fold(body ?? article.excerpt);
-  return terms.some((value) => {
-    const term = fold(value);
-    return term.length > 0 && (title.includes(term) || text.includes(term));
-  });
+  return namesCalendarEvent(article, event, body);
 }
 
 // Strip editorial labels only. Bracketed subjects, dates, amounts and signs carry meaning.

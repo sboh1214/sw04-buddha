@@ -35,7 +35,7 @@ import { ledgerEntries } from './ledger.js';
  * The constraints are what make the grant happen once when calls repeat or race: a second row for
  * the same account cannot be inserted, a number is held by one grant at a time
  * (`start_grant_numbers`), and paying takes the row lock and pays only a pending row. buddha_app
- * may not DELETE (migration 0031), and triggers keep the rest: a row is inserted pending only and
+ * may not DELETE, and triggers keep the rest: a row is inserted pending only and
  * holds its number by the end of its transaction, and the only UPDATEs are pending → granted by
  * this grant's own START_GRANT entry and pending → cancelled, which frees its numbers. The record
  * of a number is never lost or rewritten by the app, and no row says "paid" without its entry.
@@ -90,13 +90,14 @@ export const startGrants = pgTable(
  * - One live row per number (`start_grant_numbers_phone_hash_live_idx`, UNIQUE among the rows not
  *   released): whichever account verifies it, a number counts for one grant at a time. A row is
  *   released (`released_at`, the grant's `cancelled_at`) only by its grant's cancellation, which
- *   releases them all (migration 0031's trigger): a number whose grant never paid is free again
- *   for the next account (owner decision 2026-10-18). A released row stays as history.
+ *   releases them all (`start_grants_release_numbers`): a number whose grant never paid is free
+ *   again for the next account (owner decision 2026-10-18). A released row stays as history.
  * - One `grant` row per grant (`start_grant_numbers_grant_id_source_grant_idx`); a grant holds it
- *   from its own transaction on (0031's deferred check). Any number of `operator` rows.
+ *   from its own transaction on (the deferred `start_grants_hold_number`). Any number of `operator`
+ *   rows.
  * - The key is (`grant_id`, `phone_hash`): a grant records a number once.
  *
- * buddha_app may not DELETE; the triggers of migration 0031 let a row be inserted live for a grant
+ * buddha_app may not DELETE; the triggers let a row be inserted live for a grant
  * that is not cancelled and changed only by its release.
  */
 export const startGrantNumbers = pgTable(

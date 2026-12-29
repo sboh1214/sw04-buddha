@@ -2,7 +2,6 @@ import {
   OBSERVATION_METRICS,
   OBSERVATION_WEEKS_SHOWN,
   OBSERVATION_WINDOW_MS,
-  POSITION_SETTLEMENTS_SINCE,
   kstDateOf,
   kstDatePlusDays,
   kstStartOfDate,
@@ -19,7 +18,6 @@ import { settleMarketPositions } from './market-settlement.js';
 import { observationWeekSql, readObservationMetrics } from './observation-metrics.js';
 import {
   adminActions,
-  marketVisitCollection,
   marketVisits,
   marketWatchEvents,
   marketWatches,
@@ -56,7 +54,7 @@ import {
   settleMarketAt,
 } from './test/observation.js';
 import { createFillRecord, createOrder } from './test/orders.js';
-import { createVisit, recordVisitPurge, setVisitCollectionStart } from './test/visits.js';
+import { createVisit, recordVisitPurge } from './test/visits.js';
 import { clockTimestamp } from './tx-helpers.js';
 
 const MINUTE_MS = 60_000;
@@ -149,8 +147,8 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
       const asOf = later();
       const answer = await read(asOf);
       expect(answer.asOf).toBe(asOf.toISOString());
-      // No collection start after the reset, and no purge: no visit cut (#151).
-      expect(answer).toMatchObject({ visitsSince: null, visitsPurgedThrough: null });
+      // No purge: no visit cut (#151).
+      expect(answer.visitsPurgedThrough).toBeNull();
       for (const metric of OBSERVATION_METRICS) {
         const rows = answer[metric];
         expect(rows).toHaveLength(OBSERVATION_WEEKS_SHOWN);
@@ -201,24 +199,6 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
       }
     });
 
-    it('cuts 정산 후 재참여 alone before 0064 was deployed (96-11)', async () => {
-      const id = await member();
-      await t.db
-        .update(user)
-        .set({ createdAt: new Date('2026-09-01T00:00:00.000Z') })
-        .where(eq(user.id, id));
-      const answer = await read(new Date('2026-11-20T03:00:00.000Z'));
-      const cut = kstWeekStartOf(POSITION_SETTLEMENTS_SINCE);
-      const after = answer.afterSettlement;
-      // The week holding the deploy starts before it: 자료 없음 too.
-      expect(after.find((row) => row.week === kstDateOf(cut))).toMatchObject({ noData: true });
-      expect(
-        after.find((row) => row.week === kstDateOf(new Date(cut.getTime() + WEEK_MS))),
-      ).toMatchObject({ noData: false, inProgress: true });
-      expect(after.filter((row) => !row.noData)).toHaveLength(1);
-      expect(answer.firstFill.filter((row) => !row.noData).length).toBeGreaterThan(5);
-    });
-
     it('defaults asOf to the transaction clock', async () => {
       await member();
       const before = await clockTimestamp(t.db);
@@ -266,16 +246,13 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
       const market = await openMarket();
       const bot = await createMarketMakerAccount(t.db);
       const start = at(HOUR_MS);
-      const incoming = await onboarded(start);
-      const resting = await onboarded(start);
-      await fill(market, incoming, bot, at(2 * HOUR_MS));
-      await fill(market, bot, resting, at(3 * HOUR_MS));
-      expect(rowOf(await read(), 'firstFill', start)).toMatchObject({ accounts: 2, filled: 2 });
+      await fill(market, await onboarded(start), bot, at(2 * HOUR_MS));
+      await onboarded(start);
+      expect(rowOf(await read(), 'firstFill', start)).toMatchObject({ accounts: 2, filled: 1 });
     });
 
     it('drops a marked sole fill and counts it again once cleared, in the past week', async () => {
-      const asker = await createAdminAt(t.db, { at: at(-2 * HOUR_MS) });
-      const decider = await createAdminAt(t.db, { at: at(-HOUR_MS) });
+      const admin = await createAdminAt(t.db, { at: at(-2 * HOUR_MS) });
       const market = await openMarket();
       const start = at(HOUR_MS);
       const id = await onboarded(start);
@@ -285,8 +262,7 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
           fillId,
           marketId: market,
           action,
-          askerId: asker,
-          deciderId: decider,
+          adminId: admin,
         });
       await classify('mark');
       expect(rowOf(await read(), 'firstFill', start)).toMatchObject({ accounts: 1, filled: 0 });
@@ -403,7 +379,7 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
         await member(),
         new Date(settledAt.getTime() + OBSERVATION_WINDOW_MS),
       );
-      await fill(elsewhere, bot, await member(), at(DAY_MS + HOUR_MS));
+      await fill(elsewhere, await member(), bot, at(DAY_MS + HOUR_MS));
       expect(rowOf(await read(), 'afterSettlement', settledAt)).toMatchObject({
         pairs: 2,
         returned: 1,
@@ -421,8 +397,7 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
     });
 
     it('drops a pair whose every fill there is marked, and brings it back on a clear (95-3)', async () => {
-      const asker = await createAdminAt(t.db, { at: at(-3 * HOUR_MS) });
-      const decider = await createAdminAt(t.db, { at: at(-2 * HOUR_MS) });
+      const admin = await createAdminAt(t.db, { at: at(-3 * HOUR_MS) });
       const holder = await member();
       const settledAt = at(DAY_MS);
       const { market, fillId: firstId } = await zeroPayout(holder, settledAt);
@@ -432,8 +407,7 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
           fillId,
           marketId: market,
           action,
-          askerId: asker,
-          deciderId: decider,
+          adminId: admin,
         });
       await classify(firstId, 'mark');
       expect(rowOf(await read(), 'afterSettlement', settledAt)).toMatchObject({ pairs: 1 });
@@ -673,9 +647,8 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
       });
     });
 
-    it('counts an account-restriction approval as one case', async () => {
-      const requester = await createAdminAt(t.db, { at: at(-2 * DAY_MS) });
-      const approver = await createAdminAt(t.db, { at: at(-DAY_MS) });
+    it('counts an account restriction as one case', async () => {
+      const operator = await createAdminAt(t.db, { at: at(-2 * DAY_MS) });
       const reported = await member();
       await createReport(t.db, {
         reporterId: await member(),
@@ -688,9 +661,9 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
         createdAt: at(2 * HOUR_MS),
       });
       const { reportIds } = await actionReportsAt(t.db, {
-        adminId: requester,
+        adminId: operator,
         userId: reported,
-        approvedBy: approver,
+        accountRestriction: true,
         at: at(3 * HOUR_MS),
       });
       expect(reportIds).toHaveLength(2);
@@ -1096,7 +1069,7 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
       await fill(market, a, b, before);
       await fill(market, c, d, before);
       // A person's fill against the bot: the person's side only.
-      await fill(market, bot, e, before);
+      await fill(market, e, bot, before);
       // Bought, then sold everything: still one who filled (151-2 "전량 매도 포함").
       await fill(market, a, b, at(8 * HOUR_MS));
       await publish(market, start);
@@ -1115,8 +1088,7 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
     });
 
     it('leaves out a pair whose every fill there is marked, and brings it back on a clear (95-3)', async () => {
-      const asker = await createAdminAt(t.db, { at: at(-3 * HOUR_MS) });
-      const decider = await createAdminAt(t.db, { at: at(-2 * HOUR_MS) });
+      const admin = await createAdminAt(t.db, { at: at(-3 * HOUR_MS) });
       const start = at(10 * HOUR_MS);
       const market = await closedMarket(start);
       const sole = await member();
@@ -1131,8 +1103,7 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
           fillId,
           marketId: market,
           action,
-          askerId: asker,
-          deciderId: decider,
+          adminId: admin,
         });
       expect(rowOf(await read(), 'resultView', start)).toMatchObject({ pairs: 3, viewed: 2 });
       await classify(soleFill, 'mark');
@@ -1204,49 +1175,6 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
       firstFill: rowOf(answer, 'firstFill', instant),
     });
 
-    it('cuts the weeks before the collection start when it is later than the data start', async () => {
-      const market = await openMarket();
-      const start = at(WEEK_MS + 10 * HOUR_MS);
-      const id = await member();
-      await createWatch(t.db, { userId: id, marketId: market, watchedAt: start });
-      await createVisit(t.asOwner, {
-        userId: id,
-        marketId: market,
-        date: kstDatePlusDays(kstDateOf(start), 1),
-      });
-      // Thursday of the second week: that week and every earlier one are 자료 없음.
-      const since = at(WEEK_MS + 3 * DAY_MS);
-      await setVisitCollectionStart(t.asOwner, since);
-      let answer = await read();
-      expect(answer.visitsSince).toBe(since.toISOString());
-      for (const instant of [at(0), start]) {
-        expect(rows(answer, instant)).toMatchObject({
-          revisit: { noData: true, inProgress: false, pairs: 0, revisited: 0 },
-          resultView: { noData: true, pairs: 0, viewed: 0 },
-          firstFill: { noData: false },
-        });
-      }
-      expect(rows(answer, at(2 * WEEK_MS))).toMatchObject({
-        revisit: { noData: false },
-        resultView: { noData: false },
-      });
-      // A start at a Monday 00:00 KST: that week is whole.
-      await setVisitCollectionStart(t.asOwner, at(WEEK_MS));
-      answer = await read();
-      expect(rows(answer, start).revisit).toMatchObject({ noData: false, pairs: 1, revisited: 1 });
-      expect(rows(answer, at(0)).revisit).toMatchObject({ noData: true });
-      // A start before the earliest account (a database migrated before its accounts): no cut.
-      await setVisitCollectionStart(t.asOwner, new Date(Date.now() - 365 * DAY_MS));
-      answer = await read();
-      const base96 = answer.firstFill.map((row) => row.noData);
-      expect(answer.revisit.map((row) => row.noData)).toEqual(base96);
-      // No start (a wiped database): no cut.
-      await setVisitCollectionStart(t.asOwner, null);
-      answer = await read();
-      expect(answer.visitsSince).toBeNull();
-      expect(answer.resultView.map((row) => row.noData)).toEqual(base96);
-    });
-
     it('cuts a week whose window reaches the purge horizon: D+1 for 재방문, D for 결과 조회', async () => {
       await member();
       const monday = kstDateOf(at(WEEK_MS));
@@ -1299,7 +1227,6 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
       // The flags are the shared function's over the answer's coverage, week by week.
       const coverage = {
         dataStart: answer.dataStart === null ? null : new Date(answer.dataStart),
-        visitsSince: null,
         visitsPurgedThrough: answer.visitsPurgedThrough,
       };
       const weeks = observationWeeks(asOf);
@@ -1343,7 +1270,6 @@ describe.skipIf(!hasTestDb())('관측 지표 reader (#96, ADR-0169; integration)
       comments: await t.db.$count(postComments),
       reports: await t.db.$count(reports),
       visits: await t.db.$count(marketVisits),
-      collection: await t.db.$count(marketVisitCollection),
     });
     const before = await counts();
     await read();

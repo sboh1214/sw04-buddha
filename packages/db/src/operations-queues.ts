@@ -1,5 +1,4 @@
 import {
-  CURSOR_NULL,
   MARKET_JUDGEMENT_APPROVAL_KIND,
   OPERATIONS_CLOSING_WINDOW_HOURS,
   OPERATIONS_FAILURE_KINDS,
@@ -26,6 +25,7 @@ import {
 import { and, asc, inArray, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { ledgerHeldMarketSql, payoutDelayedSql } from './ledger-held-markets.js';
+import { marketConflictSql } from './market-conflicts.js';
 import {
   holdingDisputesOf,
   marketConfirmationHeld,
@@ -52,7 +52,7 @@ import {
  *
  * Keyset pages are row comparisons whose keys and values are cast from closed unions, every
  * value a bound parameter (apps/api `tupleKeysetPredicate`'s rule): a millis value goes in as ISO
- * with `timestamptz`, `CURSOR_NULL` as `'infinity'`, the failures' kind order as `bigint`.
+ * with `timestamptz`, the failures' kind order as `bigint`.
  */
 
 /** Anything with a transaction (the pooled `Db`). */
@@ -159,7 +159,7 @@ export async function readOperationsClosingMarkets(
       title: row.title,
       status: row.status as 'open' | 'paused',
       closeAt: row.closeAt.toISOString(),
-      scheduledJudgementAt: row.scheduledJudgementAt?.toISOString() ?? null,
+      scheduledJudgementAt: row.scheduledJudgementAt!.toISOString(), // `markets_approved_terms_check`
       overdue: row.overdue,
     })),
     meta: {
@@ -178,7 +178,7 @@ interface JudgementRow {
   title: string;
   status: 'closed' | 'provisional';
   close_ms: string;
-  judgement_ms: string | null;
+  judgement_ms: string;
   dispute_deadline_ms: string | null;
   request_id: string | null;
   holding: number;
@@ -186,50 +186,53 @@ interface JudgementRow {
   delay_next_review_ms: string | null;
   delay_recorded_ms: string | null;
   review_overdue: boolean;
-  long_delay_ms: string | null;
+  long_delay_ms: string;
   long_delay_reached: boolean;
   delayed: boolean;
+  conflicted: boolean;
 }
 
 /**
  * The '지연만' predicate as SQL over the `markets` row (145-2): a CLOSED market past its scheduled
- * judgement (none: never), or a listed PROVISIONAL one — `isJudgementDelayed` of @buddha/shared
+ * judgement, or a listed PROVISIONAL one — `isJudgementDelayed` of @buddha/shared
  * for the rows this list holds (a test pins the two equal).
  */
 function judgementDelayedSql(now: SQL): SQL<boolean> {
-  return sql<boolean>`((${markets.status} = 'closed' AND ${markets.scheduledJudgementAt} IS NOT NULL AND ${markets.scheduledJudgementAt} <= ${now}) OR ${markets.status} = 'provisional')`;
+  return sql<boolean>`((${markets.status} = 'closed' AND ${markets.scheduledJudgementAt} <= ${now}) OR ${markets.status} = 'provisional')`;
 }
 
 /**
  * `GET /admin/operations/judgements` (145-2 "한 목록, 승인 대기 포함"): every CLOSED market, and every
  * PROVISIONAL market whose 이의 기한 has come while a dispute or a correction holds it
- * (`marketConfirmationHeld`, the authority, never the mirrors), by scheduled judgement with none
- * last (`coalesce(…, 'infinity')`, then the id). Rows come from `markets_status_close_at_idx`
- * (CLOSED) and `markets_provisional_dispute_deadline_idx`; no index on the scheduled judgement
- * (ADR-0163 구현의 선택 — a few dozen rows sorted in memory; re-check at hundreds of CLOSED).
+ * (`marketConfirmationHeld`, the authority, never the mirrors), by scheduled judgement (then the
+ * id), which `markets_approved_terms_check` gives every one of them. Rows come from
+ * `markets_status_close_at_idx` (CLOSED) and `markets_provisional_dispute_deadline_idx`; no index
+ * on the scheduled judgement (ADR-0163 구현의 선택 — a few dozen rows sorted in memory; re-check at
+ * hundreds of CLOSED).
  *
  * Each row's stage (145-11), the waiting `market_judgement` request, the holding disputes of the
  * current version, the current episode's 지연 기록 (status + version — a CLOSED record never labels
  * the PROVISIONAL row; ADR-0106 결정 10-2), 갱신 대기, the long-delay deadline (`longDelayDeadline`'s
- * instant, ADR-0098 13) and whether it is reached (CLOSED only, 145-17), and '판정 지연'.
+ * instant, ADR-0098 13) and whether it is reached (CLOSED only, 145-17), '판정 지연', and whether
+ * the reading admin has a conflict on the market, so may not judge it (`marketConflictSql`).
  */
 export async function readOperationsAwaitingJudgements(
   db: Transactional,
+  adminId: string,
   input: Partial<AdminOperationsJudgementsQuery> = {},
   options: OperationsReadOptions = {},
 ): Promise<AdminAwaitingJudgementMarketPage> {
   const query = adminOperationsJudgementsQuerySchema.parse(input);
-  const cursor = decodeTupleCursor(query.cursor, ['nullableMillis'], 'uuid');
+  const cursor = decodeTupleCursor(query.cursor, ['millis'], 'uuid');
   const now = nowOf(options);
   // `marketConfirmationHeld` and the hold builders render `"markets"."id"`: read FROM the
   // unaliased table, or their EXISTS would correlate to nothing.
-  const sortKey = sql`coalesce(${markets.scheduledJudgementAt}, 'infinity'::timestamptz)`;
-  const longDelay = sql`(CASE WHEN ${markets.scheduledJudgementAt} IS NOT NULL AND ${markets.longDelayDays} IS NOT NULL THEN ${markets.scheduledJudgementAt} + make_interval(hours => ${markets.longDelayDays} * 24) END)`;
+  const longDelay = sql`(${markets.scheduledJudgementAt} + make_interval(hours => ${markets.longDelayDays} * 24))`;
   const after = cursor
     ? rowAfter([
         {
-          key: sortKey,
-          value: cursor.values[0] === CURSOR_NULL ? 'infinity' : isoOf(cursor.values[0]!),
+          key: markets.scheduledJudgementAt,
+          value: isoOf(cursor.values[0]!),
           cast: 'timestamptz',
         },
         { key: markets.id, value: cursor.id, cast: 'uuid' },
@@ -251,8 +254,9 @@ export async function readOperationsAwaitingJudgements(
       ${millisOf(sql`delay.recorded_at`)} AS delay_recorded_ms,
       coalesce(delay.next_review_at <= ${now}, false) AS review_overdue,
       ${millisOf(longDelay)} AS long_delay_ms,
-      coalesce(${markets.status} = 'closed' AND ${longDelay} <= ${now}, false) AS long_delay_reached,
-      ${judgementDelayedSql(now)} AS delayed
+      (${markets.status} = 'closed' AND ${longDelay} <= ${now}) AS long_delay_reached,
+      ${judgementDelayedSql(now)} AS delayed,
+      ${marketConflictSql(markets.id, sql`${adminId}`)} AS conflicted
     FROM ${markets}
     LEFT JOIN LATERAL (
       SELECT d.reason, d.next_review_at, d.recorded_at FROM ${marketJudgementDelays} d
@@ -266,7 +270,7 @@ export async function readOperationsAwaitingJudgements(
         OR (${markets.disputeDeadline} <= ${now} AND ${marketConfirmationHeld()}))
       ${query.filter === 'delayed' ? sql`AND ${judgementDelayedSql(now)}` : sql``}
       ${after ? sql`AND ${after}` : sql``}
-    ORDER BY ${sortKey}, ${markets.id}
+    ORDER BY ${markets.scheduledJudgementAt}, ${markets.id}
     LIMIT ${query.limit + 1}`;
   const rows = rowsOf<JudgementRow>(await db.transaction((tx) => tx.execute(statement), READ_ONLY));
   const page = rows.slice(0, query.limit);
@@ -275,9 +279,7 @@ export async function readOperationsAwaitingJudgements(
     data: page.map(judgementRowOf),
     meta: {
       nextCursor:
-        rows.length > query.limit && last
-          ? encodeTupleCursor([last.judgement_ms ?? CURSOR_NULL], last.id)
-          : null,
+        rows.length > query.limit && last ? encodeTupleCursor([last.judgement_ms], last.id) : null,
     },
   };
 }
@@ -295,7 +297,7 @@ function judgementRowOf(row: JudgementRow): AdminAwaitingJudgementMarket {
         ? 'awaiting_approval'
         : 'unregistered',
     closeAt: instant(row.close_ms)!,
-    scheduledJudgementAt: instant(row.judgement_ms),
+    scheduledJudgementAt: instant(row.judgement_ms)!,
     disputeDeadline: instant(row.dispute_deadline_ms),
     judgementRequestId: row.request_id,
     holdingDisputes: row.holding,
@@ -309,9 +311,10 @@ function judgementRowOf(row: JudgementRow): AdminAwaitingJudgementMarket {
             recordedAt: instant(row.delay_recorded_ms)!,
           },
     reviewOverdue: row.review_overdue,
-    longDelayDeadline: instant(row.long_delay_ms),
+    longDelayDeadline: instant(row.long_delay_ms)!,
     longDelayReached: row.long_delay_reached,
     delayed: row.delayed,
+    conflicted: row.conflicted,
   };
 }
 

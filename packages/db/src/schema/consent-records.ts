@@ -19,7 +19,7 @@ import { createdAt } from './columns.js';
  * item only ever is; the optional marketing item either way), when (the database clock), and the
  * client address and the browser's User-Agent it came with (the record's IP·기기 정보, #57-5).
  *
- * Append-only: buddha_app may INSERT and SELECT but never UPDATE (migration 0032), so the history
+ * Append-only: buddha_app may INSERT and SELECT but never UPDATE, so the history
  * stays — an answer is changed by a newer row, and an account's standing consent and newest
  * answers are read from its newest row of each item (`readOnboarding`, one index lookup per item
  * however long the history grew). Rows outlive a withdrawal (`user` RESTRICT; #140 keeps the

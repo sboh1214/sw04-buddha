@@ -67,8 +67,8 @@ describe('one writer of the books (#116, static)', () => {
     // Every Coin writer — the start grant, the closure, the kept payment and coupon paths, the
     // settlement payout, and #118/#119/#126/#93/#129 later — calls `recordLedgerEntry`, which
     // records the event with its balance changes (and the database refuses a balance whose total
-    // is not its ledger's at COMMIT, migration 0060). Test files are not scanned: the one door a
-    // test has around it is `withLedgerGuardsOff` (test/ledger.ts), on the migrate role.
+    // is not its ledger's at COMMIT, `ledger_balances_agree`). Test files are not scanned: the one
+    // door a test has around it is `withLedgerGuardsOff` (test/ledger.ts), on the migrate role.
     const offenders = sourceFiles()
       .filter((file) => file !== WRITES_THE_BOOKS && file !== INCIDENT_FIXTURES)
       .filter((file) => writesTheBooks(readFileSync(new URL(file, ROOT), 'utf8')));

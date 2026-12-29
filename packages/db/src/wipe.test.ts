@@ -7,37 +7,8 @@ import { createMarket, createUser } from './test/factories.js';
 import { connectTestDb, hasTestDb, testDbUrls, type TestDb } from './test/harness.js';
 import { WIPE_PUBLIC_TABLES_SQL } from './wipe.js';
 
-const STATEMENT_BREAKPOINT = '--> statement-breakpoint';
-
-function migrationSql(tag: string): string {
-  return readFileSync(new URL(`../drizzle/${tag}.sql`, import.meta.url), 'utf8');
-}
-
-/** A statement's SQL without the `--` comment lines a hand-edited migration opens with. */
-function withoutLeadingComments(statement: string): string {
-  const lines = statement.split(/\r?\n/);
-  while (lines[0]?.startsWith('--')) lines.shift();
-  return lines.join('\n').trim();
-}
-
-describe('the wipe statement (#125, #149, #174, #116)', () => {
-  it.each(['0017_remove_direct_amm', '0048_market_lifecycle', '0060_ledger_accounts'])(
-    'is the first statement of migration %s, verbatim',
-    (tag) => {
-      // deploy/reset-db.sh re-runs WIPE_PUBLIC_TABLES_SQL; it must be the very statement the
-      // deploys of #125, #174 and #116 ran once each, and it must run before the migration drops
-      // the enum values a row could still hold (0017 the AMM's, 0048 the `voided` status, 0060
-      // the ledger types #116 replaced).
-      const [first] = migrationSql(tag).split(STATEMENT_BREAKPOINT);
-      expect(withoutLeadingComments(first ?? '')).toBe(WIPE_PUBLIC_TABLES_SQL);
-    },
-  );
-
-  it('is what the reset script runs: deploy/reset-db.sh calls wipe-cli, which runs this constant', () => {
-    // The script lives outside this package, so packages/db/turbo.json names it as an input of
-    // `test`: a change to it alone must not replay a cached pass.
-    const script = readFileSync(new URL('../../../deploy/reset-db.sh', import.meta.url), 'utf8');
-    expect(script).toContain('node packages/db/dist/wipe-cli.js --yes');
+describe('the wipe statement (#149)', () => {
+  it('is what `pnpm --filter @buddha/db run db:wipe` runs', () => {
     const cli = readFileSync(new URL('./wipe-cli.ts', import.meta.url), 'utf8');
     expect(cli).toContain('sql.raw(WIPE_PUBLIC_TABLES_SQL)');
   });
@@ -94,7 +65,7 @@ describe.skipIf(!hasTestDb())('the wipe statement (integration, docker test prof
     const migrations = await appliedMigrations();
     expect(migrations).toBeGreaterThan(0);
 
-    // As the migrate role, exactly as migration 0017 and deploy/reset-db.sh run it.
+    // As the migrate role, exactly as deploy/reset-db.sh runs it.
     await migrate.query(WIPE_PUBLIC_TABLES_SQL);
 
     const after = await rowCounts();

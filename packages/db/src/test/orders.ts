@@ -1,6 +1,6 @@
 /**
  * Order and fill test helpers (#119, ADR-0112). `createOrder` and `createFillRecord` write
- * `orders` and `fills` rows as the intake leaves them — every CHECK and trigger of migration 0062
+ * `orders` and `fills` rows as the intake leaves them — every CHECK and trigger of the two tables
  * holds — under the market lock, and move no asset: no balance, lock, position or ledger entry
  * changes there, and no market statistic: only the intake writes those (#121, market-stats.ts). A
  * test that needs the assets too records them against the fill (`mintTestPairs`, `spendCoin` in
@@ -15,6 +15,7 @@ import {
   ORDER_RATE_LIMIT_SETTING,
   PAYOUT_PER_CONTRACT_COIN,
   PRICE_PROTECTION_TICKS_SETTING,
+  floorToMinute,
   isLiveOrderStatus,
   type FillKind,
   type OrderCancelReason,
@@ -24,7 +25,8 @@ import {
   type Outcome,
   type TimeInForce,
 } from '@buddha/shared';
-import { asc, eq, inArray, sql } from 'drizzle-orm';
+import { asc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import { marketMakerAccountId } from '../account-types.js';
 import type { Db } from '../client.js';
 import { closeMarketAtClose, type CloseMarketAtCloseResult } from '../market-close.js';
 import { createNotifications } from '../notifications.js';
@@ -106,7 +108,7 @@ export interface CreateOrderInput {
 }
 
 /**
- * Inserts one order row in a given state, consistent with migration 0062's CHECKs — a GTC buy of
+ * Inserts one order row in a given state, consistent with the table's CHECKs — a GTC buy of
  * one YES at 50 resting (`open`) by default — under the market lock, with its arrival key from the
  * sequence. Holds no lock: a test of the lock rule takes it itself (`lockForOrder`), or goes
  * through the intake. For reads, eligibility and closure tests that need an order and no intake.
@@ -212,10 +214,11 @@ export interface CreateFillRecordInput {
   /** The orders' and the fill's instant. Default: the database clock. */
   createdAt?: Date;
   /**
-   * The seller's `fill_realizations` row (#124, migration 0076) with this realised P&L, the cost
+   * The seller's `fill_realizations` row (#124) with this realised P&L, the cost
    * released being the fill's amount less it (so at most the amount). A trade fill with a member
    * on the selling side only — the incoming owner of a sell, the resting owner of a buy. Default:
-   * no row, as a fill the backfill left out. No position moves, as with the rest of the record.
+   * no row, which the seller's own fill list refuses to answer: name it when a test reads that
+   * list. No position moves, as with the rest of the record.
    */
   realization?: { realizedPnlCoin: bigint };
 }
@@ -311,7 +314,7 @@ export async function createFillRecord(db: Db, input: CreateFillRecordInput): Pr
         amountCoin: BigInt(priceCoin) * BigInt(qty),
         createdAt: new Date(at),
       })
-      .returning();
+      .returning(FILL_ROW);
     if (input.realization) {
       const proceedsCoin = fill!.amountCoin - fill!.feeCoin;
       await tx.insert(fillRealizations).values({
@@ -335,6 +338,9 @@ export async function createFillRecord(db: Db, input: CreateFillRecordInput): Pr
   });
 }
 
+/** A `fills` row as the intake returns it (`FillRow`). */
+const FILL_ROW = { ...getTableColumns(fills), idText: sql<string>`${fills.id}::text` };
+
 export interface CreateFillSeriesInput {
   marketId: string;
   /** The incoming order's owner: a person (a fill has one, `fills_check`). */
@@ -350,8 +356,8 @@ export interface CreateFillSeriesInput {
  * `fills`), written set-based in one transaction under the market lock: one resting YES sell GTC
  * per distinct price (live, `ORDER_QTY_MAX` contracts), one incoming YES buy IOC after them (전량
  * 체결, protected limit 99), then every point as a one-contract trade fill at its price and instant
- * in one INSERT … SELECT. Every row passes 0062's CHECKs and `fills_check`. A read fixture: the
- * orders' filled amounts do not add up and no asset or statistic moves, so never pair it with
+ * in one INSERT … SELECT. Every row passes the table's CHECKs and `fills_check`. A read fixture:
+ * the orders' filled amounts do not add up and no asset or statistic moves, so never pair it with
  * `checkOrderInvariants` or `checkMarketStats`. Up to `ORDER_QTY_MAX` points; returns the fills in
  * point order.
  */
@@ -427,7 +433,7 @@ export async function createFillSeries(db: Db, input: CreateFillSeriesInput): Pr
       ORDER BY p.ord
       RETURNING id`);
     const ids = rows.map((row) => Number(row.id));
-    return tx.select().from(fills).where(inArray(fills.id, ids)).orderBy(asc(fills.id));
+    return tx.select(FILL_ROW).from(fills).where(inArray(fills.id, ids)).orderBy(asc(fills.id));
   });
 }
 
@@ -511,10 +517,11 @@ export async function placeTestOrder(
 /**
  * Moves `marketId`'s 거래 마감 시각 to `at` (default a minute ago) with a raw write, as the clock
  * passing it would: the market keeps its status, so an OPEN one is past its close before the
- * worker's transition (#120). The scheduled open is cleared (the minute-grain CHECK
- * `utcMinute(scheduled_open_at) < utcMinute(close_at)`); `at` must stay at or before the scheduled
- * judgement (the other CHECK — every factory market's is days ahead). A market with a rule version
- * takes it as a supplement does (`buddha.rule_supplement`, migration 0053's guard).
+ * worker's transition (#120). A scheduled open at or after it moves to the minute before (the
+ * minute-grain CHECK `utcMinute(scheduled_open_at) < utcMinute(close_at)`); `at` must stay at or
+ * before the scheduled judgement (the other CHECK — every factory market's is days ahead). A
+ * market with a rule version takes it as a supplement does (`buddha.rule_supplement`,
+ * `markets_keep_rule_version`).
  */
 export async function passMarketClose(
   db: Db,
@@ -525,7 +532,10 @@ export async function passMarketClose(
     await tx.execute(sql`SELECT set_config('buddha.rule_supplement', ${marketId}, true)`);
     await tx
       .update(markets)
-      .set({ closeAt: at, scheduledOpenAt: null })
+      .set({
+        closeAt: at,
+        scheduledOpenAt: sql`least(${markets.scheduledOpenAt}, ${new Date(floorToMinute(at.getTime()) - 60_000).toISOString()}::timestamptz)`,
+      })
       .where(eq(markets.id, marketId));
   });
 }
@@ -543,9 +553,9 @@ export async function closeTestMarket(db: Db, marketId: string): Promise<CloseMa
 }
 
 export interface TradeOnceInput {
-  /** The YES buyer: the incoming IOC order's owner. Default: a fresh member with 1,000 Coin. */
+  /** The YES buyer. Default: a fresh member with 1,000 Coin. */
   yesOwner?: string;
-  /** The NO buyer: the resting GTC order's owner. Default: a fresh member with 1,000 Coin. */
+  /** The NO buyer. Default: a fresh member with 1,000 Coin. */
   noOwner?: string;
   /** The YES price, 1..99 (the NO order rests at 100 − it). Default 50. */
   priceCoin?: number;
@@ -556,10 +566,11 @@ export interface TradeOnceInput {
 /**
  * One real pair mint through the intake (`placeTestOrder`, each its own transaction): a GTC NO buy
  * of `noOwner` resting at 100 − `priceCoin`, then an IOC YES buy of `yesOwner` at `priceCoin` that
- * fills it whole — the fill, both positions, the collateral and the market's statistics, so
- * `checkOrderInvariants` and `checkMarketStats` stay empty, and the NO owner's `order_filled`
- * notice (#134). The way a test makes a market that closes CLOSED rather than CANCELLED (#20).
- * Intake must be open (`openOrderIntake`); throws unless both orders filled.
+ * fills it whole (the other way round when `yesOwner` is the bot, which only rests) — the fill,
+ * both positions, the collateral and the market's statistics, so `checkOrderInvariants` and
+ * `checkMarketStats` stay empty, and the NO owner's `order_filled` notice (#134). The way a test
+ * makes a market that closes CLOSED rather than CANCELLED (#20). Intake must be open
+ * (`openOrderIntake`); throws unless both orders filled.
  */
 export async function tradeOnce(
   db: Db,
@@ -570,25 +581,30 @@ export async function tradeOnce(
   const qty = input.qty ?? 1;
   const noOwner = input.noOwner ?? (await createUser(db, { balanceCoin: 1_000n })).user.id;
   const yesOwner = input.yesOwner ?? (await createUser(db, { balanceCoin: 1_000n })).user.id;
-  const no = await placeTestOrder(db, {
-    marketId,
-    ownerId: noOwner,
-    outcome: 'NO',
-    limitPriceCoin: 100 - price,
-    qty,
-  });
-  const yes = await placeTestOrder(db, {
-    marketId,
-    ownerId: yesOwner,
-    timeInForce: 'ioc',
-    limitPriceCoin: price,
-    qty,
-  });
-  if (no.kind !== 'placed' || yes.kind !== 'placed' || yes.order.status !== 'filled') {
+  const buy = (outcome: Outcome, timeInForce: TimeInForce) =>
+    placeTestOrder(db, {
+      marketId,
+      ownerId: outcome === 'YES' ? yesOwner : noOwner,
+      outcome,
+      timeInForce,
+      limitPriceCoin: outcome === 'YES' ? price : 100 - price,
+      qty,
+    });
+  const yesRests = yesOwner === (await marketMakerAccountId(db));
+  const resting = await buy(yesRests ? 'YES' : 'NO', 'gtc');
+  const incoming = await buy(yesRests ? 'NO' : 'YES', 'ioc');
+  if (
+    resting.kind !== 'placed' ||
+    incoming.kind !== 'placed' ||
+    incoming.order.status !== 'filled'
+  ) {
     throw new Error(`tradeOnce: no pair minted on market ${marketId}`);
   }
-  const [rested] = await db.select().from(orders).where(eq(orders.id, no.order.id));
-  return { yes: yes.order, no: rested!, fills: yes.fills };
+  const [rested] = await db.select().from(orders).where(eq(orders.id, resting.order.id));
+  return {
+    ...(yesRests ? { yes: rested!, no: incoming.order } : { yes: incoming.order, no: rested! }),
+    fills: incoming.fills,
+  };
 }
 
 export interface CancelTestOrderInput {
@@ -737,7 +753,7 @@ WHERE m.status = 'cancelled' AND o.status IN ('open', 'partially_filled')
       WHERE p.market_id = o.market_id AND p.reason = 'ledger_failure'
         AND (p.ended_at IS NULL OR p.end_kind = 'closed_at_close')
         AND NOT EXISTS (
-          SELECT 1 FROM reconciliation_recoveries r WHERE r.legacy_pause_id = p.id)))
+          SELECT 1 FROM reconciliation_recoveries r WHERE r.pause_id = p.id)))
 ORDER BY o.market_id, o.arrival_seq;
 `;
 

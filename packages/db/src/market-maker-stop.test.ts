@@ -1,26 +1,25 @@
-import {
-  MARKET_MAKER_OPERATION_KIND,
-  MARKET_MAKER_HALT_AT_BP_SETTING,
-  type MarketMakerControlChange,
-} from '@buddha/shared';
+import { MARKET_MAKER_HALT_AT_BP_SETTING, MARKET_MAKER_OPERATION_KIND } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { waitForLockWaiter } from './test/wait.js';
-import { prepareMarketMakerOpening } from './test/ledger.js';
+import { fundTestTreasury, prepareMarketMakerOpening } from './test/ledger.js';
+import {
+  applyTestControl,
+  approveTestControl,
+  prepareTestControl,
+  testBudgetIncrease,
+  type TestControlChange,
+} from './test/market-maker.js';
 import { openScheduledMarket } from './market-open.js';
 import { sqlStateOf } from './error-message.js';
-import {
-  applyMarketMakerControl,
-  prepareMarketMakerControlRequest,
-  stopAllMarketMakerOrders,
-} from './market-maker-control.js';
+import { stopAllMarketMakerOrders } from './market-maker-control.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readLiveBook } from './orders.js';
+import { lockReleaseSettings } from './release-settings.js';
 import { adminActions, approvalRequests, marketMakerControls } from './schema/index.js';
 import {
-  createApprovalRequest,
   createOpenedMarket,
   createScheduledMarket,
   createUser,
@@ -34,8 +33,7 @@ describe.skipIf(!hasTestDb())('one-admin maker operations (#422)', () => {
   let t: TestDb;
   let adminId: string;
   const reason = '시장 호가 상태 확인';
-  const opened = async (marked = true) =>
-    (await createOpenedMarket(t.db, { m15Rules: marked })).market.id;
+  const opened = async () => (await createOpenedMarket(t.db)).market.id;
   const cycle = (marketId: string) =>
     t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
   beforeAll(async () => {
@@ -49,39 +47,20 @@ describe.skipIf(!hasTestDb())('one-admin maker operations (#422)', () => {
     adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     await openOrderIntake(t.db, { adminId });
   });
-  const execute = (marketId: string, change: MarketMakerControlChange, apply = true) =>
-    t.db.transaction(async (tx) => {
-      const r = (await readMarketMakerRuntime(tx, marketId))!;
-      const payload = await prepareMarketMakerControlRequest(tx, marketId, adminId, {
-        change,
-        baseVersion: r.lastConfigVersion,
-        baseControlGeneration: String(r.controlGeneration),
-        expectedAccountId: adminId,
-        reason,
-      });
-      const at = await clockTimestamp(tx);
-      const a = await createApprovalRequest(tx as unknown as TestDb['db'], {
-        kind: MARKET_MAKER_OPERATION_KIND,
-        requestedBy: adminId,
-        reason,
-        requestedAt: new Date(at.getTime() - 1),
-        targetType: 'market',
-        targetId: marketId,
-        payload,
-        decision: { status: 'approved', by: adminId, reason, at },
-      });
-      return apply ? applyMarketMakerControl(tx, { approvalId: a.id }) : null;
-    });
+  const control = (marketId: string, change: TestControlChange) =>
+    applyTestControl(t.db, { marketId, adminId, change, reason });
   const stopAll = () =>
     t.db.transaction((tx) =>
-      stopAllMarketMakerOrders(tx, adminId, reason, () =>
-        setReleaseSetting(tx as unknown as TestDb['db'], {
+      stopAllMarketMakerOrders(tx, adminId, reason, async () => {
+        const { key } = MARKET_MAKER_HALT_AT_BP_SETTING;
+        await lockReleaseSettings(tx, [key], 'write');
+        await setReleaseSetting(tx as unknown as TestDb['db'], {
           adminId,
           status: 'undecided',
-          key: MARKET_MAKER_HALT_AT_BP_SETTING.key,
+          key,
           value: null,
-        }),
-      ),
+        });
+      }),
     );
   it('serializes a scheduled opening with the stop even before the first order', async () => {
     const { market } = await createScheduledMarket(t.db);
@@ -133,7 +112,7 @@ describe.skipIf(!hasTestDb())('one-admin maker operations (#422)', () => {
     await cycle(id);
     expect((await readLiveBook(t.db, id)).length).toBeGreaterThan(0);
     const before = await readMarketMakerRiskSnapshot(t.db, id);
-    expect(await execute(id, { action: 'stop' })).toMatchObject({
+    expect(await control(id, { action: 'stop' })).toMatchObject({
       execution: { action: 'stop', requestedBy: adminId, approvedBy: adminId },
     });
     expect(await readLiveBook(t.db, id)).toEqual([]);
@@ -141,7 +120,7 @@ describe.skipIf(!hasTestDb())('one-admin maker operations (#422)', () => {
       desiredEnabled: false,
       reason: 'operator_stopped',
     });
-    expect(await execute(id, { action: 'resume' })).toMatchObject({
+    expect(await control(id, { action: 'resume' })).toMatchObject({
       execution: { action: 'resume', requestedBy: adminId, approvedBy: adminId },
     });
     const after = await readMarketMakerRiskSnapshot(t.db, id);
@@ -155,12 +134,10 @@ describe.skipIf(!hasTestDb())('one-admin maker operations (#422)', () => {
   it('refuses to commit a pending immediate operation for execution in a later transaction', async () => {
     const marketId = await opened();
     const pending = t.db.transaction(async (tx) => {
-      const runtime = (await readMarketMakerRuntime(tx, marketId))!;
-      const payload = await prepareMarketMakerControlRequest(tx, marketId, adminId, {
+      const payload = await prepareTestControl(tx, {
+        marketId,
+        adminId,
         change: { action: 'stop' },
-        baseVersion: runtime.lastConfigVersion,
-        baseControlGeneration: String(runtime.controlGeneration),
-        expectedAccountId: adminId,
         reason,
       });
       const [inserted] = await tx
@@ -187,27 +164,28 @@ describe.skipIf(!hasTestDb())('one-admin maker operations (#422)', () => {
     expect(await t.db.select().from(marketMakerControls)).toEqual([]);
     expect((await readMarketMakerRuntime(t.db, marketId))?.controlGeneration).toBe(1n);
   });
-  it('does not accept an approval without execution or allow a one-admin treasury increase', async () => {
-    const id = await opened();
-    await expect(execute(id, { action: 'stop' }, false)).rejects.toThrow();
-    const change = {
-      action: 'increase',
-      additionalCoin: '50',
-      demand: {
-        from: '2020-01-01T00:00:00.000Z',
-        to: '2020-01-02T00:00:00.000Z',
-        independentParticipants: '독립 참여 근거',
-        bidirectionalTrading: '양방향 거래 근거',
-        actualDemand: '실제 수요 근거',
-      },
-    } as const;
-    await expect(execute(id, change)).rejects.toMatchObject({ code: 'approval' });
+  it('does not accept an approval without its execution, for a stop or an increase', async () => {
+    const marketId = await opened();
+    await fundTestTreasury(t.db, 1000n);
+    for (const change of [{ action: 'stop' } as const, testBudgetIncrease('50')]) {
+      const approved = t.db.transaction(async (tx) => {
+        const payload = await prepareTestControl(tx, { marketId, adminId, change, reason });
+        await approveTestControl(tx, { marketId, adminId, payload, reason });
+      });
+      await expect(approved).rejects.toSatisfy((error: unknown) => sqlStateOf(error) === '23514');
+    }
+    expect(
+      await t.db
+        .select()
+        .from(approvalRequests)
+        .where(eq(approvalRequests.kind, MARKET_MAKER_OPERATION_KIND)),
+    ).toEqual([]);
     expect(await t.db.select().from(marketMakerControls)).toEqual([]);
-    expect((await readMarketMakerRuntime(t.db, id))?.controlGeneration).toEqual(1n);
+    expect((await readMarketMakerRuntime(t.db, marketId))?.controlGeneration).toEqual(1n);
   });
   it('drains an uncommitted quote cycle and blocks later cycles until the risk setting is restored', async () => {
     const first = await opened(),
-      second = await opened(false);
+      second = await opened();
     await cycle(first);
     const owner = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
     expect(

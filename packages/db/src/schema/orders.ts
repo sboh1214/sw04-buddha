@@ -35,7 +35,7 @@ const LIVE = sql.raw(`('open', 'partially_filled')`);
  * order-writes.test.ts). A rejected order (a market, asset or quote reason) is a row with its
  * request id and reason; a refusal that writes no row is an error. Inserted in its final state of
  * the intake, then updated in place while it rests:
- * `orders_keep_record` (migration 0062) freezes its terms, moves its status forward only, grows its
+ * `orders_keep_record` freezes its terms, moves its status forward only, grows its
  * filled amounts only and refuses DELETE — the history is the row and its fills. The lock an order
  * holds is `orderRemainingLock` (@buddha/shared contract.ts) over these columns
  * (`orderLockFactsOf`), with no stored copy (#118, ADR-0110): the balance's `locked_coin` and the
@@ -86,9 +86,9 @@ export const orders = pgTable(
     /** Set exactly when `status` is `cancelled` (취소 완료). */
     cancelReason: orderCancelReasonEnum(),
     /**
-     * The request id (`Idempotency-Key`), unique per account like `payments.idempotency_key`
-     * (migration 0009): a re-sent request reads its order back, and one account's key can never
-     * collide with or probe another's.
+     * The request id (`Idempotency-Key`), unique per account like `payments.idempotency_key`: a
+     * re-sent request reads its order back, and one account's key can never collide with or probe
+     * another's.
      */
     idempotencyKey: text().notNull(),
     /**
@@ -101,16 +101,19 @@ export const orders = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     /**
-     * Exclusive match deadline stamped at intake on a marked market's resting bot GTC order only
-     * (#424). No default or backfill. A pending expiry still holds its lock until the row ends.
+     * Exclusive match deadline stamped at intake on a resting bot GTC order only (#424). A pending
+     * expiry still holds its lock until the row ends.
      */
     expiresAt: timestampTz(),
     /** #421. Immutable INSERT evidence for the first eligible trial quote only.
      * A resting order's mutable tuple version cannot establish its intake transaction. */
     trialInsertTxid: text(),
-    /** #423. Private strategy identity stamped only on maker orders. A historical
-     * maker row with no stamp belongs to the same pool as today's single strategy. */
+    /** #423. Private strategy identity stamped only on maker orders. */
     makerStrategy: text(),
+    /** The liquidity version and runtime generation that calculated a maker order. Private too.
+     * The insert guard stamps the generation wherever the market has a runtime. */
+    makerLiquidityVersion: integer(),
+    makerGeneration: bigint({ mode: 'bigint' }),
     /** #466. Immutable top-level transaction of a new live maker GTC.
      * Only quotes withdrawn before that same commit are unposted. */
     makerQuoteInsertTxid: text(),
@@ -139,7 +142,8 @@ export const orders = pgTable(
       .where(sql`${t.status} IN ${LIVE}`),
     index('orders_user_id_arrival_seq_idx').on(t.userId, desc(t.arrivalSeq)),
     index('orders_market_id_user_id_idx').on(t.marketId, t.userId),
-    // 0100 and 0122 check the owner, marker and approved in-place renewal. No backfill.
+    // `orders_check_expiry`, `orders_collect_renewal` and `orders_confirm_renewal` check the owner
+    // and the in-place renewal.
     check(
       'orders_renewal_check',
       sql`${t.renewedAt} IS NULL OR (${t.expiresAt} IS NOT NULL AND isfinite(${t.renewedAt})
@@ -149,6 +153,13 @@ export const orders = pgTable(
       'orders_expiry_check',
       sql`${t.expiresAt} IS NULL OR (${t.timeInForce} = 'gtc' AND isfinite(${t.expiresAt})
         AND ${t.expiresAt} > ${t.createdAt})`,
+    ),
+    check(
+      'orders_maker_origin_check',
+      sql`(${t.makerStrategy} IS NULL AND ${t.makerLiquidityVersion} IS NULL AND ${t.makerGeneration} IS NULL)
+        OR (${t.makerStrategy} IS NOT NULL AND ${t.makerLiquidityVersion} IS NOT NULL
+          AND ${t.makerLiquidityVersion} >= 1
+          AND (${t.makerGeneration} IS NULL OR ${t.makerGeneration} >= 1))`,
     ),
     check('orders_limit_price_check', sql`${t.limitPrice} BETWEEN 1 AND 99`),
     check('orders_protected_limit_price_check', sql`${t.protectedLimitPrice} BETWEEN 1 AND 99`),

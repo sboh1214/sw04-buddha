@@ -3,25 +3,21 @@ import type { SeedMarket } from './seed-markets.js';
 
 /**
  * The seed's display list (ADR-0210, the markets of ADR-0211), apart from seed.ts so a unit test
- * can read them without running the CLI (seed-display-markets.test.ts). Since ADR-0227 (M15-D15
- * '시드의 미검수 공개 없앰') `seedDisplayMarkets` (seed-display.ts) inserts each one as a draft, as
- * `seedMarkets` inserts a SEED_MARKETS entry, and only into a database whose markets are the seed's
- * drafts alone (an empty one, a reset, a seed that stopped): public to nobody and with no bot until
- * an admin approves it — one at a time, or with the seed opening's bulk tool (ADR-0213). Before
- * ADR-0227 the seed put them straight into SCHEDULED, public as 개장 예정 (the owner's "Seed them
- * already approved", 2026-12-05).
+ * can read them without running the CLI (seed-display-markets.test.ts). `seedDisplayMarkets`
+ * (seed-display.ts) inserts each one as a draft (ADR-0227), as `seedMarkets` inserts a SEED_MARKETS
+ * entry, and only into a database whose markets are the seed's drafts alone (an empty one, a reset,
+ * a seed that stopped): public to nobody and with no bot until an admin approves it — one at a
+ * time, or with the seed opening's bulk tool (ADR-0213).
  *
  * Every entry is a `SeedMarket` held to the rules of SEED_MARKETS (seed-markets.ts): one of the
  * seed's five categories, every rule item and time, SEED_RULE_NO_DELAY_NO, sources checked with
  * the publisher, a slug no SEED_MARKETS entry has, and texts the 자동 검증 warns of nothing in
  * (ADR-0227 decision 7, seed-validation.test.ts). Its close is never before 2026-12-20 00:00 KST.
  *
- * Generated from the verified research (ADR-0211): each legacy sub-category's markets in order of
- * close, the sub-categories in the legacy tree's order (LEGACY_SUBCATEGORY_SLUGS). A comment that
- * names "the leaf" means that sub-category. The comments give the reason for each time. Since
- * ADR-0231 (N07 §2.1, M15-D1) each entry is filed under the one of the five its legacy
- * sub-category went to — as SEED_MARKETS' are (seed-markets.ts), 날씨's under 사회·교육 with the tag
- * 날씨 first — and the 64 스포츠 entries are gone.
+ * Generated from the verified research (ADR-0211), grouped by the narrow topic each was researched
+ * under (주택, 일자리, 환율, …), in order of close within a topic. A comment that names "the leaf"
+ * means that topic. The comments give the reason for each time. Each entry is filed under one of
+ * the five (N07 §2.1, M15-D1), a weather one under 사회·교육 with the tag 날씨 first.
  */
 export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
   {
@@ -17285,8 +17281,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
 ];
 
 /**
- * How far ahead a list market's close must be for the seed to insert it (ADR-0210; as a draft
- * since ADR-0227): a day. One closing sooner could not be approved in time — the bulk tool wants
+ * How far ahead a list market's close must be for the seed to insert it as a draft (ADR-0210,
+ * ADR-0227): a day. One closing sooner could not be approved in time — the bulk tool wants
  * two days (ADR-0213 I-2) — so the display insert skips it, unlike SEED_MARKETS, whose drafts are
  * inserted however stale (A-M3-31).
  */
@@ -17294,8 +17290,7 @@ export const SEED_DISPLAY_MIN_LEAD_MS = 24 * 60 * 60 * 1_000;
 
 /**
  * Until when every seed category can keep at least 11 개장 예정 markets public (owner answer
- * 2026-12-05, ADR-0210, for each of the legacy tree's 30 sub-categories; for each of the five
- * since ADR-0231, which merged them; once approved, the seed inserting drafts since ADR-0227):
+ * 2026-12-05, ADR-0210; once approved, the seed inserting drafts, ADR-0227):
  * 2026-12-31 23:59:59 KST. A list entry that counts toward a category's 11 closes at or after it;
  * the others may close earlier, though not before 2026-12-20 00:00 KST, and leave the public at
  * their close.
@@ -17305,7 +17300,7 @@ export const SEED_DISPLAY_VISIBLE_UNTIL = '2026-12-31T14:59:59Z';
 /**
  * Whether the seed may insert a list market closing at `closeAt` at `now`, the run's database
  * clock (ADR-0027): its close more than SEED_DISPLAY_MIN_LEAD_MS ahead. The display insert's rule
- * (`seedDisplayMarkets`, a draft since ADR-0227).
+ * (`seedDisplayMarkets`).
  */
 export function seedDisplayInsertable(closeAt: Date, now: Date): boolean {
   return closeAt.getTime() - now.getTime() > SEED_DISPLAY_MIN_LEAD_MS;

@@ -32,7 +32,7 @@ import {
   ledgerAccountBalance,
   ledgerSupply,
   mintTestPairs,
-  recordLegacyCorrectionForTest,
+  recordUnboundCorrectionForTest,
   withLedgerGuardsOff,
 } from './test/ledger.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
@@ -50,11 +50,7 @@ describe.skipIf(!hasTestDb())('atomic market settlement (#126, integration)', ()
   });
 
   async function fixture(result: MarketResult = 'YES') {
-    const market = await createMarket(t.db, {
-      status: 'settling',
-      resolvedResult: result,
-      judgementVersion: null,
-    });
+    const market = await createMarket(t.db, { status: 'settling', resolvedResult: result });
     const yes = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
     const no = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
     await mintTestPairs(t.db, {
@@ -87,7 +83,7 @@ describe.skipIf(!hasTestDb())('atomic market settlement (#126, integration)', ()
       .orderBy(asc(positions.userId), asc(positions.outcome));
 
   it.each(['YES', 'NO', 'VOID'] as const)(
-    'settles legacy %s and preserves every positive claim',
+    'settles %s and preserves every positive claim',
     async (result) => {
       const { market, yes, no } = await fixture(result);
       const supply = await ledgerSupply(t.db);
@@ -103,8 +99,8 @@ describe.skipIf(!hasTestDb())('atomic market settlement (#126, integration)', ()
       for (const row of rows) {
         const expected = result === 'VOID' ? 150n : result === row.outcome ? 300n : 0n;
         expect(row).toMatchObject({
-          judgementVersion: null,
-          ruleVersion: null,
+          judgementVersion: 1,
+          ruleVersion: 1,
           result,
           qty: 3,
           payoutCoin: expected,
@@ -123,7 +119,7 @@ describe.skipIf(!hasTestDb())('atomic market settlement (#126, integration)', ()
         expect(row).toMatchObject({ qty: 0, lockedQty: 0, costBasisCoin: 0n, settled: true });
       }
       for (const entry of await payouts(market.id))
-        expect(entry.idempotencyKey).toContain(':legacy:');
+        expect(entry.idempotencyKey).toContain(`${market.id}:1:`);
       expect(
         (await ledgerAccountBalance(t.db, { kind: 'market_collateral', marketId: market.id }))!
           .availableCoin,
@@ -225,14 +221,11 @@ describe.skipIf(!hasTestDb())('atomic market settlement (#126, integration)', ()
     },
   );
 
-  it('pays a holder under an approved active account restriction', async () => {
+  it('pays a holder under an active account restriction', async () => {
     const { market, yes } = await fixture();
-    const requester = (await createUser(t.db, { role: 'admin' })).user.id;
-    const approver = (await createUser(t.db, { role: 'admin' })).user.id;
     const restriction = await createModerationAction(t.db, {
       userId: yes,
-      createdBy: requester,
-      approvedBy: approver,
+      createdBy: (await createUser(t.db, { role: 'admin' })).user.id,
       type: 'account_restriction',
       reason: 'multi_account',
       endsAt: new Date(Date.now() + 86_400_000),
@@ -253,7 +246,7 @@ describe.skipIf(!hasTestDb())('atomic market settlement (#126, integration)', ()
     async (outcome) => {
       const { market, yes, no } = await fixture('YES');
       // The closure factory exercises the real forfeiture/anonymisation, but deliberately skips
-      // the API's positive-contract refusal to represent an invalid legacy holding.
+      // the API's positive-contract refusal to represent an invalid holding.
       const closed = outcome === 'YES' ? yes : no;
       await closeAccount(t.db, closed);
       const before = {
@@ -416,7 +409,7 @@ describe.skipIf(!hasTestDb())('atomic market settlement (#126, integration)', ()
     const account = await findLedgerAccount(t.db, collateral);
     const requestId = randomUUID();
     await fundTestTreasury(t.db, 1n);
-    await recordLegacyCorrectionForTest({
+    await recordUnboundCorrectionForTest({
       amountCoin: 1n,
       from: { kind: 'treasury' },
       to: collateral,
@@ -444,7 +437,7 @@ describe.skipIf(!hasTestDb())('atomic market settlement (#126, integration)', ()
       );
     });
     const correctionId = randomUUID();
-    await recordLegacyCorrectionForTest({
+    await recordUnboundCorrectionForTest({
       amountCoin: 1n,
       from: collateral,
       to: { kind: 'treasury' },
@@ -492,7 +485,7 @@ describe.skipIf(!hasTestDb())('atomic market settlement (#126, integration)', ()
         to: { kind: 'user', userId: yes },
         refType: 'market',
         refId: market.id,
-        idempotencyKey: ledgerKeys.settlement(market.id, null, yes, 'YES'),
+        idempotencyKey: ledgerKeys.settlement(market.id, 1, yes, 'YES'),
         at,
       });
       if (paid.outcome !== 'recorded') throw new Error('new payout');
@@ -500,8 +493,8 @@ describe.skipIf(!hasTestDb())('atomic market settlement (#126, integration)', ()
         marketId: market.id,
         userId: yes,
         outcome: 'YES',
-        judgementVersion: null,
-        ruleVersion: null,
+        judgementVersion: 1,
+        ruleVersion: market.ruleVersion!,
         result: 'YES',
         qty: 3,
         costBasisCoin: row!.costBasisCoin,
@@ -539,20 +532,14 @@ describe.skipIf(!hasTestDb())('atomic market settlement (#126, integration)', ()
     expect(await records(market.id)).toHaveLength(2);
   });
 
-  it('keeps versioned keys unchanged and reserves a separate legacy key', () => {
+  it('keys a payout by its judgement version', () => {
     expect(ledgerKeys.settlement('m', 2, 'u', 'YES')).toBe('m:2:u:YES');
-    expect(ledgerKeys.settlement('m', null, 'u', 'YES')).toBe('m:legacy:u:YES');
   });
 
-  it('refuses a missing final judgement, an absent result and a market outside SETTLING', async () => {
+  it('refuses a missing final judgement and a market outside SETTLING', async () => {
     const { market } = await fixture();
-    await t.db.update(markets).set({ judgementVersion: 1 }).where(eq(markets.id, market.id));
+    await t.db.update(markets).set({ judgementVersion: 2 }).where(eq(markets.id, market.id));
     await expect(run(market.id)).rejects.toThrow('approved judgement does not match');
-    await t.db
-      .update(markets)
-      .set({ judgementVersion: null, resolvedResult: null })
-      .where(eq(markets.id, market.id));
-    await expect(run(market.id)).rejects.toThrow('result is missing');
     await t.db.update(markets).set({ status: 'cancelled' }).where(eq(markets.id, market.id));
     await expect(run(market.id)).rejects.toThrow('market is not settling');
   });

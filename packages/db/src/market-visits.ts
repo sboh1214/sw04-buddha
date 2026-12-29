@@ -43,7 +43,7 @@ const m = alias(markets, 'm');
 /**
  * Records that `userId` opened `marketId`'s detail today (KST): one statement, READ COMMITTED, a
  * raw INSERT naming `user_id` and `market_id` only — buddha_app holds INSERT on those two columns
- * alone (migration 0082), so the date is the column default, the database clock's Korean date,
+ * alone, so the date is the column default, the database clock's Korean date,
  * and drizzle's `.insert()` (which names every column) would be refused. The day's repeat is
  * merged by the primary key (`ON CONFLICT DO NOTHING`).
  *
@@ -51,7 +51,7 @@ const m = alias(markets, 'm');
  * committing concurrently is after this statement, and the row carries no time anyway. The
  * triggers refuse an operating account's row (the SQL filter already leaves it out) and a closed
  * account's — the latter raised with the trigger's name (`market_visits_open_account`) for the
- * caller to answer as the session that ended (the 0043 race).
+ * caller to answer as the session that ended.
  */
 export async function recordMarketVisit(
   db: Executor,

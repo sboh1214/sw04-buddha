@@ -26,13 +26,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { OPERATOR_APPEAL_LOOKUP_SQL } from './appeal-lookup.js';
 import { OPERATOR_ACCOUNT_LOOKUP_SQL } from './phone-change.js';
 import { moderationActions, restrictionEndChanges } from './schema/index.js';
-import { createApprovalRequest, createModerationAction, createUser } from './test/factories.js';
+import { createModerationAction, createUser } from './test/factories.js';
 import { connectTestDb, hasTestDb, testDbUrls, type TestDb } from './test/harness.js';
 import { splitPsqlStatements, writePsqlVariables } from './test/operator.js';
 
 const OPERATIONS = readFileSync(new URL('../../../docs/OPERATIONS.md', import.meta.url), 'utf8');
-const DECISIONS = readFileSync(new URL('../../../docs/DECISIONS.md', import.meta.url), 'utf8');
-const SETTINGS = readFileSync(new URL('../../../docs/SETTINGS.md', import.meta.url), 'utf8');
 
 /** The doc's text from one marker to the next given one, inside the appeal section. */
 function sectionOf(from: string, to: string): string {
@@ -164,9 +162,6 @@ describe('the operator appeal lookup (docs/OPERATIONS.md)', () => {
     );
     expect(text).toContain('분까지만 보이고 초를 버리므로');
     expect(text).toContain("회원의 카드도 그 분이 끝날 때 '이의 기한이 지났습니다.'로 바뀐다");
-    // The same second is no question any more, and no screen's minute is «the same instant».
-    expect(appealSection()).not.toContain('같은 초라 앞뒤를 정할 수 없으면');
-    expect(appealSection()).not.toContain('같은 순간이다');
     expect(step2()).toContain('`deadline_kst`는 그 조치의 이의가 기한 안인 마지막 초');
   });
 
@@ -178,7 +173,6 @@ describe('the operator appeal lookup (docs/OPERATIONS.md)', () => {
       inListItem(['```text', '이의는 가입한 이메일로 보낸 메일만 받습니다.', '```']),
     );
     expect(text).toContain('오너 결정 2026-10-22 (2차) 1');
-    expect(appealSection()).not.toContain('이 메일로는 이의를 받을 수 없습니다');
     // The same sentence whether an account has the address or not (답 5): no second reply that
     // would tell an account's own address from another to whoever sent the mail.
     expect(text).toContain(
@@ -200,13 +194,10 @@ describe('the operator appeal lookup (docs/OPERATIONS.md)', () => {
     );
     expect(text).toContain('처음 온 그런 메일은 위의 한 문장을 받는다');
     // The owner gave the text and its recipient; reading '계속' as the second failure is this
-    // procedure's choice, which the brief kept without asking the owner (ADR-0084 6-8, the fifth
-    // table's head) — never credited to 답 3 alone, nor sent to 결과 4 any more.
+    // procedure's choice (ADR-0084 6-8).
     expect(text).toContain(
       "같은 주소에서 온 메일이 위의 한 문장을 받은 뒤에도 다시 발신 인증을 통과하지 못하면 — 계속 실패하면 — 그 메일에는 위의 한 문장 대신 아래의 글을 보낸다(글과 받는 사람은 오너 결정 2026-10-23 답 3, '계속'을 두 번째부터로 읽은 것은 이 절차의 선택이다 — ADR-0084 6-8)",
     );
-    expect(text).not.toContain('아래의 글을 보낸다(오너 결정 2026-10-23 답 3)');
-    expect(text).not.toContain("'계속'을 두 번째부터로 읽은 것은 ADR-0084 6-8, 결과 4의 12");
     // The mail resent from the changed address is a new appeal, timed by its own arrival; when two
     // replies carried an in-time first mail past the deadline, the rare case is step 7's — the
     // operator's judgement in the member's favour (owner decision 2026-10-23 (3차)).
@@ -233,10 +224,8 @@ describe('the operator appeal lookup (docs/OPERATIONS.md)', () => {
         '```',
       ]),
     );
-    // Step 2 holds the two texts, and the case is the owner's no more.
+    // Step 2 holds the two texts.
     expect(step2().match(/```text/g)).toHaveLength(2);
-    expect(appealSection()).not.toContain('결과 4의 8');
-    expect(appealSection()).not.toContain('이 문장으로는 달리 할 것을 알 수 없다');
   });
 
   it('asks back an appeal whose action it cannot tell, in the owner’s words, without using up that action’s one', () => {
@@ -261,7 +250,6 @@ describe('the operator appeal lookup (docs/OPERATIONS.md)', () => {
     expect(LATE_ASK_BACK).toBe(
       ASK_BACK.replace('그 조치의 이의 기한 안에 다시 보내 주세요.', '3일 안에 다시 보내 주세요.'),
     );
-    expect(appealSection()).not.toContain('어느 조치인지(조치의 종류와 조치한 때)를 적어 그 조치');
     // The asked-back mail is marked by the member, never by the sender — and counts as no appeal.
     expect(text).toContain("2의 조회의 `user_id`와 '되물음'을 함께 적은 표시");
     expect(text).toContain('`action_id`가 없어 받은 이의로 세지 않는다');
@@ -297,8 +285,7 @@ describe('the operator appeal lookup (docs/OPERATIONS.md)', () => {
     const text = sectionOf('   - 되묻기:', '   - 기한:');
     expect(text).toContain('다시 온 메일이 기한 안인지는 그 메일이 메일함에 도착한 시각으로 본다');
     // The 3 days are 답 2's; 3×24 hours from the ask-back's sending, and the late ask-back they
-    // follow, are the owner's since 2026-10-23 (2차) 답 1 — no more this ADR's reading for every
-    // ask-back, nor 결과 4의 10.
+    // follow, are 2026-10-23 (2차) 답 1's.
     expect(text).toContain(
       '다만 늦은 되묻기를 보낸 때부터 3×24시간 안에 도착한 메일은 첫 메일 — 그 되묻기를 받은 메일 — 이 메일함에 도착한 시각으로 본다(3일은 오너 결정 2026-10-23 답 2, 3×24시간과 늦은 되묻기는 오너 결정 2026-10-23 (2차) 답 1)',
     );
@@ -306,8 +293,6 @@ describe('the operator appeal lookup (docs/OPERATIONS.md)', () => {
     expect(text).toContain(
       '첫째 글로 되물었으면 그 메일이 기한 안에 온 조치마다 3×24시간 이상 남았으므로, 3×24시간 안에 다시 온 메일은 그 메일이 도착한 시각으로도 기한 안이다',
     );
-    expect(appealSection()).not.toContain('모든 되묻기');
-    expect(appealSection()).not.toContain('결과 4의 10');
     expect(step3()).toContain(
       '늦은 되묻기 뒤 3×24시간 안에 다시 온 메일은 위의 되묻기대로 첫 메일의 도착 시각으로 본다 — 되묻기 하나에 다시 온 이의 하나이고, 첫 메일이 온 때까지 받은 조치에만이다',
     );
@@ -339,12 +324,9 @@ describe('the operator appeal lookup (docs/OPERATIONS.md)', () => {
     expect(text).toContain(
       '처음 되묻기는 늦지 않았고 한 번 더 되묻기만 늦어 한 번 더 되물은 메일이 도착한 시각으로 본 것도 그렇다',
     );
-    expect(text).not.toContain("첫 메일의 도착 시각으로 보았으면 첫 메일의 '되물음'의 표시에");
     expect(text).toContain(
       '되묻기 하나에 다시 온 이의가 여럿인 것 — 한 메일이 따로 적은 조치 여럿이나 메일 여럿 — 은 드문 경우라 7대로 판단한다(이 절차의 읽기로는 위대로 이의 하나, 곧 먼저 적은 조치 하나이고 그 이의가 여러 조치에 맞을 때만 그 모두다, ADR-0084 6-8)',
     );
-    expect(text).not.toContain('되묻기 하나가 다시 온 이의 여럿(메일 여럿)');
-    expect(appealSection()).not.toContain('되묻기 하나에 조치 하나');
   });
 
   it('takes a resend matching several actions as one appeal of them all, and asks back once more one matching none (owner decision 2026-10-23 (2차) 답 2)', () => {
@@ -379,9 +361,6 @@ describe('the operator appeal lookup (docs/OPERATIONS.md)', () => {
     expect(text).toContain(
       '서 있는 조치와 함께 맞은 취소된 조치를 맞는 조치로 셀지도 7대로 판단한다(이 절차의 읽기로는 센다)',
     );
-    expect(text).not.toContain(
-      '모두 받지 않는 것이면 그 까닭의 한 문장만 회신한다(여럿이면 그 차례의 앞의 것 하나)',
-    );
     expect(text).toContain('6의 회신은 그 이의에 하나로 받은 조치마다 결과를 적는다');
     expect(text).toContain(
       '받지 않은 조치의 까닭을 그 회신에 함께 적을지도 7대로 판단한다(이 절차의 읽기로는 적지 않는다)',
@@ -401,8 +380,6 @@ describe('the operator appeal lookup (docs/OPERATIONS.md)', () => {
     expect(text).toContain(
       '한 번 더 되물은 뒤에도 맞는 조치가 없으면 다시 되묻지 않고 7대로 판단한다',
     );
-    expect(appealSection()).not.toContain('결과 4의 11');
-    expect(appealSection()).not.toContain('같은 글로 다시 되묻지 않고');
     // The appeal taken for several counts, and is marked, once for each of them.
     const notTaken = sectionOf('   - 받지 않는 것:', '4. **검토.**');
     expect(notTaken).toContain(
@@ -437,8 +414,6 @@ describe('the operator appeal lookup (docs/OPERATIONS.md)', () => {
     expect(text).toContain('4의 검토로 넘긴 이의만 센다');
     expect(text).toContain('확인되지 않은 메일(2), 되물은 메일(위)');
     // Nothing about these replies is left undecided, nor called a proposal, in the doc.
-    expect(appealSection()).not.toContain('무엇을 회신할지는 정하지 않았다');
-    expect(appealSection()).not.toContain('설계 제안');
   });
 
   it('marks an appeal taken by its account and action, and looks for that mark, not the sender', () => {
@@ -488,29 +463,8 @@ describe('the operator appeal lookup (docs/OPERATIONS.md)', () => {
     expect(text).toContain(
       '한 메일의 이의 가운데 일부만 정해지면 정해진 이의는 아래대로 받거나 받지 않고, 정할 수 없는 이의만 되묻는다',
     );
-    expect(appealSection()).not.toContain('적은 것만');
   });
 });
-
-/** ADR-0084, from its heading to the next ADR's or the end of the file. */
-function adr0084(): string {
-  const start = DECISIONS.indexOf('\n## ADR-0084 ');
-  expect(start).toBeGreaterThan(-1);
-  const end = DECISIONS.indexOf('\n## ADR-', start + 1);
-  return DECISIONS.slice(start, end === -1 ? undefined : end);
-}
-
-/** ADR-0084's 결과 4 — what is asked of the owner — item by item, by its number. */
-function ownerQuestions(): Map<number, string> {
-  const adr = adr0084();
-  const start = adr.indexOf('**4. 오너에게 물을 것.**');
-  const end = adr.indexOf('**5. 알려진 한계', start);
-  expect(start).toBeGreaterThan(-1);
-  expect(end).toBeGreaterThan(start);
-  return new Map(
-    [...adr.slice(start, end).matchAll(/^(\d+)\. (.+)$/gm)].map((m) => [Number(m[1]), m[2]!]),
-  );
-}
 
 /** The owner's principle for what the procedure's rules leave open (2026-10-23 (3차)). */
 const PRINCIPLE =
@@ -526,16 +480,16 @@ function step7(): string {
 }
 
 describe('what the appeal procedure leaves to the operator (owner decision 2026-10-23 (3차))', () => {
-  it('states the owner’s principle in a line of its own, with the five cases once asked as its examples', () => {
-    // The rare cases ADR-0084 결과 4의 12~16 asked are the operator's judgement: in a case the
-    // rules don't cover, decide in the member's favour, handle it, and write the decision and why
-    // in the mailbox note. Step 7 says so in one line, after the reply (6).
+  it('states the owner’s principle in a line of its own, with five cases as its examples', () => {
+    // The rare cases are the operator's judgement: in a case the rules don't cover, decide in the
+    // member's favour, handle it, and write the decision and why in the mailbox note. Step 7 says
+    // so in one line, after the reply (6).
     const text = appealSection();
     const line = step7();
     expect(text.indexOf('\n6. **회신.**')).toBeGreaterThan(-1);
     expect(text.indexOf('\n6. **회신.**')).toBeLessThan(text.indexOf(line));
     expect(line).toContain(PRINCIPLE);
-    // One example for each case, in the order they were asked (12 to 16).
+    // One example for each case, in the line's order.
     const examples = [
       '발신 인증에 계속 실패해 바꾼 이메일로 다시 보낸 메일이 두 회신 동안 기한을 넘긴 것(2)',
       '늦은 되묻기 하나에 다시 온 이의가 여럿인 것',
@@ -551,303 +505,11 @@ describe('what the appeal procedure leaves to the operator (owner decision 2026-
     expect(line).toContain("그 자리에 적은 'ADR-0084 6-8'의 읽기는 이 판단의 출발점이다");
   });
 
-  it('sends those cases to step 7, never to the owner any more', () => {
+  it('sends those cases to step 7', () => {
     const text = appealSection();
-    // No '결과 4의 N' is cited, nothing waits for the owner's answer, and nothing is left undecided.
-    expect([...text.matchAll(/결과 4의 \d+/g)]).toHaveLength(0);
-    for (const old of ['오너에게 묻는다', '그 답 전에는', '정하지 않았다(']) {
-      expect(text).not.toContain(old);
-    }
-    // The readings step 3 keeps point at step 7 for their rare cases, and the cases once left
-    // undecided are judged by it.
+    // The readings step 3 keeps point at step 7 for their rare cases.
     expect(text).toContain('(ADR-0084 6-8 — 드문 경우는 7)');
     expect(text).toContain('7대로 판단한다(오너 결정 2026-10-23 (3차))');
-  });
-
-  it('records the owner’s answer as a table of its own, apart from the implementation’s choices', () => {
-    const adr = adr0084();
-    // The tables keep their names; the sixth is the third round of 2026-10-23 — one row, the
-    // owner's answer — and the seventh the answer after the restack of 2026-10-25 (the hidden
-    // post's edit screen, «링크를 둠»), one row too.
-    const tables = [
-      '**오너 결정 2026-10-22.**',
-      '**오너 결정 2026-10-22 (2차).**',
-      '**오너 결정 2026-10-23.**',
-      '**오너 결정 2026-10-23 (2차).**',
-      '**오너 결정 2026-10-23 (3차).**',
-      '**오너 결정 2026-10-25.**',
-    ].map((name) => adr.indexOf(name));
-    for (const index of tables) expect(index).toBeGreaterThan(-1);
-    expect([...tables].sort((a, b) => a - b)).toEqual(tables);
-    const third = tables[4]!;
-    const seventh = tables[5]!;
-    const table = adr.slice(third, seventh);
-    expect(table.match(/^\| 오너 결정 2026-10-23 \(3차\) +\|/gm)).toHaveLength(1);
-    expect(table).toContain(
-      '남은 드문 경우(결과 4의 12\\~16)는 운영자의 판단에 맡김 — 규칙이 정하지 않은 경우 운영자가 회원에게 유리하게 판단해 처리하고, 그 판단과 까닭을 메일함 메모에 남김.',
-    );
-    // How the principle went into the procedure is this PR's choice, in 6-8 — not in the table.
-    expect(table).toContain('그 원칙을 절차에 옮긴 방법은 오너의 답이 아니라 구현의 선택이다(6-8)');
-    const last = adr.slice(seventh, adr.indexOf('\n\n브리프가 정한 것:', seventh));
-    expect(last.match(/^\| 오너 결정 2026-10-25 +\|/gm)).toHaveLength(1);
-    expect(last).toContain(
-      "숨겨진 글의 수정 화면에도 '조치·신고 내역 보기' 링크를 «링크를 둠» (제한 거절 문구와 같은 꼴).",
-    );
-    expect(adr.indexOf('**6. 구현의 선택.**')).toBeGreaterThan(seventh);
-    expect(adr).toContain('·2026-10-23 (2차)·2026-10-23 (3차)·2026-10-25)\n');
-  });
-
-  it('asks the owner nothing more: 결과 4 is none, the five once asked answered by the principle', () => {
-    expect(ownerQuestions().size).toBe(0);
-    const adr = adr0084();
-    expect(adr).toContain('**4. 오너에게 물을 것.** 없다.');
-    expect(adr).toContain(
-      '에는 오너가 원칙 하나로 답했다: 규칙이 정하지 않은 드문 경우는 운영자가 회원에게 유리하게 판단해 처리하고 그 판단과 까닭을 메일함 메모에 남긴다(결정 1의 여섯째 표, 오너 결정 2026-10-23 (3차))',
-    );
-    // The words that counted the open questions say there are none left.
-    expect(adr).toContain('결과 4에 남은 질문은 없다 — 남았던 다섯 질문(');
-    expect(adr).not.toContain('결과 4에는 남은 다섯 질문(');
-    expect(adr).toContain(
-      '절차가 정하지 않은 드문 경우의 원칙(7, 오너 결정 2026-10-23 (3차) — 결과 4의 12\\~16이던 다섯 경우를 예로)',
-    );
-    expect(adr).not.toContain('오너에게 묻는 경우(결과 4의 12\\~16)');
-    expect(adr).toContain('어느 조치의 기한으로 보는지는 6-8 — 드문 경우는 여섯째 표');
-    expect(adr).not.toMatch(/오너에게 묻는다\(결과 4의/);
-    expect(adr).not.toMatch(/\(6-8, 결과 4의 1[2-6]/);
-    expect(adr).not.toContain("'계속'의 읽기와 이 기한은 오너에게 묻는다");
-  });
-
-  it('records in decision 6-8 the readings step 7 starts from, and how the principle went in', () => {
-    const adr = adr0084();
-    const start = adr.indexOf('8. 운영자의 절차에서 오너가 정하지 않은 것.');
-    const end = adr.indexOf('\n9. 서버는 바꾸지 않았다.', start);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    const choices = adr.slice(start, end);
-    // Which actions make an ask-back late: those taken by the time the asked-back mail came that
-    // it came in time for — and why a later one is left out.
-    expect(choices).toContain(
-      '이 PR은 되묻기를 받은 메일이 온 때까지 받았고(`acted_kst`가 그 메일이 도착한 시각과 같거나 앞) 그 메일이 기한 안에 온 그 회원의 조치',
-    );
-    expect(choices).toContain(
-      '그 메일이 온 뒤에 받은 조치는 넣지 않았고, 3일 규칙도 첫 메일이 온 때까지 받은 조치에만 쓴다',
-    );
-    expect(choices).not.toContain("둘째 글('3일 안에')은 어느 조치의 회원에게도 틀리지 않는다");
-    // One appeal is one action's description: a mail naming several apart is several, (2차) 답 2
-    // being the answer for one description that fits several it cannot tell apart.
-    expect(choices).toContain('이 PR은 좁게 읽었다 — 되묻기 하나에 다시 온 이의 하나');
-    expect(choices).toContain(
-      '이의 하나는 회원이 적은 조치 하나의 설명이다 — 한 메일이 조치 여럿을 따로 적었으면 조치마다 따로 된 이의라(조치마다 한 번) 먼저 적은 것이 첫 이의이고',
-    );
-    expect(choices).toContain(
-      '한 메일이 조치 여럿을 따로 적었으면 조치마다 따로 견주고 그 하나하나가 따로 된 이의다',
-    );
-    expect(choices).toContain('처음 메일의 이의 하나(조치 하나의 설명)가 여럿에 맞으면 되묻는다');
-    expect(choices).not.toContain('처음 메일은 여럿에 맞아도 되묻는다');
-    // A resend that left out what it was asked for is asked back once more, never taken for all
-    // the actions it then fits.
-    expect(choices).toContain(
-      "다시 온 이의가 되묻는 글이 적으라고 한 것(종류, 조치한 때, 글이나 댓글이면 그 제목이나 첫 줄 — 회원의 카드에 '삭제한 글'·'삭제한 댓글'뿐이면 그것) 가운데 무엇을 빼고 적어 여러 조치에 맞으면 함께 받지 않고 하나도 맞지 않는 것처럼 한 번 더 되묻는다",
-    );
-    expect(adr).not.toContain('적은 것만');
-    // '3일 씀' goes on whenever a late ask-back's time is lent, a once-more-asked mail's own
-    // arrival too.
-    expect(choices).toContain(
-      '처음 되묻기는 늦지 않았고 한 번 더 되묻기만 늦으면 한 번 더 되물은 메일이 도착한 시각이다',
-    );
-    // The owner's order of reasons is one action's.
-    expect(choices).toContain(
-      '오너가 승인한 차례(취소 → 기한 → 이미 받음)는 한 조치의 까닭 여럿에 대한 것이라',
-    );
-    // '계속' stays this PR's, as the brief said; what was asked of the owner is the operator's now,
-    // these readings its start.
-    expect(choices).toContain(
-      "'계속'의 읽기는 오너에게 묻지 않고 이 PR의 선택으로 둔다(브리프, 다섯째 표의 머리)",
-    );
-    expect(choices).toContain('이 기한은 오너가 운영자의 판단에 맡겼다');
-    expect(choices).toContain(
-      '셀지는 오너가 운영자의 판단에 맡겼다(오너 결정 2026-10-23 (3차)) — 위의 읽기(차례의 앞의 것 하나, 적지 않음, 취소된 조치도 셈)는 그 판단의 출발점이다',
-    );
-    expect(choices).not.toMatch(/\(결과 4의 1[2-6]\)/);
-    expect(choices).not.toMatch(/오너에게 묻는다\(/);
-    // How the principle went into the procedure: the places that waited for the owner point at
-    // step 7, the readings stay as its start, the note is that mail's own, and 'in the member's
-    // favour' stays the owner's words.
-    const at = choices.indexOf('   - 드문 경우의 판단(오너 결정 2026-10-23 (3차)).');
-    expect(at).toBeGreaterThan(-1);
-    const rare = choices.slice(at);
-    expect(rare).toContain(
-      '운영자 절차에는 그 원칙을 7에 한 줄로 두고 다섯 경우를 짧은 예로 들었다',
-    );
-    expect(rare).toContain(
-      "(1) 2·3에서 그 다섯을 '정하지 않았다'·'오너에게 묻는다'·'그 답 전에는'으로 가리키던 곳은 모두 7을 가리키게 했고",
-    );
-    expect(rare).toContain(
-      "(2) '메일함 메모'는 3의 받은 이의·'되물음'의 표시를 다는 그 메일의 라벨이나 메모로 읽었다",
-    );
-    expect(rare).toContain("(3) '회원에게 유리하게'는 오너의 말 그대로 두고");
-  });
-
-  it('says in decision 5 what the procedure does, the rare cases sent to its step 7', () => {
-    const adr = adr0084();
-    const procedure = adr.indexOf('**5. 운영자의 절차');
-    expect(procedure).toBeGreaterThan(-1);
-    /** Decision 5's step n, to the next step. */
-    const step = (n: number): string => {
-      const from = adr.indexOf(`\n${String(n)}. `, procedure);
-      const to = adr.indexOf(`\n${String(n + 1)}. `, from);
-      expect(from).toBeGreaterThan(procedure);
-      expect(to).toBeGreaterThan(from);
-      return adr.slice(from, to);
-    };
-    // Step 2: '계속' is this PR's, as the brief said; the deadline after a changed address, when
-    // two replies carried it past, is step 7's.
-    const sender = step(2);
-    expect(sender).toContain(
-      "처음 메일이 기한 안에 왔는데 두 회신 동안 기한이 지났으면 7의 판단이다(오너 결정 2026-10-23 (3차)). '계속'의 읽기는 브리프대로 이 PR의 선택이다(6-8)",
-    );
-    expect(adr).not.toContain("이 읽기와 '계속'의 읽기는 오너에게 묻는다");
-    expect(sender).not.toContain("'계속'의 읽기는 오너에게 묻는다");
-    // Step 3: the late ask-back's 3 days, one appeal of a description, several taken only when
-    // the resend wrote all asked for, a time that fits nothing as none — the rare cases step 7's.
-    const deadline = step(3);
-    expect(deadline).toContain(
-      '늦은 되묻기를 보낸 때부터 3×24시간 안에 도착한 메일은 첫 메일이 도착한 시각으로 본다',
-    );
-    expect(deadline).toContain(
-      '한 메일이 조치 여럿을 따로 적었으면 조치마다 따로 된 이의이고, 회원이 그 이의에 적은 것에 모두 맞는 조치가 하나가 아니면 어느 조치인지 정할 수 없는 이의다(6-8 — 드문 경우는 7)',
-    );
-    expect(deadline).toContain(
-      '첫 이의(한 메일이 따로 적은 조치 여럿이면 먼저 적은 것)의 그 조치(그 설명 하나가 여러 조치에 맞으면 그 모두, 첫 메일이 온 뒤에 받은 조치는 빼고)',
-    );
-    expect(deadline).toContain(
-      '같은 메일이나 그 뒤의 메일이 말하는 다른 조치는 그 메일이 도착한 시각으로 보며',
-    );
-    expect(deadline).toContain(
-      "늦은 되묻기로 빌린 시각(첫 메일의 도착 시각이나, 한 번 더 되물었으면 그 메일이 기한을 보는 시각)을 쓰면 첫 메일의 '되물음'의 표시에 '3일 씀'을 더한다(이 PR의 읽기, 6-8 — 드문 경우는 7)",
-    );
-    expect(deadline).toContain(
-      '다시 온 이의가 되묻는 글이 적으라고 한 것을 모두 적고도 여러 조치에 맞으면 맞는 조치 모두를 한 이의로 함께 받아 검토하고 조치마다 그 한 번을 쓰며',
-    );
-    expect(deadline).toContain('하나도 맞지 않으면(조치한 때가 맞지 않는 것도) 한 번 더 되묻는다');
-    expect(deadline).toContain(
-      '적으라고 한 것을 빼고 적어 여러 조치에 맞는 이의도 함께 받지 않고 한 번 더 되묻는다(6-8 — 드문 경우는 7)',
-    );
-    expect(deadline).toContain(
-      '그 회신 — 일부만이면 그 까닭을 적을지, 모두 받지 않는 것인데 까닭이 조치마다 다르면 어느 까닭인지 — 은 7의 판단이며(이 PR의 읽기로는 일부만이면 적지 않고, 모두 받지 않는 것이면 아래의 한 문장 — 까닭이 다르면 차례의 앞의 것 하나다, 6-8)',
-    );
-    expect(deadline).toContain('그 뒤에도 맞는 조치가 없으면 다시 되묻지 않고 7의 판단이다(6-8)');
-    expect(deadline).toContain('함께 받은 조치 여럿이면 조치마다');
-    expect(deadline).toContain(
-      '되묻기를 받은 메일이 온 때까지 받았고 그 메일이 기한 안에 온 조치 가운데 하나라도 그러면 늦은 되묻기로 보는 것은 6-8 — 드문 경우는 7',
-    );
-    expect(deadline).not.toMatch(/결과 4의 \d/);
-    for (const old of ['되묻기 하나에 조치 하나', '모든 되묻기', '오너에게 묻는다']) {
-      expect(deadline).not.toContain(old);
-    }
-    // Step 7: the owner's principle, in the procedure's one line with the five cases as examples.
-    const from = adr.indexOf(
-      '\n7. 절차가 정하지 않은 경우(오너 결정 2026-10-23 (3차), 새): ',
-      procedure,
-    );
-    expect(from).toBeGreaterThan(adr.indexOf('\n6. ', procedure));
-    const rare = adr.slice(from, adr.indexOf('\n\n운영자의 기능 이름은', from));
-    expect(rare).toContain(
-      '규칙이 정하지 않은 드문 경우에는 운영자가 회원에게 유리하게 판단해 처리하고 그 판단과 까닭을 그 메일의 메일함 메모(3의 표시를 다는 곳)에 적는다',
-    );
-    expect(rare).toContain('결과 4에 물었던 다섯 경우(12\\~16)를 예로 든다');
-  });
-
-  it('records in the settings the late ask-back’s 3 days as the owner’s, one appeal as this ADR’s reading', () => {
-    // docs/SETTINGS.md registers fixed values: the 3 days after a late ask-back are the owner's
-    // (2026-10-23 답 2), and so, since 2026-10-23 (2차) 답 1, are their 3×24 hours and what makes
-    // an ask-back late. That one ask-back lends them to one appeal is ADR-0084's reading; its rare
-    // cases are no fixed value but the operator's judgement (2026-10-23 (3차)).
-    const line = SETTINGS.split('\n').find((l) =>
-      l.startsWith('- 제재 이의의 안내(#186, ADR-0084)'),
-    );
-    expect(line).toBeDefined();
-    expect(line).toContain(
-      "운영자가 기한까지 3일보다 적게 남았거나 기한이 지난 뒤에 되물었으면(늦은 되묻기) 되묻는 글은 '…를 적어 3일 안에 다시 보내 주세요.'로 끝나고",
-    );
-    expect(line).toContain(
-      '3일은 오너가 정한 고정값이고(오너 결정 2026-10-23 답 2), 그 3일을 3×24시간으로 세는 것과 늦은 되묻기의 경계도 오너가 정했다(오너 결정 2026-10-23 (2차) 답 1)',
-    );
-    expect(line).toContain(
-      '되묻기 하나에 다시 온 이의 하나만 그렇게 보는 것은 ADR-0084의 읽기다(ADR-0084 6-8)',
-    );
-    expect(line).toContain(
-      '어느 조치가 늦은 되묻기를 정하고 그 3일을 받는지 — 되묻기를 받은 메일이 온 때까지 받았고 그 메일이 기한 안에 온 조치 — 도 그렇다',
-    );
-    expect(line).toContain(
-      '그 읽기가 닿는 드문 경우 — 늦은 되묻기 하나에 다시 온 이의가 여럿이거나 늦은 되묻기인지가 갈리는 것 — 는 고정값이 아니라 운영자가 회원에게 유리하게 판단한다(오너 결정 2026-10-23 (3차), 운영자의 절차 7)',
-    );
-    expect(line).not.toContain('모든 되묻기');
-    expect(line).not.toMatch(/결과 4의 \d/);
-    expect(line).not.toContain('오너에게 묻고 있다');
-  });
-
-  it('asks nothing the owner answered on 2026-10-23, (2차) and (3차), and records those answers', () => {
-    // 결과 4의 4~9 were answered (오너 결정 2026-10-23 답 1~6), 10·11 (2026-10-23 (2차) 답 1·2)
-    // and 12~16 (2026-10-23 (3차)): none is asked any more.
-    const questions = ownerQuestions();
-    for (const n of [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
-      expect(questions.has(n)).toBe(false);
-    const adr = adr0084();
-    for (const n of [1, 2, 3, 4, 5, 6])
-      expect(adr).toContain(`| 오너 결정 2026-10-23 답 ${String(n)} `);
-    for (const n of [1, 2]) expect(adr).toContain(`| 오너 결정 2026-10-23 (2차) 답 ${String(n)} `);
-    expect(adr).toContain('| 오너 결정 2026-10-23 (3차) ');
-    // The fifth table's answers are the owner's words, the late ask-back's ending among them.
-    expect(adr).toContain(
-      "기한까지 3일보다 적게 남았거나 지난 뒤 되물을 때 → 되묻기 끝을 '…를 적어 3일 안에 다시 보내 주세요.'로(3일 = 되물은 때부터 3×24시간)",
-    );
-    expect(adr).toContain(
-      '다시 보낸 이의가 여러 조치에 맞으면 → 맞는 조치 모두를 한 이의로 함께 검토(각 조치의 한 번을 씀), 하나도 맞지 않으면 한 번 더 되물음',
-    );
-    // What the brief kept as this PR's choices, unasked, is said with the table.
-    expect(adr).toContain('을 오너에게 묻지 않고 구현의 선택으로 두게 했다(6-8·6-3·6-2)');
-  });
-
-  it('cites the second round’s answer 3 as (2차) and the second commit’s item 3 as its', () => {
-    const adr = adr0084();
-    // '그 계정의 내역에만' is (2차) 답 3, the placeholder-email line; a bare 답 3 is the first
-    // round's, the banners.
-    const quoted = [...adr.matchAll(/답 3 '그 계정의 내역에만'/g)].map((m) => m.index);
-    expect(quoted.length).toBeGreaterThan(0);
-    for (const at of quoted) expect(adr.slice(at - '(2차) '.length, at)).toBe('(2차) ');
-    // The item that asked for the line '안내 아래에' was da19ec8's; this ADR's 결과 4 starts later.
-    expect(adr).toContain("둘째 커밋(da19ec8) 결과 4의 3이 '안내 아래에'로 물은 자리");
-    expect(adr).not.toContain("(결과 4의 3이 '안내 아래에'");
-    expect(ownerQuestions().has(3)).toBe(false);
-  });
-});
-
-describe('ADR-0084’s dates (날짜 정오표, owner decision 2026-10-23 00:50)', () => {
-  it('corrects, after 결과 6, the cited answer received a day before its table’s name', () => {
-    // Table names stay as identifiers; the erratum after 결과 6 says when the answer really came.
-    // ADR-0078's «오너 결정 2026-10-21 답 1~9» — 답 8 is the refusal 결과 5 points to — were
-    // received on 2026-10-20 (KST), as ADR-0078's own erratum on #41 says.
-    const adr = adr0084();
-    const files = adr.indexOf('**6. 파일.**');
-    const erratum = adr.indexOf('**날짜 정오표(2026-10-23).**');
-    expect(files).toBeGreaterThan(-1);
-    expect(erratum).toBeGreaterThan(files);
-    const text = adr.slice(erratum);
-    expect(text).toContain(
-      "'ADR-0078 오너 결정 2026-10-21 답 8'(제재 중 거절의 글)은 ADR-0078의 «오너 결정 2026-10-21 답 1\\~9»의 행이고, 실제로 2026-10-20(KST)에 받았다",
-    );
-    // The 결과 5 bullet no longer counts that answer among those with no date to fix.
-    const bullet = adr.slice(adr.indexOf('- 날짜 바로잡기(m12의 규칙):'));
-    const line = bullet.slice(0, bullet.indexOf('\n'));
-    expect(line).toContain(
-      "ADR-0078의 '2026-10-21 답 8'은 실제로 2026-10-20에 받은 답이다(결과 6 뒤의 날짜 정오표)",
-    );
-    const noFix = line.indexOf('고칠 날짜가 없다');
-    expect(noFix).toBeGreaterThan(-1);
-    const sentence = line.slice(line.lastIndexOf('. ', noFix) + 1, noFix);
-    expect(sentence).toContain('ADR-0081의 2026-10-21 답 5');
-    expect(sentence).not.toContain('ADR-0078');
   });
 });
 
@@ -1097,31 +759,22 @@ describe.skipIf(!hasTestDb())('the operator appeal lookup (integration)', () => 
     ]);
   });
 
-  it('gives an account restriction shortened since by an approved request as the action it is: taken when its approval put it in force, not cancelled', async () => {
-    // #139 (ADR-0085): its 감경 and early lift bring the end forward by another admin's approval
-    // and keep the action, as a writing restriction's do (ADR-0084 결과 5) — its appeal deadline
-    // runs from when it came into force (its approval, ADR-0085 7-1), as the member's card keeps
-    // it, and the lookup does not read it as cancelled (docs/OPERATIONS.md steps 1, 2 and 5).
-    const { user: asking } = await createUser(t.db, { role: 'admin' });
-    const { user: approving } = await createUser(t.db, { role: 'admin' });
+  it('gives an account restriction shortened since as the action it is: taken when it was, not cancelled', async () => {
+    // Its 감경 and early lift bring the end forward and keep the action, as a writing
+    // restriction's do (ADR-0084 결과 5) — its appeal deadline runs from when it came into force,
+    // as the member's card keeps it, and the lookup does not read it as cancelled
+    // (docs/OPERATIONS.md steps 1, 2 and 5).
+    const { user: operator } = await createUser(t.db, { role: 'admin' });
     const { user: member } = await createUser(t.db, { email: 'account@example.com' });
     const DAY = 24 * 60 * 60 * 1_000;
     const takenAt = new Date(Date.now() - 2 * DAY);
     const restriction = await createModerationAction(t.db, {
       userId: member.id,
-      createdBy: asking.id,
+      createdBy: operator.id,
       type: 'account_restriction',
       reason: 'multi_account',
-      approvedBy: approving.id,
       createdAt: takenAt,
       endsAt: new Date(takenAt.getTime() + 7 * DAY),
-    });
-    const shorten = await createApprovalRequest(t.db, {
-      kind: 'account_restriction_shorten',
-      targetType: 'moderation_action',
-      targetId: restriction.id,
-      requestedBy: asking.id,
-      decision: { status: 'approved', by: approving.id },
     });
     const shortenedTo = new Date(takenAt.getTime() + 3 * DAY);
     await t.db.transaction(async (tx) => {
@@ -1135,8 +788,7 @@ describe.skipIf(!hasTestDb())('the operator appeal lookup (integration)', () => 
         previousEndsAt: restriction.endsAt,
         endsAt: shortenedTo,
         reason: '이의를 일부 받아들임',
-        createdBy: asking.id,
-        approvalId: shorten.id,
+        createdBy: operator.id,
       });
     });
     expect(await lookup('account@example.com')).toEqual([

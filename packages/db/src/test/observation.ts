@@ -3,20 +3,22 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../client.js';
 import {
   applyFillClassification,
+  FILL_CLASSIFICATION_KIND,
   lockFillClassificationDecision,
   readFillClassification,
 } from '../fill-classification.js';
-import { adminActions, approvalRequests, markets, reports } from '../schema/index.js';
-import { clockTimestamp, lockAdminRoles, lockMarket } from '../tx-helpers.js';
+import { adminActions, markets, reports } from '../schema/index.js';
+import { lockAdminRoles, lockMarket } from '../tx-helpers.js';
 import { createApprovalRequest, createModerationAction, createUser } from './factories.js';
 
 /*
  * Fixtures of the records the observation metrics read (#96, ADR-0169), each written as the real
  * path writes it but at a chosen instant: role changes (`writeRole`), fill classifications (the
- * two-admin flow — migration 0075 refuses a raw insert), a payout (`markets.settled_at`), and the
- * closings of reports (`dismiss()`, `resolveReports`).
+ * approved flow — `fill_classification_insert_guard` refuses a raw insert), a payout
+ * (`markets.settled_at`), and the closings of reports (`dismiss()`, `resolveReports`).
  */
 
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type RoleChange = 'admin_grant' | 'admin_revoke';
 
 async function writeRoleChangeAt(
@@ -88,81 +90,49 @@ export async function createAdminAt(db: Db, input: { at: Date }): Promise<string
   return id;
 }
 
-export interface FillClassificationRequestInput {
+export interface ClassifyFillInput {
   fillId: number;
   marketId: string;
   action: FillClassificationAction;
-  /** The admin who asks. */
-  askerId: string;
-}
-
-/** A pending `fill_classification` request (#132) against the fill's current revision. */
-export async function requestFillClassification(db: Db, input: FillClassificationRequestInput) {
-  const current = await readFillClassification(db, input.fillId);
-  return createApprovalRequest(db, {
-    kind: 'fill_classification',
-    targetType: 'fill',
-    targetId: String(input.fillId),
-    requestedBy: input.askerId,
-    reason: '확인된 인위적 거래량에 대한 운영 근거',
-    payload: {
-      fillId: String(input.fillId),
-      marketId: input.marketId,
-      action: input.action,
-      baseRevision: String(current?.revision ?? 0n),
-    },
-  });
+  /** The admin who classifies: one action, so one admin asks and approves. */
+  adminId: string;
+  /** The revision the admin saw; the fill's current one by default. */
+  baseRevision?: string;
 }
 
 /**
- * Another admin's approval of a classification request and its execution, in one transaction
- * with the locks the approval takes (market, roles, the classification clock).
+ * The approved `fill_classification` request of one classification, with the locks its service
+ * takes (market, roles, the classification clock). `applyFillClassification` must follow in the
+ * same transaction.
  */
-export async function approveFillClassification(
-  db: Db,
-  input: { approvalId: string; marketId: string; deciderId: string },
-) {
-  return db.transaction(async (tx) => {
-    const [request] = await tx
-      .select()
-      .from(approvalRequests)
-      .where(eq(approvalRequests.id, input.approvalId));
-    await lockMarket(tx, input.marketId);
-    await lockAdminRoles(tx, 'shared');
-    await lockFillClassificationDecision(
-      tx,
-      request!.payload as {
-        fillId: string;
-        marketId: string;
-        action: FillClassificationAction;
-        baseRevision: string;
-      },
-    );
-    await tx
-      .update(approvalRequests)
-      .set({
-        status: 'approved',
-        decidedBy: input.deciderId,
-        decisionReason: '독립 검토 완료',
-        decidedAt: await clockTimestamp(tx),
-      })
-      .where(eq(approvalRequests.id, input.approvalId));
-    return applyFillClassification(tx, input.approvalId);
+export async function approveFillClassification(tx: Tx, input: ClassifyFillInput) {
+  await lockMarket(tx, input.marketId);
+  await lockAdminRoles(tx, 'shared');
+  const current = await readFillClassification(tx, input.fillId);
+  const payload = {
+    fillId: String(input.fillId),
+    marketId: input.marketId,
+    action: input.action,
+    baseRevision: input.baseRevision ?? String(current?.revision ?? 0n),
+  };
+  await lockFillClassificationDecision(tx, payload);
+  const reason = '확인된 인위적 거래량에 대한 운영 근거';
+  return createApprovalRequest(tx as unknown as Db, {
+    kind: FILL_CLASSIFICATION_KIND,
+    targetType: 'fill',
+    targetId: payload.fillId,
+    payload,
+    requestedBy: input.adminId,
+    reason,
+    decision: { status: 'approved', by: input.adminId, reason },
   });
 }
 
-export interface ClassifyFillInput extends FillClassificationRequestInput {
-  /** The other admin who approves. */
-  deciderId: string;
-}
-
-/** A fill marked or cleared through the two-admin flow (#132, ADR-0131): request, then approve. */
+/** A fill marked or cleared by one admin (#132, ADR-0131). */
 export async function classifyFill(db: Db, input: ClassifyFillInput) {
-  const request = await requestFillClassification(db, input);
-  return approveFillClassification(db, {
-    approvalId: request.id,
-    marketId: input.marketId,
-    deciderId: input.deciderId,
+  return db.transaction(async (tx) => {
+    const approval = await approveFillClassification(tx, input);
+    return applyFillClassification(tx, approval.id);
   });
 }
 
@@ -219,7 +189,7 @@ export async function dismissReportsAt(db: Db, input: DismissReportsAtInput): Pr
 }
 
 export interface ActionReportsAtInput {
-  /** The acting admin (an account restriction's requester). */
+  /** The acting admin. */
   adminId: string;
   /** The member acted on: the reported item's author or the profile's member. */
   userId: string;
@@ -227,32 +197,27 @@ export interface ActionReportsAtInput {
   postId?: string;
   commentId?: string;
   at: Date;
-  /**
-   * An account restriction approved by this other admin (#139): its `moderation_actions` row
-   * with the approval, the reports resolved by the requester.
-   */
-  approvedBy?: string;
+  /** An account restriction rather than a hiding or a warning (#139). */
+  accountRestriction?: true;
 }
 
 /**
  * An action on one target as the moderation routes leave the reports (`resolveReports`): the
  * `moderation_actions` row (a hiding of the post or comment, a warning of a profile, or an
- * account restriction with `approvedBy`) at `at`, and every pending report on the target
+ * account restriction with `accountRestriction`) at `at`, and every pending report on the target
  * `actioned` with its id at `at`, resolved by `adminId`. The action and the resolved reports' ids.
  */
 export async function actionReportsAt(db: Db, input: ActionReportsAtInput) {
-  const restriction = input.approvedBy !== undefined;
   const action = await createModerationAction(db, {
     userId: input.userId,
     createdBy: input.adminId,
-    type: restriction
+    type: input.accountRestriction
       ? 'account_restriction'
       : input.postId || input.commentId
         ? 'hide'
         : 'warning',
     ...(input.postId === undefined ? {} : { postId: input.postId }),
     ...(input.commentId === undefined ? {} : { commentId: input.commentId }),
-    ...(restriction ? { reason: 'spam' as const, approvedBy: input.approvedBy! } : {}),
     createdAt: input.at,
   });
   const targetType = input.postId ? 'post' : input.commentId ? 'comment' : 'profile';

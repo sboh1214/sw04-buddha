@@ -1,111 +1,92 @@
 import {
   CONTRACT_TERMS,
+  MARKET_MAKER_REQUIRED_SETTINGS,
+  RELEASE_SETTINGS,
+  marketMakerSettings,
   planMarketMakerQuotes,
   supplyCapsOf,
-  BOT_ORDER_TTL_SECONDS_SETTING,
-  MARKET_MAKER_STAGE_SETTINGS,
-  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
-  RELEASE_SETTINGS,
-  marketMakerStageSettings,
+  type MarketLiquidityTerms,
+  type MarketMakerPlanInput,
+  type MarketMakerSettingName,
+  type MarketMakerSettings,
+  type MarketMakerSettingsRefusal,
+  type ReleaseSettingReading,
   type ReleaseSettingsRegistry,
 } from '@buddha/shared';
-import type { readMarketMakerConfig } from './market-liquidity.js';
-import type { MarketMakerRiskSnapshot } from './market-maker-risk.js';
-import { inArray } from 'drizzle-orm';
-import { releaseSettings } from './schema/index.js';
 import type { Db } from './client.js';
-import { getReleaseSetting, getReleaseSettings } from './release-settings.js';
+import type { MarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { lockReleaseSettings, readReleaseSettingVersions } from './release-settings.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+type ReadyRisk = Extract<MarketMakerRiskSnapshot, { kind: 'ready' }>;
 
-/** Keep all three required settings stable through commit. Missing rows cannot
- * authorize an opening, resume or trial even if a concurrent first decision inserts them later. */
-export async function lockMarketMakerStageSettings(
-  tx: Tx,
-  registry: ReleaseSettingsRegistry = RELEASE_SETTINGS,
-) {
-  const keys = MARKET_MAKER_STAGE_SETTINGS.map(({ key }) => key);
-  const locked = await tx
-    .select({ key: releaseSettings.key })
-    .from(releaseSettings)
-    .where(inArray(releaseSettings.key, keys))
-    .orderBy(releaseSettings.key)
-    .for('share');
-  if (locked.length !== keys.length) return { kind: 'unavailable', reason: 'undecided' } as const;
-  return readMarketMakerStageSettings(tx, registry);
-}
+const NAMES = Object.keys(MARKET_MAKER_REQUIRED_SETTINGS) as MarketMakerSettingName[];
+const DEFINITIONS = Object.values(MARKET_MAKER_REQUIRED_SETTINGS);
+
+export type MarketMakerSettingVersions = Readonly<Record<MarketMakerSettingName, Date>>;
+export type MarketMakerSettingsReading =
+  | { kind: 'ready'; settings: MarketMakerSettings; versions: MarketMakerSettingVersions }
+  | MarketMakerSettingsRefusal;
 
 /**
- * Each operation reads the registered values once; undecided is never a launch default. The three
- * risk stages only (`MARKET_MAKER_STAGE_SETTINGS`, ADR-0124 결정 4): no M15 key is read here, so
- * none holds an opening or stops a bot while 미정 (#410, ADR-0232).
+ * Every value the bot needs, with its version (`updated_at`), in one statement: a READ COMMITTED
+ * reader must not combine one setting's old value with another's new one.
  */
-export async function readMarketMakerStageSettings(
-  tx: Db | Tx,
+export async function readMarketMakerSettings(
+  executor: Pick<Db | Tx, 'select'>,
   registry: ReleaseSettingsRegistry = RELEASE_SETTINGS,
-) {
-  const [reduceAtBp, haltAtBp, reduceRatioBp] = await getReleaseSettings(
-    tx,
-    registry,
-    MARKET_MAKER_STAGE_SETTINGS,
+): Promise<MarketMakerSettingsReading> {
+  const rows = await readReleaseSettingVersions(executor, registry, DEFINITIONS);
+  const byName = <T>(of: (row: (typeof rows)[number]) => T) =>
+    Object.fromEntries(NAMES.map((name, i) => [name, of(rows[i]!)])) as Record<
+      MarketMakerSettingName,
+      T
+    >;
+  const read = marketMakerSettings(
+    byName(({ reading }) => reading as ReleaseSettingReading<number>),
   );
-  return marketMakerStageSettings({
-    reduceAtBp: reduceAtBp,
-    haltAtBp: haltAtBp,
-    reduceRatioBp: reduceRatioBp,
-  });
+  if (read.kind !== 'ready') return read;
+  // A decided value always has a row: none of these is in force without one.
+  return { ...read, versions: byName(({ updatedAt }) => updatedAt!) };
 }
 
-/** #424: only a marked market's bot GTC orders take an approved lifetime (ADR-0215 I-6).
- * An injected registry without this optional key keeps the pre-#424 behaviour. */
-export async function readBotOrderTtlSeconds(
-  tx: Db | Tx,
-  registry: ReleaseSettingsRegistry = RELEASE_SETTINGS,
-): Promise<number | null> {
-  if (!registry.has(BOT_ORDER_TTL_SECONDS_SETTING.key)) return null;
-  const ttl = await getReleaseSetting(tx, registry, BOT_ORDER_TTL_SECONDS_SETTING);
-  return ttl.status === 'approved' ? ttl.value : null;
-}
-
-/** A worker at READ COMMITTED must not combine the old thresholds with a
- * separately read new basis. Only the three thresholds can block a cycle. */
-export async function readQuoteStagePolicy(
-  tx: Db | Tx,
-  registry: ReleaseSettingsRegistry,
-  eligible: boolean,
-) {
-  if (!eligible || !registry.has(MARKET_MAKER_USE_PLANNED_RISK_SETTING.key))
-    return { stage: await readMarketMakerStageSettings(tx, registry), usePlannedRisk: false };
-  const [reduceAtBp, haltAtBp, reduceRatioBp, basis] = await getReleaseSettings(tx, registry, [
-    ...MARKET_MAKER_STAGE_SETTINGS,
-    MARKET_MAKER_USE_PLANNED_RISK_SETTING,
-  ]);
-  return {
-    stage: marketMakerStageSettings({ reduceAtBp, haltAtBp, reduceRatioBp }),
-    usePlannedRisk: basis.value === true,
-  };
-}
-
-/** Recheck the cycle's plan before extending a quote. A settings write can commit before its refresh arrives. */
-export async function currentMakerPlan(
+/** Keeps every value stable through the commit, a key with no row yet included. */
+export async function lockMarketMakerSettings(
   tx: Tx,
-  registry: ReleaseSettingsRegistry,
-  config: Awaited<ReturnType<typeof readMarketMakerConfig>>,
-  risk: MarketMakerRiskSnapshot,
-) {
-  if (!config?.m15Rules || risk.kind !== 'ready' || risk.decreaseOnly) return null;
-  const supplyCaps = supplyCapsOf(config);
-  const { stage, usePlannedRisk } = await readQuoteStagePolicy(tx, registry, supplyCaps !== null);
-  if (stage.kind !== 'ready') return null;
-  return planMarketMakerQuotes({
+  registry: ReleaseSettingsRegistry = RELEASE_SETTINGS,
+): Promise<MarketMakerSettingsReading> {
+  await lockReleaseSettings(
+    tx,
+    DEFINITIONS.map(({ key }) => key),
+    'read',
+  );
+  return readMarketMakerSettings(tx, registry);
+}
+
+/** The plan inputs of a market whose assets are valid: its version, its book and the stages. */
+export function marketMakerPlanInput(
+  config: MarketLiquidityTerms,
+  risk: ReadyRisk,
+  settings: MarketMakerSettings,
+): MarketMakerPlanInput {
+  const { reduceAtBp, haltAtBp, reduceRatioBp } = settings;
+  return {
     settings: config,
     book: risk.book,
     liveOrders: risk.liveOrders,
-    limits: { ...risk.limits, ...stage.settings },
+    limits: { ...risk.limits, reduceAtBp, haltAtBp, reduceRatioBp },
     terms: CONTRACT_TERMS,
-    m15Rules: true,
-    supplyCaps,
-    usePlannedRisk,
+    supplyCaps: supplyCapsOf(config),
+    decreaseOnly: risk.decreaseOnly === true,
     ...(risk.trialRemainingQty !== undefined ? { trialRemainingQty: risk.trialRemainingQty } : {}),
-  }).plan;
+  };
+}
+
+/** The plan a renewal compares the live quotes with. */
+export function currentMakerPlan(
+  config: MarketLiquidityTerms,
+  risk: ReadyRisk,
+  settings: MarketMakerSettings,
+) {
+  return planMarketMakerQuotes(marketMakerPlanInput(config, risk, settings)).plan;
 }

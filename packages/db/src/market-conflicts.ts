@@ -1,7 +1,7 @@
 import { approvalReasonSchema } from '@buddha/shared';
-import { and, eq, notInArray, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import { and, eq, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { Db } from './client.js';
-import { marketConflictDeclarations, orders, profiles } from './schema/index.js';
+import { marketConflictDeclarations, orders } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Reader = Pick<Db, 'select'>;
@@ -54,26 +54,6 @@ export async function marketConflictOf(reader: Reader, marketId: string, userId:
     declaration: declaration ?? null,
     conflicted: fill !== undefined || declaration !== undefined,
   };
-}
-
-/** Caller holds the market and shared admin-role locks before relying on this eligibility. */
-export async function hasUnconflictedMarketAdmin(
-  reader: Reader,
-  marketId: string,
-  excludedUserIds: readonly string[],
-) {
-  const [person] = await reader
-    .select({ id: profiles.userId })
-    .from(profiles)
-    .where(
-      and(
-        eq(profiles.role, 'admin'),
-        excludedUserIds.length ? notInArray(profiles.userId, [...excludedUserIds]) : undefined,
-        sql`NOT ${marketConflictSql(sql`${marketId}`, profiles.userId)}`,
-      ),
-    )
-    .limit(1);
-  return person !== undefined;
 }
 
 export async function countFilledMarkets(reader: Reader, userId: string): Promise<number> {

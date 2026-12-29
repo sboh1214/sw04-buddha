@@ -3,7 +3,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   marketConflictOf,
   declareMarketConflict,
-  hasUnconflictedMarketAdmin,
   countFilledMarkets,
   assertNoMarketConflict,
 } from './market-conflicts.js';
@@ -21,7 +20,7 @@ import {
   profiles,
   orders,
 } from './schema/index.js';
-import { createMarket, createUser } from './test/factories.js';
+import { createMarket, createUser, moveMarketToConfirmed } from './test/factories.js';
 import { balanceOf, mintTestPairs, withLedgerGuardsOff } from './test/ledger.js';
 import { createOrder, openOrderIntake, placeTestOrder } from './test/orders.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
@@ -39,7 +38,7 @@ describe.skipIf(!hasTestDb())('market conflicts and revocation boundaries (#143)
     await t.reset();
   });
 
-  it('keeps automatic fill conflicts after positions retire and excludes interested approvers', async () => {
+  it('keeps automatic fill conflicts after positions retire and refuses an interested admin', async () => {
     const market = await createMarket(t.db);
     const first = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
     const other = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
@@ -50,10 +49,7 @@ describe.skipIf(!hasTestDb())('market conflicts and revocation boundaries (#143)
       qty: 1,
     });
     await t.db.update(profiles).set({ role: 'admin' }).where(eq(profiles.userId, first));
-    await t.db
-      .update(markets)
-      .set({ status: 'settling', resolvedResult: 'YES' })
-      .where(eq(markets.id, market.id));
+    await moveMarketToConfirmed(t.db, market.id);
     await t.db.transaction((tx) => settleMarketPositions(tx, market.id));
     expect(await marketConflictOf(t.db, market.id, first)).toMatchObject({
       hasFill: true,
@@ -64,10 +60,11 @@ describe.skipIf(!hasTestDb())('market conflicts and revocation boundaries (#143)
     await expect(assertNoMarketConflict(t.db, market.id, [first])).rejects.toThrow(
       'interested administrator',
     );
-    expect(await hasUnconflictedMarketAdmin(t.db, market.id, [market.createdBy])).toBe(false);
     const eligible = (await createUser(t.db, { role: 'admin' })).user.id;
-    expect(await hasUnconflictedMarketAdmin(t.db, market.id, [market.createdBy])).toBe(true);
     expect((await marketConflictOf(t.db, market.id, eligible)).conflicted).toBe(false);
+    await expect(assertNoMarketConflict(t.db, market.id, [eligible, eligible])).resolves.toBe(
+      undefined,
+    );
   });
 
   it('records a declaration and its audit once, keeps the original reason and forbids mutation', async () => {

@@ -77,15 +77,20 @@ describe.skipIf(!hasTestDb())('beta operating activity (#466)', () => {
     const ioc = { ...sell, timeInForce: 'ioc' } as const;
     const old = await createOrder(t.db, { ...buy, qty: 20, createdAt: at(-1) });
     const memberAsk = await createOrder(t.db, { ...sell, qty: 7, createdAt: at(0) });
-    const bid = await createOrder(t.db, {
-      ...buy,
-      qty: 8,
-      filledQty: 3,
-      status: 'partially_filled',
-      createdAt: at(1),
-    });
-    // The bot takes three and posts only five. The member's sale is partially filled.
-    await trade(bid, memberAsk, 3);
+    const bid = await createOrder(t.db, { ...buy, qty: 5, createdAt: at(1) });
+    // Another member buys three of the first sale. The member's next sale is partially filled.
+    const buyer = (await createUser(t.db)).user.id;
+    const bought = (qty: number, ms: number) =>
+      createOrder(t.db, {
+        marketId,
+        userId: buyer,
+        timeInForce: 'ioc',
+        qty,
+        filledQty: qty,
+        status: 'filled',
+        createdAt: at(ms),
+      });
+    await trade(await bought(3, 1), memberAsk, 3);
     const partial = await createOrder(t.db, {
       ...ioc,
       qty: 6,
@@ -110,24 +115,13 @@ describe.skipIf(!hasTestDb())('beta operating activity (#466)', () => {
       createdAt: at(6),
       rejectReason: 'insufficient_contracts',
     });
-    // The remaining four rested before a later withdrawal. Neither the partial
-    // incoming fill nor a same-millisecond end establishes intake suppression.
+    // A sale from before the period counts nowhere, whenever it fills.
     const oldAsk = await createOrder(t.db, { ...sell, qty: 2, createdAt: at(-1) });
-    const withdrawn = await createOrder(t.db, {
-      ...buy,
-      qty: 6,
-      filledQty: 2,
-      status: 'cancelled',
-      createdAt: at(7),
-    });
-    await trade(withdrawn, oldAsk, 2);
-    await createOrder(t.db, {
-      ...buy,
-      qty: 10,
-      status: 'cancelled',
-      cancelReason: 'self_trade',
-      createdAt: at(8),
-    });
+    await trade(await bought(2, 7), oldAsk, 2);
+    // Four rested before a later withdrawal: a same-millisecond end hides nothing. A rejected bid
+    // never rested.
+    await createOrder(t.db, { ...buy, qty: 4, status: 'cancelled', createdAt: at(7) });
+    await createOrder(t.db, { ...buy, qty: 10, status: 'rejected', createdAt: at(8) });
     const later = await createOrder(t.db, {
       ...ioc,
       qty: 1,

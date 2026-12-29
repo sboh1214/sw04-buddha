@@ -1,11 +1,5 @@
-import {
-  type MarketSummary,
-  marketTradingRejectReason,
-  executableRiskLine,
-  runsM15Rules,
-  supplyCapsOf,
-} from '@buddha/shared';
-import { and, asc, eq, inArray, not } from 'drizzle-orm';
+import { type MarketSummary, marketTradingRejectReason, executableRiskLine } from '@buddha/shared';
+import { and, asc, eq, inArray, not, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { isMarketMakerRow } from './account-types.js';
 import type { Db } from './client.js';
@@ -55,18 +49,15 @@ export async function readPublicBestAsks(
   const config = marketLiquidityVersions;
   const funds = ledgerAccounts;
   // This projection must stay above the one-to-many quote join. DISTINCT ON
-  // gives the planner one incident lookup and one fill sum per marked market.
+  // gives the planner one incident lookup and one fill sum per market.
   const trials = reader
     .selectDistinctOn([markets.id], {
       marketId: markets.id,
-      policy: currentTrialPolicySql(markets.id).as('trial_policy'),
+      // Drizzle leaves a column of a one-table query unqualified; the lateral read inside names ids.
+      policy: currentTrialPolicySql(sql`${markets}.id`).as('trial_policy'),
     })
     .from(markets)
-    .innerJoin(
-      config,
-      and(eq(config.marketId, markets.id), eq(config.version, markets.currentLiquidityVersion)),
-    )
-    .where(and(inArray(markets.id, ids), eq(config.m15Rules, true)))
+    .where(inArray(markets.id, ids))
     .as('card_trials');
   const timer = currentMakerLossWindows(reader, ids, asOf).as('card_loss_window');
   const rows = await reader
@@ -96,7 +87,6 @@ export async function readPublicBestAsks(
       config: {
         version: config.version,
         maxLossCoin: config.maxLossCoin,
-        m15Rules: config.m15Rules,
         trialCap: config.trialCap,
         supplyIncreaseCap: config.supplyIncreaseCap,
         supplyDecreaseCap: config.supplyDecreaseCap,
@@ -148,7 +138,7 @@ export async function readPublicBestAsks(
     if (!Number.isSafeInteger(ms)) throw new Error('clock_timestamp() returned no value');
     const facts = {
       status: assets.status,
-      widthTicks: assets.widthTicks,
+      widthTicks: assets.widthTicks!, // set: `markets_approved_terms_check`
       ledgerHeld: assets.ledgerHeld,
       closeAt: assets.closeAt,
       now: new Date(ms),
@@ -177,9 +167,7 @@ export async function readPublicBestAsks(
       risk,
       assets.enabled ?? undefined,
       facts.now,
-      assets.timer && assets.config && runsM15Rules(assets.config)
-        ? { window: assets.timer, supplyCaps: supplyCapsOf(assets.config) }
-        : null,
+      assets.timer,
     );
     // A visitor's depth walk consumes every human order without changing the
     // bot projection. Its executable bot prices therefore stay identical

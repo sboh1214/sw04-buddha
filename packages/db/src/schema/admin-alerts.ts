@@ -33,7 +33,7 @@ const sqlList = (values: readonly string[]) =>
  * same (type, event key) is one alert however often it is written (the unique key). Listed on the
  * admin screen (`GET /admin/alerts`) whatever its deliveries did, newest first.
  *
- * Never changed or removed by the app: buddha_app may INSERT and SELECT only (migration 0087).
+ * Never changed or removed by the app: buddha_app may INSERT and SELECT only.
  * Kept with no period, like the other operational records (ADR-0218 결정 10 I-6).
  */
 export const adminAlerts = pgTable(
@@ -81,7 +81,7 @@ export const adminAlerts = pgTable(
  *
  * Written by `enqueueAdminAlert` (insert) and the API's dispatcher (its progress): buddha_app may
  * INSERT and SELECT, UPDATE only the progress columns (status, reason, attempts, next_attempt_at,
- * claimed_at, finished_at) and never DELETE (migration 0087) — no app write moves a delivery to
+ * claimed_at, finished_at) and never DELETE — no app write moves a delivery to
  * another alert, account or channel. The recipient is RESTRICT, as every other reference to an
  * admin (accounts are never deleted).
  */

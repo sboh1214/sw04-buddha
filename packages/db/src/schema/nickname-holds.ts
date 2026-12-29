@@ -8,7 +8,7 @@ import { moderationActions } from './moderation.js';
  * Nicknames given up (#58, ADR-0069 decision 1 #57-6 and #37-16): one row each time an account's
  * nickname is replaced — a change in MY 설정, the onboarding's nickname step choosing another one,
  * and later a withdrawal (#140) — so no OTHER account takes it for NICKNAME_HOLD_DAYS after
- * `released_at`, ignoring case (`nickname_held()`, migration 0032). A change of case only gives
+ * `released_at`, ignoring case (`nickname_held()`). A change of case only gives
  * nothing up and writes none (ADR-0072 decision 4), save from a nickname handed back (below). The
  * auto nickname's generator (`create_profile_for_user()`) respects it too.
  *

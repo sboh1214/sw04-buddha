@@ -1,10 +1,4 @@
-import {
-  runsM15Rules,
-  supplyCapsOf,
-  trialFilledQty,
-  type BotBook,
-  type SupplyCapColumns,
-} from '@buddha/shared';
+import { trialFilledQty, type BotBook } from '@buddha/shared';
 import { sql, type SQLWrapper } from 'drizzle-orm';
 import { isMarketMakerTypeSql } from './account-types.js';
 import { fills } from './schema/index.js';
@@ -33,10 +27,9 @@ export type TrialPolicyRow = {
 };
 
 export function currentTrialPolicySql(mid: SQLWrapper) {
-  // As in #419, the incoming YES buy or NO sell adds one YES per
-  // contract. The resting participant moves in the opposite direction.
-  const incoming = isMarketMakerTypeSql(fills.incomingAccountType);
-  const yes = sql`((${fills.outcome}='YES')=(${fills.side}='buy'))=(${incoming})`;
+  // As in #419, the member's incoming YES buy or NO sell adds one YES per
+  // contract. The resting maker moves in the opposite direction.
+  const yes = sql`(${fills.outcome}='YES')=(${fills.side}='sell')`;
   return sql<TrialPolicyRow>`(SELECT jsonb_build_object(
     'required', public.market_maker_trial_incident(${mid}) IS NOT NULL,
     'start', t.trial_start_imbalance,
@@ -46,7 +39,7 @@ export function currentTrialPolicySql(mid: SQLWrapper) {
       SELECT jsonb_build_object('total',coalesce(sum(${fills.qty}),0)::text,
         'net',coalesce(sum(CASE WHEN ${yes} THEN ${fills.qty} ELSE -${fills.qty} END),0)::text)
       FROM ${fills} WHERE ${fills.marketId}=${mid} AND ${fills.id}>t.trial_after_fill_id
-        AND (${incoming} OR ${isMarketMakerTypeSql(fills.restingAccountType)}))
+        AND ${isMarketMakerTypeSql(fills.restingAccountType)})
       END)
     FROM (VALUES(1)) AS anchor(n)
     LEFT JOIN LATERAL (SELECT id, trial_start_imbalance, trial_after_fill_id
@@ -56,14 +49,14 @@ export function currentTrialPolicySql(mid: SQLWrapper) {
 }
 
 export function trialConstraints(
-  row: SupplyCapColumns & { m15Rules: boolean; trialCap: number | null },
+  row: { trialCap: number },
   policy: TrialPolicyRow | null | undefined,
 ) {
-  if (!runsM15Rules(row) || !policy) return {};
+  if (!policy) return {};
   // A new incident restricts new orders. It does not erase the trial history
   // needed to detect inventory drift before approving another trial.
-  const protection = policy.required ? { decreaseOnly: true, supplyCaps: supplyCapsOf(row) } : {};
-  if (policy.history === null || policy.start === null || row.trialCap === null) return protection;
+  const protection = policy.required ? { decreaseOnly: true } : {};
+  if (policy.history === null || policy.start === null) return protection;
   return {
     ...protection,
     trial: {
@@ -74,7 +67,6 @@ export function trialConstraints(
       deadline: policy.required ? null : policy.deadline,
       passed: policy.passed,
     },
-    supplyCaps: supplyCapsOf(row),
   };
 }
 export type TrialFacts = {

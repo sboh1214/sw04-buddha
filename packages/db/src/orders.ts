@@ -1,15 +1,13 @@
 import { lockReconciliationUserKey, reconciliationUserHeld } from './reconciliation-holds.js';
 import {
   idempotencyKeySchema,
-  BOT_ORDER_TTL_SECONDS_SETTING,
   CONTRACT_TERMS,
-  intakeMarketGate,
+  crossesBook,
   marketTradingRejectReason,
   intakeRemainderRelease,
   isContractPrice,
   isLiveOrderStatus,
   isOrderIntakeOpen,
-  MARKET_MAKER_HALT_AT_BP_SETTING,
   fillProcessInput,
   orderIntakeLock,
   ORDER_ACCEPTING_SETTING,
@@ -20,7 +18,6 @@ import {
   RELEASE_SETTINGS,
   requestTermsEqual,
   restingStateAfterFill,
-  runsM15Rules,
   type AccountType,
   type BookOrder,
   type MarketFillStats,
@@ -52,9 +49,12 @@ import type { NotificationInput } from './notifications.js';
 import { restingFillNotificationInputs, type RestingFill } from './order-notifications.js';
 import { latestAdminRevocation } from './role-boundary.js';
 import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
-import { readMarketMakerConfig } from './market-liquidity.js';
-import { readBotOrderTtlSeconds } from './market-maker-settings.js';
-import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
+import { readMarketMakerSettings } from './market-maker-settings.js';
+import {
+  readMarketMakerRuntime,
+  requestMarketMakerRefresh,
+  retrySkippedQuotes,
+} from './market-maker-runtime.js';
 import { readMarketMakerRiskWithConfig } from './market-maker-risk.js';
 import { lossBudgetRoom } from './market-maker-loss-budget.js';
 import { observeTrialOrder, pinTrialCriteria } from './market-maker-trial-observation.js';
@@ -97,8 +97,8 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Reader = Db | Tx;
 
 export type OrderRow = typeof orders.$inferSelect;
-/** Inserted rows also carry the lossless ID for ledger references and live events. */
-export type FillRow = typeof fills.$inferSelect & { readonly idText?: string };
+/** A fill with its exact id: `id` is a number, which cannot tell two ids past 2^53 apart. */
+export type FillRow = typeof fills.$inferSelect & { readonly idText: string };
 
 /** What a member (or the bot runtime) asks for: the terms a request id names. */
 export interface PlaceOrderInput {
@@ -127,12 +127,11 @@ export interface PlaceOrderOptions {
    */
   registry?: ReleaseSettingsRegistry;
   /**
-   * Internal only (#424): the approved duration the bot cycle read once for its marked market,
-   * or null when inactive. A standalone bot placement reads it here. Never a request term.
+   * Internal only, a placement by the bot cycle: the quote duration it read with its plan (#424),
+   * its reservation, bound to this transaction and market (#414), and the runtime generation that
+   * calculated the order. A standalone bot placement reads its own. Never a request term.
    */
-  botOrderTtlSeconds?: number | null;
-  /** Internal only (#414), bound to this transaction and market. */
-  reservation?: CycleReservation;
+  cycle?: { ttlSeconds: number; reservation: CycleReservation; generation: bigint };
 }
 
 /**
@@ -172,7 +171,7 @@ export type PlaceOrderResult =
        * whose resting order filled, 52-2), then the price alerts of an intake that changed the
        * price (#146, ADR-0183: `market_price_moved` to the market's opted-in watchers but the
        * requester, price-notifications.ts), for the caller's ONE `createNotifications` after its
-       * other writes — the API's `OrderService.place`, the cycle's `finish()`. Empty for a
+       * other writes — the API's `OrderService.place`. Empty for a
        * rejected order and an intake that filled no person's resting order and told no move.
        */
       notifications: NotificationInput[];
@@ -183,12 +182,10 @@ export type PlaceOrderResult =
   | { kind: 'conflict' }
   /** Internal bot admission only: no public reason, order row, asset write or spent request id. */
   | { kind: 'bot_risk_rejected'; reason: 'loss_limit' | 'unavailable' }
-  /**
-   * Nothing written: intake is closed (`order.accepting` not `true`, ORDER_INTAKE_CLOSED), or an
-   * immediate order meets a market with no 가격 보호 폭 (a market submitted before #119's deploy,
-   * until an admin enters one through the after-open change).
-   */
-  | { kind: 'closed'; why: 'intake' | 'price_protection' }
+  /** The bot only ever rests (Post-only): this price would match at once, so nothing is written. */
+  | { kind: 'bot_post_only_rejected' }
+  /** Nothing written: intake is closed (`order.accepting` not `true`, ORDER_INTAKE_CLOSED). */
+  | { kind: 'closed' }
   /** No such market, or one not public yet (DRAFT, REVIEW): nothing written (NOT_FOUND). */
   | { kind: 'not_found' };
 
@@ -268,8 +265,8 @@ export async function findOrderByRequest(
  * `arrival_seq` as its arrival, and whether its owner is a person (the one rule,
  * `is_human_account_type`). The whole book, never filtered by a limit: the intake reads it under
  * `lockMarket` (so it is the book the fills meet); a quote (#179) or a bot check (#128) may read
- * it without and get a snapshot — the public reads (#179, order-book.ts `readPublicBook`) read it
- * in a REPEATABLE READ READ ONLY snapshot without `lockMarket`.
+ * it without and get a snapshot — the public reads (#179, order-book.ts `readPublicBookSnapshot`)
+ * read it in a REPEATABLE READ READ ONLY snapshot without `lockMarket`.
  */
 export async function readLiveBook(
   executor: Pick<Db, 'select'>,
@@ -309,7 +306,7 @@ export function liveBookRows(executor: Pick<Db, 'select'>, marketIds: readonly s
 /**
  * The two human asks of a page (#453). Keep only the lowest price of each
  * buy line from matching.ts: a sale of that contract, or an opposite buy at
- * its pair price. Human orders cannot have deadlines (migration 0100) and
+ * its pair price. Human orders cannot have deadlines (`orders_check_expiry`) and
  * order status guarantees positive remaining quantity. Only the bot line
  * needs its individual orders, including expired reservations for risk.
  */
@@ -378,19 +375,6 @@ export function executableBookAt(book: readonly LiveBookOrder[], at: Date): Live
   return book.filter((order) => order.expiresAt === undefined || order.expiresAt > at);
 }
 
-/** A standalone placement and a cycle both use the market's marker and an approved TTL only. */
-async function botOrderTtl(
-  tx: Tx,
-  marketId: string,
-  options: PlaceOrderOptions,
-): Promise<number | null> {
-  const registry = options.registry ?? RELEASE_SETTINGS;
-  if (options.botOrderTtlSeconds === null || !registry.has(BOT_ORDER_TTL_SECONDS_SETTING.key))
-    return null;
-  if (!runsM15Rules(await readMarketMakerConfig(tx, marketId))) return null;
-  return options.botOrderTtlSeconds ?? readBotOrderTtlSeconds(tx, registry);
-}
-
 /**
  * An order's owner as the matcher reads it — its id and the rule's answer (`OrderOwner`) — and its
  * type, or null when unknown or barred from trading: the intake's incoming owner and the holder whose sellable figures
@@ -453,44 +437,43 @@ function humanOwnersOf(
  * 3. the market: none, DRAFT or REVIEW → `not_found`; any status but OPEN, or an OPEN market
  *    whose `close_at` has come by the DB clock read after the locks so far (#120) → a rejected
  *    order '개장 전', '일시 중단' or '마감' with nothing locked (`marketTradingRejectReason`);
- * 4. an immediate order on a market with no width → `closed` (a GTC order never uses it) — 3
- *    and 4 are `intakeMarketGate`;
- * 5. the live book (with deadlines, lock potential counterparties and exclude elapsed orders at
+ * 4. the live book (with deadlines, lock potential counterparties and exclude elapsed orders at
  *    the fill instant first, #424); an immediate order's limit narrowed to the best opposite entry ± the market's
  *    width (`protectedLimit`, #177 2항 — the own resting order counts as the reference too), the
  *    match and its end state. #128 supplies the evolving market-specific MM risk snapshot to
- *    the same walker and records exact remainder cancellations separately from its fills;
- * 6. every owner the match meets locked at once (`lockOrderHolders`), the market's close again
+ *    the same walker and records exact remainder cancellations separately from its fills. The
+ *    운영 마켓메이커's own order is Post-only: one that would match at once is refused;
+ * 5. every owner the match meets locked at once (`lockOrderHolders`), the market's close again
  *    at the fill instant read after it (a rejected order '마감', nothing locked — no fill carries
  *    an instant at or past `close_at`, #120), then the order's intake lock (`orderIntakeLock` at
  *    the protected limit, a budget whole): a shortfall → a rejected order '잔액 부족' or '보유량
  *    부족', nothing filled;
- * 7. the order in its end state (`orderEndState`: ADR-0111 결정 6), then each fill in walk order —
- *    its row first (its id keys the ledger events, migration 0062 binds them), #118's process, the
- *    resting order's fill — and the lock left over released (`intakeRemainderRelease`: an IOC
- *    remainder, a budget's unspent Coin, a self-trade stop; a resting GTC order keeps it), then
- *    each planned risk-limited MM remainder cancelled through the existing cancel processing;
- * 8. when it filled, the market's statistics once for the intake (#121, `recordFillStats`), with
- *    the people new to the market read before step 7's first write (`newHumanParticipants`);
- * 9. the notices of the resting orders' fills (#134, ADR-0158: `order_filled` to each person whose
+ * 6. the order in its end state (`orderEndState`: ADR-0111 결정 6), then each fill in walk order —
+ *    its row first (its id keys the ledger events, `ledger_entries_fill_binding` binds them),
+ *    #118's process, the resting order's fill — and the lock left over released
+ *    (`intakeRemainderRelease`: an IOC remainder, a budget's unspent Coin, a self-trade stop; a
+ *    resting GTC order keeps it), then each planned risk-limited MM remainder cancelled through the
+ *    existing cancel processing;
+ * 7. when it filled, the market's statistics once for the intake (#121, `recordFillStats`), with
+ *    the people new to the market read before step 6's first write (`newHumanParticipants`);
+ * 8. the notices of the resting orders' fills (#134, ADR-0158: `order_filled` to each person whose
  *    resting order filled — never the incoming owner, 52-2), returned in `notifications` for the
- *    caller's one `createNotifications`: this function never calls it, because a caller may place
- *    several orders and write after them in one transaction (the cycle's `finish()`), and the
- *    write path is one call after the event's other writes (ADR-0157 결정 4);
- * 10. when it filled, the price alerts (#146, ADR-0183; price-notifications.ts `priceAlertInputs`)
+ *    caller's one `createNotifications`: this function never calls it, because the write path is
+ *    one call after the event's other writes (ADR-0157 결정 4);
+ * 9. when it filled, the price alerts (#146, ADR-0183; price-notifications.ts `priceAlertInputs`)
  *    appended to the same `notifications`: only when the last fill's YES value differs from the
- *    `last_price` read in step 3 (ADR-0183 I-8), both settings are '승인됨' (146-4), a fill 24
- *    hours before the fill instant exists (146-3) and the change reaches the threshold (146-11) —
- *    to the market's opted-in watchers but the requester of this intake (146-7, 146-15; the bot
- *    excludes nobody) and those told of the market within the interval (146-10). Plain reads under
- *    the market lock, no row lock; nothing written here.
+ *    `last_price` read in step 3 (ADR-0183 I-8), both settings are '승인됨' (146-4), a fill 24 hours
+ *    before the fill instant exists (146-3) and the change reaches the threshold (146-11) — to the
+ *    market's opted-in watchers but the requester of this intake (146-7, 146-15) and those told of
+ *    the market within the interval (146-10). Plain reads under the market lock, no row lock;
+ *    nothing written here.
  *
  * A rejected order is a row with its request id and reason (#177 7항); `replayed`, `conflict`,
- * `closed`, `not_found` and internal `bot_risk_rejected` write nothing, so the request id stays
- * free. A contract process that
- * does not apply exactly as planned throws, and the caller's transaction rolls the whole intake
- * back. RangeError for terms the body schema refuses; the database refuses an admin's order
- * (`orders_refuse_admin_owner`), which the API answers FORBIDDEN first.
+ * `closed`, `not_found` and the internal bot refusals write nothing, so the request id stays free.
+ * A contract process that does not apply exactly as planned throws, and the caller's transaction
+ * rolls the whole intake back. RangeError for terms the body schema refuses, and for a bot order
+ * other than a limit GTC; the database refuses an admin's order (`orders_refuse_admin_owner`),
+ * which the API answers FORBIDDEN first.
  */
 export async function placeOrder(
   tx: Tx,
@@ -526,7 +509,7 @@ export async function placeOrder(
     options.registry ?? RELEASE_SETTINGS,
     ORDER_ACCEPTING_SETTING,
   );
-  if (!isOrderIntakeOpen(accepting)) return { kind: 'closed', why: 'intake' };
+  if (!isOrderIntakeOpen(accepting)) return { kind: 'closed' };
 
   // Every writer of a market's status or `close_at` holds its `lockMarket`, so the row read now
   // stays as it is; the DB clock is read after it, after every lock taken so far.
@@ -548,7 +531,11 @@ export async function placeOrder(
   if (!row || row.status === 'draft' || row.status === 'review') {
     return { kind: 'not_found' };
   }
-  const market: MarketTradingFacts = { ...row, now: await clockTimestamp(tx) };
+  const market: MarketTradingFacts = {
+    ...row,
+    widthTicks: row.widthTicks!, // set: `markets_approved_terms_check`
+    now: await clockTimestamp(tx),
+  };
 
   /** The order's row values all its paths share. */
   const terms = {
@@ -562,11 +549,15 @@ export async function placeOrder(
     budgetCoin: input.budgetCoin,
     idempotencyKey: input.requestId,
   };
+  /** A bot order names the liquidity version and the generation that calculated it. */
+  let makerOrigin: Pick<typeof orders.$inferInsert, 'makerLiquidityVersion' | 'makerGeneration'> =
+    {};
   const insertOrder = async (values: Partial<typeof orders.$inferInsert>) => {
     const [row] = await tx
       .insert(orders)
       .values({
         ...terms,
+        ...makerOrigin,
         protectedLimitPrice: input.limitPriceCoin,
         status: 'rejected',
         ...values,
@@ -611,14 +602,13 @@ export async function placeOrder(
     referencePrice: null,
     ticks: null,
   };
-  // The market gate the quote (#179) runs too: its `marketTradingRejectReason` (the status, and
-  // the `close_at` of an OPEN market by the clock, #120) is the check the public book shares; the
-  // row records the instant judged. Per-account refusals (#143's role-revoke reason, #93's account
-  // hold) need the owner, which the public quote has not, so they go below beside the asset lock,
-  // not into the gate.
-  const refusal = intakeMarketGate(market, input.timeInForce);
-  if (refusal?.kind === 'closed') return refusal;
-  if (refusal?.kind === 'reject') return rejected(refusal.reason, market.now, gateProtection);
+  // The market gate, `marketTradingRejectReason` (the status, and the `close_at` of an OPEN market
+  // by the clock, #120), is the check the quote (#179) and the public book share; the row records
+  // the instant judged. Per-account refusals (#143's role-revoke reason, #93's account hold) need
+  // the owner, which the public quote has not, so they go below beside the asset lock, not into
+  // the gate.
+  const refusal = marketTradingRejectReason(market);
+  if (refusal !== null) return rejected(refusal, market.now, gateProtection);
 
   const owner = await ownerOf(tx, ownerId);
   if (owner === null) throw new RangeError(`account ${ownerId} does not exist`);
@@ -629,23 +619,25 @@ export async function placeOrder(
     await lockReconciliationUserKey(tx, ownerId);
     if (await reconciliationUserHeld(tx, ownerId))
       return rejected('ledger_hold', market.now, gateProtection);
-  } else if (!options.reservation) {
-    // #422. Cycles already hold the supply lock and have checked the risk stages.
+  } else if (input.timeInForce !== 'gtc' || input.qty === null) {
+    throw new RangeError('The bot posts limit GTC orders only');
+  }
+  let ttlSeconds = options.cycle?.ttlSeconds ?? null;
+  if (!owner.human && !options.cycle) {
+    // #422. Cycles already hold the supply lock and have read the bot settings.
     // Standalone placements have the market lock first, so never wait here for
     // a global stop that may itself be waiting for this market.
     const gate = await tx.execute(
       sql`SELECT pg_try_advisory_xact_lock_shared(hashtext('buddha:bot_supply'), 1) AS admitted`,
     );
-    if (
-      !gate.rows[0]?.admitted ||
-      (await getReleaseSetting(tx, RELEASE_SETTINGS, MARKET_MAKER_HALT_AT_BP_SETTING)).status ===
-        'undecided'
-    )
-      return { kind: 'bot_risk_rejected', reason: 'unavailable' };
+    const read = gate.rows[0]?.admitted
+      ? await readMarketMakerSettings(tx, options.registry)
+      : null;
+    if (read?.kind !== 'ready') return { kind: 'bot_risk_rejected', reason: 'unavailable' };
+    ttlSeconds = read.settings.ttlSeconds;
   }
   const liveBook = await readLiveBook(tx, marketId);
   // Every writer of these market-specific funds, positions and orders holds this market lock.
-  // Human-only legacy markets need no MM configuration or funds to keep trading.
   const { snapshot, config } =
     !owner.human || liveBook.some((order) => !order.owner.human)
       ? await readMarketMakerRiskWithConfig(tx, marketId, liveBook)
@@ -658,37 +650,40 @@ export async function placeOrder(
   const runtime = snapshot === null ? null : await readMarketMakerRuntime(tx, marketId);
   const stopped = runtime?.desiredEnabled === false;
   if (!owner.human && stopped) return { kind: 'bot_risk_rejected', reason: 'unavailable' };
+  if (!owner.human && snapshot?.kind !== 'ready')
+    return { kind: 'bot_risk_rejected', reason: 'unavailable' };
+  if (!owner.human && snapshot?.kind === 'ready')
+    makerOrigin = {
+      makerLiquidityVersion: snapshot.configVersion,
+      makerGeneration: options.cycle?.generation ?? runtime?.generation,
+    };
+  // A stopped bot takes no part. Its old locks remain for the cancellation; human-to-human
+  // matching retains its ordinary price/time ordering.
+  const participants = stopped ? liveBook.filter((order) => order.owner.human) : liveBook;
+  // Post-only. A member's quote changes only under this market's lock, so a level it blocks waits
+  // for no balance and takes no reservation.
   if (
     !owner.human &&
-    snapshot?.kind !== 'ready' &&
-    !(snapshot?.kind === 'unavailable' && snapshot.reason === 'missing_funds')
+    crossesBook(
+      participants.filter((order) => order.owner.human),
+      input,
+    )
   )
-    return { kind: 'bot_risk_rejected', reason: 'unavailable' };
-  // A configured bot with no allocated funds keeps #119's asset-refusal row. The ordinary
-  // lockForOrder path below reads zero available assets without creating a ledger account;
-  // missing funds are not reclassified as a loss-limit/configuration refusal.
-  // Missing legacy settings disable MM participation. Its old locks remain for an explicit
-  // cancellation/recovery; human-to-human matching retains its ordinary price/time ordering.
-  const participants =
-    snapshot?.kind === 'unavailable' || stopped
-      ? liveBook.filter((order) => order.owner.human)
-      : liveBook;
-  const ttlSeconds =
-    !owner.human && input.timeInForce === 'gtc' ? await botOrderTtl(tx, marketId, options) : null;
+    return { kind: 'bot_post_only_rejected' };
 
   // An expiry during a balance wait can change the IOC reference and counterparties. Removing
   // every bot gives the widest reachable human prefix: bot fills can only spend more budget or
   // quantity, tighten protection or stop the match. Prelock that prefix and the single bot, not
   // every trader inside the submitted limit. Untimed books keep their exact lock set below.
   const incomingOwner = { id: owner.id, human: owner.human };
-  const trialCriteria =
+  const startsTrial =
     !owner.human &&
     snapshot?.kind === 'ready' &&
     snapshot.trialRemainingQty !== undefined &&
     !snapshot.trialPassed &&
-    snapshot.trialDeadline === undefined
-      ? await pinTrialCriteria(tx, options.registry)
-      : null;
+    snapshot.trialDeadline === undefined;
+  const trialCriteria = startsTrial ? await pinTrialCriteria(tx, options.registry) : null;
+  if (startsTrial && !trialCriteria) return { kind: 'bot_risk_rejected', reason: 'unavailable' };
   const protectionCheck =
     runtime?.desiredEnabled && snapshot?.kind === 'ready' && !snapshot.decreaseOnly
       ? await prepareMakerProtection(
@@ -703,9 +698,24 @@ export async function placeOrder(
   // Take the growth lock only after holder locks, before the final clock
   // read. A timed book may lose orders while a standalone placement waits.
   let admission: Awaited<ReturnType<typeof prepareBotReservation>> | undefined;
+  const reserve = async () => {
+    if (!owner.human && snapshot?.kind === 'ready')
+      admission = await prepareBotReservation(
+        tx,
+        snapshot,
+        {
+          outcome: input.outcome,
+          side: input.side,
+          priceCoin: input.limitPriceCoin,
+          qty: input.qty!,
+        },
+        options.cycle?.reservation,
+        options.registry,
+      );
+  };
   let lockedAt: Date | undefined;
   if (
-    protectionCheck?.biasedAt ||
+    protectionCheck?.signalAt ||
     protectionCheck?.deadline != null ||
     participants.some((order) => order.expiresAt !== undefined)
   ) {
@@ -720,31 +730,18 @@ export async function placeOrder(
       ...humanPlan.result.counterpartyOwnerIds,
       ...(snapshot?.kind === 'ready' ? [snapshot.ownerId] : []),
     ]);
-    // Expiry can remove every bot order, but cannot remove or worsen
-    // the best human price while this transaction holds the market.
-    if (!owner.human && snapshot?.kind === 'ready')
-      admission = await prepareBotReservation(
-        tx,
-        snapshot,
-        { ...input, limitPriceCoin: humanPlan.protectedLimitPriceCoin },
-        options.reservation,
-        options.registry,
-      );
+    await reserve();
     lockedAt = await clockTimestamp(tx);
   }
   const executable =
     lockedAt === undefined ? participants : executableBookAt(participants, lockedAt);
-  const biasedAtEntry = !!(
-    lockedAt &&
-    protectionCheck?.biasedAt &&
-    (await protectionCheck.biasedAt(lockedAt))
-  );
+  const entrySignal = lockedAt ? await protectionCheck?.signalAt?.(lockedAt) : null;
   const pending =
     snapshot?.kind === 'ready'
       ? pendingProtection(
           executable,
           snapshot,
-          biasedAtEntry && protectionCheck ? { ...protectionCheck, deadline: 0 } : protectionCheck,
+          entrySignal ? { deadline: 0 } : protectionCheck,
           lockedAt,
         )
       : null;
@@ -760,6 +757,7 @@ export async function placeOrder(
         )
       : null;
   if (risk?.kind === 'bot_risk_rejected') return { kind: 'bot_risk_rejected', reason: risk.reason };
+  if (risk?.kind === 'bot_post_only_rejected') return { kind: 'bot_post_only_rejected' };
   const plan =
     risk === null
       ? planIntakeMatch(book, input, market.widthTicks, incomingOwner)
@@ -781,14 +779,7 @@ export async function placeOrder(
       ...(plan?.result.counterpartyOwnerIds ?? []),
       ...botCancellations.map((order) => order.ownerId),
     ]);
-    if (!owner.human && snapshot?.kind === 'ready' && risk?.kind !== 'bot_asset_rejected')
-      admission = await prepareBotReservation(
-        tx,
-        snapshot,
-        { ...input, limitPriceCoin: protectedLimitPrice },
-        options.reservation,
-        options.registry,
-      );
+    if (risk?.kind !== 'bot_asset_rejected') await reserve();
   }
   const at = lockedAt ?? (await clockTimestamp(tx));
   if (owner.human && (await reconciliationUserHeld(tx, ownerId)))
@@ -800,8 +791,7 @@ export async function placeOrder(
   const late = marketTradingRejectReason({ ...market, now: at });
   if (late !== null) return rejected(late, at, gateProtection);
   if (risk?.kind === 'bot_asset_rejected') return rejected(risk.reason, at, protection);
-  if (admission && !admission.accepts(protectedLimitPrice))
-    return { kind: 'bot_risk_rejected', reason: 'loss_limit' };
+  if (admission && !admission.accepted) return { kind: 'bot_risk_rejected', reason: 'loss_limit' };
   if (plan === null) throw new Error('An executable intake plan is missing');
   const { incoming, result, end } = plan;
   const facts: OrderLockFacts = {
@@ -944,10 +934,7 @@ export async function placeOrder(
   // Actual MM fills change the curve inventory. Burn only unlocked pairs immediately while
   // this intake still holds all assets, before another order can reuse the collateral/funds.
   // A posting/cancellation by the quote cycle itself never creates an endless refresh loop.
-  const makerFilled = made.some(
-    (fill) =>
-      fill.incomingAccountType === 'market_maker' || fill.restingAccountType === 'market_maker',
-  );
+  const makerFilled = made.some((fill) => fill.restingAccountType === 'market_maker');
   if (makerFilled) await burnAvailableMarketMakerPairs(tx, marketId, `fill:${order.id}`);
   // The last fill still belongs to this trial if it also causes protection.
   if (
@@ -957,7 +944,7 @@ export async function placeOrder(
     !snapshot.trialPassed &&
     (makerFilled || (!owner.human && isLiveOrderStatus(order.status)))
   ) {
-    await observeTrialOrder(tx, marketId, order, made, !owner.human, trialCriteria);
+    await observeTrialOrder(tx, marketId, order, made, trialCriteria);
   }
   // #419. A batch shares one execution timestamp and a final projection.
   // Releasing any new unsafe remainder must precede the next intake.
@@ -971,7 +958,7 @@ export async function placeOrder(
       ? await protectionCheck.observe({
           at,
           after: risk.projectedBook,
-          biasedAtEntry,
+          entrySignal,
           ...(pending ? { discard: pending.discard } : {}),
           liquidityVersion: snapshot.configVersion,
           controlGeneration: runtime.controlGeneration,
@@ -987,21 +974,17 @@ export async function placeOrder(
           // Protection entries and safety cancellations never wait for a batch.
           makerFilled &&
             !cancelledBotOrderIds.length &&
-            config &&
-            runsM15Rules(config) &&
-            risk?.kind === 'planned' &&
             snapshot?.kind === 'ready' &&
             !snapshot.decreaseOnly
-            ? {
-                normal: true,
-                filledAt: at,
-                fillRisk: { config, book: risk.projectedBook },
-                registry: options.registry ?? RELEASE_SETTINGS,
-                fromCycle: !!options.reservation,
-              }
+            ? { normal: true, filledAt: at, registry: options.registry ?? RELEASE_SETTINGS }
             : undefined,
         )
-      : null);
+      : // A member's quote that has gone may have been in the way of a bot level.
+        restingFills.some(
+            ({ resting, order }) => resting.owner.human && order.filledQty === order.qty,
+          )
+        ? await retrySkippedQuotes(tx, marketId, options.registry)
+        : null);
   const finalOrder =
     entry?.cancelledOrderIds.includes(order.id) || entry?.expiredOrderIds.includes(order.id)
       ? (await tx.select().from(orders).where(eq(orders.id, order.id)))[0]!
@@ -1011,7 +994,7 @@ export async function placeOrder(
     made.length === 0
       ? null
       : await recordFillStats(tx, { marketId, fills: made, newParticipants });
-  // #146 (step 10): the price alerts of an intake that filled, after its statistics.
+  // #146 (step 9): the price alerts of an intake that filled, after its statistics.
   const priceInputs =
     stats === null
       ? []
@@ -1022,7 +1005,7 @@ export async function placeOrder(
           priceBefore: row.priceBefore,
           lastFill: lastFillOf(made),
           lastPrice: stats.lastPrice,
-          requesterId: owner.human ? ownerId : null,
+          requesterId: ownerId,
           registry: options.registry ?? RELEASE_SETTINGS,
         });
 

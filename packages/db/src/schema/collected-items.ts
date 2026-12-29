@@ -1,3 +1,4 @@
+import { COLLECTION_FAILURES, COLLECTION_RUN_STATUSES } from '@buddha/shared';
 import { desc, sql } from 'drizzle-orm';
 import {
   check,
@@ -14,27 +15,18 @@ import { allowedSources } from './allowed-sources.js';
 import { createdAt, timestampTz } from './columns.js';
 
 // #436, ADR-0238. Neither the response nor a failure's URL or error text is a log field.
-export const COLLECTION_FAILURES = [
-  'unsafe_url',
-  'unavailable',
-  'timeout',
-  'too_large',
-  'invalid_content',
-  'missing_key',
-  'persistence_error',
-] as const;
-export type CollectionFailure = (typeof COLLECTION_FAILURES)[number];
-
 export const collectionRuns = pgTable(
   'collection_runs',
   {
     id: uuid().primaryKey().defaultRandom(),
     origin: varchar({ length: 12, enum: ['source', 'admin'] }).notNull(),
     sourceId: integer().references(() => allowedSources.id, { onDelete: 'restrict' }),
-    status: varchar({ length: 12, enum: ['succeeded', 'failed', 'disabled'] }).notNull(),
+    status: varchar({ length: 12, enum: COLLECTION_RUN_STATUSES }).notNull(),
     failure: varchar({ length: 24, enum: COLLECTION_FAILURES }),
     // Distinct valid addresses in this response, including previously collected items.
     itemCount: integer().notNull(),
+    // Entries of the feed that could not be used. Those beyond the newest it may send are not counted.
+    skippedCount: integer().notNull().default(0),
     createdAt: createdAt(),
   },
   (t) => [
@@ -52,7 +44,8 @@ export const collectionRuns = pgTable(
       WHEN 'disabled' THEN ${t.failure} IS NULL OR ${t.failure} = 'missing_key'
       ELSE ${t.failure} IS NULL END
     AND (${t.failure} IS NULL OR ${t.failure} IN (${sql.raw(COLLECTION_FAILURES.map((v) => `'${v}'`).join(', '))}))
-    AND ${t.itemCount} >= 0 AND (${t.status} = 'succeeded' OR ${t.itemCount} = 0)`,
+    AND ${t.itemCount} >= 0 AND ${t.skippedCount} >= 0
+    AND (${t.status} = 'succeeded' OR (${t.itemCount} = 0 AND ${t.skippedCount} = 0))`,
     ),
   ],
 );
@@ -68,7 +61,7 @@ export const collectedItems = pgTable(
     url: varchar({ length: 2048 }).notNull(),
     canonicalUrl: varchar({ length: 2048 }).notNull(),
     title: varchar({ length: 300 }).notNull(),
-    titleFingerprint: varchar({ length: 64 }),
+    titleFingerprint: varchar({ length: 64 }).notNull(),
     sourceCategoryId: integer(),
     excerpt: varchar({ length: 160 }).notNull(),
     fingerprint: varchar({ length: 64 }).notNull(),
@@ -89,7 +82,8 @@ export const collectedItems = pgTable(
     ),
     check(
       'collected_items_evidence_check',
-      sql`${t.fingerprint} ~ '^[0-9a-f]{64}$' AND length(${t.title}) > 0
+      sql`${t.fingerprint} ~ '^[0-9a-f]{64}$' AND ${t.titleFingerprint} ~ '^[0-9a-f]{64}$'
+    AND length(${t.title}) > 0
     AND ${t.url} ~ '^https?://' AND ${t.canonicalUrl} ~ '^https?://' AND octet_length(${t.canonicalUrl}) <= 2048`,
     ),
   ],

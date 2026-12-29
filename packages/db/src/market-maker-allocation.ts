@@ -28,7 +28,6 @@ export type InitialMarketMakerAllocationReason =
   | 'close_passed'
   | 'known_result_by_date'
   | 'ledger_hold'
-  | 'liquidity_missing'
   | 'approval_missing'
   | 'treasury_missing'
   | 'treasury_insufficient'
@@ -53,7 +52,7 @@ export type InitialMarketMakerAllocationResult =
 
 /** Called only by the common scheduled-open path, in the transaction that also opens it.
  * Locks the market before money. Failed funding never creates funds or invents a treasury mint.
- * Initial only: future #130 increases must have separate approval-bound records, not reuse this.
+ * Initial only: an increase is a control of its own (`applyMarketMakerControl`).
  */
 export async function allocateMarketMakerInitial(
   tx: Tx,
@@ -98,7 +97,8 @@ export async function allocateMarketMakerInitial(
   if ((await ledgerHeldMarketIds(tx, [market.id])).has(market.id))
     return unavailable('ledger_hold');
   const config = await readMarketMakerConfig(tx, market.id);
-  if (!config || config.version !== input.liquidityVersion) return unavailable('liquidity_missing');
+  if (!config) throw new Error(`Market ${market.id} has no liquidity version`);
+  if (config.version !== input.liquidityVersion) return unavailable('approval_missing');
   requiredCoin = config.budgetCoin;
   const [event] =
     market.statusEventId === null
@@ -118,9 +118,8 @@ export async function allocateMarketMakerInitial(
     .select()
     .from(approvalRequests)
     .where(eq(approvalRequests.id, approvalId));
-  // The approval's decider may be its requester: the market review is one admin's (ADR-0219,
-  // ONE_ADMIN_APPROVAL_KINDS), so a market one admin submitted and approved opens funded. Only a
-  // `market_review` approval is taken here; migration 0088 relaxed the INSERT trigger the same way.
+  // Only a `market_review` approval is taken here, as `market_maker_allocations_check_insert`
+  // takes.
   if (
     !approval ||
     approval.kind !== 'market_review' ||
@@ -132,12 +131,12 @@ export async function allocateMarketMakerInitial(
     config.createdAt.getTime() > approval.decidedAt.getTime()
   )
     return unavailable('approval_missing');
-  // SCHEDULED config immutability (0067) binds the currently approved version even for older
-  // approval payloads containing only title: a change after the approval releases it first (#404;
-  // the status event is then no `approved` one, above). REVIEW takes new versions since 0093, and
-  // an explicit pin — a seed batch's request (ADR-0213) — must agree: the API refuses a new version
-  // while such a request waits, and its approval when the pin is not the current one (ADR-0226
-  // I-9), so a market is never approved to fail here.
+  // SCHEDULED config immutability (`markets_keep_liquidity_versions`) binds the approved version
+  // for a request that pins none: a change after the approval releases it first (#404; the status
+  // event is then no `approved` one, above). REVIEW takes new
+  // versions, and an explicit pin — a seed batch's request (ADR-0213) — must agree: the API refuses
+  // a new version while such a request waits, and its approval when the pin is not the current one
+  // (ADR-0226 I-9), so a market is never approved to fail here.
   if (
     approval.payload?.['liquidityVersion'] !== undefined &&
     approval.payload['liquidityVersion'] !== config.version
@@ -166,16 +165,16 @@ export async function allocateMarketMakerInitial(
   const hold = await checkMarketMakerBudget(tx, 'initial', config.budgetCoin, input.registry);
   const budgetHold = await lossBudgetFundingHold(tx, input.registry);
   const at = await clockTimestamp(tx);
-  if (!market.scheduledOpenAt || market.scheduledOpenAt.getTime() > at.getTime())
-    return unavailable('not_due');
+  // `markets_approved_terms_check`: a SCHEDULED market has a scheduled open and a 사건 기한.
+  if (market.scheduledOpenAt!.getTime() > at.getTime()) return unavailable('not_due');
   if (market.closeAt.getTime() <= at.getTime()) return unavailable('close_passed');
   // #406 (ADR-0228 결정 1): the open's 사건 기한 and 발표 예정 시각 check, again at the instant it
   // opens — the wait for the treasury lock may cross either, as it may the close.
   const known = knownResultDates(
     {
-      scheduledOpenAt: market.scheduledOpenAt.toISOString(),
+      scheduledOpenAt: market.scheduledOpenAt!.toISOString(),
       scheduledAnnouncementAt: market.scheduledAnnouncementAt?.toISOString() ?? null,
-      eventDeadline: market.eventDeadline?.toISOString() ?? null,
+      eventDeadline: market.eventDeadline!.toISOString(),
     },
     at.getTime(),
   );

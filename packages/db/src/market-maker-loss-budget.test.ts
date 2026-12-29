@@ -9,7 +9,7 @@ import { adminAlertRecipientIds, enqueueAdminAlert } from './admin-alerts.js';
 import { findLedgerAccount } from './ledger.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { recallMarketMakerFunds } from './market-maker-recall.js';
-import { marketMakerLossTotal } from './market-maker-reservation-total.js';
+import { marketMakerLossAssessment } from './market-maker-reservation-total.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import {
   readMarketMakerOpenAttempt,
@@ -42,7 +42,6 @@ import {
   createScheduledMarket,
   createUser,
   setReleaseSetting,
-  setSupplyCapStandards,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import {
@@ -60,7 +59,6 @@ const liquiditySettings = {
   budgetCoin: 10_000n,
   maxLossCoin: 5_000n,
   b: 10_000,
-  levels: 3,
   quantity: 20,
   safetyTicks: 1,
 };
@@ -89,12 +87,11 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
       value,
       status,
     });
-  const opened = async (m15Rules = true) =>
-    (await createOpenedMarket(t.db, { m15Rules, liquiditySettings })).market.id;
+  const opened = async () => (await createOpenedMarket(t.db, { liquiditySettings })).market.id;
   const run = (marketId: string) => t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
   const dirty = (marketId: string) =>
     t.db.transaction((tx) => requestMarketMakerRefresh(tx, marketId));
-  const total = () => t.db.transaction((tx) => marketMakerLossTotal(tx));
+  const total = () => t.db.transaction((tx) => marketMakerLossAssessment(tx));
   const events = () => t.db.select().from(marketMakerLossBudgetEvents);
   const alerts = () =>
     t.db.select().from(adminAlerts).where(eq(adminAlerts.type, 'market_maker_loss_budget'));
@@ -128,8 +125,8 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
     ]);
   }
 
-  async function expectFundingBlocked(m15Rules: boolean, reason = 'loss_budget') {
-    const { market } = await createScheduledMarket(t.db, { m15Rules, liquiditySettings });
+  async function expectFundingBlocked(reason = 'loss_budget') {
+    const { market } = await createScheduledMarket(t.db, { liquiditySettings });
     await prepareMarketMakerOpening(t.db, market.id);
     const result = await t.db.transaction(async (tx) => {
       await lockMarket(tx, market.id);
@@ -152,8 +149,8 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
     expect(await readMarketMakerRuntime(t.db, market.id)).toBeNull();
   }
 
-  it('funds a new marked market at 90% but trims its quotes to the remaining 10% and then blocks every opening', async () => {
-    // A legacy YES position lost 1,200. Recall the rest before deciding the budget.
+  it('funds a new market at 90% but trims its quotes to the remaining 10% and then blocks every opening', async () => {
+    // A YES position lost 1,200. Recall the rest before deciding the budget.
     const { id: marketId } = await createMarket(t.db, { status: 'settling', resolvedResult: 'NO' });
     const owner = await fundMarketMakerFunds(t.db, marketId, 2_000n);
     const member = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
@@ -185,19 +182,17 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
       recall: { amountCoin: 800n },
     });
     await budget(2400, 'approved');
-    const old = await opened(false);
+    const old = await opened();
     await run(old);
     await neutral(old, 20);
-    expect(await total()).toEqual({ realized: 1200n, reserved: 960n });
-    await setSupplyCapStandards(t.db, { adminId, increase: 20, decrease: 100 });
+    expect(await total()).toEqual({ complete: true, realized: 1200n, reserved: 960n });
     const fresh = await opened();
     expect(await events()).toEqual([]);
     expect(await run(fresh)).toMatchObject(waiting);
     await neutral(fresh, 5);
-    expect(await total()).toEqual({ realized: 1200n, reserved: 1200n });
+    expect(await total()).toEqual({ complete: true, realized: 1200n, reserved: 1200n });
     await expectStop(2400n, 1200n, 1200n);
-    await expectFundingBlocked(false);
-    await expectFundingBlocked(true);
+    await expectFundingBlocked();
     await expectStop(2400n, 1200n, 1200n);
   });
 
@@ -271,7 +266,7 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
       runMarketReconciliation(tx, marketId, { source: 'manual' }),
     );
     await budget(900);
-    await expectFundingBlocked(true, 'market_maker_funds_inconsistent');
+    await expectFundingBlocked('market_maker_funds_inconsistent');
     expect(await events()).toEqual([]);
     const [candidate] = await t.db.transaction((tx) =>
       previewReconciliationCorrections(tx, audit.result.id),
@@ -341,7 +336,7 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
     });
     await growing;
     await neutral(second, 5);
-    expect(await total()).toEqual({ realized: 0n, reserved: 240n });
+    expect(await total()).toEqual({ complete: true, realized: 0n, reserved: 240n });
     expect(await events()).toEqual([]);
     expect(await alerts()).toEqual([]);
   });
@@ -350,16 +345,16 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
     const exposed = await opened();
     const next = await opened();
     await run(exposed);
-    const legacy = await createMarket(t.db);
-    const bot = await fundMarketMakerFunds(t.db, legacy.id, 10000n);
-    await createOrder(t.db, { marketId: legacy.id, userId: bot, qty: 1 });
+    const damaged = await createMarket(t.db);
+    const bot = await fundMarketMakerFunds(t.db, damaged.id, 10000n);
+    await createOrder(t.db, { marketId: damaged.id, userId: bot, qty: 1 });
     await budget(2000);
-    await expectFundingBlocked(false, 'market_maker_funds_inconsistent');
+    await expectFundingBlocked('market_maker_funds_inconsistent');
     expect(await run(next)).toMatchObject({ reason: 'reservation_unavailable' });
     expect(await events()).toEqual([]);
     expect(await alerts()).toEqual([]);
     await budget(900);
-    await expectFundingBlocked(true);
+    await expectFundingBlocked();
     await expectStop(900n, 0n, 960n);
     expect((await alerts())[0]?.params.partial).toBe(true);
     // Neither a pre-existing decision nor a same-transaction unrelated
@@ -385,7 +380,7 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
     await expectStop(900n, 0n, 960n);
   });
 
-  it('serializes competing marked increases and fans out a single urgent alert at exact exhaustion', async () => {
+  it('serializes competing increases and fans out a single urgent alert at exact exhaustion', async () => {
     await budget(1200);
     const ids = [await opened(), await opened()];
     const recipients = await adminAlertRecipientIds(t.db);
@@ -400,7 +395,7 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
     for (const result of results) {
       await neutral(result.marketId, result.outcome === 'ready' ? 20 : 5);
     }
-    expect(await total()).toEqual({ realized: 0n, reserved: 1200n });
+    expect(await total()).toEqual({ complete: true, realized: 0n, reserved: 1200n });
     await expectStop(1200n, 0n, 1200n);
     await Promise.all(ids.map(dirty));
     await Promise.all(ids.map(run));
@@ -442,7 +437,7 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
         await neutral(marketId, qty);
       }
     });
-    expect(await total()).toEqual({ realized: 0n, reserved: 0n });
+    expect(await total()).toEqual({ complete: true, realized: 0n, reserved: 0n });
     await stage('market_maker.halt_at_bp', 9000);
     await stage('market_maker.reduce_at_bp', 7000);
     await dirty(marketId);
@@ -452,18 +447,20 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
       reason: 'loss_budget',
     });
     await neutral(marketId, 0);
-    await expectFundingBlocked(false);
+    await expectFundingBlocked();
     await expectStop(960n, 0n, 960n);
   });
 
-  it('holds standalone quantity and budget orders to the same room and commits the stop with the order', async () => {
+  it('holds standalone orders to the same room and commits the stop with the order', async () => {
     await budget(240);
     const marketId = await opened();
     const { ownerId } = await neutral(marketId, 0);
     const bid = { marketId, ownerId, outcome: 'YES', limitPriceCoin: 48 } as const;
     const refusal = { kind: 'bot_risk_rejected', reason: 'loss_limit' };
     expect(await placeTestOrder(t.db, { ...bid, qty: 6 })).toEqual(refusal);
-    expect(await placeTestOrder(t.db, { ...bid, budgetCoin: 241n })).toEqual(refusal);
+    await expect(placeTestOrder(t.db, { ...bid, budgetCoin: 241n })).rejects.toThrow(
+      'limit GTC orders only',
+    );
     expect(await readLiveBook(t.db, marketId)).toEqual([]);
     expect(await events()).toEqual([]);
     await expect(
@@ -484,7 +481,7 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
     ).rejects.toThrow('roll back the order');
     expect(await events()).toEqual([]);
     expect(await alerts()).toEqual([]);
-    expect(await total()).toEqual({ realized: 0n, reserved: 0n });
+    expect(await total()).toEqual({ complete: true, realized: 0n, reserved: 0n });
     expect(await placeTestOrder(t.db, { ...bid, qty: 5 })).toMatchObject({
       order: { status: 'open' },
     });
@@ -498,26 +495,7 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
     await expectStop(240n, 0n, 240n);
   });
 
-  it('does not stop on a planned 960 when the first fill improves the price and commits only 900', async () => {
-    await budget(960);
-    const marketId = await opened();
-    const ownerId = (await createUser(t.db, { balanceCoin: 2_000n })).user.id;
-    await placeTestOrder(t.db, { marketId, ownerId, outcome: 'NO', limitPriceCoin: 55, qty: 20 });
-    expect(await run(marketId)).toMatchObject({
-      outcome: 'ready',
-      orders: [{ fills: [{ qty: 20 }] }],
-    });
-    expect(await total()).toEqual({ realized: 0n, reserved: 900n });
-    expect(await events()).toEqual([]);
-    const next = await opened();
-    expect(await run(next)).toMatchObject({ outcome: 'waiting', reason: 'loss_budget_limit' });
-    await neutral(next, 1);
-    expect(await total()).toEqual({ realized: 0n, reserved: 948n });
-    expect(await events()).toEqual([]);
-    expect(await alerts()).toEqual([]);
-  });
-
-  it('respects a tighter reservation cap and counts unmarked growth even when the budget cannot restrict it', async () => {
+  it('respects a reservation limit tighter than the budget without stopping', async () => {
     await budget(480, 'proposal');
     await setReleaseSetting(t.db, {
       adminId,
@@ -525,14 +503,10 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
       value: 240,
       status: 'test',
     });
-    const marked = await opened();
-    const old = await opened(false);
-    await run(marked);
-    await neutral(marked, 5);
+    const marketId = await opened();
+    await run(marketId);
+    await neutral(marketId, 5);
     expect(await events()).toEqual([]);
-    expect(await run(old)).toMatchObject({ outcome: 'ready' });
-    await neutral(old, 20);
-    await expectStop(480n, 0n, 1200n);
-    await expectFundingBlocked(false);
+    expect(await alerts()).toEqual([]);
   });
 });

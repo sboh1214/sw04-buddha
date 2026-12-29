@@ -55,13 +55,12 @@ const endedAtOf = (t: {
  * 판정 이의 (#175, ADR-0104; ADR-0093 decision 1 #173 items 1·2·5–8·13): one row per dispute a
  * member submitted against a provisional result, written by `submitMarketDispute` (@buddha/db)
  * under the market lock while the 이의 기한 is ahead, and ended once — dismissed or accepted by an
- * admin other than the version's registrant (`decideMarketDispute`), retracted by its submitter
+ * admin other than its submitter (`decideMarketDispute`), retracted by its submitter
  * within the deadline (`retractMarketDispute`), or closed by the approval of a correction that
  * replaced its version while it was pending (`closeDisputesForCorrection`, #176, ADR-0105; #173
  * item 8 '정정으로 종결'). One move back: an accepted one returns to pending when the correction
  * registered for it is rejected or retracted (`reopenAcceptedDisputes`, owner answer 2026-11-02),
- * and is decided again. Not `disputes`: that M5 table was dropped with its flow (migration 0016),
- * and a sanction appeal (제재 이의) is email, apart (ADR-0084).
+ * and is decided again. A sanction appeal (제재 이의) is email, apart (ADR-0084).
  *
  * - `market_id` + `judgement_version`: the judgement disputed (a composite foreign key to
  *   `market_judgements`), the market's current one at the submission — a correction (#176) makes
@@ -73,7 +72,7 @@ const endedAtOf = (t: {
  *   distinct — the body schema's) and `reason` (trimmed non-blank, ≤ DISPUTE_REASON_MAX): both
  *   required (#173 item 6), the submitter's and the operators' alone (#173 item 13).
  * - `status`: MARKET_DISPUTE_STATUSES — a varchar(20) held by a CHECK; `closed_by_correction`
- *   (정정으로 종결, exactly 20 characters) came with #176's migration 0057.
+ *   (정정으로 종결, exactly 20 characters) is #176's.
  * - `decided_by`, `decided_at`, `decision_reason` (approvalReasonSchema's 1..500): exactly for a
  *   dismissed or accepted one — the reason the submitter reads (#173 item 7) and #24 publishes
  *   without the decider (#173 item 13); cleared when a rejected or retracted correction sends an
@@ -92,9 +91,9 @@ const endedAtOf = (t: {
  * for the labels alone.
  *
  * Permanent facts (N04 §5) but for the retention's emptying: buddha_app has no DELETE, and a
- * trigger (migrations 0056, 0057) refuses a DELETE whoever writes and lets an UPDATE only take a
- * pending dispute to dismissed, accepted, retracted or closed_by_correction, or an accepted one
- * back to pending — with what the submission recorded unchanged — or empty an ended one's links
+ * trigger (`market_disputes_keep_record`) refuses a DELETE whoever writes and lets an UPDATE only
+ * take a pending dispute to dismissed, accepted, retracted or closed_by_correction, or an accepted
+ * one back to pending — with what the submission recorded unchanged — or empty an ended one's links
  * and reason, once. The judgement and the accounts RESTRICT.
  */
 export const marketDisputes = pgTable(

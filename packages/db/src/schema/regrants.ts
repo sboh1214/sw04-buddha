@@ -19,10 +19,10 @@ import { ledgerEntries } from './ledger.js';
  * - `created_at` is the grant's instant, its ledger entry's: the wait, the period and the cap are
  *   counted from these rows (`user_id, created_at` index).
  *
- * Kept for good, like the ledger: buddha_app may neither UPDATE nor DELETE (migration 0077), and
- * the account row stays through a withdrawal (RESTRICT, #57-17). Migration 0077's triggers refuse a
- * row of the 운영 마켓메이커 (#115), of a closed account, or one that its own REGRANT entry (this
- * account, this amount, this id, this instant) does not back.
+ * Kept for good, like the ledger: buddha_app may neither UPDATE nor DELETE, and
+ * the account row stays through a withdrawal (RESTRICT, #57-17). Triggers refuse a row of the 운영
+ * 마켓메이커 (#115), of a closed account, or one that its own REGRANT entry (this account, this amount,
+ * this id, this instant) does not back.
  */
 export const regrants = pgTable(
   'regrants',

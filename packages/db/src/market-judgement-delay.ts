@@ -112,7 +112,7 @@ export async function recordJudgementDelay(
   }
   const marketStatus = market.status;
   const judgementVersion = marketStatus === 'closed' ? null : market.judgementVersion;
-  // markets_provisional_check holds a version on every PROVISIONAL market.
+  // markets_judged_check holds a version on every PROVISIONAL market.
   if (marketStatus === 'provisional' && judgementVersion === null) {
     throw new Error(`Market ${market.id} is provisional without its judgement`);
   }

@@ -19,14 +19,14 @@ import type { FillRow, LiveBookOrder, OrderRow } from './orders.js';
  * passes their output to its ONE `createNotifications` call, last in the transaction (ADR-0157
  * 결정 4), so the later producers of the same transactions append inputs instead of making a
  * second call: #54's close, pause, resume and cancel notices (market-notifications.ts, ADR-0159 —
- * after these, in the same array) and #135's notices of an account restriction's four approved
- * changes (community-notifications.ts, ADR-0161 — 52-16, in the approval's one call).
+ * after these, in the same array) and #135's notice of an account restriction
+ * (community-notifications.ts, ADR-0161 — 52-16, in the restriction's one call).
  *
  * Who calls them: the intake (`placeOrder` returns `notifications`; the API's `OrderService.place`
  * and the cycle's `finish()` deliver them), the close at `close_at` (`closeMarketAtClose`), the
  * pause and its approved end (market-pause.service.ts), a SCHEDULED market's cancel (its expiry is
- * always empty; #54's watcher notice rides on it), the admin-role grant, the restriction's
- * approval and the recovery of a closed held market (the API's services). The paths that never
+ * always empty; #54's watcher notice rides on it), the admin-role grant, an account
+ * restriction and the recovery of a closed held market (the API's services). The paths that never
  * notify — a member's own cancel, the intake's own results, the closure, the bootstrap seed — are
  * pinned in order-notifications.test.ts.
  *
@@ -45,7 +45,7 @@ export const marketEventKey = (eventId: number): string => `market_event:${Strin
 /** An admin action's (`admin_actions.id`: the admin-role grant) event key. */
 export const adminActionEventKey = (id: string): string => `admin_action:${id}`;
 /**
- * A moderation action's (`moderation_actions.id`) event key: an account restriction's approval
+ * A moderation action's (`moderation_actions.id`) event key: an account restriction's
  * (#134's `orders_cancelled`) and every #135 notice of an action or its cancellation (ADR-0161 —
  * two types under one key, 53-4).
  */
@@ -56,7 +56,7 @@ export const reconciliationHoldEventKey = (id: string): string => `reconciliatio
 /** One fill of a resting order, as the intake wrote it (orders.ts `placeOrder`, step 7). */
 export interface RestingFill {
   /** The fill row: its id keys the event. */
-  readonly fill: Pick<FillRow, 'id' | 'idText'>;
+  readonly fill: Pick<FillRow, 'idText'>;
   /** The resting order as the book read it: its owner, its contract and its direction. */
   readonly resting: Pick<LiveBookOrder, 'id' | 'owner' | 'outcome' | 'side'>;
   /** The planned fill: its quantity, the resting order's own price, what the order has left. */
@@ -105,7 +105,7 @@ export function restingFillNotificationInputs({
       return {
         userId: resting.owner.id,
         type: ORDER_FILLED_NOTIFICATION.type,
-        eventKey: fillEventKey(fill.idText ?? fill.id),
+        eventKey: fillEventKey(fill.idText),
         mergeKey: resting.id,
         occurredAt: at,
         target: { kind: 'order', orderId: resting.id },

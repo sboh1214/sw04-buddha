@@ -229,10 +229,10 @@ describe.skipIf(!hasTestDb())('시장별 작업 이력 reader (#145, ADR-0164; i
         payload: { resultId: '1', passed: false },
         createdAt: at(-50),
       }),
-      // (D) a recovery request of A's hold.
+      // (D) the recovery of A's hold.
       recovery: await action({
         adminId: admin,
-        type: 'reconciliation_recovery_request',
+        type: 'reconciliation_recovery',
         targetType: 'reconciliation_hold',
         targetId: await hold(a.id),
         payload: { approvalId: randomUUID(), reason: '원인 수정 뒤 복구' },
@@ -241,7 +241,7 @@ describe.skipIf(!hasTestDb())('시장별 작업 이력 reader (#145, ADR-0164; i
       // (E) a classification of one of A's fills.
       classification: await action({
         adminId: other,
-        type: 'fill_classification_request',
+        type: 'fill_classification',
         targetType: 'fill',
         targetId: String((await createFill(t.db, { marketId: a.id, amountCoin: 50n })).id),
         payload: { approvalId: randomUUID(), action: 'exclude', reason: '자전 거래' },
@@ -297,7 +297,7 @@ describe.skipIf(!hasTestDb())('시장별 작업 이력 reader (#145, ADR-0164; i
 
     // Never in A's history: B's own rows, a bot control and a theme link on A, a post
     // moderation, the other market's hold, fill, proposal and step, an admin-actor opened with
-    // no source (the retired interim open's twin).
+    // no source.
     await action({
       adminId: admin,
       type: 'market_pause',
@@ -309,7 +309,7 @@ describe.skipIf(!hasTestDb())('시장별 작업 이력 reader (#145, ADR-0164; i
     await event({ marketId: b.id, type: 'settling', actorId: null, createdAt: at(-30) });
     await action({
       adminId: admin,
-      type: 'market_maker_control_request',
+      type: 'market_maker_control',
       targetType: 'market',
       targetId: a.id,
       payload: { reason: '봇 멈춤' },
@@ -333,7 +333,7 @@ describe.skipIf(!hasTestDb())('시장별 작업 이력 reader (#145, ADR-0164; i
     });
     await action({
       adminId: admin,
-      type: 'reconciliation_recovery_request',
+      type: 'reconciliation_recovery',
       targetType: 'reconciliation_hold',
       targetId: await hold(b.id),
       payload: { reason: 'B 복구' },
@@ -341,7 +341,7 @@ describe.skipIf(!hasTestDb())('시장별 작업 이력 reader (#145, ADR-0164; i
     });
     await action({
       adminId: other,
-      type: 'fill_classification_request',
+      type: 'fill_classification',
       targetType: 'fill',
       targetId: String((await createFill(t.db, { marketId: b.id, amountCoin: 50n })).id),
       payload: { reason: 'B 체결' },
@@ -646,11 +646,11 @@ describe.skipIf(!hasTestDb())('시장별 작업 이력 reader (#145, ADR-0164; i
     });
     expect(b.map((row) => row.type).sort()).toEqual(
       [
-        'fill_classification_request',
+        'fill_classification',
         'market_link',
         'market_pause',
         'proposal_link',
-        'reconciliation_recovery_request',
+        'reconciliation_recovery',
         'settlement_step',
         'settling',
       ].sort(),

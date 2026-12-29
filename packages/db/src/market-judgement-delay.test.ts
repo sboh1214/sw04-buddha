@@ -226,12 +226,6 @@ describe.skipIf(!hasTestDb())('judgement delay records (#142, docker test profil
         eventDeadline: new Date(later - HOUR_MS),
         scheduledJudgementAt: new Date(later),
       });
-      // Opened before #22: no scheduled judgement, so never delayed.
-      const unscheduled = await createMarket(t.db, {
-        status: 'closed',
-        closeAt: new Date(Date.now() - DAY_MS),
-        scheduledJudgementAt: null,
-      });
       // PROVISIONAL past its deadline held by nothing (the worker confirms it), and one held but
       // before its deadline ('이의 검토 중').
       const unheld = (await pastDeadline()).market;
@@ -239,13 +233,13 @@ describe.skipIf(!hasTestDb())('judgement delay records (#142, docker test profil
         await createProvisionalMarket(t.db, { publishedAt: new Date(), disputeWindowMinutes: 60 })
       ).market;
       await createDispute(t.db, { marketId: early.id });
-      const refused = [ahead, unscheduled, unheld, early].map((market) => market.id);
+      const refused = [ahead, unheld, early].map((market) => market.id);
       const recordedBy = await admin();
       for (const id of refused) {
         await expect(record(id, { recordedBy }), id).rejects.toThrow(STATUS.notDelayed);
       }
       for (const status of MARKET_STATUSES.filter((s) => s !== 'closed' && s !== 'provisional')) {
-        const market = await createMarket(t.db, { status, scheduledJudgementAt: null });
+        const market = await createMarket(t.db, { status });
         await expect(record(market.id, { recordedBy }), status).rejects.toThrow(
           STATUS.notAwaitingJudgement,
         );

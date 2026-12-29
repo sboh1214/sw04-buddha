@@ -19,8 +19,7 @@ import { timestampTz, updatedAt } from './columns.js';
  * sent to it, one row per account, written only by the confirmation that matched a code. A row
  * here is what "this account is verified" means wherever the server asks (`isPhoneVerified`,
  * src/phone-verification.ts): the onboarding (#58), the starting Coin (#70) and the admin grant
- * (ADR-0056 decision 1-11) all read it. It replaced ADR-0043's `user_contacts`, whose unverified
- * rows migration 0028 dropped with the table (D4: nothing is carried over).
+ * (ADR-0056 decision 1-11) all read it.
  *
  * - `phone` is UNIQUE: one live account per number (ADR-0069 decision 1, #57-1). The constraint,
  *   not a read before the write, is what holds it when two accounts confirm the same number at
@@ -78,7 +77,7 @@ export const phoneVerifications = pgTable(
  *   lists; behind Caddy, TRUST_PROXY makes it the visitor's) — and NULL otherwise. Personal data
  *   like the rest of the row, kept with it for the retention period (owner decision 2026-10-18,
  *   second round): no route returns it and nothing logs it.
- * - `send_outcome` (0030) is what the provider said: `unknown` from the insert — the row is
+ * - `send_outcome` is what the provider said: `unknown` from the insert — the row is
  *   written before the provider is asked — and `accepted` once it took the text. A send whose
  *   answer never came stays `unknown` (SMS_SEND_UNCONFIRMED). Only the admin's send status reads
  *   it (`GET /admin/sms/status`), as counts.
@@ -156,8 +155,7 @@ export const phoneVerificationCodes = pgTable(
  * than eight days (`REFUSED_SENDS_KEPT_DAYS`, apps/api): about a week's worth while refusals keep
  * coming. Nothing else deletes them, so once refusals stop (the provider's keys work) the last
  * ones stay until the next refusal — a time each, outside the seven days the status reads.
- * buddha_app keeps SELECT, INSERT and DELETE; migration 0030 revokes UPDATE (a refusal's time
- * never changes).
+ * buddha_app keeps SELECT, INSERT and DELETE; no UPDATE (a refusal's time never changes).
  */
 export const phoneVerificationRefusedSends = pgTable(
   'phone_verification_refused_sends',
