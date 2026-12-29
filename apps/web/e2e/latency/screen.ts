@@ -1,6 +1,6 @@
 import type { Page, WebSocket } from '@playwright/test';
 import { copy } from '../../src/copy';
-import { markDocument } from '../helpers';
+import { markDocument, showActivity } from '../helpers';
 
 const ASK = 'market-order-book-yes-asks';
 export const TIMEOUT_MS = 10_000;
@@ -26,6 +26,7 @@ export async function openPanel(
       return socket;
     });
   const [socket] = await Promise.all([connected, page.goto(`/markets/${market.slug}`)]);
+  await showActivity(page, view === 'trade' ? 'history' : 'book');
   if (view === 'trade')
     await page.getByTestId('market-fills').getByText(copy.marketFillsEmpty).waitFor();
   else await page.getByTestId(`${ASK}-empty`).waitFor();
