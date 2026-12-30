@@ -49,8 +49,8 @@ export function relatedPickState(
  *
  * The picker's box holds at most `SEARCH_INPUT_MAX_LENGTH` (lib/market-search.ts), as the search
  * boxes do, so a blank box is the only one that reads as no term: a pasted title runs to
- * MARKET_TITLE_MAX (120), and past the bound it searched nothing and cleared the results without
- * a word (review on #65).
+ * MARKET_TITLE_MAX (120), and past the bound it would search nothing and clear the results without
+ * a word.
  */
 export function relatedSearchTerm(input: string): string | undefined {
   return marketSearchTermSchema.safeParse(input).data;
@@ -58,9 +58,9 @@ export function relatedSearchTerm(input: string): string | undefined {
 
 /**
  * What pressing 찾기 does: search the box's term, or ask for it again when it is the term already
- * searched. The search is keyed on its term, so setting the same one changes nothing — a search
- * that failed stayed failed, and pressing 찾기 again sent nothing (review on #65). A blank box
- * leaves no term, which takes the results away.
+ * searched. The search is keyed on its term, so setting the same one changes nothing: a failed
+ * search would stay failed, and pressing 찾기 again would send nothing. A blank box leaves no term,
+ * which takes the results away.
  */
 export function relatedSearchSubmit(
   input: string,
@@ -90,9 +90,9 @@ export interface RelatedSearchState {
  * its market. A newly submitted term is therefore `pending` — a skeleton, no 연결, no 더 보기 —
  * until that answer arrives. The search holds no previous term's pages for it
  * (`adminRelatedSearchQueryOptions` has no `keepPreviousData`), and pages held as a placeholder
- * would read as pending here all the same: shown as ready, a slow search left the last term's rows
- * under the new term, and 연결 on one linked a market the submitted search had not found (Codex
- * review on #214).
+ * would read as pending here all the same: shown as ready, a slow search would leave the last
+ * term's rows under the new term, and 연결 on one would link a market the submitted search had not
+ * found.
  */
 export function relatedSearchSection(
   search: RelatedSearchState,
@@ -110,14 +110,13 @@ export function relatedSearchQuery(q: string, cursor?: string): { q: string; cur
 
 /**
  * The hint explains when operator links supply suggestions, which markets are hidden, and that
- * a link changes neither market. Since #174 the rule is two halves (ADR-0093 decision 3, the #174
- * row; `isRelatedMarketShown`): a status — every one `RELATED_MARKET_STATUSES` leaves out, the
- * admin's 초안·검수 중 and 취소 — and a result, 무효, in whatever status the market holds it: the
- * effective result, the corrected one once a 판정 오류 사건 is confirmed (#144, 144-5 — 144-19 (다)
- * says so in the hint, '(정정된 결과 포함)'). A
- * list of shown statuses cannot say the second half, and would be eight labels long; the hidden
- * ones are three and a result. Both are named by their labels — the ones the same panel badges
- * each linked and found market with (`MARKET_STATUS_LABEL`), and the result's own word
+ * a link changes neither market. The rule is two halves (ADR-0093 decision 3, the #174 row):
+ * a status — every one `RELATED_MARKET_STATUSES` leaves out, the admin's
+ * 초안·검수 중 and 취소 — and a result, 무효, in whatever status the market holds it: the effective result,
+ * the corrected one once a 판정 오류 사건 is confirmed (#144, 144-5 — 144-19 (다) says so in the hint,
+ * '(정정된 결과 포함)'). A list of shown statuses cannot say the second half, and would be eight labels
+ * long; the hidden ones are three and a result. Both are named by their labels — the ones the same
+ * panel badges each linked and found market with (`MARKET_STATUS_LABEL`), and the result's own word
  * (`MARKET_RESULT_LABEL`) — and the statuses come from the API's own filter rather than a list
  * written out in the copy, so the hint follows the statuses.
  */

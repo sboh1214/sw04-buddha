@@ -16,8 +16,9 @@ import {
 } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
-type LossTotal = { realized: bigint; reserved: bigint };
 type Replacement = { marketId: string; before: bigint };
+/** The held-only worst loss of one funded market. */
+type HeldLoss = { marketId: string; held: bigint };
 type Scope =
   | { kind: 'reservations'; excludeMarketId?: string; ownerId: string | null }
   | { kind: 'budget'; replacing: Replacement | undefined };
@@ -25,8 +26,8 @@ type Scope =
 /**
  * #414. The caller holds the local market and global growth locks. Use a
  * separate READ COMMITTED statement to see the preceding holder's commit.
- * Never lock another market. Missing cache rows (including legacy markets)
- * are valued from the same snapshot, independent of configuration or status.
+ * Never lock another market. Missing cache rows are valued from the same
+ * snapshot, independent of configuration or status.
  * An inconsistent book has no safe valuation, so it blocks growth.
  */
 export async function otherReservedLoss(
@@ -42,23 +43,6 @@ export async function otherReservedLoss(
  * unrecalled accounts and cache fallback as quote admission (#414). */
 export async function marketMakerReservationAssessment(tx: Tx) {
   return readLosses(tx, { kind: 'reservations', ownerId: await marketMakerAccountId(tx) });
-}
-
-/**
- * #415. Under the same growth lock, include every funded market, even after
- * recall. A cycle projecting its own new reservation replaces just that row.
- * Read both sides of the settlement boundary in ONE statement so a concurrent
- * payout cannot move a market between two snapshots, skipping or counting it twice.
- */
-export async function marketMakerLossTotal(
-  tx: Tx,
-  excludeMarketId?: string,
-): Promise<LossTotal | null> {
-  const { complete, ...total } = await marketMakerLossAssessment(
-    tx,
-    excludeMarketId === undefined ? undefined : { marketId: excludeMarketId, before: 0n },
-  );
-  return complete ? total : null;
 }
 
 // A broken market must not conceal a breach already established by the
@@ -91,12 +75,17 @@ export async function observedMakerLosses(tx: Tx) {
     `);
     if (orphan.rows.length) return null;
   }
-  const sample = { held: 0n };
+  const sample: HeldLoss[] = [];
   const result = await readLosses(tx, { kind: 'reservations', ownerId }, sample);
-  return result.complete ? { held: sample.held, reserved: result.reserved } : null;
+  if (!result.complete) return null;
+  return {
+    held: sample.reduce((sum, { held }) => sum + held, 0n),
+    reserved: result.reserved,
+    markets: sample,
+  };
 }
 
-async function readLosses(tx: Tx, scope: Scope, sample?: { held: bigint }) {
+async function readLosses(tx: Tx, scope: Scope, sample?: HeldLoss[]) {
   const funds = alias(ledgerAccounts, 'other_funds');
   const cached = marketMakerReservations;
   // A closed market still carries risk until the Coin step commits. #414
@@ -166,10 +155,10 @@ async function readLosses(tx: Tx, scope: Scope, sample?: { held: bigint }) {
             OR ${balances.availableCoin} <> ${balances.ledgerCoin} - ${balances.lockedCoin}
             OR ${balances.ledgerCoin} <> public.ledger_account_last_after(${funds.id}))`
           : sql<boolean>`false`,
-      // 0070 checks the complete settlement and zero remaining funds at both
-      // recall insertion and COMMIT. Recheck the immutable receipt's identity
-      // and current balances. Walk all claims only while awaiting recall.
-      // CASE keeps that work out of the history path even if SQL reorders OR.
+      // `market_maker_recalls_check_insert` and `market_maker_recalls_check_commit` check the
+      // complete settlement and zero remaining funds at both recall insertion and COMMIT. Recheck
+      // the immutable receipt's identity and current balances. Walk all claims only while awaiting
+      // recall. CASE keeps that work out of the history path even if SQL reorders OR.
       invalidSettlement: sql<boolean>`CASE WHEN ${realized} THEN (
           ${balances.lockedCoin} <> 0
           OR (${markets.status} = 'cancelled') <> (${markets.resolvedResult} IS NULL)
@@ -191,7 +180,7 @@ async function readLosses(tx: Tx, scope: Scope, sample?: { held: bigint }) {
                 OR (${markets.status} <> 'cancelled' AND NOT p.settled)))
           ) END
         ) ELSE ${recalled} END`,
-      // Capital includes corrections (0068 partial index). Use the ledger
+      // Capital includes corrections (their own partial index). Use the ledger
       // amount verified above, including sales to zero holdings and VOID.
       realizedLoss: sql<string | null>`CASE WHEN ${realized} THEN greatest(0::numeric,
         coalesce(${capital.invested}::numeric, 0) - coalesce(${capital.recovered}::numeric, 0)
@@ -272,7 +261,7 @@ async function readLosses(tx: Tx, scope: Scope, sample?: { held: bigint }) {
       continue;
     }
     const book = assets.book({ invested: row.invested ?? '0', recovered: row.recovered ?? '0' });
-    if (sample) sample.held += worstLoss(resultPnl(book, CONTRACT_TERMS));
+    sample?.push({ marketId: row.marketId, held: worstLoss(resultPnl(book, CONTRACT_TERMS)) });
     total.reserved += worstLoss(reservedPnl(book, assets.liveOrders, CONTRACT_TERMS));
   }
   if (!replacementChecked) total.complete = false;

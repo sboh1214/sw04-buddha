@@ -11,10 +11,10 @@ export type PagesWrite = (held: CommentPages | undefined) => CommentPages | unde
  * (`readOnToTheEnd`), a new 대댓글's (`readOnReplies`) and '답글 더 보기' (`readMoreReplies`,
  * hooks/use-comments.ts) — cannot be cancelled by a write as the query's reads are (`writePages`),
  * and what they bring was read before the writes that landed meanwhile: an edit, a deletion,
- * another new 대댓글 or another '답글 더 보기' on a comment those pages hold too (Codex review on PR
- * #220, round 4). Put in as read, it would bring back the old body or the deleted comment, or take
- * the new 대댓글 off again. So each read logs the writes that land from the moment it starts, and
- * does them again over its pages as it puts them in (`putReadPages`, ADR-0074 7-34).
+ * another new 대댓글 or another '답글 더 보기' on a comment those pages hold too. Put in as read, it would
+ * bring back the old body or the deleted comment, or take the new 대댓글 off again. So each read logs
+ * the writes that land from the moment it starts, and does them again over its pages as it puts
+ * them in (`putReadPages`, ADR-0074 7-34).
  *
  * Here, apart from the comment hooks, so a write of the pages from elsewhere can log itself without
  * importing them (#141, ADR-0079 7-22): a profile image's faces (`storeAuthorImage`,

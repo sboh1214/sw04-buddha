@@ -16,10 +16,9 @@ import {
   SETTLEMENT_WAIT_MS,
   adminAccount,
   accountIdOf,
-  approvePauseDecisionAsReviewer,
   closeMarket,
   createOpenMarket,
-  detailCopyTestId,
+  decidePause,
   documentSurvived,
   expect,
   expectNoSideScroll,
@@ -36,9 +35,8 @@ import {
   openCounted,
   pauseMarket,
   postThroughApi,
-  requestPauseDecision,
   resolveWaitMs,
-  secondAdminAccount,
+  showActivity,
   signIn,
   signUp,
   skipUnlessResolvable,
@@ -50,14 +48,14 @@ import {
 import { selectDetailTab } from './detail-tabs';
 
 /**
- * 마감 · 판정 · 정산 (PLAN 13 M5 AC 7, ADR-0046; since #152, ADR-0103 — ADR-0093 decision 1 #173
- * items 1·5, decision 3 the #152 rows): 한 관리자가 판정을 등록하고 다른 관리자가 승인하면 잠정
+ * 마감 · 판정 · 정산 (PLAN 13 M5 AC 7; #152, ADR-0103 — ADR-0093 decision 1 #173 items 1·5,
+ * decision 3 the #152 rows): 관리자가 판정을 등록하고 살펴본 뒤 승인하면 잠정
  * 결과가 공개되고, 이의 기한이 지나면 워커가 결과를 확정하고 정산한다 — 시장을 보던 탭이 소켓으로
  * 잠정 결과를, 그다음 지급 완료를 받는다(#174의 라벨).
  *
  * The lifecycle case uses the helper's pair. Separate payout cases mint a pair at YES 30 / NO 70
- * and check each member's balance, retired position and own ledger for YES, NO and VOID — and,
- * since #188 (ADR-0160; 52-1, 52-12, 52-15, 188-1), each holder's two 판정·정산 알림: the 잠정 결과
+ * and check each member's balance, retired position and own ledger for YES, NO and VOID — and
+ * (#188, ADR-0160; 52-1, 52-12, 52-15, 188-1), each holder's two 판정·정산 알림: the 잠정 결과
  * and, at the payout, the 최종 정산 with the confirmed result and the member's own payout (0
  * included, 무효 a 지급), whose row opens the settled market; the YES case adds a watcher who
  * holds nothing and reads the sentence without a payout.
@@ -172,9 +170,8 @@ async function expectDetailRecap(
     formatCoin(BigInt(record.payoutCoin)),
   );
   await expect(holderPage.getByTestId('market-payout-examples')).toHaveCount(0);
-  // 내 거래 and the book remain visible together on both viewport widths.
-  await expect(holderPage.getByTestId('market-activity-book')).toBeVisible();
-  await expect(holderPage.getByTestId('market-activity-history')).toBeVisible();
+  // 내 거래 is with the fills, which a phone switches to from the book.
+  await showActivity(holderPage, 'history');
   const trades = holderPage.getByTestId('market-my-trades');
   await expect(trades.getByTestId('market-my-trade-detail')).toHaveCount(1);
   await expect(trades.getByTestId('market-history-fills')).toHaveAttribute(
@@ -195,7 +192,7 @@ async function expectDetailRecap(
 }
 
 test.describe('정산', () => {
-  test('AC 7: 한 관리자의 판정 등록 → 다른 관리자의 승인 → 잠정 결과 → 이의 기한 뒤 결과 확정 → 정산 → 상세 배지 @ac189-6 @ac189-11 @ac189-12', async ({
+  test('AC 7: 관리자 한 명의 판정 등록과 승인 → 잠정 결과 → 이의 기한 뒤 결과 확정 → 정산 → 상세 배지 @ac189-6 @ac189-11 @ac189-12', async ({
     browser,
     admin,
     page,
@@ -216,37 +213,32 @@ test.describe('정산', () => {
     await joined;
     await markDocument(page);
 
-    // --- 마감 through the API — a pause and another admin's approved 조기 마감 since #114
-    // (helpers.ts `closeMarket`): trading stops, and the badge says so without a reload.
+    // --- 마감 through the API — a pause and its 조기 마감 (#114, helpers.ts `closeMarket`): trading
+    // stops, and the badge says so without a reload.
     await closeMarket(admin, market.id);
     const badge = page.getByTestId('market-status-badge');
     await expect(badge).toHaveText(copy.marketStatusClosed);
 
-    // --- 판정 등록 through the ADMIN UI (PLAN 12), in a second browser signed in as the first seed
+    // --- 판정 등록 through the ADMIN UI (PLAN 12), in a second browser signed in as the seed
     // admin, so the reader's tab is untouched. The closed market carries 판정 대기.
-    const firstContext = await browser.newContext();
-    const secondContext = await browser.newContext();
+    const adminContext = await browser.newContext();
     try {
-      const firstPage = await firstContext.newPage();
-      await signIn(firstPage, adminAccount.email, adminAccount.password);
-      await firstPage.goto(`/admin/markets/${market.id}`);
-      await expect(firstPage.getByTestId('market-detail-awaiting')).toHaveText(
+      const adminPage = await adminContext.newPage();
+      await signIn(adminPage, adminAccount.email, adminAccount.password);
+      await adminPage.goto(`/admin/markets/${market.id}`);
+      await expect(adminPage.getByTestId('market-detail-awaiting')).toHaveText(
         copy.adminMarketAwaitingResolution,
       );
-      // No 무효 button on the closed market: the admin void and its cost refund are gone (#125,
-      // N03 §6) — 무효 is a judgement's result (#173 item 4) — and no one-admin 판정 (#152).
-      await expect(firstPage.getByTestId('market-void')).toHaveCount(0);
-      await expect(firstPage.getByTestId('market-resolve')).toHaveCount(0);
       // No settlement step exists before the result is confirmed, so the panel is not drawn.
-      await expect(firstPage.getByTestId('market-settlement-steps')).toHaveCount(0);
-      await expect(firstPage.getByTestId('market-judgement')).toHaveAttribute(
+      await expect(adminPage.getByTestId('market-settlement-steps')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-judgement')).toHaveAttribute(
         'data-status',
         'closed',
       );
 
-      await letToastsGo(firstPage);
-      await firstPage.getByTestId('market-judgement-register').click();
-      const form = firstPage.getByTestId('market-judgement-form');
+      await letToastsGo(adminPage);
+      await adminPage.getByTestId('market-judgement-register').click();
+      const form = adminPage.getByTestId('market-judgement-form');
       await form.getByTestId('market-judgement-result-yes').click();
       await form.getByTestId('market-judgement-source-0').click();
       await form.getByTestId('market-judgement-link-0').fill(link);
@@ -254,26 +246,22 @@ test.describe('정산', () => {
       await form.getByTestId('market-judgement-description').fill(description);
       await expect(form.getByTestId('market-judgement-submit')).toBeDisabled();
       await form.getByTestId('market-judgement-confirm-conflict').click();
-      const registered = nextWrite(firstPage, market.id, '/judgements');
+      const registered = nextWrite(adminPage, market.id, '/judgements');
       await form.getByTestId('market-judgement-submit').click();
       await registered;
-      await expect(firstPage.getByText(copy.adminMarketJudgementRegistered)).toBeVisible();
+      await expect(adminPage.getByText(copy.adminMarketJudgementRegistered)).toBeVisible();
       // Registered, nothing changed: the market is CLOSED and the reader's badge with it.
-      await expect(firstPage.getByTestId('market-judgement-pending-result')).toHaveText(copy.yes);
-      await expect(firstPage.getByTestId('market-detail-status')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-pending-result')).toHaveText(copy.yes);
+      await expect(adminPage.getByTestId('market-detail-status')).toHaveText(
         copy.marketStatusClosed,
       );
       await expect(badge).toHaveText(copy.marketStatusClosed);
 
-      // --- 승인 by the second seed admin on their own screen: before the scheduled judgement
-      // (days out, helpers.ts `timesFor`), so the dialog asks to confirm the NO condition's event
-      // deadline.
-      const secondPage = await secondContext.newPage();
-      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
-      await secondPage.goto(`/admin/markets/${market.id}`);
-      await letToastsGo(secondPage);
-      await secondPage.getByTestId('market-judgement-approve').click();
-      const dialog = secondPage.getByTestId('market-judgement-approve-dialog');
+      // --- 승인 by the same admin, on the same panel: before the scheduled judgement (days out,
+      // helpers.ts `timesFor`), so the dialog asks to confirm the NO condition's event deadline.
+      await letToastsGo(adminPage);
+      await adminPage.getByTestId('market-judgement-approve').click();
+      const dialog = adminPage.getByTestId('market-judgement-approve-dialog');
       const confirm = dialog.getByTestId('market-judgement-approve-dialog-confirm');
       await expect(dialog.getByTestId('market-judgement-approve-deadline')).toBeVisible();
       await dialog.getByTestId('market-judgement-approve-reason').fill(approval);
@@ -283,8 +271,8 @@ test.describe('정산', () => {
       await dialog.getByTestId('market-judgement-approve-confirm-conflict').click();
       await expect(confirm).toBeEnabled();
       await confirm.click();
-      await expect(secondPage.getByText(copy.adminMarketJudgementApproved)).toBeVisible();
-      await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
+      await expect(adminPage.getByText(copy.adminMarketJudgementApproved)).toBeVisible();
+      await expect(adminPage.getByTestId('market-detail-status')).toHaveText(
         copy.marketStatusProvisional,
       );
 
@@ -296,12 +284,12 @@ test.describe('정산', () => {
       expect(await documentSurvived(page), page.url()).toBe(true);
 
       // --- 지급 완료 once the dispute deadline has passed and the worker has confirmed and settled
-      // — on the document that was there before the admins pressed anything. Only the final state:
+      // — on the document that was there before the admin pressed anything. Only the final state:
       // the 결과 확정 and 지급 중 in between last as long as the worker takes (the file comment).
       const judged = await adminMarketOf(admin, market.id);
       expect(judged.status).toBe('provisional');
       expect(judged.judgementVersion).toBe(1);
-      await expect(secondPage.getByTestId('market-judgement-current-deadline')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-current-deadline')).toHaveText(
         formatKst(judged.disputeDeadline ?? ''),
       );
       await expect(badge).toHaveText(copy.marketStatusSettled, {
@@ -321,37 +309,29 @@ test.describe('정산', () => {
       // --- the approver's detail, left open, follows by itself — read again at the deadline and
       // every 5 s after it (#152), then the settlement's re-reads: 지급 완료, the one step 완료,
       // nothing waiting, the version the approval made, and when the result was confirmed.
-      await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
+      await expect(adminPage.getByTestId('market-detail-status')).toHaveText(
         copy.marketStatusSettled,
         { timeout: SETTLEMENT_WAIT_MS },
       );
-      await expect(secondPage.getByTestId('market-detail-awaiting')).toHaveCount(0);
-      await expect(secondPage.getByTestId('market-settlement-step-coin-status')).toHaveText(
+      await expect(adminPage.getByTestId('market-detail-awaiting')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-settlement-step-coin-status')).toHaveText(
         copy.settlementStepStatusDone,
       );
-      await expect(secondPage.getByTestId('market-detail-judgement-version')).toContainText(
+      await expect(adminPage.getByTestId('market-detail-judgement-version')).toContainText(
         `${copy.ruleVersionName}1`,
       );
-      await expect(secondPage.getByTestId('market-detail-resolved-at')).toBeVisible();
-      await expect(secondPage.getByTestId('market-judgement-current-deadline-note')).toHaveCount(0);
-      await expect(secondPage.getByTestId('market-judgement-current-badge')).toHaveText(copy.yes);
+      await expect(adminPage.getByTestId('market-detail-resolved-at')).toBeVisible();
+      await expect(adminPage.getByTestId('market-judgement-current-deadline-note')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-judgement-current-badge')).toHaveText(copy.yes);
     } finally {
       await leaveNoJudgement(admin, market.id);
-      await firstContext.close();
-      await secondContext.close();
+      await adminContext.close();
     }
 
-    // 정산된 시장은 결과만 남긴다. 공개 상세에는 이의 섹션도, 이의 기한(#175 — 잠정 결과 동안만
-    // 보인다)·판정 이의 제출 링크·정산 예정 행도 없다. 옛 문구 키는 함께 지워졌으므로 화면에 남은 글자를
-    // 직접 확인한다.
+    // 정산된 시장은 결과만 남긴다. 이의 기한과 판정 이의 제출 링크는 잠정 결과 동안만 보인다(#175).
     const notice = page.getByTestId('market-status-notice');
     await expect(notice.getByTestId('market-detail-result')).toHaveText(copy.yes);
-    await expect(page.getByTestId('dispute-section')).toHaveCount(0);
     await expect(notice).not.toContainText('이의');
-    // The default rules panel.
-    await expect(page.getByTestId(detailCopyTestId(page, 'market-rules'))).not.toContainText(
-      '정산 예정',
-    );
     // #189 기준 11: the detail the judgement walked through names no score, rank or Forecast.
     await expectNoExcludedText(page);
   });
@@ -418,8 +398,10 @@ test.describe('정산', () => {
         const beforeYes = await meOf(yesHolder);
         const beforeNo = await meOf(noHolder);
         await pauseMarket(admin, market.id);
-        await requestPauseDecision(admin, market.id, 'early_close', { reviewResult: 'judgeable' });
-        expect((await approvePauseDecisionAsReviewer(admin, market.id)).status).toBe('closed');
+        const early = await decidePause(admin, market.id, 'early_close', {
+          reviewResult: 'judgeable',
+        });
+        expect(early.status).toBe('closed');
         const judged = await judgeMarket(admin, market.id, result);
         const settled = await waitForSettled(admin, market.id);
         expect(settled.resolvedResult).toBe(result);
@@ -632,8 +614,8 @@ test.describe('정산', () => {
           await page.request.get(`/api/v1/markets/${market.id}`),
         );
         await selectDetailTab(page, 'timeline');
-        const record = page.getByTestId(detailCopyTestId(page, 'market-judging-record'));
-        const recordId = detailCopyTestId(page, 'market-judging-record');
+        const record = page.getByTestId('market-judging-record');
+        const recordId = 'market-judging-record';
         await expect(record).toContainText(copy.judgingResolvedAt);
         await expect(record).toContainText(copy.judgingSettledAt);
         await expect(page.getByTestId(`${recordId}-resolved-at-viewer-zone`)).toHaveText(
@@ -647,9 +629,7 @@ test.describe('정산', () => {
           // #189 기준 7 (N05 §3): the ended market reads its rules, its chart, its result and its
           // 토론 — the chart ends on '마지막' at the one fill, YES 30.
           await selectDetailTab(page, 'rules');
-          await expect(page.getByTestId(detailCopyTestId(page, 'market-rules'))).toContainText(
-            market.yesCondition,
-          );
+          await expect(page.getByTestId('market-rules')).toContainText(market.yesCondition);
           const chart = page.getByTestId('probability-chart');
           await expect(chart.getByTestId('probability-chart-dot')).toHaveCount(1);
           await expect(chart.getByTestId('probability-chart-svg')).toHaveAttribute(

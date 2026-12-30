@@ -143,6 +143,10 @@ describe.skipIf(!hasTestInfra)('repeated links (integration, #187)', () => {
     return admin;
   };
 
+  /** The recorded marks alone: the market's own fixtures record their preset. */
+  const reviewActions = () =>
+    t.db.select().from(schema.adminActions).where(eq(schema.adminActions.type, 'link_flag_review'));
+
   type Page<T> = { data: T[]; meta: { nextCursor: string | null } };
   const readList = (query: string, who: TestUser) =>
     t.app.inject({
@@ -808,7 +812,7 @@ describe.skipIf(!hasTestInfra)('repeated links (integration, #187)', () => {
       .where(eq(schema.postComments.id, gone.id));
     await t.db.update(schema.posts).set({ deletedAt }).where(eq(schema.posts.id, post.id));
     // As the worker's retention.purge leaves them once the 지운 글 원문 period has passed — the
-    // list's own (신고·제재 기록, from the flag) has not: the rows stay, emptied (migration 0044).
+    // list's own (신고·제재 기록, from the flag) has not: the rows stay, emptied.
     await t.db
       .update(schema.postComments)
       .set({ body: '', purgedAt })
@@ -950,7 +954,7 @@ describe.skipIf(!hasTestInfra)('repeated links (integration, #187)', () => {
     ]) {
       expect((await markGroup(group!, bad, admin)).statusCode).toBe(400);
     }
-    expect(await t.db.select().from(schema.adminActions)).toEqual([]);
+    expect(await reviewActions()).toEqual([]);
 
     const res = await markGroup(group!, { outcome: 'actioned', note: '  숨김 처리함  ' }, admin);
     expect(res.statusCode, res.body).toBe(201);
@@ -970,7 +974,7 @@ describe.skipIf(!hasTestInfra)('repeated links (integration, #187)', () => {
       },
     });
     // The record: who, when, the link, the rule, what came of it, the note, how many.
-    const [action] = await t.db.select().from(schema.adminActions);
+    const [action] = await reviewActions();
     expect(action).toMatchObject({
       id: marked.review!.id,
       adminId: admin.id,
@@ -1000,7 +1004,7 @@ describe.skipIf(!hasTestInfra)('repeated links (integration, #187)', () => {
     expect(page.json<{ data: { state: string } }>().data.state).toBe('published');
     // Marked again: nothing left to mark, nothing written.
     expect((await markGroup(group!, { outcome: 'no_issue' }, admin)).statusCode).toBe(404);
-    expect(await t.db.select().from(schema.adminActions)).toHaveLength(1);
+    expect(await reviewActions()).toHaveLength(1);
 
     // A fourth use joins the link and rule as a new, unmarked entry: back on the default list, by
     // itself; the mark keeps its three.
@@ -1081,7 +1085,7 @@ describe.skipIf(!hasTestInfra)('repeated links (integration, #187)', () => {
     expect(adminLinkFlagGroupSchema.parse(res.json<{ data: unknown }>().data).review?.note).toBe(
       null,
     );
-    const [action] = await t.db.select().from(schema.adminActions);
+    const [action] = await reviewActions();
     expect(action!.payload).toMatchObject({ outcome: 'no_issue', note: null });
     expect((await readGroups(admin, 'reviewed')).map((row) => row.review?.note)).toEqual([null]);
   });
@@ -1106,7 +1110,7 @@ describe.skipIf(!hasTestInfra)('repeated links (integration, #187)', () => {
     }>().error;
     expect(error.code).toBe('FORBIDDEN');
     expect(error.details?.[0]?.path).toEqual(['expectedAccountId']);
-    expect(await t.db.select().from(schema.adminActions)).toEqual([]);
+    expect(await reviewActions()).toEqual([]);
     expect((await t.db.select().from(schema.linkFlags)).map((row) => row.reviewActionId)).toEqual([
       null,
       null,
@@ -1132,9 +1136,7 @@ describe.skipIf(!hasTestInfra)('repeated links (integration, #187)', () => {
       other,
     );
     expect(own.statusCode, own.body).toBe(201);
-    expect((await t.db.select().from(schema.adminActions)).map((row) => row.adminId)).toEqual([
-      other.id,
-    ]);
+    expect((await reviewActions()).map((row) => row.adminId)).toEqual([other.id]);
   });
 
   it('marks a group once when two operators mark it at once: the second waits for the first and finds nothing left', async () => {
@@ -1186,7 +1188,7 @@ describe.skipIf(!hasTestInfra)('repeated links (integration, #187)', () => {
     }
     const res = await answer;
     expect(res.statusCode, res.body).toBe(404);
-    expect((await t.db.select().from(schema.adminActions)).map((row) => row.id)).toEqual([first]);
+    expect((await reviewActions()).map((row) => row.id)).toEqual([first]);
     expect((await t.db.select().from(schema.linkFlags)).map((row) => row.reviewActionId)).toEqual([
       first,
       first,
@@ -1206,7 +1208,7 @@ describe.skipIf(!hasTestInfra)('repeated links (integration, #187)', () => {
       markGroup(group!, { outcome: 'actioned' }, second),
     ]);
     expect(answers.map((res) => res.statusCode).sort()).toEqual([201, 404]);
-    expect(await t.db.select().from(schema.adminActions)).toHaveLength(1);
+    expect(await reviewActions()).toHaveLength(1);
     expect(
       new Set((await t.db.select().from(schema.linkFlags)).map((row) => row.reviewActionId)).size,
     ).toBe(1);

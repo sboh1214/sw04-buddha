@@ -4,6 +4,7 @@ import { Alert, Badge, Button, Card, HStack, Heading, Stack, Text } from '@chakr
 import { formatCoin, parseCoinAmount } from '@buddha/shared';
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { copy } from '@/copy';
+import { useJudgingBlocked } from '@/hooks/use-market-conflicts';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { type AdminMarket } from '@/lib/api';
 import { nicknameShown } from '@/lib/account-closure';
@@ -19,6 +20,7 @@ import {
   countText,
   showsJudgementCompensationPanel,
 } from '@/lib/market-judgement-compensation';
+import { JudgingBlocked } from './market-conflict-panel';
 import { JudgementCompensationDialog } from './market-judgement-compensation-dialogs';
 import { JudgementCompensationRecipients } from './market-judgement-compensation-recipients';
 
@@ -40,6 +42,7 @@ const coinText = (amount: string) => formatCoin(parseCoinAmount(amount));
 export function MarketJudgementCompensationPanel({ market }: { market: AdminMarket }) {
   const operatorId = useOperatorId();
   const [action, setAction] = useHeldForOperator<CompensationAction>();
+  const blocked = useJudgingBlocked(market.id);
   const heading = useRef<HTMLHeadingElement>(null);
   const closed = useRef<{ market: AdminMarket } | null>(null);
   useEffect(() => {
@@ -57,6 +60,7 @@ export function MarketJudgementCompensationPanel({ market }: { market: AdminMark
       <MarketJudgementCompensationBody
         market={market}
         operatorId={operatorId}
+        blocked={blocked}
         onOpen={setAction}
         headingRef={heading}
       />
@@ -77,16 +81,18 @@ export function MarketJudgementCompensationPanel({ market }: { market: AdminMark
 /**
  * The panel as drawn for `operatorId` (undefined until `GET /me` answers), the market's confirmed
  * incident's compensation:
+ * - for an admin with an interest in the market (`blocked`, #143), while a request can be made or
+ *   waits, that they may not judge it: 보상 요청 and 보상 승인 are off;
  * - the held line while the market is ledger-held (#93: nothing is asked or approved then);
  * - what a request would list now (`preview`: the count, the total, how many are closed and how
  *   many need a ledger check) until one is paid;
  * - 보상 요청, off with the note why while none is taken (a hold, one waiting, none owed), gone
  *   once one is paid (144-2);
  * - the waiting request: its count and total, the members' reason (144-12), the internal reason,
- *   who asked and when. Its requester sees no 보상 승인 or 보상 반려 — another admin decides it
- *   (#171) — and alone may retract it. For anyone else both are drawn: 보상 승인 off with the note
- *   why for the paid version's registrant (144-4), on a held market, and while an account needs a
- *   ledger check (144-16, the whole approval); 보상 반려 always on (a 정리 목적의 반려);
+ *   who asked and when. 보상 승인 for any admin, its requester included,
+ *   off on a held market and, with the note why, while an account needs a ledger check (144-16, the
+ *   whole approval); beside it its requester has 철회 and anyone else 보상 반려, always on (a 정리
+ *   목적의 반려);
  * - the payout: who approved it and when, how many accounts were paid how much, how many closed;
  * - 대상 계정 보기: the per-account list (`JudgementCompensationRecipients`);
  * - the log of every request, the newest first, and how each ended.
@@ -94,11 +100,14 @@ export function MarketJudgementCompensationPanel({ market }: { market: AdminMark
 export function MarketJudgementCompensationBody({
   market,
   operatorId,
+  blocked = false,
   onOpen,
   headingRef,
 }: {
   market: AdminMarket;
   operatorId: string | undefined;
+  /** The admin on screen has an interest in the market (#143) and may not judge it. */
+  blocked?: boolean;
   onOpen: (action: CompensationAction) => void;
   headingRef?: RefObject<HTMLHeadingElement | null>;
 }) {
@@ -128,6 +137,9 @@ export function MarketJudgementCompensationBody({
           <Text fontSize="sm" color="fg.muted">
             {copy.adminMarketJudgementCompensationIntro}
           </Text>
+          {blocked && (unrequestable === null || compensation.pending !== null) && (
+            <JudgingBlocked testId="market-judgement-compensation-blocked" />
+          )}
           {compensation.held && (
             <Note testId="market-judgement-compensation-held">
               {copy.adminMarketJudgementCompensationHeld}
@@ -138,7 +150,7 @@ export function MarketJudgementCompensationBody({
             <Stack gap="2" align="flex-start">
               <Button
                 size="sm"
-                disabled={operatorId === undefined || unrequestable !== null}
+                disabled={operatorId === undefined || blocked || unrequestable !== null}
                 onClick={() => onOpen('request')}
                 data-testid="market-judgement-compensation-request"
               >
@@ -157,7 +169,12 @@ export function MarketJudgementCompensationBody({
             </Stack>
           )}
           {compensation.pending !== null && (
-            <PendingRequest market={market} operatorId={operatorId} onOpen={onOpen} />
+            <PendingRequest
+              market={market}
+              operatorId={operatorId}
+              blocked={blocked}
+              onOpen={onOpen}
+            />
           )}
           <PaidCompensation compensation={compensation} />
           <Stack gap="2" align="flex-start">
@@ -236,10 +253,12 @@ function Preview({ compensation }: { compensation: CompensationState }) {
 function PendingRequest({
   market,
   operatorId,
+  blocked,
   onOpen,
 }: {
   market: AdminMarket;
   operatorId: string | undefined;
+  blocked: boolean;
   onOpen: (action: CompensationAction) => void;
 }) {
   const compensation = market.judgementIncident.compensation;
@@ -247,7 +266,7 @@ function PendingRequest({
   if (pending === null) return null;
   const approve = compensationReviewUnavailable(market, 'approve', operatorId);
   const reject = compensationReviewUnavailable(market, 'reject', operatorId);
-  const own = approve === 'own';
+  const own = pending.requestedBy.id === operatorId;
   const blockedCount = compensation?.preview?.blockedCount ?? 0;
   const at = 'market-judgement-compensation-pending';
   return (
@@ -276,22 +295,21 @@ function PendingRequest({
           {nicknameShown(pending.requestedBy.nickname)} · {formatKst(pending.requestedAt)}
         </Line>
       </Stack>
-      {own && (
-        <Note testId="market-judgement-compensation-own-note">
-          {copy.adminMarketJudgementCompensationOwnNote}
-        </Note>
-      )}
-      {approve === 'registrant' && (
-        <Note testId="market-judgement-compensation-registrant-note">
-          {copy.adminMarketJudgementCompensationRegistrantNote}
-        </Note>
-      )}
       {approve === 'blocked' && (
         <Note testId="market-judgement-compensation-blocked-note">
           {countText(copy.adminMarketJudgementCompensationBlockedNote, blockedCount)}
         </Note>
       )}
       <HStack gap="2" flexWrap="wrap">
+        <Button
+          size="sm"
+          disabled={operatorId === undefined || blocked || approve !== null}
+          onClick={() => onOpen('approve')}
+          data-testid="market-judgement-compensation-approve"
+          data-unavailable={approve ?? undefined}
+        >
+          {copy.adminMarketJudgementCompensationApprove}
+        </Button>
         {own ? (
           <Button
             size="sm"
@@ -303,26 +321,15 @@ function PendingRequest({
             {copy.adminMarketJudgementCompensationRetract}
           </Button>
         ) : (
-          <>
-            <Button
-              size="sm"
-              disabled={operatorId === undefined || approve !== null}
-              onClick={() => onOpen('approve')}
-              data-testid="market-judgement-compensation-approve"
-              data-unavailable={approve ?? undefined}
-            >
-              {copy.adminMarketJudgementCompensationApprove}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={operatorId === undefined || reject !== null}
-              onClick={() => onOpen('reject')}
-              data-testid="market-judgement-compensation-reject"
-            >
-              {copy.adminMarketJudgementCompensationReject}
-            </Button>
-          </>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={operatorId === undefined || reject !== null}
+            onClick={() => onOpen('reject')}
+            data-testid="market-judgement-compensation-reject"
+          >
+            {copy.adminMarketJudgementCompensationReject}
+          </Button>
         )}
       </HStack>
     </Stack>

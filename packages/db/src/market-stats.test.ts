@@ -113,7 +113,7 @@ describe.skipIf(!hasTestDb())('market statistics (#121, docker test profile)', (
       const last = done.fills.at(-1)!;
       expect(done.stats).toMatchObject({
         ...(await stats(done.order.marketId)),
-        fillId: last.idText ?? String(last.id),
+        fillId: last.idText,
         quantity: last.qty,
       });
     }
@@ -282,8 +282,10 @@ describe.skipIf(!hasTestDb())('market statistics (#121, docker test profile)', (
       );
       const done = await order(await member(), m, 'NO', 'buy', 'ioc', 50, 3);
       const ids = ['9007199254740992', '9007199254740993'];
-      expect(done.fills.map((fill) => publicFill(fill).id)).toEqual(ids);
-      expect(done.fills.map((fill) => marketTradeEvent(m, fill).fillId)).toEqual(ids);
+      expect(done.fills.map((fill) => publicFill({ ...fill, id: fill.idText }).id)).toEqual(ids);
+      expect(
+        done.fills.map((fill) => marketTradeEvent(m, { ...fill, id: fill.idText }).fillId),
+      ).toEqual(ids);
       expect(marketTickEvent(m, done.stats!)).toMatchObject({
         fillId: ids[1],
         quantity: 2,
@@ -323,31 +325,27 @@ describe.skipIf(!hasTestDb())('market statistics (#121, docker test profile)', (
       const m = await riskMarket();
       const mm = await fundMarketMakerFunds(t.db, m, 1_000n);
       const a = await member();
-      // The bot resting, a member coming in.
-      await order(mm, m, 'NO', 'buy', 'gtc', 40, 2);
+      await order(mm, m, 'NO', 'buy', 'gtc', 40, 3);
       const first = await order(a, m, 'YES', 'buy', 'ioc', 65, 1);
       expect(await stats(m)).toMatchObject({ lastPrice: 60, volumeCoin: 60n, traderCount: 1 });
       await expectSound(first);
-      // The bot coming in against a member's bid (already a participant), then a new member's.
-      await order(a, m, 'YES', 'buy', 'gtc', 55, 1);
-      const second = await order(mm, m, 'NO', 'buy', 'ioc', 45, 1);
-      expect(second.fills.map((f) => [f.kind, f.yesPriceCoin, f.incomingAccountType])).toEqual([
-        ['pair_mint', 55, 'market_maker'],
+      // The member already is a participant; then a new one.
+      const second = await order(a, m, 'YES', 'buy', 'ioc', 65, 1);
+      expect(second.fills.map((f) => [f.kind, f.yesPriceCoin, f.restingAccountType])).toEqual([
+        ['pair_mint', 60, 'market_maker'],
       ]);
       expect(await stats(m)).toMatchObject({
-        lastPrice: 55,
-        volumeCoin: 60n + 45n,
+        lastPrice: 60,
+        volumeCoin: 60n * 2n,
         tradeCount: 2,
         traderCount: 1,
       });
       await expectSound(second);
-      const b = await member();
-      await order(b, m, 'YES', 'buy', 'gtc', 52, 1);
-      const third = await order(mm, m, 'NO', 'buy', 'ioc', 48, 1);
+      const third = await order(await member(), m, 'YES', 'buy', 'ioc', 65, 1);
       expect(await stats(m)).toEqual({
-        lastPrice: 52,
+        lastPrice: 60,
         lastFillAt: third.fills[0]!.createdAt,
-        volumeCoin: 60n + 45n + 48n,
+        volumeCoin: 60n * 3n,
         tradeCount: 3,
         traderCount: 2,
       });
@@ -467,6 +465,7 @@ describe.skipIf(!hasTestDb())('market statistics (#121, docker test profile)', (
           actorId: adminId,
           reason: 'basis_change',
           note: '시험',
+          nextNoticeAt: new Date(Date.now() + 3_600_000),
           resultPublishedAt: null,
         });
         expect(done.paused).toBe(true);

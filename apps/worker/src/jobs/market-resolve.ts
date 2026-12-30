@@ -127,8 +127,8 @@ export async function resolveMarket(
  * a slot of the batch.
  *
  * Earliest deadline first, at most MARKET_SCAN_BATCH_MAX per run; the next run a minute later
- * drains what is left. `markets_provisional_dispute_deadline_idx` (migration 0055) serves the list
- * — the PROVISIONAL markets by deadline — `market_disputes_holding_idx` (0056) the disputes'
+ * drains what is left. `markets_provisional_dispute_deadline_idx` serves the list
+ * — the PROVISIONAL markets by deadline — `market_disputes_holding_idx` the disputes'
  * hold, and an index of `approval_requests` the waiting corrections' (#176); the schema test reads
  * this query's plan. The candidate list is a plain read; `resolveMarket` re-checks everything
  * under the lock, so a market confirmed or held between the read and its turn counts as skipped.

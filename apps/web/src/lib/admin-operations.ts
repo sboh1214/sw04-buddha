@@ -22,8 +22,9 @@ import { formatKst } from './datetime';
 
 /**
  * 운영 대기열 (#145 part 1, ADR-0163): `/admin/operations`, one list per screen picked by `?list=`
- * — 마감 예정 (145-1, its window by `?within=`), 판정 대기·지연 (145-2, '지연만' by `?filter=`) and 정산
- * 실패 with 처리 멈춤 and 봇 자금 회수 실패 (145-4, 145-8, 145-15) — the words each list draws, where
+ * — 마감 예정 (145-1, its window by `?within=`), 판정 대기·지연 (145-2, '지연만' by `?filter=`), 판정
+ * 승인 대기 (#152), 판정 오류 사건 검토 대기 (#144), 규칙 보충 승인 대기 (#80) and 정산 실패 with 처리
+ * 멈춤 and 봇 자금 회수 실패 (145-4, 145-8, 145-15) — the words each list draws, where
  * each row links, and what a refused 정산 다시 시도 says (145-7, 145-14). Admin-only
  * (excluded-features.test.ts): the payout's attempts and error and the recall's are no member's
  * (the PRIVATE_DATA item `operation-records`, #171 AC 8).
@@ -31,12 +32,19 @@ import { formatKst } from './datetime';
 
 export const ADMIN_OPERATIONS_PATH = '/admin/operations' satisfies Route;
 
-/** The three lists, in tab order. 마감 예정 is the default (the bare path). */
-export const ADMIN_OPERATIONS_LISTS = ['closing', 'judgements', 'failures'] as const;
+/** The lists, in tab order. 마감 예정 is the default (the bare path). */
+export const ADMIN_OPERATIONS_LISTS = [
+  'closing',
+  'judgements',
+  'approvals',
+  'incidents',
+  'supplements',
+  'failures',
+] as const;
 export type AdminOperationsList = (typeof ADMIN_OPERATIONS_LISTS)[number];
 
 /** The query parameters naming the list, 마감 예정's window and 판정 대기·지연's filter. */
-export const ADMIN_OPERATIONS_PARAMS = {
+const ADMIN_OPERATIONS_PARAMS = {
   list: 'list',
   within: 'within',
   filter: 'filter',
@@ -111,6 +119,12 @@ export const ADMIN_OPERATIONS_LIST_TEXT: Readonly<
 > = {
   closing: { label: copy.adminOperationsClosing, empty: copy.adminOperationsClosingEmpty },
   judgements: { label: copy.adminOperationsJudgements, empty: copy.adminOperationsJudgementsEmpty },
+  approvals: { label: copy.adminMarketJudgements, empty: copy.adminMarketJudgementsEmpty },
+  incidents: {
+    label: copy.adminMarketJudgementIncidents,
+    empty: copy.adminMarketJudgementIncidentsEmpty,
+  },
+  supplements: { label: copy.adminMarketSupplements, empty: copy.adminMarketSupplementsEmpty },
   failures: { label: copy.adminOperationsFailures, empty: copy.adminOperationsFailuresEmpty },
 };
 
@@ -188,9 +202,8 @@ export function noDelayRecordText(row: Pick<AdminAwaitingJudgementMarket, 'statu
 }
 
 /**
- * The 장기 지연 기한 a row shows: a CLOSED row's (145-17 "거래 마감 시장만"), null when it has none
- * (no scheduled judgement or no 장기 지연 days, a pre-#22 market). The instant is the API's
- * `longDelayDeadline` — one function's, ADR-0098 13.
+ * The 장기 지연 기한 a row shows: a CLOSED row's (145-17 "거래 마감 시장만"), null on a PROVISIONAL
+ * one. The instant is the API's `longDelayDeadline` — one function's, ADR-0098 13.
  */
 export function shownLongDelayDeadline(
   row: Pick<AdminAwaitingJudgementMarket, 'status' | 'longDelayDeadline'>,
@@ -199,19 +212,6 @@ export function shownLongDelayDeadline(
 }
 
 // ---- links --------------------------------------------------------------------------
-
-/**
- * The id the 판정 승인 대기 section of `/admin/markets/reviews` carries: the section is rendered on
- * the server, so the browser scrolls to it at load; the lists above it draw after a skeleton and
- * move it, so the page scrolls to it again once they have (`ReviewsHashScroll`).
- */
-export const MARKET_JUDGEMENTS_ANCHOR = 'market-judgements';
-
-/**
- * The id the 판정 오류 사건 검토 대기 section of `/admin/markets/reviews` carries (#144, ADR-0165),
- * scrolled to again once the lists above it have drawn (`ReviewsHashScroll`), as the one above.
- */
-export const MARKET_JUDGEMENT_INCIDENTS_ANCHOR = 'market-judgement-incidents';
 
 /**
  * The id the market maker panel's 시장 자금 회수 block carries (145-8 "회수 칸으로 연결만"). The admin
@@ -224,9 +224,13 @@ export const MARKET_MAKER_RECALL_ANCHOR = 'market-maker-recall';
 export const MARKET_PAUSE_ANCHOR = 'market-pause';
 export const MARKET_JUDGEMENT_ANCHOR = 'market-judgement';
 
+/** The 규칙 보충 panel, where a 규칙 보충 승인 대기 row leads: the old and new texts are there. */
+export const MARKET_SUPPLEMENT_ANCHOR = 'market-supplement';
+
 export function adminMarketIssuePath(
   id: string,
-  anchor: typeof MARKET_PAUSE_ANCHOR | typeof MARKET_JUDGEMENT_ANCHOR,
+  anchor:
+    typeof MARKET_PAUSE_ANCHOR | typeof MARKET_JUDGEMENT_ANCHOR | typeof MARKET_SUPPLEMENT_ANCHOR,
 ): Route {
   return `${adminMarketPath(id)}#${anchor}` as Route;
 }
@@ -237,10 +241,6 @@ export function adminMarketIssuePath(
  * note) — rather than under it, as MY 설정's anchors do.
  */
 export const ANCHOR_SCROLL_MARGIN_TOP = '20';
-
-/** 판정 승인 대기 on 검수 대기, where a registration or a correction is approved (145-2). */
-export const ADMIN_JUDGEMENT_APPROVALS_PATH =
-  `/admin/markets/reviews#${MARKET_JUDGEMENTS_ANCHOR}` as Route;
 
 /** 이의 접수, its 검토 대기 half. */
 export const ADMIN_DISPUTES_QUEUE_PATH = '/admin/disputes' satisfies Route;
@@ -259,8 +259,8 @@ export function adminMarketRecallPath(id: string): Route {
 }
 
 /**
- * Where a 판정 대기·지연 row leads besides its detail: 판정 승인 대기 while a registration or a
- * correction waits for another admin (a correction is a `market_judgement` request too), and
+ * Where a 판정 대기·지연 row leads besides its detail: the market's 판정 panel while a registration
+ * or a correction waits for its approval (a correction is a `market_judgement` request too), and
  * 이의 접수 while a dispute holds the 잠정 결과.
  */
 export function judgementRowLinks(

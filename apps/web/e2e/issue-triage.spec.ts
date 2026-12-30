@@ -33,7 +33,6 @@ test.describe('이슈 검토 (#439)', () => {
       expectedAccountId,
       name: '공개 자료 ' + domain,
       kind: 'official',
-      method: 'rss',
       feedUrl: 'https://' + domain + '/original.xml',
       categoryId: null,
       nightCollection: false,

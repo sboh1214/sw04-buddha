@@ -40,7 +40,6 @@ import {
   type QuoteTerms,
 } from './order-book.js';
 import {
-  intakeMarketGate,
   marketRejectReason,
   marketTradingRejectReason,
   orderEndState,
@@ -95,11 +94,7 @@ const quoted = (
   overrides: Partial<QuoteTerms> = {},
   market: MarketTradingFacts = OPEN,
   owner: OrderOwner | null = null,
-): OrderQuoteFigures => {
-  const answer = quoteOrder(book, market, terms(overrides), owner);
-  if (answer.kind !== 'quoted') throw new Error(`expected a quote, got ${answer.kind}`);
-  return answer.figures;
-};
+): OrderQuoteFigures => quoteOrder(book, market, terms(overrides), owner);
 
 describe('the public book (#177 4항, N01 §4)', () => {
   it('shows a NO buy 40×10 as a NO bid and a YES ask at 60, and 10 can fill from it', () => {
@@ -330,12 +325,12 @@ describe('quoteOrder (#177 2·3·10·12항, ADR-0111 결정 8)', () => {
       status: 'open',
       stop: 'no_quote',
     });
-    // A GTC order uses no width: a market with none quotes it.
+    // A GTC order uses no width: its own limit is the one it matches with.
     expect(
       quoted(
         book,
         { timeInForce: 'gtc', limitPriceCoin: 99, qty: 1 },
-        { ...CLOCK, status: 'open', widthTicks: null },
+        { ...CLOCK, status: 'open', widthTicks: 1 },
       ),
     ).toMatchObject({ protectedLimitPriceCoin: 99, filledQty: 1 });
     expect(() => quoteOrder(book, OPEN, terms({ timeInForce: 'gtc' }), null)).toThrow(RangeError);
@@ -350,30 +345,20 @@ describe('quoteOrder (#177 2·3·10·12항, ADR-0111 결정 8)', () => {
         continue;
       }
       if (status === 'open') continue;
-      for (const widthTicks of [10, null]) {
-        expect(
-          quoteOrder(
-            book,
-            { ...CLOCK, status, widthTicks },
-            terms({ qty: 4, limitPriceCoin: 62 }),
-            null,
-          ),
-        ).toEqual({
-          kind: 'quoted',
-          figures: {
-            protectedLimitPriceCoin: 62,
-            filledQty: 0,
-            filledAmountCoin: 0n,
-            remainingQty: 4,
-            unspentCoin: null,
-            maxSpendCoin: null,
-            stop: null,
-            status: 'rejected',
-            rejectReason: marketRejectReason(status),
-            cancelReason: null,
-          },
-        });
-      }
+      expect(
+        quoted(book, { qty: 4, limitPriceCoin: 62 }, { ...CLOCK, status, widthTicks: 10 }),
+      ).toEqual({
+        protectedLimitPriceCoin: 62,
+        filledQty: 0,
+        filledAmountCoin: 0n,
+        remainingQty: 4,
+        unspentCoin: null,
+        maxSpendCoin: null,
+        stop: null,
+        status: 'rejected',
+        rejectReason: marketRejectReason(status),
+        cancelReason: null,
+      });
       expect(
         quoted(book, { qty: null, budgetCoin: 80n }, { ...CLOCK, status, widthTicks: 10 }),
       ).toMatchObject({
@@ -382,15 +367,6 @@ describe('quoteOrder (#177 2·3·10·12항, ADR-0111 결정 8)', () => {
         unspentCoin: 80n,
       });
     }
-  });
-
-  it('answers an immediate order on a market with no width `closed`, as the intake does', () => {
-    const noWidth = { ...CLOCK, status: 'open', widthTicks: null } as const;
-    expect(quoteOrder(book, noWidth, terms(), null)).toEqual({
-      kind: 'closed',
-      why: 'price_protection',
-    });
-    expect(quoteOrder(book, noWidth, terms({ side: 'sell' }), null).kind).toBe('closed');
   });
 
   it('skips the self-trade check with no owner, and stops at the owner’s own order with one', () => {
@@ -467,7 +443,6 @@ describe('marketTradingRejectReason (#179, #120)', () => {
   it('refuses an OPEN market under a persistent reconciliation hold', () => {
     const held = { ...facts('open', -1), ledgerHeld: true };
     expect(marketTradingRejectReason(held)).toBe('paused');
-    expect(intakeMarketGate(held, 'gtc')).toEqual({ kind: 'reject', reason: 'paused' });
     expect(marketTradingRejectReason({ ...facts('open', 0), ledgerHeld: true })).toBe('closed');
   });
 
@@ -488,45 +463,8 @@ describe('marketTradingRejectReason (#179, #120)', () => {
   });
 });
 
-describe('intakeMarketGate (ADR-0112 결정 4 steps 4–5)', () => {
-  it('rejects a market not OPEN first, then closes an immediate order on one with no width', () => {
-    for (const status of MARKET_STATUSES) {
-      if (status === 'draft' || status === 'review') {
-        expect(() => intakeMarketGate({ ...CLOCK, status, widthTicks: 5 }, 'gtc')).toThrow(
-          RangeError,
-        );
-        continue;
-      }
-      const reason = marketRejectReason(status);
-      for (const widthTicks of [5, null]) {
-        for (const timeInForce of TIME_IN_FORCES) {
-          const expected =
-            reason !== null
-              ? { kind: 'reject', reason }
-              : timeInForce === 'ioc' && widthTicks === null
-                ? { kind: 'closed', why: 'price_protection' }
-                : null;
-          expect(intakeMarketGate({ ...CLOCK, status, widthTicks }, timeInForce)).toEqual(expected);
-        }
-      }
-    }
-  });
-
-  it('rejects an OPEN market past its close_at before an immediate order meets no width', () => {
-    const past = { status: 'open', closeAt: CLOCK.closeAt, now: CLOCK.closeAt } as const;
-    for (const widthTicks of [5, null]) {
-      for (const timeInForce of TIME_IN_FORCES) {
-        expect(intakeMarketGate({ ...past, widthTicks }, timeInForce)).toEqual({
-          kind: 'reject',
-          reason: 'closed',
-        });
-      }
-    }
-  });
-});
-
 describe('planIntakeMatch (ADR-0112 결정 4 steps 6 and 8)', () => {
-  it('refuses terms no request can carry, and an immediate order with no width', () => {
+  it('refuses terms no request can carry, and an immediate order with a malformed width', () => {
     const base: OrderTerms = {
       outcome: 'YES',
       side: 'buy',
@@ -535,7 +473,7 @@ describe('planIntakeMatch (ADR-0112 결정 4 steps 6 and 8)', () => {
       qty: 1,
       budgetCoin: null,
     };
-    expect(() => planIntakeMatch([], base, null, null)).toThrow(RangeError);
+    expect(() => planIntakeMatch([], base, 0, null)).toThrow(RangeError);
     expect(() => planIntakeMatch([], { ...base, qty: null }, 5, null)).toThrow(RangeError);
     expect(() => planIntakeMatch([], { ...base, budgetCoin: 10n }, 5, null)).toThrow(RangeError);
     for (const bad of [
@@ -592,7 +530,7 @@ describe('sellableOf (#177 15항 매도 가능액)', () => {
     expect(own).toMatchObject({ filledQty: 0, stop: 'self_trade', rejectReason: 'self_trade' });
   });
 
-  it('quotes nothing with nothing unlocked or no width, and the market’s reason when not OPEN', () => {
+  it('quotes nothing with nothing unlocked, and the market’s reason when not OPEN', () => {
     expect(sellableOf(bids, OPEN, { outcome: 'NO', qty: 0, lockedQty: 0 }, A)).toEqual({
       outcome: 'NO',
       qty: 0,
@@ -601,14 +539,6 @@ describe('sellableOf (#177 15항 매도 가능액)', () => {
       quote: null,
     });
     expect(sellableOf(bids, OPEN, { outcome: 'YES', qty: 4, lockedQty: 4 }, A).quote).toBeNull();
-    expect(
-      sellableOf(
-        bids,
-        { ...CLOCK, status: 'open', widthTicks: null },
-        { outcome: 'YES', qty: 4, lockedQty: 0 },
-        A,
-      ).quote,
-    ).toBeNull();
     expect(
       sellableOf(
         bids,
@@ -651,7 +581,9 @@ describe('the public DTOs (#113)', () => {
 
   it('shows an OPEN market’s levels and an empty book with the reason otherwise', () => {
     const open = orderBookOf(marketId, OPEN, book);
-    expect(orderBookSchema.parse(open)).toEqual(open);
+    const read = { readStartedAt: '2026-11-01T00:00:00.000Z', asOf: '2026-11-01T00:00:00.001Z' };
+    expect(orderBookSchema.parse({ ...open, ...read })).toEqual({ ...open, ...read });
+    expect(orderBookSchema.safeParse(open).success).toBe(false);
     expect(open).toEqual({ marketId, marketRejectReason: null, contracts: bookDepth(book) });
     for (const status of ['scheduled', 'paused', 'closed', 'settled'] as MarketStatus[]) {
       expect(orderBookOf(marketId, { ...OPEN, status }, book)).toEqual({
@@ -663,12 +595,12 @@ describe('the public DTOs (#113)', () => {
     expect(() => orderBookOf(marketId, { ...OPEN, status: 'draft' }, book)).toThrow(RangeError);
   });
 
-  it('empties the book where the intake gate and the quote reject (ADR-0114 결정 2·3)', () => {
-    // One check, `marketTradingRejectReason`, for the book, the gate and the quote, all four taking
-    // one `MarketTradingFacts` — so each case below is one value handed to all four, and its
+  it('empties the book where the intake and the quote reject (ADR-0114 결정 2·3)', () => {
+    // One check, `marketTradingRejectReason`, for the book, the intake and the quote, all taking
+    // one `MarketTradingFacts` — so each case below is one value handed to all of them, and its
     // `close_at` and read clock (#120) are one fixture they all see. The OPEN markets at and past
     // their `close_at`, before the worker's transition, are ADR-0114 결과 5 '#120''s case: 'closed'
-    // in the book, the gate and the quote alike; 1 ms before it the market still trades.
+    // in the book and the quote alike; 1 ms before it the market still trades.
     const terms: QuoteTerms = {
       outcome: 'YES',
       side: 'buy',
@@ -680,45 +612,33 @@ describe('the public DTOs (#113)', () => {
     const closeAt = CLOCK.closeAt;
     const at = (ms: number) => ({ closeAt, now: new Date(closeAt.getTime() + ms) });
     const cases: MarketTradingFacts[] = [
-      ...MARKET_STATUSES.flatMap((status) =>
-        [5, null].map((widthTicks) => ({ ...CLOCK, status, widthTicks })),
-      ),
-      ...[0, 1, 60_000, -1].flatMap((ms) =>
-        [5, null].map((widthTicks) => ({ ...at(ms), status: 'open' as const, widthTicks })),
-      ),
+      ...MARKET_STATUSES.map((status) => ({ ...CLOCK, status, widthTicks: 5 })),
+      ...[0, 1, 60_000, -1].map((ms) => ({ ...at(ms), status: 'open' as const, widthTicks: 5 })),
       { ...at(60_000), status: 'paused', widthTicks: 5 },
       { ...at(60_000), status: 'scheduled', widthTicks: 5 },
     ];
     for (const facts of cases) {
       if (facts.status === 'draft' || facts.status === 'review') {
         expect(() => marketTradingRejectReason(facts)).toThrow(RangeError);
-        expect(() => intakeMarketGate(facts, 'gtc')).toThrow(RangeError);
         expect(() => orderBookOf(marketId, facts, book)).toThrow(RangeError);
         expect(() => quoteOrder(book, facts, terms, null)).toThrow(RangeError);
         continue;
       }
       const reason = marketTradingRejectReason(facts);
-      expect(intakeMarketGate(facts, 'gtc')).toEqual(
-        reason === null ? null : { kind: 'reject', reason },
-      );
       const shown = orderBookOf(marketId, facts, book);
       expect(shown.marketRejectReason).toBe(reason);
       expect(shown.contracts).toEqual(bookDepth(reason === null ? book : []));
       const quote = quoteOrder(book, facts, terms, null);
-      expect(quote.kind === 'quoted' && quote.figures.rejectReason).toBe(reason);
-      // An immediate order too: a market past its close rejects it before the width's `closed`.
+      expect(quote.rejectReason).toBe(reason);
+      // An immediate order too.
       const ioc = quoteOrder(book, facts, { ...terms, timeInForce: 'ioc' }, null);
-      if (reason !== null) {
-        expect(intakeMarketGate(facts, 'ioc')).toEqual({ kind: 'reject', reason });
-        expect(ioc.kind === 'quoted' && ioc.figures.rejectReason).toBe(reason);
-      }
+      if (reason !== null) expect(ioc.rejectReason).toBe(reason);
       const sellable = sellableOf(book, facts, { outcome: 'YES', qty: 3, lockedQty: 0 }, A);
       if (reason !== null) expect(sellable.quote?.rejectReason).toBe(reason);
     }
     // The OPEN cases at and past the close answer 'closed'; the one before it trades.
-    expect(cases.slice(-10).map(marketTradingRejectReason)).toEqual([
-      ...Array<string>(6).fill('closed'),
-      null,
+    expect(cases.slice(-6).map(marketTradingRejectReason)).toEqual([
+      ...Array<string>(3).fill('closed'),
       null,
       'paused',
       'not_open_yet',
@@ -835,7 +755,7 @@ const termsArb: fc.Arbitrary<QuoteTerms> = fc.oneof(
 );
 const widthArb = fc.integer({ min: 1, max: 98 });
 
-/** The intake's composition before #179 (db orders.ts): reference, limit, walk, end state. */
+/** The intake's composition step by step: reference, limit, walk, end state. */
 function intakeReference(
   book: readonly BookOrder[],
   t: OrderTerms,
@@ -849,7 +769,7 @@ function intakeReference(
     timeInForce: t.timeInForce,
     limitPriceCoin: t.limitPriceCoin,
     referencePriceCoin: referencePrice,
-    widthTicks: isIoc ? widthTicks : null,
+    widthTicks,
   });
   const incoming = (
     t.budgetCoin === null
@@ -938,9 +858,7 @@ describe('properties', () => {
     fc.assert(
       fc.property(bookArb, termsArb, widthArb, (book, t, widthTicks) => {
         const market = { ...CLOCK, status: 'open', widthTicks } as const;
-        const answer = quoteOrder(book, market, t, null);
-        if (answer.kind !== 'quoted') throw new Error('an OPEN market with a width quotes');
-        const figures = answer.figures;
+        const figures = quoteOrder(book, market, t, null);
         const limit = limitOf(t);
         const plan = planIntakeMatch(book, { ...t, limitPriceCoin: limit }, widthTicks, null);
         expect(figures).toEqual({
@@ -1037,7 +955,7 @@ describe('properties', () => {
             terms({ outcome, side: 'sell', qty: figures.unlockedQty }),
             owner,
           );
-          expect(own.kind === 'quoted' ? own.figures : null).toEqual(figures.quote);
+          expect(own).toEqual(figures.quote);
           expect(figures.quote!.filledQty).toBeLessThanOrEqual(figures.unlockedQty);
         },
       ),

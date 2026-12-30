@@ -45,9 +45,9 @@ import { useSession } from '@/lib/use-session';
  * switch and interest categories card — which each screen passes in, never the session's: in the
  * render between the session naming B and SessionCacheGuard's reset (an effect) the session
  * already says B while the screen still shows A's, and a body naming B would be taken with B's
- * cookie (PR #224 Codex review, ADR-0078 7-29). So the hooks here offer no account of their own. A
- * refusal as another account asks for the session again, so SessionCacheGuard puts the real
- * account on screen, as every owner write does.
+ * cookie (ADR-0078 7-29). So the hooks here offer no account of their own. A refusal as another
+ * account asks for the session again, so SessionCacheGuard puts the real account on screen, as
+ * every owner write does.
  *
  * The cache writer and the mutations' options are exported apart from their hooks: apps/web runs
  * vitest under `environment: 'node'` (use-onboarding.test.ts).
@@ -65,8 +65,8 @@ async function postNickname(body: SetOnboardingNicknameBody): Promise<Me> {
  * The interests step's answer from its screen: `keepalive`, as the skip sent as the account leaves
  * (`postInterestsLeft`). The page may go right after 저장 or 건너뛰기 — the tab closed or reloaded —
  * and while the answer is on its way leaving sends no skip (`createInterestsLeaveReport`), so the
- * answer itself must outlive the page, or neither it nor the skip would reach the server (PR #224
- * Codex review, ADR-0078 7-28).
+ * answer itself must outlive the page, or neither it nor the skip would reach the server (ADR-0078
+ * 7-28).
  */
 async function postInterestsStep(body: AnswerInterestsStepBody): Promise<Me> {
   return unwrap(await api.POST('/api/v1/me/onboarding/interests', { body, keepalive: true })).data;
@@ -278,7 +278,7 @@ function deadline(ms: number): { elapsed: Promise<void>; clear: () => void } {
  * filters. Another account's are not its own: the tab that switched accounts while one was on its
  * way keeps it in the mutation cache — SessionCacheGuard's `resetQueries` resets the queries, not
  * the mutations — and its answer, a request with the other account's body, answers nothing of this
- * account's step (PR #224 Codex review, ADR-0078 7-29).
+ * account's step (ADR-0078 7-29).
  */
 function stepAnswersOf(accountId: string): MutationFilters {
   return {
@@ -353,15 +353,14 @@ export interface InterestsLeaveReport {
  * it could turn the picks into a change — leaving sends the skip (`reportInterestsLeft`), once,
  * whichever way the account leaves. Another account's answer still on its way in this tab (the tab
  * switched accounts meanwhile) neither holds the skip back nor makes 로그아웃 wait: it answers that
- * other account's step, not this one's (PR #224 Codex review, ADR-0078 7-29). The screen reached
- * nothing to skip or finished the step (null), or its answer came before the stepper moved on:
- * nothing is sent, then or later. The answer on its way outlives the page (`keepalive`,
- * `postInterestsStep`); 로그아웃, which would end the session it needs, waits for it first (at most
- * `waitMs`, with the skip) and then sends the skip only if it did not answer the step — refused (a
- * category closed meanwhile) or lost — so the server ends with the picks, not a skip (PR #224 Codex
- * review, ADR-0078 7-28). A cache emptied under the stepper (after the sign-out) forgets an answer
- * in flight, and the skip then sent is refused (401) — it changes nothing. Plain, not a hook, so
- * the unit tests drive it under `environment: 'node'`.
+ * other account's step, not this one's (ADR-0078 7-29). The screen reached nothing to skip or
+ * finished the step (null), or its answer came before the stepper moved on: nothing is sent, then
+ * or later. The answer on its way outlives the page (`keepalive`, `postInterestsStep`); 로그아웃, which
+ * would end the session it needs, waits for it first (at most `waitMs`, with the skip) and then
+ * sends the skip only if it did not answer the step — refused (a category closed meanwhile) or lost
+ * — so the server ends with the picks, not a skip (ADR-0078 7-28). A cache emptied under the
+ * stepper (after the sign-out) forgets an answer in flight, and the skip then sent is refused (401)
+ * — it changes nothing. Plain, not a hook, so the unit tests drive it under `environment: 'node'`.
  */
 export function createInterestsLeaveReport(
   queryClient: QueryClient,
@@ -484,8 +483,7 @@ export function useAnswerInterestsStep() {
  * names the account the card shows — the `Me` it was drawn from (`InterestsFields`' `accountId`),
  * as the 소개 and nickname cards do — never the session's: in the render between the session
  * naming another account and SessionCacheGuard's reset, the session already says B while the card
- * still shows A's picks, and a save naming B would write A's picks to B (PR #224 Codex review,
- * ADR-0078 7-29).
+ * still shows A's picks, and a save naming B would write A's picks to B (ADR-0078 7-29).
  */
 export function useSetInterestCategories() {
   const { queryClient, refetchSession } = useWriteParts();

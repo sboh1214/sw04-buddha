@@ -25,7 +25,7 @@ import {
 } from '@/components/notifications/unread-count';
 import { ColorModeButton } from '@/components/ui/color-mode';
 import { copy } from '@/copy';
-import { useCategories } from '@/hooks/use-markets';
+import { useCategories } from '@/hooks/use-categories';
 import { useMe } from '@/hooks/use-me';
 import { useSearchBoxTurn } from '@/hooks/use-search-box';
 import { useRecordSearch } from '@/hooks/use-search-history';

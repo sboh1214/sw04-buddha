@@ -425,7 +425,7 @@ describe('a press', () => {
     // The press names the account whose likes the toggles drew, and every write of the reader's
     // state — the optimistic one, the answer, the rollback — goes into that account's entry: B's,
     // read after `['me']` turned to B (in place, or after SessionCacheGuard's reset), is left
-    // alone. One entry for both — the key before ADR-0091 — would carry A's press into B's toggle.
+    // alone. One entry for both would carry A's press into B's toggle.
     const queryClient = seeded();
     const others = () => queryClient.getQueryData<MyPostLikes>(myPostLikesKey(post, 'user-2'));
     queryClient.setQueryData<MyPostLikes>(myPostLikesKey(post, 'user-2'), {

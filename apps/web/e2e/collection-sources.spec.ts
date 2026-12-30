@@ -102,6 +102,9 @@ test.describe('허용 출처와 관심 키워드 (#434)', () => {
     const first = await idOf(domain);
     const state = page.getByTestId(`admin-source-state-${first}`);
     await expect(state).toHaveText(copy.adminCollectionNoFeedUrl);
+    await expect(page.getByTestId(`admin-source-run-${first}`)).toHaveText(
+      `${copy.adminSourceLastRun}: ${copy.adminSourceNeverRead}`,
+    );
     await expect(page.getByTestId(`admin-source-interval-${first}`)).toContainText('6시간마다');
     await expect(page.getByTestId('source-form-domain-new')).toHaveValue('');
     await letToastsGo(page);
@@ -147,7 +150,7 @@ test.describe('허용 출처와 관심 키워드 (#434)', () => {
     await page.getByTestId(`admin-source-enable-${first}`).click();
     const dialog = page.getByRole('alertdialog', { name: copy.adminSourceEnableTitle });
     await expect(dialog).toContainText(copy.adminSourceEnableBody);
-    // Not one of the suggested list: no word of the owner's confirmation.
+    // Not one of the suggested list: no word of checking it first.
     await expect(page.getByTestId('source-enable-suggested')).toHaveCount(0);
     await page.getByTestId('source-enable-dialog-confirm').click();
     await expect(state).toHaveText(copy.adminCollectionCollected);

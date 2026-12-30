@@ -15,10 +15,8 @@ import { assertWhole } from './market-maker/validate.js';
  * and why it stopped. The order intake (#119) runs it under the market lock on the market's whole
  * live book and records what it plans through #118's two fill processes (`fillProcessInput`); the
  * public quote, best price and depth (#179) run the same walk as a dry run with no owner, so a
- * quote on an unchanged book equals the fill (#179), and the simulation (#71) and scenarios
- * (#131) run it on an in-memory book with each order's real owner (`bookAfterMatch`). Pure: no
- * clock, randomness or I/O, inputs never mutated; Coin is bigint, quantities and prices
- * safe-integer numbers.
+ * quote on an unchanged book equals the fill (#179). Pure: no clock, randomness or I/O, inputs
+ * never mutated; Coin is bigint, quantities and prices safe-integer numbers.
  *
  * One line per incoming order: a buy of X walks the resting sells of X at their price and the
  * resting buys of the opposite outcome at payout − their price (환산: the pair they would mint
@@ -83,8 +81,6 @@ export interface BookOrder {
 interface IncomingBase {
   /**
    * null: only a quote (#179's anonymous or dry-run quote) — no self-trade check, never applied.
-   * A simulation or scenario run (#71, #131) passes each order's real owner, so the self-trade
-   * stop and the non-person bundle hold as in #119 (#73 11항).
    */
   readonly owner: OrderOwner | null;
   readonly outcome: Outcome;
@@ -561,58 +557,4 @@ export function fillProcessInput(incoming: IncomingOrder, fill: MatchFill): Fill
       no: yesIncoming ? restingLeg : incomingLeg,
     },
   };
-}
-
-/**
- * The book after `result` (#71's simulation, #131's scenarios and the tests; #119's book is the
- * DB): used-up resting orders leave, partly filled ones keep their arrival and so their place
- * (N01 §4), and a GTC remainder that rests is added at its limit with `rest`'s id and arrival.
- * `rest` is read only when `result.remainder` is 'rest'. RangeError on a malformed book, a fill
- * of an order not in it or beyond its remaining, a resting remainder with no owner or no `rest`,
- * or a `rest` id or arrival already in the book.
- */
-export function bookAfterMatch(
-  book: readonly BookOrder[],
-  incoming: IncomingOrder,
-  result: MatchResult,
-  rest?: { readonly id: string; readonly arrival: number },
-): BookOrder[] {
-  const humanById = new Map<string, boolean>();
-  assertBook(book, humanById);
-  assertIncoming(incoming, humanById);
-  const filled = new Map<string, number>();
-  for (const fill of result.fills) {
-    filled.set(fill.restingOrderId, (filled.get(fill.restingOrderId) ?? 0) + fill.qty);
-  }
-  const after: BookOrder[] = [];
-  for (const order of book) {
-    const qty = filled.get(order.id) ?? 0;
-    filled.delete(order.id);
-    if (qty > order.remainingQty) {
-      throw new RangeError(`order ${order.id} cannot fill ${String(qty)} of its remaining`);
-    }
-    if (qty < order.remainingQty) after.push({ ...order, remainingQty: order.remainingQty - qty });
-  }
-  const [unknownId] = filled.keys();
-  if (unknownId !== undefined) {
-    throw new RangeError(`a fill names order ${unknownId}, which is not in the book`);
-  }
-  if (result.remainder !== 'rest') return after;
-  if (incoming.owner === null) throw new RangeError('a quote never rests');
-  if (rest === undefined) throw new RangeError('a resting remainder needs its id and arrival');
-  if (book.some((order) => order.id === rest.id || order.arrival === rest.arrival)) {
-    throw new RangeError(`the remainder's id or arrival is already in the book`);
-  }
-  after.push({
-    id: rest.id,
-    owner: incoming.owner,
-    outcome: incoming.outcome,
-    side: incoming.side,
-    priceCoin: incoming.limitPriceCoin,
-    remainingQty: result.remainingQty as number,
-    arrival: rest.arrival,
-  });
-  // The appended order is checked like every other (its id, arrival and quantity).
-  assertBook(after, new Map());
-  return after;
 }

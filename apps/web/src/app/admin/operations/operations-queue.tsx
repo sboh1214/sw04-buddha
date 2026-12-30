@@ -19,14 +19,13 @@ export interface OperationsQueueQuery {
 }
 
 /**
- * One 운영 대기열 list (#145, ADR-0163) on the queue template of 검수 대기's lists (#152's 판정 승인
- * 대기): its heading; a skeleton while the first read is out; that read's failure with 다시 시도
- * (`-error`); its empty sentence (`-empty`); else the table in a ScrollArea (`-list`) — at 375px it
- * scrolls inside, never the page — under a notice with 다시 시도 when a refresh failed over rows
- * held (`-stale`), and 더 보기 (`-more`) while a page follows, with the notice of a 더 보기 that
- * failed above it (`-more-failed`, `LoadMoreFailed`). `prefix` is the list's test id
- * (`admin-operations-closing`…), on the root too. A market's 작업 이력 and 카테고리 변경 기록 (#145
- * part 2, ADR-0164) are drawn in the same frame.
+ * One 운영 대기열 list (#145, ADR-0163): its heading; a skeleton while the first read is out; that
+ * read's failure with 다시 시도 (`-error`); its empty sentence (`-empty`); else the table in a
+ * ScrollArea (`-list`) — at 375px it scrolls inside, never the page — under a notice with 다시 시도
+ * when a refresh failed over rows held (`-stale`), and 더 보기 (`-more`) while a page follows, with
+ * the notice of a 더 보기 that failed above it (`-more-failed`, `LoadMoreFailed`). `prefix` is the
+ * list's test id (`admin-operations-closing`…), on the root too. A market's 작업 이력 and 카테고리 변경 기록
+ * (#145 part 2, ADR-0164) are drawn in the same frame.
  */
 export function OperationsQueue({
   prefix,
@@ -40,7 +39,7 @@ export function OperationsQueue({
 }: {
   prefix: string;
   title: string;
-  /** A line under the heading (카테고리 변경 기록's, #145 part 2); none on 운영 대기열. */
+  /** A line under the heading. */
   intro?: string;
   empty: string;
   list: OperationsQueueQuery;

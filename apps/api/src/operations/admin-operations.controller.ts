@@ -102,15 +102,17 @@ export class AdminOperationsController {
     summary:
       '판정 대기·지연 (145-2): every closed market, and every provisional one a dispute or a ' +
       'correction holds past its dispute deadline, by scheduled judgement (none last), each with ' +
-      'its stage, its current 판정 지연 기록, 갱신 대기 and the long-delay deadline; ' +
+      'its stage, its current 판정 지연 기록, 갱신 대기, the long-delay deadline and whether the ' +
+      'reading admin has an interest in the market (`conflicted`) and may not judge it; ' +
       '`filter=delayed` keeps the rows that read 판정 지연. Reading changes nothing',
   })
   @ApiPageOf(adminAwaitingJudgementMarketSchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
   async adminListOperationsAwaitingJudgements(
+    @CurrentUser() admin: SessionUser,
     @Query({ schema: adminOperationsJudgementsQuerySchema }) query: AdminOperationsJudgementsQuery,
   ): Promise<ApiPage<AdminAwaitingJudgementMarket>> {
-    const page = await this.operations.judgements(query);
+    const page = await this.operations.judgements(admin.id, query);
     return new ApiPage(page.data, page.meta);
   }
 

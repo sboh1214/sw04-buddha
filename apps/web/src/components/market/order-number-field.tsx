@@ -8,6 +8,7 @@ import {
   PRICE_MIN,
   formatCoin,
 } from '@buddha/shared';
+import type { ReactNode } from 'react';
 import { copy } from '@/copy';
 import { formatContracts } from '@/lib/market-admin';
 import type { FieldProblem, OrderField } from '@/lib/order-panel';
@@ -42,6 +43,8 @@ export interface OrderNumberFieldProps {
   disabled?: boolean;
   /** Omit for a read-only example. The live panel owns every edit. */
   onChange?: (text: string) => void;
+  /** A button beside the field that fills it ('전량'). */
+  action?: ReactNode;
 }
 
 /** A number field: text with the numeric keyboard, never `type=number` (it eats '1,000'). */
@@ -51,6 +54,7 @@ export function OrderNumberField({
   problem,
   disabled = false,
   onChange,
+  action,
 }: OrderNumberFieldProps) {
   const { label, unit } = FIELD_TEXT[field];
   const message = problemText(field, problem);
@@ -70,6 +74,7 @@ export function OrderNumberField({
         <Text flexShrink={0} color="fg.muted" fontSize="sm">
           {unit}
         </Text>
+        {action}
       </HStack>
       {message !== null && <Field.ErrorText>{message}</Field.ErrorText>}
     </Field.Root>

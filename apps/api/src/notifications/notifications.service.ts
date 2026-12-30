@@ -95,7 +95,7 @@ export function toNotification(
   const notification: Notification = {
     id: row.id,
     type: row.type,
-    // The column's CHECK holds it to NOTIFICATION_CATEGORIES (migration 0078).
+    // The column's CHECK holds it to NOTIFICATION_CATEGORIES.
     category: notificationCategorySchema.parse(row.category),
     params: row.params,
     target: row.target,

@@ -1,10 +1,8 @@
 import { ORDER_QTY_MAX } from '../constants.js';
 import { ORDER_SIDES, OUTCOMES, type OrderSide, type Outcome } from '../enums.js';
-import { type QuoteLadder, type QuoteLevel } from './ladder.js';
+import type { QuoteLevel } from './ladder.js';
 import type { ContractTerms } from '../contract.js';
-import type { ProtectionAllowance } from './protection.js';
 import { assertContractTerms } from './terms.js';
-import type { TrialLimits } from './trial.js';
 import { assertWhole } from './validate.js';
 
 /**
@@ -19,9 +17,10 @@ import { assertWhole } from './validate.js';
  * - Reserved PnL (결정 1의 9): for each result, every resting bot order that loses on it fills
  *   and every one that gains does not. No fill order or combination can do worse. Orders whose
  *   cancel is pending count as resting (결정 1의 7).
- * - Utilization = worst loss on holdings ÷ L, in basis points. It sets the stage (결정 1의 8·12):
- *   below the first threshold `normal`, from it `reduce`, from the second `halt`. Posting or
- *   pulling orders does not move it.
+ * - Utilization = worst loss on holdings ÷ L, in basis points. Posting or pulling orders does not
+ *   move it.
+ * - The stage follows the loss the unreduced quotes would reserve ÷ L (M15-D24): below the first
+ *   threshold `normal`, from it `reduce`, from the second `halt` (결정 1의 12).
  * - Loss limit (결정 1의 10·13, 결정 2): a new order or a fill is allowed when no result's
  *   reserved loss ends above L — or, for a result already above L (L was lowered), when it does
  *   not grow. A fill is cut to what fits and the bot's remainder is cancelled.
@@ -186,7 +185,6 @@ export function worstLoss(pnl: ByResult<bigint>): bigint {
 /** The two PnLs by result added up. */
 export const addResultPnl = (a: ByResult<bigint>, b: ByResult<bigint>): ByResult<bigint> =>
   byResult((result) => a[result] + b[result]);
-const add = addResultPnl;
 
 /** Only the results an order loses on: min(0, Δ) for each. */
 export const adverseResultPnl = (delta: ByResult<bigint>): ByResult<bigint> =>
@@ -199,12 +197,12 @@ export function reservedPnl(
   terms: ContractTerms,
 ): ByResult<bigint> {
   return orders.reduce(
-    (pnl, order) => add(pnl, adverseResultPnl(orderPnlDelta(order, terms))),
+    (pnl, order) => addResultPnl(pnl, adverseResultPnl(orderPnlDelta(order, terms))),
     resultPnl(book, terms),
   );
 }
 
-/** The stage for a loss on holdings (ADR-0058) or the unreduced reservation (#412). */
+/** The stage for the loss the unreduced quotes would reserve. */
 export function riskStage(loss: bigint, limits: RiskLimits): RiskStage {
   assertRiskLimits(limits);
   const used = loss * BP;
@@ -220,17 +218,16 @@ export interface BotRisk {
   readonly reservedWorstLoss: bigint;
   /** worstLoss ÷ L in basis points, rounded down (above 10000 only once L was lowered). */
   readonly utilizationBp: bigint;
-  readonly stage: RiskStage;
 }
 
-/** Holdings stage and live reservation for one bot. The #412 quote stage can differ. */
+/** What one bot holds and what its live orders reserve on top. */
 export function botRisk(
   book: BotBook,
   liveOrders: readonly BotOrder[],
-  limits: RiskLimits,
+  limits: LossLimits,
   terms: ContractTerms,
 ): BotRisk {
-  assertRiskLimits(limits);
+  assertLossLimits(limits);
   const pnl = resultPnl(book, terms);
   const reserved = reservedPnl(book, liveOrders, terms);
   const loss = worstLoss(pnl);
@@ -240,7 +237,6 @@ export function botRisk(
     reservedPnl: reserved,
     reservedWorstLoss: worstLoss(reserved),
     utilizationBp: (loss * BP) / limits.maxLoss,
-    stage: riskStage(loss, limits),
   };
 }
 
@@ -296,31 +292,13 @@ export function checkBotOrder(
 }
 
 /**
- * How much of a resting bot order may fill now (N01 §7 "각 체결은 원자적으로 … 검사", 결정 1의
- * 13): the most of `requestedQty` after which, with the order's remainder cancelled, no result's
- * reserved loss ends above L, or grows if it is already above L (결정 2). The caller fills that
- * much, cancels the bot's remainder and lets the incoming order go on to the next quote.
- * `otherLiveOrders` are the bot's other live orders. A properly reserved order always fills in
- * full; less only after L was lowered or a reservation was wrong.
+ * How much of a resting bot order may fill now (N01 §7 "각 체결은 원자적으로 … 검사", 결정 1의 13): the most of
+ * `requestedQty` after which, with the order's remainder cancelled, no result's reserved loss ends
+ * above L, or grows if it is already above L (결정 2). The caller fills that much, cancels the bot's
+ * remainder and lets the incoming order go on to the next quote. `base` is the reservation without
+ * this order. A properly reserved order always fills in full; less only after L was lowered or a
+ * reservation was wrong.
  */
-export function maxBotFillQty(
-  book: BotBook,
-  otherLiveOrders: readonly BotOrder[],
-  order: BotOrder,
-  requestedQty: number,
-  limits: LossLimits,
-  terms: ContractTerms,
-): number {
-  return maxBotFillQtyFromReservedPnl(
-    reservedPnl(book, otherLiveOrders, terms),
-    order,
-    requestedQty,
-    limits,
-    terms,
-  );
-}
-
-/** The same fill bound with an already aggregated reservation, excluding this resting order. */
 export function maxBotFillQtyFromReservedPnl(
   base: ByResult<bigint>,
   order: BotOrder,
@@ -399,22 +377,6 @@ export function quoteDirectionOf(order: Pick<BotOrder, 'outcome' | 'side'>): Quo
   return (order.outcome === 'YES') === (order.side === 'buy') ? 'yesBids' : 'noBids';
 }
 
-/** A direction's levels as one price per contract, best first. */
-export const quoteUnits = (levels: readonly QuoteLevel[]): number[] =>
-  levels.flatMap((level) => Array.from({ length: level.qty }, () => level.priceCoin));
-const unitsOf = quoteUnits;
-
-/** One price per contract, best first, grouped back into levels. */
-export function quoteLevelsOf(prices: readonly number[]): QuoteLevel[] {
-  const levels: { priceCoin: number; qty: number }[] = [];
-  for (const priceCoin of prices) {
-    const last = levels.at(-1);
-    if (last?.priceCoin === priceCoin) last.qty += 1;
-    else levels.push({ priceCoin, qty: 1 });
-  }
-  return levels;
-}
-
 /** One contract on a direction's fill path: the bid it stands at and what filling it does. */
 export interface PathUnit {
   readonly bidCoin: number;
@@ -442,120 +404,6 @@ export function pendingCancelPath(
     .sort((a, b) => b.bidCoin - a.bidCoin);
 }
 
-/**
- * Trims a quote ladder (#127) to what the bot may post (#128). `liveOrders` are all the bot's live
- * orders in this market; those whose cancel is pending stay live and the others are what the plan
- * replaces. Each direction is walked along the path its contracts would fill in, best price first:
- *
- * - Pending cancels stay live (결정 1의 7). They take their place on the path by price (ahead of
- *   a new contract at the same price, being older), count toward 기본 물량 — so the direction
- *   posts that many fewer — and their Coin and reserved loss are spent.
- * - A new contract is priced at the curve position it would actually fill at: the n-th contract
- *   on the path, pending ones included, takes the ladder's n-th price. So pending cancels ahead
- *   of it push it down the curve and the bot never bids above the curve for its new orders.
- * - A contract raises the risk when filling it after everything ahead on the path would raise
- *   the worst loss on holdings (결정 1의 10). At `reduce` the path holds at most
- *   기본 물량 × ratio such contracts, pending ones counted: those ahead of a new contract by what
- *   they do, those behind it as raising. At `halt`, or while some result's reserved loss — with
- *   every live order — is past L (결정 2), no new one. Contracts that lower the risk stay
- *   (결정 1의 11).
- * - Every new contract is reserved; one that would take a result's reserved loss past L — or
- *   further past a lowered L — is not posted (결정 1의 10, 결정 2).
- * - The Coin goes first to the direction whose best contract lowers the worst loss (or raises it
- *   least; YES on a tie), best price first, so the far levels go first (결정 1의 6).
- *
- * A direction ends at the first new contract it may not post. `reconcileBotQuotes` sets the live
- * orders not pending a cancel against the plan; the ones it cancels stay live until the cancel
- * completes, and each order the bot places still passes `checkBotOrder` against everything live
- * at that moment.
- */
-export function planBotQuotes(
-  ladder: QuoteLadder,
-  book: BotBook,
-  liveOrders: readonly PlanBotOrder[],
-  quantity: number,
-  limits: RiskLimits,
-  terms: ContractTerms,
-  maxReservedLossCoin?: bigint,
-  protection?: ProtectionAllowance,
-  trial?: TrialLimits,
-): PlannedQuotes {
-  assertWhole('quantity', quantity, 1);
-  const pendingCancelOrders = liveOrders.filter((o) => o.cancelPending === true);
-  const risk = botRisk(book, pendingCancelOrders, limits, terms);
-  const maxLoss = quoteLossLimit(risk.reservedPnl, limits.maxLoss, maxReservedLossCoin);
-  // 결정 2: the reserved loss is the book's, with every live order (결정 1의 9).
-  const overLimit = worstLoss(reservedPnl(book, liveOrders, terms)) > limits.maxLoss;
-  // 결정 1의 11: 기본 물량 × the ratio at `reduce`, none at `halt`; 결정 2: none past L.
-  const raiseBudget = overLimit
-    ? 0
-    : {
-        normal: quantity,
-        reduce: Math.floor((quantity * limits.reduceRatioBp) / Number(BP)),
-        halt: 0,
-      }[risk.stage];
-  let reserved = risk.reservedPnl;
-  let freeCoin =
-    book.coin -
-    pendingCancelOrders
-      .filter((o) => o.side === 'buy')
-      .reduce((sum, o) => sum + BigInt(o.priceCoin) * BigInt(o.qty), 0n);
-
-  const unitDelta = (direction: QuoteDirection, priceCoin: number) =>
-    orderPnlDelta({ outcome: DIRECTION_OUTCOME[direction], side: 'buy', priceCoin, qty: 1 }, terms);
-  /** How much the first contract of a direction moves the worst loss on holdings. */
-  const firstRise = (direction: QuoteDirection): bigint => {
-    const first = ladder[direction][0];
-    if (first === undefined) return 0n;
-    return worstLoss(add(risk.pnl, unitDelta(direction, first.priceCoin))) - risk.worstLoss;
-  };
-  const order: QuoteDirection[] =
-    firstRise('noBids') < firstRise('yesBids') ? ['noBids', 'yesBids'] : ['yesBids', 'noBids'];
-
-  const planned: Record<QuoteDirection, number[]> = { yesBids: [], noBids: [] };
-  for (const direction of order) {
-    if (protection && direction !== protection.direction) continue;
-    const limit = Math.min(quantity, protection?.qty ?? trial?.[direction] ?? quantity);
-    const curve = unitsOf(ladder[direction]);
-    const waiting = pendingCancelPath(direction, pendingCancelOrders, terms);
-    let pnl = risk.pnl;
-    let raised = 0;
-    let next = 0; // the next pending contract on the path
-    for (let position = 0; ; position++) {
-      const priceCoin = curve[position];
-      const ahead = waiting[next];
-      if (ahead !== undefined && (priceCoin === undefined || ahead.bidCoin >= priceCoin)) {
-        const after = add(pnl, ahead.delta);
-        if (worstLoss(after) > worstLoss(pnl)) raised += 1;
-        pnl = after;
-        next += 1;
-        continue;
-      }
-      // Every pending contract counts toward 기본 물량, wherever it stands on the path.
-      if (priceCoin === undefined || planned[direction].length + waiting.length >= limit) break;
-      const delta = unitDelta(direction, priceCoin);
-      const after = add(pnl, delta);
-      const raises = worstLoss(after) > worstLoss(pnl);
-      // The pending contracts still behind may raise the risk when they fill: count them so.
-      if (raises && (protection || raised + (waiting.length - next) >= raiseBudget)) break;
-      if (!withinLossLimit(reserved, delta, maxLoss)) break;
-      if (BigInt(priceCoin) > freeCoin) break;
-      planned[direction].push(priceCoin);
-      if (raises) raised += 1;
-      pnl = after;
-      reserved = add(reserved, adverseResultPnl(delta));
-      freeCoin -= BigInt(priceCoin);
-    }
-  }
-  return {
-    stage: risk.stage,
-    overLimit,
-    first: order[0]!,
-    yesBids: quoteLevelsOf(planned.yesBids),
-    noBids: quoteLevelsOf(planned.noBids),
-  };
-}
-
 export interface BotQuoteChanges {
   /** Live orders to cancel, whole or in part (`qty` is how much). */
   readonly cancel: readonly { readonly id: string; readonly qty: number }[];
@@ -574,8 +422,8 @@ export interface BotQuoteChanges {
  * the plan gave the Coin out in (결정 1의 6). #129 cancels (#178), then places in that order. A
  * placement that `checkBotOrder` refuses — the Coin of a cancel not yet done is still locked —
  * ends its direction there, so no farther level goes in ahead of a nearer one. What a price still
- * lacks beyond one order's quantity (`ORDER_QTY_MAX` — only a capped plan's level can, #411) is
- * placed as several orders at that price, full ones first.
+ * lacks beyond one order's quantity (`ORDER_QTY_MAX`) is placed as several orders at that price,
+ * full ones first.
  */
 export function reconcileBotQuotes(
   plan: Pick<PlannedQuotes, 'first' | 'yesBids' | 'noBids'>,

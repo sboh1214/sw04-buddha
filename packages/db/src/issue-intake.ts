@@ -1,10 +1,12 @@
 import { and, desc, eq, gt, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { CLAUDE_ATTEMPTS_MAX, countedAttempt } from './claude-outages.js';
 import type { Db } from './client.js';
 import { readCollectionSources } from './collection-targets.js';
-import { calendarMatchFields, lockIssue } from './issue-queue.js';
+import { calendarMatchFields, calendarRunning, lockIssue } from './issue-queue.js';
 import {
   calendarMatchKey,
   matchesCalendar,
+  namesCalendarEvent,
   relatedHeadlines,
   wireOrigin,
 } from './issue-matching.js';
@@ -107,7 +109,41 @@ export interface IssueDecision {
   approvalId?: string;
   issueId?: string | null;
   marketId?: string | null;
-  categoryId?: number | null;
+}
+
+/** How long after it was first collected an article waits for a call that failed or was too dear. */
+export const ARTICLE_WAIT_HOURS = 72;
+
+/**
+ * The article's latest classification run, which decides what becomes of it. `retry` says that
+ * another run may follow, so the article waits for it. Without one it is grouped as it is.
+ */
+export async function readArticleReceipt(db: Db | Tx, itemId: string) {
+  const receipts = await db
+    .select({
+      id: claudeRuns.id,
+      status: claudeRuns.status,
+      recent: sql<boolean>`coalesce(${claudeRuns.finishedAt}, ${claudeRuns.startedAt}) >= statement_timestamp() - interval '2 minutes'`,
+      approvalId: claudeRuns.articleApprovalId,
+      issueId: claudeRuns.matchedIssueId,
+      marketId: claudeRuns.matchedMarketId,
+      sameQuestion: claudeRuns.sameQuestionMarketId,
+      result: claudeRuns.result,
+      counted: sql<boolean>`coalesce(${countedAttempt(db)}, false)`,
+      young: sql<boolean>`${collectedItems.collectedAt} > statement_timestamp() - ${ARTICLE_WAIT_HOURS} * interval '1 hour'`,
+    })
+    .from(claudeRuns)
+    .innerJoin(collectedItems, eq(collectedItems.id, claudeRuns.itemId))
+    .where(eq(claudeRuns.itemId, itemId))
+    .orderBy(desc(claudeRuns.startedAt), desc(claudeRuns.id));
+  const [latest] = receipts;
+  if (!latest) return;
+  const retry =
+    latest.young &&
+    (latest.status === 'budget_blocked' ||
+      (latest.status === 'provider_error' &&
+        receipts.filter((run) => run.counted).length < CLAUDE_ATTEMPTS_MAX));
+  return { ...latest, retry };
 }
 
 export async function existingIssue(db: Db | Tx, itemId: string) {
@@ -120,6 +156,7 @@ export async function existingIssue(db: Db | Tx, itemId: string) {
 
 // Calendar metadata stays in the database. Match the publication time, never
 // a crawler's arrival time, including for reports that arrived after an event.
+// Of two matches take the one still running: only that has an admin on duty.
 async function calendarFor(tx: Tx, item: Article, categoryId: number | null, body?: string) {
   const events = await tx
     .select(calendarMatchFields)
@@ -127,12 +164,12 @@ async function calendarFor(tx: Tx, item: Article, categoryId: number | null, bod
     .where(
       and(
         isNull(calendarEvents.cancelledAt),
-        lte(calendarEvents.startsAt, item.publishedAt),
+        lte(calendarEvents.respondFrom, item.publishedAt),
         gt(calendarEvents.endsAt, item.publishedAt),
         categoryId === null ? undefined : eq(calendarEvents.categoryId, categoryId),
       ),
     )
-    .orderBy(desc(calendarEvents.startsAt), calendarEvents.id);
+    .orderBy(desc(calendarRunning), calendarEvents.endsAt, calendarEvents.id);
   return events.find((event) => matchesCalendar(item, categoryId, event, body));
 }
 
@@ -199,6 +236,7 @@ async function groupFor(tx: Tx, item: Article, suggested?: string | null) {
  * Keep local grouping atomic across feeds. This short critical section does not
  * hold any connection over an HTTP or model call. Both the promotion gate and
  * this writer lock a group before changing the evidence supporting its grade.
+ * Answers undefined while the article still waits for its classification.
  */
 export function attachIssue(
   db: Db,
@@ -208,35 +246,17 @@ export function attachIssue(
 ): Promise<string | undefined> {
   return db.transaction(async (tx) => {
     await lockObservation(tx, item.id);
-    // A redelivery can lack the body or see a different approval. The original
+    // A redelivery can lack the body or see a different approval. The latest
     // article receipt owns the outcome, even for an unsettled reservation.
-    const [receipt] = await tx
-      .select({
-        id: claudeRuns.id,
-        status: claudeRuns.status,
-        active: sql<boolean>`coalesce(${claudeRuns.finishedAt}, ${claudeRuns.startedAt}) >= statement_timestamp() - interval '2 minutes'`,
-        approvalId: claudeRuns.articleApprovalId,
-        issueId: claudeRuns.matchedIssueId,
-        marketId: claudeRuns.matchedMarketId,
-        sameQuestion: claudeRuns.sameQuestionMarketId,
-        result: claudeRuns.result,
-      })
-      .from(claudeRuns)
-      .where(
-        and(
-          eq(claudeRuns.id, item.id),
-          eq(claudeRuns.kind, 'classification'),
-          inArray(claudeRuns.promptVersion, ['article-v1', 'article-v2']),
-        ),
-      );
-    if (
-      (decision.runId && decision.runId !== receipt?.id) ||
-      (!receipt && decision.classification === 'classified')
-    ) {
+    const receipt = await readArticleReceipt(tx, item.id);
+    if (!receipt && (decision.runId || decision.classification === 'classified')) {
       throw new Error('missing_article_receipt');
     }
     // Leave a recent attachment to the owner of the in-flight or just settled run.
-    if (receipt?.active && (!decision.runId || receipt.status === 'running')) return;
+    const own = decision.runId !== undefined && decision.runId === receipt?.id;
+    if (receipt?.recent && (!own || receipt.status === 'running')) return;
+    // Any other decision means the article is not going to be sent again.
+    if (receipt?.retry && (own || decision.classification === 'pending')) return;
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('buddha:issue-intake'),0)`);
     const prior = await existingIssue(tx, item.id);
     if (prior) return prior;
@@ -251,10 +271,7 @@ export function attachIssue(
     await lockIssue(tx, issueId);
     // The first observation owns its source category. A later edit must not
     // override this receipt's original model category on all-category feeds.
-    const categoryId =
-      item.sourceCategoryId ??
-      receipt?.result?.categoryIds[0] ??
-      (item.titleFingerprint === null ? (decision.categoryId ?? null) : null);
+    const categoryId = item.sourceCategoryId ?? receipt?.result?.categoryIds[0] ?? null;
     const calendar = await calendarFor(tx, item, categoryId, body);
     await rememberMatchingQuestions(tx, issueId, item, receipt?.sameQuestion);
     await tx.insert(issueEvidence).values({
@@ -267,7 +284,8 @@ export function attachIssue(
       approvalId: receipt?.status === 'succeeded' ? receipt.approvalId : null,
       marketId: await marketFor(tx, item, receipt ? receipt.marketId : decision.marketId),
       calendarEventId: calendar?.id ?? null,
-      calendarMatchKey: calendar ? calendarMatchKey(calendar) : null,
+      calendarMatchKey:
+        calendar && namesCalendarEvent(item, calendar, body) ? calendarMatchKey(calendar) : null,
     });
     return issueId;
   });

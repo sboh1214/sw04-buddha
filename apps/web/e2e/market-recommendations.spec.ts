@@ -1,4 +1,4 @@
-import type { AdminMarketRecommendations, FeaturedMarkets } from '@buddha/shared';
+import type { AdminMarketRecommendations, MarketSummary } from '@buddha/shared';
 import { formatKst } from '../src/lib/datetime';
 import {
   accountIdOf,
@@ -26,11 +26,11 @@ test('관리자 한 명이 운영 추천을 지정하고 해제하면 공개 카
   const updatePath = path + '/' + market.id;
   const read = async () =>
     dataOf<AdminMarketRecommendations>(await admin.get(path + '?marketId=' + market.id));
-  const featured = async () => {
-    const { items } = await dataOf<FeaturedMarkets>(await request.get('/api/v1/featured-markets'));
-    const slots = items.map((row) => row.operatorRecommendation?.slot);
-    expect(slots).toEqual([1, 2, 3].filter((slot) => slots.includes(slot)));
-    return items.filter((row) => row.id === market.id);
+  const recommendation = async () => {
+    const [row] = await dataOf<MarketSummary[]>(
+      await request.get('/api/v1/markets?ids=' + market.id),
+    );
+    return row!.operatorRecommendation;
   };
 
   await signIn(page, adminAccount.email, adminAccount.password);
@@ -63,9 +63,7 @@ test('관리자 한 명이 운영 추천을 지정하고 해제하면 공개 카
     expect(Date.parse(active.expiresAt) - Date.parse(active.startsAt)).toBe(24 * HOUR_MS);
     await expect(panel.getByTestId('operator-current')).toContainText(formatKst(active.expiresAt));
     await expectNoSideScroll(page);
-    expect((await featured()).map((row) => row.operatorRecommendation?.slot)).toEqual(
-      slot === null ? [] : [slot],
-    );
+    expect((await recommendation())?.slot).toBe(slot);
 
     const search = await visitor.newPage();
     await search.goto('/search?q=' + market.tag);
@@ -81,7 +79,7 @@ test('관리자 한 명이 운영 추천을 지정하고 해제하면 공개 카
     await expect(panel.getByTestId('operator-current')).toContainText(formatKst(active.expiresAt));
     expect((await change('remove')).selected).toBeNull();
     await expect(panel.getByTestId('operator-current')).toHaveCount(0);
-    expect(await featured()).toEqual([]);
+    expect(await recommendation()).toBeUndefined();
     await search.reload();
     await expect(label('new')).toHaveText('신규');
     await expect(label('closing')).toHaveText('마감 임박');

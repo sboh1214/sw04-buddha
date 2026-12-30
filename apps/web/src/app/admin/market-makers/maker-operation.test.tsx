@@ -5,7 +5,7 @@ import { copy } from '@/copy';
 import { adminMarketMakerKey } from '@/hooks/use-admin-market-maker';
 import { makerMetricsKey } from '@/hooks/use-market-maker-metrics';
 import type { AdminMarketMaker } from '@/lib/api';
-import { marketMaker } from '@/test/market-maker';
+import { idleOperation, marketMaker } from '@/test/market-maker';
 import { makerMetrics, makerMetricsRow } from '@/test/market-maker-metrics';
 import { byTestId, renderWithQueries } from '@/test/render';
 import { screenSources, SRC } from '@/test/screen-text';
@@ -13,14 +13,17 @@ import { MarketMakerFacts, MarketMakerPanel } from '../markets/[id]/market-maker
 import { MarketMakerMetricsFacts } from '../markets/[id]/market-maker-metrics-panel';
 import { MakerMetricsRow } from './admin-market-makers';
 
-type Operation = NonNullable<AdminMarketMaker['operation']>;
+type Operation = AdminMarketMaker['operation'];
 const ready = { ...marketMaker.runtime!, state: 'ready' as const };
-const maker = {
-  ...marketMaker,
-  runtime: ready,
-  config: { ...marketMaker.config!, m15Rules: true },
-};
-const retry = { state: 'fault', fault: 'retry_exhausted', trialRequired: true } as const;
+const maker = { ...marketMaker, runtime: ready };
+const retry = {
+  ...idleOperation,
+  state: 'fault',
+  fault: 'retry_exhausted',
+  trialRequired: true,
+} as const;
+
+const interval = { from: '2026-10-01T01:01:03.000Z', to: '2026-10-01T01:02:03.000Z' };
 
 describe('admin-only bot operation (#418)', () => {
   it.each([
@@ -33,9 +36,8 @@ describe('admin-only bot operation (#418)', () => {
     (status, label) => {
       const waiting = status === 'waiting';
       const operation: Operation = {
+        ...idleOperation,
         state: 'trial',
-        fault: null,
-        trialRequired: false,
         trial: {
           limitQty: 5,
           filledQty: waiting ? 0 : 3,
@@ -81,10 +83,9 @@ describe('admin-only bot operation (#418)', () => {
   );
   it('shows the cumulative trial allowance and usage without resetting filled quantities (#420)', () => {
     const operation: Operation = {
+      ...idleOperation,
       state: 'trial',
-      fault: null,
-      trialRequired: false,
-      trial: { limitQty: 5, filledQty: 2, liveQty: 1, remainingQty: 2 },
+      trial: { limitQty: 5, filledQty: 2, liveQty: 1, remainingQty: 2, observation: null },
     };
     for (const panel of [
       <MarketMakerFacts key="execution" data={{ ...maker, operation }} />,
@@ -108,6 +109,7 @@ describe('admin-only bot operation (#418)', () => {
     ['ended', '종료', false],
   ] as const)('shows %s consistently on all three admin reads', (state, label, trialRequired) => {
     const operation: Operation = {
+      ...idleOperation,
       state,
       trialRequired,
       fault: state === 'fault' ? 'retry_exhausted' : null,
@@ -132,6 +134,73 @@ describe('admin-only bot operation (#418)', () => {
   });
 
   it.each([
+    [
+      'directional_flow',
+      {
+        kind: 'flow',
+        ...interval,
+        totalQty: '42',
+        netQty: '34',
+        settings: {},
+        biasBp: 9_048,
+        windowSeconds: 60,
+        minQty: 30,
+        limitBp: 8_000,
+      },
+      copy.marketMakerDirectionalFlow,
+      ['60초', '42계약', '90.48%', '30계약', '80.00%'],
+    ],
+    [
+      'cumulative_risk',
+      {
+        kind: 'loss',
+        since: interval.from,
+        to: interval.to,
+        lossCoin: '3612',
+        limitCoin: '3500',
+        holdSeconds: 3,
+        settings: {},
+      },
+      copy.marketMakerCumulativeRisk,
+      ['3,612 Coin', '3,500 Coin', '3초'],
+    ],
+    [
+      'trial_timeout',
+      {
+        kind: 'trial',
+        ...interval,
+        totalQty: '7',
+        netQty: '-5',
+        biasBp: 7_143,
+        windowSeconds: 60,
+        minQty: 10,
+        limitBp: 4_000,
+        capQty: 5,
+      },
+      copy.marketMakerTrialTimeout,
+      ['60초', '7계약', '71.43%', '10계약', '40.00%', '5계약'],
+    ],
+  ] as const)(
+    'names the values and limits that caused a %s protection on all three admin reads',
+    (reason, signal, label, facts) => {
+      const operation: Operation = {
+        ...idleOperation,
+        state: 'protected',
+        trialRequired: true,
+        protection: { reason, enteredAt: '2026-10-01T01:02:03.000Z', signal },
+      };
+      for (const panel of [
+        <MarketMakerFacts key="execution" data={{ ...maker, operation }} />,
+        <MarketMakerMetricsFacts key="metrics" data={{ ...makerMetrics, operation }} />,
+        <MakerMetricsRow key="list" data={{ ...makerMetricsRow, runtime: ready, operation }} />,
+      ]) {
+        const text = byTestId(renderWithQueries(panel), 'market-maker-protection')?.text;
+        for (const part of [label, ...facts]) expect(text).toContain(part);
+      }
+    },
+  );
+
+  it.each([
     ['assets', copy.marketMakerFaultAssets],
     ['ledger_failure', copy.marketMakerFaultLedger],
     ['ledger_hold', copy.marketMakerLedgerHold],
@@ -140,6 +209,7 @@ describe('admin-only bot operation (#418)', () => {
     'uses the server reason for %s without inferring trial status from a failure',
     (fault, label) => {
       const operation: Operation = {
+        ...idleOperation,
         state: 'fault',
         fault,
         trialRequired: fault !== 'execution_failed',
@@ -163,7 +233,7 @@ describe('admin-only bot operation (#418)', () => {
   ] as const)(
     'keeps the %s result and %s reason beside protection on list and detail',
     (state, reason, result, description) => {
-      const operation = { state: 'protected', trialRequired: true, fault: null } as const;
+      const operation = { ...idleOperation, state: 'protected', trialRequired: true } as const;
       const runtime = { ...ready, state, reason };
       for (const panel of [
         <MarketMakerFacts key="detail" data={{ ...maker, operation, runtime }} />,
@@ -192,7 +262,7 @@ describe('admin-only bot operation (#418)', () => {
   it.each([false, true])(
     'keeps past success separate from current blockers and trialRequired=%s',
     (trialRequired) => {
-      const operation: Operation = { state: null, fault: null, trialRequired };
+      const operation: Operation = { ...idleOperation, trialRequired };
       const html = renderWithQueries(
         <MarketMakerFacts
           data={{ ...maker, operation, readiness: { blockers: ['intake_closed'] } }}
@@ -212,18 +282,17 @@ describe('admin-only bot operation (#418)', () => {
     },
   );
 
-  it('retains ordinary waits and legacy runtime labels', () => {
-    const operation = { state: null, trialRequired: false, fault: null };
+  it('shows only the last run of a bot in ordinary operation', () => {
+    const operation = idleOperation;
     const waiting = renderWithQueries(
       <MakerMetricsRow data={{ ...makerMetricsRow, runtime: marketMaker.runtime, operation }} />,
     );
     expect(byTestId(waiting, 'market-maker-run')?.text).toBe(copy.marketMakerWaiting);
     expect(byTestId(waiting, 'market-maker-state')).toBeUndefined();
-    const legacy = renderWithQueries(
-      <MarketMakerFacts data={{ ...marketMaker, runtime: ready }} />,
-    );
-    expect(byTestId(legacy, 'market-maker-state')?.text).toBe(copy.marketMakerReady);
-    expect(byTestId(legacy, 'market-maker-operation')).toBeUndefined();
+    const succeeded = renderWithQueries(<MarketMakerFacts data={maker} />);
+    expect(byTestId(succeeded, 'market-maker-state')).toBeUndefined();
+    expect(byTestId(succeeded, 'market-maker-run')?.text).toBe(copy.marketMakerRecentSuccess);
+    expect(succeeded).toContain(copy.marketMakerNoBlockers);
   });
 
   it.each([true, false])(
@@ -262,7 +331,8 @@ describe('admin-only bot operation (#418)', () => {
       const metrics = makerMetricsKey('admin-a', id);
       const stopped = {
         ...maker,
-        operation: { state: 'manual_stop', fault: null, trialRequired: false },
+        operation: { ...idleOperation, state: 'manual_stop' },
+        operationAsOf: makerMetrics.asOf,
         runtime: { ...ready, state: 'stopped', reason: 'operator_stopped', desiredEnabled: false },
       };
       const html = renderWithQueries(
@@ -321,7 +391,7 @@ describe('admin-only bot operation (#418)', () => {
       executionReceived,
       metricsReceived,
       label,
-      operationControlGeneration?: string,
+      operationControlGeneration: string | null = null,
     ) => {
       const id = maker.marketId;
       const html = renderWithQueries(
@@ -332,7 +402,7 @@ describe('admin-only bot operation (#418)', () => {
             adminMarketMakerKey(id),
             {
               ...maker,
-              operation: { state: 'manual_stop', trialRequired: false, fault: null },
+              operation: { ...idleOperation, state: 'manual_stop' },
               runtime: { ...ready, controlGeneration: '9007199254740993' },
               operationAsOf: new Date(executionAt).toISOString(),
             },
@@ -357,27 +427,27 @@ describe('admin-only bot operation (#418)', () => {
     },
   );
 
-  it('distinguishes a newer ordinary observation from a missing operation', () => {
+  it('shows a newer ordinary observation in place of a past fault', () => {
     const id = maker.marketId;
-    const observed = (operation?: Operation) =>
+    const observed = (updatedAt: number) =>
       renderWithQueries(
         <MarketMakerPanel marketId={id} />,
         [[['me'], { id: 'admin-a' }]],
         (client) => {
           client.setQueryData(
             adminMarketMakerKey(id),
-            { ...maker, operation: retry },
+            { ...maker, operation: retry, operationAsOf: makerMetrics.asOf },
             { updatedAt: 1 },
           );
           client.setQueryData(
             makerMetricsKey('admin-a', id),
-            { ...makerMetrics, operation },
-            { updatedAt: 2 },
+            { ...makerMetrics, operation: { ...idleOperation, trialRequired: true } },
+            { updatedAt },
           );
         },
       );
-    expect(byTestId(observed(), 'market-maker-state')?.text).toBe(copy.marketMakerFault);
-    const recovered = observed({ state: null, fault: null, trialRequired: true });
+    expect(byTestId(observed(0), 'market-maker-state')?.text).toBe(copy.marketMakerFault);
+    const recovered = observed(2);
     expect(byTestId(recovered, 'market-maker-state')).toBeUndefined();
     expect(byTestId(recovered, 'market-maker-trial-required')?.text).toBe(
       copy.marketMakerTrialRequired,

@@ -50,7 +50,7 @@ import { selectDetailTab } from './detail-tabs';
  * version.
  *
  * The only fill on a market a spec judges is the helper's own pair before its close (helpers.ts
- * `closeMarket`: since #20 a market with no fill is cancelled, not closed) — two members of the
+ * `closeMarket`: a market with no fill is cancelled, not closed, #20) — two members of the
  * worker's own, never the spec's member — and only a member with a fill on the market may dispute
  * it (#173 item 6). This file's member therefore submits no real dispute. Other specs make their
  * own members trade and dispute for real, and their permanent decisions may already appear in the

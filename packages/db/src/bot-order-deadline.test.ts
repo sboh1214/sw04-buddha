@@ -1,15 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import {
-  BOT_ORDER_TTL_SECONDS_SETTING,
-  RELEASE_SETTINGS,
-  bookDepth,
-  quoteOrder,
-} from '@buddha/shared';
+import { MARKET_MAKER_REQUIRED_SETTINGS, bookDepth, quoteOrder } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { marketMakerAccountId } from './account-types.js';
 import { expireBotOrders } from './order-cancel.js';
-import { readMarketTradingFacts, readPublicBook, readPublicBookSnapshot } from './order-book.js';
+import { readMarketTradingFacts, readPublicBookSnapshot } from './order-book.js';
 import { readPublicBestAsks } from './public-best-asks.js';
 import { executableBookAt, placeOrder, readLiveBook } from './orders.js';
 import { balances, fills, orders } from './schema/index.js';
@@ -22,6 +17,7 @@ import {
   placeTestOrder,
   type PlaceTestOrderInput,
 } from './test/orders.js';
+import { decideMarketMakerSettings } from './test/market-maker.js';
 import { waitForLockWaiter } from './test/wait.js';
 import { clockTimestamp } from './tx-helpers.js';
 
@@ -55,24 +51,26 @@ describe.skipIf(!hasTestDb())('bot order deadline at intake and on the public bo
     await t.reset();
     adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     await openOrderIntake(t.db, { adminId });
+    // The shortest renewal age, so that every deadline here is above it.
+    await decideMarketMakerSettings(t.db, adminId, { renewSeconds: 1 });
   });
 
-  const key = BOT_ORDER_TTL_SECONDS_SETTING.key;
-  const ttl = (value: number, status: 'approved' | 'proposal' | 'test' = 'approved') =>
-    setReleaseSetting(t.db, { adminId, key, value, status });
+  const { key } = MARKET_MAKER_REQUIRED_SETTINGS.ttlSeconds;
+  const ttl = (
+    value: number | null,
+    status: 'approved' | 'proposal' | 'test' | 'undecided' = 'approved',
+  ) => setReleaseSetting(t.db, { adminId, key, value, status });
   const member = async () => (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
-  async function setup(m15Rules = true, maxLossCoin = 5_000n) {
+  async function setup(maxLossCoin = 5_000n) {
     const { market } = await createOpenedMarket(t.db, {
       priceProtectionTicks: 5,
       liquiditySettings: {
         budgetCoin: 10_000n,
         maxLossCoin,
         b: 100,
-        levels: 3,
         quantity: 10,
         safetyTicks: 1,
       },
-      m15Rules,
     });
     return { marketId: market.id, bot: (await marketMakerAccountId(t.db))! };
   }
@@ -83,7 +81,7 @@ describe.skipIf(!hasTestDb())('bot order deadline at intake and on the public bo
   }
   const row = async (id: string) => (await t.db.select().from(orders).where(eq(orders.id, id)))[0]!;
 
-  it('uses the approved seconds at creation on marked bot GTC only and keeps the deadline on a partial fill', async () => {
+  it('uses the decided seconds at creation of a bot order only and keeps the deadline on a partial fill', async () => {
     const { marketId, bot } = await setup();
     const post = { marketId, ownerId: bot, ...bid };
     await ttl(10);
@@ -108,24 +106,20 @@ describe.skipIf(!hasTestDb())('bot order deadline at intake and on the public bo
     const second = await placed(post);
     expect(second.expiresAt!.getTime() - second.createdAt.getTime()).toBe(60_000);
     const person = await t.db.transaction((tx) =>
-      placeOrder(
-        tx,
-        { ...post, requestId: randomUUID(), ownerId: buyer },
-        { botOrderTtlSeconds: 10 },
-      ),
+      placeOrder(tx, { ...post, requestId: randomUUID(), ownerId: buyer }),
     );
     expect(person).toMatchObject({ kind: 'placed', order: { status: 'open', expiresAt: null } });
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
 
   it('preserves the loss reservation until the elapsed order actually releases its lock', async () => {
-    const { marketId, bot } = await setup(true, 100n);
+    const { marketId, bot } = await setup(100n);
     const post = { marketId, ownerId: bot, ...bid };
-    await ttl(1);
+    await ttl(2);
     const first = await placed(post);
     const wait = first.expiresAt!.getTime() - (await clockTimestamp(t.db)).getTime();
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait + 10));
-    expect(await readPublicBook(t.db, marketId)).toEqual([]);
+    expect((await readPublicBookSnapshot(t.db, marketId)).book).toEqual([]);
     expect(await placeTestOrder(t.db, post)).toMatchObject({
       kind: 'bot_risk_rejected',
       reason: 'loss_limit',
@@ -134,30 +128,29 @@ describe.skipIf(!hasTestDb())('bot order deadline at intake and on the public bo
     expect(await placed(post)).toMatchObject({ status: 'open' });
   });
 
-  it('keeps old behaviour on missing, proposal, test and unmarked configurations', async () => {
+  it('takes any decided value and posts nothing while there is none', async () => {
     const { marketId, bot } = await setup();
     const post = { marketId, ownerId: bot, ...bid };
-    expect((await placed(post)).expiresAt).toBeNull();
-    for (const status of ['proposal', 'test'] as const) {
-      await ttl(10, status);
-      expect((await placed(post)).expiresAt).toBeNull();
+    for (const [value, status] of [
+      [10, 'proposal'],
+      [20, 'test'],
+      [30, 'approved'],
+    ] as const) {
+      await ttl(value, status);
+      const order = await placed(post);
+      expect(order.expiresAt!.getTime() - order.createdAt.getTime()).toBe(value * 1_000);
     }
-    await ttl(10);
-    const registry = new Map(RELEASE_SETTINGS);
-    registry.delete(key);
-    const old = await t.db.transaction((tx) =>
-      placeOrder(tx, { ...post, requestId: randomUUID() }, { registry }),
-    );
-    expect(old).toMatchObject({ kind: 'placed', order: { expiresAt: null } });
-    const plain = await setup(false);
-    expect((await placed({ ...post, marketId: plain.marketId })).expiresAt).toBeNull();
+    await ttl(null, 'undecided');
+    expect(await placeTestOrder(t.db, post)).toEqual({
+      kind: 'bot_risk_rejected',
+      reason: 'unavailable',
+    });
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
 
-  it('rejects a deadline on a member or unmarked bot, a retroactive edit and a fill at the exact deadline (0100)', async () => {
+  it('rejects a deadline on a member, a retroactive edit and a fill at the exact deadline', async () => {
     const { marketId, bot } = await setup();
     const person = await member();
-    const unmarked = await setup(false);
     const createdAt = await clockTimestamp(t.db);
     const expiresAt = new Date(createdAt.getTime() + 10_000);
     const direct = (market: string, userId: string, deadline: Date) =>
@@ -177,7 +170,6 @@ describe.skipIf(!hasTestDb())('bot order deadline at intake and on the public bo
       });
     const refused = { cause: { constraint: 'orders_check_expiry' } };
     await expect(direct(marketId, person, expiresAt)).rejects.toMatchObject(refused);
-    await expect(direct(unmarked.marketId, bot, expiresAt)).rejects.toMatchObject(refused);
     await expect(direct(marketId, bot, createdAt)).rejects.toMatchObject({
       cause: { constraint: 'orders_expiry_check' },
     });
@@ -238,7 +230,7 @@ describe.skipIf(!hasTestDb())('bot order deadline at intake and on the public bo
 
   it('uses the gate clock for both market close and quote expiry within one snapshot', async () => {
     const { marketId, bot } = await setup();
-    await ttl(1);
+    await ttl(2);
     const quote = await placed({ marketId, ownerId: bot, ...bid });
     await t.db.transaction(
       async (tx) => {
@@ -250,7 +242,7 @@ describe.skipIf(!hasTestDb())('bot order deadline at intake and on the public bo
         );
         expect((await readPublicBookSnapshot(tx, marketId, facts.now)).book).toHaveLength(1);
         expect((await readPublicBookSnapshot(tx, marketId, deadline)).book).toEqual([]);
-        expect(await readPublicBook(tx, marketId)).toEqual([]);
+        expect((await readPublicBookSnapshot(tx, marketId)).book).toEqual([]);
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
@@ -286,7 +278,7 @@ describe.skipIf(!hasTestDb())('bot order deadline at intake and on the public bo
     expect(await row(next.id)).toMatchObject({ status: 'partially_filled', filledQty: 1 });
     // The bot still holds its Coin, yet offers no depth. A fresh bid at 40 is executable
     // alongside the human one even though the accounting snapshot must include both bot locks.
-    expect(await readPublicBook(t.db, marketId)).toMatchObject([{ id: next.id }]);
+    expect((await readPublicBookSnapshot(t.db, marketId)).book).toMatchObject([{ id: next.id }]);
     expect((await readPublicBestAsks(t.db, [marketId])).get(marketId)).toEqual({
       yes: 65,
       no: null,
@@ -307,8 +299,8 @@ describe.skipIf(!hasTestDb())('bot order deadline at intake and on the public bo
           { priceCoin: 65, qty: 1 },
         ]);
         expect(quoteOrder(book, facts, take, null, risk)).toMatchObject({
-          kind: 'quoted',
-          figures: { protectedLimitPriceCoin: 65, filledAmountCoin: 60n },
+          protectedLimitPriceCoin: 65,
+          filledAmountCoin: 60n,
         });
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },

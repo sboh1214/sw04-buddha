@@ -7,9 +7,12 @@ import {
   findExcludedText,
 } from '@buddha/shared';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
+import { StartGrantNotice } from '@/app/my/wallet/start-grant-notice';
 import { copy } from '@/copy';
 import { storeBalanceEvent } from '@/hooks/use-me';
+import { byTestId, renderWithQueries } from '@/test/render';
 import { type LedgerEntry, type Me, type Order } from './api';
 import {
   type LedgerPage,
@@ -37,7 +40,7 @@ import {
   onlyMarketPath,
   refreshLockedBalance,
   showsCorrectionNote,
-  startGrantPending,
+  startGrantNoticeText,
   walletFiltersFromSearchParams,
   walletListFilters,
 } from './wallet';
@@ -65,13 +68,6 @@ describe('LEDGER_KIND_LABEL', () => {
     ]);
     for (const kind of LEDGER_FILTER_KINDS) {
       expect(LEDGER_KIND_LABEL[kind], kind).not.toMatch(/환불|원금|대금|담보|정정/);
-    }
-    // The old provisional names (ADR-0109 결정 11) name no row: their keys are gone, and no kind
-    // reads as one. '체결 대금' stays as 주문 상세's own field (`orderFilledAmountLabel`, #123).
-    expect(copy).not.toHaveProperty('ledgerTypePairMintCollateral');
-    expect(copy).not.toHaveProperty('ledgerTypeTradeFill');
-    for (const old of ['쌍 발행 담보', '체결 대금', '대사 정정']) {
-      expect(Object.values(LEDGER_KIND_LABEL), old).not.toContain(old);
     }
   });
 
@@ -497,7 +493,7 @@ describe('refreshLockedBalance', () => {
   });
 });
 
-describe('startGrantPending', () => {
+describe('startGrantNoticeText', () => {
   const pending: Pick<Me, 'startGrant'> = {
     startGrant: { status: 'pending', amountCoin: null, grantedAt: null },
   };
@@ -505,22 +501,20 @@ describe('startGrantPending', () => {
     startGrant: { status: 'granted', amountCoin: '10000', grantedAt: '2026-10-18T00:00:00.000Z' },
   };
 
-  it('is true only while the grant waits for its amount', () => {
-    expect(startGrantPending(pending)).toBe(true);
+  it('says the wait for the amount and the number used before, each in the owner’s words', () => {
+    expect(startGrantNoticeText(pending)).toBe(copy.walletStartGrantPending);
+    expect(
+      startGrantNoticeText({
+        startGrant: { status: 'number_used', amountCoin: null, grantedAt: null },
+      }),
+    ).toBe(copy.onboardingNoticeNumberUsed);
   });
 
   it('says nothing once it is paid, without a grant, or before the profile is known', () => {
-    // Paid: the ledger's 시작 지급 row says so. No grant: the account has not finished the
-    // onboarding, or its number's start Coin went to an earlier account (`number_used`, which
-    // only the onboarding's notice says, ADR-0072) — nothing is waiting.
-    expect(startGrantPending(granted)).toBe(false);
-    expect(
-      startGrantPending({
-        startGrant: { status: 'number_used', amountCoin: null, grantedAt: null },
-      }),
-    ).toBe(false);
-    expect(startGrantPending({ startGrant: null })).toBe(false);
-    expect(startGrantPending(undefined)).toBe(false);
+    // Paid: the ledger's 시작 지급 row says so. No grant: the onboarding is not finished.
+    expect(startGrantNoticeText(granted)).toBeNull();
+    expect(startGrantNoticeText({ startGrant: null })).toBeNull();
+    expect(startGrantNoticeText(undefined)).toBeNull();
   });
 
   it("shows the owner's words for the wait, with no amount and no date", () => {
@@ -530,27 +524,43 @@ describe('startGrantPending', () => {
   });
 });
 
-describe('where the wait is told', () => {
+describe('where the start Coin’s reason is told', () => {
   const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-  it("is one notice, drawn from startGrantPending with the owner's words", () => {
-    const notice = source('../app/my/wallet/start-grant-notice.tsx');
-    expect(notice).toContain('if (!startGrantPending(me)) return null;');
-    expect(notice).toContain('{copy.walletStartGrantPending}');
+  it('is one notice, drawn from startGrantNoticeText with its status', () => {
+    const notice = (status: 'pending' | 'number_used' | 'granted') =>
+      byTestId(
+        renderWithQueries(
+          createElement(StartGrantNotice, {
+            me: { startGrant: { status, amountCoin: null, grantedAt: null } },
+            testId: 'notice',
+          }),
+        ),
+        'notice',
+      );
+    expect(notice('pending')).toMatchObject({
+      text: copy.walletStartGrantPending,
+      attributes: { 'data-status': 'pending' },
+    });
+    expect(notice('number_used')).toMatchObject({
+      text: copy.onboardingNoticeNumberUsed,
+      attributes: { 'data-status': 'number_used' },
+    });
+    expect(notice('granted')).toBeUndefined();
   });
 
   it('is shown under the balance on the wallet and on MY 요약’s wallet preview (owner decision 2026-10-18)', () => {
     // The wallet's balance card (ADR-0069 decision 4 #70: '지갑에도') and the preview of the wallet
     // on MY's first screen, which shows the same balance; each with its own test id for the e2e.
     for (const [path, testId] of [
-      ['../app/my/wallet/balance-card.tsx', 'wallet-start-grant-pending'],
-      ['../app/my/summary.tsx', 'my-preview-wallet-start-grant-pending'],
+      ['../app/my/wallet/balance-card.tsx', 'wallet-start-grant'],
+      ['../app/my/summary.tsx', 'my-preview-wallet-start-grant'],
     ] as const) {
       const screen = source(path);
-      expect(screen, path).toMatch(/<StartGrantPendingNotice\b[^>]*\bme=\{me(\.data)?\}/s);
+      expect(screen, path).toMatch(/<StartGrantNotice\b[^>]*\bme=\{me(\.data)?\}/s);
       expect(screen, path).toContain(`testId="${testId}"`);
       // Only through the shared notice: no second copy of the words or the rule.
-      expect(screen, path).not.toContain('walletStartGrantPending');
+      expect(screen, path).not.toMatch(/walletStartGrantPending|onboardingNoticeNumberUsed/);
     }
   });
 });

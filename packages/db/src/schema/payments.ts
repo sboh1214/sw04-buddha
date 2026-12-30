@@ -56,8 +56,7 @@ export const payments = pgTable(
      * The client's `Idempotency-Key` (PLAN 5.4), unique per account: a retry of a request
      * whose answer never arrived finds this row instead of buying again. The row is inserted
      * (as `pending`) before the provider is asked, so two requests racing on one key reach the
-     * provider once. NOT NULL like `orders.idempotency_key` (PLAN 6.2); migration 0008 stamps
-     * rows written before it with `legacy_<id>`, a key no client holds.
+     * provider once. NOT NULL like `orders.idempotency_key` (PLAN 6.2).
      */
     idempotencyKey: text().notNull(),
     createdAt: createdAt(),

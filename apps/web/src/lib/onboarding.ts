@@ -17,19 +17,19 @@ import { SERVICE_GUIDE_PATH } from './service-guide';
  * with steps left to /onboarding, the stepper there, and how an onboarding write's answer goes
  * into `['me']`.
  *
- * The gate (ADR-0043, keyed on 본인확인 by ADR-0070 and on the whole onboarding since #58): a
- * signed-in account whose `GET /me` names a next step — every new account, social or email, until
- * its consent, 본인확인 and nickname are done, and one whose consent a revision that changed
- * members' rights asked for again (#57-5) — is sent to /onboarding from every screen except the
- * ones below, resumes at that step (#57-8 '남은 단계부터'), and comes back to where it was going
- * once nothing is left (#57-9). The interest categories are not a step it is sent back to: an
- * account that left the onboarding screen before them has skipped them (오너 결정 2026-10-19 (2차) 5).
- * Email sign-ups set their password on /set-password first and meet the gate on the page it goes
- * on to (`next`): every auth screen — the login form, the social callback, /set-password — goes
- * back to `next`, and the gate there starts the onboarding — on a post page too, which the gate
- * exempts for an account facing a re-consent alone (ONBOARDING_EXEMPT_PAGES), never for one that
- * has not finished its onboarding: a new account that signed up or signed in from a post page is
- * sent on from it, and comes back to it at the end (오너 결정 2026-10-20, ADR-0073 9-37).
+ * The gate (ADR-0043, ADR-0070, #58): a signed-in account whose `GET /me` names a next step — every
+ * new account, social or email, until its consent, 본인확인 and nickname are done, and one whose
+ * consent a revision that changed members' rights asked for again (#57-5) — is sent to /onboarding
+ * from every screen except the ones below, resumes at that step (#57-8 '남은 단계부터'), and comes back
+ * to where it was going once nothing is left (#57-9). The interest categories are not a step it is
+ * sent back to: an account that left the onboarding screen before them has skipped them (오너 결정
+ * 2026-10-19 (2차) 5). Email sign-ups set their password on /set-password first and meet the gate on
+ * the page it goes on to (`next`): every auth screen — the login form, the social callback,
+ * /set-password — goes back to `next`, and the gate there starts the onboarding — on a post page
+ * too, which the gate exempts for an account facing a re-consent alone (ONBOARDING_EXEMPT_PAGES),
+ * never for one that has not finished its onboarding: a new account that signed up or signed in
+ * from a post page is sent on from it, and comes back to it at the end (오너 결정 2026-10-20, ADR-0073
+ * 9-37).
  *
  * Pure functions of the URL and of what `GET /me` said, kept out of the gate component
  * (components/auth/onboarding-gate.tsx) and the stepper (app/onboarding/onboarding-form.tsx) so

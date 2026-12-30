@@ -71,8 +71,8 @@ export interface CheckTickContext {
   /** The database clock, read with the set: the time a check judges by (ADR-0115). */
   readonly now: Date;
   /**
-   * Every market with a bot that is open or paused (`loadTickMarketSet`), marked or not — a check
-   * applies its own scope, e.g. `m15Rules` for a per-market M15 rule (ADR-0215 결정 7).
+   * Every market with a bot that is open or paused (`loadTickMarketSet`); a check applies its own
+   * scope.
    */
   readonly markets: readonly TickMarket[];
   /**

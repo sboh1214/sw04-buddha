@@ -189,7 +189,6 @@ describe('the figures of D11, and D13', () => {
 
   it('gives each block a line', () => {
     expect(blockText('no_quote')).toBe(copy.orderBlockNoQuote);
-    expect(blockText('no_width')).toBe(copy.orderBlockNoWidth);
     expect(blockText('budget_too_small')).toBe(copy.orderBlockBudget);
     // Before an order, not the 거절 row's past tense (결정 2-23).
     expect(blockText('price_limit')).toBe(copy.orderBlockPriceLimit);
@@ -209,11 +208,8 @@ describe('failureText: the refusals that write no row (orders.controller.ts)', (
     expect(failureText({ code: 'ONBOARDING_REQUIRED' })).toBe(copy.orderOnboarding);
     expect(failureText({ code: 'NOT_FOUND' })).toBe(copy.orderMarketGone);
     expect(failureText({ code: 'VALIDATION_ERROR' })).toBe(copy.orderInvalid);
-    // D12, and a market with no 가격 보호 폭 (ADR-0135 결과 4).
+    // D12.
     expect(failureText({ code: 'ORDER_INTAKE_CLOSED' })).toBe(copy.orderIntakeClosed);
-    expect(failureText({ code: 'ORDER_INTAKE_CLOSED', noWidth: true })).toBe(
-      copy.orderBlockNoWidth,
-    );
     expect(failureText({ code: 'RATE_LIMITED', retryAfterSeconds: 12 })).toBe(
       `${copy.orderRateLimited}(12${copy.orderSeconds}).`,
     );

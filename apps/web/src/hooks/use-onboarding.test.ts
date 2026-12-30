@@ -1,4 +1,4 @@
-import { LEGAL_HIDE_REQUEST_EFFECTIVE_DATE, currentConsentVersion } from '@buddha/shared';
+import { LEGAL_FIRST_EFFECTIVE_DATE, currentConsentVersion } from '@buddha/shared';
 import { MutationObserver, QueryObserver, type QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -251,10 +251,10 @@ describe('the onboarding mutations', () => {
       );
       const body = {
         consents: {
-          terms: { version: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE, agreed: true },
-          privacy: { version: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE, agreed: true },
-          age: { version: 'draft-2026-10-18', agreed: true },
-          marketing: { version: 'draft-2026-10-18', agreed: false },
+          terms: { version: LEGAL_FIRST_EFFECTIVE_DATE, agreed: true },
+          privacy: { version: LEGAL_FIRST_EFFECTIVE_DATE, agreed: true },
+          age: { version: LEGAL_FIRST_EFFECTIVE_DATE, agreed: true },
+          marketing: { version: LEGAL_FIRST_EFFECTIVE_DATE, agreed: false },
         },
         expectedAccountId: 'user-1',
       } as const;
@@ -432,7 +432,7 @@ describe('the onboarding mutations', () => {
   });
 });
 
-describe('MY 설정’s interest categories write with another account’s cookie (PR #224 Codex review, ADR-0078 7-29)', () => {
+describe('MY 설정’s interest categories write with another account’s cookie (ADR-0078 7-29)', () => {
   it('a body naming the account shown is refused and leaves the session to be read again; one naming the cookie’s account would be taken', async () => {
     // The render between the session naming B and SessionCacheGuard's reset (an effect): ['me']
     // still holds A's picks while the cookie is already B's. What this documents is the server's
@@ -484,9 +484,8 @@ describe('MY 설정’s interest categories write with another account’s cooki
       expect(session.count()).toBe(1);
       expect(queryClient.getQueryData<Me>(ME_QUERY_KEY)?.profile.interestCategoryIds).toEqual([1]);
 
-      // THE HAZARD the card no longer has: it named the session's account, B, and the server took
-      // the picks A's card showed as B's — only the answer, another account's, was kept out of
-      // ['me'].
+      // THE HAZARD, were the card to name the session's account, B: the server takes the picks A's
+      // card shows as B's — only the answer, another account's, stays out of ['me'].
       await save.mutate({ categoryIds: [1, 3], expectedAccountId: b.id });
       expect(server.get(b.id)).toEqual([1, 3]);
       expect(queryClient.getQueryData<Me>(ME_QUERY_KEY)?.profile.interestCategoryIds).toEqual([1]);
@@ -497,7 +496,7 @@ describe('MY 설정’s interest categories write with another account’s cooki
   });
 });
 
-describe('the interests step’s two requests (PR #224 Codex review, ADR-0078 7-28)', () => {
+describe('the interests step’s two requests (ADR-0078 7-28)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -669,8 +668,8 @@ describe('createInterestsLeaveReport (owner decision 2026-10-21 (2nd) answer 2)'
   });
 
   it('makes 로그아웃 wait for the step’s answer on its way, and send the skip only if it did not answer the step', async () => {
-    // PR #224 Codex review (ADR-0078 7-28): 로그아웃 ends the session the answer on its way still
-    // needs, so it waits for it — within the same wait as the skip — rather than racing it.
+    // ADR-0078 7-28: 로그아웃 ends the session the answer on its way still needs, so it waits for it —
+    // within the same wait as the skip — rather than racing it.
     vi.useFakeTimers();
     const queryClient = getQueryClient();
     /** The step's mutation as the screen holds it, whose answer the test settles. */
@@ -766,10 +765,10 @@ describe('createInterestsLeaveReport (owner decision 2026-10-21 (2nd) answer 2)'
   });
 
   it('counts only the account’s own answers: another account’s on its way holds back no skip and keeps no 로그아웃 waiting', async () => {
-    // PR #224 Codex review (ADR-0078 7-29): A saved its picks and the answer is slow; the tab then
-    // switched to B, an onboarding account. SessionCacheGuard's `resetQueries` resets the queries,
-    // not the mutations, so A's answer is still on its way in this tab's mutation cache — and it
-    // answers A's step, not B's.
+    // ADR-0078 7-29: A saved its picks and the answer is slow; the tab then switched to B, an
+    // onboarding account. SessionCacheGuard's `resetQueries` resets the queries, not the mutations,
+    // so A's answer is still on its way in this tab's mutation cache — and it answers A's step, not
+    // B's.
     vi.useFakeTimers();
     const queryClient = getQueryClient();
     /** The step's mutation as a screen holds it, whose answer the test settles. */

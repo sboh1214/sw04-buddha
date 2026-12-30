@@ -5,9 +5,7 @@ import {
   AUTO_NICKNAME_SUFFIX_LENGTH,
   NICKNAME_CHANGE_INTERVAL_DAYS,
   isAutoNickname,
-  keptNicknameViolation,
   NICKNAME_HOLD_DAYS,
-  NICKNAME_REFUSALS,
   NICKNAME_RESERVED_WORDS,
   nicknameKey,
   nicknameNotAllowedDetailsSchema,
@@ -115,20 +113,6 @@ describe('nickname rules (#57-6)', () => {
     }
   });
 
-  it('holds every nickname an account confirms as it is to the rules, but the auto one', () => {
-    // The offered auto nickname is confirmed as it is (#57-6).
-    expect(keptNicknameViolation('user_A7K2')).toBeNull();
-    // One typed before #58 meets the rules now.
-    expect(keptNicknameViolation('user_kim')).toBe('auto_prefix');
-    expect(keptNicknameViolation('buddha_official')).toBe('reserved_word');
-    expect(keptNicknameViolation('운_영_자')).toBe('reserved_word');
-    expect(keptNicknameViolation('예측가_A7K2')).toBeNull();
-    expect(keptNicknameViolation('홍길동')).toBeNull();
-    // An admin's too, the seed's 관리자 included (오너 결정 2026-10-19 (2차) 2).
-    expect(keptNicknameViolation('관리자')).toBe('reserved_word');
-    expect(keptNicknameViolation('관리자2')).toBe('reserved_word');
-  });
-
   it('leaves look-alikes to the reports (오너 결정 2026-10-19 (2차) 7)', () => {
     for (const lookAlike of ['adm1n', '0fficial', 'budd4a', '관1리자']) {
       expect(nicknameRuleViolation(lookAlike), lookAlike).toBeNull();
@@ -136,7 +120,7 @@ describe('nickname rules (#57-6)', () => {
   });
 
   it('describes each refusal, the interval with when the next change is allowed', () => {
-    for (const reason of NICKNAME_REFUSALS.filter((r) => r !== 'change_interval')) {
+    for (const reason of ['auto_prefix', 'reserved_word', 'taken', 'already_set']) {
       expect(nicknameNotAllowedDetailsSchema.parse({ reason })).toEqual({ reason });
     }
     const interval = { reason: 'change_interval', nextChangeAt: '2026-11-17T00:00:00.000Z' };

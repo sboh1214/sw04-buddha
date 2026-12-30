@@ -15,8 +15,9 @@ import { user } from './auth.js';
 import { categories } from './categories.js';
 import { createdAt, timestampTz } from './columns.js';
 
-// #435, ADR-0239. Explicit windows [startsAt, endsAt) include irregular dates. Cancellation
-// keeps the event id and its links so a series round can still refer to the original event.
+// #435, ADR-0239. The event itself runs over [startsAt, endsAt), which includes irregular dates.
+// Its reports are handled as urgent over [respondFrom, endsAt). Cancellation keeps the event id
+// and its links so a series round can still refer to the original event.
 export const calendarEvents = pgTable(
   'calendar_events',
   {
@@ -25,6 +26,8 @@ export const calendarEvents = pgTable(
     categoryId: integer()
       .notNull()
       .references(() => categories.id, { onDelete: 'restrict' }),
+    /** 대응 시작 시각: news about the event counts from here, before the event itself starts. */
+    respondFrom: timestampTz().notNull(),
     startsAt: timestampTz().notNull(),
     endsAt: timestampTz().notNull(),
     memo: varchar({ length: CALENDAR_MEMO_MAX }).notNull().default(''),
@@ -43,7 +46,10 @@ export const calendarEvents = pgTable(
     index('calendar_events_window_idx')
       .on(t.startsAt, t.id)
       .where(sql`${t.cancelledAt} IS NULL`),
-    check('calendar_events_window_check', sql`${t.endsAt} > ${t.startsAt}`),
+    check(
+      'calendar_events_window_check',
+      sql`${t.respondFrom} <= ${t.startsAt} AND ${t.endsAt} > ${t.startsAt}`,
+    ),
     check('calendar_events_title_check', sql`length(btrim(${t.title})) > 0`),
     check(
       'calendar_events_keywords_check',

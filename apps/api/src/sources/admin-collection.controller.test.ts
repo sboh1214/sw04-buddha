@@ -84,7 +84,6 @@ describe.skipIf(!hasTestInfra)(
       name: '한국은행',
       kind: 'official',
       domain: 'https://www.BOK.or.kr/portal/main.do',
-      method: 'rss',
       feedUrl: 'https://www.bok.or.kr/portal/bbs/rss.do',
       categoryId: null,
       nightCollection: true,
@@ -104,6 +103,33 @@ describe.skipIf(!hasTestInfra)(
         .orderBy(asc(schema.adminActions.createdAt));
     }
 
+    it('shows how the last reading of each source went', async () => {
+      const read = data<AdminAllowedSource>(await send('POST', '/admin/sources', SOURCE));
+      const other = data<AdminAllowedSource>(
+        await send('POST', '/admin/sources', { ...SOURCE, domain: 'korea.kr', feedUrl: null }),
+      );
+      const run = { origin: 'source', sourceId: read.id, itemCount: 0 } as const;
+      const [earlier, later] = [new Date(Date.now() - 60_000), new Date()];
+      await t.db.insert(schema.collectionRuns).values([
+        { ...run, status: 'succeeded', itemCount: 12, skippedCount: 3, createdAt: later },
+        { ...run, status: 'failed', failure: 'timeout', createdAt: earlier },
+      ]);
+      const shown = data<AdminAllowedSource[]>(await send('GET', '/admin/sources'));
+      expect(shown.map(({ id, lastRun }) => ({ id, lastRun }))).toEqual([
+        {
+          id: read.id,
+          lastRun: {
+            at: later.toISOString(),
+            status: 'succeeded',
+            failure: null,
+            itemCount: 12,
+            skippedCount: 3,
+          },
+        },
+        { id: other.id, lastRun: null },
+      ]);
+    });
+
     it('adds a source turned on, as its host, with its interval, and records it (AC1, AC4)', async () => {
       const res = await send('POST', '/admin/sources', SOURCE);
       expect(res.statusCode, res.body).toBe(201);
@@ -112,13 +138,13 @@ describe.skipIf(!hasTestInfra)(
         name: '한국은행',
         kind: 'official',
         domain: 'bok.or.kr',
-        method: 'rss',
         feedUrl: SOURCE.feedUrl,
         category: null,
         nightCollection: true,
         expectedIntervalMinutes: 4320,
         enabled: true,
         suggested: false,
+        lastRun: null,
         collection: 'collected',
         updatedBy: { id: admin.id },
       });
@@ -133,7 +159,6 @@ describe.skipIf(!hasTestInfra)(
             name: '한국은행',
             kind: 'official',
             domain: 'bok.or.kr',
-            method: 'rss',
             feedUrl: SOURCE.feedUrl,
             categoryId: null,
             nightCollection: true,
@@ -161,7 +186,6 @@ describe.skipIf(!hasTestInfra)(
       const gateway = {
         ...SOURCE,
         kind: 'official',
-        method: 'api',
         domain: 'apis.data.go.kr',
       };
       const weather = await send('POST', '/admin/sources', {
@@ -249,7 +273,6 @@ describe.skipIf(!hasTestInfra)(
           name: '정책브리핑',
           kind: 'official',
           domain: 'korea.kr',
-          method: 'rss',
           feedUrl: 'https://other.example/rss',
           expectedIntervalMinutes: 60,
           enabled: true,
@@ -258,7 +281,6 @@ describe.skipIf(!hasTestInfra)(
           name: '국가통계포털',
           kind: 'official',
           domain: 'kosis.kr',
-          method: 'api',
           feedUrl: 'https://kosis.kr/openapi/list.do?apiKey=abc',
           expectedIntervalMinutes: 60,
           enabled: true,
@@ -396,7 +418,7 @@ describe.skipIf(!hasTestInfra)(
       ]);
     });
 
-    it('lists a press outlet and a wire service by API as outside M15-Q3, and keeps one wire service on (I-16)', async () => {
+    it('lists a press outlet as outside M15-Q3, and keeps one wire service on (I-16)', async () => {
       const press = data<AdminAllowedSource>(
         await send('POST', '/admin/sources', {
           ...SOURCE,
@@ -443,21 +465,19 @@ describe.skipIf(!hasTestInfra)(
       expect(made.statusCode).toBe(400);
       expect(errorOf(made)).toMatchObject({ details: wireTaken });
       await send('PUT', `/admin/sources/${String(yna.id)}/enabled`, { enabled: false });
-      const byApi = await send('PUT', `/admin/sources/${String(press.id)}`, {
+      const asWire = await send('PUT', `/admin/sources/${String(press.id)}`, {
         ...pressFields,
         kind: 'wire',
-        method: 'api',
         feedUrl: 'https://daily.co.kr/rss',
       });
-      expect(data<AdminAllowedSource>(byApi)).toMatchObject({
+      expect(data<AdminAllowedSource>(asWire)).toMatchObject({
         kind: 'wire',
-        method: 'api',
-        collection: 'outside_q3',
+        collection: 'collected',
       });
       const on = await send('PUT', `/admin/sources/${String(yna.id)}/enabled`, { enabled: true });
       expect(on.statusCode).toBe(400);
       expect(errorOf(on)).toMatchObject({ details: wireTaken });
-      expect(await readCollectionSources(t.db)).toEqual([]);
+      expect((await readCollectionSources(t.db)).map((row) => row.domain)).toEqual(['daily.co.kr']);
       expect((await records()).map((row) => row.type)).toEqual([
         'allowed_source_create',
         'allowed_source_create',
@@ -471,7 +491,6 @@ describe.skipIf(!hasTestInfra)(
         name: '연합뉴스',
         kind: 'wire',
         domain: 'yna.co.kr',
-        method: 'rss',
         expectedIntervalMinutes: 60,
         suggested: true,
       });

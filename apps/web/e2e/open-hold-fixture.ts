@@ -3,29 +3,14 @@ import { correctionFixtureUrls } from './reconciliation-correction-worker.mjs';
 
 type Reply = { id: number; data?: unknown; error?: string };
 
-/** One market the fixture makes: as the spec's admin, in its category, due a minute ago. */
-export interface OpenHoldMarketInput {
-  /** Its creator, submitter, approver and 담당 관리자: the spec's admin (`GET /me`'s id). */
-  createdBy: string;
-  /** The category of a draft the spec made, so the market sits with the spec's own. */
-  categoryId: number;
-  /** ASCII: `/markets/[slug]` does not reach a slug with Hangul in it. */
-  slug: string;
-  title: string;
-  /** Its one tag, the spec's fresh one. */
-  tag: string;
-}
-
 /**
- * The 공개 보류 markets a spec needs that no route makes (#406, ADR-0228), made in a native child
- * process (open-hold-fixture-worker.mjs) — the repository's way to reach a state neither the API
- * nor a browser can (seed-opening-fixture.ts, notification-fixture.ts): an approved 개장 예정
- * market whose 내용 버전 moved past its 승인 버전 (`forceVersion`, AC 1), a 개장 예정 market with no
- * liquidity setting (`noLiquidity`, AC 3) and one approved before #399 with no 승인 버전
- * (`versionlessApproval`, AC 5). The child is forked without Playwright's loader flags, so the
- * database graph stays out of Playwright's transformed module cache; it validates the database
- * URLs (`correctionFixtureUrls`) before it imports anything of the database or connects, and sends
- * back sanitised errors only. `close` ends the child (call it in a `finally`).
+ * The 공개 보류 a spec needs that no route makes (#406, ADR-0228), made in a native child process
+ * (open-hold-fixture-worker.mjs) — the repository's way to reach a state neither the API nor a
+ * browser can (seed-opening-fixture.ts, notification-fixture.ts): an approved 개장 예정 market whose 내용
+ * 버전 moved past its 승인 버전 (`forceVersion`, AC 1). The child is forked without Playwright's loader
+ * flags, so the database graph stays out of Playwright's transformed module cache; it validates the
+ * database URLs (`correctionFixtureUrls`) before it imports anything of the database or connects,
+ * and sends back sanitised errors only. `close` ends the child (call it in a `finally`).
  */
 export async function openHoldFixture({ operationTimeoutMs = 60_000 } = {}) {
   const urls = correctionFixtureUrls();
@@ -112,10 +97,6 @@ export async function openHoldFixture({ operationTimeoutMs = 60_000 } = {}) {
   }
   return {
     forceVersion: (marketId: string) => call<{ version: number }>('forceVersion', { marketId }),
-    noLiquidity: (input: OpenHoldMarketInput) =>
-      call<{ id: string; slug: string }>('noLiquidity', { ...input }),
-    versionlessApproval: (input: OpenHoldMarketInput) =>
-      call<{ id: string; slug: string }>('versionlessApproval', { ...input }),
     async close() {
       if (closing) return;
       closing = true;

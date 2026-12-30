@@ -3,7 +3,7 @@
  * docker `test` profile — one alert per (type, event key), one delivery per admin however often
  * or concurrently it is written, every admin by default or the named ones that hold the role, the
  * channel its urgency gives (M15-Q5), the alert alone for an empty list, nothing written for a
- * refused input, and what buddha_app may not do to the records (migration 0087).
+ * refused input, and what buddha_app may not do to the records.
  */
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -186,7 +186,7 @@ describe.skipIf(!hasTestDb())('관리자 알림 발송함 (#397, ADR-0218; integ
     expect(await t.db.select().from(adminAlertDeliveries)).toEqual([]);
   });
 
-  it('lets buddha_app neither change nor remove an alert, nor remove or move a delivery (migration 0087)', async () => {
+  it('lets buddha_app neither change nor remove an alert, nor remove or move a delivery', async () => {
     await admin();
     const { alertId } = await enqueueAdminAlert(t.db, {
       type: 'bot_stopped',

@@ -32,7 +32,6 @@ import {
   createModerationAction,
   createOrder,
   createStartGrant,
-  createUser,
   createWatch,
   fundMarketMakerFunds,
   openOrderIntake,
@@ -40,7 +39,6 @@ import {
   placeTestOrder,
   resumeMarket,
   setReleaseSetting,
-  TEST_PRICE_PROTECTION_TICKS,
   tradeOnce,
 } from '@buddha/db/test';
 import {
@@ -258,14 +256,12 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
   it('answers every refusal before the intake with an error and writes no order', async () => {
     await open();
     const draft = await createMarket(t.db, { status: 'draft' });
-    // A market submitted before #119 has no width: its immediate orders wait for one.
-    const noWidth = await createMarket(t.db, { priceProtectionTicks: null });
+    const market = await createMarket(t.db);
     const restricted = await member();
     await createModerationAction(t.db, {
       userId: restricted.id,
       createdBy: admin.id,
       type: 'account_restriction',
-      approvedBy: (await createUser(t.db, { role: 'admin' })).user.id,
     });
     const notOnboarded = await signUpTestUser(t);
 
@@ -304,26 +300,19 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
     expect(errorOf(await send(restricted), 403, 'RESTRICTED')).toMatchObject({ kind: 'account' });
     errorOf(await send(a, {}, { marketId: draft.id }), 404, 'NOT_FOUND');
     errorOf(await send(a, {}, { marketId: randomUUID() }), 404, 'NOT_FOUND');
-    expect(
-      errorOf(
-        await send(a, { timeInForce: 'ioc', limitPriceCoin: 60 }, { marketId: noWidth.id }),
-        409,
-        'ORDER_INTAKE_CLOSED',
-      ),
-    ).toEqual([{ path: ['priceProtection'], message: 'undecided' }]);
     expect(await orderRows()).toBe(0);
     expect(await balanceOf(t.db, a.id)).toMatchObject({
       availableCoin: START_COIN,
       lockedCoin: 0n,
     });
 
-    // A limit order never uses the width; a writing restriction does not stop trading.
+    // A writing restriction does not stop trading.
     await createModerationAction(t.db, {
       userId: b.id,
       createdBy: admin.id,
       type: 'writing_restriction',
     });
-    const resting = placed(await send(b, {}, { marketId: noWidth.id })).order;
+    const resting = placed(await send(b, {}, { marketId: market.id })).order;
     expect(resting.status).toBe('open');
     expect(await orderRows()).toBe(1);
 
@@ -333,7 +322,7 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
       await send(
         restricted,
         { outcome: 'NO', timeInForce: 'gtc', limitPriceCoin: 60 },
-        { marketId: noWidth.id },
+        { marketId: market.id },
       ),
       403,
       'RESTRICTED',
@@ -344,7 +333,6 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
       userId: ended.id,
       createdBy: admin.id,
       type: 'account_restriction',
-      approvedBy: (await createUser(t.db, { role: 'admin' })).user.id,
       createdAt: new Date(Date.now() - 3 * 86_400_000),
       endsAt: new Date(Date.now() - 86_400_000),
     });
@@ -352,7 +340,7 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
       await send(
         ended,
         { outcome: 'NO', timeInForce: 'gtc', limitPriceCoin: 60 },
-        { marketId: noWidth.id },
+        { marketId: market.id },
       ),
     ).order;
     expect(after).toMatchObject({ status: 'filled', filledQty: 1 });
@@ -1755,14 +1743,15 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
       createdAt: new Date(now - 30 * 60_000),
       realization: { realizedPnlCoin: INCOMING_PNL },
     });
-    // A sale with no record: one the backfill left out.
-    const unrecorded = await createFillRecord(t.db, {
+    // A sale that broke even: its figure is 0, not absent.
+    const evenSale = await createFillRecord(t.db, {
       marketId: market.id,
       incomingOwnerId: a.id,
       restingOwnerId: b.id,
       side: 'sell',
       priceCoin: 45,
       createdAt: new Date(now - 60_000),
+      realization: { realizedPnlCoin: 0n },
     });
 
     type FillPage = { data: MyFill[]; meta: { nextCursor: string | null } };
@@ -1787,9 +1776,9 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
     const id = (record: { fill: { id: number } }) => String(record.fill.id);
 
     // A, the seller: each sale's figure on its own line — the immediate sell's and the resting
-    // sell's alike, a loss with its sign — and none on the mint's buy or the unrecorded sale.
+    // sell's alike, a loss with its sign — and none on the mint's buy.
     const aAll = [
-      [id(unrecorded), 'YES', 'sell', 45, null],
+      [id(evenSale), 'YES', 'sell', 45, '0'],
       [id(incomingSale), 'YES', 'sell', 90, String(INCOMING_PNL)],
       [id(mint), 'NO', 'buy', 40, null],
       [id(restingSale), 'YES', 'sell', 30, String(RESTING_PNL)],
@@ -1799,7 +1788,7 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
     // B, the buyer of the same fills: every line a buy, and no figure on any — on the fills it
     // took at once and on the ones its resting bids met.
     const bAll = [
-      [id(unrecorded), 'YES', 'buy', 45, null],
+      [id(evenSale), 'YES', 'buy', 45, null],
       [id(incomingSale), 'YES', 'buy', 90, null],
       [id(mint), 'YES', 'buy', 60, null],
       [id(restingSale), 'YES', 'buy', 30, null],
@@ -1815,7 +1804,7 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
     for (const [who, order, line] of [
       [a, incomingSale.incoming, aAll[1]],
       [a, restingSale.resting, aAll[3]],
-      [a, unrecorded.incoming, aAll[0]],
+      [a, evenSale.incoming, aAll[0]],
       [a, mint.resting, aAll[2]],
       [b, incomingSale.resting, bAll[1]],
       [b, restingSale.incoming, bAll[3]],
@@ -1860,7 +1849,7 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
       } while (cursor !== null);
       expect(walked).toEqual(all.slice(0, 4).map((line) => [line[0], line[4]]));
       // The cursor is the fill id alone, as before the period.
-      expect(cursors).toEqual([id(unrecorded), id(incomingSale), id(mint)]);
+      expect(cursors).toEqual([id(evenSale), id(incomingSale), id(mint)]);
     }
     // A cursor from a read without a period goes on in a read with one.
     const plain = await page(a, '?limit=3');
@@ -1868,6 +1857,19 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
     const from = `&cursor=${encodeURIComponent(plain.meta.nextCursor!)}`;
     expect(await lines(a, `?period=7d${from}`)).toEqual([aAll[3]]);
     expect(await lines(a, `?limit=3${from}`)).toEqual([aAll[3], aAll[4]]);
+  });
+
+  it('refuses the seller’s fills when a sale has no record of what it realised, and answers the buyer’s (#124)', async () => {
+    await createFillRecord(t.db, {
+      marketId: market.id,
+      incomingOwnerId: a.id,
+      restingOwnerId: b.id,
+      side: 'sell',
+      priceCoin: 45,
+    });
+    errorOf(await read('/me/fills', a), 500, 'INTERNAL');
+    const [bought] = dataOf<MyFill[]>(await read('/me/fills', b));
+    expect(bought).toMatchObject({ side: 'buy', realizedPnlCoin: null });
   });
 
   it('answers every fill of a sell that walked three price levels with what it realised, adding up to the position (#124)', async () => {
@@ -2138,18 +2140,6 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
     }
     errorOf(await change(market.id, { priceProtectionTicks: 3 }, a), 403, 'FORBIDDEN');
     errorOf(await change(randomUUID(), { priceProtectionTicks: 3 }), 404, 'NOT_FOUND');
-    // A market with none (submitted before #119) shows none on its admin detail — no default
-    // stands in past the draft, and the open-items check names it — and takes one here, from null.
-    const none = await createMarket(t.db, { status: 'paused', priceProtectionTicks: null });
-    await openOrderIntake(t.db, { adminId: admin.id, widthTicks: TEST_PRICE_PROTECTION_TICKS });
-    const shown = dataOf<AdminMarket>(await read(`/admin/markets/${none.id}`, admin));
-    expect(shown.priceProtectionTicks).toBeNull();
-    expect(shown.missingOpenItems).toContain('priceProtection');
-    expect(
-      dataOf<AdminMarket>(await change(none.id, { priceProtectionTicks: 4 })).events[0],
-    ).toMatchObject({
-      payload: { before: null, after: 4 },
-    });
   });
   describe('cancel (#178, ADR-0113)', () => {
     const cancel = (who: TestUser | null, id: string, expectedAccountId = who?.id) =>
@@ -2414,14 +2404,13 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
       await createStartGrant(t.db, { userId: newcomer.id, amountCoin: START_COIN });
       const pending = await placeTestOrder(t.db, { marketId: market.id, ownerId: newcomer.id });
       if (pending.kind !== 'placed') throw new Error(pending.kind);
-      // An account restriction written as approved (the approval's own cancel is the moderation
+      // An account restriction's record alone (its cancel of the orders is the moderation
       // suite's): new orders refused, the owner's cancel open (N02 §9 «신규 주문은 막되»).
       await createModerationAction(t.db, {
         userId: a.id,
         createdBy: admin.id,
         type: 'account_restriction',
         reason: 'multi_account',
-        approvedBy: (await anAdmin()).id,
       });
       errorOf(await send(a), 403, 'RESTRICTED');
       expect((await cancelled(a, restricted.id)).cancelReason).toBe('by_owner');

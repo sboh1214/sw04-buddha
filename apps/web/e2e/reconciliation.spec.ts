@@ -8,7 +8,6 @@ import {
   expect,
   meOf,
   pauseMarket,
-  secondAdminAccount,
   signIn,
   test,
   workerProbeDisabled,
@@ -17,7 +16,7 @@ import {
 /**
  * #93 through real admin sessions and the worker. No owner SQL or fabricated mismatch is needed:
  * a manual ledger_failure pause closes without fills as CANCELLED, retaining its recovery hold.
- * A clean audit is evidence only; another administrator must approve the recovery. No order is
+ * A clean audit is evidence only; an administrator must recover the hold with a reason. No order is
  * necessary for the hold, and no correction or Coin movement is part of these tests.
  */
 const ROOT = '/api/v1/admin/reconciliation';
@@ -89,7 +88,7 @@ async function runMarketOnScreen(
   return result;
 }
 
-async function requestRecovery(
+async function recoverOnScreen(
   page: Page,
   hold: NonNullable<ReconciliationRun['hold']>,
   operatorId: string,
@@ -97,52 +96,23 @@ async function requestRecovery(
 ) {
   const row = await showHold(page, hold.id);
   await letToastsGo(page);
-  await row.getByTestId(`reconciliation-request-${hold.id}`).click();
-  const dialog = page.getByTestId('reconciliation-request-dialog');
-  await expect(dialog.getByTestId('reconciliation-request-dialog-confirm')).toBeDisabled();
+  await row.getByTestId(`reconciliation-recover-${hold.id}`).click();
+  const dialog = page.getByTestId('reconciliation-recover-dialog');
+  const confirm = dialog.getByTestId('reconciliation-recover-dialog-confirm');
+  await expect(confirm).toBeDisabled();
   await dialog.getByTestId('reconciliation-reason').fill(reason);
-  const sent = nextWrite(page, `/holds/${hold.id}/recovery-requests`);
-  await dialog.getByTestId('reconciliation-request-dialog-confirm').click();
+  const sent = nextWrite(page, `/holds/${hold.id}/recover`);
+  await confirm.click();
   const response = await sent;
-  expect(response.request().postDataJSON()).toEqual({
+  const body = response.request().postDataJSON() as Record<string, unknown>;
+  expect(body).toEqual({
     expectedAccountId: operatorId,
     failureResultId: hold.failureResultId,
     reason,
   });
   const fresh = await dataOf<ReconciliationHoldDetail>(response);
-  const pending = fresh.requests.find((request) => request.status === 'pending');
-  if (!pending) throw new Error('Recovery request did not remain pending');
   await expect(dialog).toHaveCount(0);
-  await expect(row.getByTestId(`reconciliation-pending-${pending.id}`)).toContainText(reason);
-  return pending.id;
-}
-
-async function decideOnScreen(
-  page: Page,
-  holdId: string,
-  requestId: string,
-  action: 'approve' | 'reject' | 'retract',
-  operatorId: string,
-  reason?: string,
-) {
-  const row = await showHold(page, holdId);
-  await letToastsGo(page);
-  await row.getByTestId(`reconciliation-${action}-${requestId}`).click();
-  const dialog = page.getByTestId(`reconciliation-${action}-dialog`);
-  if (action !== 'retract') {
-    await expect(dialog.getByTestId(`reconciliation-${action}-dialog-confirm`)).toBeDisabled();
-    await dialog.getByTestId('reconciliation-reason').fill(reason!);
-  }
-  const sent = nextWrite(page, `/holds/${holdId}/recovery-requests/${requestId}/${action}`);
-  await dialog.getByTestId(`reconciliation-${action}-dialog-confirm`).click();
-  const response = await sent;
-  expect(response.request().postDataJSON()).toEqual({
-    expectedAccountId: operatorId,
-    ...(action === 'retract' ? {} : { reason }),
-  });
-  const fresh = await dataOf<ReconciliationHoldDetail>(response);
-  await expect(dialog).toHaveCount(0);
-  return fresh;
+  return { fresh, body };
 }
 
 async function marketOf(admin: APIRequestContext, marketId: string): Promise<AdminMarket> {
@@ -176,148 +146,78 @@ test.describe('장부 대사와 복구 (#93)', () => {
       hold: null,
     });
     expect((await marketOf(admin, market.id)).status).toBe('open');
+
+    // '불일치만 보기' asks for the mismatches alone, so the passed result leaves the list.
+    await letToastsGo(page);
+    const listed = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === `${ROOT}/results` && url.searchParams.get('passed') === 'false';
+    });
+    await page.getByTestId('reconciliation-results-failed-only').click();
+    const failures = await dataOf<ReconciliationRun['result'][]>(await listed);
+    expect(failures.filter((failure) => failure.passed)).toEqual([]);
+    await expect(page.getByTestId(`reconciliation-result-${result.result.id}`)).toHaveCount(0);
+    if (failures.length === 0)
+      await expect(page.getByTestId('reconciliation-results-empty')).toHaveText(
+        copy.reconciliationNoFailures,
+      );
   });
 
-  test('주문 없는 원장 보류 시장도 워커 취소 뒤 대사와 2인 승인을 거쳐 복구하며 철회·반려는 보류를 유지한다', async ({
+  test('주문 없는 원장 보류 시장도 워커 취소 뒤 대사만으로는 풀리지 않고, 관리자 한 명이 사유를 적어 복구한다', async ({
     admin,
-    secondAdmin,
     page,
-    browser,
-    baseURL,
   }) => {
     test.skip(workerProbeDisabled(), 'The worker must close the paused market on schedule');
     test.slow();
-    const first = await meOf(admin);
-    const second = await meOf(secondAdmin);
-    const otherContext = await browser.newContext({
-      baseURL,
-      viewport: page.viewportSize() ?? undefined,
-      isMobile: page.viewportSize()?.width === 375,
+    const operatorId = (await meOf(admin)).id;
+    // Warm the page before setting the near close, so a cold build does not eat that window.
+    await signIn(page, adminAccount.email, adminAccount.password);
+    await page.goto('/admin/audit-failures');
+    const market = await createOpenMarket(admin, { closeAt: minuteIso(Date.now() + 90_000) });
+    await pauseMarket(admin, market.id, 'ledger_failure', {
+      note: `주문 없는 시장의 원장 복구 절차 확인 ${market.tag}`,
     });
-    let holdId: string | undefined;
-    try {
-      // Warm both pages before setting the near close, so a cold build does not eat that window.
-      await signIn(page, adminAccount.email, adminAccount.password);
-      await page.goto('/admin/audit-failures');
-      const other = await otherContext.newPage();
-      await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
-      await other.goto('/admin/audit-failures');
-      const market = await createOpenMarket(admin, { closeAt: minuteIso(Date.now() + 90_000) });
-      await pauseMarket(admin, market.id, 'ledger_failure', {
-        note: `주문 없는 시장의 원장 복구 절차 확인 ${market.tag}`,
-      });
-      await expect
-        .poll(async () => (await marketOf(admin, market.id)).status, {
-          timeout: CLOSE_WAIT_MS,
-          intervals: [1_000, 2_000],
-        })
-        .toBe('cancelled');
-      const cancelled = await marketOf(admin, market.id);
-      expect(cancelled).toMatchObject({ status: 'cancelled', tradeCount: 0, resolvedResult: null });
-      expect(cancelled.pause.history[0]).toMatchObject({
-        reason: 'ledger_failure',
-        endKind: 'closed_at_close',
-      });
+    await expect
+      .poll(async () => (await marketOf(admin, market.id)).status, {
+        timeout: CLOSE_WAIT_MS,
+        intervals: [1_000, 2_000],
+      })
+      .toBe('cancelled');
+    const cancelled = await marketOf(admin, market.id);
+    expect(cancelled).toMatchObject({ status: 'cancelled', tradeCount: 0, resolvedResult: null });
+    expect(cancelled.pause.history[0]).toMatchObject({
+      reason: 'ledger_failure',
+      endKind: 'closed_at_close',
+    });
 
-      const checked = await runMarketOnScreen(page, market.id, first.id);
-      expect(checked.result.passed).toBe(true);
-      expect(checked.hold).toMatchObject({
-        marketId: market.id,
-        recoveredAt: null,
-        legacyPauseId: cancelled.pause.history[0]!.id,
-      });
-      if (!checked.hold) throw new Error('Clean audit must retain the ledger recovery hold');
-      holdId = checked.hold.id;
+    const checked = await runMarketOnScreen(page, market.id, operatorId);
+    expect(checked.result.passed).toBe(true);
+    expect(checked.hold).toMatchObject({
+      marketId: market.id,
+      recoveredAt: null,
+      pauseId: cancelled.pause.history[0]!.id,
+    });
+    if (!checked.hold) throw new Error('Clean audit must retain the ledger recovery hold');
+    const holdId = checked.hold.id;
+    await expect(await showHold(page, holdId)).toContainText(copy.reconciliationHeld);
 
-      let requestId = await requestRecovery(
-        page,
-        checked.hold,
-        first.id,
-        `첫 복구 요청 ${market.tag}`,
-      );
-      const row = await showHold(page, holdId);
-      await expect(row.getByTestId(`reconciliation-approve-${requestId}`)).toBeDisabled();
-      await expect(row.getByTestId(`reconciliation-reject-${requestId}`)).toBeDisabled();
-      await expect(row.getByTestId(`reconciliation-retract-${requestId}`)).toBeEnabled();
-      await expect(row).toContainText(copy.reconciliationOwnRequest);
-      const self = await admin.post(
-        `${ROOT}/holds/${holdId}/recovery-requests/${requestId}/approve`,
-        { data: { expectedAccountId: first.id, reason: '본인 요청 승인 금지 확인' } },
-      );
-      expect(self.status()).toBe(409);
-      expect(await self.json()).toMatchObject({
-        error: { code: 'APPROVAL_NOT_ALLOWED', details: [{ message: 'requester' }] },
-      });
-      const retracted = await decideOnScreen(page, holdId, requestId, 'retract', first.id);
-      expect(retracted.hold.recoveredAt).toBeNull();
-      expect(retracted.requests.find((request) => request.id === requestId)?.status).toBe(
-        'retracted',
-      );
+    const reason = `최신 대사가 통과했고 보류 해제가 맞습니다. ${market.tag}`;
+    const { fresh, body } = await recoverOnScreen(page, checked.hold, operatorId, reason);
+    expect(fresh.hold.recoveredAt).not.toBeNull();
+    expect(fresh.latestResult).toMatchObject({ source: 'recovery', passed: true });
+    expect(fresh.recovery).toMatchObject({ reason, recoveredBy: { id: operatorId } });
+    await expect(page.getByTestId(`reconciliation-hold-${holdId}`)).toHaveCount(0);
+    await page.getByTestId('reconciliation-hold-filter').selectOption('all');
+    const row = await showHold(page, holdId);
+    await expect(row).toContainText(copy.reconciliationRecovered);
+    await expect(row.getByTestId(`reconciliation-recovery-${holdId}`)).toContainText(reason);
 
-      requestId = await requestRecovery(
-        page,
-        checked.hold,
-        first.id,
-        `다른 관리자 반려 확인 ${market.tag}`,
-      );
-      await other.reload();
-      const rejected = await decideOnScreen(
-        other,
-        holdId,
-        requestId,
-        'reject',
-        second.id,
-        '재검토 후 다시 요청해 주세요.',
-      );
-      expect(rejected.hold.recoveredAt).toBeNull();
-      expect(rejected.requests.find((request) => request.id === requestId)?.status).toBe(
-        'rejected',
-      );
-
-      await page.reload();
-      requestId = await requestRecovery(
-        page,
-        checked.hold,
-        first.id,
-        `최종 복구 요청 ${market.tag}`,
-      );
-      await other.reload();
-      const recovered = await decideOnScreen(
-        other,
-        holdId,
-        requestId,
-        'approve',
-        second.id,
-        '최신 대사가 통과했고 보류 해제가 맞습니다.',
-      );
-      expect(recovered.hold.recoveredAt).not.toBeNull();
-      expect(recovered.latestResult).toMatchObject({ source: 'recovery', passed: true });
-      expect(recovered.requests.find((request) => request.id === requestId)).toMatchObject({
-        status: 'approved',
-        decidedBy: { id: second.id },
-      });
-      await expect(other.getByTestId(`reconciliation-hold-${holdId}`)).toHaveCount(0);
-      await other.getByTestId('reconciliation-hold-filter').selectOption('all');
-      await expect(await showHold(other, holdId)).toContainText(copy.reconciliationRecovered);
-      expect((await marketOf(admin, market.id)).status).toBe('cancelled');
-    } finally {
-      // Failed runs must not leave a pending request blocking a later local run.
-      if (holdId) {
-        const response = await admin.get(`${ROOT}/holds/${holdId}`).catch(() => undefined);
-        if (response?.ok()) {
-          const detail = await dataOf<ReconciliationHoldDetail>(response);
-          for (const request of detail.requests.filter(
-            (entry) => entry.status === 'pending' && entry.requestedBy.id === first.id,
-          )) {
-            await admin
-              .post(`${ROOT}/holds/${holdId}/recovery-requests/${request.id}/retract`, {
-                data: { expectedAccountId: first.id },
-              })
-              .catch(() => undefined);
-          }
-        }
-      }
-      await otherContext.close();
-    }
+    // The same screen sent twice finds the hold already recovered.
+    const again = await admin.post(`${ROOT}/holds/${holdId}/recover`, { data: body });
+    expect(again.status()).toBe(400);
+    expect(await again.json()).toMatchObject({
+      error: { code: 'VALIDATION_ERROR', details: [{ message: 'stale' }] },
+    });
+    expect((await marketOf(admin, market.id)).status).toBe('cancelled');
   });
 });

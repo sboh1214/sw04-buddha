@@ -1,14 +1,21 @@
+'use client';
+
 import { Flex, HStack, Link as ChakraLink, Stack, Text } from '@chakra-ui/react';
 import NextLink from 'next/link';
+import { usePathname } from 'next/navigation';
 import { copy } from '@/copy';
 import { ADMIN_NAV, type AdminNavArea, type AdminNavItem } from '@/lib/admin-nav';
+import { UrgentDraftsBadge } from './urgent-drafts-badge';
 
 /**
  * 관리자 메뉴 (#395, ADR-0216, M15-D32): one row per area — its name, then its screens — the five of
  * N07 §9 first and 기타 관리 under a rule below them, smaller. The links are drawn in the design
- * every screen takes (clean since #396, ADR-0217). Each area is a group named by its label, so a reader hears which
- * area a link is in; `admin-nav` still holds every link, as the specs that click it expect. Each
- * row wraps rather than scrolling sideways at phone width.
+ * every screen takes (clean by default, ADR-0217). Each area is a group named by its label, so a
+ * reader hears which area a link is in; `admin-nav` still holds every link, as the specs that click
+ * it expect. Each row wraps rather than scrolling sideways at phone width. 검수 대기 carries the number
+ * of urgent drafts beside its link, not inside it: the link's name stays the screen's. The link of
+ * the screen on show is marked (`aria-current`, bold and underlined) — by the hook, not the layout,
+ * which is not drawn again when a link is followed.
  */
 export function AdminNav() {
   return (
@@ -53,15 +60,26 @@ function Area({ area }: { area: AdminNavArea }) {
 }
 
 function Item({ item, area }: { item: AdminNavItem; area: AdminNavArea }) {
-  return (
+  const current = usePathname() === item.href;
+  const link = (
     <ChakraLink
       asChild
       colorPalette="brand"
       color="colorPalette.fg"
-      fontWeight={area.secondary ? 'normal' : 'medium'}
+      fontWeight={current ? 'bold' : area.secondary ? 'normal' : 'medium'}
+      textDecoration={current ? 'underline' : undefined}
       fontSize={area.secondary ? 'sm' : undefined}
     >
-      <NextLink href={item.href}>{item.label}</NextLink>
+      <NextLink href={item.href} aria-current={current ? 'page' : undefined}>
+        {item.label}
+      </NextLink>
     </ChakraLink>
+  );
+  if (item.href !== '/admin/markets/reviews') return link;
+  return (
+    <HStack gap="1.5">
+      {link}
+      <UrgentDraftsBadge />
+    </HStack>
   );
 }

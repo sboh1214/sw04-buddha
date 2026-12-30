@@ -46,7 +46,7 @@ vi.mock('./public-items.js', async (importOriginal) => {
   const actual = await importOriginal<typeof PublicItems>();
   return {
     ...actual,
-    // The real check point, with the stub as its lookup: what #185 and #139 will plug in.
+    // The real check point, with a stub as its lookup.
     assertPublicItemEdit: (
       ...[executor, userId, edit]: Parameters<typeof actual.assertPublicItemEdit>
     ) =>

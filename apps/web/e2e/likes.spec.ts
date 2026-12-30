@@ -527,12 +527,11 @@ test.describe('좋아요', () => {
     page,
   }) => {
     // The toggles draw the likes of the account the page shows and name it (ADR-0091), so they
-    // stand only once `GET /me` has answered — a step left is known at the press from then on
-    // (ADR-0076 7-25 had them stand before it, a press sent and refused). A re-consent `GET /me`
-    // had not said yet — a revision published while the page is open — is still refused by the
-    // server: `['me']` is read again, and the press goes where it would have gone — the step, with
-    // no toast — and the toast says why only when `['me']` cannot be read again (owner decisions
-    // 2026-10-20 answer 1 and 2026-10-21).
+    // stand only once `GET /me` has answered — a step left is known at the press from then on. A
+    // re-consent `GET /me` had not said yet — a revision published while the page is open — is
+    // still refused by the server: `['me']` is read again, and the press goes where it would have
+    // gone — the step, with no toast — and the toast says why only when `['me']` cannot be read
+    // again (owner decisions 2026-10-20 answer 1 and 2026-10-21).
     const market = await createOpenMarket(admin);
     const tag = freshTag();
     await signUp(page, freshEmail());

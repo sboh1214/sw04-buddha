@@ -97,7 +97,7 @@ describe('fillIdsOf (#69)', () => {
         { refType: 'start_grant', refId: '3f1a5b6c-1111-4222-8333-444455556666' },
         { refType: 'market', refId: MARKET },
         { refType: 'payment', refId: '3f1a5b6c-1111-4222-8333-444455556667' },
-        { refType: 'reconciliation_correction', refId: 'legacy:12' },
+        { refType: 'reconciliation_correction', refId: '3f1a5b6c-1111-4222-8333-444455556668' },
         { refType: 'ledger_entry', refId: '18' },
         // A fill reference of another shape is never read: no cast may meet it.
         { refType: 'fill', refId: '0' },

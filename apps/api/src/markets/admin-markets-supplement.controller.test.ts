@@ -2,16 +2,14 @@
  * 규칙 버전과 보충 (#80, ADR-0101; ADR-0093 decision 2 #172 items 6·7·14·15, decision 3 '#80 보충의
  * 형태', ADR-0098 A2) through the admin routes against the docker `test` profile: a supplement
  * requested against the current rule version, changing nothing and refused for the market's state
- * (status, no version, its close come, a stale version, one waiting already, no decider) and for
- * its text (unchanged, the item rules the open market's PATCH held until #80); approved by another
- * admin with everything checked again — the new text, the next version read back, one
- * `rules_supplemented` event, the record, the republished status and the moved close job — and
- * refused for a request no longer waiting, the requester, a market paused (by the pause route,
- * #114), closed (an approved early close) or moved since;
- * rejected and retracted in any status; the 규칙 보충 대기 queue; the database guard never hit by a
- * route; two writes at once; and the public history, the current version first, naming nobody.
- * The PATCH's refusal of an open market's version items is admin-markets.controller.test's. Skips
- * when TEST_* are unset.
+ * (status, its close come, a stale version, one waiting already) and for its text (unchanged, the
+ * item rules); approved by an admin, its requester or another, with everything checked again — the
+ * new text, the next version read back, one `rules_supplemented` event, the record, the republished
+ * status and the moved close job — and refused for a request no longer waiting, a market paused (by
+ * the pause route, #114), closed (an early close) or moved since; rejected and retracted in any
+ * status; the 규칙 보충 승인 대기 queue; the database guard never hit by a route; two writes at once; and
+ * the public history, the current version first, naming nobody. The PATCH's refusal of an open
+ * market's version items is admin-markets.controller.test's. Skips when TEST_* are unset.
  */
 import { readRuleContent, schema } from '@buddha/db';
 import {
@@ -39,7 +37,7 @@ import {
   type Market,
 } from '@buddha/shared';
 import { Queue } from 'bullmq';
-import { and, asc, count, eq, inArray, ne } from 'drizzle-orm';
+import { and, asc, count, eq, inArray } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -291,7 +289,7 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
 
   /**
    * The release setting `market.lead_close_gap` (a test value), written with its change record by
-   * the DB factory (the API's two-admin path for it is the release-settings suites', #331).
+   * the DB factory (the API's path for it is the release-settings suites', #331).
    */
   async function setGap(value: number) {
     await setReleaseSetting(t.db, {
@@ -387,7 +385,7 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     });
   });
 
-  it('refuses a request for the market’s state, in order: status, rule version, close, base version, waiting request, decider', async () => {
+  it('refuses a request for the market’s state, in order: status, base version, waiting request', async () => {
     // Not open or paused: a draft, a market in review, a closed one.
     for (const status of ['draft', 'review', 'scheduled', 'closed'] as const) {
       const other = await createMarket(t.db, {
@@ -401,13 +399,6 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
         'not open or paused',
       );
     }
-    // Opened before #80 (D4): no version, so no supplement — before anything about the version.
-    const legacy = await createMarket(t.db, { createdBy: asker.id, categoryId: category.id });
-    expectRefused(
-      await requestSupplement(legacy.id, { description: '고친 배경' }, asker, { baseVersion: 7 }),
-      'ruleVersion',
-      'none',
-    );
     const market = await opened();
     // A version the market is not at.
     expectRefused(
@@ -422,15 +413,6 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
       'supplement',
       'pending',
     );
-    // No admin but the requester to decide it: not taken at all.
-    const lone = await opened();
-    await t.db
-      .update(schema.profiles)
-      .set({ role: 'user' })
-      .where(ne(schema.profiles.userId, asker.id));
-    expectNotAllowed(await requestSupplement(lone.id, { description: '고친 배경' }), 'no_decider');
-    expect(await requestsFor(lone.id)).toEqual([]);
-    expect(await supplementActionsFor(lone.id)).toEqual([]);
     // Unknown market.
     const missing = await requestSupplement(NO_REQUEST, { description: '고친 배경' });
     expect(missing.statusCode).toBe(404);
@@ -501,7 +483,7 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     expect(await requestsFor(market.id)).toEqual([]);
   });
 
-  it('holds the changes to the open market’s rules, as the PATCH did until #80: unchanged, the close, the order, RULES_REQUIRED, the switch condition', async () => {
+  it('holds the changes to the open market’s rules: unchanged, the close, the order, RULES_REQUIRED, the switch condition', async () => {
     const c = week();
     const market = await opened({ closeAt: new Date(c + 30_000) });
     const judgement = market.scheduledJudgementAt!.getTime();
@@ -516,13 +498,12 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
       'changes',
       'unchanged',
     );
-    // A millisecond earlier is an early close (#173 item 4: a pause and its approved next path,
-    // #114), never a supplement.
+    // A millisecond earlier is an early close (#173 item 4: a pause and its next path, #114),
+    // never a supplement.
     const earlier = await requestSupplement(market.id, { closeAt: iso(c + 29_999) });
     expect(errorOf(earlier)).toEqual({
       code: 'VALIDATION_ERROR',
-      message:
-        'The close time cannot move earlier: pause the market and ask for an early close instead',
+      message: 'The close time cannot move earlier: pause the market and close it early instead',
       details: [{ path: ['closeAt'], message: 'cannot move earlier while open' }],
     });
     expectRefused(
@@ -597,7 +578,7 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
   it('keeps every rule item filled that the market had filled (RULES_REQUIRED), and lets one it lacked be filled', async () => {
     // #23: what the review required holds for as long as the market trades — one detail per item
     // the supplement would newly leave missing, in RULE_ITEMS order, as the open-items check
-    // counts one (the PATCH's rule until #80).
+    // counts one.
     const fallback = { name: '대체 출처', url: 'https://example.com/fallback' };
     const market = await opened({ fallbackSources: [fallback] });
     for (const [changes, items] of [
@@ -657,149 +638,37 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     );
     expect(switched.statusCode).toBe(200);
 
-    // A market that opened with every rule item blank (the open checks nothing again, #21; v1
-    // keeps the blanks): those block no other supplement, one may be filled in, and once filled
-    // it may not be blanked again.
-    const blank = await opened({ blankRuleItems: true });
-    const blankItems = [
-      'description',
-      'backgroundLinks',
-      'yesExplanation',
-      'noExplanation',
-      'yesCondition',
-      'noCondition',
-      'eventDeadline',
-      'primarySource',
-      'judgementAsOf',
-      'longDelayDays',
-      'delayHandling',
-    ];
-    expect((await versionsOf(blank.id))[0]!.content).toMatchObject({
-      description: null,
-      yesCondition: '',
-      primarySource: null,
-    });
-    expect(
-      (await requestSupplement(blank.id, { title: '빈 시장의 새 제목', delayHandling: '' }))
-        .statusCode,
-    ).toBe(200);
-    const retitled = await approve(blank.id, await pendingId(blank.id));
-    expect(detail(retitled).missingOpenItems).toEqual(blankItems);
-    expect(
-      (
-        await requestSupplement(blank.id, { yesCondition: '이제 채운 YES 조건' }, asker, {
-          baseVersion: 2,
-        })
-      ).statusCode,
-    ).toBe(200);
-    const filled = await approve(blank.id, await pendingId(blank.id));
-    expect(detail(filled).missingOpenItems).toEqual(
-      blankItems.filter((item) => item !== 'yesCondition'),
-    );
-    const reblanked = await requestSupplement(blank.id, { yesCondition: '' }, asker, {
-      baseVersion: 3,
-    });
-    expect(reblanked.statusCode).toBe(422);
-    expect(errorOf(reblanked).details).toEqual([
-      { path: ['yesCondition'], message: 'required while open' },
-    ]);
-
-    // A market opened before #400 (ADR-0221, M15-D40 — the 547 seed markets): its 쉬운 설명 and
-    // 판정 기준 시점 blank, which the detail does not name and no supplement must fill; filled by
-    // one, the 판정 기준 시점 is the market's and may not be blanked again.
-    const before400 = await opened({
-      legacyOpenItems: true,
+    // A seed market (ADR-0221, M15-D40): its 쉬운 설명 and 판정 기준 시점 blank, which the detail
+    // does not name and no supplement must fill; filled by one, the 판정 기준 시점 is the market's
+    // and may not be blanked again.
+    const seeded = await opened({
+      seedDraftExempt: true,
       yesExplanation: '',
       noExplanation: '',
       judgementAsOf: '',
     });
-    expect(
-      (await requestSupplement(before400.id, { yesCondition: '고친 YES 조건' })).statusCode,
-    ).toBe(200);
-    const kept = await approve(before400.id, await pendingId(before400.id));
+    expect((await requestSupplement(seeded.id, { yesCondition: '고친 YES 조건' })).statusCode).toBe(
+      200,
+    );
+    const kept = await approve(seeded.id, await pendingId(seeded.id));
     expect(detail(kept)).toMatchObject({ missingOpenItems: [], judgementAsOf: '' });
     expect(
       (
-        await requestSupplement(before400.id, { judgementAsOf: '발표 게시 시점 기준.' }, asker, {
+        await requestSupplement(seeded.id, { judgementAsOf: '발표 게시 시점 기준.' }, asker, {
           baseVersion: 2,
         })
       ).statusCode,
     ).toBe(200);
-    const asOf = await approve(before400.id, await pendingId(before400.id));
+    const asOf = await approve(seeded.id, await pendingId(seeded.id));
     expect(detail(asOf)).toMatchObject({ judgementAsOf: '발표 게시 시점 기준.', ruleVersion: 3 });
-    expect((await versionsOf(before400.id)).at(-1)!.changedItems).toEqual(['judgementAsOf']);
-    const unset = await requestSupplement(before400.id, { judgementAsOf: ' ' }, asker, {
+    expect((await versionsOf(seeded.id)).at(-1)!.changedItems).toEqual(['judgementAsOf']);
+    const unset = await requestSupplement(seeded.id, { judgementAsOf: ' ' }, asker, {
       baseVersion: 3,
     });
     expect(unset.statusCode).toBe(422);
     expect(errorOf(unset).details).toEqual([
       { path: ['judgementAsOf'], message: 'required while open' },
     ]);
-  });
-
-  it('reads and supplements a market whose v1 was recorded before 0090, without its three keys, as production’s 547 are (ADR-0221)', async () => {
-    const market = await opened({
-      legacyOpenItems: true,
-      yesExplanation: '',
-      noExplanation: '',
-      judgementAsOf: '',
-    });
-    // Its v1 as recorded before #400 (ADR-0214's seed markets): no key of the three items. The
-    // record guard is set aside for this fixture only, as migration-0090.test does.
-    await t.asOwner(
-      `ALTER TABLE market_rule_versions DISABLE TRIGGER USER;
-       UPDATE market_rule_versions
-         SET content = content - 'yesExplanation' - 'noExplanation' - 'judgementAsOf'
-         WHERE market_id = '${market.id}';
-       ALTER TABLE market_rule_versions ENABLE TRIGGER USER`,
-    );
-    const added = ['yesExplanation', 'noExplanation', 'judgementAsOf'] as const;
-    const expectKeyless = (content: object) => {
-      for (const item of added) expect(content).not.toHaveProperty(item);
-    };
-    expectKeyless((await versionsOf(market.id))[0]!.content);
-
-    // The public detail opens, its items blank and its v1 sent without them.
-    const before = await publicDetail(market.slug);
-    expect(before.statusCode).toBe(200);
-    const pub = data<Market>(before);
-    expect(pub).toMatchObject({ yesExplanation: '', noExplanation: '', judgementAsOf: '' });
-    expect(pub.ruleVersions.map((version) => version.version)).toEqual([1]);
-    expectKeyless(pub.ruleVersions[0]!.content);
-    // So does the admin detail, naming no missing item.
-    const admin = await get(marketUrl(market.id));
-    expect(admin.statusCode).toBe(200);
-    expect(detail(admin).missingOpenItems).toEqual([]);
-    expectKeyless(detail(admin).ruleVersions[0]!.content);
-
-    // A supplement of another item changes that item alone: a key v1 lacks is no change.
-    const asked = await requestSupplement(market.id, { yesCondition: '고친 YES 조건' });
-    expect(asked.statusCode).toBe(200);
-    expect(detail(asked).supplement.pending).toMatchObject({
-      items: ['yesCondition'],
-      changes: { yesCondition: '고친 YES 조건' },
-    });
-    const approved = await approve(market.id, await pendingId(market.id));
-    expect(approved.statusCode).toBe(200);
-    const [v1, v2] = await versionsOf(market.id);
-    expectKeyless(v1!.content);
-    expect(v2).toMatchObject({
-      version: 2,
-      changedItems: ['yesCondition'],
-      content: { yesExplanation: '', noExplanation: '', judgementAsOf: '' },
-    });
-    const after = data<Market>(await publicDetail(market.slug));
-    expect(after.ruleVersions.map(({ version, changedItems }) => [version, changedItems])).toEqual([
-      [2, ['yesCondition']],
-      [1, []],
-    ]);
-    expect(after.ruleVersions[0]!.content).toMatchObject({
-      yesCondition: '고친 YES 조건',
-      yesExplanation: '',
-      noExplanation: '',
-      judgementAsOf: '',
-    });
-    expectKeyless(after.ruleVersions[1]!.content);
   });
 
   it('checks the lead close again when the close or the announcement changes, at the market’s gap or else the setting’s, which the approval stores', async () => {
@@ -1106,14 +975,13 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
   it('approves 사건 기한, the delay items, the zone and an announcement cleared', async () => {
     const c = week();
     // 사건 기한, 장기 지연 기한, 지연 처리 and the zone, which no approval above changes, and the
-    // announcement cleared. With an announcement, no gap of its own and the setting decided, a lead
-    // close checked would store the setting's gap on the market (ADR-0098 7-6); an announcement
-    // cleared leaves none to check, so none is checked and the gap stays as it was.
+    // announcement cleared. An announcement cleared leaves no lead close to check, so the gap the
+    // market was submitted with stays as it was, whatever the setting is now.
     const market = await opened({
       closeAt: new Date(c),
       scheduledAnnouncementAt: new Date(c + 3 * HOUR_MS),
+      leadCloseGapMinutes: 30,
     });
-    expect(market.leadCloseGapMinutes).toBeNull();
     await setGap(60);
     const judgement = market.scheduledJudgementAt!.getTime();
     const v1 = (await versionsOf(market.id))[0]!;
@@ -1136,7 +1004,7 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
       scheduledAnnouncementAt: null,
       closeAt: market.closeAt,
       scheduledJudgementAt: market.scheduledJudgementAt,
-      leadCloseGapMinutes: null,
+      leadCloseGapMinutes: 30,
       ruleVersion: 2,
     });
     const v2 = (await versionsOf(market.id))[1]!;
@@ -1173,7 +1041,7 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     expect(data<Market>(await publicDetail(market.id)).backgroundLinks).toEqual(links);
   });
 
-  it('refuses an approval of a request that is no longer waiting, by its requester, or of an unknown one', async () => {
+  it('lets the requester approve or reject their own request, and refuses one no longer waiting or unknown', async () => {
     const market = await opened();
     const other = await opened();
     expect((await requestSupplement(other.id, { description: '다른 시장' })).statusCode).toBe(200);
@@ -1185,13 +1053,20 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
 
     expect((await requestSupplement(market.id, { description: '고친 배경' })).statusCode).toBe(200);
     const requestId = await pendingId(market.id);
-    expectNotAllowed(await approve(market.id, requestId, asker), 'requester');
-    expectNotAllowed(await reject(market.id, requestId, asker), 'requester');
-    expect((await approve(market.id, requestId)).statusCode).toBe(200);
+    expect((await approve(market.id, requestId, asker)).statusCode).toBe(200);
+    expect((await requestsFor(market.id))[0]).toMatchObject({
+      status: 'approved',
+      requestedBy: asker.id,
+      decidedBy: asker.id,
+    });
+    expect((await versionsOf(market.id)).at(-1)).toMatchObject({
+      version: 2,
+      requestedBy: asker.id,
+      createdBy: asker.id,
+    });
+    expectNotAllowed(await approve(market.id, requestId, asker), 'decided');
     expectNotAllowed(await approve(market.id, requestId, third), 'decided');
     expectNotAllowed(await reject(market.id, requestId, third), 'decided');
-    // No longer waiting comes before the requester.
-    expectNotAllowed(await approve(market.id, requestId, asker), 'decided');
     expectNotAllowed(await retract(market.id, requestId), 'decided');
 
     expect(
@@ -1203,6 +1078,14 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     expectNotAllowed(await approve(market.id, retracted), 'retracted');
     expectNotAllowed(await reject(market.id, retracted), 'retracted');
     expectNotAllowed(await retract(market.id, retracted), 'retracted');
+
+    expect(
+      (await requestSupplement(market.id, { title: '고친 제목' }, asker, { baseVersion: 2 }))
+        .statusCode,
+    ).toBe(200);
+    const rejected = await pendingId(market.id);
+    expect((await reject(market.id, rejected, asker)).statusCode).toBe(200);
+    expectNotAllowed(await approve(market.id, rejected), 'decided');
     expect((await versionsOf(market.id)).map((version) => version.version)).toEqual([1, 2]);
   });
 
@@ -1236,11 +1119,11 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     const title = await approve(paused.id, await pendingId(paused.id));
     expect(detail(title)).toMatchObject({ status: 'paused', title: '고친 제목', ruleVersion: 2 });
 
-    // Closed since (an approved early close, #114): no supplement after the close.
+    // Closed since (an early close, #114): no supplement after the close.
     const closed = await opened();
     expect((await requestSupplement(closed.id, { description: '고친 배경' })).statusCode).toBe(200);
     const closedRequest = await pendingId(closed.id);
-    await closeMarketEarly(t.db, closed.id, { requestedBy: third.id, approvedBy: approver.id });
+    await closeMarketEarly(t.db, closed.id, { by: third.id });
     expectRefused(await approve(closed.id, closedRequest), 'status', 'not open or paused');
 
     // Moved past its version since (a factory's supplement, which asks for no waiting request).
@@ -1314,7 +1197,7 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     // A request waiting at the close ends by a 반려 or a 철회 alone, after the close too.
     expect((await requestSupplement(market.id, { title: '고친 제목' })).statusCode).toBe(200);
     const late = await pendingId(market.id);
-    await closeMarketEarly(t.db, market.id, { requestedBy: third.id, approvedBy: approver.id });
+    await closeMarketEarly(t.db, market.id, { by: third.id });
     expectNotAllowed(await retract(market.id, late, third), 'not_requester');
     const retracted = await retract(market.id, late);
     expect(retracted.statusCode).toBe(200);
@@ -1347,7 +1230,7 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     expect((await requestSupplement(last.id, { description: '셋째' })).statusCode).toBe(200);
     // Decided and retracted ones leave the queue; one on a closed market stays.
     expect((await retract(last.id, await pendingId(last.id))).statusCode).toBe(200);
-    await closeMarketEarly(t.db, second.id, { requestedBy: third.id, approvedBy: approver.id });
+    await closeMarketEarly(t.db, second.id, { by: third.id });
     const page = (await queue()).json<QueuePage>();
     expect(page.data).toEqual([
       {
@@ -1392,7 +1275,8 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
       }
     };
     const market = await opened();
-    // A write of a version item or a source without the supplement's setting: migration 0053.
+    // A write of a version item or a source without the supplement's setting:
+    // `markets_keep_rule_version`, `market_sources_keep_rule_version`.
     expect(
       await sqlState(
         t.db
@@ -1518,8 +1402,8 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     for (const hidden of [asker.id, approver.id, IMPACT]) {
       expect(res.body).not.toContain(hidden);
     }
-    // After the close it stays (an approved early close, #114).
-    await closeMarketEarly(t.db, market.id, { requestedBy: third.id, approvedBy: approver.id });
+    // After the close it stays (an early close, #114).
+    await closeMarketEarly(t.db, market.id, { by: third.id });
     expect(data<Market>(await publicDetail(market.id)).ruleVersions).toEqual(pub.ruleVersions);
   });
 

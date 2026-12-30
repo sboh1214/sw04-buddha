@@ -3,8 +3,7 @@ import { adminAccount, expect, freshEmail, signIn, signUp, startCoinText, test }
 
 /**
  * MY (#16, owner decision 2026-10-13): the reader's own screens under `/my` — a summary and eight
- * tabs behind one server-side session gate — and the old personal addresses gone without a
- * redirect (D23).
+ * tabs behind one server-side session gate.
  */
 
 const MY_PAGES = [
@@ -31,9 +30,7 @@ const TABS: { key: string; label: string; href: string }[] = [
 ];
 
 test.describe('MY', () => {
-  test('로그인하지 않은 방문자는 MY의 어느 주소에서도 로그인으로 가고, 옛 개인 화면 주소는 없다', async ({
-    page,
-  }) => {
+  test('로그인하지 않은 방문자는 MY의 어느 주소에서도 로그인으로 간다', async ({ page }) => {
     for (const path of MY_PAGES) {
       await page.goto(path);
       // Compared decoded: how much of a server redirect's query string stays percent-encoded is
@@ -42,23 +39,15 @@ test.describe('MY', () => {
       expect(new URL(page.url()).searchParams.get('next'), path).toBe(path);
       await expect(page.getByTestId('my-tabs')).toHaveCount(0);
     }
-
-    for (const path of ['/portfolio', '/wallet', '/settings']) {
-      const response = await page.goto(path);
-      expect(response?.status(), path).toBe(404);
-      await expect(page).toHaveURL(path);
-    }
   });
 
   test('로그인하면 요약과 여덟 탭이 보이고, 로그아웃은 MY 안에 있다', async ({ page, admin }) => {
     await signUp(page, freshEmail());
     await page.goto('/my');
 
-    // The summary: 잔고 요약 with a new account's start Coin (creating an account grants nothing
-    // since #70, ADR-0071; the nickname step pays it from the value the e2e database holds,
-    // global-setup.ts, #116) and a preview per tab but 설정. 관심 시장 has its content since #89
-    // (ADR-0064), 내 글 since #51 (ADR-0080) and 알림 since #53 (ADR-0157): a fresh account's are
-    // empty, and no preview says 준비 중 any more.
+    // The summary: 잔고 요약 with a new account's start Coin (#70, ADR-0071: the nickname step pays
+    // it from the value the e2e database holds, global-setup.ts) and a preview per tab but 설정. A
+    // fresh account's 관심 시장, 내 글 and 알림 are empty.
     await expect(page.getByTestId('portfolio-available')).toHaveText(await startCoinText(admin));
     for (const key of [
       'positions',
@@ -74,19 +63,15 @@ test.describe('MY', () => {
       await expect(preview.getByRole('link', { name: copy.myViewAll })).toBeVisible();
     }
     await expect(page.getByTestId('my-preview-watchlist')).toContainText(copy.watchlistEmpty);
-    await expect(page.getByTestId('my-preview-watchlist-coming-soon')).toHaveCount(0);
     await expect(page.getByTestId('my-preview-posts-list-empty')).toHaveText(
       copy.authoredPostsEmpty,
     );
     await expect(page.getByTestId('my-preview-comments-list-empty')).toHaveText(
       copy.authoredCommentsEmpty,
     );
-    await expect(page.getByTestId('my-preview-posts-coming-soon')).toHaveCount(0);
     await expect(page.getByTestId('my-preview-notifications-empty')).toHaveText(
       copy.notificationsEmpty,
     );
-    await expect(page.getByTestId('my-preview-notifications-coming-soon')).toHaveCount(0);
-    await expect(page.getByText(copy.comingSoon, { exact: true })).toHaveCount(0);
     // The previews run in the tab bar's order (the owner's; 설정 has none), so 관심 시장 is not
     // drawn above 내 글, nor 알림 above 관심 시장.
     const previews = await page

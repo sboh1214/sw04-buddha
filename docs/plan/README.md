@@ -1,7 +1,7 @@
 # 📚 Buddha 기획서
 
 > Notion 원본: https://app.notion.com/p/Buddha-3ee2ead2a3178178bf09f74b3045aec6
-> 내보낸 날짜: 2026-10-06 · 하위 페이지 7개 포함 (같은 폴더의 00~06 파일)
+> 내보낸 날짜: 2026-12-23 · 하위 페이지 포함 (같은 폴더의 00~09 파일)
 
 > 📚
 > **Buddha · 거래 중심 제품 기획**
@@ -54,6 +54,9 @@
 - [04 프로필과 활동 기록 · 스코어링 보류](04-profile-activity.md)
 - [05 소셜과 챌린지 · Social & Challenge](05-social-challenge.md)
 - [06 유료 코인 판매 · 도입 전 검토사항](06-paid-coin-sales.md)
+- [07 추가 기획안 (베타 운영안)](07-beta-operations.md)
+- [08 마켓메이커 구현 명세 · 제한 테스트 v0.1](08-market-maker-spec.md)
+- [09 전체 기획 점검](09-plan-checklist.md)
 
 ---
 

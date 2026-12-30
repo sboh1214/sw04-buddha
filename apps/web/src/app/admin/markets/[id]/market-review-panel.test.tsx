@@ -11,7 +11,7 @@ import { copy } from '@/copy';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
 import { type AdminMarket, ApiError, type Me } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
-import { MARKET_EVENT_LABEL, REJECT_REASON_LABEL, REVIEW_CHECK_LABEL } from '@/lib/market-admin';
+import { MARKET_EVENT_LABEL, REJECT_REASON_LABEL } from '@/lib/market-admin';
 import { approvalWarningRefusal, REVIEW_CHECK_HINT } from '@/lib/market-review';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
 import { ApproveFields, RejectFields, RescheduleFields } from './market-review-dialogs';
@@ -32,6 +32,11 @@ const base: AdminMarket = {
   slug: 'rate-cut-2026',
   title: '기준금리 인하?',
   description: '배경',
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
+  disputeWindowMinutes: null,
   yesCondition: '한국은행이 내리면 YES',
   noCondition: '아니면 NO',
   eventDeadline: '2026-11-19T00:00:00.000Z',
@@ -69,7 +74,7 @@ const base: AdminMarket = {
   statusEventId: '1',
   events: [],
   tags: ['금리'],
-  // No rule version (#80): not opened yet, or opened before #80 (D4).
+  // Not opened yet: no rule version.
   ruleVersion: null,
   judgingRecord: {
     versions: [],
@@ -82,8 +87,7 @@ const base: AdminMarket = {
   },
   ruleVersions: [],
   supplement: { pending: null, log: [] },
-  pause: { history: [], pending: null, log: [] },
-  cancel: { pending: null, log: [] },
+  pause: { history: [] },
   // Not judged (#152): no judgement, none waiting, the dispute window decided.
   judgementVersion: null,
   disputeDeadline: null,
@@ -261,7 +265,12 @@ describe('ReviewPanelBody', () => {
       ...base,
       review: {
         ...base.review,
-        contentVersion: { version: 1, changedItems: [], by: null, at: null },
+        contentVersion: {
+          version: 1,
+          changedItems: [],
+          by: null,
+          at: '2026-10-01T00:00:00.000Z',
+        },
       },
     };
     expect(byTestId(draw(first, THIRD), 'market-review-content-version')?.text).toBe(
@@ -381,8 +390,8 @@ describe('ReviewPanelBody', () => {
     });
 
     it('keeps the note for a row read before its close, whatever the clock says now', () => {
-      // Codex review on #21: a page left open across the close holds a row the worker may have
-      // opened since; the detail re-reads it at the close, and only that read may warn.
+      // A page left open across the close holds a row the worker may have opened since; the detail
+      // re-reads it at the close, and only that read may warn.
       vi.useFakeTimers({ toFake: ['Date'] });
       try {
         vi.setSystemTime(new Date('2026-11-21T00:00:00.000Z'));
@@ -420,97 +429,6 @@ describe('ReviewPanelBody', () => {
       expect(isOff(html, 'market-review-revert')).toBe(false);
       expect(byTestId(html, 'market-review-parties')).toBeUndefined();
       expect(byTestId(html, 'market-review-same-condition')).toBeUndefined();
-    });
-  });
-
-  describe('a seed’s 개장 예정 market (ADR-0210)', () => {
-    // Inserted straight into SCHEDULED by the seed, or a seed draft nobody had touched that the
-    // seed moved there: no review event at all, so the 검수 기록 is empty.
-    const seeded: AdminMarket = {
-      ...base,
-      status: 'scheduled',
-      scheduledOpenAt: null,
-      liquidity: { current: null, openedVersion: null, history: [] },
-      review: { ...base.review, editors: [], log: [] },
-    };
-    const drawAt = (market: AdminMarket, readAt: string) =>
-      draw(market, THIRD, new Date(readAt).getTime());
-
-    it('says the seed made it public with no review, it never opens as it is, and leaves at its close', () => {
-      const html = drawAt(seeded, '2026-11-05T00:00:00.000Z');
-      const note = byTestId(html, 'market-review-seed-scheduled');
-      expect(note?.text).toContain(copy.adminMarketReviewSeedScheduledNote);
-      expect(note?.attributes.role).toBe('status');
-      // In place of the approved market's note, which promises an open at its scheduled time.
-      expect(byTestId(html, 'market-review-scheduled')).toBeUndefined();
-      expect(html).not.toContain(copy.adminMarketReviewScheduledNote);
-      // Both of the seed's ways in: its own list, and a seed draft it moved.
-      expect(copy.adminMarketReviewSeedScheduledNote).toContain('ADR-0210');
-      expect(copy.adminMarketReviewSeedScheduledNote).toContain('시드의 개장 예정 목록');
-      expect(copy.adminMarketReviewSeedScheduledNote).toContain('아무도 손대지 않은 시드 초안');
-      expect(copy.adminMarketReviewSeedScheduledNote).toContain('열리지 않고');
-      expect(copy.adminMarketReviewSeedScheduledNote).toContain('자동으로 초안으로 내려갑니다');
-      // The way they open (ADR-0213): the bulk screen, linked under the note, where one admin may
-      // prepare and approve (ADR-0227, ADR-0219). The seed makes no more of them: it inserts
-      // drafts since ADR-0227 (M15-D15), so a reset leaves none.
-      expect(copy.adminMarketReviewSeedScheduledNote).toContain(
-        '시드 시장 일괄 개장 화면에서 준비하고 승인하며, 관리자 한 명이 둘 다 해도 됩니다(ADR-0213, ADR-0227)',
-      );
-      expect(copy.adminMarketReviewSeedScheduledNote).toContain(
-        '지금의 시드는 시장을 초안으로 넣어 이런 시장이 새로 생기지 않습니다(ADR-0227)',
-      );
-      expect(copy.adminMarketReviewSeedScheduledNote).not.toContain('다른 관리자가 승인');
-      const link = byTestId(html, 'market-review-seed-opening-link');
-      expect(link?.attributes.href).toBe('/admin/markets/seed-opening');
-      expect(link?.text).toBe(copy.adminMarketReviewSeedScheduledLink);
-    });
-
-    it('offers 되돌리기 alone: no reschedule, which the server refuses, and no decision', () => {
-      const html = drawAt(seeded, '2026-11-05T00:00:00.000Z');
-      expect(
-        testIdsStartingWith(html, 'market-review-').filter((id) =>
-          /^market-review-(approve|reject|revert|reschedule)$/.test(id),
-        ),
-      ).toEqual(['market-review-revert']);
-      expect(isOff(html, 'market-review-revert')).toBe(false);
-      // Not until the admin on screen is known.
-      expect(isOff(draw(seeded, undefined), 'market-review-revert')).toBe(true);
-      expect(byTestId(html, 'market-review-parties')).toBeUndefined();
-      expect(byTestId(html, 'market-review-log-empty')?.text).toBe(copy.adminMarketReviewLogEmpty);
-    });
-
-    it('keeps the seed note past its close, where the worker sends it back to a draft', () => {
-      for (const now of ['2026-11-20T00:00:00.000Z', '2026-11-21T00:00:00.000Z']) {
-        const html = drawAt(seeded, now);
-        expect(byTestId(html, 'market-review-seed-scheduled'), now).toBeDefined();
-        expect(byTestId(html, 'market-review-close-passed'), now).toBeUndefined();
-        expect(byTestId(html, 'market-review-reschedule'), now).toBeUndefined();
-      }
-    });
-
-    it('leaves an approved 개장 예정 market as it was: its note and its reschedule', () => {
-      const approved: AdminMarket = {
-        ...seeded,
-        scheduledOpenAt: base.scheduledOpenAt,
-        review: { ...inReview.review, pending: null },
-      };
-      const html = drawAt(approved, '2026-11-05T00:00:00.000Z');
-      expect(byTestId(html, 'market-review-scheduled')?.text).toContain(
-        copy.adminMarketReviewScheduledNote,
-      );
-      expect(byTestId(html, 'market-review-seed-scheduled')).toBeUndefined();
-      expect(isOff(html, 'market-review-reschedule')).toBe(false);
-      // Read after its close: the lapsed warning, not the seed note.
-      const lapsed = drawAt(approved, '2026-11-21T00:00:00.000Z');
-      expect(byTestId(lapsed, 'market-review-close-passed')).toBeDefined();
-      expect(byTestId(lapsed, 'market-review-seed-scheduled')).toBeUndefined();
-    });
-
-    it('is no seed market once it is a draft again, nor in any other status', () => {
-      for (const status of ['draft', 'review', 'open', 'closed'] as const) {
-        const html = draw({ ...seeded, status }, THIRD);
-        expect(byTestId(html, 'market-review-seed-scheduled'), status).toBeUndefined();
-      }
     });
   });
 
@@ -581,7 +499,7 @@ describe('ReviewPanelBody', () => {
     expect(rows).toContain(
       `${copy.reviewLogStatus} ${copy.marketStatusReview} → ${copy.marketStatusDraft}`,
     );
-    expect(rows).toContain(`${copy.reviewLogRejectReason} ${REVIEW_CHECK_LABEL.leadClose}`);
+    expect(rows).toContain(`${copy.reviewLogRejectReason} ${REJECT_REASON_LABEL.leadClose}`);
     expect(rows).toContain(`${copy.reviewLogDescription} 마감이 늦습니다`);
     expect(byTestId(html, 'market-review-log-2')?.text).toContain(formatKst(SUBMITTED_AT));
     expect(byTestId(html, 'market-review-log-2-rows')?.text).toContain(
@@ -639,24 +557,6 @@ describe('MarketReviewScreenCard (#403, ADR-0225)', () => {
     expect(byTestId(lapsed, 'market-review-screen-link')?.attributes.href).toBe(
       `/admin/markets/reviews/${ID}`,
     );
-    // A seed's 개장 예정 market: the seed note and its bulk screen, past its close too.
-    const seeded: AdminMarket = {
-      ...base,
-      status: 'scheduled',
-      scheduledOpenAt: null,
-      review: { ...base.review, editors: [], log: [] },
-    };
-    for (const readAt of ['2026-11-05T00:00:00.000Z', '2026-11-21T00:00:00.000Z']) {
-      const html = drawCard(seeded, new Date(readAt).getTime());
-      expect(byTestId(html, 'market-review-seed-scheduled')?.text, readAt).toContain(
-        copy.adminMarketReviewSeedScheduledNote,
-      );
-      expect(byTestId(html, 'market-review-seed-opening-link')?.attributes.href, readAt).toBe(
-        '/admin/markets/seed-opening',
-      );
-      expect(byTestId(html, 'market-review-close-passed'), readAt).toBeUndefined();
-      expect(byTestId(html, 'market-review-scheduled'), readAt).toBeUndefined();
-    }
     // No note in any other status, whenever read.
     for (const status of ['draft', 'review', 'open', 'closed'] as const) {
       const html = drawCard(
@@ -694,6 +594,7 @@ describe('공개 보류와 결과 선공개 의심 보류 (#406, ADR-0228)', () 
         reasons: ['ledger_hold', 'treasury_insufficient'],
         checkedAt: '2026-11-15T00:00:00.000Z',
         recheckVersion: 1,
+        settingKeys: [],
         requiredCoin: '10000',
         availableCoin: '400',
       },
@@ -732,6 +633,7 @@ describe('공개 보류와 결과 선공개 의심 보류 (#406, ADR-0228)', () 
           reasons: [reason],
           checkedAt: '2026-11-15T00:00:00.000Z',
           recheckVersion: version,
+          settingKeys: [],
           requiredCoin: null,
           availableCoin: null,
         },
@@ -760,6 +662,7 @@ describe('공개 보류와 결과 선공개 의심 보류 (#406, ADR-0228)', () 
           reasons: [...reasons],
           checkedAt: '2026-11-15T00:00:00.000Z',
           recheckVersion: 1,
+          settingKeys: [],
           requiredCoin: null,
           availableCoin: null,
         },
@@ -779,6 +682,7 @@ describe('공개 보류와 결과 선공개 의심 보류 (#406, ADR-0228)', () 
         reasons: ['known_result_hold'],
         checkedAt: null,
         recheckVersion: null,
+        settingKeys: [],
         requiredCoin: null,
         availableCoin: null,
       },
@@ -790,9 +694,10 @@ describe('공개 보류와 결과 선공개 의심 보류 (#406, ADR-0228)', () 
     // No liquidity setting: the scan never tries it, and a 되돌리기 is the way (ADR-0228 I-6).
     const unconfigured = withReadiness(scheduled, {
       hold: {
-        reasons: ['known_result_hold', 'liquidity_missing'],
+        reasons: ['known_result_hold', 'market_maker_approval_missing'],
         checkedAt: null,
         recheckVersion: null,
+        settingKeys: [],
         requiredCoin: null,
         availableCoin: null,
       },
@@ -808,6 +713,7 @@ describe('공개 보류와 결과 선공개 의심 보류 (#406, ADR-0228)', () 
         reasons: ['not_checked'],
         checkedAt: null,
         recheckVersion: null,
+        settingKeys: [],
         requiredCoin: null,
         availableCoin: null,
       },
@@ -840,6 +746,7 @@ describe('공개 보류와 결과 선공개 의심 보류 (#406, ADR-0228)', () 
         reasons: ['close_passed'],
         checkedAt: null,
         recheckVersion: null,
+        settingKeys: [],
         requiredCoin: null,
         availableCoin: null,
       },
@@ -944,7 +851,7 @@ describe('the review dialogs’ fields', () => {
     );
     for (const item of MARKET_REVIEW_CHECKLIST) {
       const box = byTestId(html, `market-review-check-${item}`);
-      expect(box?.text, item).toContain(REVIEW_CHECK_LABEL[item]);
+      expect(box?.text, item).toContain(REJECT_REASON_LABEL[item]);
       expect(box?.text, item).toContain(REVIEW_CHECK_HINT[item]);
       expect(box?.attributes['data-state'], item).toBe(
         item === 'knownResult' || item === 'independence' ? 'checked' : 'unchecked',

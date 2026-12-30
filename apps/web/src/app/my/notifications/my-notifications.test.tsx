@@ -317,7 +317,7 @@ describe('MyNotifications', () => {
           marketTitle: '첫눈이 올까',
           result: 'VOID',
           disputeDeadline: deadline,
-          judgementTimeZone: null,
+          judgementTimeZone: 'Asia/Seoul',
         },
         `첫눈이 올까 판정 정정 · 잠정 결과: 무효 · 새 이의 기한 ${at}`,
       ],
@@ -456,8 +456,8 @@ describe('MyNotifications', () => {
       expect(byTestId(sameZone, 'notification-row-title')?.text, type).toBe(
         title.replace(formatKst(deadline), formatInTimeZone(deadline, newYork)),
       );
-      // No zone, or one the engine cannot read: no second line either.
-      for (const judgementTimeZone of [null, '', 'Mars/Olympus_Mons']) {
+      // A zone the engine cannot read: no second line either.
+      for (const judgementTimeZone of ['', 'Mars/Olympus_Mons']) {
         const html = drawnIn(SEOUL_TIME_ZONE, true, type, { ...params, judgementTimeZone });
         expect(byTestId(html, 'notification-row-judgement-zone'), String(judgementTimeZone)).toBe(
           undefined,

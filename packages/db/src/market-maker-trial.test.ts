@@ -1,13 +1,11 @@
 import {
-  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING as cap,
   MARKET_MAKER_PROTECTION_SETTINGS as settings,
-  MARKET_MAKER_STAGE_SETTINGS,
+  MARKET_MAKER_REQUIRED_SETTINGS as required,
 } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { prepareMarketMakerControlRequest } from './market-maker-control.js';
 import { readMarketMakerMetrics } from './market-maker-metrics.js';
-import { enterMarketMakerProtection } from './market-maker-protection.js';
 import {
   checkMarketMakerProtection,
   marketMakerProtectionCandidates,
@@ -34,9 +32,12 @@ import {
   setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import { enterTestProtection } from './test/market-maker.js';
 import { openOrderIntake, passMarketClose, placeTestOrder, tradeOnce } from './test/orders.js';
 import { waitForLockWaiter } from './test/wait.js';
 import { clockTimestamp } from './tx-helpers.js';
+
+const STAGES = [required.reduceAtBp, required.haltAtBp, required.reduceRatioBp] as const;
 
 describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () => {
   let t: TestDb;
@@ -54,19 +55,8 @@ describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () =
   });
   const set = (key: string, value: number) =>
     setReleaseSetting(t.db, { adminId, key, value, status: 'test' });
-  const open = async (marked = true, configured = true) => {
-    if (configured) await set(cap.key, 5);
-    return (await createOpenedMarket(t.db, { m15Rules: marked })).market.id;
-  };
-  const enter = (marketId: string) =>
-    t.db.transaction((tx) =>
-      enterMarketMakerProtection(tx, {
-        marketId,
-        liquidityVersion: 1,
-        controlGeneration: 1n,
-        reason: 'directional_flow',
-      }),
-    );
+  const open = async () => (await createOpenedMarket(t.db)).market.id;
+  const enter = (marketId: string) => enterTestProtection(t.db, marketId);
   async function exhaustRetries(marketId: string) {
     const r = (await readMarketMakerRuntime(t.db, marketId))!;
     await t.db.transaction((tx) =>
@@ -120,9 +110,7 @@ describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () =
     const request = await input(marketId);
     await expect(resume(request)).rejects.toMatchObject({ code: 'state' });
     await expect(approve({ ...request, baseVersion: 2 })).rejects.toMatchObject({ code: 'stale' });
-    await expect(approve({ ...request, reason: '   ' })).rejects.toMatchObject({
-      code: 'approval',
-    });
+    await expect(approve({ ...request, reason: '   ' })).rejects.toThrow();
     const results = await Promise.allSettled([approve(request), approve(request)]);
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(results.find((r) => r.status === 'rejected')).toMatchObject({
@@ -152,14 +140,15 @@ describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () =
       trial: { limitQty: 5, remainingQty: 5 },
     });
   });
-  it.each([
-    [false, true],
-    [true, false],
-  ])('refuses marked=%s and configured=%s when either is missing', async (marked, configured) => {
-    const marketId = await open(marked, configured);
-    if (marked) await enter(marketId);
-    expect((await operation(marketId))?.incidentKey).toBeUndefined();
-    await expect(approve(await input(marketId))).rejects.toMatchObject({ code: 'settings' });
+  it('names every setting that is still undecided', async () => {
+    const marketId = await open();
+    await enter(marketId);
+    const request = await input(marketId);
+    const missing = [required.recalcBatchMs.key, required.trialMinQty.key];
+    for (const key of missing)
+      await setReleaseSetting(t.db, { adminId, key, status: 'undecided', value: null });
+    await expect(approve(request)).rejects.toMatchObject({ code: 'settings', keys: missing });
+    expect(await t.db.select().from(events)).toMatchObject([{ state: 'protected' }]);
   });
   it('rejects a previously fetched incident while a worker failure is unresolved', async () => {
     const marketId = await open();
@@ -186,26 +175,22 @@ describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () =
     });
     const current = await operation(marketId);
     expect(current).toMatchObject({ state: 'fault', fault: 'execution_failed' });
-    expect(current?.incidentKey).toBeUndefined();
+    expect(current?.incidentKey).toBeNull();
     await expect(approve(request)).rejects.toMatchObject({ code: 'state' });
     expect(await readMarketMakerRuntime(t.db, marketId)).toEqual(failed);
     expect(await t.db.select().from(events)).toMatchObject([{ state: 'protected' }]);
   });
-  it('serializes withdrawal of every required stage setting through approval commit', async () => {
+  it('serializes withdrawal of a required setting through approval commit', async () => {
     const marketId = await open();
     await enter(marketId);
     const request = await input(marketId);
     const unset = (key: string) =>
       setReleaseSetting(t.db, { adminId, key, status: 'undecided', value: null });
-    const reduce = MARKET_MAKER_STAGE_SETTINGS[0].key;
-    await unset(reduce);
-    await expect(approve(request)).rejects.toMatchObject({ code: 'settings' });
-    await set(reduce, 7000);
     let pending: Promise<void>[] = [];
     try {
       await t.db.transaction(async (tx) => {
         await approveMarketMakerTrial(tx, request);
-        pending = MARKET_MAKER_STAGE_SETTINGS.map(({ key }) => unset(key));
+        pending = STAGES.map(({ key }) => unset(key));
         await waitForLockWaiter(t.db.$client, 'stage changes behind approval', pending.length);
       });
     } finally {
@@ -261,7 +246,7 @@ describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () =
         throw accepted;
       });
     await expect(direct()).rejects.toBe(accepted);
-    const [reduce, halt, ratio] = MARKET_MAKER_STAGE_SETTINGS;
+    const [reduce, halt, ratio] = STAGES;
     for (const [key, valid, invalid] of [
       [reduce.key, 7000, [null, -1, 7000.5, 9001]],
       [halt.key, 9000, [null, 6999, 9000.5, 10001]],
@@ -275,7 +260,7 @@ describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () =
           value,
         });
         await expect(direct(), `${key}=${String(value)}`).rejects.toMatchObject({
-          cause: { code: '23514', message: 'trial requires complete valid risk stages' },
+          cause: { code: '23514', message: 'trial requires every bot setting' },
         });
       }
       await set(key, valid);
@@ -336,7 +321,7 @@ describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () =
           } else if (conflict === 'stage') {
             await setReleaseSetting(tx as unknown as TestDb['db'], {
               adminId,
-              key: MARKET_MAKER_STAGE_SETTINGS[0].key,
+              key: STAGES[0].key,
               status: 'undecided',
               value: null,
             });
@@ -361,7 +346,7 @@ describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () =
       ).rejects.toMatchObject({
         cause: {
           code: '23514',
-          message: 'trial requires an eligible market, administrator and stages at commit',
+          message: 'trial requires an eligible market, administrator and settings at commit',
         },
       });
       expect(await readMarketMakerRuntime(t.db, marketId)).toEqual(before);

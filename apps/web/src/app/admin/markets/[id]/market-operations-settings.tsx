@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  Badge,
   Button,
   Card,
   DataList,
@@ -30,16 +29,14 @@ import {
   botSettingsVersionText,
   canChangeAssignedAdmin,
 } from '@/lib/market-assigned-admin';
-import { m15RulesText } from '@/lib/market-liquidity';
 import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
 
 /**
  * 운영 설정 (#401, ADR-0222; N07 §4.1 '운영 설정 | 봇 설정 버전·배정 예산·담당자'): the three as one
  * card of the admin detail — the liquidity settings' current version and budget A (the 운영 유동성
- * 설정 panel below holds the rest and their history), that version's 'M15 운영 규칙' 표시 (#410,
- * ADR-0232) and the 담당 관리자. A market that stores none
- * past its review shows its approver, marked 승인한 관리자 (M15-D40, ADR-0222 I-3). Past the draft,
- * 담당 관리자 변경 opens a dialog held for the admin who opened it (`useHeldForOperator`). Keyed by
+ * 설정 panel below holds the rest and their history) and the 담당 관리자, 정하지 않음 while a market
+ * before its approval has none. Past the draft, 담당 관리자 변경 opens a dialog held for the admin who
+ * opened it (`useHeldForOperator`). Keyed by
  * the market where it is drawn, so a dialog never names the next market. The 질문 검토 화면 (#403,
  * ADR-0225) draws the same card with rows of its own after the three (`children`).
  */
@@ -70,15 +67,6 @@ export function MarketOperationsSettings({
             <DataList.ItemLabel>{copy.adminMarketOperationsBudget}</DataList.ItemLabel>
             <DataList.ItemValue>{assignedBudgetText(market.liquidity)}</DataList.ItemValue>
           </DataList.Item>
-          {/* #410 (ADR-0232): the current version's 'M15 운영 규칙' 표시, read-only. */}
-          <DataList.Item data-testid="market-operations-m15-rules">
-            <DataList.ItemLabel>{copy.marketLiquidityM15Rules}</DataList.ItemLabel>
-            <DataList.ItemValue>
-              {market.liquidity.current === null
-                ? copy.adminMarketOperationsNone
-                : m15RulesText(market.liquidity.current.m15Rules)}
-            </DataList.ItemValue>
-          </DataList.Item>
           <DataList.Item data-testid="market-operations-assigned-admin">
             <DataList.ItemLabel>{copy.adminMarketAssignedAdmin}</DataList.ItemLabel>
             <DataList.ItemValue>
@@ -86,11 +74,6 @@ export function MarketOperationsSettings({
                 <Text as="span" data-testid="market-operations-assigned-admin-value">
                   {assignedAdminText(assigned)}
                 </Text>
-                {assigned?.source === 'approver' && (
-                  <Badge size="sm" data-testid="market-operations-assigned-admin-approver">
-                    {copy.adminMarketAssignedAdminApprover}
-                  </Badge>
-                )}
                 {changeable && (
                   <Button
                     size="xs"

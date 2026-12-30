@@ -283,11 +283,20 @@ describe('주간 편성안 (#449)', () => {
       sourceId: '4',
       name: '물가',
       title: '{end} 물가가 오를까?',
+      description: '물가를 매달 발표합니다. 지난달에는 올랐습니다.',
+      backgroundLinks: 'https://news.example/prices',
+      yesExplanation: '물가가 오릅니다.',
+      noExplanation: '물가가 오르지 않습니다.',
       yesCondition: '물가 상승',
       noCondition: '물가 유지 또는 하락',
       sourceName: '통계청',
       sourceUrl: 'https://stats.example/reports',
-      tags: '',
+      fallbackSources: [],
+      fallbackCondition: '',
+      judgementAsOf: '첫 발표 시점 기준',
+      longDelayDays: '14',
+      delayHandling: '발표가 취소되거나 연기되면 무효로 처리합니다.',
+      tags: '물가',
     };
     const selected = { ...idea, themeId: theme.id };
     expect(seriesRuleBody(admin.id, values, selected).data).toMatchObject({

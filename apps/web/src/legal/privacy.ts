@@ -1,6 +1,6 @@
 import {
   NICKNAME_HOLD_DAYS,
-  LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
+  LEGAL_FIRST_EFFECTIVE_DATE,
   WRITE_LIMIT_DAY_SECONDS,
 } from '@buddha/shared';
 import { copy } from '@/copy';
@@ -15,18 +15,13 @@ import {
 import { retentionPeriodText as kept } from './retention-periods';
 
 /**
- * 개인정보처리방침 (ADR-0044), following the items 「개인정보 보호법」 제30조 asks a policy to state,
- * revised by #137 (ADR-0176) to say what the code actually stores, for what, and for how long —
- * the list ADR-0170 결과 6 and the decision ADRs handed to #137 — by #339 (ADR-0181) to state the
- * expired sessions' period (owner answers 339-1 and 339-2), and by #137's mail service revision
- * (ADR-0182) to name Google Workspace, which receives, sends and keeps the customer centre's mail
- * outside Korea (owner answers 137-11 to 137-14): the mail's row, the processor and the transfer
- * abroad (제7조, made public under 법 제28조의8 제1항 제3호 가목 — the later articles move down
- * one), and by #357 (ADR-0196, ADR-0200) to add the early-result tips (mail and phone) and the
- * requests to hide a post that infringes someone's rights (mail only) to the purposes, and the
- * requests to what only mail can do (owner answers 357-3, 357-6 and 363-2). #137's version is
- * frozen in privacy-2026-11-28.ts, #339's in privacy-2026-11-29.ts, the mail service revision's in
- * privacy-2026-11-30.ts.
+ * 개인정보처리방침 (ADR-0044), following the items 「개인정보 보호법」 제30조 asks a policy to state: what
+ * the code actually stores, for what, and for how long (ADR-0176) — the expired sessions' period
+ * (owner answers 339-1 and 339-2), Google Workspace, which receives, sends and keeps the customer
+ * centre's mail outside Korea (owner answers 137-11 to 137-14: the mail's row, the processor and
+ * the transfer abroad, 제7조, made public under 법 제28조의8 제1항 제3호 가목), the early-result tips
+ * (mail and phone) and the requests to hide a post that infringes someone's rights (mail only —
+ * owner answers 357-3, 357-6 and 363-2).
  * Business facts are `{{placeholders}}` (business-info.ts). No external legal review (D11).
  *
  * - **Items.** better-auth's `user`/`account`/`session` (email, password hash, the social provider's
@@ -65,8 +60,9 @@ import { retentionPeriodText as kept } from './retention-periods';
  *   their constants; the backups kept from the infrastructure (DAILY_BACKUPS_KEPT); the mail's
  *   period and Google's deletion from the constants below.
  *
- * Changing a word changes what members agreed to: add a version (versions.ts, and the `privacy`
- * consent version in CONSENT_DOCUMENTS) rather than rewriting this one in place.
+ * Once the service is public, changing a word changes what members agreed to: add a version
+ * (versions.ts, and the `privacy` consent version in CONSENT_DOCUMENTS) rather than rewriting this
+ * one in place.
  */
 
 /**
@@ -114,7 +110,7 @@ const WRITE_RECORD_HOURS = WRITE_LIMIT_DAY_SECONDS / 3_600;
 export const PRIVACY: LegalDocument = {
   title: copy.legalPrivacyTitle,
   numbering: 'article',
-  effectiveDate: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
+  effectiveDate: LEGAL_FIRST_EFFECTIVE_DATE,
   intro: [
     paragraph(
       '회사(상호: {{companyName}}, 이하 "회사")는 「개인정보 보호법」 등 관계 법령에 따라 {{serviceName}} 서비스 이용자의 개인정보를 보호하고, 이와 관련한 고충을 빠르고 원활하게 처리하기 위해 다음과 같이 개인정보처리방침을 정하여 공개합니다.',
@@ -137,6 +133,9 @@ export const PRIVACY: LegalDocument = {
           '고객 지원: 문의와 불만 처리, 거래 중 시장의 조기 결과 제보와 권리침해 글의 숨김 요청의 처리와 회신, 약관 변경 등 중요한 사항의 안내',
           '서비스 개선을 위한 통계(관측 지표): 체결·정산·커뮤니티·신고 기록, 관심 등록 이력, 시장 방문 기록의 집계',
         ),
+        paragraph(
+          '관리자 권한이 있는 계정에는 서비스 운영에 필요한 알림을 본인확인한 휴대전화 번호와 확인된 이메일 주소로 보냅니다.',
+        ),
       ],
     },
     {
@@ -151,7 +150,7 @@ export const PRIVACY: LegalDocument = {
           [
             [
               '이메일 주소, 비밀번호(복원할 수 없는 형태로 암호화하여 저장)',
-              '로그인, 문의와 제재 이의의 확인',
+              '로그인, 문의와 제재 이의의 확인, 관리자 권한이 있는 계정에 보내는 서비스 운영 알림',
               '탈퇴할 때 바로 지웁니다.',
             ],
             [
@@ -161,7 +160,7 @@ export const PRIVACY: LegalDocument = {
             ],
             [
               '실명, 휴대전화 번호',
-              '본인확인, 휴대전화 번호마다 계정 하나와 시작 Coin 한 번의 확인',
+              '본인확인, 휴대전화 번호마다 계정 하나와 시작 Coin 한 번의 확인, 관리자 권한이 있는 계정에 보내는 서비스 운영 알림',
               '탈퇴할 때 바로 지웁니다.',
             ],
             [
@@ -316,7 +315,7 @@ export const PRIVACY: LegalDocument = {
           [
             [
               '알리고(㈜알리는사람들)',
-              '본인확인 인증번호 문자(SMS) 발송',
+              '본인확인 인증번호와 관리자 운영 알림 문자(SMS) 발송',
               '휴대전화 번호, 문자의 내용',
             ],
             [
@@ -477,7 +476,7 @@ export const PRIVACY: LegalDocument = {
   ],
   addendum: [
     paragraph(
-      `이 개인정보처리방침은 ${effectiveDateText(LEGAL_HIDE_REQUEST_EFFECTIVE_DATE)}부터 시행합니다.`,
+      `이 개인정보처리방침은 ${effectiveDateText(LEGAL_FIRST_EFFECTIVE_DATE)}부터 시행합니다.`,
     ),
   ],
 };

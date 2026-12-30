@@ -15,11 +15,13 @@ import {
   adminIssueDetailSchema,
   createUrgentIssueBodySchema,
   dismissIssueCandidateBodySchema,
+  retryIssueDraftBodySchema,
   urgentIssueListSchema,
   urgentIssueRequestSchema,
   type AdminIssueDetail,
   type CreateUrgentIssueBody,
   type DismissIssueCandidateBody,
+  type RetryIssueDraftBody,
   type UrgentIssueList,
   type UrgentIssueRequest,
   adminIssueQueueQuerySchema,
@@ -120,7 +122,7 @@ export class AdminIssuesController {
   @ApiOperation({
     operationId: 'adminGetIssue',
     summary:
-      'Issue evidence, stage review, active same-question markets and recent collection outcomes',
+      'Issue evidence, stage review, active same-question markets, recent collection outcomes and a failed last draft attempt',
   })
   @ApiData(adminIssueDetailSchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
@@ -145,6 +147,25 @@ export class AdminIssuesController {
     const { expectedAccountId, ...fields } = body;
     assertExpectedAccount(admin.id, expectedAccountId);
     return this.urgent.dismiss(admin.id, id, fields);
+  }
+
+  @Post(':id/draft-retry')
+  @HttpCode(204)
+  @ApiOperation({
+    operationId: 'adminRetryIssueDraft',
+    summary:
+      'Allow one more draft attempt after the failed run shown on the issue. The next collection of an approved article makes it, within the daily limit and the Claude budget',
+  })
+  @ApiResponse({ status: 204, description: 'Retry allowed' })
+  @ApiErrors(...WRITE_ERRORS)
+  adminRetryIssueDraft(
+    @CurrentUser() admin: SessionUser,
+    @Param('id', { schema: uuidParamSchema }) id: string,
+    @Body({ schema: retryIssueDraftBodySchema }) body: RetryIssueDraftBody,
+  ): Promise<void> {
+    const { expectedAccountId, ...fields } = body;
+    assertExpectedAccount(admin.id, expectedAccountId);
+    return this.urgent.retryDraft(admin.id, id, fields);
   }
 
   @Post(':id/promote')

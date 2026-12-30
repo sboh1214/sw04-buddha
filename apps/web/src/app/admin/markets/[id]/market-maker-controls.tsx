@@ -7,7 +7,6 @@ import {
   HStack,
   Input,
   SimpleGrid,
-  Skeleton,
   Stack,
   Text,
 } from '@chakra-ui/react';
@@ -17,14 +16,11 @@ import {
   useMutation,
   useQueryClient,
 } from '@tanstack/react-query';
-import { type ReactNode, useContext, useState } from 'react';
+import { type ReactNode, useContext, useId, useState } from 'react';
 import NextLink from 'next/link';
 import {
   approveMarketMakerTrialBodySchema,
-  applyMarketMakerSettingsBodySchema,
   expandMarketMakerTrialBodySchema,
-  switchMarketMakerBodySchema,
-  type MarketMakerControlChange,
 } from '@buddha/shared';
 import { copy } from '@/copy';
 import { toaster } from '@/components/ui/toaster';
@@ -42,9 +38,7 @@ import {
   MakerControlOffline,
   applyControlWrite,
   immediateMakerWrite,
-  useMarketMakerControl,
   useMarketMakerControlHistory,
-  useMarketMakerControlRequests,
 } from '@/hooks/use-market-maker-controls';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
 import {
@@ -52,31 +46,29 @@ import {
   makerMetricsListKey,
   makerOverviewKey,
 } from '@/hooks/use-market-maker-metrics';
+import { treasuryBalanceKey } from '@/hooks/use-treasury';
 import {
   api,
   isApiError,
   unwrap,
   type AdminMarket,
   type AdminMarketMaker,
-  type MarketMakerControlRequest,
   type MarketMakerControlWrite,
 } from '@/lib/api';
-import { nicknameShown } from '@/lib/account-closure';
 import { formatKst } from '@/lib/datetime';
 import { operationTimeDelta } from '@/lib/market-maker';
 import { isAccessRefusal, readFailed } from '@/lib/query-client';
 import {
   CONTROL_LABEL,
   CONTROL_EFFECT,
-  CONTROL_STATUS,
   controlForm,
   controlDraft,
   reviewMakerSettings,
   trialCapLocked,
-  controlStanding,
-  unsupportedControlRequest,
   controlBaseChanged,
   controlFailure,
+  makerSettingsMissing,
+  type ControlAction,
   type ControlForm,
 } from '@/lib/market-maker-controls';
 import { ReviewDialogShell, ReasonField } from './market-review-dialogs';
@@ -86,20 +78,19 @@ import {
   type ObservedMakerOperation,
 } from '../../market-makers/maker-operation';
 
-type Decision = 'approve' | 'reject' | 'retract';
 type TrialAction = 'trial' | 'expand';
 type SwitchAction = 'stop' | 'resume';
-type ImmediateAction = SwitchAction | 'settings';
 type Target =
   | { kind: TrialAction; maker: AdminMarketMaker }
-  | { kind: 'request'; action: MarketMakerControlChange['action']; maker: AdminMarketMaker }
-  | { kind: 'decision'; action: Decision; id: string; marketId: string };
-const decisionLabel = (action: Decision) =>
-  action === 'approve'
-    ? copy.makerControlsApprove
-    : action === 'reject'
-      ? copy.makerControlsReject
-      : copy.makerControlsRetract;
+  | { kind: 'control'; action: ControlAction; maker: AdminMarketMaker };
+const DONE: Record<TrialAction | ControlAction, string> = {
+  stop: copy.makerStopped,
+  resume: copy.makerResumed,
+  settings: copy.makerSettingsSaved,
+  increase: copy.makerIncreased,
+  trial: copy.makerTrialSaved,
+  expand: copy.makerTrialExpandSaved,
+};
 function ReadFailure({ retry, busy }: { retry: () => void; busy: boolean }) {
   return (
     <Stack>
@@ -113,111 +104,6 @@ function ReadFailure({ retry, busy }: { retry: () => void; busy: boolean }) {
     </Stack>
   );
 }
-export function ControlRequestFacts({ request }: { request: MarketMakerControlRequest }) {
-  const { payload } = request;
-  const change = payload.change;
-  const evidence = payload.demandSnapshot;
-  return (
-    <Stack gap="2" overflowWrap="anywhere">
-      <Text fontWeight="semibold">
-        {CONTROL_LABEL[change.action]} · {CONTROL_STATUS[request.status]}
-      </Text>
-      <Text>
-        {copy.makerControlsVersion}: {payload.baseVersion} · {copy.makerControlsGeneration}:{' '}
-        {payload.baseControlGeneration}
-      </Text>
-      <Text>
-        {copy.makerControlsRequester}: {nicknameShown(request.requestedBy.nickname)}
-      </Text>
-      <Text fontSize="sm">{formatKst(request.requestedAt)}</Text>
-      <Text>
-        {copy.makerControlsBefore}: {copy.makerControlsBudget} {payload.beforeConfig.budgetCoin} ·{' '}
-        {copy.makerControlsMaxLoss} {payload.beforeConfig.maxLossCoin} · {copy.makerControlsCurve}{' '}
-        {payload.beforeConfig.b} · {copy.makerControlsLevels} {payload.beforeConfig.levels} ·{' '}
-        {copy.makerControlsQuantity} {payload.beforeConfig.quantity} · {copy.makerControlsSafety}{' '}
-        {payload.beforeConfig.safetyTicks}
-      </Text>
-      {change.action === 'settings' && (
-        <Text>
-          {copy.makerControlsMaxLoss}: {change.settings.maxLossCoin} · {copy.makerControlsLevels}:{' '}
-          {change.settings.levels} · {copy.makerControlsQuantity}: {change.settings.quantity} ·{' '}
-          {copy.makerControlsSafety}: {change.settings.safetyTicks}
-          {change.settings.b !== undefined && (
-            <>
-              {' '}
-              · {copy.makerControlsCurve} {change.settings.b}
-            </>
-          )}
-          {change.settings.supplyIncreaseCap !== undefined && (
-            <>
-              {' '}
-              · {copy.makerSettingsIncreaseCap} {change.settings.supplyIncreaseCap} ·{' '}
-              {copy.makerSettingsDecreaseCap} {change.settings.supplyDecreaseCap}
-            </>
-          )}
-          {change.settings.trialCap !== undefined && (
-            <>
-              {' '}
-              · {copy.marketLiquidityTrialCap} {change.settings.trialCap}
-            </>
-          )}
-        </Text>
-      )}
-      {unsupportedControlRequest(request) && (
-        <Text role="note">{copy.makerControlsUnsupported}</Text>
-      )}
-      {change.action === 'increase' && (
-        <>
-          <Text>
-            {copy.makerControlsAdditional}: {change.additionalCoin}
-          </Text>
-          <Text>
-            {formatKst(change.demand.from)} — {formatKst(change.demand.to)}
-          </Text>
-          {(['independentParticipants', 'bidirectionalTrading', 'actualDemand'] as const).map(
-            (key, index) => (
-              <Text key={key} whiteSpace="pre-wrap">
-                {
-                  [
-                    copy.makerControlsIndependent,
-                    copy.makerControlsBidirectional,
-                    copy.makerControlsDemand,
-                  ][index]
-                }
-                : {change.demand[key]}
-              </Text>
-            ),
-          )}
-        </>
-      )}
-      {evidence && (
-        <Stack borderWidth="1px" p="3">
-          <Text fontWeight="semibold">{copy.makerControlsEvidence}</Text>
-          <Text>{copy.makerControlsEvidenceHelp}</Text>
-          <Text>
-            {copy.makerControlsHumanAccounts}: {evidence.distinctHumanAccounts}
-          </Text>
-          <Text>
-            {copy.makerControlsHumanFills}: {evidence.humanInvolvedFillCount}
-          </Text>
-          <Text>
-            {copy.makerControlsBuy}: {evidence.humanBuyQty} / {evidence.humanBuyCoin}
-          </Text>
-          <Text>
-            {copy.makerControlsSell}: {evidence.humanSellQty} / {evidence.humanSellCoin}
-          </Text>
-        </Stack>
-      )}
-      <Text whiteSpace="pre-wrap">{request.reason}</Text>
-      {request.decisionReason && <Text whiteSpace="pre-wrap">{request.decisionReason}</Text>}
-      {request.execution && (
-        <Text>
-          {copy.makerControlsCompleted}: {formatKst(request.execution.performedAt)}
-        </Text>
-      )}
-    </Stack>
-  );
-}
 type ControlResult = MarketMakerControlWrite | AdminMarketMaker;
 export function controlWriteOptions<T extends ControlResult>(
   client: QueryClient,
@@ -225,29 +111,19 @@ export function controlWriteOptions<T extends ControlResult>(
   close: () => void,
   sessionChanged: (error: unknown) => boolean,
   setRefusal: (message: string | null) => void,
-  refreshMarketId?: string,
-  directAction?: TrialAction | ImmediateAction,
+  marketId: string,
+  action: TrialAction | ControlAction,
   onDenied?: () => void,
 ): MutationOptions<T, unknown, string> {
   return {
-    ...(directAction ? immediateMakerWrite(send) : { mutationFn: send, retry: false }),
+    ...immediateMakerWrite(send),
     onMutate: () => setRefusal(null),
     onSuccess: async (fresh, by) => {
       // A late response belonging to the old screen never enters the next operator's cache.
       if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
       if (!(await applyControlWrite(client, by, fresh))) return;
       if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
-      const titles = {
-        stop: copy.makerStopped,
-        resume: copy.makerResumed,
-        settings: copy.makerSettingsSaved,
-        trial: copy.makerTrialSaved,
-        expand: copy.makerTrialExpandSaved,
-      };
-      toaster.create({
-        type: 'success',
-        title: directAction ? titles[directAction] : copy.makerControlsSaved,
-      });
+      toaster.create({ type: 'success', title: DONE[action] });
       close();
       void client.invalidateQueries({ queryKey: CONTROL_KEY });
     },
@@ -267,30 +143,28 @@ export function controlWriteOptions<T extends ControlResult>(
         close();
       } else {
         setRefusal(
-          directAction === 'expand' &&
+          action === 'expand' &&
             isApiError(error, 'MARKET_MAKER_CONTROL_NOT_ALLOWED') &&
-            (failure.message === copy.makerControlsChanged ||
+            (failure.message === copy.makerSwitchChanged ||
               failure.message === copy.makerControlsInvalid)
             ? copy.makerTrialExpandChanged
-            : refreshMarketId && failure.message === copy.makerControlsChanged
-              ? directAction === 'stop' || directAction === 'resume' || directAction === 'settings'
-                ? copy.makerSwitchChanged
-                : copy.makerTrialChanged
+            : action === 'trial' && failure.message === copy.makerSwitchChanged
+              ? copy.makerTrialChanged
               : failure.message,
         );
-        if (refreshMarketId) {
-          // The write might have committed before its response was lost.
-          const reads = [
-            adminMarketMakerKey(refreshMarketId),
-            adminMarketKey(refreshMarketId),
-            makerMetricsKey(by, refreshMarketId),
-            makerOverviewKey(by),
-            makerMetricsListKey(by),
-          ];
-          await Promise.all(reads.map((queryKey) => client.cancelQueries({ queryKey })));
-          if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
-          for (const queryKey of reads) void client.invalidateQueries({ queryKey });
-        }
+        // The write might have committed before its response was lost.
+        const reads = [
+          adminMarketMakerKey(marketId),
+          adminMarketKey(marketId),
+          makerMetricsKey(by, marketId),
+          makerOverviewKey(by),
+          makerMetricsListKey(by),
+          // An increase takes its Coin out of the treasury.
+          ...(action === 'increase' ? [treasuryBalanceKey] : []),
+        ];
+        await Promise.all(reads.map((queryKey) => client.cancelQueries({ queryKey })));
+        if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
+        for (const queryKey of reads) void client.invalidateQueries({ queryKey });
       }
       void client.invalidateQueries({ queryKey: CONTROL_KEY });
     },
@@ -300,8 +174,8 @@ export function controlWriteOptions<T extends ControlResult>(
 function useWrite<T extends ControlResult>(
   send: (by: string) => Promise<T>,
   close: () => void,
-  refreshMarketId?: string,
-  directAction?: TrialAction | ImmediateAction,
+  marketId: string,
+  action: TrialAction | ControlAction,
   onDenied?: () => void,
 ) {
   const client = useQueryClient();
@@ -314,8 +188,8 @@ function useWrite<T extends ControlResult>(
       close,
       sessionChanged,
       setRefusal,
-      refreshMarketId,
-      directAction,
+      marketId,
+      action,
       onDenied,
     ),
   );
@@ -339,24 +213,22 @@ export function trialApprovalSnapshot(
   if (
     !open ||
     !maker?.runtime ||
-    !maker.config?.trialCap ||
-    !(observed?.stageReady ?? maker.stageSettings.status === 'ready') ||
+    !maker.config ||
+    !(observed?.stageReady ?? maker.settings.status === 'ready') ||
     maker.readiness.blockers.includes('ledger_hold') ||
     maker.readiness.blockers.includes('market_not_open') ||
     (observed?.controlGeneration && observed.controlGeneration !== maker.runtime.controlGeneration)
   )
     return undefined;
   if (action === 'expand') {
-    const selected = { ...maker, operation };
-    return maker.runtime.desiredEnabled &&
-      maker.config.m15Rules &&
-      !expansionBaseChanged(maker, selected)
+    const selected = operation ? { ...maker, operation } : maker;
+    return maker.runtime.desiredEnabled && !expansionBaseChanged(maker, selected)
       ? selected
       : undefined;
   }
   return operation?.trialRequired &&
     operation.incidentKey &&
-    maker.operation?.incidentKey === operation.incidentKey
+    maker.operation.incidentKey === operation.incidentKey
     ? maker
     : undefined;
 }
@@ -366,9 +238,9 @@ export function trialBaseChanged(base: AdminMarketMaker, current: AdminMarketMak
   return (
     !base.config ||
     !base.runtime ||
-    !base.operation?.incidentKey ||
+    !base.operation.incidentKey ||
     current?.marketId !== base.marketId ||
-    current.operation?.incidentKey !== base.operation.incidentKey ||
+    current.operation.incidentKey !== base.operation.incidentKey ||
     current.config?.trialCap !== base.config.trialCap ||
     controlBaseChanged(current, {
       baseVersion: base.config.version,
@@ -377,7 +249,7 @@ export function trialBaseChanged(base: AdminMarketMaker, current: AdminMarketMak
   );
 }
 
-function passedObservation(operation: AdminMarketMaker['operation']) {
+function passedObservation(operation: AdminMarketMaker['operation'] | undefined) {
   return operation?.state === 'trial' &&
     !operation.trialRequired &&
     operation.fault === null &&
@@ -444,7 +316,7 @@ export function TrialDialog({
         action: 'trial' as const,
         data: approveMarketMakerTrialBodySchema.safeParse({
           ...fields,
-          incidentKey: base.operation?.incidentKey,
+          incidentKey: base.operation.incidentKey,
         }).data,
       };
   const { mutation, refusal } = useWrite(
@@ -491,7 +363,7 @@ export function TrialDialog({
     >
       <Stack>
         {notice}
-        {expand && <TrialObservation reading={base.operation?.trial?.observation} />}
+        {expand && <TrialObservation reading={base.operation.trial?.observation ?? null} />}
         <Text>
           {copy.makerTrialLimit} {base.config?.trialCap}
           {copy.unitContracts}
@@ -516,7 +388,7 @@ export function canSwitch(
 ) {
   if (
     !maker?.config ||
-    maker.controlWindowOpen === false ||
+    !maker.controlWindowOpen ||
     !maker.runtime ||
     maker.readiness.blockers.includes('ledger_hold') ||
     maker.readiness.blockers.includes('not_allocated')
@@ -540,29 +412,37 @@ export function canSwitch(
     status === 'open' &&
     !maker.runtime.desiredEnabled &&
     !maker.readiness.blockers.includes('market_not_open') &&
-    maker.stageSettings.status === 'ready' &&
+    maker.settings.status === 'ready' &&
     operation?.stageReady !== false &&
     !operation?.trialRequired &&
-    !maker.operation?.trialRequired
+    !maker.operation.trialRequired
   );
 }
-function canChangeSettings(maker: AdminMarketMaker, status: AdminMarket['status']) {
+function canChange(
+  maker: AdminMarketMaker,
+  action: 'settings' | 'increase',
+  status: AdminMarket['status'],
+) {
   return (
-    (status === 'open' || status === 'paused') && !maker.readiness.blockers.includes('ledger_hold')
+    (status === 'open' || (status === 'paused' && action === 'settings')) &&
+    maker.controlWindowOpen &&
+    !maker.readiness.blockers.includes('ledger_hold') &&
+    // The server refuses an increase until every setting a bot needs is decided and fits.
+    (action === 'settings' || maker.settings.status === 'ready')
   );
 }
-interface RequestDialogProps {
-  target: Extract<Target, { kind: 'request' }>;
+interface ControlDialogProps {
+  target: Extract<Target, { kind: 'control' }>;
   status: AdminMarket['status'];
   onClose: () => void;
 }
 
-export function RequestDialog(props: RequestDialogProps) {
+export function ControlDialog(props: ControlDialogProps) {
   const current = useAdminMarketMaker(props.target.maker.marketId);
-  return <RequestDialogBody {...props} current={current} />;
+  return <ControlDialogBody {...props} current={current} />;
 }
 
-export function RequestDialogBody({
+export function ControlDialogBody({
   target,
   status,
   onClose,
@@ -570,7 +450,7 @@ export function RequestDialogBody({
   notice,
   onDenied,
   blocked = false,
-}: RequestDialogProps & {
+}: ControlDialogProps & {
   current: ReturnType<typeof useAdminMarketMaker>;
   notice?: ReactNode;
   onDenied?: () => void;
@@ -581,8 +461,6 @@ export function RequestDialogBody({
   const [form, setForm] = useState(() => controlForm(base));
   const operation = useContext(CurrentMakerOperation) ?? current.data?.operation;
   const action = target.action;
-  const switching = action === 'stop' || action === 'resume';
-  const immediate = switching || action === 'settings';
   const trialLocked = trialCapLocked(base.operation, operation, current.data?.operation);
   const review =
     action === 'settings' ? reviewMakerSettings(base, form, status, trialLocked) : undefined;
@@ -590,44 +468,45 @@ export function RequestDialogBody({
   const changed =
     blocked ||
     !current.data ||
-    (immediate && current.isError) ||
-    (switching && !canSwitch(current.data, action, status, operation)) ||
-    (action === 'settings' && !canChangeSettings(current.data, status)) ||
+    current.isError ||
+    (action === 'stop' || action === 'resume'
+      ? !canSwitch(current.data, action, status, operation)
+      : !canChange(current.data, action, status)) ||
     controlBaseChanged(current.data, {
       baseVersion: base.config!.version,
       baseControlGeneration: base.runtime!.controlGeneration,
     });
   const { mutation, refusal } = useWrite(
     async (by) => {
-      const body = controlDraft(base, action, form, by, review);
-      if (!body) throw new Error('invalid control');
+      const sent = controlDraft(base, action, form, by, review);
+      if (!sent) throw new Error('invalid control');
       const params = { path: { marketId: base.marketId } };
-      if (action === 'settings') {
+      if (sent.action === 'settings') {
         return unwrap(
           await api.POST('/api/v1/admin/markets/{marketId}/market-maker/settings', {
             params,
-            body: applyMarketMakerSettingsBodySchema.parse(body),
+            body: sent.body,
           }),
         ).data;
       }
-      if (switching) {
+      if (sent.action === 'increase') {
         return unwrap(
-          await api.POST('/api/v1/admin/markets/{marketId}/market-maker/switch', {
+          await api.POST('/api/v1/admin/markets/{marketId}/market-maker/increase', {
             params,
-            body: switchMarketMakerBodySchema.parse(body),
+            body: sent.body,
           }),
         ).data;
       }
       return unwrap(
-        await api.POST('/api/v1/admin/markets/{marketId}/market-maker/control-requests', {
+        await api.POST('/api/v1/admin/markets/{marketId}/market-maker/switch', {
           params,
-          body,
+          body: sent.body,
         }),
       ).data;
     },
     onClose,
-    immediate ? base.marketId : undefined,
-    immediate ? action : undefined,
+    base.marketId,
+    action,
     onDenied,
   );
   const field = (key: keyof ControlForm, label: string, type = 'text', disabled = false) => (
@@ -645,31 +524,21 @@ export function RequestDialogBody({
   );
   return (
     <ReviewDialogShell
-      testId="maker-control-request-dialog"
+      testId="maker-control-dialog"
       title={CONTROL_LABEL[action]}
       body={CONTROL_EFFECT[action]}
-      confirmLabel={
-        action === 'settings'
-          ? copy.makerSettingsApply
-          : switching
-            ? CONTROL_LABEL[action]
-            : copy.makerControlsRequest
-      }
+      confirmLabel={action === 'settings' ? copy.makerSettingsApply : CONTROL_LABEL[action]}
       pending={mutation.isPending}
-      confirmDisabled={!draft || changed || current.isError || mutation.isPending}
-      refusal={
-        refusal ??
-        (changed ? (immediate ? copy.makerSwitchChanged : copy.makerControlsChanged) : null)
-      }
+      confirmDisabled={!draft || changed || mutation.isPending}
+      refusal={refusal ?? (changed ? copy.makerSwitchChanged : null)}
       onClose={onClose}
       onConfirm={() => {
-        if (operator && draft && !changed && !current.isError && !mutation.isPending)
-          mutation.mutate(operator);
+        if (operator && draft && !changed && !mutation.isPending) mutation.mutate(operator);
       }}
     >
       <Stack>
         {notice}
-        <Text>{immediate ? copy.makerSwitchImmediate : copy.makerControlsFixed}</Text>
+        <Text>{copy.makerSwitchImmediate}</Text>
         {current.isError && (
           <ReadFailure retry={() => void current.refetch()} busy={current.isFetching} />
         )}
@@ -687,21 +556,16 @@ export function RequestDialogBody({
               </Text>
               <SimpleGrid columns={{ base: 1, sm: 2 }} gap="3">
                 {field('maxLossCoin', copy.makerControlsMaxLoss)}
-                {field('levels', copy.makerControlsLevels)}
                 {field('quantity', copy.makerControlsQuantity)}
                 {field('safetyTicks', copy.makerControlsSafety)}
               </SimpleGrid>
-              {base.config?.m15Rules && (
-                <>
-                  <Text fontSize="sm">{copy.makerSettingsCapsHint}</Text>
-                  <SimpleGrid columns={{ base: 1, sm: 2 }} gap="3">
-                    {field('supplyIncreaseCap', copy.makerSettingsIncreaseCap)}
-                    {field('supplyDecreaseCap', copy.makerSettingsDecreaseCap)}
-                  </SimpleGrid>
-                  {field('trialCap', copy.marketLiquidityTrialCap, 'text', trialLocked)}
-                  {trialLocked && <Text fontSize="sm">{copy.makerSettingsTrialLocked}</Text>}
-                </>
-              )}
+              <Text fontSize="sm">{copy.makerSettingsCapsHint}</Text>
+              <SimpleGrid columns={{ base: 1, sm: 2 }} gap="3">
+                {field('supplyIncreaseCap', copy.makerSettingsIncreaseCap)}
+                {field('supplyDecreaseCap', copy.makerSettingsDecreaseCap)}
+              </SimpleGrid>
+              {field('trialCap', copy.marketLiquidityTrialCap, 'text', trialLocked)}
+              {trialLocked && <Text fontSize="sm">{copy.makerSettingsTrialLocked}</Text>}
             </Stack>
             <Stack borderTopWidth="1px" pt="3" gap="2">
               <Text fontWeight="semibold">{copy.makerSettingsSensitivity}</Text>
@@ -750,7 +614,7 @@ export function RequestDialogBody({
         <ReasonField
           error={null}
           testId="maker-control-reason"
-          label={immediate ? copy.makerSwitchReason : copy.makerControlsReason}
+          label={copy.makerSwitchReason}
           hint={copy.makerActionReasonHint}
           value={form.reason}
           onChange={(reason) => setForm({ ...form, reason })}
@@ -760,109 +624,9 @@ export function RequestDialogBody({
     </ReviewDialogShell>
   );
 }
-export function ControlDecisionDialog({
-  marketId,
-  id,
-  action,
-  onClose,
-}: {
-  marketId: string;
-  id: string;
-  action: Decision;
-  onClose: () => void;
-}) {
-  const operator = useOperatorId();
-  const query = useMarketMakerControl(operator, marketId, id);
-  const [pinned, setPinned] = useState<MarketMakerControlRequest | null>(null);
-  const [reason, setReason] = useState('');
-  if (!pinned && query.data) setPinned(query.data.request);
-  const request = pinned;
-  const latest = query.data?.request;
-  // The panel and the decision dialog poll independently. A new incident
-  // can require a trial without changing either control or liquidity version.
-  const panelOperation = useContext(CurrentMakerOperation);
-  const stale =
-    !!request &&
-    !!query.data &&
-    (controlBaseChanged(query.data.marketMaker, request.payload) ||
-      (request.payload.change.action === 'resume' &&
-        (panelOperation?.trialRequired || !!query.data.marketMaker.operation?.trialRequired)));
-  const changed =
-    !!request && !!latest && (request.id !== latest.id || latest.status !== 'pending');
-  const standing = request ? controlStanding(request, operator) : null;
-  const allowed = standing?.[action] === true && !changed && (action !== 'approve' || !stale);
-  const { mutation, refusal } = useWrite(async (by) => {
-    const params = { path: { marketId, requestId: id } };
-    if (action === 'retract')
-      return unwrap(
-        await api.POST(
-          '/api/v1/admin/markets/{marketId}/market-maker/control-requests/{requestId}/retract',
-          { params, body: { expectedAccountId: by } },
-        ),
-      ).data;
-    if (action === 'reject')
-      return unwrap(
-        await api.POST(
-          '/api/v1/admin/markets/{marketId}/market-maker/control-requests/{requestId}/reject',
-          { params, body: { expectedAccountId: by, reason: reason.trim() } },
-        ),
-      ).data;
-    return unwrap(
-      await api.POST(
-        '/api/v1/admin/markets/{marketId}/market-maker/control-requests/{requestId}/approve',
-        { params, body: { expectedAccountId: by, reason: reason.trim() } },
-      ),
-    ).data;
-  }, onClose);
-  const ready =
-    allowed &&
-    !query.isError &&
-    !!request &&
-    (action === 'retract' || (reason.trim().length > 0 && reason.trim().length <= 500));
-  return (
-    <ReviewDialogShell
-      testId={`maker-control-${action}-dialog`}
-      title={decisionLabel(action)}
-      body={
-        request && action === 'approve' && !unsupportedControlRequest(request)
-          ? CONTROL_EFFECT[request.payload.change.action]
-          : copy.makerControlsFixed
-      }
-      confirmLabel={decisionLabel(action)}
-      pending={mutation.isPending}
-      confirmDisabled={!ready || mutation.isPending}
-      refusal={refusal ?? (changed || stale ? copy.makerControlsChanged : null)}
-      onClose={onClose}
-      onConfirm={() => {
-        if (operator && ready && !mutation.isPending) mutation.mutate(operator);
-      }}
-    >
-      <Stack>
-        {query.isError && (
-          <ReadFailure retry={() => void query.refetch()} busy={query.isFetching} />
-        )}
-        {query.isPending && <Skeleton height="24" />}
-        {!request && query.isSuccess && <Text>{copy.makerControlsNotFound}</Text>}
-        {request && <ControlRequestFacts request={request} />}{' '}
-        {action !== 'retract' && (
-          <ReasonField
-            error={null}
-            testId="maker-control-decision-reason"
-            label={copy.makerControlsDecisionReason}
-            value={reason}
-            onChange={setReason}
-            disabled={mutation.isPending}
-          />
-        )}
-      </Stack>
-    </ReviewDialogShell>
-  );
-}
 export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
   const operator = useOperatorId();
   const maker = useAdminMarketMaker(market.id);
-  const [all, setAll] = useState(false);
-  const list = useMarketMakerControlRequests(operator, market.id, all);
   const history = useMarketMakerControlHistory(operator, market.id);
   const [target, hold] = useHeldForOperator<Target>();
   const allocated = !!maker.data?.runtime && !!maker.data.config;
@@ -873,6 +637,16 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
   const current = operator && !maker.isError ? maker.data : undefined;
   const trial = trialApprovalSnapshot(market, current, observed);
   const expansion = trialApprovalSnapshot(market, current, observed, 'expand');
+  // Why no increase is offered, while a setting the bot needs is all that stands in its way.
+  const missingId = useId();
+  const missing =
+    current &&
+    allocated &&
+    market.status === 'open' &&
+    current.settings.status !== 'ready' &&
+    canChange(current, 'settings', market.status)
+      ? makerSettingsMissing(current.settings.keys)
+      : null;
   return (
     <Card.Root data-testid="maker-controls">
       <Card.Header>
@@ -916,6 +690,7 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
                 key={action}
                 data-testid={`maker-control-open-${action}`}
                 variant="outline"
+                aria-describedby={action === 'increase' && missing !== null ? missingId : undefined}
                 disabled={
                   !operator ||
                   !allocated ||
@@ -923,82 +698,25 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
                   !!held ||
                   (action === 'stop' || action === 'resume'
                     ? !canSwitch(maker.data, action, market.status, operation)
-                    : action === 'settings'
-                      ? !maker.data || !canChangeSettings(maker.data, market.status)
-                      : market.status !== 'open')
+                    : !maker.data || !canChange(maker.data, action, market.status))
                 }
                 onClick={() => {
-                  if (maker.data) hold({ kind: 'request', action, maker: maker.data });
+                  if (maker.data) hold({ kind: 'control', action, maker: maker.data });
                 }}
               >
                 {CONTROL_LABEL[action]}
               </Button>
             ))}
           </HStack>
-          <HStack>
-            <Button type="button" variant={all ? 'outline' : 'solid'} onClick={() => setAll(false)}>
-              {copy.makerControlsPending}
-            </Button>
-            <Button type="button" variant={all ? 'solid' : 'outline'} onClick={() => setAll(true)}>
-              {copy.makerControlsAll}
-            </Button>
-          </HStack>
-          {readFailed(list) && (
-            <ReadFailure retry={() => void list.refetch()} busy={list.isFetching} />
-          )}
-          {list.data?.pages
-            .flatMap((p) => p.items)
-            .map((request) => (
-              <Card.Root key={request.id}>
-                <Card.Body>
-                  <Stack>
-                    <ControlRequestFacts request={request} />
-                    <HStack flexWrap="wrap">
-                      {(['approve', 'reject', 'retract'] as const).map(
-                        (action) =>
-                          controlStanding(request, operator)[action] && (
-                            <Button
-                              type="button"
-                              key={action}
-                              variant="outline"
-                              data-testid={`maker-control-${action}-${request.id}`}
-                              onClick={() =>
-                                hold({
-                                  kind: 'decision',
-                                  action,
-                                  id: request.id,
-                                  marketId: market.id,
-                                })
-                              }
-                            >
-                              {decisionLabel(action)}
-                            </Button>
-                          ),
-                      )}
-                    </HStack>
-                  </Stack>
-                </Card.Body>
-              </Card.Root>
-            ))}
-          {list.isSuccess && !list.data.pages.some((p) => p.items.length) && (
-            <Text>{copy.makerControlsEmpty}</Text>
-          )}
-          {list.hasNextPage && (
-            <>
-              <LoadMoreFailed
-                list={list}
-                message={copy.makerControlsReadFailed}
-                data-testid="maker-controls-requests-more-failed"
-              />
-              <Button
-                type="button"
-                loading={list.isFetchingNextPage}
-                disabled={list.isFetching}
-                onClick={() => void list.fetchNextPage()}
-              >
-                {copy.loadMore}
-              </Button>
-            </>
+          {missing !== null && (
+            <Text
+              id={missingId}
+              fontSize="sm"
+              color="fg.muted"
+              data-testid="maker-control-settings-missing"
+            >
+              {missing}
+            </Text>
           )}
           <Text fontWeight="semibold">{copy.makerControlsHistory}</Text>
           {readFailed(history) && (
@@ -1042,102 +760,9 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
               onClose={() => hold(null)}
             />
           )}
-          {target?.kind === 'request' && (
-            <RequestDialog status={market.status} target={target} onClose={() => hold(null)} />
+          {target?.kind === 'control' && (
+            <ControlDialog status={market.status} target={target} onClose={() => hold(null)} />
           )}
-          {target?.kind === 'decision' && (
-            <ControlDecisionDialog {...target} onClose={() => hold(null)} />
-          )}
-        </Stack>
-      </Card.Body>
-    </Card.Root>
-  );
-}
-
-/** One inbox for cleanup and independent decisions across markets, without exposing it publicly. */
-export function MarketMakerControlInbox() {
-  const operator = useOperatorId();
-  const [all, setAll] = useState(false);
-  const list = useMarketMakerControlRequests(operator, undefined, all);
-  const [target, hold] = useHeldForOperator<Extract<Target, { kind: 'decision' }>>();
-  return (
-    <Card.Root data-testid="maker-controls-inbox">
-      <Card.Header>
-        <Card.Title>{copy.makerControlsTitle}</Card.Title>
-        <Card.Description>{copy.makerControlsHelp}</Card.Description>
-      </Card.Header>
-      <Card.Body>
-        <Stack gap="4">
-          <HStack>
-            <Button type="button" variant={all ? 'outline' : 'solid'} onClick={() => setAll(false)}>
-              {copy.makerControlsPending}
-            </Button>
-            <Button type="button" variant={all ? 'solid' : 'outline'} onClick={() => setAll(true)}>
-              {copy.makerControlsAll}
-            </Button>
-          </HStack>
-          {readFailed(list) && (
-            <ReadFailure retry={() => void list.refetch()} busy={list.isFetching} />
-          )}
-          {list.data?.pages
-            .flatMap((p) => p.items)
-            .map((request) => (
-              <Card.Root key={request.id}>
-                <Card.Body>
-                  <Stack>
-                    <Button asChild variant="outline" alignSelf="start">
-                      <NextLink href={`/admin/markets/${request.marketId}`}>
-                        {copy.makerMetricsMarket}
-                      </NextLink>
-                    </Button>
-                    <ControlRequestFacts request={request} />
-                    <HStack flexWrap="wrap">
-                      {(['approve', 'reject', 'retract'] as const).map(
-                        (action) =>
-                          controlStanding(request, operator)[action] && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              key={action}
-                              onClick={() =>
-                                hold({
-                                  kind: 'decision',
-                                  id: request.id,
-                                  marketId: request.marketId,
-                                  action,
-                                })
-                              }
-                            >
-                              {decisionLabel(action)}
-                            </Button>
-                          ),
-                      )}
-                    </HStack>
-                  </Stack>
-                </Card.Body>
-              </Card.Root>
-            ))}
-          {list.isSuccess && !list.data.pages.some((p) => p.items.length) && (
-            <Text>{copy.makerControlsEmpty}</Text>
-          )}
-          {list.hasNextPage && (
-            <>
-              <LoadMoreFailed
-                list={list}
-                message={copy.makerControlsReadFailed}
-                data-testid="maker-controls-inbox-more-failed"
-              />
-              <Button
-                type="button"
-                loading={list.isFetchingNextPage}
-                disabled={list.isFetching}
-                onClick={() => void list.fetchNextPage()}
-              >
-                {copy.loadMore}
-              </Button>
-            </>
-          )}
-          {target && <ControlDecisionDialog {...target} onClose={() => hold(null)} />}
         </Stack>
       </Card.Body>
     </Card.Root>

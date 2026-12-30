@@ -110,8 +110,11 @@ export class AdminOperationsService {
     return readOperationsClosingMarkets(this.db, query);
   }
 
-  judgements(query: AdminOperationsJudgementsQuery): Promise<AdminAwaitingJudgementMarketPage> {
-    return readOperationsAwaitingJudgements(this.db, query);
+  judgements(
+    adminId: string,
+    query: AdminOperationsJudgementsQuery,
+  ): Promise<AdminAwaitingJudgementMarketPage> {
+    return readOperationsAwaitingJudgements(this.db, adminId, query);
   }
 
   failures(query: AdminOperationsFailuresQuery): Promise<AdminOperationsFailurePage> {

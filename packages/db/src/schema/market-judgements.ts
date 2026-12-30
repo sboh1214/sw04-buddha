@@ -41,8 +41,8 @@ const reasonText = (column: AnyPgColumn): SQL =>
  * approved ones take a number; each approved 판정 정정 adds the next (#176, ADR-0105; #173 items
  * 2·8). Written by `approveMarketJudgement` (@buddha/db) in the transaction of its CLOSED →
  * PROVISIONAL `provisional` event, or by `correctMarketJudgement` in that of a PROVISIONAL
- * market's `judgement_corrected` one, when an admin other than the registrant approves a
- * `market_judgement` approval request (#171): the registration is that request's frozen payload
+ * market's `judgement_corrected` one, when an admin approves a `market_judgement` approval request
+ * (#171): the registration is that request's frozen payload
  * and reason, copied here; a rejected or retracted registration stays in `approval_requests`
  * alone. `markets.judgement_version` names the current one and `markets.dispute_deadline` mirrors
  * its deadline; the earlier versions stay as they were published (#173 item 13: public through
@@ -52,14 +52,14 @@ const reasonText = (column: AnyPgColumn): SQL =>
  * - The source (decision 3 '판정 출처'): `source_priority` (0 the 1차 출처, 1..3 the 대체 출처 in
  *   order, `market_sources.priority`, ADR-0097) with its `source_name` and `source_url` copied from
  *   the rules at the registration — all three or none, and none only for a VOID (a source outside
- *   the rules is 판정 불가·VOID; a market opened before #23 has none). `fallback_reason`: why the
+ *   the rules is 판정 불가·VOID). `fallback_reason`: why the
  *   primary could not be used, exactly for a fallback source. `void_reason`: exactly for a VOID,
  *   public with the record (#173 item 13, #24).
  * - The evidence (decision 3 '증거'): `evidence_links` (1..JUDGEMENT_EVIDENCE_LINKS_MAX, no null
  *   among them; no files), `evidence_description` (what was confirmed: the request's reason) and
  *   `collected_at` (never after the publication).
  * - `rule_version`: the rule version the judgement followed (ADR-0101 결과 5), the market's at the
- *   registration — null for a market opened before #80.
+ *   registration.
  * - `event_deadline_confirmed`: whether the approver confirmed the NO condition's event deadline —
  *   required before the scheduled judgement (decision 3 '등록 시점', the API's), false otherwise.
  * - 이의 기한 (#173 item 5): `dispute_window_minutes`, the release setting `market.dispute_window` as
@@ -71,14 +71,14 @@ const reasonText = (column: AnyPgColumn): SQL =>
  * - `correction_reason` (정정 사유, #176): why the version replaced the one before it — exactly for
  *   a version after the first, trimmed, 1..500 (as `market_rule_versions.reason`), public with the
  *   record (#173 item 13, #24).
- * - `approval_id` (one judgement per request), `registered_by` (its requester — never a decider of
- *   its 판정 이의, `decideMarketDispute`, #175), `approved_by` (never the registrant, ADR-0056 1-1) and
- *   `provisional_event_id` — the event that published it: v1's `provisional`, a correction's
- *   `judgement_corrected` (the name kept: the foreign key asks no type). Admins only, with every
- *   reason, until #24 publishes the record without the two accounts.
+ * - `approval_id` (one judgement per request), `registered_by` (its requester), `approved_by` (the
+ *   request's decider, who may be the registrant; neither has a conflict on the market,
+ *   market-conflicts.ts) and `provisional_event_id` — the event that published it: v1's
+ *   `provisional`, a correction's `judgement_corrected` (the name kept: the foreign key asks no
+ *   type). Admins only, with every reason: the public record (#24) leaves the two accounts out.
  *
  * Permanent facts (N04 §5): no retention, nothing rewrites or deletes one. buddha_app may INSERT
- * and SELECT only, and a trigger refuses an UPDATE or a DELETE whoever writes (migration 0055).
+ * and SELECT only, and a trigger refuses an UPDATE or a DELETE whoever writes.
  * The market, the request, the event and the accounts RESTRICT.
  */
 export const marketJudgements = pgTable(
@@ -98,7 +98,7 @@ export const marketJudgements = pgTable(
     evidenceLinks: text().array().notNull(),
     evidenceDescription: text().notNull(),
     collectedAt: timestampTz().notNull(),
-    ruleVersion: integer(),
+    ruleVersion: integer().notNull(),
     eventDeadlineConfirmed: boolean().notNull(),
     disputeWindowMinutes: integer().notNull(),
     publishedAt: timestampTz().notNull(),
@@ -154,8 +154,6 @@ export const marketJudgements = pgTable(
       'market_judgements_dispute_check',
       sql`${t.disputeWindowMinutes} BETWEEN ${literal(DISPUTE_WINDOW_MIN_MINUTES)} AND ${literal(DISPUTE_WINDOW_MAX_MINUTES)} AND ${t.disputeDeadline} = ${t.publishedAt} + make_interval(mins => ${t.disputeWindowMinutes})`,
     ),
-    /** The two-person rule its request's CHECK holds too (ADR-0056 1-1, decision 3 '역할'). */
-    check('market_judgements_approver_check', sql`${t.approvedBy} <> ${t.registeredBy}`),
     /**
      * 정정 사유 (#176): exactly for a version after the first — a correction's — as a request's
      * reason (trimmed non-blank, ≤ 500).

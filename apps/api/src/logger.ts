@@ -92,11 +92,11 @@ function failedQueriesIn(error: unknown, found = new Set<FailedQuery>(), seen = 
  * operator reads the line for.
  *
  * Not cosmetic. A query's values are whatever the caller bound, and better-auth's session read
- * binds the session token itself: since better-auth 1.7.12 a failed `getSession` throws a 500
- * whose `cause` is drizzle's error, so every request a database failure stopped at SessionGuard
- * or the upload gate wrote the raw token of the cookie that sent it — in `message`, in `stack`,
- * and again in `body`'s (ADR-0152). Any other failed query wrote its values the same way — an
- * address, a name — which is why this is the serializer's job rather than one call site's.
+ * binds the session token itself: a failed `getSession` throws a 500 whose `cause` is drizzle's
+ * error, so every request a database failure stops at SessionGuard or the upload gate would write
+ * the raw token of the cookie that sent it — in `message`, in `stack`, and again in `body`'s
+ * (ADR-0152). Any other failed query writes its values the same way — an address, a name — which is
+ * why this is the serializer's job rather than one call site's.
  *
  * Only what the serializer built is rewritten (the objects on its own prototype); a field it
  * copied as it found it is the caller's object and is never touched.

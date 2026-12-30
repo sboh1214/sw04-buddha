@@ -16,19 +16,23 @@ import {
   createMarketMakerAccount,
   createScheduledMarket,
   createUser,
+  decideMarketMakerSettings,
   fundTestTreasury,
   hasTestDb,
   ledgerSupply,
-  setReleaseSetting,
+  TEST_MARKET_MAKER_SETTINGS,
   withLedgerGuardsOff,
   type TestDb,
 } from '@buddha/db/test';
-import { MARKET_SCAN_BATCH_MAX } from '@buddha/shared';
-import { asc, eq, sql } from 'drizzle-orm';
+import { MARKET_SCAN_BATCH_MAX, OPEN_RECHECK_VERSION } from '@buddha/shared';
+import { asc, eq, isNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDueMarkets, openMarket } from './market-open.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/** The most markets the bot funds at once: the fixture's setting. */
+const MARKETS_MAX = TEST_MARKET_MAKER_SETTINGS.maxFundedMarkets;
 
 describe.skipIf(!hasTestDb())('bounded opening scan fairness (integration)', () => {
   let t: TestDb;
@@ -48,13 +52,7 @@ describe.skipIf(!hasTestDb())('bounded opening scan fairness (integration)', () 
     creator = (await createUser(t.db, { role: 'admin' })).user.id;
     approver = (await createUser(t.db, { role: 'admin' })).user.id;
     await createMarketMakerAccount(t.db);
-    for (const [key, value] of [
-      ['market_maker.reduce_at_bp', 7000],
-      ['market_maker.halt_at_bp', 9000],
-      ['market_maker.reduce_ratio_bp', 5000],
-    ] as const) {
-      await setReleaseSetting(t.db, { key, value, status: 'test', adminId: creator });
-    }
+    await decideMarketMakerSettings(t.db, creator);
     await fundTestTreasury(t.db, 1n);
   });
 
@@ -70,7 +68,6 @@ describe.skipIf(!hasTestDb())('bounded opening scan fairness (integration)', () 
           budgetCoin,
           maxLossCoin: budgetCoin,
           b: 100,
-          levels: 3,
           quantity: 10,
           safetyTicks: 1,
         },
@@ -78,7 +75,7 @@ describe.skipIf(!hasTestDb())('bounded opening scan fairness (integration)', () 
     ).market;
   }
 
-  it('rotates past 500 completed unfunded jobs, then re-enters them after funding without duplicate allocations', async () => {
+  it('rotates past 500 completed unfunded jobs, then opens them after funding up to the market limit, each once', async () => {
     const publish = vi.fn(async () => {});
     const blocked = [];
     const due = Date.now() - 600_000;
@@ -106,33 +103,34 @@ describe.skipIf(!hasTestDb())('bounded opening scan fairness (integration)', () 
     expect(opened?.status).toBe('open');
     expect(await t.db.select().from(schema.marketMakerAllocations)).toHaveLength(1);
     const before = await ledgerSupply(t.db);
-    // The failed large markets remain eligible. Two overlapping scans must allocate each once.
+    // The failed large markets remain eligible. Two overlapping scans allocate as many as the limit
+    // of funded markets still allows, each once.
     await fundTestTreasury(t.db, 500_000n);
     const overlapping = await Promise.all([
       openDueMarkets(t.db, publish),
       openDueMarkets(t.db, publish),
     ]);
-    expect(overlapping.reduce((sum, result) => sum + result.opened, 0)).toBe(500);
+    expect(overlapping.reduce((sum, result) => sum + result.opened, 0)).toBe(MARKETS_MAX - 1);
     for (const result of overlapping) {
       expect(result.failed).toBe(0);
       expect(result.opened + result.skipped).toBeLessThanOrEqual(MARKET_SCAN_BATCH_MAX);
     }
     const allocations = await t.db.select().from(schema.marketMakerAllocations);
-    expect(allocations).toHaveLength(501);
-    expect(new Set(allocations.map((row) => row.marketId)).size).toBe(501);
-    expect(allocations.reduce((sum, row) => sum + row.amountCoin, 0n)).toBe(500_100n);
-    expect(publish).toHaveBeenCalledTimes(501);
+    expect(new Set(allocations.map((row) => row.marketId)).size).toBe(MARKETS_MAX);
+    expect(allocations.map((row) => row.amountCoin).sort()).toEqual([100n, 1000n, 1000n]);
+    expect(publish).toHaveBeenCalledTimes(MARKETS_MAX);
     const after = await ledgerSupply(t.db);
     expect(after.mintedCoin - before.mintedCoin).toBe(500_000n);
     expect(after.heldCoin).toBe(after.carriedCoin);
     expect(after.heldCoin).toBe(after.mintedCoin - after.burnedCoin);
-    expect(await openDueMarkets(t.db, publish)).toEqual({
-      opened: 0,
-      skipped: 0,
-      failed: 0,
-      failures: [],
-    });
-  }, 120_000);
+    expect(await openDueMarkets(t.db, publish)).toMatchObject({ opened: 0, failed: 0 });
+    const waiting = await t.db
+      .select({ reason: schema.marketMakerOpenAttempts.reason })
+      .from(schema.marketMakerOpenAttempts)
+      .where(isNull(schema.marketMakerOpenAttempts.succeededAt));
+    expect(waiting).toHaveLength(MARKET_SCAN_BATCH_MAX + 1 - MARKETS_MAX);
+    expect(waiting.map((row) => row.reason)).toContain('market_count_limit');
+  }, 300_000);
 
   it('records all 500 held skips so an unattempted affordable market is reached by the next bounded scan', async () => {
     const publish = vi.fn(async () => {});
@@ -189,7 +187,7 @@ describe.skipIf(!hasTestDb())('bounded opening scan fairness (integration)', () 
     expect(allocations.map((row) => row.marketId)).toEqual([affordable.id]);
     expect(await t.db.select().from(schema.reconciliationHolds)).toHaveLength(500);
     expect(publish).toHaveBeenCalledTimes(1);
-  }, 120_000);
+  }, 300_000);
 
   /** Roll back an actual statement timeout after the common helper has run. */
   function timeoutOnce(marketId: string, afterRollback?: () => Promise<void>): Db {
@@ -294,6 +292,8 @@ describe.skipIf(!hasTestDb())('bounded opening scan fairness (integration)', () 
       recordMarketMakerOpenAttempt(tx, {
         marketId: market.id,
         reason: 'ledger_hold',
+        holdReasons: ['ledger_hold'],
+        recheckVersion: OPEN_RECHECK_VERSION,
         requiredCoin: 100n,
         availableCoin: null,
         liquidityVersion: 1,

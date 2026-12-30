@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  Alert,
   Badge,
   Button,
   Card,
@@ -13,6 +12,7 @@ import {
 } from '@chakra-ui/react';
 import { type ReactNode, type RefObject, useEffect, useRef } from 'react';
 import { copy } from '@/copy';
+import { useJudgingBlocked } from '@/hooks/use-market-conflicts';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { type AdminMarket } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
@@ -28,6 +28,7 @@ import {
   showsJudgementIncidentPanel,
 } from '@/lib/market-judgement-incident';
 import { nicknameShown } from '@/lib/account-closure';
+import { JudgingBlocked } from './market-conflict-panel';
 import { JudgementIncidentDialog } from './market-judgement-incident-dialogs';
 
 /** What the panel opened: the registration's dialog, or a decision's on the waiting incident. */
@@ -46,6 +47,7 @@ export type IncidentAction = 'register' | IncidentDecision;
 export function MarketJudgementIncidentPanel({ market }: { market: AdminMarket }) {
   const operatorId = useOperatorId();
   const [action, setAction] = useHeldForOperator<IncidentAction>();
+  const blocked = useJudgingBlocked(market.id);
   const heading = useRef<HTMLHeadingElement>(null);
   const closed = useRef<{ market: AdminMarket } | null>(null);
   useEffect(() => {
@@ -63,6 +65,7 @@ export function MarketJudgementIncidentPanel({ market }: { market: AdminMarket }
       <MarketJudgementIncidentBody
         market={market}
         operatorId={operatorId}
+        blocked={blocked}
         onOpen={setAction}
         headingRef={heading}
       />
@@ -82,14 +85,14 @@ export function MarketJudgementIncidentPanel({ market }: { market: AdminMarket }
 
 /**
  * The panel as drawn for `operatorId` (undefined until `GET /me` answers):
+ * - for an admin with an interest in the market (`blocked`, #143), while an incident can be
+ *   registered or waits, that they may not judge it: every button but their own 철회 is off;
  * - 사건 등록, off with the note why while the market takes none (`incidentUnregistrable`: before
- *   결과 확정, legacy, a confirmed incident — 144-14 — or one waiting);
+ *   결과 확정, a confirmed incident — 144-14 — or one waiting);
  * - the waiting incident: the paid result it corrects, the correct result, 오류 내용, the evidence
- *   and its collection instant, who registered it and when. Its registrant sees no 오류 확인 or 기각
- *   — another admin decides it (#171) — and alone may retract it. For anyone else both are drawn,
- *   off with the note why for the paid version's registrant (144-4, the shared
- *   `judgementIncidentDecisionRefusal`) and 오류 확인 off with '지급이 끝난 뒤 확인할 수 있습니다'
- *   before 지급 완료 (144-13);
+ *   and its collection instant, who registered it and when. Any admin, its registrant included,
+ *   has 오류 확인 — off with '지급이 끝난 뒤 확인할 수 있습니다' before 지급 완료 (144-13) — and 기각; its
+ *   registrant has 철회 too;
  * - the confirmed incident (at most one, 144-14) with who registered and who confirmed it, when,
  *   and the reviewer's reason (admins only);
  * - the log of every registration, the newest first, and how each ended.
@@ -98,11 +101,14 @@ export function MarketJudgementIncidentPanel({ market }: { market: AdminMarket }
 export function MarketJudgementIncidentBody({
   market,
   operatorId,
+  blocked = false,
   onOpen,
   headingRef,
 }: {
   market: AdminMarket;
   operatorId: string | undefined;
+  /** The admin on screen has an interest in the market (#143) and may not judge it. */
+  blocked?: boolean;
   onOpen: (action: IncidentAction) => void;
   headingRef?: RefObject<HTMLHeadingElement | null>;
 }) {
@@ -129,10 +135,13 @@ export function MarketJudgementIncidentBody({
           <Text fontSize="sm" color="fg.muted">
             {copy.adminMarketJudgementIncidentIntro}
           </Text>
+          {blocked && (unregistrable === null || pending !== null) && (
+            <JudgingBlocked testId="market-judgement-incident-blocked" />
+          )}
           <Stack gap="2" align="flex-start">
             <Button
               size="sm"
-              disabled={operatorId === undefined || unregistrable !== null}
+              disabled={operatorId === undefined || blocked || unregistrable !== null}
               onClick={() => onOpen('register')}
               data-testid="market-judgement-incident-register"
             >
@@ -150,7 +159,12 @@ export function MarketJudgementIncidentBody({
             )}
           </Stack>
           {pending !== null && (
-            <PendingIncident market={market} operatorId={operatorId} onOpen={onOpen} />
+            <PendingIncident
+              market={market}
+              operatorId={operatorId}
+              blocked={blocked}
+              onOpen={onOpen}
+            />
           )}
           {confirmed !== null && <ConfirmedIncident market={market} />}
           <IncidentLog market={market} />
@@ -240,32 +254,22 @@ function RegistrationLines({
   );
 }
 
-/** A warning note of the waiting incident's, under `testId`. */
-function Note({ testId, children }: { testId: string; children: ReactNode }) {
-  return (
-    <Alert.Root status="warning" role="status" data-testid={testId}>
-      <Alert.Indicator />
-      <Alert.Content>
-        <Alert.Description>{children}</Alert.Description>
-      </Alert.Content>
-    </Alert.Root>
-  );
-}
-
 function PendingIncident({
   market,
   operatorId,
+  blocked,
   onOpen,
 }: {
   market: AdminMarket;
   operatorId: string | undefined;
+  blocked: boolean;
   onOpen: (action: IncidentAction) => void;
 }) {
   const pending = market.judgementIncident.pending;
   if (pending === null) return null;
   const confirm = incidentReviewUnavailable(market, 'confirm', operatorId);
   const dismiss = incidentReviewUnavailable(market, 'dismiss', operatorId);
-  const own = confirm === 'own';
+  const own = pending.requestedBy.id === operatorId;
   return (
     <Stack
       gap="3"
@@ -295,23 +299,30 @@ function PendingIncident({
       >
         {formatKst(pending.requestedAt)}
       </Line>
-      {own && (
-        <Note testId="market-judgement-incident-own-note">
-          {copy.adminMarketJudgementIncidentOwnNote}
-        </Note>
-      )}
-      {confirm === 'registrant' && (
-        <Note testId="market-judgement-incident-registrant-note">
-          {copy.adminMarketJudgementIncidentRegistrantNote}
-        </Note>
-      )}
-      {!own && confirm === 'status' && (
+      {confirm === 'status' && (
         <Text fontSize="sm" color="fg.muted" data-testid="market-judgement-incident-confirm-waits">
           {copy.adminMarketJudgementIncidentConfirmWaits}
         </Text>
       )}
       <HStack gap="2" flexWrap="wrap">
-        {own ? (
+        <Button
+          size="sm"
+          disabled={operatorId === undefined || blocked || confirm !== null}
+          onClick={() => onOpen('confirm')}
+          data-testid="market-judgement-incident-confirm"
+        >
+          {copy.adminMarketJudgementIncidentConfirm}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={operatorId === undefined || blocked || dismiss !== null}
+          onClick={() => onOpen('dismiss')}
+          data-testid="market-judgement-incident-dismiss"
+        >
+          {copy.adminMarketJudgementIncidentDismiss}
+        </Button>
+        {own && (
           <Button
             size="sm"
             variant="outline"
@@ -321,26 +332,6 @@ function PendingIncident({
           >
             {copy.adminMarketJudgementIncidentRetract}
           </Button>
-        ) : (
-          <>
-            <Button
-              size="sm"
-              disabled={operatorId === undefined || confirm !== null}
-              onClick={() => onOpen('confirm')}
-              data-testid="market-judgement-incident-confirm"
-            >
-              {copy.adminMarketJudgementIncidentConfirm}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={operatorId === undefined || dismiss !== null}
-              onClick={() => onOpen('dismiss')}
-              data-testid="market-judgement-incident-dismiss"
-            >
-              {copy.adminMarketJudgementIncidentDismiss}
-            </Button>
-          </>
         )}
       </HStack>
     </Stack>

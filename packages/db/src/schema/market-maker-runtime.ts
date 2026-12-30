@@ -22,7 +22,10 @@ import { marketLiquidityVersions } from './market-liquidity-versions.js';
 import { marketEvents } from './market-events.js';
 import { markets } from './markets.js';
 
-/** Immutable authorization binding for a production treasury mint. */
+/**
+ * One treasury mint: its approval, its ledger entry and the admin who issued it. `request_id` is
+ * the request's `Idempotency-Key`, UNIQUE per admin: a re-sent request reads its issuance back.
+ */
 export const treasuryIssuances = pgTable(
   'treasury_issuances',
   {
@@ -33,27 +36,27 @@ export const treasuryIssuances = pgTable(
       .notNull()
       .references(() => ledgerEntries.id, { onDelete: 'restrict' }),
     amountCoin: bigint({ mode: 'bigint' }).notNull(),
-    requestedBy: text()
+    issuedBy: text()
       .notNull()
       .references(() => user.id, { onDelete: 'restrict' }),
-    approvedBy: text()
-      .notNull()
-      .references(() => user.id, { onDelete: 'restrict' }),
+    requestId: text().notNull(),
     appliedTxid: text().notNull(),
     createdAt: timestampTz().notNull(),
   },
   (t) => [
     uniqueIndex('treasury_issuances_ledger_unique').on(t.ledgerEntryId),
+    uniqueIndex('treasury_issuances_request_unique').on(t.issuedBy, t.requestId),
     index('treasury_issuances_created_idx').on(t.createdAt, t.approvalId),
     check(
       'treasury_issuances_amount_check',
       sql`${t.amountCoin} BETWEEN 1 AND ${sql.raw(String(MAX_COIN_AMOUNT))}`,
     ),
-    check('treasury_issuances_admin_check', sql`${t.requestedBy} <> ${t.approvedBy}`),
+    /** The shape of an `Idempotency-Key` (@buddha/shared idempotencyKeySchema). */
+    check('treasury_issuances_request_id_check', sql`${t.requestId} ~ '^[A-Za-z0-9_-]{8,128}$'`),
   ],
 );
 
-/** Initial allocation only. #130 increases will have their own approval-bound records. */
+/** Initial allocation only. An increase has its own record, `market_maker_controls`. */
 export const marketMakerAllocations = pgTable(
   'market_maker_allocations',
   {
@@ -92,10 +95,9 @@ export type MarketMakerOperationalState = 'ready' | 'waiting' | 'stopped' | 'err
 
 /**
  * Last opening observation, separate from economic records and never an implicit allocation.
- * `reason` is the first reason a skip found (null for the success); since #406 (ADR-0228, migration
- * 0094) `hold_reasons` holds every reason the open's checks found — the '공개 보류' reasons, `reason`
- * first among them — and `recheck_version` the version of those checks (OPEN_RECHECK_VERSION). Both
- * are null on a row last written before 0094, read as `[reason]` and no version (no backfill).
+ * `reason` is the first reason a skip found (null for the success), `hold_reasons` every reason the
+ * open's checks found (#406, ADR-0228) — the '공개 보류' reasons, `reason` first among them, empty for
+ * the success — and `recheck_version` the version of those checks (OPEN_RECHECK_VERSION).
  */
 export const marketMakerOpenAttempts = pgTable(
   'market_maker_open_attempts',
@@ -109,8 +111,8 @@ export const marketMakerOpenAttempts = pgTable(
     availableCoin: bigint({ mode: 'bigint' }),
     liquidityVersion: integer(),
     succeededAt: timestampTz(),
-    holdReasons: text().array(),
-    recheckVersion: integer(),
+    holdReasons: text().array().notNull(),
+    recheckVersion: integer().notNull(),
   },
   (t) => [
     check(
@@ -120,7 +122,7 @@ export const marketMakerOpenAttempts = pgTable(
   ],
 );
 
-/** Operational observations, never a second copy of Coin or contract holdings. No backfill. */
+/** Operational observations, never a second copy of Coin or contract holdings. */
 export const marketMakerRuntime = pgTable(
   'market_maker_runtime',
   {
@@ -177,7 +179,6 @@ export const marketMakerRenewalChecks = pgTable(
       .primaryKey()
       .references(() => markets.id, { onDelete: 'restrict' }),
     appliedTxid: text().notNull(),
-    firstArrivalSeq: bigint({ mode: 'bigint' }).notNull(),
     deadline: timestampTz().notNull(),
     pending: integer().notNull(),
   },
@@ -201,6 +202,8 @@ export const marketMakerRuns = pgTable(
     appliedTxid: text()
       .notNull()
       .default(sql`pg_current_xact_id()::text`),
+    /** The liquidity version this run read. Null only when it ended before reading one. */
+    liquidityVersion: integer(),
     outcome: varchar({ length: 16 }).$type<'ready' | 'waiting' | 'error'>().notNull(),
     reason: text(),
     error: text(),
@@ -215,5 +218,14 @@ export const marketMakerRuns = pgTable(
       'market_maker_runs_outcome_check',
       sql`${t.outcome} IN ('ready','waiting','error') AND (${t.outcome}='error')=(${t.error} IS NOT NULL)`,
     ),
+    check(
+      'market_maker_runs_version_check',
+      sql`${t.outcome} <> 'ready' OR ${t.liquidityVersion} IS NOT NULL`,
+    ),
+    foreignKey({
+      name: 'market_maker_runs_version_fk',
+      columns: [t.marketId, t.liquidityVersion],
+      foreignColumns: [marketLiquidityVersions.marketId, marketLiquidityVersions.version],
+    }).onDelete('restrict'),
   ],
 );

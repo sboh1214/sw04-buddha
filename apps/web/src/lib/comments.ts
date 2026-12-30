@@ -277,16 +277,15 @@ export const REPLY_READ_ON_PAGES = 5;
  * The comment pages a new 댓글's read toward its place reads at most (오너 결정 2026-10-23 (2차): 5
  * pages, 100 댓글): `readOnToTheEnd` in hooks/use-comments.ts reads the last page held again and the
  * pages after it until the one that holds the new 댓글 — the last page held counts as one. Each is
- * one request in the reader's address limit (100 a minute with every other request of the page),
- * and the read had no bound before: on a post whose older 댓글 the reader had not opened, some
- * 2,000 of them, it asked for every page between and reached the limit's 429 — spending the
- * address's other requests with it — before falling back (Codex review on PR #220, ADR-0074
- * 7-14). Past it, as after a read that failed: the new 댓글 stands at the end of the pages held —
- * their last page as read again, whose cursor leaves 더 보기 there — and 더 보기 brings it into its
- * place with the page that holds it. Until then every read of the pages puts it back at the end of
- * them, and a box open on it stays (오너 결정 2026-10-24, `keepPlacedComments`). Apart from the
- * reply pages the threads of those pages read on (REPLY_READ_ON_PAGES_IN_ALL below, one budget for
- * the read).
+ * one request in the reader's address limit (100 a minute with every other request of the page):
+ * without a bound, on a post whose older 댓글 the reader had not opened, some 2,000 of them, the read
+ * would ask for every page between and reach the limit's 429, spending the address's other requests
+ * with it (ADR-0074 7-14). Past it, as after a read
+ * that failed: the new 댓글 stands at the end of the pages held — their last page as read again,
+ * whose cursor leaves 더 보기 there — and 더 보기 brings it into its place with the page that holds it.
+ * Until then every read of the pages puts it back at the end of them, and a box open on it stays
+ * (오너 결정 2026-10-24, `keepPlacedComments`). Apart from the reply pages the threads of those pages
+ * read on (REPLY_READ_ON_PAGES_IN_ALL below, one budget for the read).
  */
 export const COMMENT_READ_ON_PAGES = 5;
 
@@ -300,8 +299,8 @@ export const COMMENT_READ_ON_PAGES = 5;
  * in keeps the pages read so far, and every thread after it comes back to its first 50, the rest
  * behind '답글 더 보기' again. Before it, a page of 20 threads each opened past 300 spent 100 reply
  * requests on one refetch — with the page's own, more than the reader's address limit (100 a
- * minute), so its last was refused and the whole refetch with it (Codex review on PR #220). 30
- * and the comment page leave the limit room for the page's other requests (ADR-0074 7-28).
+ * minute), so its last was refused and the whole refetch with it. 30 and the comment page leave the
+ * limit room for the page's other requests (ADR-0074 7-28).
  */
 export const REPLY_READ_ON_PAGES_IN_ALL = 30;
 
@@ -462,8 +461,7 @@ function mapThreads(
  * holds it, and drops it once a read ends the list — or the thread — without it
  * (`keepPlacedComments`, `withMoreReplies`). For that account only: one placed by another account
  * goes (the tab changed hands), as do the oldest past PLACED_COMMENTS_KEPT 댓글 or
- * PLACED_REPLIES_KEPT 대댓글 — left where they stand, as before the owner's answer, until the next
- * read.
+ * PLACED_REPLIES_KEPT 대댓글 — left where they stand until the next read.
  */
 export function withNewComment(
   pages: CommentPages | undefined,
@@ -586,8 +584,8 @@ export interface PlacedComment {
 /**
  * The 댓글 one post keeps placed at most (a page's, COMMENT_PAGE_LIMIT) and the 대댓글
  * (a reply page's, COMMENT_REPLIES_PAGE_SIZE): each new one past them drops the oldest, left where
- * it stands until the next read — as every such comment was before the owner's answer. A reader
- * writes them one at a time; the bound keeps what every read of the pages carries over small.
+ * it stands until the next read. A reader writes them one at a time; the bound keeps what every
+ * read of the pages carries over small.
  */
 export const PLACED_COMMENTS_KEPT = COMMENT_PAGE_LIMIT;
 export const PLACED_REPLIES_KEPT = COMMENT_REPLIES_PAGE_SIZE;

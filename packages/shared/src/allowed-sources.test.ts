@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALLOWED_SOURCE_KINDS,
-  ALLOWED_SOURCE_METHODS,
   SOURCE_DOMAIN_PATTERN,
   SOURCE_INTERVAL_MAX_MINUTES,
   SOURCE_INTERVAL_MIN_MINUTES,
@@ -21,9 +20,8 @@ import { ADMIN_ACTION_TYPES } from './enums.js';
 const ACCOUNT = 'admin-1';
 
 describe('허용 출처 (#434, ADR-0233)', () => {
-  it('knows three kinds and two ways to read, never a crawl (I-3)', () => {
+  it('knows three kinds', () => {
     expect(ALLOWED_SOURCE_KINDS).toEqual(['official', 'press', 'wire']);
-    expect(ALLOWED_SOURCE_METHODS).toEqual(['rss', 'api']);
   });
 
   it('keeps a domain as its host, lower-case and without www. (I-4)', () => {
@@ -156,13 +154,8 @@ describe('허용 출처 (#434, ADR-0233)', () => {
     }
   });
 
-  it('collects an official body and a wire service by RSS, never a press outlet (M15-Q3, I-16)', () => {
-    expect(withinQ3('official', 'rss')).toBe(true);
-    expect(withinQ3('official', 'api')).toBe(true);
-    expect(withinQ3('wire', 'rss')).toBe(true);
-    expect(withinQ3('wire', 'api')).toBe(false);
-    expect(withinQ3('press', 'rss')).toBe(false);
-    expect(withinQ3('press', 'api')).toBe(false);
+  it('collects an official body and a wire service, never a press outlet (M15-Q3, I-16)', () => {
+    expect(ALLOWED_SOURCE_KINDS.filter(withinQ3)).toEqual(['official', 'wire']);
   });
 
   it('reads a new source with its interval in minutes, 15 to 366 days', () => {
@@ -170,7 +163,6 @@ describe('허용 출처 (#434, ADR-0233)', () => {
       name: '  한국은행  경제통계 ',
       kind: 'official',
       domain: 'https://www.ecos.bok.or.kr/',
-      method: 'api',
       feedUrl: '',
       categoryId: null,
       nightCollection: true,
@@ -194,7 +186,6 @@ describe('허용 출처 (#434, ADR-0233)', () => {
       { expectedIntervalMinutes: SOURCE_INTERVAL_MAX_MINUTES + 1 },
       { expectedIntervalMinutes: 60.5 },
       { kind: 'blog' },
-      { method: 'crawl' },
       { name: '   ' },
       { name: '가'.repeat(61) },
       { domain: 'localhost' },

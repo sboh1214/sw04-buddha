@@ -70,7 +70,7 @@ export function OperationsFailures() {
             data-market={row.id}
             data-kind={row.kind}
           >
-            <Table.Cell minW="48" wordBreak="break-word">
+            <Table.Cell minW="48" whiteSpace="normal" wordBreak="break-word">
               <ChakraLink asChild fontWeight="semibold">
                 <NextLink
                   href={adminMarketPath(row.id)}

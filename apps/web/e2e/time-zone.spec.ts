@@ -3,7 +3,6 @@ import { copy } from '../src/copy';
 import {
   adminAccount,
   createOpenMarket,
-  detailCopyTestId,
   expect,
   freshEmail,
   kstLocalOf,
@@ -64,14 +63,10 @@ async function profileLoaded(page: Page): Promise<void> {
  * The close time in the default rules panel. Read the viewer's line specifically, because a
  * market judged in another zone has a second line under it (#22).
  */
-function closeAtTestId(page: Page): string {
-  return `${detailCopyTestId(page, 'market-rules')}-close-at-viewer-zone`;
-}
+const CLOSE_AT = 'market-rules-close-at-viewer-zone';
 
 /** 규칙's 사건 기한 (#23) is an absolute time read in the same zone as 마감. */
-function eventDeadlineTestId(page: Page): string {
-  return `${detailCopyTestId(page, 'market-rules')}-event-deadline-viewer-zone`;
-}
+const EVENT_DEADLINE = 'market-rules-event-deadline-viewer-zone';
 
 /** React's report of a server/client mismatch: dev "Hydration failed …", production #418/#423/#425. */
 const HYDRATION_ERROR = /hydrat|#418|#423|#425/i;
@@ -129,7 +124,7 @@ async function staysThroughSessionRefetch(page: Page, expected: RegExp): Promise
     });
     // What better-auth's focus manager listens for (focus-manager.mjs); the page is visible.
     document.dispatchEvent(new Event('visibilitychange'));
-  }, closeAtTestId(page));
+  }, CLOSE_AT);
   await refetched;
   // Two frames: whatever the pending state renders has been painted before the answer is let go.
   await page.evaluate(
@@ -143,7 +138,7 @@ async function staysThroughSessionRefetch(page: Page, expected: RegExp): Promise
     () => (window as unknown as { closeAtTexts: string[] }).closeAtTexts,
   );
   expect(texts.filter((text) => !expected.test(text))).toEqual([]);
-  await expect(page.getByTestId(closeAtTestId(page))).toHaveText(expected);
+  await expect(page.getByTestId(CLOSE_AT)).toHaveText(expected);
 }
 
 test.describe('사용자 시간대', () => {
@@ -155,7 +150,7 @@ test.describe('사용자 시간대', () => {
     await signUp(page, freshEmail());
 
     // Nothing picked yet: the browser's zone, which is Seoul here, so no marker.
-    const closeAt = page.getByTestId(closeAtTestId(page));
+    const closeAt = page.getByTestId(CLOSE_AT);
     await page.goto(`/markets/${market.slug}`);
     await profileLoaded(page);
     await expect(closeAt).toHaveText(UNMARKED);
@@ -233,7 +228,7 @@ test.describe('사용자 시간대', () => {
     try {
       const page = await context.newPage();
       const hydrationErrors = watchHydration(page);
-      const closeAt = page.getByTestId(closeAtTestId(page));
+      const closeAt = page.getByTestId(CLOSE_AT);
 
       // Signed out (ADR-0061 #60-8: 로그인하지 않았으면 브라우저 시간대): New York, marked, once the
       // header knows nobody is signed in.
@@ -242,7 +237,7 @@ test.describe('사용자 시간대', () => {
       await expect(page.getByRole('banner').getByRole('link', { name: copy.login })).toBeVisible();
       await expect(closeAt).toHaveText(NEW_YORK);
       // So is 규칙's other absolute time, the 사건 기한 (#23).
-      await expect(page.getByTestId(eventDeadlineTestId(page))).toHaveText(NEW_YORK);
+      await expect(page.getByTestId(EVENT_DEADLINE)).toHaveText(NEW_YORK);
       expect(hydrationErrors).toEqual([]);
       await staysThroughSessionRefetch(page, NEW_YORK);
 

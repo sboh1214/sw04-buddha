@@ -108,25 +108,28 @@ const card: MarketSummary = { ...summary };
 const detail: Market = {
   ...summary,
   lastPrice24hAgo: null,
-  description: null,
+  description: '배경',
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
+  disputeWindowMinutes: null,
   yesCondition: '한국은행 발표 기준.',
   noCondition: '',
-  eventDeadline: null,
+  eventDeadline: '2026-11-30T00:00:00.000Z',
   primarySource: null,
   fallbackSources: [],
   fallbackCondition: '',
-  longDelayDays: null,
+  longDelayDays: 14,
   delayHandling: '',
-  // #22's times: none, as on a market opened before them.
-  scheduledOpenAt: null,
+  scheduledOpenAt: '2026-10-01T00:00:00.000Z',
   scheduledAnnouncementAt: null,
-  scheduledJudgementAt: null,
-  judgementTimeZone: null,
+  scheduledJudgementAt: '2026-12-01T00:00:00.000Z',
+  judgementTimeZone: 'Asia/Seoul',
   resolvedAt: null,
   settledAt: null,
   tags: [],
-  // No rule version (#80): not opened yet, or opened before #80 (D4).
-  ruleVersion: null,
+  ruleVersion: 1,
   judgingRecord: {
     versions: [],
     pauses: [],
@@ -265,8 +268,8 @@ describe('applyTick', () => {
 
   it('moves the 참여자 on a card with the trade, and adds no other key', () => {
     // The card's footer shows `traderCount` (ADR-0062), so a tick on the home grid must move it
-    // with the price. The patch is the detail's, field for field: since ADR-0062 a card carries
-    // no samples of its own for a tick to move.
+    // with the price. The patch is the detail's, field for field: a card carries no samples of its
+    // own for a tick to move.
     expect(applyTick(card, tick())).toEqual({
       ...card,
       lastPrice: 63,
@@ -366,7 +369,7 @@ describe('applyStatus', () => {
     // published by the API), the worker confirms it at the dispute deadline (`resolved`) and its
     // settlement follows moments later (`settled`). Every row on screen holds exactly the status
     // group the latest transition delivered — nothing else: the 이의 기한 and the judgement version
-    // (public since #175, ADR-0104) are no event's, and come with the REST refetch beside it.
+    // (public, ADR-0104) are no event's, and come with the REST refetch beside it.
     const closed = applyStatus(detail, statusEvent({ status: 'closed', statusEventId: '3' }));
     expect(closed).toEqual({
       ...detail,
@@ -627,19 +630,6 @@ describe('applyStatus', () => {
       statusEventId: '4',
     });
   });
-
-  it('ignores a disputeUntil an old publisher still sends', () => {
-    // During the deploy window an API or worker built before ADR-0046 may still publish the
-    // field; `marketStatusEventSchema` strips it on parse, and the reducer never reads it, so
-    // the row gains no field the DTO no longer has.
-    const legacy = {
-      ...statusEvent({ status: 'settled', resolvedResult: 'NO', statusEventId: '5' }),
-      disputeUntil: '2026-10-02T00:00:00.000Z',
-    } as MarketStatusEvent;
-    const next = applyStatus(detail, legacy);
-    expect(next?.status).toBe('settled');
-    expect(next).not.toHaveProperty('disputeUntil');
-  });
 });
 
 describe('applyToPages', () => {
@@ -885,9 +875,6 @@ describe('joinMarket', () => {
         { ...unconfigured, disputeWindowMinutes: 30 },
       ).disputeWindowMinutes,
     ).toBeNull();
-    expect(
-      joinMarket({ ...detail, statusEventId: '5' }, before).disputeWindowMinutes,
-    ).toBeUndefined();
     expect(joinMarket(before, { ...before, disputeWindowMinutes: 30 }).disputeWindowMinutes).toBe(
       30,
     );
@@ -1113,9 +1100,9 @@ describe('applyPositionEvent', () => {
   it('says nothing to the settled list about an unsettled event, which is the storm', () => {
     // THE HAZARD: `refetch` is this reducer's answer for a row the cache does not hold, and the
     // settled list holds no UNSETTLED row by definition — so on MY's summary, where both lists are
-    // mounted, every ordinary trade reported an expected absence as a gap and the handler
-    // restarted the whole `['positions']` root. Measured before the fix: five of the account's
-    // own trades cost ten requests, with the open list already patched in place each time.
+    // mounted, every ordinary trade would report an expected absence as a gap and the handler would
+    // restart the whole `['positions']` root: ten requests for five of the account's own trades,
+    // with the open list already patched in place each time.
     expect(applyPositionEvent([], positionEvent(), 'settled')).toEqual({ kind: 'none' });
     expect(applyPositionEvent(held, positionEvent(), 'settled')).toEqual({ kind: 'none' });
     // Sound only because settlement is TERMINAL: nothing ever writes `settled: false` over an
@@ -1134,7 +1121,7 @@ describe('applyPositionEvent', () => {
     expect(applyPositionEvent([], positionEvent({ settled: true }), 'open')).toEqual({
       kind: 'refetch',
     });
-    // And a held row that has just moved out of this list still asks, as it did before.
+    // And a held row that has just moved out of this list still asks.
     expect(applyPositionEvent(held, positionEvent({ settled: true, version: 5 }), 'open')).toEqual({
       kind: 'refetch',
     });
@@ -1142,7 +1129,7 @@ describe('applyPositionEvent', () => {
 
   it('is unchanged for a key that names no list', () => {
     // An unsuffixed `['positions']` root is not built anywhere today, but the reducer must not
-    // guess at one: no status means the old, safe reading.
+    // guess at one: no status means the safe reading.
     expect(applyPositionEvent([], positionEvent()).kind).toBe('refetch');
     expect(applyPositionEvent([], positionEvent(), undefined).kind).toBe('refetch');
   });
@@ -1246,9 +1233,9 @@ describe('wroteASettlement and ownSettlementKeys (#124, ADR-0143 결정 9)', () 
   });
 
   it('restarts each list of the account once per payout, not per event (#34, ADR-0145)', () => {
-    // A YES and NO holder gets two settling events from one payout. Each used to restart the
-    // lists, cancelling the read the one before began — and the detail's list, turned on by the
-    // payout's `market:status`, joined that burst. The handler below is the provider's.
+    // A YES and NO holder gets two settling events from one payout. A restart for each would cancel
+    // the read the one before began, and the detail's list, turned on by the payout's
+    // `market:status`, would join that burst. The handler below is the provider's.
     vi.useFakeTimers();
     const client = new QueryClient();
     try {
@@ -1359,8 +1346,8 @@ describe('positionReopensMarket (#67, ADR-0142 결정 2-2)', () => {
     expect(read).toBeGreaterThan(-1);
     // Before the patch: afterwards the row reads 1 or more and nothing would answer.
     expect(read).toBeLessThan(write);
-    // MY's rows are the holdings chunks since #300 (ADR-0147): the ones naming this market, each
-    // by its own hash.
+    // MY's rows are the holdings chunks (ADR-0147): the ones naming this market, each by its own
+    // hash.
     expect(handler).toMatch(
       /if \(reopensMarket\) \{\s*for \(const query of holdingChunksToRead\(queryClient, event\.marketId\)\) \{\s*void restartQueries\(queryClient, query\.queryKey, sameChunk\(query\)\);\s*\}\s*\}/,
     );
@@ -1788,7 +1775,7 @@ describe('the account’s own live orders on a market signal (#123, ADR-0141 결
     /** A first read that left and has not answered: no data, fetching. */
     const firstRead = (queryKey: readonly unknown[]) =>
       void client.prefetchQuery({ queryKey, queryFn: () => new Promise<never>(() => undefined) });
-    // Nothing held, nothing on its way: nothing to restart (the old rule's whole case).
+    // Nothing held, nothing on its way: nothing to restart.
     expect(ownOrdersStatusKeys(client, ID, ACCOUNT)).toEqual([]);
     // The market detail's 내 대기 주문, MY's list and a detail, each still on its first read; and
     // reads that are not this market's or not this account's.

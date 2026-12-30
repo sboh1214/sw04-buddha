@@ -48,7 +48,6 @@ function signal() {
 describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
   let t: TestApp;
   let asker: TestUser;
-  let approver: TestUser;
   beforeAll(async () => {
     t = await createTestApp();
   });
@@ -59,7 +58,6 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
     vi.restoreAllMocks();
     await t.reset();
     asker = await admin();
-    approver = await admin();
   });
   async function admin() {
     const account = await signUpTestUser(t);
@@ -105,18 +103,16 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
     expect(passed.hold?.id).toBe(failed.hold?.id);
     return { userId: user.id, hold: failed.hold! };
   }
-  async function request(hold: NonNullable<ReconciliationRun['hold']>) {
-    const res = await post(`/holds/${hold.id}/recovery-requests`, asker, {
+  const recover = (hold: NonNullable<ReconciliationRun['hold']>, who = asker) =>
+    post(`/holds/${hold.id}/recover`, who, {
       failureResultId: hold.failureResultId,
-      reason: '원인을 복구하고 대사 통과 확인',
+      reason: '원인을 고치고 다시 검사',
     });
-    expect(res.statusCode, res.body).toBe(200);
-    return reconciliationHoldDetailSchema.parse(
-      res.json<{ data: ReconciliationHoldDetail }>().data,
-    );
-  }
-  const decisionPath = (holdId: string, requestId: string, action: string) =>
-    `/holds/${holdId}/recovery-requests/${requestId}/${action}`;
+  const approvals = () =>
+    t.db
+      .select()
+      .from(schema.approvalRequests)
+      .where(eq(schema.approvalRequests.kind, 'reconciliation_recovery'));
   /** The account's notifications (#53), as the database holds them, newest first. */
   const noticesOf = (userId: string) =>
     t.db
@@ -137,38 +133,6 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
       }
     });
     return sent;
-  }
-
-  async function brokenRecoveryMarket() {
-    const { market } = await createScheduledMarket(t.db);
-    await fundMarketMakerFunds(t.db, market.id, 1_000n);
-    const [funds] = await t.db
-      .select()
-      .from(schema.ledgerAccounts)
-      .where(
-        and(
-          eq(schema.ledgerAccounts.marketId, market.id),
-          eq(schema.ledgerAccounts.kind, 'market_maker_funds'),
-        ),
-      );
-    const adjust = (delta: number) =>
-      withLedgerGuardsOff((client) =>
-        client.query(
-          'UPDATE balances SET available_coin = available_coin + $1 WHERE account_id = $2',
-          [delta, funds!.id],
-        ),
-      );
-    await adjust(1);
-    const failed = await run({ scope: 'market', marketId: market.id });
-    expect(failed.hold).not.toBeNull();
-    await adjust(-1);
-    expect((await run({ scope: 'market', marketId: market.id })).result.passed).toBe(true);
-    const asked = await request(failed.hold!);
-    // Owner-created damage after a valid request: cleanup must not need the missing assets.
-    await withLedgerGuardsOff((client) =>
-      client.query('DELETE FROM balances WHERE account_id = $1', [funds!.id]),
-    );
-    return { market, hold: failed.hold!, requestId: asked.requests[0]!.id };
   }
 
   it('records manual market/account/supply checks and pages evidence without creating healthy holds', async () => {
@@ -204,6 +168,25 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
     ).toHaveLength(3);
   });
 
+  it('lists the mismatches alone, the passed results alone or both, page by page', async () => {
+    const { userId, hold } = await heldAccount();
+    const again = await run({ scope: 'account', userId });
+    const ids = async (query: string) => {
+      const res = await get(`/results?${query}`);
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json<{ data: ReconciliationRun['result'][] }>().data.map((result) => result.id);
+    };
+    const all = await ids('limit=10');
+    expect(all).toHaveLength(3);
+    expect(all[0]).toBe(again.result.id);
+    // Two later passes do not push the mismatch off the first page.
+    expect(await ids('passed=false&limit=1')).toEqual([hold.failureResultId]);
+    expect(await ids('passed=true')).toEqual(all.slice(0, 2));
+    const other = await run({ scope: 'supply' });
+    expect(await ids(`passed=false&targetKey=${other.result.targetKey}`)).toEqual([]);
+    expect((await get('/results?passed=no')).statusCode).toBe(400);
+  });
+
   it('uses the canonical market key for a valid uppercase UUID', async () => {
     const market = await createMarket(t.db);
     const result = await run({ scope: 'market', marketId: market.id.toUpperCase() });
@@ -233,221 +216,127 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
     expect(await t.db.select().from(schema.adminActions)).toHaveLength(0);
   });
 
-  it('keeps a clean account held until another admin approves a fresh check, exactly once', async () => {
+  it('keeps a clean account held until its only admin recovers it with a fresh check, exactly once', async () => {
     const { userId, hold } = await heldAccount();
-    const asked = await request(hold);
-    expect(asked.user?.id).toBe(userId);
-    const id = asked.requests[0]!.id;
-    for (const action of ['approve', 'reject']) {
-      const self = await post(decisionPath(hold.id, id, action), asker, {
-        reason: '본인 결정 거절',
-      });
-      expect(self.statusCode, self.body).toBe(409);
-      expect(self.json()).toMatchObject({
-        error: { code: 'APPROVAL_NOT_ALLOWED', details: [{ message: 'requester' }] },
-      });
-    }
-    const res = await post(decisionPath(hold.id, id, 'approve'), approver, {
-      reason: '별도 관리자 재검사 확인',
-    });
-    expect(res.statusCode, res.body).toBe(200);
-    const recovered = res.json<{ data: ReconciliationHoldDetail }>().data;
+    const [before] = (await get('/holds')).json<{ data: ReconciliationHoldDetail[] }>().data;
+    expect(before).toMatchObject({ user: { id: userId }, recovery: null });
+    const responses = await Promise.all([recover(hold), recover(hold)]);
+    expect(responses.map((res) => res.statusCode).sort()).toEqual([200, 400]);
+    const refused = responses.find((res) => res.statusCode === 400)!;
+    expect(refused.json()).toMatchObject({ error: { details: [{ message: 'stale' }] } });
+    const recovered = reconciliationHoldDetailSchema.parse(
+      responses.find((res) => res.statusCode === 200)!.json<{ data: ReconciliationHoldDetail }>()
+        .data,
+    );
     expect(recovered.hold.recoveredAt).not.toBeNull();
     expect(recovered.latestResult).toMatchObject({ passed: true, source: 'recovery' });
-    expect(recovered.requests[0]).toMatchObject({
-      status: 'approved',
-      decidedBy: { id: approver.id },
+    expect(recovered.recovery).toEqual({
+      resultId: recovered.latestResult!.id,
+      recoveredBy: expect.objectContaining({ id: asker.id }) as unknown,
+      reason: '원인을 고치고 다시 검사',
+      recoveredAt: recovered.hold.recoveredAt,
     });
     expect((await get('/holds')).json<{ data: unknown[] }>().data).toEqual([]);
-    expect((await get('/holds?state=all')).json<{ data: unknown[] }>().data).toHaveLength(1);
-    const again = await post(decisionPath(hold.id, id, 'approve'), approver, { reason: '중복' });
-    expect(again.statusCode).toBe(409);
+    expect((await get('/holds?state=all')).json<{ data: unknown[] }>().data).toEqual([recovered]);
     expect(await t.db.select().from(schema.reconciliationRecoveries)).toHaveLength(1);
+    const [approval, ...more] = await approvals();
+    expect(more).toEqual([]);
+    expect(approval).toMatchObject({
+      status: 'approved',
+      requestedBy: asker.id,
+      decidedBy: asker.id,
+    });
+    expect(
+      await t.db
+        .select()
+        .from(schema.adminActions)
+        .where(eq(schema.adminActions.type, 'reconciliation_recovery')),
+    ).toEqual([
+      expect.objectContaining({
+        adminId: asker.id,
+        targetType: 'reconciliation_hold',
+        targetId: hold.id,
+        payload: {
+          approvalId: approval!.id,
+          holdId: hold.id,
+          failureResultId: hold.failureResultId,
+          reason: '원인을 고치고 다시 검사',
+        },
+      }),
+    ]);
   });
 
-  it('does not approve a stale generation and permits rejecting it before a new request', async () => {
+  it('refuses the failure an old screen showed once a newer one was recorded', async () => {
     const { userId, hold } = await heldAccount();
-    const id = (await request(hold)).requests[0]!.id;
     await tamper(userId, 1);
     const failedAgain = await run({ scope: 'account', userId });
     expect(failedAgain.hold?.failureResultId).not.toBe(hold.failureResultId);
     await tamper(userId, -1);
-    await run({ scope: 'account', userId });
-    const stale = await post(decisionPath(hold.id, id, 'approve'), approver, { reason: '옛 요청' });
+    const stale = await recover(hold);
     expect(stale.statusCode, stale.body).toBe(400);
     expect(stale.json()).toMatchObject({ error: { details: [{ message: 'stale' }] } });
-    const [pending] = await t.db
-      .select()
-      .from(schema.approvalRequests)
-      .where(eq(schema.approvalRequests.id, id));
-    expect(pending?.status).toBe('pending');
-    const rejected = await post(decisionPath(hold.id, id, 'reject'), approver, {
-      reason: '새 실패가 발생하여 다시 요청',
-    });
-    expect(rejected.statusCode, rejected.body).toBe(200);
-    const second = await request(failedAgain.hold!);
-    const retracted = await post(decisionPath(hold.id, second.requests[0]!.id, 'retract'));
-    expect(retracted.statusCode, retracted.body).toBe(200);
-    expect(retracted.json<{ data: ReconciliationHoldDetail }>().data.requests[0]?.status).toBe(
-      'retracted',
-    );
-    expect(await t.db.select().from(schema.reconciliationRecoveries)).toHaveLength(0);
+    expect(await approvals()).toEqual([]);
+    // Its own check is the pass a recovery needs: no manual run comes before it.
+    const done = await recover(failedAgain.hold!);
+    expect(done.statusCode, done.body).toBe(200);
   });
 
-  it.each(['reject', 'retract'] as const)(
-    'can %s a recovery request after a market balance disappears without changing assets or its hold',
-    async (action) => {
-      const { market, hold, requestId } = await brokenRecoveryMarket();
-      const ledgerBefore = await t.db.select().from(schema.ledgerEntries);
-      const balancesBefore = await t.db.select().from(schema.balances);
-      const ordersBefore = await t.db.select().from(schema.orders);
-      const holdsBefore = await t.db.select().from(schema.reconciliationHolds);
-      const resultsBefore = await t.db.select().from(schema.reconciliationResults);
-      const publish = vi.spyOn(t.app.get(MarketPublisher), 'publishMarket');
-      const book = vi.spyOn(t.app.get(MarketPublisher), 'publishBook');
-      const response = await post(
-        decisionPath(hold.id, requestId, action),
-        action === 'reject' ? approver : asker,
-        action === 'reject' ? { reason: '잔고 자료 손상으로 복구 요청 반려' } : {},
-      );
-      expect(response.statusCode, response.body).toBe(200);
-      const detail = reconciliationHoldDetailSchema.parse(
-        response.json<{ data: ReconciliationHoldDetail }>().data,
-      );
-      expect(detail.hold).toEqual(hold);
-      expect(detail.market).toMatchObject({ id: market.id, status: 'scheduled' });
-      expect(detail.requests[0]).toMatchObject({
-        id: requestId,
-        status: action === 'reject' ? 'rejected' : 'retracted',
-        decidedBy: action === 'reject' ? { id: approver.id } : null,
-      });
-      expect(await t.db.select().from(schema.ledgerEntries)).toEqual(ledgerBefore);
-      expect(await t.db.select().from(schema.balances)).toEqual(balancesBefore);
-      expect(await t.db.select().from(schema.orders)).toEqual(ordersBefore);
-      expect(await t.db.select().from(schema.reconciliationHolds)).toEqual(holdsBefore);
-      expect(await t.db.select().from(schema.reconciliationResults)).toEqual(resultsBefore);
-      expect(await t.db.select().from(schema.reconciliationRecoveries)).toEqual([]);
-      expect(publish).not.toHaveBeenCalled();
-      expect(book).not.toHaveBeenCalled();
-      const actions = await t.db
-        .select()
-        .from(schema.adminActions)
-        .where(eq(schema.adminActions.type, `reconciliation_recovery_${action}`));
-      expect(actions).toHaveLength(1);
-      expect(actions[0]).toMatchObject({ targetId: hold.id, payload: { approvalId: requestId } });
-    },
-  );
-
-  it('keeps cleanup authority and target checks when the recovery assets are damaged', async () => {
-    const { hold, requestId } = await brokenRecoveryMarket();
-    const self = await post(decisionPath(hold.id, requestId, 'reject'), asker, { reason: '본인' });
-    expect(self.statusCode, self.body).toBe(409);
-    expect(self.json()).toMatchObject({ error: { details: [{ message: 'requester' }] } });
-    const other = await post(decisionPath(hold.id, requestId, 'retract'), approver);
-    expect(other.statusCode, other.body).toBe(409);
-    expect(other.json()).toMatchObject({ error: { details: [{ message: 'not_requester' }] } });
-    const foreign = await heldAccount();
-    for (const action of ['reject', 'retract']) {
-      const wrongHold = await post(decisionPath(foreign.hold.id, requestId, action), approver, {
-        reason: '다른 보류의 요청',
-      });
-      expect(wrongHold.statusCode, wrongHold.body).toBe(404);
-      const mismatch = await post(decisionPath(hold.id, requestId, action), approver, {
-        expectedAccountId: asker.id,
-        reason: '다른 계정 화면',
-      });
-      expect(mismatch.statusCode, mismatch.body).toBe(403);
-    }
-    const [pending] = await t.db
-      .select()
-      .from(schema.approvalRequests)
-      .where(eq(schema.approvalRequests.id, requestId));
-    expect(pending?.status).toBe('pending');
-    expect(await t.db.select().from(schema.reconciliationRecoveries)).toEqual([]);
-  });
-
-  it('rechecks on approval and rolls back the decision when the account broke after the request', async () => {
+  it('checks again and leaves neither approval nor recovery when the books are still broken', async () => {
     const { userId, hold } = await heldAccount();
-    const id = (await request(hold)).requests[0]!.id;
     await tamper(userId, 1);
-    const res = await post(decisionPath(hold.id, id, 'approve'), approver, { reason: '확인' });
+    const results = await t.db.select().from(schema.reconciliationResults);
+    const res = await recover(hold);
     expect(res.statusCode, res.body).toBe(400);
     expect(res.json()).toMatchObject({ error: { details: [{ message: 'not_passed' }] } });
-    const [row] = await t.db
-      .select()
-      .from(schema.approvalRequests)
-      .where(eq(schema.approvalRequests.id, id));
-    expect(row?.status).toBe('pending');
-    expect(await t.db.select().from(schema.reconciliationRecoveries)).toHaveLength(0);
+    expect(await approvals()).toEqual([]);
+    expect(await t.db.select().from(schema.reconciliationRecoveries)).toEqual([]);
+    expect(await t.db.select().from(schema.reconciliationResults)).toEqual(results);
     await tamper(userId, -1);
-    expect(
-      (await post(decisionPath(hold.id, id, 'approve'), approver, { reason: '복구 뒤 재시도' }))
-        .statusCode,
-    ).toBe(200);
+    expect((await recover(hold)).statusCode).toBe(200);
   });
 
-  it('binds decisions to their hold and kind, and enforces the screen account before any writes', async () => {
-    const first = await heldAccount();
-    const second = await heldAccount();
-    const id = (await request(first.hold)).requests[0]!.id;
-    const wrong = await post(decisionPath(second.hold.id, id, 'approve'), approver, {
-      reason: '다른 대상',
-    });
-    expect(wrong.statusCode).toBe(404);
-    const foreignKind = randomUUID();
-    await t.db.insert(schema.approvalRequests).values({
-      id: foreignKind,
-      kind: 'market_review',
-      targetType: 'reconciliation_hold',
-      targetId: first.hold.id,
-      requestedBy: asker.id,
-      requestedAt: new Date(),
-      requestReason: '다른 종류',
-      payload: { holdId: first.hold.id, failureResultId: first.hold.failureResultId },
-    });
-    expect(
-      (
-        await post(decisionPath(first.hold.id, foreignKind, 'approve'), approver, {
-          reason: '다른 종류',
-        })
-      ).statusCode,
-    ).toBe(404);
+  it('refuses an unknown hold, a blank reason and another account’s screen before any writes', async () => {
+    const { hold } = await heldAccount();
     const before = await t.db.select().from(schema.reconciliationResults);
-    const mismatch = await post('/run', approver, {
+    expect((await recover({ ...hold, id: randomUUID() })).statusCode).toBe(404);
+    const other = await admin();
+    for (const [body, status] of [
+      [{ reason: ' ' }, 400],
+      [{ reason: '확인', expectedAccountId: other.id }, 403],
+    ] as const) {
+      const res = await post(`/holds/${hold.id}/recover`, asker, {
+        failureResultId: hold.failureResultId,
+        ...body,
+      });
+      expect(res.statusCode, res.body).toBe(status);
+    }
+    const mismatch = await post('/run', other, {
       expectedAccountId: asker.id,
       target: { scope: 'supply' },
     });
     expect(mismatch.statusCode, mismatch.body).toBe(403);
     expect(await t.db.select().from(schema.reconciliationResults)).toHaveLength(before.length);
+    expect(await approvals()).toEqual([]);
   });
 
-  it.each(['approve', 'reject', 'retract'] as const)(
-    'revalidates the current administrator role for %s even when the route cache is stale',
-    async (action) => {
-      const { hold } = await heldAccount();
-      const id = (await request(hold)).requests[0]!.id;
-      const actor = action === 'retract' ? asker : approver;
-      await get('/holds');
-      // Populate the approver cache, then revoke behind it to exercise the transaction check.
-      await t.app.inject({
-        method: 'GET',
-        url: `${base}/holds`,
-        headers: { cookie: actor.cookie },
-      });
-      await t.db
-        .update(schema.profiles)
-        .set({ role: 'user' })
-        .where(eq(schema.profiles.userId, actor.id));
-      const res = await post(decisionPath(hold.id, id, action), actor, { reason: '권한 없음' });
-      expect(res.statusCode, res.body).toBe(403);
-      expect(res.json()).toMatchObject({ error: { code: 'FORBIDDEN' } });
-    },
-  );
+  it('revalidates the current administrator role even when the route cache is stale', async () => {
+    const { hold } = await heldAccount();
+    // Populate the cache, then revoke behind it to exercise the transaction check.
+    await get('/holds');
+    await t.db
+      .update(schema.profiles)
+      .set({ role: 'user' })
+      .where(eq(schema.profiles.userId, asker.id));
+    const res = await recover(hold);
+    expect(res.statusCode, res.body).toBe(403);
+    expect(res.json()).toMatchObject({ error: { code: 'FORBIDDEN' } });
+    expect(await approvals()).toEqual([]);
+  });
 
-  it.each(['run', 'request'] as const)(
+  it.each(['run', 'recover'] as const)(
     'serialises %s with a user order and role grant without an assets-to-roles deadlock',
     async (operation) => {
-      const held = operation === 'request' ? await heldAccount() : null;
+      const held = operation === 'recover' ? await heldAccount() : null;
       const userId = held?.userId ?? (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
       await completeOnboarding(t.db, { userId });
       await openOrderIntake(t.db, { adminId: asker.id });
@@ -494,10 +383,7 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
       const response =
         operation === 'run'
           ? post('/run', asker, { target: { scope: 'account', userId } }).then((value) => value)
-          : post(`/holds/${held!.hold.id}/recovery-requests`, asker, {
-              failureResultId: held!.hold.failureResultId,
-              reason: '경합 중 복구 요청',
-            }).then((value) => value);
+          : recover(held!.hold).then((value) => value);
       const completed = Promise.allSettled([response, order, grant]);
       try {
         await waitForLockWaiter(
@@ -572,7 +458,7 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
     ).toBeNull();
   });
 
-  it('recovers a legacy held CANCELLED market, expires deferred orders once and publishes its book after commit', async () => {
+  it('recovers a held CANCELLED market, expires deferred orders once and publishes its book after commit', async () => {
     const { market } = await createOpenedMarket(t.db);
     const holder = await createUser(t.db, { balanceCoin: 1_000n });
     await completeOnboarding(t.db, { userId: holder.user.id });
@@ -593,10 +479,9 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
     await closeTestMarket(t.db, market.id);
     const checked = await run({ scope: 'market', marketId: market.id });
     expect(checked.result.passed).toBe(true);
-    expect(checked.hold?.legacyPauseId).not.toBeNull();
+    expect(checked.hold?.pauseId).not.toBeNull();
     const [before] = await t.db.select().from(schema.orders).where(eq(schema.orders.id, order.id));
     expect(before?.status).toBe('open');
-    const id = (await request(checked.hold!)).requests[0]!.id;
     const sent = signals();
     const publisher = t.app.get(MarketPublisher);
     const statuses = vi.spyOn(publisher, 'publishMarket');
@@ -607,9 +492,7 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
         .where(eq(schema.reconciliationHolds.id, checked.hold!.id));
       expect(committed?.recoveredAt).not.toBeNull();
     });
-    const approved = await post(decisionPath(checked.hold!.id, id, 'approve'), approver, {
-      reason: '마감 뒤 대사와 잠금 확인',
-    });
+    const approved = await recover(checked.hold!);
     expect(approved.statusCode, approved.body).toBe(200);
     expect(approved.json<{ data: ReconciliationHoldDetail }>().data.market?.status).toBe(
       'cancelled',
@@ -643,7 +526,7 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
       .where(eq(schema.notificationKeys.userId, holder.user.id));
     expect(key?.eventKey).toBe(`reconciliation_hold:${checked.hold!.id}`);
     expect(sent).toEqual([[holder.user.id, after!.endedAt!.toISOString(), 1]]);
-    await post(decisionPath(checked.hold!.id, id, 'approve'), approver, { reason: '중복 승인' });
+    expect((await recover(checked.hold!)).statusCode).toBe(400);
     expect(books).toHaveBeenCalledTimes(1);
     expect(await noticesOf(holder.user.id)).toEqual(notices);
     expect(sent).toHaveLength(1);
@@ -676,11 +559,8 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
     });
     const checked = await run({ scope: 'market', marketId: market.id });
     expect(checked.result.passed).toBe(true);
-    const id = (await request(checked.hold!)).requests[0]!.id;
     const sent = signals();
-    const approved = await post(decisionPath(checked.hold!.id, id, 'approve'), approver, {
-      reason: '마감 뒤 대사와 잠금 확인',
-    });
+    const approved = await recover(checked.hold!);
     expect(approved.statusCode, approved.body).toBe(200);
     expect(approved.json<{ data: ReconciliationHoldDetail }>().data.market?.status).toBe('closed');
     const [ended] = await t.db.select().from(schema.orders).where(eq(schema.orders.id, lone.id));
@@ -809,7 +689,6 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
     // #462: no made-up times on automatic suspension. The first update does
     // not clear the hold or send another market_paused notification.
     const initial = detail.json<{ data: AdminMarket }>().data.pause;
-    expect(initial.noticesSupported).toBe(true);
     expect(initial.history[0]).toMatchObject({ pausedBy: null, notices: [] });
     const note = '원장 점검 중입니다.';
     const update = await t.app.inject({
@@ -833,17 +712,14 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
     expect(sent).toHaveLength(audience.length);
     await adjust(-1);
     await run({ scope: 'market', marketId: market.id });
-    const direct = await post(`/holds/${failed.hold!.id}/recovery-requests`, asker, {
-      failureResultId: failed.hold!.failureResultId,
-      reason: '일시 중단은 기존 승인 사용',
-    });
+    const direct = await recover(failed.hold!);
     expect(direct.statusCode, direct.body).toBe(400);
     expect(direct.json()).toMatchObject({ error: { details: [{ message: 'paused' }] } });
     const [pause] = await t.db
       .select()
       .from(schema.marketPauses)
       .where(eq(schema.marketPauses.marketId, market.id));
-    const asked = await t.app.inject({
+    const resume = await t.app.inject({
       method: 'POST',
       url: `/api/v1/admin/markets/${market.id}/pause-decisions`,
       headers: { origin, cookie: asker.cookie },
@@ -854,24 +730,17 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
         reason: '대사 통과 후 재개',
       },
     });
-    expect(asked.statusCode, asked.body).toBe(200);
-    const [requestRow] = await t.db
-      .select()
-      .from(schema.approvalRequests)
-      .where(eq(schema.approvalRequests.kind, 'market_pause_decision'));
-    const approved = await t.app.inject({
-      method: 'POST',
-      url: `/api/v1/admin/markets/${market.id}/pause-decisions/${requestRow!.id}/approve`,
-      headers: { origin, cookie: approver.cookie },
-      payload: { expectedAccountId: approver.id, reason: '최신 대사 확인' },
+    expect(resume.statusCode, resume.body).toBe(200);
+    expect(resume.json<{ data: { status: string } }>().data.status).toBe('open');
+    const ended = (await get(`/holds/${failed.hold!.id}`)).json<{
+      data: ReconciliationHoldDetail;
+    }>().data;
+    expect(ended.hold.recoveredAt).not.toBeNull();
+    expect(ended.recovery).toMatchObject({
+      recoveredBy: { id: asker.id },
+      reason: '대사 통과 후 재개',
     });
-    expect(approved.statusCode, approved.body).toBe(200);
-    expect(approved.json<{ data: { status: string } }>().data.status).toBe('open');
-    expect(
-      (await get(`/holds/${failed.hold!.id}`)).json<{ data: ReconciliationHoldDetail }>().data.hold
-        .recoveredAt,
-    ).not.toBeNull();
-    // Its approved 재개 (C) tells the same audience, with the ended pause's reason (52-9, 54-2).
+    // Its 재개 (C) tells the same audience, with the ended pause's reason (52-9, 54-2).
     const [resumed] = await t.db
       .select()
       .from(schema.marketEvents)

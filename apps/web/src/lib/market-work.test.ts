@@ -113,7 +113,8 @@ describe('작업 이력’s words (145-18)', () => {
     expect(MARKET_WORK_LABEL.market_draft_discard).toBe('초안 폐기');
     expect(MARKET_WORK_LABEL.market_draft_request).toBe('새 초안 요청');
     expect(MARKET_WORK_LABEL.market_semantic_review).toBe('Claude 검토 요청');
-    expect(MARKET_WORK_LABEL.reconciliation_recovery_approve).toBe('대사 보류 복구 승인');
+    expect(MARKET_WORK_LABEL.reconciliation_recovery).toBe('대사 보류 복구');
+    expect(MARKET_WORK_LABEL.fill_classification).toBe('비정상 체결 분류');
     expect(MARKET_WORK_LABEL.market_conflict_declare).toBe('이해충돌 신고');
     expect(MARKET_WORK_LABEL.reconciliation_run).toBe('대사 실행');
     expect(MARKET_WORK_LABEL.proposal_link).toBe('시장 제안 연결');
@@ -139,6 +140,13 @@ describe('작업 이력’s words (145-18)', () => {
       }),
     ).toBe(copy.eventEarlyClosed);
     expect(marketWorkLabel({ type: 'closed', details: { source: 'job' } })).toBe(copy.eventClosed);
+  });
+
+  it('names a pause’s next path by the one taken, 재개 or 조기 마감', () => {
+    const type = 'market_pause_decision';
+    expect(marketWorkLabel({ type, details: { path: 'resume' } })).toBe('재개');
+    expect(marketWorkLabel({ type, details: { path: 'early_close' } })).toBe('조기 마감');
+    expect(marketWorkLabel({ type, details: {} })).toBe(copy.adminMarketPauseDecide);
   });
 
   it('names a 판정 정정’s registration, approval, 반려 and 철회 as a correction’s (#176)', () => {
@@ -199,10 +207,6 @@ describe('a 시스템 entry’s rule (145-16 "시스템 처리는 그 규칙을 
     expect(rule('finalized', { result: 'YES' })).toBe('모든 지급과 대사를 마침');
     expect(rule('paused', { reason: 'ledger_failure', resultPublishedAt: null })).toBe(
       copy.pauseReasonLedgerFailure,
-    );
-    // ADR-0210: a seed's 개장 예정 market sent back to a draft at its close.
-    expect(rule('seed_withdrawn', { source: 'job', reason: 'close_passed' })).toBe(
-      '시드 개장 예정 시장의 거래 마감 시각',
     );
     // A type no rule writes says nothing.
     expect(rule('resumed')).toBeNull();
@@ -298,30 +302,36 @@ describe('an entry’s details', () => {
   it('reads the action shapes worth a row, and leaves the rest to one JSON line', () => {
     const action = (type: AdminMarketWorkEntry['type'], details: Record<string, unknown>) =>
       workEntry({ source: 'admin_action', id: 'a:x', type, details, reasonBasis: 'recorded' });
+    const paused = {
+      reason: 'early_result',
+      note: '멈춥니다',
+      nextNoticeAt: '2026-11-05T04:00:00.000Z',
+      resultPublishedAt: '2026-11-05T02:00:00.000Z',
+    };
+    const pauseRows = [
+      { label: copy.adminMarketPauseReason, value: copy.pauseReasonEarlyResult },
+      { label: copy.adminMarketPauseNoticeNext, value: formatKst(paused.nextNoticeAt) },
+    ];
+    expect(marketWorkRows(action('market_pause', paused))).toEqual([
+      ...pauseRows,
+      {
+        label: copy.adminMarketPauseResultPublishedAt,
+        value: formatKst(paused.resultPublishedAt),
+      },
+    ]);
+    expect(marketWorkRows(action('market_pause', { ...paused, resultPublishedAt: null }))).toEqual(
+      pauseRows,
+    );
     expect(
-      marketWorkRows(action('market_pause', { reason: 'ledger_failure', note: '멈춥니다' })),
-    ).toEqual([{ label: copy.adminMarketPauseReason, value: copy.pauseReasonLedgerFailure }]);
-    expect(
-      marketWorkRows(action('market_pause_decision_request', { path: 'resume', reason: 'r' })),
-    ).toEqual([{ label: copy.pauseLogPath, value: '재개' }]);
+      marketWorkRows(action('market_pause_decision', { path: 'resume', reason: 'r' })),
+    ).toEqual([{ label: copy.adminMarketPauseDecidePath, value: '재개' }]);
     expect(marketWorkRows(action('market_judgement_request', { result: 'NO' }))).toEqual([
       { label: copy.marketResolvedResult, value: 'NO' },
     ]);
-    // 담당 관리자 변경 (#401): the ids are the row's change; an approver read is said.
-    const change = { before: 'a', after: 'b', reason: 'r' };
+    // 담당 관리자 변경 (#401): the ids are the row's change, the reason its own column.
     expect(
       marketWorkRows(
-        action('market_assigned_admin_change', { ...change, beforeSource: 'approver' }),
-      ),
-    ).toEqual([
-      {
-        label: copy.adminMarketWorkAssignedAdminBefore,
-        value: copy.adminMarketAssignedAdminApprover,
-      },
-    ]);
-    expect(
-      marketWorkRows(
-        action('market_assigned_admin_change', { ...change, beforeSource: 'assigned' }),
+        action('market_assigned_admin_change', { before: 'a', after: 'b', reason: 'r' }),
       ),
     ).toEqual([]);
     // 결과 선공개 의심 보류 (#406, ADR-0228): the set's reason is the 사유 column's; the release names
@@ -389,9 +399,9 @@ describe('an entry’s details', () => {
       },
     ]);
     expect(
-      marketWorkRows(action('market_price_protection_change', { before: null, after: 4 })),
+      marketWorkRows(action('market_price_protection_change', { before: 5, after: 4 })),
     ).toEqual([
-      { label: copy.eventRulesBefore, value: copy.adminMarketPriceProtectionUndecided },
+      { label: copy.eventRulesBefore, value: `5${copy.adminMarketPriceProtectionTicks}` },
       { label: copy.eventRulesAfter, value: `4${copy.adminMarketPriceProtectionTicks}` },
     ]);
     const link = action('market_link', { marketId: ID, relatedMarketId: 'b' });

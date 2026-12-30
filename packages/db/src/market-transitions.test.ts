@@ -64,9 +64,9 @@ describe.skipIf(!hasTestDb())('transitionMarket (#174, docker test profile)', ()
     });
   });
 
-  it('refuses the interim closed → resolved edge since #152 (ADR-0103)', async () => {
-    // ADR-0046's immediate judgement by one admin is gone: a CLOSED market goes PROVISIONAL first,
-    // and only the worker confirms it at its dispute deadline.
+  it('refuses closed → resolved (#152, ADR-0103)', async () => {
+    // A CLOSED market goes PROVISIONAL first, and only the worker confirms it at its dispute
+    // deadline.
     expect(canTransitionMarket('closed', 'resolved')).toBe(false);
     const { user: admin } = await createUser(t.db, { role: 'admin' });
     const market = await createMarket(t.db, { status: 'closed' });
@@ -91,6 +91,7 @@ describe.skipIf(!hasTestDb())('transitionMarket (#174, docker test profile)', ()
 
   it('records the worker as a null actor', async () => {
     const market = await createMarket(t.db, { status: 'resolved', resolvedResult: 'NO' });
+    const before = await eventsOf(market.id);
     await t.db.transaction((tx) =>
       transitionMarket(tx, {
         marketId: market.id,
@@ -102,6 +103,7 @@ describe.skipIf(!hasTestDb())('transitionMarket (#174, docker test profile)', ()
       }),
     );
     expect(await eventsOf(market.id)).toEqual([
+      ...before,
       expect.objectContaining({ actorId: null, fromStatus: 'resolved', toStatus: 'settling' }),
     ]);
   });
@@ -113,6 +115,7 @@ describe.skipIf(!hasTestDb())('transitionMarket (#174, docker test profile)', ()
     expect(refused.length).toBeGreaterThan(0);
     for (const [from, to] of refused) {
       const market = await createMarket(t.db, { status: from! });
+      const events = await eventsOf(market.id);
       await expect(
         t.db.transaction((tx) =>
           transitionMarket(tx, {
@@ -125,18 +128,17 @@ describe.skipIf(!hasTestDb())('transitionMarket (#174, docker test profile)', ()
           }),
         ),
       ).rejects.toBeInstanceOf(MarketTransitionError);
-      expect(await eventsOf(market.id)).toEqual([]);
+      expect(await eventsOf(market.id)).toEqual(events);
       const [row] = await t.db.select().from(markets).where(eq(markets.id, market.id));
       expect(row!.status).toBe(from);
     }
   });
 
-  it('refuses draft → scheduled under every event, the seed promotion of ADR-0210 too (ADR-0227)', async () => {
-    // The seed promotes nothing since ADR-0227 (M15-D15): no event moves a draft past the review,
-    // and nothing is written.
+  it('refuses draft → scheduled under every event (ADR-0227)', async () => {
+    // No event moves a draft past the review, a seed draft included, and nothing is written.
     expect(canTransitionMarket('draft', 'scheduled')).toBe(false);
     const { user: admin } = await createUser(t.db, { role: 'admin' });
-    for (const type of ['approved', 'submitted', 'created', 'seed_scheduled'] as const) {
+    for (const type of ['approved', 'submitted', 'created'] as const) {
       const market = await createMarket(t.db, { status: 'draft' });
       await expect(
         t.db.transaction((tx) =>

@@ -20,6 +20,11 @@ export async function applyMarketConflictWrite(
   await applyMarket(client, fresh.market.id, fresh.market);
 }
 
+/** Whether the admin on screen has an interest in the market and may not judge it (#143). */
+export function useJudgingBlocked(marketId: string): boolean {
+  return useMarketConflicts(marketId).data?.operator.conflicted === true;
+}
+
 /** The result includes the current operator, so a different account never inherits it. */
 export function useMarketConflicts(marketId: string) {
   const operatorId = useOperatorId();

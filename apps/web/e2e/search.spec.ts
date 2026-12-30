@@ -18,7 +18,7 @@ import {
  * 시장 검색 (#15, ADR-0066; owner decisions in ADR-0061 decision 1, items 13·14·18, and decision
  * 3, the #15 rows): the results are a screen of their own (`/search`), reached from the header's
  * box, on every public status until one is picked — so a closed market is found, and by 거래 마감
- * alone too — matched on the title (and on a tag's whole name since #17: market-tags.spec.ts),
+ * alone too — matched on the title (and on a tag's whole name, #17: market-tags.spec.ts),
  * sorted as the home is. 'No results', loading and a failure are
  * different states, and a failure is never 'no results' (N02 §3). With no term a member sees
  * their own recent searches (distinct, newest first, each deletable, and all at once) and a
@@ -288,9 +288,12 @@ test.describe('시장 검색', () => {
     await closeMarket(admin, market.id);
     const params = () => Object.fromEntries(new URL(page.url()).searchParams);
 
-    // No term yet, filters picked: they stay in the address, and the box searches within them.
+    // Filters picked and no term yet: they list markets by themselves, stay in the address, and
+    // the box searches within them.
     await page.goto('/search?status=closed&sort=newest');
     await expect(page.getByTestId('search-status')).toHaveValue('closed');
+    await expect(card(page, market.id)).toBeVisible();
+    await expect(page.getByTestId('search-prompt')).toHaveCount(0);
     await searchOnScreen(page, market.tag);
     // next/form writes the hidden fields first, so the order is not `searchPath`'s: compare the
     // parameters, not the string.
@@ -356,8 +359,7 @@ test.describe('시장 검색', () => {
     // 임박 reads [first, second], 신규 [second, first], and so does 추천, neither having a fill
     // (ties by the latest opening). The order must reach GET /markets — the server's read of the
     // first page, and the browser's when there is none — since the select's value comes from the
-    // URL, and the API answers an order it was not sent with 추천, its own default. This half was
-    // the home's test until the home stopped reading `q` (ADR-0066).
+    // URL, and the API answers an order it was not sent with 추천, its own default.
     const group = freshTag();
     const first = await createOpenMarket(admin, { group });
     const second = await createOpenMarket(admin, { group, topLevelCategory: 1 });
@@ -551,16 +553,19 @@ test.describe('시장 검색', () => {
     await page.goto('/search');
     await expect(recent(page)).toHaveCount(2);
     await expect(recent(page).getByTestId('recent-search-link')).toHaveText([newer.tag, older.tag]);
-    // With filters picked and no term, each entry runs its term within them (ADR-0066 decision
-    // 6: a recent search is a term only, so it keeps what is picked now).
-    await page.goto('/search?status=closed&sort=newest');
-    await expect(recent(page).getByTestId('recent-search-link')).toHaveText([newer.tag, older.tag]);
     for (const [index, tag] of [newer.tag, older.tag].entries()) {
       await expect(recent(page).getByTestId('recent-search-link').nth(index)).toHaveAttribute(
         'href',
-        `/search?q=${tag}&status=closed&sort=newest`,
+        `/search?q=${tag}`,
       );
     }
+    // A filter picked with no term is a search of its own, and its results stand in their place.
+    await page.goto('/search?status=closed&sort=newest');
+    await expect(results(page)).toBeVisible();
+    await expect(recent(page)).toHaveCount(0);
+    await page.goto('/search');
+    // Drawn once the session is known: a submit before hydration is the browser's own, unrecorded.
+    await expect(recent(page)).toHaveCount(2);
     // The same term again is one entry, moved first.
     saved = recorded(page);
     await searchOnScreen(page, older.tag);

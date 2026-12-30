@@ -10,9 +10,9 @@ import { expect, freshEmail, signUp, startCoinText, startCoinValue, test } from 
  * wallet preview (owner decision 2026-10-18) — says the start Coin is on its way only while it
  * waits (ADR-0069 decision 4 #70).
  *
- * The e2e database has a value for 시작 지급액 since #116: the suite's global setup enters one as a
+ * The e2e database has a value for 시작 지급액 (#116): the suite's global setup enters one as a
  * 시험값 while it is 미정 (global-setup.ts; ADR-0107 결정 2 #73 7항 "e2e는 시험 DB의 시작 지급
- * 설정값으로 Coin을 받는다" — no admin adjusts a balance any more). So the paid wallet is the real
+ * 설정값으로 Coin을 받는다"). So the paid wallet is the real
  * one, its amount the value in force (`startCoinValue`), and the waiting wallet is drawn from the
  * API's answers rewritten in the browser (`page.route`), the way phone-verification.spec.ts rewrites
  * a send's answer; waiting while the value is 미정, and the worker paying once it is entered, are
@@ -62,7 +62,7 @@ test.describe('시작 Coin (#70)', () => {
     });
 
     await page.goto('/my/wallet');
-    const notice = page.getByTestId('wallet-start-grant-pending');
+    const notice = page.getByTestId('wallet-start-grant');
     await expect(notice).toHaveText(copy.walletStartGrantPending);
     // Under the balance it explains, the 0 of an account paid nothing yet.
     await expect(page.getByTestId('wallet-balance')).toContainText(copy.walletStartGrantPending);
@@ -73,7 +73,7 @@ test.describe('시작 Coin (#70)', () => {
     // MY 요약's wallet preview tells it too, under the same balance (owner decision 2026-10-18).
     await page.goto('/my');
     const preview = page.getByTestId('my-preview-wallet');
-    await expect(preview.getByTestId('my-preview-wallet-start-grant-pending')).toHaveText(
+    await expect(preview.getByTestId('my-preview-wallet-start-grant')).toHaveText(
       copy.walletStartGrantPending,
     );
     // The preview's own 가용 figure: 잠금 beside it shows '0 Coin' too.
@@ -83,13 +83,13 @@ test.describe('시작 Coin (#70)', () => {
     await expect(page.getByText(copy.walletStartGrantPending)).toHaveCount(1);
   });
 
-  test('이미 시작 Coin을 받은 번호의 계정의 지갑과 MY 요약에는 지급 대기 안내가 없다', async ({
+  test('이미 시작 Coin을 받은 번호의 계정은 지갑과 MY 요약에서 받을 수 없는 이유를 본다', async ({
     page,
   }) => {
     // An account whose verified number's start Coin went to an earlier account (#57-1): the API
     // says `number_used` (ADR-0072), drawn from its own answer rewritten, as nothing in a spec can
-    // make that account. Only the onboarding's notice says so; the wallet has nothing to wait for.
-    // Its balance is drawn as the 0 such an account holds (this database pays the start Coin).
+    // make that account. The wallet says the onboarding's sentence, not that Coin is on its way,
+    // under the 0 such an account holds (this database pays the start Coin, so that is drawn too).
     await signUp(page, freshEmail());
     await page.route('**/api/v1/me', (route) =>
       route.request().method() === 'GET'
@@ -98,11 +98,15 @@ test.describe('시작 Coin (#70)', () => {
     );
     await page.goto('/my/wallet');
     await expect(page.getByTestId('wallet-available')).toHaveText('0 Coin');
-    await expect(page.getByTestId('wallet-start-grant-pending')).toHaveCount(0);
-    // MY 요약's wallet preview says nothing either.
+    await expect(page.getByTestId('wallet-start-grant')).toHaveText(
+      copy.onboardingNoticeNumberUsed,
+    );
+    // MY 요약's wallet preview says it too.
     await page.goto('/my');
     await expect(page.getByTestId('my-preview-wallet-available')).toHaveText('0 Coin');
-    await expect(page.getByTestId('my-preview-wallet-start-grant-pending')).toHaveCount(0);
+    await expect(page.getByTestId('my-preview-wallet-start-grant')).toHaveText(
+      copy.onboardingNoticeNumberUsed,
+    );
   });
 
   test('온보딩을 마친 계정은 시작 Coin을 받고, 지갑과 MY 요약에는 안내 대신 원장의 시작 지급이 보인다', async ({
@@ -133,7 +137,7 @@ test.describe('시작 Coin (#70)', () => {
 
     await page.goto('/my/wallet');
     await expect(page.getByTestId('wallet-available')).toHaveText(shown);
-    await expect(page.getByTestId('wallet-start-grant-pending')).toHaveCount(0);
+    await expect(page.getByTestId('wallet-start-grant')).toHaveCount(0);
     const row = page.getByTestId('ledger-list').getByTestId('ledger-type');
     await expect(row).toHaveText(copy.ledgerTypeStartGrant);
     await expect(page.getByTestId('ledger-amount')).toHaveText(`+${shown}`);
@@ -144,6 +148,6 @@ test.describe('시작 Coin (#70)', () => {
     await expect(preview.getByTestId('my-preview-wallet-available')).toHaveText(shown);
     await expect(preview.getByTestId('ledger-type')).toHaveText(copy.ledgerTypeStartGrant);
     await expect(preview.getByTestId('ledger-amount')).toHaveText(`+${shown}`);
-    await expect(preview.getByTestId('my-preview-wallet-start-grant-pending')).toHaveCount(0);
+    await expect(preview.getByTestId('my-preview-wallet-start-grant')).toHaveCount(0);
   });
 });

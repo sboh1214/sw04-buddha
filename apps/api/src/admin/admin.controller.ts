@@ -66,10 +66,9 @@ import { PaymentRefundService } from './payment-refund.service.js';
  * Every write here names the admin the screen shows (`expectedAccountId` — in the body, or the
  * query of a package's removal, whose DELETE has no body; assertExpectedAccount, ADR-0092): a
  * mismatch with the cookie is refused (403 FORBIDDEN naming the field) before anything is read or
- * written. The refund too, since the owner closed Q-PG-8 ① («이 PR에서 더함», ADR-0092) — a
- * write from a tab whose cookie turned to another admin would otherwise be audited as that admin.
- * No route changes a balance at an admin's discretion: the balance adjustment went with #116
- * (ADR-0107 결정 2 #73 7항, ADR-0109).
+ * written. The refund too (Q-PG-8 ①, ADR-0092) — a write from a tab whose cookie turned to another
+ * admin would otherwise be audited as that admin. No route changes a balance at an admin's
+ * discretion (ADR-0107 결정 2 #73 7항, ADR-0109).
  */
 @ApiTags('admin')
 @ApiCookieAuth(SESSION_SECURITY_SCHEME)

@@ -49,7 +49,6 @@ describe.skipIf(!hasTestInfra)('member fill maker trigger (#129)', () => {
         budgetCoin: 10_000n,
         maxLossCoin: 5_000n,
         b: 100_000,
-        levels: 3,
         quantity: 10,
         safetyTicks: 1,
       },
@@ -134,7 +133,7 @@ describe.skipIf(!hasTestInfra)('member fill maker trigger (#129)', () => {
     });
     const cycles: Array<{ hint: string; result: MarketMakerCycleResult }> = [];
     // Use the real DB cycle in a real BullMQ worker without importing another app's source.
-    // The barrier is after COMMIT/captured nextGeneration, before BullMQ marks it completed.
+    // The barrier is after COMMIT, before BullMQ marks the job completed.
     // No scan or scheduler is installed. The production worker's retry/stop path has its own
     // processor-level regression; this boundary exercises the actual HTTP/API producer.
     let worker: Worker<MarketMakerJobData> | undefined;
@@ -160,7 +159,6 @@ describe.skipIf(!hasTestInfra)('member fill maker trigger (#129)', () => {
       expect(cycles[0]!.result).toMatchObject({
         outcome: 'ready',
         generation: 2n,
-        nextGeneration: null,
       });
       expect(await queue.getActiveCount()).toBe(1);
       const requestId = randomUUID();
@@ -193,7 +191,7 @@ describe.skipIf(!hasTestInfra)('member fill maker trigger (#129)', () => {
         expect(await queue.getJobCountByTypes('active', 'waiting', 'delayed')).toBe(0),
       );
       expect(cycles.map((cycle) => cycle.hint)).toEqual(['2', '3']);
-      expect(cycles[1]!.result).toMatchObject({ outcome: 'ready', nextGeneration: null });
+      expect(cycles[1]!.result).toMatchObject({ outcome: 'ready' });
       expect(await t.db.select().from(schema.fills)).toHaveLength(1);
       expect(
         (

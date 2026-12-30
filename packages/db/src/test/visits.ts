@@ -5,9 +5,8 @@ import type { TestDb } from './harness.js';
 
 /*
  * Fixtures of the visit records (#151, ADR-0170). buddha_app inserts a visit's account and market
- * only — its date is always the database clock's (migration 0082) — and may not write the
- * collection's start, so a dated visit and the start go through the table owner (`TestDb.asOwner`;
- * pass `t.asOwner`). Raw SQL only. The triggers still apply: an operating or a closed account's
+ * only — its date is always the database clock's — so a dated visit goes through the table owner
+ * (`TestDb.asOwner`; pass `t.asOwner`). Raw SQL only. The triggers still apply: an operating or a closed account's
  * visit is refused here too.
  */
 
@@ -27,19 +26,6 @@ export async function createVisit(asOwner: AsOwner, input: CreateVisitInput): Pr
      ON CONFLICT DO NOTHING`,
     [input.userId, input.marketId, input.date],
   );
-}
-
-/**
- * The visit collection's start (`market_visit_collection`) at `at`, or no start (`null`) — what a
- * wipe leaves, and the test reset too.
- */
-export async function setVisitCollectionStart(asOwner: AsOwner, at: Date | null): Promise<void> {
-  await asOwner('DELETE FROM market_visit_collection');
-  if (at !== null) {
-    await asOwner('INSERT INTO market_visit_collection (started_at) VALUES ($1::timestamptz)', [
-      at.toISOString(),
-    ]);
-  }
 }
 
 export interface RecordVisitPurgeInput {

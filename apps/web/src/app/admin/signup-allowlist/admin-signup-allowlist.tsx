@@ -20,29 +20,29 @@ import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import {
   useAddSignupAllowlist,
-  useDecideSignupAllowlistClear,
+  useClearSignupAllowlist,
   useRemoveSignupAllowlist,
-  useRequestSignupAllowlistClear,
-  useRetractSignupAllowlistClear,
   useSignupAllowlist,
 } from '@/hooks/use-admin-signup-allowlist';
+import { MakerControlOffline } from '@/hooks/use-market-maker-controls';
 import { useOperatorId } from '@/hooks/use-operator';
-import { nicknameShown } from '@/lib/account-closure';
-import { type SignupAllowlist, type SignupAllowlistClearRequest } from '@/lib/api';
+import { isApiError, type SignupAllowlist } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import {
-  clearRequestActions,
+  NO_CLEAR_CONFIRMATION,
   signupAllowlistFailure,
   signupAllowlistLines,
   signupAllowlistPhoneError,
   signupAllowlistReasonError,
+  typedClearConfirmation,
+  type SignupAllowlistFailure,
 } from '@/lib/signup-allowlist';
 
 /**
  * 가입 허용 목록 (#330, ADR-0174): whether the list applies (not empty, 330-3), the summary #149
  * checks (330-9: accounts verified off the list, members and admins apart), one admin's add and
- * removal with a reason (330-1), the clear of public launch — a request another admin approves or
- * rejects, or its requester retracts (330-2) — and the entries as ids and times only (330-8).
+ * removal with a reason (330-1), the clear of public launch with a reason and the typed phrase
+ * (330-2), and the entries as ids and times only (330-8).
  * Every write names the admin on screen (`useOperatorId`) and waits for it.
  */
 export function AdminSignupAllowlist() {
@@ -95,13 +95,17 @@ function Summary({ allowlist }: { allowlist: SignupAllowlist }) {
       </Badge>
       <DataList.Root orientation={{ base: 'vertical', md: 'horizontal' }}>
         <DataList.Item flexDirection={{ base: 'column', md: 'row' }}>
-          <DataList.ItemLabel>{copy.adminSignupAllowlistCount}</DataList.ItemLabel>
+          <DataList.ItemLabel minW={{ md: '52' }}>
+            {copy.adminSignupAllowlistCount}
+          </DataList.ItemLabel>
           <DataList.ItemValue data-testid="signup-allowlist-count">
             {summary.entryCount.toLocaleString('ko-KR')}
           </DataList.ItemValue>
         </DataList.Item>
         <DataList.Item flexDirection={{ base: 'column', md: 'row' }}>
-          <DataList.ItemLabel>{copy.adminSignupAllowlistOutside}</DataList.ItemLabel>
+          <DataList.ItemLabel minW={{ md: '52' }}>
+            {copy.adminSignupAllowlistOutside}
+          </DataList.ItemLabel>
           <DataList.ItemValue>
             <HStack gap="3" flexWrap="wrap">
               <Text data-testid="signup-allowlist-outside-members">
@@ -116,9 +120,11 @@ function Summary({ allowlist }: { allowlist: SignupAllowlist }) {
           </DataList.ItemValue>
         </DataList.Item>
       </DataList.Root>
-      <Text fontSize="sm" color="fg.muted">
-        {copy.adminSignupAllowlistOutsideHint}
-      </Text>
+      {applies && (
+        <Text fontSize="sm" color="fg.muted" data-testid="signup-allowlist-outside-hint">
+          {copy.adminSignupAllowlistOutsideHint}
+        </Text>
+      )}
     </Stack>
   );
 }
@@ -128,17 +134,15 @@ function ReasonField({
   onChange,
   error,
   testId,
-  label = copy.adminSignupAllowlistReason,
 }: {
   value: string;
   onChange: (value: string) => void;
   error: string | undefined;
   testId: string;
-  label?: string;
 }) {
   return (
     <Field.Root invalid={error !== undefined} required>
-      <Field.Label>{label}</Field.Label>
+      <Field.Label>{copy.adminSignupAllowlistReason}</Field.Label>
       <Textarea
         rows={2}
         value={value}
@@ -165,6 +169,12 @@ function FormAlert({ message, testId }: { message: string | null; testId: string
     </Alert.Root>
   );
 }
+
+/** What a form says of its write: refused by the server, or never sent. */
+const failureOf = (error: unknown): SignupAllowlistFailure =>
+  error instanceof MakerControlOffline
+    ? { message: copy.makerControlOffline }
+    : signupAllowlistFailure(error);
 
 /** Pasted lines, one number each (I1): one bad line sends nothing, and the screen names it. */
 function AddForm() {
@@ -200,7 +210,7 @@ function AddForm() {
           setReason('');
         },
         onError: (error) => {
-          const outcome = signupAllowlistFailure(error, 'entries');
+          const outcome = failureOf(error);
           if ('field' in outcome && outcome.field === 'reason') setReasonError(outcome.message);
           else if ('field' in outcome && outcome.field === 'phones') {
             setPhonesError(outcome.message);
@@ -280,7 +290,7 @@ function RemoveForm() {
           setReason('');
         },
         onError: (error) => {
-          const outcome = signupAllowlistFailure(error, 'entries');
+          const outcome = failureOf(error);
           if ('field' in outcome && outcome.field === 'reason') setReasonError(outcome.message);
           else if ('field' in outcome && outcome.field === 'phone') setPhoneError(outcome.message);
           else setFailure(outcome.message);
@@ -328,7 +338,7 @@ function RemoveForm() {
   );
 }
 
-/** The clear of public launch (330-2): asked here, decided by another admin here too. */
+/** The clear of public launch (330-2): a reason and the typed phrase, and every entry goes. */
 function ClearSection({ allowlist }: { allowlist: SignupAllowlist }) {
   return (
     <Stack gap="3" data-testid="signup-allowlist-clear">
@@ -338,20 +348,16 @@ function ClearSection({ allowlist }: { allowlist: SignupAllowlist }) {
       <Text fontSize="sm" color="fg.muted">
         {copy.adminSignupAllowlistClearIntro}
       </Text>
-      {allowlist.pendingClear === null ? (
-        <ClearRequestForm disabled={allowlist.summary.entryCount === 0} />
-      ) : (
-        <PendingClear request={allowlist.pendingClear} />
-      )}
+      <ClearForm allowlist={allowlist} />
     </Stack>
   );
 }
 
-function ClearRequestForm({ disabled }: { disabled: boolean }) {
-  const request = useRequestSignupAllowlistClear();
+function ClearForm({ allowlist }: { allowlist: SignupAllowlist }) {
+  const clear = useClearSignupAllowlist();
   const operatorId = useOperatorId();
   const [reason, setReason] = useState('');
-  const [confirmation, setConfirmation] = useState('');
+  const [confirmation, setConfirmation] = useState(NO_CLEAR_CONFIRMATION);
   const [reasonError, setReasonError] = useState<string | undefined>();
   const [confirmationError, setConfirmationError] = useState<string | undefined>();
   const [failure, setFailure] = useState<string | null>(null);
@@ -361,22 +367,31 @@ function ClearRequestForm({ disabled }: { disabled: boolean }) {
     setFailure(null);
     const badReason = signupAllowlistReasonError(reason);
     const badConfirmation =
-      confirmation.trim() === SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION
+      confirmation.phrase.trim() === SIGNUP_ALLOWLIST_CLEAR_CONFIRMATION
         ? undefined
         : copy.errSignupAllowlistConfirmation;
     setReasonError(badReason);
     setConfirmationError(badConfirmation);
     if (badReason !== undefined || badConfirmation !== undefined) return;
-    request.mutate(
-      { reason: reason.trim(), confirmation: confirmation.trim(), expectedAccountId: operatorId },
+    clear.mutate(
+      {
+        expectedRevision: confirmation.revision,
+        reason: reason.trim(),
+        confirmation: confirmation.phrase.trim(),
+        expectedAccountId: operatorId,
+      },
       {
         onSuccess: () => {
-          toaster.create({ type: 'success', title: copy.adminSignupAllowlistClearRequested });
+          toaster.create({ type: 'success', title: copy.adminSignupAllowlistCleared });
           setReason('');
-          setConfirmation('');
+          setConfirmation(NO_CLEAR_CONFIRMATION);
         },
         onError: (error) => {
-          const outcome = signupAllowlistFailure(error, 'entries');
+          // Another list than the one confirmed: the phrase is typed anew for the next.
+          if (isApiError(error, 'SIGNUP_ALLOWLIST_NOT_ALLOWED')) {
+            setConfirmation(NO_CLEAR_CONFIRMATION);
+          }
+          const outcome = failureOf(error);
           if ('field' in outcome && outcome.field === 'reason') setReasonError(outcome.message);
           else if ('field' in outcome && outcome.field === 'confirmation') {
             setConfirmationError(outcome.message);
@@ -398,8 +413,12 @@ function ClearRequestForm({ disabled }: { disabled: boolean }) {
       <Field.Root invalid={confirmationError !== undefined} required>
         <Field.Label>{copy.adminSignupAllowlistConfirmation}</Field.Label>
         <Input
-          value={confirmation}
-          onChange={(event) => setConfirmation(event.target.value)}
+          value={confirmation.phrase}
+          onChange={(event) =>
+            setConfirmation(
+              typedClearConfirmation(confirmation, event.target.value, allowlist.revision),
+            )
+          }
           autoComplete="off"
           data-testid="signup-allowlist-clear-confirmation"
         />
@@ -414,145 +433,13 @@ function ClearRequestForm({ disabled }: { disabled: boolean }) {
         size="sm"
         variant="outline"
         colorPalette="red"
-        loading={request.isPending}
-        disabled={disabled || operatorId === undefined}
+        loading={clear.isPending}
+        disabled={allowlist.summary.entryCount === 0 || operatorId === undefined}
         onClick={submit}
         data-testid="signup-allowlist-clear-submit"
       >
-        {copy.adminSignupAllowlistClearRequest}
+        {copy.adminSignupAllowlistClear}
       </Button>
-    </Stack>
-  );
-}
-
-/** The waiting clear: its requester retracts it; another admin approves or rejects it. */
-function PendingClear({ request }: { request: SignupAllowlistClearRequest }) {
-  const decide = useDecideSignupAllowlistClear();
-  const retract = useRetractSignupAllowlistClear();
-  const operatorId = useOperatorId();
-  const actions = clearRequestActions(request, operatorId);
-  const [reason, setReason] = useState('');
-  const [reasonError, setReasonError] = useState<string | undefined>();
-  const loading = decide.isPending || retract.isPending;
-
-  // A refusal reads the list again first (useAllowlistWrite), and a request another admin decided
-  // or its requester retracted comes back gone — this box unmounts with it, so the refusal is a
-  // toast, which outlives it.
-  const onError = (error: unknown) => {
-    const outcome = signupAllowlistFailure(error, 'decision');
-    if ('field' in outcome && outcome.field === 'reason') setReasonError(outcome.message);
-    else toaster.create({ type: 'error', title: outcome.message });
-  };
-  const onDecide = (decision: 'approve' | 'reject') => {
-    if (operatorId === undefined) return;
-    const badReason = signupAllowlistReasonError(reason);
-    setReasonError(badReason);
-    if (badReason !== undefined) return;
-    decide.mutate(
-      { requestId: request.id, decision, reason: reason.trim(), expectedAccountId: operatorId },
-      {
-        onSuccess: () => {
-          toaster.create({
-            type: 'success',
-            title:
-              decision === 'approve'
-                ? copy.adminSignupAllowlistApproved
-                : copy.adminSignupAllowlistRejected,
-          });
-        },
-        onError,
-      },
-    );
-  };
-  const onRetract = () => {
-    if (operatorId === undefined) return;
-    retract.mutate(
-      { requestId: request.id, expectedAccountId: operatorId },
-      {
-        onSuccess: () => {
-          toaster.create({ type: 'success', title: copy.adminSignupAllowlistRetracted });
-        },
-        onError,
-      },
-    );
-  };
-
-  return (
-    <Stack
-      gap="3"
-      p="4"
-      borderWidth="1px"
-      borderRadius="l2"
-      data-testid="signup-allowlist-pending"
-      data-request-id={request.id}
-    >
-      <Badge alignSelf="start" colorPalette="orange">
-        {copy.adminSignupAllowlistClearPending}
-      </Badge>
-      <Stack gap="1" fontSize="sm">
-        <Text>
-          <Text as="span" color="fg.muted">
-            {copy.adminSignupAllowlistClearRequester}
-          </Text>{' '}
-          {nicknameShown(request.requestedBy.nickname)} · {formatKst(request.requestedAt)}
-        </Text>
-        <Text wordBreak="break-word" data-testid="signup-allowlist-pending-reason">
-          <Text as="span" color="fg.muted">
-            {copy.adminSignupAllowlistClearRequestReason}
-          </Text>{' '}
-          {request.reason}
-        </Text>
-      </Stack>
-      {actions.own ? (
-        <>
-          <Text fontSize="sm" color="fg.muted">
-            {copy.adminSignupAllowlistClearOwn}
-          </Text>
-          <Button
-            alignSelf="start"
-            size="sm"
-            variant="outline"
-            loading={retract.isPending}
-            disabled={!actions.canRetract || loading}
-            onClick={onRetract}
-            data-testid="signup-allowlist-retract"
-          >
-            {copy.adminSignupAllowlistRetract}
-          </Button>
-        </>
-      ) : (
-        <>
-          <ReasonField
-            value={reason}
-            onChange={setReason}
-            error={reasonError}
-            testId="signup-allowlist-decision-reason"
-            label={copy.adminSignupAllowlistDecisionReason}
-          />
-          <HStack gap="2" flexWrap="wrap">
-            <Button
-              size="sm"
-              colorPalette="red"
-              loading={decide.isPending && decide.variables?.decision === 'approve'}
-              disabled={!actions.canDecide || loading}
-              onClick={() => onDecide('approve')}
-              data-testid="signup-allowlist-approve"
-            >
-              {copy.adminSignupAllowlistApprove}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              loading={decide.isPending && decide.variables?.decision === 'reject'}
-              disabled={!actions.canDecide || loading}
-              onClick={() => onDecide('reject')}
-              data-testid="signup-allowlist-reject"
-            >
-              {copy.adminSignupAllowlistReject}
-            </Button>
-          </HStack>
-        </>
-      )}
     </Stack>
   );
 }

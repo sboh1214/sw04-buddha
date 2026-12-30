@@ -28,18 +28,18 @@ function useHydrated(): boolean {
  *
  * The raw hook answers `isPending: true` on the server — there is no session store there —
  * but in the browser it can answer on the FIRST render: a signed-out visitor's atom settles
- * to `null` synchronously. Every screen that branches on the session then drew a skeleton on
+ * to `null` synchronously. Every screen that branches on the session would then draw a skeleton on
  * the server and the real thing during hydration, and React recovers from that mismatch by
- * regenerating the tree FROM THE ROOT. That is not a cosmetic warning: it silently drops what
- * the visitor had already typed (the /login form lost its email whenever it was filled before
- * hydration finished) and it throws away focus, so a keyboard user who had reached the
- * probability chart was dumped back onto `<body>`.
+ * regenerating the tree FROM THE ROOT. That is not a cosmetic warning: it silently drops what the
+ * visitor had already typed (the /login form loses its email when filled before hydration finishes)
+ * and it throws away focus, so a keyboard user who had reached the probability chart is dumped back
+ * onto `<body>`.
  *
- * Fixed here rather than by wrapping each consumer in `<ClientOnly>` because the branch is
- * not in one component but in every one that asks who is signed in — `AuthButtons`,
- * `MyPosition`, `useMe` and everything built on it — and a consumer
- * added later would reintroduce the bug with nothing to catch it. The cost is one extra
- * render of the pending state, which every consumer already draws.
+ * Held here rather than by wrapping each consumer in `<ClientOnly>` because the branch is not in
+ * one component but in every one that asks who is signed in — `AuthButtons`, `MyPosition`, `useMe`
+ * and everything built on it — and a consumer added without the wrapper would mismatch with nothing
+ * to catch it. The cost is one extra render of the pending state, which every consumer already
+ * draws.
  */
 export function useSession(): ReturnType<typeof useAuthSession> {
   const session = useAuthSession();

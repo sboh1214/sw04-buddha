@@ -15,14 +15,14 @@ const disabled = (html: string, action: string) =>
     'disabled',
   );
 describe('correction request card', () => {
-  it('distinguishes member-visible and private reasons and never enables requester approval', () => {
+  it('distinguishes member-visible and private reasons and lets the requester decide', () => {
     const own = draw('admin-a');
     expect(own).toContain(copy.reconciliationCorrectionUserReason);
     expect(own).toContain(copy.reconciliationCorrectionInternalReason);
     expect(own).toContain(correctionRequest.reason);
     expect(own).toContain(correctionRequest.userReason);
-    expect(disabled(own, 'approve')).toBe(true);
-    expect(disabled(own, 'reject')).toBe(true);
+    expect(disabled(own, 'approve')).toBe(false);
+    expect(disabled(own, 'reject')).toBe(false);
     expect(disabled(own, 'retract')).toBe(false);
     expect(disabled(draw('admin-b'), 'approve')).toBe(false);
     expect(disabled(draw(undefined), 'approve')).toBe(true);

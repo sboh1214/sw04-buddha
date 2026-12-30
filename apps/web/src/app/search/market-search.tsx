@@ -22,7 +22,8 @@ import { toaster } from '@/components/ui/toaster';
 import { ProposeMarketEntry } from '@/components/proposals/propose-market-entry';
 import { EmptyState } from '@/components/ui/empty-state';
 import { copy } from '@/copy';
-import { useCategories, useMarketSearch } from '@/hooks/use-markets';
+import { useCategories } from '@/hooks/use-categories';
+import { useMarketSearch } from '@/hooks/use-markets';
 import { useMe } from '@/hooks/use-me';
 import { useSearchBoxTurn } from '@/hooks/use-search-box';
 import {
@@ -32,7 +33,7 @@ import {
 } from '@/hooks/use-search-history';
 import { type Category } from '@/lib/api';
 import { groupCategories } from '@/lib/category-tree';
-import { type MarketSearch as Search, type SearchFilters } from '@/lib/market-keys';
+import { type SearchFilters } from '@/lib/market-keys';
 import {
   SEARCH_INPUT_MAX_LENGTH,
   SEARCH_PATH,
@@ -54,8 +55,8 @@ import { PILL_SELECT, SORT_LABEL } from '../market-filters';
 
 /**
  * The search screen (#15, ADR-0066): the `h2`, the screen's own search box, the three filters
- * (상태 · 카테고리 · 정렬) and under them the results — or, with no term, the member's recent
- * searches or a prompt (`searchScreenBody`).
+ * (상태 · 카테고리 · 정렬) and under them the results of the term, the filters or both — or, with
+ * neither, the member's recent searches or a prompt (`searchScreenBody`).
  *
  * Every control writes to the URL and reads its value back out of the `filters` prop the server
  * normalised, as the home's do (market-filters.tsx): the query string is the one source of truth.
@@ -78,7 +79,7 @@ export function MarketSearch({
   categories?: Category[];
   /**
    * The server's read of the results' first page, which the cards' countdowns measure against —
-   * absent when nothing was seeded (no term, an empty answer or a failed read), as on the home.
+   * absent when nothing was seeded (no search, an empty answer or a failed read), as on the home.
    */
   now?: number;
 }) {
@@ -148,12 +149,12 @@ export function MarketSearch({
         </PillSelect>
       </HStack>
 
-      {isMarketSearch(filters) ? (
+      {body === 'results' ? (
         <SearchResults search={filters} now={now} />
       ) : body === 'pending' ? (
         <Skeleton height="120px" borderRadius="card" data-testid="search-pending" />
       ) : body === 'recent' ? (
-        <RecentSearches filters={filters} onPicked={record} />
+        <RecentSearches onPicked={record} />
       ) : (
         <EmptyState message={copy.searchPrompt} data-testid="search-prompt" />
       )}
@@ -173,8 +174,8 @@ export function MarketSearch({
  * a filter change keeps what is typed. It is keyed on its turn too (`useSearchBoxTurn`), also the
  * header box's rule (ADR-0091): a term typed for A is not B's to record, so the box starts again
  * when the account known turns into another — but not on `GET /me`'s first answer, which keeps
- * what was typed before it (owner decision 2026-10-26). With no term it takes the focus, since
- * typing one is the only thing the screen asks for then.
+ * what was typed before it (owner decision 2026-10-26). With no term and no filter it takes the
+ * focus, since typing one is what the screen asks for then.
  *
  * Its landmark and its field are named '고른 조건으로 검색' (`searchRefineLabel`), not the header's
  * '시장 검색': on this screen both search landmarks are on the page, and two of one role with one
@@ -223,7 +224,7 @@ function SearchBox({
           _placeholder={{ color: 'fg.muted' }}
           aria-label={copy.searchRefineLabel}
           placeholder={copy.searchPlaceholder}
-          autoFocus={filters.q === undefined}
+          autoFocus={!isMarketSearch(filters)}
           data-testid="search-input"
         />
         <Button
@@ -278,7 +279,8 @@ function PillSelect({
 }
 
 /**
- * The results: the home's grid (`MarketGrid`) over `GET /markets` with the term and the filters.
+ * The results: the home's grid (`MarketGrid`) over `GET /markets` with the term, if any, and the
+ * filters.
  * A first page with cards in it is the server's read, hydrated (app/search/page.tsx); anything
  * else is read in the browser, whose rungs are the three N02 §3 keeps apart — the skeleton while
  * loading, '검색 결과가 없습니다.' for an answer with nothing in it — and under it, there only, the way
@@ -287,7 +289,7 @@ function PillSelect({
  * 다시 시도 — plus the home's notice above the cards when a later refresh failed. Cards are `h3`,
  * under the screen's `h2`; each joins its market's room like the home's.
  */
-function SearchResults({ search, now }: { search: Search; now: number | undefined }) {
+function SearchResults({ search, now }: { search: SearchFilters; now: number | undefined }) {
   const results = useMarketSearch(search);
   return (
     <MarketGrid
@@ -304,9 +306,9 @@ function SearchResults({ search, now }: { search: Search; now: number | undefine
 }
 
 /**
- * With no term, a signed-in member's own recent searches (ADR-0061 decision 3, the #15 rows): the
- * newest 10 distinct terms, each a link that runs it within the filters on screen
- * (`recentSearchPath`) and a delete, and a delete-all. Picking an entry records it as a new search
+ * With no search, a signed-in member's own recent searches (ADR-0061 decision 3, the #15 rows): the
+ * newest 10 distinct terms, each a link that runs it (`recentSearchPath`) and a delete, and a
+ * delete-all. Picking an entry records it as a new search
  * (`onPicked`, owner decision 2026-10-16), so it moves to the top of the list; the record goes in
  * the background, as a box's does, and the link navigates at once. Each entry shows its term only
  * (owner decision 2026-10-16, ADR-0066: the time it was searched is not shown). Private and
@@ -317,10 +319,8 @@ function SearchResults({ search, now }: { search: Search; now: number | undefine
  * `copy.errProfileLoad`, with 다시 시도 reading `GET /me` again — rather than a skeleton for good.
  */
 function RecentSearches({
-  filters,
   onPicked,
 }: {
-  filters: SearchFilters;
   /** Records the entry's term as a new search (`useRecordSearch`). */
   onPicked: (term: unknown) => void;
 }) {
@@ -415,7 +415,7 @@ function RecentSearches({
             >
               <ChakraLink asChild textStyle="bodyMd" color="fg" minW="0" lineClamp="1">
                 <NextLink
-                  href={recentSearchPath(filters, entry.query) as Route}
+                  href={recentSearchPath(entry.query) as Route}
                   prefetch={false}
                   onClick={() => onPicked(entry.query)}
                   data-testid="recent-search-link"

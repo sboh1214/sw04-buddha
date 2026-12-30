@@ -3,13 +3,13 @@ import { schema } from '@buddha/db';
 import {
   completeOnboarding,
   createMarket,
-  createMarketInReview,
   prepareMarketMakerOpening,
   setReleaseSetting,
   setSupplyCapStandards,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
 import {
+  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   MARKET_REVIEW_CHECKLIST,
   RELEASE_REASON_REQUIRED,
   type AdminMarket,
@@ -20,7 +20,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { datedArticle } from '../test/evidence.js';
+import { reviewedOpen } from '../test/review-open.js';
 import { hasTestInfra } from '../test/setup-env.js';
+import { openAsWorker } from '../test/worker-open.js';
 
 const headers = { origin: 'http://localhost:3000', 'content-type': 'application/json' };
 // Explicit fixture values; none is a launch default.
@@ -28,11 +30,11 @@ const settings = {
   budgetCoin: '10000',
   maxLossCoin: '2000',
   b: 100,
-  levels: 3,
   quantity: 5,
   safetyTicks: 1,
 };
-type Response = { statusCode: number; json: <T>() => T };
+const caps = { increase: 20, decrease: 100, trial: 5 };
+type Response = { statusCode: number; body: string; json: <T>() => T };
 const detail = (response: Response) => response.json<{ data: AdminMarket }>().data;
 const error = (response: Response) =>
   response.json<{
@@ -67,6 +69,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
     creator = await makeAdmin();
     editor = await makeAdmin();
     reviewer = await makeAdmin();
+    await setSupplyCapStandards(t.db, { adminId: creator.id, ...caps });
   });
   const url = (id: string) => `/api/v1/admin/markets/${id}`;
   const get = (id: string) =>
@@ -106,6 +109,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
       version: market.review.contentVersion.version,
       checklist: [...MARKET_REVIEW_CHECKLIST],
       reason: '규칙과 예산을 독립 검수했다',
+      ...reviewedOpen(market.scheduledOpenAt === null ? null : new Date(market.scheduledOpenAt)),
     });
 
   const presetsUrl = '/api/v1/admin/liquidity-presets';
@@ -140,7 +144,8 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
       { ...create, name: '표준' },
     ])
       expect((await post(presetsUrl, editor, body)).statusCode).toBe(400);
-    expect(await list()).toMatchObject([{ name: '표준', standard: true }]);
+    // One version for each time a standard value was saved, and no preset of its own.
+    expect((await list()).every((row) => row.standard && row.name === '표준')).toBe(true);
     const res = await post(presetsUrl, editor, create);
     expect(res.statusCode, res.body).toBe(200);
     const { id, version } = savedPreset(res);
@@ -160,8 +165,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
       });
       expect(refused.statusCode, refused.body).toBe(400);
     }
-    expect(await list()).toMatchObject([
-      { standard: true },
+    expect((await list()).filter((row) => !row.standard)).toMatchObject([
       { id, version: 1, createdBy: editor.id, reason: create.reason, settings: custom },
     ]);
   });
@@ -175,7 +179,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
     const bad = await save(market.id, { settings: changed, preset, reason: ' ' });
     expect(bad.statusCode, bad.body).toBe(400);
     expect(await versions(market.id)).toEqual([]);
-    const exact = await save(market.id, { preset, m15Rules: true });
+    const exact = await save(market.id, { preset });
     expect(exact.statusCode, exact.body).toBe(200);
     expect(detail(exact).liquidity.current).toMatchObject({
       preset: { id, version: 1, name: create.name, deviated: false },
@@ -309,9 +313,8 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
             beforeVersion: 1,
             afterVersion: 2,
             settings: { ...settings, b: 150 },
-            m15Rules: false,
-            supplyCaps: null,
-            trialCap: null,
+            supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+            trialCap: 5,
           },
           reason: '곡선 기울기를 다시 검토했다',
         }),
@@ -319,121 +322,46 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
     );
   });
 
-  it("records the 'M15 운영 규칙' 표시 an admin chooses with a new version, and opens with it (#410)", async () => {
+  it('records the supply caps’ standard values with a version, refusing it while one is 미정 (#411, ADR-0235)', async () => {
     const market = await draft();
-    // Unmarked unless chosen (today's rules), as every version before migration 0097.
-    const first = await save(market.id);
-    expect(first.statusCode).toBe(200);
-    expect(detail(first).liquidity.current).toMatchObject({ version: 1, m15Rules: false });
-    // The marker alone is a new version, by one admin with the version's reason (M15-Q7).
-    const marked = await save(market.id, {
-      baseVersion: 1,
-      m15Rules: true,
-      reason: '재초기화 뒤 시장이라 M15 운영 규칙을 고른다',
-    });
-    expect(marked.statusCode).toBe(200);
-    expect(detail(marked).liquidity.current).toMatchObject({
-      version: 2,
-      m15Rules: true,
-      createdBy: { id: editor.id },
-      reason: '재초기화 뒤 시장이라 M15 운영 규칙을 고른다',
-    });
-    expect(detail(marked).liquidity.history.map((row) => [row.version, row.m15Rules])).toEqual([
-      [2, true],
-      [1, false],
-    ]);
-    expect(error(await save(market.id, { baseVersion: 2, m15Rules: true }))).toMatchObject({
-      details: [{ path: ['settings'], message: 'unchanged' }],
-    });
-    expect(error(await save(market.id, { baseVersion: 2, m15Rules: 'yes' }))).toMatchObject({
-      code: 'VALIDATION_ERROR',
-    });
-    // A client that leaves it out (a script, a stale screen) keeps the current version's marker
-    // (ADR-0232 I-2): the same settings are unchanged, new ones a version that is still marked.
-    expect(error(await save(market.id, { baseVersion: 2 }))).toMatchObject({
-      details: [{ path: ['settings'], message: 'unchanged' }],
-    });
-    const kept = await save(market.id, { baseVersion: 2, settings: { ...settings, b: 150 } });
-    expect(kept.statusCode).toBe(200);
-    expect(detail(kept).liquidity.current).toMatchObject({ version: 3, m15Rules: true });
-    expect((await versions(market.id)).map((row) => row.m15Rules).sort()).toEqual([
-      false,
-      true,
-      true,
-    ]);
-    const audit = await t.db
-      .select()
-      .from(schema.adminActions)
-      .where(eq(schema.adminActions.targetId, market.id));
-    expect(audit.map((row) => row.payload)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          liquidity: {
-            beforeVersion: 1,
-            afterVersion: 2,
-            settings,
-            m15Rules: true,
-            supplyCaps: null,
-            trialCap: null,
-          },
-        }),
-        expect.objectContaining({
-          liquidity: {
-            beforeVersion: 2,
-            afterVersion: 3,
-            settings: { ...settings, b: 150 },
-            m15Rules: true,
-            supplyCaps: null,
-            trialCap: null,
-          },
-        }),
-      ]),
-    );
-    // Reviewed and opened, the market keeps the version it was approved with, marker and all.
-    const submitted = await submit(market.id);
-    expect(submitted.statusCode).toBe(200);
-    await prepareMarketMakerOpening(t.db, market.id);
-    const opened = await approve(detail(submitted));
-    expect(opened.statusCode).toBe(200);
-    expect(detail(opened)).toMatchObject({
-      status: 'open',
-      liquidity: { openedVersion: 3, current: { version: 3, m15Rules: true } },
-    });
-  });
-
-  it('records the supply caps’ standard values on a marked version and in its record (#411, ADR-0235)', async () => {
-    const market = await draft();
-    // While either standard value is 미정, a marked version has no caps: today's quote plan.
-    const marked = await save(market.id, { m15Rules: true });
-    expect(detail(marked).liquidity.current).toMatchObject({
-      m15Rules: true,
-      supplyCaps: null,
-      trialCap: null,
-    });
+    const trialCap = MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING.key;
     await setReleaseSetting(t.db, {
       adminId: editor.id,
-      key: 'market_maker.default_trial_cap',
+      key: trialCap,
+      status: 'undecided',
+      value: null,
+    });
+    const refused = await save(market.id);
+    expect(refused.statusCode).toBe(400);
+    expect(error(refused)).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: [{ path: ['preset'], message: 'caps_undecided' }],
+    });
+    expect(await versions(market.id)).toEqual([]);
+    // Any decided value counts, whatever its status.
+    await setReleaseSetting(t.db, {
+      adminId: editor.id,
+      key: trialCap,
       status: 'proposal',
       value: 5,
     });
-    await setSupplyCapStandards(t.db, { adminId: editor.id, increase: 20, decrease: 100 });
-    // The same six values and marker take a new version that records the caps.
-    const capped = await save(market.id, { baseVersion: 1, m15Rules: true });
-    expect(capped.statusCode).toBe(200);
-    expect(detail(capped).liquidity.current).toMatchObject({
-      version: 2,
-      m15Rules: true,
+    const first = await save(market.id);
+    expect(first.statusCode, first.body).toBe(200);
+    expect(detail(first).liquidity.current).toMatchObject({
+      version: 1,
       supplyCaps: { increaseQty: 20, decreaseQty: 100 },
       trialCap: 5,
     });
-    // An unmarked version never takes them.
-    const unmarked = await save(market.id, { baseVersion: 2, m15Rules: false });
-    expect(detail(unmarked).liquidity.history.map((row) => row.trialCap)).toEqual([null, 5, null]);
-    expect(detail(unmarked).liquidity.history.map((row) => row.supplyCaps)).toEqual([
-      null,
-      { increaseQty: 20, decreaseQty: 100 },
-      null,
-    ]);
+    // The same five values take a new version once a standard cap has moved.
+    await setReleaseSetting(t.db, {
+      adminId: editor.id,
+      key: trialCap,
+      status: 'approved',
+      value: 4,
+    });
+    const second = await save(market.id, { baseVersion: 1 });
+    expect(second.statusCode, second.body).toBe(200);
+    expect(detail(second).liquidity.history.map((row) => row.trialCap)).toEqual([4, 5]);
     const audit = await t.db
       .select()
       .from(schema.adminActions)
@@ -445,13 +373,23 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
             beforeVersion: 1,
             afterVersion: 2,
             settings,
-            m15Rules: true,
             supplyCaps: { increaseQty: 20, decreaseQty: 100 },
-            trialCap: 5,
+            trialCap: 4,
           },
         }),
       ]),
     );
+    // Reviewed and opened, the market keeps the version it was approved with.
+    const submitted = await submit(market.id);
+    expect(submitted.statusCode).toBe(200);
+    await prepareMarketMakerOpening(t.db, market.id);
+    const approved = await approve(detail(submitted));
+    expect(approved.statusCode, approved.body).toBe(200);
+    await openAsWorker(t.db, market.id);
+    expect(detail(await get(market.id))).toMatchObject({
+      status: 'open',
+      liquidity: { openedVersion: 2, current: { version: 2, trialCap: 4 } },
+    });
   });
 
   it('serializes competing first saves so exactly one version and audit survive', async () => {
@@ -479,7 +417,6 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
     ['budgetCoin', 10000],
     ['b', 0],
     ['b', 1e308],
-    ['levels', 0],
     ['quantity', 1.5],
     ['safetyTicks', -1],
   ])('rejects invalid %s without a version or audit', async (key, value) => {
@@ -527,9 +464,10 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
     });
     expect((await approve(detail(submitted), editor)).statusCode).toBe(400);
     await prepareMarketMakerOpening(t.db, market.id);
-    const opened = await approve(detail(await get(market.id)), editor);
-    expect(opened.statusCode).toBe(200);
-    expect(detail(opened)).toMatchObject({
+    const approved = await approve(detail(await get(market.id)), editor);
+    expect(approved.statusCode).toBe(200);
+    await openAsWorker(t.db, market.id);
+    expect(detail(await get(market.id))).toMatchObject({
       status: 'open',
       liquidity: { openedVersion: 2, current: { version: 2, b: 200 } },
     });
@@ -603,24 +541,6 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
       status: 'draft',
       liquidity: { current: { version: 3, b: 175 }, openedVersion: null },
     });
-  });
-
-  it('rechecks the liquidity gate when approving a legacy review without settings', async () => {
-    const { market } = await createMarketInReview(t.db, {
-      createdBy: creator.id,
-      withoutLiquidity: true,
-    });
-    const before = detail(await get(market.id));
-    const response = await approve(before);
-    expect(response.statusCode).toBe(422);
-    expect(error(response)).toMatchObject({
-      code: 'OPEN_ITEMS_MISSING',
-      details: [{ path: ['liquidity'], message: 'required' }],
-    });
-    const after = detail(await get(market.id));
-    expect(after.status).toBe('review');
-    expect(after.review.pending).toEqual(before.review.pending);
-    expect(after.liquidity).toEqual({ current: null, openedVersion: null, history: [] });
   });
 
   it('serializes a setting edit with review submission without changing the submitted version later', async () => {

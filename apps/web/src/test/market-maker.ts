@@ -1,5 +1,16 @@
 import type { AdminMarketMaker } from '@/lib/api';
 
+/** A bot in ordinary operation: nothing special to say about it. */
+export const idleOperation: AdminMarketMaker['operation'] = {
+  state: null,
+  fault: null,
+  trialRequired: false,
+  trialCapLocked: false,
+  incidentKey: null,
+  protection: null,
+  trial: null,
+};
+
 /** Explicit test readings; no production value is chosen by this fixture. */
 export const marketMaker: AdminMarketMaker = {
   controlWindowOpen: true,
@@ -10,16 +21,22 @@ export const marketMaker: AdminMarketMaker = {
     budgetCoin: '1000',
     maxLossCoin: '500',
     b: 100,
-    levels: 3,
     quantity: 10,
     safetyTicks: 1,
-    m15Rules: false,
-    supplyCaps: null,
-    trialCap: null,
+    preset: {
+      id: '00000000-0000-4000-8000-000000000427',
+      version: 1,
+      name: '표준',
+      deviated: false,
+    },
+    supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+    trialCap: 5,
     reason: '비공개 설정 근거',
     createdAt: '2026-11-10T01:00:00.000Z',
     createdBy: { id: 'admin-a', nickname: '관리자' },
   },
+  operation: idleOperation,
+  operationAsOf: '2026-11-10T01:10:00.000Z',
   openedVersion: 1,
   runtime: {
     desiredEnabled: true,
@@ -36,12 +53,7 @@ export const marketMaker: AdminMarketMaker = {
     consecutiveFailures: 0,
     updatedAt: '2026-11-10T01:10:00.000Z',
   },
-  stageSettings: {
-    status: 'ready',
-    reduceAtBp: { key: 'market_maker.reduce_at_bp', status: 'test', value: 7000 },
-    haltAtBp: { key: 'market_maker.halt_at_bp', status: 'test', value: 9000 },
-    reduceRatioBp: { key: 'market_maker.reduce_ratio_bp', status: 'test', value: 5000 },
-  },
+  settings: { status: 'ready', keys: [] },
   readiness: { blockers: [] },
   recall: { status: 'not_due' },
   recallAttempt: null,

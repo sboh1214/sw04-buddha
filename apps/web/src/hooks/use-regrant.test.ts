@@ -252,6 +252,28 @@ describe('a press of 재지급 신청', () => {
     queryClient.clear();
   });
 
+  it('reads what a grant would have moved again after an unknown outcome', async () => {
+    const queryClient = getQueryClient();
+    vi.spyOn(api, 'POST')
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockResolvedValueOnce(refused(500, 'INTERNAL'))
+      .mockResolvedValueOnce(refused(403, 'FORBIDDEN'));
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const { observer } = press(queryClient, fakeStorage());
+    for (const reads of [3, 3, 0]) {
+      invalidate.mockClear();
+      await expect(observer.mutate({ expectedAccountId: ACCOUNT })).rejects.toBeDefined();
+      expect(invalidate.mock.calls.map(([filters]) => filters)).toEqual(
+        [
+          { queryKey: ME_QUERY_KEY, exact: true },
+          { queryKey: regrantStatusKey(ACCOUNT), exact: true },
+          { queryKey: LEDGER_QUERY_KEY },
+        ].slice(0, reads),
+      );
+    }
+    queryClient.clear();
+  });
+
   it('puts REGRANT_NOT_ALLOWED’s status in place of the one read before, spends the id and reads the balance again', async () => {
     const queryClient = getQueryClient();
     const storage = fakeStorage();

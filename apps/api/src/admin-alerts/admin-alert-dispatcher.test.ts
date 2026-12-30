@@ -6,9 +6,9 @@ import { ADMIN_ALERT_TIMING } from '@buddha/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DB } from '../infra/db/db.provider.js';
 import { MAILER } from '../mail/mail.provider.js';
+import { ReleaseSettingsService } from '../release-settings/release-settings.service.js';
 import { SMS_SENDER } from '../sms/sms-sender.js';
 import { AdminAlertDispatcher } from './admin-alert-dispatcher.js';
-import { ADMIN_ALERT_OUTBOUND } from './admin-alert-outbound.js';
 
 const sweep = vi.hoisted(() => vi.fn<typeof DbModule.processDraftReviewAlerts>());
 vi.mock('@buddha/db', async (original) => ({
@@ -20,8 +20,7 @@ const interval = ADMIN_ALERT_TIMING.dispatchIntervalMs;
 const empty = { sent: 0, notSent: 0, deferred: 0, retried: 0, failed: 0, unconfirmed: 0 };
 
 async function setup(nodeEnv: 'test' | 'production') {
-  // No database or external sender is used. Exercise the real lifecycle
-  // callbacks with production's outbound switch turned off.
+  // No database, setting or external sender is used: the real lifecycle callbacks alone.
   const db = {};
   const module = await Test.createTestingModule({
     providers: [
@@ -29,7 +28,7 @@ async function setup(nodeEnv: 'test' | 'production') {
       { provide: DB, useValue: db },
       { provide: SMS_SENDER, useValue: {} },
       { provide: MAILER, useValue: {} },
-      { provide: ADMIN_ALERT_OUTBOUND, useValue: false },
+      { provide: ReleaseSettingsService, useValue: {} },
       { provide: ConfigService, useValue: new ConfigService({ NODE_ENV: nodeEnv }) },
     ],
   }).compile();

@@ -29,9 +29,8 @@ export function writingRestrictionOf(
 /**
  * The account restriction in force on the account (계정 제한, #139, ADR-0085), or null — read as the
  * writing restriction is (`writingRestrictionOf`): the member's account restrictions not cancelled
- * whose end is still to come by the database clock, 무기한 over any term, else the latest end. Each
- * came into force by another admin's approval (ADR-0056 decision 1-7, migration 0042); nothing runs
- * when one ends (#57-12 «기간제는 끝나면 저절로 풀리고»).
+ * whose end is still to come by the database clock, 무기한 over any term, else the latest end. Nothing
+ * runs when one ends (#57-12 «기간제는 끝나면 저절로 풀리고»).
  */
 export function accountRestrictionOf(
   executor: Executor,
@@ -74,9 +73,8 @@ async function standingRestrictionOf(
  * item's new value (#37-9), a market proposal (#77) and 탈퇴 (#140, ADR-0069 decision 4) — or null:
  * of the writing (#185) and the account restriction (#139) in force, the one the member waits for
  * longer, 무기한 over any term. Both ending together (both 무기한, or one instant), the account
- * restriction is named: the heavier of the two, and the one only another admin's approval lifts
- * (ADR-0085 7-6). Both are read in the caller's transaction and statement order — after the lock
- * that makes the answer hold (the caller's).
+ * restriction is named: the heavier of the two (ADR-0085 7-6). Both are read in the caller's
+ * transaction and statement order — after the lock that makes the answer hold (the caller's).
  */
 export async function restrictionInForce(
   executor: Executor,
@@ -123,8 +121,8 @@ export async function assertNotWritingRestricted(
  * Refuses what both restrictions refuse while either stands (RESTRICTED with the one that ends
  * later, `restrictionInForce`): #77's market proposal (ADR-0069 decision 4 #77 «계정 제한과 작성 제한
  * 중에는 낼 수 없다») and #140's 탈퇴 (decision 4 #140 «작성 제한·계정 제한이 끝날 때까지 막는다») call
- * it in their transaction after locking the account's profile row (an operator's writing
- * restriction and an approved account restriction lock it FOR UPDATE before they are written, so
+ * it in their transaction after locking the account's profile row (an operator's writing or
+ * account restriction locks it FOR UPDATE before it is written, so
  * the answer holds until the caller commits): the proposal through
  * `ProposalRestrictions.assertMayPropose`, after taking that row FOR KEY SHARE (ADR-0085 결과 5),
  * and the closure in `AccountClosureService`, which holds it FOR UPDATE. The public profile items
@@ -143,7 +141,7 @@ export async function assertNotRestricted(executor: Executor, userId: string): P
  * order writes nothing and is never matched:
  *
  * 1. The account's profile row, held FOR KEY SHARE until the order commits — the lock
- *    `assertWriter` takes for a post: an approved account restriction locks that row FOR UPDATE
+ *    `assertWriter` takes for a post: an account restriction locks that row FOR UPDATE
  *    before it is written (AccountRestrictionService), so an order in flight commits before the
  *    restriction and one that comes after reads it. Taken first, so every lock order is the
  *    profile's and then the order's. (The intake reads the same row FOR SHARE with its role
@@ -153,7 +151,7 @@ export async function assertNotRestricted(executor: Executor, userId: string): P
  *    readable and untouched (N02 §9).
  *
  * ADR-0107 결정 4 (#119 row) decided #57-13's order part: new orders, sells of a holding included,
- * are refused here; resting orders are cancelled at the restriction's approval as 계정 제한
+ * are refused here; resting orders are cancelled with the restriction as 계정 제한
  * (AccountRestrictionService, #178 — those in a market held for a ledger failure at its
  * recovery); the limited re-grant is #74 (M12). Nothing here cancels or changes an order, and the
  * owner's own cancel (`POST /me/orders/:id/cancel`) does not ask this: it only gives back a lock.
@@ -182,7 +180,8 @@ export async function assertCanTrade(tx: Tx, userId: string): Promise<void> {
  *    or warning takes them in (no deadlock with an edit of the item it names).
  * 2. The onboarding (#57-8), which OnboardedGuard checked before the body was read, held to the
  *    commit here. The 운영 마켓메이커 account (#115) has no profile and so no step done: refused
- *    here (ONBOARDING_REQUIRED), and the database refuses its rows (migration 0059).
+ *    here (ONBOARDING_REQUIRED), and the database refuses its rows
+ *    (`refuse_operating_account_rows`).
  * 3. The writing restriction (#185, ADR-0069 decision 2 #45-12: «글·댓글 쓰기와 자기 글·댓글 수정»):
  *    RESTRICTED with its end. Deleting one's own, likes and reports never come here — they stay
  *    open under it. An account restriction is not asked (#57-12: community writing stays open).

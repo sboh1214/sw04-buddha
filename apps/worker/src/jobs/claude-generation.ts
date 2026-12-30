@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import {
+  claimClaudeRetry,
+  claudeCallsStopped,
   clockTimestamp,
   enqueueAdminAlert,
   enqueueGenerationFailure,
@@ -11,7 +14,9 @@ import {
   lockArticleApprovals,
   lockSemanticSettlement,
   planIssueDraft,
+  readArticleReceipt,
   reserveIssueDraft,
+  settleClaudeOutage,
   finishIssueDraft,
   draftSlotAvailable,
   type DraftObservation,
@@ -26,16 +31,12 @@ import {
   RELEASE_SETTINGS,
   type ClaudeGenerationJobData,
 } from '@buddha/shared';
-import { and, eq, gte, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, lt, sql } from 'drizzle-orm';
 import * as z from 'zod';
 import {
   ARTICLE_PROMPT_VERSION,
-  callClaude,
   classificationSchema,
-  CLAUDE_MAX_OUTPUT_TOKENS,
-  CLAUDE_PROMPT_VERSION,
   DRAFT_PROMPT_VERSION,
-  isValidClaudeRequest,
   prepareArticleClassification,
   prepareSemanticValidation,
   prepareIssueDraft,
@@ -44,9 +45,10 @@ import {
   prepareWeeklyPlan,
   type ClassificationInput,
   type ClassificationResult,
+  type ClaudeKind,
   type ClaudeModel,
   type ClaudeReply,
-  type ClaudeRequest,
+  type PreparedRequest,
 } from './claude-provider.js';
 
 export type { ClassificationInput } from './claude-provider.js';
@@ -54,7 +56,14 @@ export type { ClassificationInput } from './claude-provider.js';
 const runs = schema.claudeRuns;
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Status = typeof runs.$inferSelect.status;
-type Options = { apiKey?: string | undefined; fake: boolean };
+type Options = {
+  apiKey?: string | undefined;
+  fake: boolean;
+  /** Aborts an unanswered call and refuses new ones once the worker can wait no longer. */
+  signal?: AbortSignal | undefined;
+  /** Whether an outage already keeps others waiting, whose turn to try again comes first. */
+  behind?: () => boolean;
+};
 // One approval for the article and one per candidate, even when a feed occurs twice.
 const articleTaskSchema = z
   .object({ article: classificationSchema, approvalIds: z.array(z.uuid()) })
@@ -63,10 +72,18 @@ const articleTaskSchema = z
 type ArticleTask = (
   z.infer<typeof articleTaskSchema> | { article: null; approvalIds: readonly [] }
 ) & {
+  itemId: string;
   active: (() => boolean) | undefined;
   urgentRequest: boolean;
 };
-type RunResult = { runId: string; status: Status; classification?: ClassificationResult };
+type RunInput = { runId: string; kind: ClaudeKind; trigger: 'manual' | 'scheduled' };
+type RunResult = {
+  runId: string;
+  status: Status;
+  classification?: ClassificationResult;
+  /** Of a refused draft: whether a cap is used up, rather than too small for this one. */
+  exhausted?: boolean;
+};
 type DraftTask = { observation: DraftObservation; active: () => boolean; urgentRequest: boolean };
 const deferred = { status: 'deferred' } as const;
 type Deferred = typeof deferred & { scope?: DraftDeferral };
@@ -87,6 +104,15 @@ export function claudeCostUsdE7(model: ClaudeModel, inputTokens: number, outputT
   return BigInt(inputTokens) * input + BigInt(outputTokens) * output;
 }
 
+// Articles arrive all day. Past this part of the daily cap the cheap model sorts them, so that
+// drafts, reviews and the weekly plan still find money left.
+export const CLASSIFICATION_DAILY_PERCENT = 60n;
+
+/** Whether one more Opus classification stays within the share of a daily cap kept for them. */
+export function classificationFitsShare(spent: bigint, needed: bigint, dailyCap: bigint) {
+  return (spent + needed) * 100n <= dailyCap * CLASSIFICATION_DAILY_PERCENT;
+}
+
 // Budget belongs to the KST date of admission, even if the answer arrives after midnight.
 // Seoul has no DST. Exclude future periods when settling a previous period's call.
 export function claudePeriods(at: Date) {
@@ -102,15 +128,18 @@ export function claudePeriods(at: Date) {
 
 type Budget = { at: Date; fake: boolean; daily: bigint | null; monthly: bigint | null };
 
+// What a run counts for: its settled cost, else everything it reserved.
+const spend = sql`coalesce(${runs.costUsdE7}, ${runs.reservedUsdE7})`;
+
 async function lockBudget(tx: Tx) {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:claude-spend'), 0)`);
 }
 
-// Admission and settlement hold the same short lock. An unanswered request must never become
-// "free" through a timeout, a lost Redis acknowledgement or a worker dying after COMMIT.
-async function checkBudget(tx: Tx, budget: Budget, needed: bigint) {
+// The caps that `needed` more would break. Admission and settlement hold the same short lock. An
+// unanswered request must never become "free" through a timeout, a lost Redis acknowledgement or
+// a worker dying after COMMIT.
+async function brokenCaps(tx: Tx, budget: Budget, needed: bigint) {
   const { day, month, startDay, endDay, startMonth, endMonth } = claudePeriods(budget.at);
-  const spend = sql`coalesce(${runs.costUsdE7}, ${runs.reservedUsdE7})`;
   const [total] = await tx
     .select({
       daily: sql<string>`coalesce(sum(${spend}) filter (where ${runs.startedAt} >= ${startDay.toISOString()}::timestamptz
@@ -126,18 +155,26 @@ async function checkBudget(tx: Tx, budget: Budget, needed: bigint) {
         sql`${runs.reservedUsdE7} > 0`,
       ),
     );
-  let blocked = false;
-  for (const [period, key] of [
-    ['daily', day],
-    ['monthly', month],
-  ] as const) {
+  return (
+    [
+      ['daily', day],
+      ['monthly', month],
+    ] as const
+  ).flatMap(([period, key]) => {
     const spent = BigInt(total![period]);
     const limit = budget[period];
-    if (limit === null) continue; // An admin cleared this cap during the call.
-    // Reserve the worst case before dispatch. At settlement signal an exact hit immediately.
-    if (spent < limit && spent + needed <= limit) continue;
-    blocked = true;
-    const reason = spent >= limit ? 'reached' : 'insufficient_headroom';
+    // An admin can clear a cap during the call. Reserve the worst case before dispatch, and at
+    // settlement signal an exact hit immediately.
+    if (limit === null || (spent < limit && spent + needed <= limit)) return [];
+    const reason = spent >= limit ? ('reached' as const) : ('insufficient_headroom' as const);
+    return [{ period, key, limit, reason }];
+  });
+}
+
+type BrokenCaps = Awaited<ReturnType<typeof brokenCaps>>;
+
+async function alertBudget(tx: Tx, budget: Budget, broken: BrokenCaps) {
+  for (const { period, key, limit, reason } of broken) {
     await enqueueAdminAlert(tx, {
       type: 'claude_budget_limit',
       // A declined reservation must not mask a later hit or a new limit in the same period.
@@ -161,35 +198,77 @@ async function checkBudget(tx: Tx, budget: Budget, needed: bigint) {
       ...(budget.fake ? { recipients: [] } : {}),
     });
   }
-  return blocked;
+}
+
+// A refused draft leaves a run without its issue, so a second one would say nothing new. The
+// refusals of a day share one until another draft starts, however many scans try.
+async function refusedDraft(tx: Tx, { at, fake }: Budget) {
+  const [latest] = await tx
+    .select({ runId: runs.id, status: runs.status })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.fake, fake),
+        eq(runs.kind, 'draft'),
+        gte(runs.startedAt, claudePeriods(at).startDay),
+      ),
+    )
+    .orderBy(desc(runs.startedAt), desc(runs.id))
+    .limit(1);
+  return latest?.status === 'budget_blocked' ? latest : undefined;
+}
+
+async function classificationSpend(tx: Tx, { at, fake }: Budget) {
+  const { startDay, endDay } = claudePeriods(at);
+  const [total] = await tx
+    .select({ spent: sql<string>`coalesce(sum(${spend}), 0)::text` })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.fake, fake),
+        eq(runs.kind, 'classification'),
+        gte(runs.startedAt, startDay),
+        lt(runs.startedAt, endDay),
+        sql`${runs.reservedUsdE7} > 0`,
+      ),
+    );
+  return BigInt(total!.spent);
 }
 
 async function admit(
   tx: Tx,
-  input: ClaudeGenerationJobData,
+  input: RunInput,
   options: Options,
   task?: ArticleTask,
   drafting?: DraftTask,
 ): Promise<
-  | { status: Status }
+  | Omit<RunResult, 'classification'>
   | Deferred
   | {
       model: ClaudeModel;
       semantic: boolean;
-      send: (options: Options) => Promise<ClaudeReply>;
+      send: PreparedRequest['send'];
       budget: Budget;
     }
 > {
   // A slot can expire while queued for the spend or source locks. Leave the
-  // stable article ID unclaimed so the next scan can submit a fresh body.
+  // article without a receipt so the next scan can submit a fresh body.
   const inactive = () => task?.active?.() === false || drafting?.active() === false;
   await lockBudget(tx);
   if (inactive()) return deferred;
-  const [previous] = await tx
-    .select({ status: runs.status })
-    .from(runs)
-    .where(eq(runs.id, input.runId));
-  if (previous) return { status: previous.status };
+  // An article keeps its latest receipt until that allows another attempt. Every other job
+  // runs once under its own id.
+  const receipt = task && (await readArticleReceipt(tx, task.itemId));
+  if (receipt && !receipt.retry) return { runId: receipt.id, status: receipt.status };
+  if (!task) {
+    const [previous] = await tx
+      .select({ status: runs.status })
+      .from(runs)
+      .where(eq(runs.id, input.runId));
+    if (previous) return { runId: input.runId, status: previous.status };
+  }
+  // Leave the run unclaimed, so a retry or a new request can still use it.
+  if (options.signal?.aborted) throw new Error('generation_stopping');
   let plan: DraftPlan | null = null;
   if (drafting) {
     const result = await planIssueDraft(tx, drafting.observation, options.fake);
@@ -209,13 +288,13 @@ async function admit(
     [enabled, model, dailyUsd, monthlyUsd],
   );
   const configured = selected?.status === 'approved' ? model.schema.parse(selected.value) : null;
-  const chosen = configured && input.kind !== 'classification' ? 'claude-opus-5-5' : configured;
+  let chosen = configured && input.kind !== 'classification' ? 'claude-opus-5-5' : configured;
   const semantic = input.kind === 'validation' && input.trigger === 'manual';
   const base = {
     id: input.runId,
     kind: input.kind,
     trigger: input.trigger,
-    model: chosen,
+    itemId: task?.itemId ?? null,
     fake: options.fake,
     promptVersion:
       input.kind === 'weekly'
@@ -223,27 +302,28 @@ async function admit(
         : drafting
           ? DRAFT_PROMPT_VERSION +
             (drafting.urgentRequest || plan?.urgent ? URGENT_DRAFT_VERSION_SUFFIX : '')
-          : semantic
+          : input.kind === 'validation'
             ? SEMANTIC_PROMPT_VERSION
-            : task === undefined
-              ? CLAUDE_PROMPT_VERSION
-              : ARTICLE_PROMPT_VERSION,
+            : ARTICLE_PROMPT_VERSION,
     startedAt: at,
   };
   async function skip(
     status: Extract<Status, 'disabled' | 'no_categories' | 'invalid_input' | 'budget_blocked'>,
   ) {
     if (inactive()) return deferred;
-    await tx
-      .insert(runs)
-      .values({ ...base, status, reservedUsdE7: 0n, costUsdE7: 0n, finishedAt: at });
-    return { status };
+    await tx.insert(runs).values({
+      ...base,
+      model: chosen,
+      status,
+      reservedUsdE7: 0n,
+      costUsdE7: 0n,
+      finishedAt: at,
+    });
+    return { runId: input.runId, status };
   }
-  // A generic queue message has neither a fresh body nor a grant. It
-  // cannot spend money on a category-only call disguised as a draft.
-  if (input.kind === 'draft' && !drafting) return skip('invalid_input');
-  if (input.kind === 'weekly' && !weekly) return skip('invalid_input');
-  if (weekly && !weekly.settingsComplete) return skip('disabled');
+  // A generic queue message has neither a fresh body nor a grant, so it can
+  // never spend money on a classification or a draft.
+  if (!task && !drafting && !weekly && !semantic) return skip('invalid_input');
   if (
     !(options.fake || options.apiKey?.trim()) ||
     on?.status !== 'approved' ||
@@ -260,37 +340,36 @@ async function admit(
   // through reservation, never across the provider call.
   if (
     task?.article === null ||
-    (task && !(await lockArticleApprovals(tx, task.approvalIds, input.runId)))
+    (task && !(await lockArticleApprovals(tx, task.approvalIds, task.itemId)))
   )
     return skip('invalid_input');
   if (inactive()) return deferred;
 
-  let send: ((options: Options) => Promise<ClaudeReply>) | null;
+  let request: PreparedRequest | null;
+  // Only a classification can use either model, so only it is prepared again.
+  let classify: ((sorter: ClaudeModel) => PreparedRequest | null) | null = null;
   if (weekly) {
     const { categories, firstDate, through, themes, events } = weekly;
     if (!categories.length) return skip('no_categories');
-    send = prepareWeeklyPlan({ categories, firstDate, through, themes, events });
+    request = prepareWeeklyPlan({ categories, firstDate, through, themes, events });
   } else if (plan) {
-    send = prepareIssueDraft(plan.categories, plan.evidence);
-  } else if (semantic) {
-    // A manual validation is never a category job. Recheck consent and the
-    // stored version under the market lock, held only through reservation.
-    const vetted = await loadSemanticInput(tx, input.runId);
-    send = vetted && prepareSemanticValidation(vetted);
-  } else {
+    request = prepareIssueDraft(plan, plan.evidence);
+  } else if (task) {
+    const { article } = task;
     const categories = (await readAutoGenerationCategories(tx)).map(({ id, slug }) => ({
       id,
       slug,
     }));
     if (!categories.length) return skip('no_categories');
-    const request: ClaudeRequest = { kind: input.kind, model: chosen, categories };
-    send = task
-      ? prepareArticleClassification(request, task.article)
-      : isValidClaudeRequest(request)
-        ? (options: Options) => callClaude(request, options)
-        : null;
+    classify = (sorter) => prepareArticleClassification({ model: sorter, categories }, article);
+    request = classify(chosen);
+  } else {
+    // A manual validation is never a category job. Recheck consent and the
+    // stored version under the market lock, held only through reservation.
+    const vetted = await loadSemanticInput(tx, input.runId);
+    request = vetted && prepareSemanticValidation(vetted);
   }
-  if (!send) return drafting ? { ...deferred, scope: 'observation' } : skip('invalid_input');
+  if (!request) return drafting ? { ...deferred, scope: 'observation' } : skip('invalid_input');
 
   const budget: Budget = {
     // A market or source lock may have put admission in the next KST day.
@@ -299,21 +378,50 @@ async function admit(
     daily: centsToUnits(day.value),
     monthly: centsToUnits(month.value),
   };
-  // The tokenizer is the provider's. Bound usage by its context window, not a local estimate.
-  const reservedUsdE7 = claudeCostUsdE7(chosen, 1_000_000, CLAUDE_MAX_OUTPUT_TOKENS);
+  // During an outage no scheduled call starts. A check or a plan that an admin asks for still
+  // may, so a repaired key can be tried at once. The weekly plan stays unclaimed for a later day.
+  const scheduled = input.trigger === 'scheduled';
+  if (scheduled && (await claudeCallsStopped(tx, budget.at, options.fake, options.behind?.())))
+    return stopScan;
+  // The tokenizer is the provider's, so reserve the most this request can be charged.
+  let reservedUsdE7 = claudeCostUsdE7(chosen, request.maxInputTokens, request.maxOutputTokens);
+  if (classify && chosen === 'claude-opus-5-5') {
+    // Sort with the cheap model past the share of the day, and when only that still fits.
+    const spent = await classificationSpend(tx, budget);
+    if (
+      !classificationFitsShare(spent, reservedUsdE7, centsToUnits(day.value)) ||
+      (await brokenCaps(tx, budget, reservedUsdE7)).length
+    ) {
+      chosen = 'claude-haiku-5-5';
+      request = classify(chosen);
+      if (!request) return skip('invalid_input');
+      reservedUsdE7 = claudeCostUsdE7(chosen, request.maxInputTokens, request.maxOutputTokens);
+    }
+  }
   if (plan && !(await draftSlotAvailable(tx, budget.at, options.fake))) return stopScan;
-  if (await checkBudget(tx, budget, reservedUsdE7)) return skip('budget_blocked');
+  const broken = await brokenCaps(tx, budget, reservedUsdE7);
+  await alertBudget(tx, budget, broken);
+  if (broken.length) {
+    // An article that waits for money keeps the receipt that says so.
+    if (receipt?.status === 'budget_blocked') return { runId: receipt.id, status: receipt.status };
+    if (!plan) return skip('budget_blocked');
+    const refusal = (await refusedDraft(tx, budget)) ?? (await skip('budget_blocked'));
+    if (refusal.status === 'deferred') return refusal;
+    return { ...refusal, exhausted: broken.some(({ reason }) => reason === 'reached') };
+  }
   if (inactive()) return deferred;
+  if (scheduled) await claimClaudeRetry(tx, budget.at, options.fake);
   await tx.insert(runs).values({
     ...base,
-    trigger: plan?.reservation.retryOf ? 'manual' : base.trigger,
+    model: chosen,
+    trigger: plan?.requested ? 'manual' : base.trigger,
     startedAt: budget.at,
     status: 'running',
     reservedUsdE7,
   });
   if (plan) await reserveIssueDraft(tx, input.runId, plan);
   if (weekly) await recordSeriesPlanInputs(tx, input.runId, weekly.approvalIds);
-  return { model: chosen, semantic, send, budget };
+  return { model: chosen, semantic, send: request.send, budget };
 }
 
 /** One logical run per UUID, across all worker replicas. Redis sees only an id and a status. */
@@ -321,16 +429,16 @@ export async function runClaudeGeneration(
   db: Db,
   input: ClaudeGenerationJobData,
   options: Options,
-): Promise<{ runId: string; status: Status }> {
+): Promise<{ runId: string; status: ArticleResult['status'] }> {
   const { runId, status } = await run(db, input, options);
   return { runId, status };
 }
 
-/** Only the collector supplies this separately approved, in-memory task. Replayed run IDs
- * return their prior status without reconstructing any suggestions from persisted data. */
+/** Only the collector supplies this separately approved, in-memory task. An article that already
+ * has its receipt returns that one, without reconstructing any suggestions from persisted data. */
 export function runArticleClassification(
   db: Db,
-  runId: string,
+  itemId: string,
   options: Options,
   article: ClassificationInput,
   approvalIds: readonly string[],
@@ -341,10 +449,12 @@ export function runArticleClassification(
   const snapshot = articleTaskSchema.safeParse({ article, approvalIds }).data;
   const task: ArticleTask = {
     ...(snapshot ?? { article: null, approvalIds: [] }),
+    itemId,
     active,
     urgentRequest,
   };
-  return run(db, { runId, kind: 'classification', trigger: 'scheduled' }, options, task);
+  const input = { runId: randomUUID(), kind: 'classification', trigger: 'scheduled' } as const;
+  return run(db, input, options, task);
 }
 
 // Like classification, this path exists only for an in-memory feed observation.
@@ -365,23 +475,9 @@ export function runIssueDraft(
   return run(db, { runId, kind: 'draft', trigger: 'scheduled' }, options, undefined, drafting);
 }
 
-function run(db: Db, input: ClaudeGenerationJobData, options: Options): Promise<RunResult>;
-function run(
-  db: Db,
-  input: ClaudeGenerationJobData,
-  options: Options,
-  task: undefined,
-  drafting: DraftTask,
-): Promise<ArticleResult>;
-function run(
-  db: Db,
-  input: ClaudeGenerationJobData,
-  options: Options,
-  task: ArticleTask,
-): Promise<ArticleResult>;
 async function run(
   db: Db,
-  input: ClaudeGenerationJobData,
+  input: RunInput,
   options: Options,
   task?: ArticleTask,
   drafting?: DraftTask,
@@ -397,11 +493,12 @@ async function run(
   try {
     reply = await send(options);
   } catch {
-    reply = { status: 'provider_error' };
+    reply = { status: 'provider_error', failure: 'network' };
   }
   const usage =
     reply.status === 'provider_error'
-      ? {}
+      ? // Null is an unknown cost, which counts as the whole reservation.
+        { failure: reply.failure, costUsdE7: reply.unbilled ? 0n : null }
       : {
           inputTokens: reply.inputTokens,
           outputTokens: reply.outputTokens,
@@ -426,22 +523,21 @@ async function run(
   await db.transaction(async (tx) => {
     await lockBudget(tx);
     if (semantic) await lockSemanticSettlement(tx, runId);
+    // Recovery may have given this run up as abandoned before the answer came.
+    const [current] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, runId));
+    if (current?.status !== 'running') {
+      status = 'provider_error';
+      return;
+    }
     if (kind === 'weekly' && reply.status === 'succeeded') {
       if (reply.ideas?.length) await saveSeriesIdeas(tx, runId, reply.ideas);
       else status = 'invalid_response';
     }
     if (drafting) {
-      const [current] = await tx
-        .select({ status: runs.status })
-        .from(runs)
-        .where(eq(runs.id, runId));
-      if (current?.status !== 'running') {
-        status = 'provider_error';
-        return;
-      }
       const saved = await finishIssueDraft(tx, runId, candidate);
       if (!saved && status === 'succeeded') status = 'invalid_response';
     }
+    const finishedAt = await clockTimestamp(tx);
     await tx
       .update(runs)
       .set({
@@ -449,27 +545,49 @@ async function run(
         ...matches,
         status,
         ...(status === 'invalid_response' && { result: null }),
-        finishedAt: await clockTimestamp(tx),
+        finishedAt,
       })
       .where(eq(runs.id, runId));
+    const scheduled = trigger === 'scheduled';
+    const outage = await settleClaudeOutage(tx, {
+      fake: budget.fake,
+      startedAt: budget.at,
+      finishedAt,
+      failure: reply.status === 'provider_error' ? reply.failure : null,
+      scheduled,
+    });
     // The charge belongs to the original period. Other work may have been admitted under a
     // new cap while the provider was answering, so alert against the current approved caps.
     const { dailyUsd, monthlyUsd } = CLAUDE_GENERATION_SETTINGS;
     const [day, month] = await getReleaseSettings(tx, RELEASE_SETTINGS, [dailyUsd, monthlyUsd]);
-    await checkBudget(
-      tx,
-      {
-        at: budget.at,
-        fake: budget.fake,
-        daily: day?.status === 'approved' ? centsToUnits(day.value) : null,
-        monthly: month?.status === 'approved' ? centsToUnits(month.value) : null,
-      },
-      0n,
-    );
-    if (!budget.fake && (status === 'provider_error' || status === 'invalid_response')) {
+    const nowBudget = {
+      at: budget.at,
+      fake: budget.fake,
+      daily: day?.status === 'approved' ? centsToUnits(day.value) : null,
+      monthly: month?.status === 'approved' ? centsToUnits(month.value) : null,
+    };
+    const broken = await brokenCaps(tx, nowBudget, 0n);
+    if (broken.length > 0) {
+      // A savepoint, so that a failed alert undoes neither the paid result nor its cost. The next
+      // call over the cap writes the same alert.
+      try {
+        await tx.transaction((savepoint) => alertBudget(savepoint, nowBudget, broken));
+      } catch {
+        // Never log an exception containing recipient data.
+        console.warn('Claude budget alert could not be recorded');
+      }
+    }
+    // The one alert of an outage stands for all the articles and drafts that wait for its end.
+    // A weekly plan has had its only call.
+    const covered = outage && scheduled && kind !== 'weekly' && status === 'provider_error';
+    if (
+      !budget.fake &&
+      !covered &&
+      (status === 'provider_error' || status === 'invalid_response')
+    ) {
       const failureReason =
-        reply.status === 'invalid_response' && reply.refused === true
-          ? 'refusal'
+        reply.status === 'invalid_response'
+          ? reply.reason
           : drafting && candidate && reply.status === 'succeeded'
             ? 'draft_rejected'
             : undefined;

@@ -1,6 +1,6 @@
 import {
-  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING as cap,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS as observation,
+  marketMakerSignalFactsSchema,
 } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,6 +35,7 @@ import {
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { damageActualCoinForTest } from './test/ledger.js';
+import { testProtectionSignal } from './test/market-maker.js';
 import { openOrderIntake, passMarketClose, placeTestOrder, tradeOnce } from './test/orders.js';
 
 describe.skipIf(!hasTestDb())('maker incident outbox (#450)', () => {
@@ -51,7 +52,7 @@ describe.skipIf(!hasTestDb())('maker incident outbox (#450)', () => {
     adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     await openOrderIntake(t.db, { adminId });
   });
-  const open = async (m15Rules = true) => (await createOpenedMarket(t.db, { m15Rules })).market.id;
+  const open = async () => (await createOpenedMarket(t.db)).market.id;
   const alerts = () => t.db.select().from(adminAlerts);
   const entries = () =>
     t.db.select().from(events).where(eq(events.state, 'protected')).orderBy(events.id);
@@ -77,7 +78,7 @@ describe.skipIf(!hasTestDb())('maker incident outbox (#450)', () => {
     marketId,
     controlGeneration: 1n,
     liquidityVersion: 1,
-    reason: 'cumulative_risk' as const,
+    signal: testProtectionSignal('cumulative_risk'),
   });
   const protect = (marketId: string) =>
     t.db.transaction((tx) => enterMarketMakerProtection(tx, signal(marketId)));
@@ -92,7 +93,12 @@ describe.skipIf(!hasTestDb())('maker incident outbox (#450)', () => {
         expect.objectContaining({
           type: 'market_maker_protection',
           eventKey: `market:${marketId}:protection:${eventId}`,
-          params: { marketId, eventId, reason: entry.reason },
+          params: {
+            marketId,
+            eventId,
+            reason: entry.reason,
+            ...marketMakerSignalFactsSchema.parse(entry.signal),
+          },
         }),
       );
     }
@@ -117,49 +123,49 @@ describe.skipIf(!hasTestDb())('maker incident outbox (#450)', () => {
     await checkProtection(marketId, ['cumulative_risk']);
   });
 
-  it.each(['trial_exhausted', 'trial_timeout'])(
-    'only re-alerts when the trial returns to protection for %s',
-    async (reason) => {
-      const set = (key: string, value: number) =>
-        setReleaseSetting(t.db, { adminId, key, value, status: 'test' });
-      await set(cap.key, 5);
-      await set(observation.minQty.key, 10);
-      await set(observation.windowSeconds.key, 1);
-      if (reason === 'trial_timeout') await set(observation.biasBp.key, 4000);
-      const marketId = await open();
-      const member = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
-      const risk = await readMarketMakerRiskSnapshot(t.db, marketId);
-      if (risk.kind !== 'ready') throw new Error(risk.reason);
-      await protect(marketId);
-      const metrics = await t.db.transaction((tx) => readMarketMakerMetrics(tx, marketId), {
-        isolationLevel: 'repeatable read',
-        accessMode: 'read only',
-      });
-      await t.db.transaction((tx) =>
-        approveMarketMakerTrial(tx, {
-          marketId,
-          adminId,
-          baseVersion: 1,
-          baseControlGeneration: '1',
-          incidentKey: metrics!.operation!.incidentKey!,
-          reason: '자산과 신호 재확인',
-        }),
-      );
-      await tradeOnce(t.db, marketId, { yesOwner: risk.ownerId, noOwner: member, qty: 5 });
-      if (reason === 'trial_exhausted') {
-        await tradeOnce(t.db, marketId, { yesOwner: member, noOwner: risk.ownerId, qty: 5 });
-        await set(observation.biasBp.key, 4000);
-      } else {
-        await t.db.execute(
-          sql`SELECT pg_sleep_until(deadline) FROM market_maker_trial_observations`,
-        );
-      }
-      await checkProtection(marketId, ['cumulative_risk']);
-      expect(await checkMarketMakerTrial(t.db, marketId)).not.toBeNull();
-      expect(await checkMarketMakerTrial(t.db, marketId)).toBeNull();
-      await checkProtection(marketId, ['cumulative_risk', reason]);
-    },
-  );
+  it('re-alerts once with the trial’s own figures when it returns to protection', async () => {
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: observation.windowSeconds.key,
+      value: 1,
+      status: 'test',
+    });
+    const marketId = await open();
+    const member = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
+    const risk = await readMarketMakerRiskSnapshot(t.db, marketId);
+    if (risk.kind !== 'ready') throw new Error(risk.reason);
+    await protect(marketId);
+    const metrics = await t.db.transaction((tx) => readMarketMakerMetrics(tx, marketId), {
+      isolationLevel: 'repeatable read',
+      accessMode: 'read only',
+    });
+    await t.db.transaction((tx) =>
+      approveMarketMakerTrial(tx, {
+        marketId,
+        adminId,
+        baseVersion: 1,
+        baseControlGeneration: '1',
+        incidentKey: metrics!.operation.incidentKey!,
+        reason: '자산과 신호 재확인',
+      }),
+    );
+    await tradeOnce(t.db, marketId, { yesOwner: risk.ownerId, noOwner: member, qty: 5 });
+    await t.db.execute(sql`SELECT pg_sleep_until(deadline) FROM market_maker_trial_observations`);
+    await checkProtection(marketId, ['cumulative_risk']);
+    expect(await checkMarketMakerTrial(t.db, marketId)).not.toBeNull();
+    expect(await checkMarketMakerTrial(t.db, marketId)).toBeNull();
+    await checkProtection(marketId, ['cumulative_risk', 'trial_timeout']);
+    expect((await entries())[1]!.signal).toMatchObject({
+      kind: 'trial',
+      windowSeconds: 1,
+      totalQty: '5',
+      netQty: '5',
+      biasBp: 10_000,
+      minQty: 10,
+      limitBp: 4_000,
+      capQty: 5,
+    });
+  });
 
   async function context(marketId: string) {
     const runtime = (await readMarketMakerRuntime(t.db, marketId))!;
@@ -298,7 +304,9 @@ describe.skipIf(!hasTestDb())('maker incident outbox (#450)', () => {
     const retry = await context(marketId);
     await fail(retry);
     await checkFaults(marketId, [[first.run.id, 'execution_failed']]);
-    await t.db.transaction((tx) => recordMarketMakerRun(tx, { ...retry, outcome: 'ready' }));
+    await t.db.transaction((tx) =>
+      recordMarketMakerRun(tx, { ...retry, outcome: 'ready', configVersion: 1 }),
+    );
     expect(await fail(retry, true)).toMatchObject({ stale: true });
     await t.db.transaction((tx) => requestMarketMakerRefresh(tx, marketId));
     const fresh = await context(marketId);
@@ -313,7 +321,7 @@ describe.skipIf(!hasTestDb())('maker incident outbox (#450)', () => {
     ]);
   });
   it('ignores ordinary waits, ambiguous commit replies and rolled back failures', async () => {
-    const marketId = await open(false);
+    const marketId = await open();
     const attempt = await context(marketId);
     for (const reason of ['ledger_hold', 'loss_budget', 'intake_closed']) {
       const waiting = await t.db.transaction((tx) =>

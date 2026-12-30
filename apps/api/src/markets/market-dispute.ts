@@ -40,7 +40,6 @@ const MESSAGES: Readonly<Record<DisputeNotAllowedReason, string>> = {
   duplicate: 'The account has disputed this judgement version already',
   decided: 'The dispute is decided',
   retracted: 'The dispute is retracted',
-  registrant: 'The registrant of the judgement does not decide its disputes',
   own: 'An admin does not decide a dispute they submitted',
 };
 

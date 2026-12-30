@@ -29,6 +29,7 @@ const bookKey = marketBookKey(id);
 const fillsKey = marketFillsKey(id);
 const book = (qty: number, asOf = ts): OrderBook => ({
   marketId: id,
+  readStartedAt: asOf,
   asOf,
   marketRejectReason: qty ? null : 'closed',
   contracts: (['YES', 'NO'] as const).map((outcome) => ({
@@ -84,7 +85,7 @@ describe('live public books and fills (#431)', () => {
     vi.useRealTimers();
   });
 
-  it('accepts only public fields for the same market and accepts legacy signals', () => {
+  it('accepts only public fields for the same market, and a signal without a snapshot', () => {
     const raw = book(3);
     const contracts = raw.contracts.map((contract) => ({
       ...contract,
@@ -266,33 +267,6 @@ describe('live public books and fills (#431)', () => {
     expect(observer.getCurrentResult().data).toEqual(windowBook(7, 50, 60));
   });
 
-  it('accepts a fresh legacy resync but rejects a legacy response overtaken by a socket', async () => {
-    const first = pending<OrderBook>();
-    const recovery = pending<OrderBook>();
-    const old = book(1);
-    delete old.asOf;
-    const paused = { ...old, marketRejectReason: 'paused' as const, contracts: book(0).contracts };
-    const queryFn = vi
-      .fn()
-      .mockReturnValueOnce(first.promise)
-      .mockReturnValueOnce(recovery.promise)
-      .mockResolvedValueOnce(old);
-    const observer = new QueryObserver(client, { queryKey: bookKey, queryFn });
-    cleanups.push(observer.subscribe(() => undefined));
-    const reading = observer.refetch({ cancelRefetch: false });
-    applyBookSnapshot(client, timed(4, 2, 3));
-    first.resolve(old);
-    await reading;
-    expect(client.getQueryData(bookKey)).toEqual(windowBook(4, 2, 3));
-    expect(queryFn).toHaveBeenCalledTimes(2);
-    recovery.resolve(paused);
-    await observer.refetch({ cancelRefetch: false });
-    expect(client.getQueryData(bookKey)).toEqual(paused);
-    await restartQueries(client, bookKey);
-    expect(client.getQueryData(bookKey)).toEqual(old);
-    expect(queryFn).toHaveBeenCalledTimes(3);
-  });
-
   it.each(['paused', 'scheduled'] as const)(
     'recovers the latest book when a delayed %s row finally opens',
     async (status) => {
@@ -418,10 +392,8 @@ describe('live public books and fills (#431)', () => {
     expect(queryFn).toHaveBeenCalledTimes(2);
   });
 
-  it('orders a pending read against an equal socket delivery even with no cached timestamp', async () => {
-    const legacy = book(1);
-    delete legacy.asOf;
-    client.setQueryData(bookKey, legacy);
+  it('orders a pending read against an equal socket delivery', async () => {
+    client.setQueryData(bookKey, windowBook(1, 1, 6));
     const first = pending<OrderBook>();
     const queryFn = vi.fn(() => first.promise);
     const observer = new QueryObserver(client, { queryKey: bookKey, queryFn });
@@ -430,7 +402,7 @@ describe('live public books and fills (#431)', () => {
     applyBookSnapshot(client, timed(1, 4, 5));
     first.resolve(windowBook(2, 2, 3));
     await started;
-    expect(client.getQueryData(bookKey)).toEqual(legacy);
+    expect(client.getQueryData(bookKey)).toEqual(windowBook(1, 1, 6));
     expect(queryFn).toHaveBeenCalledTimes(1);
   });
 

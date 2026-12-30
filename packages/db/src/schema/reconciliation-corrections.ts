@@ -86,7 +86,6 @@ export const reconciliationCorrections = pgTable(
       'reconciliation_corrections_amount_check',
       sql`${t.amountCoin}>0 AND ${t.balanceBeforeCoin}>=0 AND ${t.balanceAfterCoin}>=0 AND ${t.ledgerBeforeCoin}>=0 AND ${t.ledgerAfterCoin}>=0 AND ${t.lockedCoin}>=0`,
     ),
-    check('reconciliation_corrections_admin_check', sql`${t.requestedBy}<>${t.approvedBy}`),
     check(
       'reconciliation_corrections_user_reason_check',
       sql`(${t.userId} IS NULL AND ${t.userReason} IS NULL) OR (${t.userId} IS NOT NULL AND ${t.userReason} IS NOT NULL AND length(btrim(${t.userReason})) BETWEEN 1 AND 500)`,

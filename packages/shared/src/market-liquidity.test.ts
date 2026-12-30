@@ -13,7 +13,6 @@ const settings = {
   budgetCoin: '10000',
   maxLossCoin: '5000',
   b: 100,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
 };
@@ -25,7 +24,6 @@ describe('explicit market liquidity settings (#72)', () => {
         budgetCoin: String(MAX_COIN_AMOUNT),
         maxLossCoin: String(MAX_COIN_AMOUNT),
         b: 0.25,
-        levels: Number.MAX_SAFE_INTEGER,
         quantity: ORDER_QTY_MAX,
         safetyTicks: Number.MAX_SAFE_INTEGER,
       }),
@@ -62,9 +60,6 @@ describe('explicit market liquidity settings (#72)', () => {
     },
   );
   it.each([
-    { levels: 0 },
-    { levels: 1.5 },
-    { levels: Number.MAX_SAFE_INTEGER + 1 },
     { quantity: 0 },
     { quantity: ORDER_QTY_MAX + 1 },
     { quantity: 1.5 },
@@ -90,14 +85,11 @@ describe('explicit market liquidity settings (#72)', () => {
     const { baseVersion: _base, ...missing } = body;
     expect(setMarketLiquidityBodySchema.safeParse(missing).success).toBe(false);
     expect(setMarketLiquidityBodySchema.safeParse({ ...body, reason: ' ' }).success).toBe(false);
-    // #420. Trial supply is captured from the server's standard at save time.
-    expect(
-      setMarketLiquidityBodySchema.safeParse({ ...body, m15Rules: true, trialCap: 5 }).success,
-    ).toBe(false);
+    // #420. The caps come from the preset at save time.
+    expect(setMarketLiquidityBodySchema.safeParse({ ...body, trialCap: 5 }).success).toBe(false);
     expect(
       setMarketLiquidityBodySchema.safeParse({
         ...body,
-        m15Rules: true,
         settings: { ...settings, trialCap: 5 },
       }).success,
     ).toBe(false);
@@ -154,17 +146,17 @@ describe('immutable liquidity presets (#427)', () => {
         false,
       );
   });
-  it('recognises volume, sensitivity and mixed edits including future allocation and removing caps', () => {
+  it('recognises volume, sensitivity and mixed edits including the future allocation and the caps', () => {
     expect(liquidityPresetChangedGroup(values, { ...values })).toBe('unchanged');
     expect(liquidityPresetChangedGroup(values, { ...values, b: 10 })).toBe('sensitivity');
     for (const update of [
       { budgetCoin: '20000' },
       { maxLossCoin: '4999' },
       { quantity: 9 },
-      { supplyCaps: null },
-      { trialCap: null },
+      { supplyCaps: { increaseQty: 19, decreaseQty: 100 } },
+      { supplyCaps: { increaseQty: 20, decreaseQty: 99 } },
+      { trialCap: 4 },
       { safetyTicks: 2 },
-      { levels: 4 },
     ]) {
       expect(liquidityPresetChangedGroup(values, { ...values, ...update })).toBe('volume');
       expect(liquidityPresetChangedGroup(values, { ...values, ...update, b: 10 })).toBe('mixed');
@@ -191,7 +183,7 @@ describe('immutable liquidity presets (#427)', () => {
       expect(changeLiquidityPresetBodySchema.safeParse({ ...create, name }).success).toBe(false);
   });
 
-  it('keeps price, M15 activation, ambiguous names and incomplete custom values out of the contract', () => {
+  it('keeps price, ambiguous names and incomplete custom values out of the contract', () => {
     for (const name of ['표준', '   ', '테스트\n다음', '가'.repeat(65), '가\u202e나'])
       expect(changeLiquidityPresetBodySchema.safeParse({ ...create, name }).success).toBe(false);
     for (const patch of [
@@ -201,10 +193,12 @@ describe('immutable liquidity presets (#427)', () => {
       { maxLossCoin: '10001' },
       { b: null },
       { supplyCaps: { increaseQty: 5 } },
+      { supplyCaps: null },
       { trialCap: 0 },
+      { trialCap: null },
       { price: 50 },
       { initialProbability: 0.5 },
-      { m15Rules: true },
+      { levels: 5 },
     ]) {
       expect(
         changeLiquidityPresetBodySchema.safeParse({ ...create, settings: { ...values, ...patch } })

@@ -35,7 +35,6 @@ describe.skipIf(!hasTestDb())('source incident scan (#450)', () => {
       .insert(allowedSources)
       .values({
         kind: 'official',
-        method: 'rss',
         domain: 'example.go.kr',
         name: 'private source name',
         feedUrl: 'https://example.go.kr/' + path,
@@ -58,6 +57,7 @@ describe.skipIf(!hasTestDb())('source incident scan (#450)', () => {
         sourceName: 'private source name',
         sourceId,
         title: 'sensitive',
+        titleFingerprint: 'b'.repeat(64),
         excerpt: 'private text',
         url,
         canonicalUrl: url,

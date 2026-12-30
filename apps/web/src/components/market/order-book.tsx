@@ -228,6 +228,7 @@ export function OrderBookView({
                     type="button"
                     size="sm"
                     minW="14"
+                    minH={{ base: '44px', md: '9' }}
                     colorPalette={key}
                     variant={choice === outcome ? 'solid' : 'outline'}
                     aria-pressed={choice === outcome}
@@ -458,6 +459,8 @@ export function OrderBookRow({
 }: OrderBookRowProps) {
   const name = bookSideName(side);
   const price = formatPricePerContract(priceCoin * 100);
+  // What a press does: an ask is bought at its price, a bid sold at its.
+  const action = side === 'asks' ? copy.marketBookPickAsk : copy.marketBookPickBid;
   return (
     <Table.Row
       position="relative"
@@ -480,8 +483,8 @@ export function OrderBookRow({
             outlineOffset: '2px',
           }}
           _after={{ content: '""', position: 'absolute', inset: '0' }}
-          aria-label={`${outcome} ${name} ${price} ${copy.marketBookLimitAction}`}
-          onClick={(event) => onPrice?.(outcome, priceCoin, event.currentTarget)}
+          aria-label={`${outcome} ${name} ${price} ${action}`}
+          onClick={(event) => onPrice?.(outcome, side, priceCoin, event.currentTarget)}
         >
           {price}
         </chakra.button>

@@ -4,18 +4,22 @@
  * issues that use them registered (the start grant, #70; the lead-close gap, #22; the retention
  * periods, #184), checked at the end. Covers
  * register → list → get → change → change log, the reason and value rules (text jsonb cannot hold
- * included), the refusal of a change to the current state, the undecided filter, the admin-only
- * surface and that a change and its record commit together. Skips when TEST_* are unset.
+ * included), the refusal of a change to the current state and of a stale one, the launch values in
+ * one action, the undecided filter, the admin-only surface and that a change and its record commit
+ * together. Skips when TEST_* are unset.
  */
 import {
   findLedgerAccount,
   lockMarket,
+  lockReleaseSettings,
   readLiveBook,
   readMarketMakerRuntime,
+  requestMarketMakerRefresh,
   runMarketMakerCycle,
   schema,
 } from '@buddha/db';
 import {
+  applyTestControl,
   checkOrderInvariants,
   completeOnboarding,
   createMarket,
@@ -25,9 +29,12 @@ import {
   damageActualCoinForTest,
   openOrderIntake,
   placeTestOrder,
+  setBotQuoteTiming,
   setReleaseSetting,
+  setSupplyCapStandards,
 } from '@buddha/db/test';
 import {
+  ADMIN_ALERT_OUTBOUND_SETTING,
   BOT_ORDER_TTL_SECONDS_SETTING,
   BOT_ORDER_RENEW_SECONDS_SETTING,
   RECALC_BATCH_MS_SETTING,
@@ -45,7 +52,6 @@ import {
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
-  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
   MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
   MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
@@ -70,12 +76,11 @@ import {
   RETENTION_PERIOD_MAX_DAYS,
   RETENTION_PERIOD_SETTINGS,
   START_COIN_SETTING,
+  awaitsLaunchValue,
   defineReleaseSetting,
   defineReleaseSettings,
   type ReleaseSetting,
   type ReleaseSettingChange,
-  type ReleaseSettingChangeRequestWrite,
-  type ReleaseSettingChangeResult,
 } from '@buddha/shared';
 import { asc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -92,20 +97,13 @@ import { ReleaseSettingsService } from './release-settings.service.js';
 const jsonHeaders = { origin: 'http://localhost:3000', 'content-type': 'application/json' };
 const BASE = '/api/v1/admin/release-settings';
 
-/**
- * The test items are observation values (#331): one admin changes them at once, save the move to
- * 승인됨 — a request another admin approves (`approvedChange`). The two-admin paths of the shipped
- * items are release-setting-approvals.controller.test's.
- */
-const OBSERVATION = { group: 'observation' } as const;
-
 const hours = defineReleaseSetting({
   key: 'test.period_hours',
   label: '시험 기간',
   unit: '시간',
   description: '시험용 항목: 정수 시간',
   schema: z.number().int().min(1).max(720),
-  approval: OBSERVATION,
+  launch: 48,
 });
 const window = defineReleaseSetting({
   key: 'test.window',
@@ -113,7 +111,6 @@ const window = defineReleaseSetting({
   unit: null,
   description: '시험용 항목: 객체 값',
   schema: z.object({ from: z.number().int(), to: z.number().int() }).strict(),
-  approval: OBSERVATION,
 });
 /** A string value: one that reads as JSON text (`"24"`) must come back as that string. */
 const code = defineReleaseSetting({
@@ -122,7 +119,6 @@ const code = defineReleaseSetting({
   unit: null,
   description: '시험용 항목: 문자열 값',
   schema: z.string().min(1).max(20),
-  approval: OBSERVATION,
 });
 /** A value with keys of the admin's choosing: names to whole numbers. */
 const limits = defineReleaseSetting({
@@ -131,7 +127,6 @@ const limits = defineReleaseSetting({
   unit: null,
   description: '시험용 항목: 이름별 정수',
   schema: z.record(z.string(), z.number().int()),
-  approval: OBSERVATION,
 });
 /**
  * Broken on purpose: its schema answers JSON null, which the type of a definition forbids and the
@@ -143,7 +138,6 @@ const broken = defineReleaseSetting({
   unit: null,
   description: '시험용 항목: 기록 뒤 쓰기가 실패한다',
   schema: z.number().transform(() => null) as unknown as z.ZodType<number>,
-  approval: OBSERVATION,
 });
 
 /** U+0000: PostgreSQL's jsonb cannot hold it. */
@@ -157,10 +151,8 @@ type ChangePage = { data: ReleaseSettingChange[]; meta: { nextCursor: string | n
 describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
   let t: TestApp;
   let admin: TestUser;
-  let approver: TestUser;
   let member: TestUser;
   let adminNickname: string;
-  let approverNickname: string;
 
   beforeAll(async () => {
     t = await createTestApp({
@@ -184,64 +176,42 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
     adminNickname = profile!.nickname!;
     // The guard caches roles for 60 s (PLAN 10.5); the promotion above happened behind it.
     await t.app.get(AdminGuard).invalidate(admin.id);
-    // The other admin, who approves a change to 승인됨 (#331).
-    approver = await signUpTestUser(t);
-    const [other] = await t.db
-      .update(schema.profiles)
-      .set({ role: 'admin' })
-      .where(eq(schema.profiles.userId, approver.id))
-      .returning();
-    await completeOnboarding(t.db, { userId: approver.id });
-    approverNickname = other!.nickname!;
-    await t.app.get(AdminGuard).invalidate(approver.id);
   });
 
   const get = (url: string, cookie = admin.cookie) =>
     t.app.inject({ method: 'GET', url, headers: { cookie } });
-  // A change names the admin on screen (ADR-0092): `who`'s own account unless the payload names
-  // another.
-  const patch = (key: string, payload: Record<string, unknown>, who: TestUser = admin) =>
+  /** The item's revision, as the screen shows it. */
+  const revision = async (key: string) =>
+    (await service().list()).find((item) => item.key === key)?.revision ?? 'unset';
+  // A change names the admin on screen (ADR-0092) and the revision there: `who`'s own account and
+  // the current one unless the payload names others.
+  const patch = async (key: string, payload: Record<string, unknown>, who: TestUser = admin) =>
     t.app.inject({
       method: 'PATCH',
       url: `${BASE}/${key}`,
       headers: { ...jsonHeaders, cookie: who.cookie },
-      payload: { expectedAccountId: who.id, ...payload },
+      payload: {
+        expectedAccountId: who.id,
+        expectedRevision: await revision(key),
+        ...payload,
+      },
+    });
+  /** `출시 값 한 번에 적용` by `who`, over the items an admin sees waiting unless named. */
+  const applyLaunch = async (payload: Record<string, unknown> = {}, who: TestUser = admin) =>
+    t.app.inject({
+      method: 'POST',
+      url: `${BASE}/launch-values`,
+      headers: { ...jsonHeaders, cookie: who.cookie },
+      payload: { expectedAccountId: who.id, reason: '출시 값 적용', ...payload },
     });
 
   const data = <T>(res: { json: <U>() => U }) => res.json<{ data: T }>().data;
   const errorOf = (res: { json: <U>() => U }) => res.json<ErrorBody>().error;
   const service = () => t.app.get(ReleaseSettingsService);
-  /** The item a one-admin change answers (`applied`). */
-  const applied = (res: { json: <U>() => U }) => {
-    const result = data<ReleaseSettingChangeResult>(res);
-    expect(result.outcome).toBe('applied');
-    return result.setting;
-  };
-
-  /**
-   * A change to 승인됨 (#331, 331-6): `admin` asks, `approver` approves with a reason. Answers the
-   * approval and the item as it then is.
-   */
-  async function approvedChange(key: string, payload: Record<string, unknown>) {
-    const requested = await patch(key, payload);
-    expect(requested.statusCode, requested.body).toBe(200);
-    const result = data<ReleaseSettingChangeResult>(requested);
-    expect(result.outcome).toBe('requested');
-    const res = await t.app.inject({
-      method: 'POST',
-      url: `${BASE}/change-requests/${result.request!.id}/approve`,
-      headers: { ...jsonHeaders, cookie: approver.cookie },
-      payload: { reason: '승인 확인', expectedAccountId: approver.id },
-    });
-    expect(res.statusCode, res.body).toBe(200);
-    // An approval always answers with its item (only a dropped key has none, and is NOT_FOUND).
-    return { res, setting: data<ReleaseSettingChangeRequestWrite>(res).setting! };
-  }
-
   async function settingRows() {
     return t.db.select().from(schema.releaseSettings).orderBy(asc(schema.releaseSettings.key));
   }
-  /** The change records (the requests' own records are release-setting-approvals' to read). */
+  /** The change records. */
   async function records() {
     return t.db
       .select()
@@ -271,9 +241,11 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
       value: null,
       updatedAt: null,
       updatedBy: null,
-      approval: OBSERVATION,
-      pendingRequest: null,
+      revision: 'unset',
+      holdsMakerStop: false,
+      launchValue: 48,
     });
+    expect(items.slice(1).map((item) => item.launchValue)).toEqual([null, null, null, null]);
     // What the admin screen can tell the value's shape from.
     expect(valueSchema).toMatchObject({ type: 'integer', minimum: 1, maximum: 720 });
     expect(items[1]).toMatchObject({ unit: null, valueSchema: { type: 'object' } });
@@ -282,7 +254,7 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
   it('changes an item with a reason: the row, its record and the answer agree', async () => {
     const res = await patch(hours.key, { status: 'test', value: 48, reason: '  내부 시험  ' });
     expect(res.statusCode).toBe(200);
-    const item = applied(res);
+    const item = data<ReleaseSetting>(res);
     expect(item).toMatchObject({
       key: hours.key,
       status: 'test',
@@ -304,17 +276,15 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
         before: { status: 'undecided', value: null },
         after: { status: 'test', value: 48 },
         reason: '내부 시험',
-        path: 'one_admin',
-        basis: 'observation',
       },
     });
     // One instant for both: the record says when the value it describes took effect.
     expect(record!.createdAt.getTime()).toBe(row!.updatedAt.getTime());
 
     // The next change records the previous state as its `before`, and back to undecided too.
-    await approvedChange(hours.key, { status: 'approved', value: 72, reason: '승인' });
+    await patch(hours.key, { status: 'approved', value: 72, reason: '승인' });
     const back = await patch(hours.key, { status: 'undecided', reason: '재검토' });
-    expect(applied(back)).toMatchObject({ status: 'undecided', value: null });
+    expect(data<ReleaseSetting>(back)).toMatchObject({ status: 'undecided', value: null });
     expect((await records()).map((r) => r.payload)).toEqual([
       expect.anything(),
       expect.objectContaining({
@@ -357,7 +327,7 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
   it('keeps a string value that reads as JSON text a string, everywhere it is read', async () => {
     for (const value of ['24', 'null', '"x"', '{}']) {
       const res = await patch(code.key, { status: 'test', value, reason: '문자열' });
-      expect(applied(res).value).toBe(value);
+      expect(data<ReleaseSetting>(res).value).toBe(value);
       expect(await service().get(code)).toEqual({ key: code.key, status: 'test', value });
       const listed = data<ReleaseSetting[]>(await get(`${BASE}?status=test`));
       expect(listed.map((item) => item.value)).toEqual([value]);
@@ -421,7 +391,7 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
     const value = { '😀': 1, 'a\u0001': 2 };
     const res = await patch(limits.key, { status: 'test', value, reason: '😀\u001f사유' });
     expect(res.statusCode).toBe(200);
-    expect(applied(res).value).toEqual(value);
+    expect(data<ReleaseSetting>(res).value).toEqual(value);
     expect(await records()).toMatchObject([
       { payload: { after: { status: 'test', value }, reason: '😀\u001f사유' } },
     ]);
@@ -475,23 +445,171 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
     expect(await records()).toEqual(before.records);
 
     // A new status with the same value, or a new value of the same type, is a change.
-    await approvedChange(hours.key, { status: 'approved', value: 24, reason: '승인' });
+    expect(
+      (await patch(hours.key, { status: 'approved', value: 24, reason: '승인' })).statusCode,
+    ).toBe(200);
     expect(
       (await patch(code.key, { status: 'test', value: '25', reason: '바꿈' })).statusCode,
     ).toBe(200);
     expect(await records()).toHaveLength(before.records.length + 2);
   });
 
-  it('refuses the second of two identical concurrent changes: it found the first done', async () => {
-    const body = { status: 'test', value: 10, reason: '동시' };
-    const answers = await Promise.all([patch(hours.key, body), patch(hours.key, body)]);
-    expect(answers.map((res) => res.statusCode).sort()).toEqual([200, 400]);
-    const refused = answers.find((res) => res.statusCode === 400)!;
-    expect(errorOf(refused).details).toEqual([
-      { path: [], message: RELEASE_SETTING_UNCHANGED_MESSAGE },
-    ]);
-    expect(await records()).toHaveLength(1);
-    expect(await settingRows()).toMatchObject([{ status: 'test', value: 10 }]);
+  it('commits one of two concurrent changes of one revision, refusing the other as stale', async () => {
+    for (const [key, value] of [
+      [hours.key, 10],
+      [hours.key, 20],
+    ] as const) {
+      const expectedRevision = await revision(key);
+      const before = (await records()).length;
+      const body = { status: 'test', value, reason: '동시', expectedRevision };
+      const answers = await Promise.all([patch(key, body), patch(key, body)]);
+      expect(answers.map((res) => res.statusCode).sort()).toEqual([200, 409]);
+      expect(errorOf(answers.find((res) => res.statusCode === 409)!)).toMatchObject({
+        code: 'RELEASE_SETTING_NOT_ALLOWED',
+        details: { reason: 'stale' },
+      });
+      expect(await records()).toHaveLength(before + 1);
+      expect(await settingRows()).toMatchObject([{ status: 'test', value }]);
+    }
+  });
+
+  it('refuses a change from an older revision, and one that names none', async () => {
+    const first = data<ReleaseSetting>(
+      await patch(hours.key, { status: 'test', value: 24, reason: '시험' }),
+    );
+    await patch(hours.key, { status: 'test', value: 36, reason: '다른 화면' });
+    const before = { rows: await settingRows(), records: await records() };
+    for (const expectedRevision of [first.revision, 'unset']) {
+      const stale = await patch(hours.key, {
+        status: 'approved',
+        value: 48,
+        reason: '이전 화면',
+        expectedRevision,
+      });
+      expect(stale.statusCode, stale.body).toBe(409);
+      expect(errorOf(stale)).toMatchObject({
+        code: 'RELEASE_SETTING_NOT_ALLOWED',
+        details: { reason: 'stale' },
+      });
+    }
+    const unnamed = await patch(hours.key, {
+      status: 'approved',
+      value: 48,
+      reason: '개정 없음',
+      expectedRevision: undefined,
+    });
+    expect(unnamed.statusCode, unnamed.body).toBe(400);
+    expect(errorOf(unnamed).details?.map((detail) => detail.path)).toEqual([['expectedRevision']]);
+    expect({ rows: await settingRows(), records: await records() }).toEqual(before);
+  });
+
+  describe('출시 값 한 번에 적용', () => {
+    it('sets every undecided item that has a launch value, and nothing else', async () => {
+      const waiting = [{ key: hours.key, expectedRevision: 'unset', expectedValue: 48 }];
+      const res = await applyLaunch({ settings: waiting });
+      expect(res.statusCode, res.body).toBe(200);
+      const items = data<ReleaseSetting[]>(res);
+      expect(items.map((item) => [item.key, item.status, item.value])).toEqual([
+        [hours.key, 'approved', 48],
+        [window.key, 'undecided', null],
+        [code.key, 'undecided', null],
+        [limits.key, 'undecided', null],
+        [broken.key, 'undecided', null],
+      ]);
+      expect(await records()).toMatchObject([
+        {
+          adminId: admin.id,
+          targetId: hours.key,
+          payload: {
+            key: hours.key,
+            before: { status: 'undecided', value: null },
+            after: { status: 'approved', value: 48 },
+            reason: '출시 값 적용',
+          },
+        },
+      ]);
+      // The second click finds nothing waiting: the list it names is not the one there is.
+      const again = await applyLaunch({ settings: waiting });
+      expect(again.statusCode, again.body).toBe(409);
+      expect(errorOf(again)).toMatchObject({ details: { reason: 'stale' } });
+      expect(await records()).toHaveLength(1);
+    });
+
+    it('refuses a list that is not the one waiting, writing nothing', async () => {
+      // Decided since, whatever the status: the admin's own value stays.
+      await patch(hours.key, { status: 'proposal', value: 5, reason: '제안' });
+      const decided = await revision(hours.key);
+      const refusals = async (settings: Record<string, unknown>[]) => {
+        const res = await applyLaunch({ settings });
+        expect(res.statusCode, res.body).toBe(409);
+        expect(errorOf(res)).toMatchObject({
+          code: 'RELEASE_SETTING_NOT_ALLOWED',
+          details: { reason: 'stale' },
+        });
+      };
+      await refusals([{ key: hours.key, expectedRevision: decided, expectedValue: 48 }]);
+      await patch(hours.key, { status: 'undecided', reason: '다시 미정' });
+      const cleared = await revision(hours.key);
+      const before = { rows: await settingRows(), records: await records() };
+      // An older revision, an item with no launch value, an unknown one.
+      await refusals([{ key: hours.key, expectedRevision: decided, expectedValue: 48 }]);
+      await refusals([{ key: hours.key, expectedRevision: 'unset', expectedValue: 48 }]);
+      await refusals([{ key: window.key, expectedRevision: 'unset', expectedValue: null }]);
+      await refusals([
+        { key: hours.key, expectedRevision: cleared, expectedValue: 48 },
+        { key: 'test.unknown', expectedRevision: 'unset', expectedValue: 1 },
+      ]);
+      expect({ rows: await settingRows(), records: await records() }).toEqual(before);
+      // Back to 미정 and at the revision on screen, it is one that waits.
+      const res = await applyLaunch({
+        settings: [{ key: hours.key, expectedRevision: cleared, expectedValue: 48 }],
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(await settingRows()).toMatchObject([{ status: 'approved', value: 48 }]);
+    });
+
+    it('sets them once when two admins apply them together', async () => {
+      const other = await signUpTestUser(t);
+      await t.db
+        .update(schema.profiles)
+        .set({ role: 'admin' })
+        .where(eq(schema.profiles.userId, other.id));
+      await completeOnboarding(t.db, { userId: other.id });
+      await t.app.get(AdminGuard).invalidate(other.id);
+      const settings = [{ key: hours.key, expectedRevision: 'unset', expectedValue: 48 }];
+      const answers = await Promise.all([
+        applyLaunch({ settings }),
+        applyLaunch({ settings }, other),
+      ]);
+      expect(answers.map((res) => res.statusCode).sort()).toEqual([200, 409]);
+      expect(await records()).toHaveLength(1);
+    });
+
+    it('takes a reason, a list without a repeat and the account on screen', async () => {
+      const settings = [{ key: hours.key, expectedRevision: 'unset', expectedValue: 48 }];
+      for (const [payload, path] of [
+        [{ settings, reason: ' ' }, ['reason']],
+        [{ settings: [] }, ['settings']],
+        [{ settings: [...settings, ...settings] }, ['settings']],
+        [
+          { settings: [{ key: hours.key, expectedValue: 48 }] },
+          ['settings', 0, 'expectedRevision'],
+        ],
+        [
+          { settings: [{ key: hours.key, expectedRevision: 'unset' }] },
+          ['settings', 0, 'expectedValue'],
+        ],
+        [{ settings, expectedAccountId: undefined }, ['expectedAccountId']],
+      ] as const) {
+        const res = await applyLaunch(payload);
+        expect(res.statusCode, res.body).toBe(400);
+        expect(errorOf(res).details?.[0]?.path).toEqual(path);
+      }
+      const other = await applyLaunch({ settings, expectedAccountId: member.id });
+      expect(other.statusCode, other.body).toBe(403);
+      expect(await settingRows()).toEqual([]);
+      expect(await records()).toEqual([]);
+    });
   });
 
   it('answers 404 for a key no item has and 400 for a malformed one', async () => {
@@ -517,11 +635,9 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
   it('pages the change records newest first, with the actor, and by key', async () => {
     await patch(hours.key, { status: 'proposal', value: 24, reason: '첫 제안' });
     await patch(window.key, { status: 'test', value: { from: 0, to: 1 }, reason: '시험값' });
-    const { setting: approved } = await approvedChange(hours.key, {
-      status: 'approved',
-      value: 24,
-      reason: '승인',
-    });
+    const approved = data<ReleaseSetting>(
+      await patch(hours.key, { status: 'approved', value: 24, reason: '승인' }),
+    );
     // A record of a key the registry no longer holds keeps its place, with no label — written
     // 1 ms after the last change, so the order below does not hang on the clock's resolution.
     await t.db.insert(schema.adminActions).values({
@@ -540,7 +656,7 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
     // Another type in the same log is not a release setting change.
     await t.db
       .insert(schema.adminActions)
-      .values({ adminId: admin.id, type: 'market_open', targetType: 'market', targetId: 'x' });
+      .values({ adminId: admin.id, type: 'market_create', targetType: 'market', targetId: 'x' });
 
     const first = await get(`${BASE}/changes?limit=2`);
     expect(first.statusCode).toBe(200);
@@ -550,21 +666,15 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
       [hours.key, '승인'],
     ]);
     expect(page1.data[0]).toMatchObject({ label: null, after: { status: 'test', value: true } });
-    const { id, createdAt, approvalId, ...latest } = page1.data[1]!;
-    // Written by the approver, with the request's reason, its requester and the approval (#331).
+    const { id, createdAt, ...latest } = page1.data[1]!;
     expect(latest).toEqual({
       key: hours.key,
       label: '시험 기간',
       before: { status: 'proposal', value: 24 },
       after: { status: 'approved', value: 24 },
       reason: '승인',
-      actor: { id: approver.id, nickname: approverNickname },
-      path: 'two_admin',
-      basis: 'approved_target',
-      requestedBy: { id: admin.id, nickname: adminNickname },
-      approvalReason: '승인 확인',
+      actor: { id: admin.id, nickname: adminNickname },
     });
-    expect(approvalId).toEqual(expect.any(String));
     const [record] = await t.db
       .select()
       .from(schema.adminActions)
@@ -583,37 +693,14 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
     expect(page2.meta.nextCursor).toBeNull();
 
     const byKey = await get(`${BASE}/changes?key=${hours.key}`);
-    expect(byKey.json<ChangePage>().data.map((c) => [c.reason, c.path])).toEqual([
-      ['승인', 'two_admin'],
-      ['첫 제안', 'one_admin'],
-    ]);
-    // A record written before #331 (or by the DB factory) has no path.
-    expect(page1.data[0]).toMatchObject({ path: null, basis: null, requestedBy: null });
+    expect(byKey.json<ChangePage>().data.map((c) => c.reason)).toEqual(['승인', '첫 제안']);
     expect((await get(`${BASE}/changes?key=Not-A-Key`)).statusCode).toBe(400);
-  });
-
-  it('serialises concurrent changes of one key: both commit, each recording the other', async () => {
-    const [a, b] = await Promise.all([
-      patch(hours.key, { status: 'test', value: 10, reason: 'A' }),
-      patch(hours.key, { status: 'test', value: 20, reason: 'B' }),
-    ]);
-    expect([a.statusCode, b.statusCode]).toEqual([200, 200]);
-    const rows = await records();
-    // Strictly later, even within one millisecond of the first: the order is the commit order.
-    expect(rows).toHaveLength(2);
-    expect(rows[1]!.createdAt.getTime()).toBeGreaterThan(rows[0]!.createdAt.getTime());
-    const payloads = rows.map((r) => r.payload as { before: unknown; after: unknown });
-    // The second to commit saw the first's value as its `before`; the row holds the second.
-    expect(payloads[0]!.before).toEqual({ status: 'undecided', value: null });
-    expect(payloads[1]!.before).toEqual(payloads[0]!.after);
-    expect((await settingRows())[0]).toMatchObject({
-      value: (payloads[1]!.after as { value: number }).value,
-    });
   });
 
   it('makes each change of a key later than the last, even when the clock has not passed it', async () => {
     // A change stored a minute ahead of the database clock: the next one is recorded 1 ms after
-    // it rather than at the clock's earlier instant (migration 0020 would refuse that UPDATE).
+    // it rather than at the clock's earlier instant (`release_settings_change_recorded` would
+    // refuse that UPDATE).
     const ahead = new Date(Date.now() + 60_000);
     const stored = { status: 'test', value: 10 } as const;
     await t.db.transaction(async (tx) => {
@@ -638,7 +725,7 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
     const res = await patch(hours.key, { status: 'test', value: 20, reason: '다음 변경' });
     expect(res.statusCode).toBe(200);
     const next = ahead.getTime() + 1;
-    expect(Date.parse(applied(res).updatedAt!)).toBe(next);
+    expect(Date.parse(data<ReleaseSetting>(res).updatedAt!)).toBe(next);
     const [, record] = await records();
     expect(record!.createdAt.getTime()).toBe(next);
     expect(record!.payload).toMatchObject({ before: stored, after: { status: 'test', value: 20 } });
@@ -662,6 +749,7 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
       ['GET', `${BASE}?status=undecided`, undefined],
       ['GET', `${BASE}/changes`, undefined],
       ['PATCH', `${BASE}/${hours.key}`, { status: 'approved', value: 72, reason: '시험' }],
+      ['POST', `${BASE}/launch-values`, { reason: '시험', settings: [] }],
     ] as const) {
       const asMember = await t.app.inject({
         method,
@@ -730,7 +818,6 @@ describe.skipIf(!hasTestInfra)('release settings (integration)', () => {
 describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
   let t: TestApp;
   let admin: TestUser;
-  let approver: TestUser;
 
   beforeAll(async () => {
     // No `releaseSettings`: the app runs what production ships (RELEASE_SETTINGS).
@@ -749,49 +836,253 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     // An admin finishes the onboarding like any account before /admin answers it (ADR-0072).
     await completeOnboarding(t.db, { userId: admin.id });
     await t.app.get(AdminGuard).invalidate(admin.id);
-    approver = await signUpTestUser(t);
-    await t.db
-      .update(schema.profiles)
-      .set({ role: 'admin' })
-      .where(eq(schema.profiles.userId, approver.id));
-    await completeOnboarding(t.db, { userId: approver.id });
-    await t.app.get(AdminGuard).invalidate(approver.id);
   });
 
-  const patchShipped = (key: string, payload: Record<string, unknown>) =>
+  const revision = async (key: string) => (await list()).find((item) => item.key === key)!.revision;
+  /** A change by `admin` at the current revision unless the payload names another. */
+  const change = async (key: string, payload: Record<string, unknown>) =>
     t.app.inject({
       method: 'PATCH',
       url: `${BASE}/${key}`,
       headers: { ...jsonHeaders, cookie: admin.cookie },
-      payload: { expectedAccountId: admin.id, ...payload },
+      payload: {
+        expectedAccountId: admin.id,
+        expectedRevision: await revision(key),
+        ...payload,
+      },
     });
-
-  const approveShipped = (requestId: string) =>
+  const list = async () => {
+    const res = await t.app.inject({ method: 'GET', url: BASE, headers: { cookie: admin.cookie } });
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json<{ data: ReleaseSetting[] }>().data;
+  };
+  /** What the dialog of `출시 값 한 번에 적용` lists and sends. */
+  const waiting = (items: ReleaseSetting[]) =>
+    items
+      .filter((item) => awaitsLaunchValue(item))
+      .map(({ key, revision, launchValue }) => ({
+        key,
+        expectedRevision: revision,
+        expectedValue: launchValue,
+      }));
+  const applyLaunch = (settings: ReturnType<typeof waiting>) =>
     t.app.inject({
       method: 'POST',
-      url: `${BASE}/change-requests/${requestId}/approve`,
-      headers: { ...jsonHeaders, cookie: approver.cookie },
-      payload: { reason: '승인 확인', expectedAccountId: approver.id },
+      url: `${BASE}/launch-values`,
+      headers: { ...jsonHeaders, cookie: admin.cookie },
+      payload: { expectedAccountId: admin.id, reason: '출시 값 적용', settings },
+    });
+  const changeRecords = () =>
+    t.db
+      .select()
+      .from(schema.adminActions)
+      .where(eq(schema.adminActions.type, 'release_setting_change'));
+
+  describe('출시 값 한 번에 적용', () => {
+    it('decides every item at its launch value with a record each, leaving the order intake closed', async () => {
+      const before = await list();
+      const settings = waiting(before);
+      // The five Claude settings are in force already and the order intake is opened on its own.
+      expect(before.filter((item) => item.launchValue === null).map((item) => item.key)).toEqual([
+        ORDER_ACCEPTING_SETTING.key,
+      ]);
+      expect(before.filter((item) => item.status !== 'undecided').map((item) => item.key)).toEqual(
+        [...Object.values(CLAUDE_GENERATION_SETTINGS), CLAUDE_DAILY_DRAFT_LIMIT].map(
+          ({ key }) => key,
+        ),
+      );
+      expect(settings).toHaveLength(before.length - 6);
+      const res = await applyLaunch(settings);
+      expect(res.statusCode, res.body).toBe(200);
+      const after = res.json<{ data: ReleaseSetting[] }>().data;
+      expect(after).toEqual(await list());
+      expect(after.filter((item) => item.status !== 'approved').map((item) => item.key)).toEqual([
+        ORDER_ACCEPTING_SETTING.key,
+      ]);
+      for (const item of after)
+        if (item.key !== ORDER_ACCEPTING_SETTING.key)
+          expect({ key: item.key, value: item.value }).toEqual({
+            key: item.key,
+            value: RELEASE_SETTINGS.get(item.key)!.launch,
+          });
+      const records = await changeRecords();
+      expect(records.map((record) => record.targetId).sort()).toEqual(
+        settings.map(({ key }) => key).sort(),
+      );
+      const [instant, ...others] = new Set(records.map((record) => record.createdAt.getTime()));
+      expect(others).toEqual([]);
+      expect(new Set(after.map((item) => item.updatedAt))).toEqual(
+        new Set([null, new Date(instant!).toISOString()]),
+      );
+      expect(new Set(records.map((record) => record.adminId))).toEqual(new Set([admin.id]));
+      // The standard liquidity values are one new version of the 표준 preset, after the empty one.
+      const versions = await t.db
+        .select()
+        .from(schema.liquidityPresetVersions)
+        .where(eq(schema.liquidityPresetVersions.name, '표준'))
+        .orderBy(schema.liquidityPresetVersions.version);
+      expect(versions).toMatchObject([
+        { version: 1, budgetCoin: null, quantity: null },
+        {
+          version: 2,
+          budgetCoin: BigInt(MARKET_LIQUIDITY_DEFAULT_SETTINGS.budgetCoin.launch!),
+          quantity: MARKET_LIQUIDITY_DEFAULT_SETTINGS.quantity.launch,
+        },
+      ]);
+      expect(await t.db.select().from(schema.approvalRequests)).toEqual([]);
+      expect((await applyLaunch(settings)).statusCode).toBe(409);
+      expect(await changeRecords()).toHaveLength(records.length);
     });
 
-  /**
-   * A change by `admin` (#331): applied at once when the item's rule lets one admin, otherwise the
-   * request `approver` approves. Answers the last response (the PATCH's when it was refused).
-   */
-  async function changeThrough(key: string, payload: Record<string, unknown>) {
-    const res = await patchShipped(key, payload);
-    if (res.statusCode !== 200) return res;
-    const result = res.json<{ data: ReleaseSettingChangeResult }>().data;
-    if (result.outcome === 'applied') return res;
-    return approveShipped(result.request!.id);
-  }
+    it('keeps an admin’s own values and signals the running bots once the batch is committed', async () => {
+      const { market } = await createOpenedMarket(t.db);
+      // The bot waits for this one, which the launch values decide.
+      const cleared = await change(MARKET_MAKER_REDUCE_RATIO_BP_SETTING.key, {
+        status: 'undecided',
+        reason: '다시 미정',
+      });
+      expect(cleared.statusCode, cleared.body).toBe(200);
+      const own = await change(START_COIN_SETTING.key, {
+        status: 'approved',
+        value: 5_000,
+        reason: '운영자 결정',
+      });
+      expect(own.statusCode, own.body).toBe(200);
+      const refresh = vi.spyOn(t.app.get(MarketJobs), 'refreshMarketMakers').mockResolvedValue();
+      const { generation } = (await readMarketMakerRuntime(t.db, market.id))!;
+      try {
+        const res = await applyLaunch(waiting(await list()));
+        expect(res.statusCode, res.body).toBe(200);
+        expect(refresh).toHaveBeenCalledExactlyOnceWith([
+          expect.objectContaining({ marketId: market.id, generation: generation + 1n }),
+        ]);
+      } finally {
+        refresh.mockRestore();
+      }
+      const items = await list();
+      expect(items.find((item) => item.key === START_COIN_SETTING.key)).toMatchObject({
+        status: 'approved',
+        value: 5_000,
+        updatedAt: own.json<{ data: ReleaseSetting }>().data.updatedAt,
+      });
+    });
 
-  it('dispatches an approved setting change to enabled M15 markets only after commit (#425)', async () => {
-    const marked = (await createOpenedMarket(t.db, { m15Rules: true })).market.id;
-    const legacy = (await createOpenedMarket(t.db, { m15Rules: false })).market.id;
+    it('sets nothing when one item was changed since the list on screen', async () => {
+      const settings = waiting(await list());
+      const own = await change(DISPUTE_WINDOW_SETTING.key, {
+        status: 'test',
+        value: 5,
+        reason: '짧은 시험',
+      });
+      expect(own.statusCode, own.body).toBe(200);
+      const res = await applyLaunch(settings);
+      expect(res.statusCode, res.body).toBe(409);
+      expect(res.json()).toMatchObject({
+        error: { code: 'RELEASE_SETTING_NOT_ALLOWED', details: { reason: 'stale' } },
+      });
+      expect(await t.db.select().from(schema.releaseSettings)).toMatchObject([
+        { key: DISPUTE_WINDOW_SETTING.key, status: 'test', value: 5 },
+      ]);
+      expect(await changeRecords()).toHaveLength(1);
+    });
+
+    it('sets nothing when a release changed one launch value since the list on screen', async () => {
+      const settings = waiting(await list());
+      const res = await applyLaunch(
+        settings.map((item) =>
+          item.key === START_COIN_SETTING.key
+            ? { ...item, expectedValue: START_COIN_SETTING.launch! + 1 }
+            : item,
+        ),
+      );
+      expect(res.statusCode, res.body).toBe(409);
+      expect(res.json()).toMatchObject({
+        error: { code: 'RELEASE_SETTING_NOT_ALLOWED', details: { reason: 'stale' } },
+      });
+      expect(await t.db.select().from(schema.releaseSettings)).toEqual([]);
+      expect(await changeRecords()).toEqual([]);
+    });
+
+    it('takes the items in the order their readers do', async () => {
+      const stages = [
+        MARKET_MAKER_HALT_AT_BP_SETTING,
+        MARKET_MAKER_REDUCE_AT_BP_SETTING,
+        MARKET_MAKER_REDUCE_RATIO_BP_SETTING,
+      ];
+      const settings = waiting(await list());
+      const read = (tx: Parameters<Parameters<typeof t.db.transaction>[0]>[0], key: string) =>
+        lockReleaseSettings(tx, [key], 'read');
+      // A bot and a market opening read in key order (`lockMarketMakerSettings`).
+      const applying = await t.db.transaction(async (tx) => {
+        // No stage it has yet to read is taken already.
+        await tx.execute(sql`SET LOCAL lock_timeout = '500ms'`);
+        await read(tx, stages[0]!.key);
+        const res = Promise.resolve(applyLaunch(settings));
+        await waitForLockWaiter(t.db.$client, 'the launch values wait for a stage');
+        await read(tx, stages[1]!.key);
+        await read(tx, stages[2]!.key);
+        return { res };
+      });
+      const res = await applying.res;
+      expect(res.statusCode, res.body).toBe(200);
+    });
+
+    it('starts again when other work holds the items in another order', async () => {
+      const settings = waiting(await list());
+      const read = (tx: Parameters<Parameters<typeof t.db.transaction>[0]>[0], key: string) =>
+        lockReleaseSettings(tx, [key], 'read');
+      // The allocation limit, then the loss budget: not the key order.
+      const applying = await t.db.transaction(async (tx) => {
+        await read(tx, MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING.key);
+        const res = Promise.resolve(applyLaunch(settings));
+        await waitForLockWaiter(t.db.$client, 'the launch values wait for the allocation limit');
+        await read(tx, MARKET_MAKER_LOSS_BUDGET_COIN_SETTING.key);
+        return { res };
+      });
+      const res = await applying.res;
+      expect(res.statusCode, res.body).toBe(200);
+      expect(waiting(await list())).toEqual([]);
+    });
+
+    it.each(['before', 'after'] as const)(
+      'answers TRANSACTION_BUSY when every attempt %s the market locks ends in a deadlock',
+      async (when) => {
+        const service = t.app.get<{
+          lockAndRead: () => Promise<unknown>;
+          stopTimedQuotes: () => Promise<unknown>;
+        }>(ReleaseSettingsService);
+        const settings = waiting(await list());
+        const { key } = BOT_ORDER_TTL_SECONDS_SETTING;
+        const before = { settings: await list(), records: await changeRecords() };
+        // The bots' order time takes the market locks, and only a change that takes them stops quotes.
+        const deadlock = vi
+          .spyOn(service, when === 'before' ? 'lockAndRead' : 'stopTimedQuotes')
+          .mockRejectedValue(Object.assign(new Error('deadlock detected'), { code: '40P01' }));
+        const answers = [
+          await change(key, { status: 'test', value: 47, reason: '바쁜 변경' }),
+          await applyLaunch(settings),
+        ];
+        deadlock.mockRestore();
+        for (const res of answers) {
+          expect(res.statusCode, res.body).toBe(409);
+          expect(res.json()).toMatchObject({ error: { code: 'TRANSACTION_BUSY' } });
+        }
+        expect({ settings: await list(), records: await changeRecords() }).toEqual(before);
+      },
+    );
+  });
+
+  it('dispatches a changed setting to the running bots only after commit (#425)', async () => {
+    const running = (await createOpenedMarket(t.db)).market.id;
+    const stopped = (await createOpenedMarket(t.db)).market.id;
+    await applyTestControl(t.db, {
+      marketId: stopped,
+      adminId: admin.id,
+      change: { action: 'stop' },
+    });
     const generation = async (id: string) => (await readMarketMakerRuntime(t.db, id))!.generation;
-    const original = await generation(marked);
-    const old = await generation(legacy);
+    const original = await generation(running);
+    const old = await generation(stopped);
     const deliveries: [string, bigint, bigint][] = [];
     const enqueue = vi
       .spyOn(t.app.get(MarketJobs), 'refreshMarketMaker')
@@ -799,29 +1090,23 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         deliveries.push([id, next, await generation(id)]);
       });
     try {
-      const body = { reason: '갱신 주기 확인', value: 250 };
-      const key = RECALC_BATCH_MS_SETTING.key;
-      const test = await patchShipped(key, { ...body, status: 'test', expectedUpdatedAt: null });
-      expect(test.statusCode).toBe(200);
-      const res = await patchShipped(key, {
-        ...body,
-        status: 'approved',
-        expectedUpdatedAt: test.json<{ data: ReleaseSettingChangeResult }>().data.setting.updatedAt,
-      });
-      const pending = res.json<{ data: ReleaseSettingChangeResult }>().data;
-      expect(pending.outcome).toBe('requested');
+      const { key } = RECALC_BATCH_MS_SETTING;
+      const { value } = (await list()).find((item) => item.key === key)!;
+      // Every decided value counts, so the status alone changes nothing for a bot.
+      const approved = await change(key, { status: 'approved', value, reason: '갱신 주기 승인' });
+      expect(approved.statusCode, approved.body).toBe(200);
       expect(deliveries).toEqual([]);
-      expect((await approveShipped(pending.request!.id)).statusCode).toBe(200);
-      expect(deliveries).toEqual([[marked, original + 1n, original + 1n]]);
-      const renewed = await changeThrough(BOT_ORDER_TTL_SECONDS_SETTING.key, {
+      const changed = await change(key, { status: 'test', value: 250, reason: '갱신 주기 확인' });
+      expect(changed.statusCode, changed.body).toBe(200);
+      expect(deliveries).toEqual([[running, original + 1n, original + 1n]]);
+      const renewed = await change(BOT_ORDER_RENEW_SECONDS_SETTING.key, {
         status: 'approved',
         value: 10,
-        reason: '유효기간 확인',
-        expectedUpdatedAt: null,
+        reason: '갱신 시점 확인',
       });
-      expect(renewed.statusCode).toBe(200);
-      expect(deliveries.at(-1)).toEqual([marked, original + 2n, original + 2n]);
-      expect(await generation(legacy)).toEqual(old);
+      expect(renewed.statusCode, renewed.body).toBe(200);
+      expect(deliveries.at(-1)).toEqual([running, original + 2n, original + 2n]);
+      expect(await generation(stopped)).toEqual(old);
     } finally {
       enqueue.mockRestore();
     }
@@ -840,14 +1125,12 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     const checks = () =>
       t.db.select().from(schema.reconciliationResults).orderBy(schema.reconciliationResults.id);
 
-    async function quoted(m15Rules: boolean) {
+    async function quoted() {
       const { market } = await createOpenedMarket(t.db, {
-        m15Rules,
         liquiditySettings: {
           budgetCoin: 10_000n,
           maxLossCoin: 5_000n,
           b: 100_000,
-          levels: 3,
           quantity: 10,
           safetyTicks: 1,
         },
@@ -857,39 +1140,29 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       return market.id;
     }
 
-    async function reviewed(key: string, body: Record<string, unknown>) {
-      return patchShipped(key, {
-        ...body,
-        expectedUpdatedAt: (await setting(key))?.updatedAt.toISOString() ?? null,
-      });
-    }
-    async function propose(key: string, value: number) {
-      const res = await reviewed(key, { status: 'approved', value, reason: '처리 시간 변경' });
-      expect(res.statusCode, res.body).toBe(200);
-      const pending = res.json<{ data: ReleaseSettingChangeResult }>().data;
-      expect(pending.outcome).toBe('requested');
-      return pending.request!.id;
-    }
+    const approve = (key: string, value: number) =>
+      change(key, { status: 'approved', value, reason: '처리 시간 변경' });
 
-    it('submits a timing proposal without locking live markets until approval (#426)', async () => {
-      const { market } = await createOpenedMarket(t.db, { m15Rules: true });
+    it('refuses a stale timing approval without waiting for a busy market', async () => {
+      const { market } = await createOpenedMarket(t.db);
+      const before = await setting(ttl);
       await t.db.transaction(async (tx) => {
         await lockMarket(tx, market.id);
-        await propose(ttl, 120);
-        expect(await setting(ttl)).toBeUndefined();
-        expect(await checks()).toEqual([]);
+        const stale = await change(ttl, {
+          status: 'approved',
+          value: 120,
+          reason: '이전 화면의 승인',
+          expectedRevision: new Date().toISOString(),
+        });
+        expect(stale.statusCode, stale.body).toBe(409);
       });
+      expect(await setting(ttl)).toEqual(before);
+      expect(await checks()).toEqual([]);
     });
 
-    it('leaves supply and market locks free for edits between inactive values', async () => {
+    it('leaves supply and market locks free for a change of the status alone', async () => {
       await openOrderIntake(t.db, { adminId: admin.id });
-      await setReleaseSetting(t.db, {
-        adminId: admin.id,
-        key: batch,
-        status: 'approved',
-        value: 1000,
-      });
-      const marketId = await quoted(true);
+      const marketId = await quoted();
       const before = await readMarketMakerRuntime(t.db, marketId);
       const refresh = vi.spyOn(t.app.get(MarketJobs), 'refreshMarketMakers').mockResolvedValue();
       try {
@@ -899,14 +1172,11 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
           );
           await lockMarket(tx, marketId);
           for (const key of [ttl, renewal]) {
-            for (const status of ['test', 'proposal']) {
-              const result = await reviewed(key, {
-                status,
-                value: status === 'test' ? 10 : 20,
-                reason: '검토용 수치 변경',
-              });
+            const { value } = (await setting(key))!;
+            for (const status of ['proposal', 'approved']) {
+              const result = await change(key, { status, value, reason: '상태만 변경' });
               expect(result.statusCode, result.body).toBe(200);
-              expect(await setting(key)).toMatchObject({ status });
+              expect(await setting(key)).toMatchObject({ status, value });
             }
           }
         });
@@ -919,27 +1189,27 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     });
 
     it.each([ttl, renewal, batch])(
-      'refuses a stale or unversioned %s edit after another admin approves',
+      'refuses a stale %s edit after another admin’s change',
       async (key) => {
-        const initial = await reviewed(key, { status: 'test', value: 30, reason: '시험 중' });
+        await setBotQuoteTiming(t.db, admin.id, 60, 5);
+        const initial = await change(key, { status: 'test', value: 30, reason: '시험 중' });
         expect(initial.statusCode, initial.body).toBe(200);
-        const revision = initial.json<{ data: ReleaseSettingChangeResult }>().data.setting
-          .updatedAt;
-        const approved = await approveShipped(await propose(key, 30));
+        const seen = initial.json<{ data: ReleaseSetting }>().data.revision;
+        const approved = await approve(key, 30);
         expect(approved.statusCode, approved.body).toBe(200);
         await openOrderIntake(t.db, { adminId: admin.id });
-        const marketId = await quoted(true);
+        const marketId = await quoted();
         const before = await orders();
         const current = await setting(key);
         const runtime = await readMarketMakerRuntime(t.db, marketId);
         expect(current?.status).toBe('approved');
         expect(before).toHaveLength(2);
-        for (const expectedUpdatedAt of [revision, null, undefined]) {
-          const stale = await patchShipped(key, {
+        for (const expectedRevision of [seen, 'unset']) {
+          const stale = await change(key, {
             status: 'test',
             value: 40,
             reason: '이전 시험값 편집',
-            expectedUpdatedAt,
+            expectedRevision,
           });
           expect(stale.statusCode, stale.body).toBe(409);
           expect(stale.json()).toMatchObject({
@@ -955,24 +1225,20 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
 
     it('checks the revision again after restarting a withdrawal in supply-first order', async () => {
       await openOrderIntake(t.db, { adminId: admin.id });
-      await setReleaseSetting(t.db, {
-        adminId: admin.id,
-        key: ttl,
-        status: 'approved',
-        value: 120,
-      });
-      const marketId = await quoted(true);
+      await setBotQuoteTiming(t.db, admin.id, 120, 5);
+      const marketId = await quoted();
       const before = await orders();
-      const expectedUpdatedAt = (await setting(ttl))!.updatedAt.toISOString();
-      let submitted!: Promise<Awaited<ReturnType<typeof patchShipped>>>;
+      const expectedRevision = await revision(ttl);
+      const other = (await createUser(t.db, { role: 'admin' })).user.id;
+      let submitted!: Promise<Awaited<ReturnType<typeof change>>>;
       await t.db.transaction(async (tx) => {
         await lockMarket(tx, marketId);
-        submitted = Promise.resolve(patchShipped(ttl, { ...withdraw, expectedUpdatedAt }));
+        submitted = Promise.resolve(change(ttl, { ...withdraw, expectedRevision }));
         await waitForLockWaiter(t.db.$client, 'withdrawal waits for a busy market');
         // The first transaction released the setting lock. Simulate a writer
         // completing while the withdrawal waits to acquire all market locks.
         await setReleaseSetting(t.db, {
-          adminId: approver.id,
+          adminId: other,
           key: ttl,
           status: 'approved',
           value: 90,
@@ -993,40 +1259,28 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       { key: renewal, value: 8 },
       { key: batch, value: null },
     ])(
-      'cancels only marked bot remainders and signals the committed result once for $key',
+      'cancels only the bot’s remainders and signals the committed result once for $key',
       async ({ key, value }) => {
         await openOrderIntake(t.db, { adminId: admin.id });
-        if (key !== ttl)
-          await setReleaseSetting(t.db, {
-            adminId: admin.id,
-            key: ttl,
-            status: 'approved',
-            value: 120,
-          });
-        if (key === renewal)
-          await setReleaseSetting(t.db, { adminId: admin.id, key, status: 'approved', value: 5 });
-        if (key === batch)
-          await setReleaseSetting(t.db, { adminId: admin.id, key, status: 'approved', value: 250 });
-        const marked = await quoted(true);
-        const legacy = await quoted(false);
+        await setBotQuoteTiming(t.db, admin.id, 60, 5);
+        const marketId = await quoted();
         const member = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
-        const bid = (await readLiveBook(t.db, marked)).find(
+        const bid = (await readLiveBook(t.db, marketId)).find(
           (o) => o.outcome === 'YES' && o.remainingQty > 1,
         )!;
         expect(
           await placeTestOrder(t.db, {
-            marketId: marked,
+            marketId,
             ownerId: member,
             outcome: 'NO',
             limitPriceCoin: 100 - bid.priceCoin,
           }),
         ).toMatchObject({ kind: 'placed', order: { status: 'filled' } });
         expect(
-          await placeTestOrder(t.db, { marketId: marked, ownerId: member, limitPriceCoin: 1 }),
+          await placeTestOrder(t.db, { marketId, ownerId: member, limitPriceCoin: 1 }),
         ).toMatchObject({ kind: 'placed', order: { status: 'open' } });
         const before = await orders();
-        const original = (await readMarketMakerRuntime(t.db, marked))!;
-        const unmarked = await readMarketMakerRuntime(t.db, legacy);
+        const original = (await readMarketMakerRuntime(t.db, marketId))!;
         const expected = original.generation + 1n;
         // Capture what an independent reader can see at each callback, outside the writer's transaction.
         const publications: { ids: string[]; status: string | undefined; value: unknown }[] = [];
@@ -1046,47 +1300,38 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
             deliveries.push([id, next, (await readMarketMakerRuntime(t.db, id))!.generation]);
           });
         try {
-          if (key === ttl) {
-            // A test value is not active even though it is written immediately.
-            const test = await reviewed(key, {
-              status: 'test',
-              value,
-              reason: '처리 시간 시험',
-            });
-            expect(test.statusCode, test.body).toBe(200);
-            expect(await setting(key)).toMatchObject({ status: 'test' });
-          }
-          const previous = await setting(key);
-          const pending = value === null ? null : await propose(key, value);
+          // The same value under another status leaves every quote as it is.
+          const proposed = await change(key, {
+            status: 'proposal',
+            value: (await setting(key))!.value,
+            reason: '상태만 변경',
+          });
+          expect(proposed.statusCode, proposed.body).toBe(200);
           expect(await orders()).toEqual(before);
           expect(await checks()).toEqual([]);
-          expect(await setting(key)).toEqual(previous);
-          expect(await readMarketMakerRuntime(t.db, marked)).toEqual(original);
+          expect(await readMarketMakerRuntime(t.db, marketId)).toEqual(original);
           expect(book).not.toHaveBeenCalled();
           expect(refresh).not.toHaveBeenCalled();
 
-          const res = pending ? await approveShipped(pending) : await reviewed(key, withdraw);
+          const res = value === null ? await change(key, withdraw) : await approve(key, value);
           expect(res.statusCode, res.body).toBe(200);
           expect(await setting(key)).toMatchObject({
-            status: pending ? 'approved' : 'undecided',
+            status: value === null ? 'undecided' : 'approved',
             value,
           });
-          expect(publications).toEqual([{ ids: [marked], status: 'cancelled', value }]);
-          expect(deliveries).toEqual([[marked, expected, expected]]);
-          expect(await readMarketMakerRuntime(t.db, legacy)).toEqual(unmarked);
-          expect(await readMarketMakerRuntime(t.db, marked)).toMatchObject({
+          expect(publications).toEqual([{ ids: [marketId], status: 'cancelled', value }]);
+          expect(deliveries).toEqual([[marketId, expected, expected]]);
+          expect(await readMarketMakerRuntime(t.db, marketId)).toMatchObject({
             generation: expected,
             controlGeneration: original.controlGeneration,
             desiredEnabled: true,
           });
-          expect(await checks()).toMatchObject([
-            { marketId: marked, actorId: pending ? approver.id : admin.id, passed: true },
-          ]);
+          expect(await checks()).toMatchObject([{ marketId, actorId: admin.id, passed: true }]);
           const after = await orders();
           expect(after).toHaveLength(before.length);
           for (const order of before) {
             const actual = after.find((o) => o.id === order.id);
-            if (order.marketId === legacy || order.userId === member) expect(actual).toEqual(order);
+            if (order.userId === member) expect(actual).toEqual(order);
             else expect(actual).toMatchObject({ status: 'cancelled', filledQty: order.filledQty });
           }
           expect(after.find((o) => o.id === bid.id)).toMatchObject({
@@ -1102,17 +1347,19 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     );
 
     it.each(['damage', 'hold'] as const)(
-      'rolls back every book, setting and approval on %s with live orders',
+      'rolls back every book and setting on %s with live orders',
       async (incident) => {
         await openOrderIntake(t.db, { adminId: admin.id });
+        await setBotQuoteTiming(t.db, admin.id, 120, 5);
+        // The later market fails after the first cancellation and reconciliation.
+        const ids = [await quoted(), await quoted()].sort();
+        // Undecided under live quotes, so that the launch values change it too.
         await setReleaseSetting(t.db, {
           adminId: admin.id,
-          key: ttl,
-          status: 'approved',
-          value: 120,
+          key: renewal,
+          status: 'undecided',
+          value: null,
         });
-        // The later market fails after the first cancellation and reconciliation.
-        const ids = [await quoted(true), await quoted(true)].sort();
         const marketId = ids[1]!;
         const funds = await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId });
         if (incident === 'hold')
@@ -1121,7 +1368,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
           true,
         );
         const read = async () => ({
-          row: await setting(ttl),
+          rows: await t.db.select().from(schema.releaseSettings),
           orders: await orders(),
           checks: await checks(),
           runtimes: await Promise.all(ids.map((id) => readMarketMakerRuntime(t.db, id))),
@@ -1130,12 +1377,8 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
             .from(schema.adminActions)
             .where(eq(schema.adminActions.targetId, ttl))
             .orderBy(schema.adminActions.id),
-          approvals: await t.db
-            .select()
-            .from(schema.approvalRequests)
-            .where(eq(schema.approvalRequests.targetId, ttl)),
         });
-        const refused = (res: Awaited<ReturnType<typeof patchShipped>>) => {
+        const refused = (res: Awaited<ReturnType<typeof change>>) => {
           expect(res.statusCode, res.body).toBe(409);
           expect(res.json()).toMatchObject({
             error: {
@@ -1149,13 +1392,13 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         if (incident === 'damage') await damageActualCoinForTest(funds!.id, 1n);
         try {
           const before = await read();
-          refused(await reviewed(ttl, withdraw));
+          refused(await change(ttl, withdraw));
           expect(await read()).toEqual(before);
-          const id = await propose(ttl, 180);
-          const pending = await read();
-          expect(pending.approvals).toMatchObject([{ id, status: 'pending' }]);
-          refused(await approveShipped(id));
-          expect(await read()).toEqual(pending);
+          refused(await approve(ttl, 180));
+          expect(await read()).toEqual(before);
+          // The launch values cancel the same books for the renewal: all or nothing.
+          refused(await applyLaunch(waiting(await list())));
+          expect(await read()).toEqual(before);
           expect(book).not.toHaveBeenCalled();
           expect(refresh).not.toHaveBeenCalled();
         } finally {
@@ -1169,29 +1412,22 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
   });
 
   it('does not queue behind a busy market when applying a risk setting (#425)', async () => {
-    const busy = (await createOpenedMarket(t.db, { m15Rules: true })).market.id;
-    const available = (await createOpenedMarket(t.db, { m15Rules: true })).market.id;
+    const busy = (await createOpenedMarket(t.db)).market.id;
+    const available = (await createOpenedMarket(t.db)).market.id;
     const enqueue = vi.spyOn(t.app.get(MarketJobs), 'refreshMarketMakers').mockResolvedValue();
     try {
-      const enabled = await changeThrough(RECALC_BATCH_MS_SETTING.key, {
-        status: 'approved',
-        value: 250,
-        reason: '묶음 활성화',
-        expectedUpdatedAt: null,
-      });
-      expect(enabled.statusCode, enabled.body).toBe(200);
       const original = (await readMarketMakerRuntime(t.db, busy))!.generation;
-      enqueue.mockClear();
+      const { generation } = (await readMarketMakerRuntime(t.db, available))!;
       await t.db.transaction(async (tx) => {
         await lockMarket(tx, busy);
-        const changed = await changeThrough(MARKET_MAKER_USE_PLANNED_RISK_SETTING.key, {
+        const changed = await change(MARKET_MAKER_REDUCE_RATIO_BP_SETTING.key, {
           status: 'test',
-          value: true,
-          reason: '위험 단계 설정 변경',
+          value: 4_000,
+          reason: '축소 비율 변경',
         });
         expect(changed.statusCode, changed.body).toBe(200);
         expect(enqueue).toHaveBeenCalledExactlyOnceWith([
-          { marketId: available, generation: original + 1n },
+          { marketId: available, generation: generation + 1n },
         ]);
       });
       expect((await readMarketMakerRuntime(t.db, busy))!.generation).toBe(original);
@@ -1200,33 +1436,23 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     }
   });
 
-  it('invalidates the live generation on a risk change when only renewal is approved (#425)', async () => {
-    const { market } = await createOpenedMarket(t.db, { m15Rules: true });
+  it('refreshes at once on a risk change, a batched refresh that waited included (#425)', async () => {
+    const { market } = await createOpenedMarket(t.db);
     const enqueue = vi.spyOn(t.app.get(MarketJobs), 'refreshMarketMaker').mockResolvedValue();
     try {
-      for (const [key, value] of [
-        [BOT_ORDER_TTL_SECONDS_SETTING.key, 10],
-        [BOT_ORDER_RENEW_SECONDS_SETTING.key, 5],
-      ] as const) {
-        const res = await changeThrough(key, {
-          status: 'approved',
-          value,
-          reason: '갱신만 사용',
-          expectedUpdatedAt: null,
-        });
-        expect(res.statusCode, res.body).toBe(200);
-      }
-      const previous = (await readMarketMakerRuntime(t.db, market.id))!.generation;
-      enqueue.mockClear();
-      const res = await changeThrough(MARKET_MAKER_USE_PLANNED_RISK_SETTING.key, {
+      const waiting = await t.db.transaction((tx) =>
+        requestMarketMakerRefresh(tx, market.id, { normal: true }),
+      );
+      expect(waiting!.normalDueAt).toBeInstanceOf(Date);
+      const res = await change(MARKET_MAKER_REDUCE_RATIO_BP_SETTING.key, {
         status: 'test',
-        value: true,
-        reason: '주문 이후 위험 단계 변경',
+        value: 4_000,
+        reason: '주문 이후 축소 비율 변경',
       });
       expect(res.statusCode, res.body).toBe(200);
-      expect(enqueue).toHaveBeenCalledWith(market.id, previous + 1n);
+      expect(enqueue).toHaveBeenCalledExactlyOnceWith(market.id, waiting!.generation + 1n);
       expect(await readMarketMakerRuntime(t.db, market.id)).toMatchObject({
-        generation: previous + 1n,
+        generation: waiting!.generation + 1n,
         normalDueAt: null,
       });
     } finally {
@@ -1241,27 +1467,25 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         .select()
         .from(schema.marketMakerLossBudgetEvents)
         .orderBy(asc(schema.marketMakerLossBudgetEvents.id));
-    const change = async (value: number | null, reason: string) => {
+    const decide = async (value: number | null, reason: string) => {
       const payload =
         value === null ? { status: 'undecided', reason } : { status: 'test', value, reason };
-      const res = await patchShipped(key, payload);
+      const res = await change(key, payload);
       expect(res.statusCode, res.body).toBe(200);
-      expect(res.json<{ data: ReleaseSettingChangeResult }>().data).toMatchObject({
-        outcome: 'applied',
-        request: null,
-        setting: { key, status: payload.status, value },
+      expect(res.json<{ data: ReleaseSetting }>().data).toMatchObject({
+        key,
+        status: payload.status,
+        value,
       });
     };
     async function reserve() {
       await openOrderIntake(t.db, { adminId: admin.id });
       // Each side bids 20 at 48, so the worst-case reservation is 960 Coin.
       const { market } = await createOpenedMarket(t.db, {
-        m15Rules: true,
         liquiditySettings: {
           budgetCoin: 10_000n,
           maxLossCoin: 5_000n,
           b: 10_000,
-          levels: 3,
           quantity: 20,
           safetyTicks: 1,
         },
@@ -1287,9 +1511,9 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       return { release, action };
     }
 
-    it('keeps a stop across risk reduction, approval, clearing, and restoring the stopped value until an explicit increase', async () => {
+    it('keeps a stop across risk reduction, a status move, clearing, and restoring the stopped value until an explicit increase', async () => {
       const marketId = await reserve();
-      await change(960, '현재 예약 위험과 같은 예산');
+      await decide(960, '현재 예약 위험과 같은 예산');
       const stopped = await events();
       expect(stopped).toMatchObject([
         {
@@ -1303,20 +1527,20 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       expect(stopped[0]!.alertId).not.toBeNull();
 
       await createMarketPause(t.db, { marketId, by: admin.id });
-      const approved = await changeThrough(key, {
+      const approved = await change(key, {
         status: 'approved',
         value: 960,
         reason: '상태만 승인',
       });
       expect(approved.statusCode, approved.body).toBe(200);
-      await change(null, '예산 미정');
-      await change(960, '기존 예산 복원');
-      await change(null, '다시 미정');
+      await decide(null, '예산 미정');
+      await decide(960, '기존 예산 복원');
+      await decide(null, '다시 미정');
       // An initial decision after clearing has no previous amount to increase.
-      await change(30_001, '미정에서 새 예산 결정');
-      await change(959, '예산 축소');
-      await change(960, '중단 당시 예산으로만 복원');
-      const missingReason = await patchShipped(key, {
+      await decide(30_001, '미정에서 새 예산 결정');
+      await decide(959, '예산 축소');
+      await decide(960, '중단 당시 예산으로만 복원');
+      const missingReason = await change(key, {
         status: 'test',
         value: 30_001,
         reason: '   ',
@@ -1336,14 +1560,12 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       ]);
 
       const reason = '중단 원인과 잔여 위험 검토 후 예산 증액';
-      await change(30_001, reason);
+      await decide(30_001, reason);
       const { release, action } = await resumeRecord();
       expect(release).toMatchObject({ budgetCoin: 30_001n, realizedCoin: 0n, reservedCoin: 0n });
       expect(action).toMatchObject({
         adminId: admin.id,
         payload: {
-          path: 'one_admin',
-          basis: 'bot_operation',
           reason,
           before: { status: 'test', value: 960 },
           after: { status: 'test', value: 30_001 },
@@ -1351,14 +1573,14 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       });
     });
 
-    it('rolls back a direct increase or approval when another market cannot be valued, then allows the same request after repair', async () => {
+    it('rolls back an increase when another market cannot be valued, then allows it after repair', async () => {
       await reserve();
-      const { market } = await createOpenedMarket(t.db, { m15Rules: false });
+      const { market } = await createOpenedMarket(t.db);
       const funds = await findLedgerAccount(t.db, {
         kind: 'market_maker_funds',
         marketId: market.id,
       });
-      await change(960, '기존 시장의 예약 위험과 같은 예산');
+      await decide(960, '기존 시장의 예약 위험과 같은 예산');
       const read = async () => ({
         setting: await t.db
           .select()
@@ -1369,10 +1591,6 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
           .from(schema.adminActions)
           .where(eq(schema.adminActions.targetId, key))
           .orderBy(schema.adminActions.id),
-        requests: await t.db
-          .select()
-          .from(schema.approvalRequests)
-          .where(eq(schema.approvalRequests.targetId, key)),
         events: await events(),
         alerts: await t.db
           .select()
@@ -1384,74 +1602,52 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         { stopped: true, budgetCoin: 960n, reservedCoin: 960n },
       ]);
       const increase = { value: 961, reason: '중단 사유 검토 후 증액' };
-      const unavailable = {
-        error: {
-          code: 'RELEASE_SETTING_NOT_ALLOWED',
-          details: { reason: 'loss_budget_unavailable' },
-        },
-      };
       // The second market would contribute zero on intact books. Its inconsistent
       // balance must not allow a release based on the first market's known risk.
       await damageActualCoinForTest(funds!.id, 1n);
-      let requestId: string;
       try {
-        const direct = await patchShipped(key, { ...increase, status: 'test' });
-        expect(direct.statusCode, direct.body).toBe(409);
-        expect(direct.json()).toMatchObject(unavailable);
-        expect(await read()).toEqual(before);
-
-        const requested = await patchShipped(key, { ...increase, status: 'approved' });
-        expect(requested.statusCode, requested.body).toBe(200);
-        requestId = requested.json<{ data: ReleaseSettingChangeResult }>().data.request!.id;
-        const pending = await read();
-        expect(pending.requests).toMatchObject([{ id: requestId, status: 'pending' }]);
-        const refused = await approveShipped(requestId);
-        expect(refused.statusCode, refused.body).toBe(409);
-        expect(refused.json()).toMatchObject(unavailable);
-        expect(await read()).toEqual(pending);
+        for (const status of ['test', 'approved']) {
+          const refused = await change(key, { ...increase, status });
+          expect(refused.statusCode, refused.body).toBe(409);
+          expect(refused.json()).toMatchObject({
+            error: {
+              code: 'RELEASE_SETTING_NOT_ALLOWED',
+              details: { reason: 'loss_budget_unavailable' },
+            },
+          });
+          expect(await read()).toEqual(before);
+        }
       } finally {
         await damageActualCoinForTest(funds!.id, -1n);
       }
-      const retried = await approveShipped(requestId);
+      const retried = await change(key, { ...increase, status: 'approved' });
       expect(retried.statusCode, retried.body).toBe(200);
       const { release, action } = await resumeRecord();
       expect(release).toMatchObject({ budgetCoin: 961n, reservedCoin: 960n });
-      expect(action).toMatchObject({
-        adminId: approver.id,
-        payload: { approval: { id: requestId } },
-      });
+      expect(action).toMatchObject({ adminId: admin.id });
     });
 
-    it('checks both current exposure and current budget before releasing and links approval to the deciding admin', async () => {
+    it('checks both current exposure and current budget before releasing', async () => {
       const marketId = await reserve();
-      await change(30_000, '출시 예산');
+      await decide(30_000, '출시 예산');
       expect(await events()).toEqual([]);
-      await change(900, '기존 위험보다 낮은 예산');
+      await decide(900, '기존 위험보다 낮은 예산');
       const stopped = await events();
       expect(stopped).toMatchObject([{ stopped: true, budgetCoin: 900n, reservedCoin: 960n }]);
-      await change(960, '증액해도 예산에 여유가 없음');
+      await decide(960, '증액해도 예산에 여유가 없음');
       expect(await events()).toEqual(stopped);
       await createMarketPause(t.db, { marketId, by: admin.id });
-      await change(950, '중단 예산보다 크지만 지금 예산보다 낮음');
+      await decide(950, '중단 예산보다 크지만 지금 예산보다 낮음');
 
-      const reason = '예산 재검토와 증액 요청';
-      const res = await patchShipped(key, { status: 'approved', value: 961, reason });
+      const reason = '예산 재검토와 증액';
+      const res = await change(key, { status: 'approved', value: 961, reason });
       expect(res.statusCode, res.body).toBe(200);
-      const result = res.json<{ data: ReleaseSettingChangeResult }>().data;
-      expect(result).toMatchObject({ outcome: 'requested', request: { basis: 'approved_target' } });
-      expect(await events()).toEqual(stopped);
-      const requestId = result.request!.id;
-      const decided = await approveShipped(requestId);
-      expect(decided.statusCode, decided.body).toBe(200);
       const { release, action } = await resumeRecord();
       expect(release).toMatchObject({ budgetCoin: 961n, realizedCoin: 0n, reservedCoin: 0n });
       expect(action).toMatchObject({
-        adminId: approver.id,
+        adminId: admin.id,
         payload: {
-          path: 'two_admin',
-          basis: 'approved_target',
           reason,
-          approval: { id: requestId, requestedBy: admin.id, decisionReason: '승인 확인' },
           before: { status: 'test', value: 950 },
           after: { status: 'approved', value: 961 },
         },
@@ -1459,7 +1655,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     });
   });
 
-  it('lists the start grant amount (#70), the re-grant numbers (#74), the lead-close gap (#22), the dispute window (#152), the order intake, rate limit and width (#119), the price-alert pair (#146) and the retention periods (#184), undecided until an admin enters a value', async () => {
+  it('lists the start grant amount (#70), the re-grant numbers (#74), the lead-close gap (#22), the dispute window (#152), the order intake, rate limit and width (#119), the price-alert pair (#146) and the retention periods (#184), undecided until an admin enters a value, and Claude generation at its launch values', async () => {
     const retention = Object.values(RETENTION_PERIOD_SETTINGS);
     expect([...RELEASE_SETTINGS.keys()]).toEqual([
       START_COIN_SETTING.key,
@@ -1468,12 +1664,12 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       DISPUTE_WINDOW_SETTING.key,
       ORDER_ACCEPTING_SETTING.key,
       RECONCILIATION_AUTO_PAUSE_SETTING.key,
+      ADMIN_ALERT_OUTBOUND_SETTING.key,
       ORDER_RATE_LIMIT_SETTING.key,
       PRICE_PROTECTION_TICKS_SETTING.key,
       ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS).map(({ key }) => key),
       ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map(({ key }) => key),
       MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING.key,
-      MARKET_MAKER_USE_PLANNED_RISK_SETTING.key,
       MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING.key,
       MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING.key,
       MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING.key,
@@ -1497,9 +1693,10 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       'claude.daily_draft_limit',
       ...retention.map((definition) => definition.key),
     ]);
-    // 37 at launch + two price alerts, three supply caps, stage basis, four global limits,
-    // five protection thresholds, three trial observations, three clocks, automatic pauses and five Claude settings.
-    expect(RELEASE_SETTINGS.size).toBe(64);
+    // 36 at launch + two price alerts, three supply caps, four global limits, five protection
+    // thresholds, three trial observations, three clocks, automatic pauses, the admin alerts'
+    // sending and five Claude settings.
+    expect(RELEASE_SETTINGS.size).toBe(63);
     const res = await t.app.inject({
       method: 'GET',
       url: BASE,
@@ -1507,15 +1704,19 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     });
     expect(res.statusCode).toBe(200);
     const listed = res.json<{ data: ReleaseSetting[] }>().data;
-    // Each item carries its approval rule (#331, pinned in @buddha/shared) and no waiting request.
-    expect(listed.map((item) => [item.key, item.approval, item.pendingRequest])).toEqual(
+    expect(listed.map((item) => [item.key, item.launchValue])).toEqual(
       [...RELEASE_SETTINGS.values()].map((definition) => [
         definition.key,
-        definition.approval,
-        null,
+        definition.launch ?? null,
       ]),
     );
-    expect(listed.map(({ approval: _rule, pendingRequest: _none, ...item }) => item)).toEqual([
+    // Nothing was stopped yet: no value ends a stop of the bots.
+    expect(listed.filter((item) => item.holdsMakerStop)).toEqual([]);
+    expect(
+      listed.map(
+        ({ launchValue: _launch, revision: _revision, holdsMakerStop: _stop, ...item }) => item,
+      ),
+    ).toEqual([
       {
         key: 'grant.start_coin',
         label: '시작 지급액',
@@ -1633,6 +1834,17 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         updatedBy: null,
       },
       {
+        key: 'admin_alert.outbound',
+        label: '관리자 알림 발송',
+        unit: null,
+        description: ADMIN_ALERT_OUTBOUND_SETTING.description,
+        valueSchema: expect.objectContaining({ type: 'boolean' }) as unknown,
+        status: 'undecided',
+        value: null,
+        updatedAt: null,
+        updatedBy: null,
+      },
+      {
         key: 'order.rate_limit',
         label: '주문 속도 제한',
         unit: '회/분',
@@ -1699,17 +1911,6 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         updatedAt: null,
         updatedBy: null,
       })),
-      {
-        key: 'market_maker.use_planned_risk',
-        label: '예약 위험 단계의 기준',
-        unit: null,
-        description: MARKET_MAKER_USE_PLANNED_RISK_SETTING.description,
-        valueSchema: expect.objectContaining({ type: 'boolean' }) as unknown,
-        status: 'undecided',
-        value: null,
-        updatedAt: null,
-        updatedBy: null,
-      },
       ...(
         [
           [MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING, 3],
@@ -1827,7 +2028,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         updatedBy: null,
       })),
       // 가격 변동 알림 (#146, ADR-0183; 146-4·146-13): whole %p 1–98 and whole hours 1–24,
-      // registered with no value — no alert until two admins approve both.
+      // registered with no value — no alert until an admin decides both.
       ...(
         [
           [
@@ -1882,8 +2083,9 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         unit: definition.unit,
         description: definition.description,
         valueSchema: expect.objectContaining(valueSchema) as unknown,
-        status: 'undecided',
-        value: null,
+        // In force at its launch value, though nobody changed it.
+        status: 'approved',
+        value: definition.launch,
         updatedAt: null,
         updatedBy: null,
       })),
@@ -1910,12 +2112,12 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       value: null,
     });
 
-    const change = await changeThrough('grant.start_coin', {
+    const changed = await change('grant.start_coin', {
       status: 'test',
       value: 10_000,
       reason: '내부 시험값',
     });
-    expect(change.statusCode).toBe(200);
+    expect(changed.statusCode).toBe(200);
     expect(await settings.get(START_COIN_SETTING)).toEqual({
       key: 'grant.start_coin',
       status: 'test',
@@ -1923,11 +2125,10 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     });
     // Not a whole positive amount within the bound: refused, nothing written.
     for (const value of [0, 10.5, '10000', 1_000_001]) {
-      const refused = await t.app.inject({
-        method: 'PATCH',
-        url: `${BASE}/grant.start_coin`,
-        headers: { ...jsonHeaders, cookie: admin.cookie },
-        payload: { status: 'approved', value, reason: '잘못된 값', expectedAccountId: admin.id },
+      const refused = await change('grant.start_coin', {
+        status: 'approved',
+        value,
+        reason: '잘못된 값',
       });
       expect(refused.statusCode, String(value)).toBe(400);
     }
@@ -1937,6 +2138,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
   it('reads liquidity defaults without persisting anything and records explicit string Coin suggestions only', async () => {
     const market = await createMarket(t.db, { status: 'draft', createdBy: admin.id });
     await createMarket(t.db, { status: 'draft', createdBy: admin.id });
+    await setSupplyCapStandards(t.db, { adminId: admin.id, increase: 20, decrease: 100 });
     const saved = await t.app.inject({
       method: 'POST',
       url: `/api/v1/admin/markets/${market.id}/liquidity-settings`,
@@ -1946,7 +2148,6 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
           budgetCoin: '700',
           maxLossCoin: '100',
           b: 10,
-          levels: 2,
           quantity: 1,
           safetyTicks: 0,
         },
@@ -1975,8 +2176,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     );
     expect(await t.db.select().from(schema.adminActions)).toEqual(actionsBefore);
     const key = MARKET_LIQUIDITY_DEFAULT_SETTINGS.budgetCoin.key;
-    const patch = (value: unknown) =>
-      changeThrough(key, { status: 'test', value, reason: '표준값 시험' });
+    const patch = (value: unknown) => change(key, { status: 'test', value, reason: '표준값 시험' });
     expect((await patch('999999999999999')).statusCode).toBe(200);
     for (const value of [100, '0', '-1', '1.5', '9223372036854775808'])
       expect((await patch(value)).statusCode).toBe(400);
@@ -1998,7 +2198,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     const settings = t.app.get(ReleaseSettingsService);
     const key = ORDER_ACCEPTING_SETTING.key;
     const patchAccepting = (value: unknown, status = 'test') =>
-      changeThrough(key, { status, value, reason: '시험 환경' });
+      change(key, { status, value, reason: '시험 환경' });
     // false is a value (closed, as undecided is), then true opens it.
     expect((await patchAccepting(false)).statusCode).toBe(200);
     expect(await settings.get(ORDER_ACCEPTING_SETTING)).toEqual({
@@ -2017,12 +2217,12 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
   it('takes a retention period in whole days and keeps its status as given (#184)', async () => {
     const settings = t.app.get(ReleaseSettingsService);
     const key = CONSENT_RECORDS_RETENTION_SETTING.key;
-    const change = await changeThrough(key, {
+    const changed = await change(key, {
       status: 'proposal',
       value: 1_095,
       reason: '설계 제안',
     });
-    expect(change.statusCode).toBe(200);
+    expect(changed.statusCode).toBe(200);
     // Read with its status: the worker applies only an approved one (ADR-0069 decision 7).
     expect(await settings.get(CONSENT_RECORDS_RETENTION_SETTING)).toEqual({
       key,
@@ -2030,12 +2230,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       value: 1_095,
     });
     for (const value of [0, 1.5, '30', RETENTION_PERIOD_MAX_DAYS + 1]) {
-      const refused = await t.app.inject({
-        method: 'PATCH',
-        url: `${BASE}/${key}`,
-        headers: { ...jsonHeaders, cookie: admin.cookie },
-        payload: { status: 'approved', value, reason: '잘못된 값', expectedAccountId: admin.id },
-      });
+      const refused = await change(key, { status: 'approved', value, reason: '잘못된 값' });
       expect(refused.statusCode, String(value)).toBe(400);
     }
     expect((await settings.get(CONSENT_RECORDS_RETENTION_SETTING)).value).toBe(1_095);

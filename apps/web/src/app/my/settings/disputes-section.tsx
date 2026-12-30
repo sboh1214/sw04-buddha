@@ -19,7 +19,7 @@ export function DisputesSection() {
       hint={copy.myDisputesSettingsHint}
       testId="settings-disputes"
     >
-      <Button asChild size="sm" variant="outline">
+      <Button asChild size="sm" variant="outline" alignSelf="flex-start">
         <NextLink href={MY_DISPUTES_PATH}>{copy.myDisputesOpen}</NextLink>
       </Button>
     </SettingsSection>

@@ -27,18 +27,14 @@ type Reader = Pick<Db, 'select'>;
  * it, M15-D1) is never one, whatever its flag says.
  *
  * The Claude worker (#432) projects only the id and public slug. The screens of 허용 출처 and
- * 관심 키워드 do (#434, ADR-0233 — `readCollectionCategories` in collection-targets.ts), for each
+ * 관심 키워드 (#434, ADR-0233 — `readCollectionCategories` in collection-targets.ts) read it for each
  * row's 수집 상태, and so do the collection readers `readCollectionSources` and
- * `readCollectionKeywords`, which nothing calls yet either. The generator and its server check
- * (#441, P48 — which also refuses a sports question filed elsewhere, M15-D1) are to read the
- * categories through this and nothing else, and to treat an empty list as nothing to generate.
- * Every category there before migration 0095 starts off (#407 AC1), but the screen does not stop
- * an admin turning one on before the pre-launch reset (M15-Q6): the flag alone does not keep the
- * demo's categories unused. The generator also asks its own switch, 'Claude 생성 켜기' (#432 —
- * off while 미정, an input of the launch check #149), and the operators leave the demo's
- * categories off (docs/OPERATIONS.md; ADR-0229 I-10). A plain read: a generator that files a
- * market checks its category again inside its own write (readCategorySelectability), as every
- * market write does.
+ * `readCollectionKeywords`. The generator and its server check (#441, which also refuses a sports
+ * question filed elsewhere, M15-D1) read the categories through this and nothing else, and treat an
+ * empty list as nothing to generate. Every new category starts off (#407 AC1), and the generator
+ * also asks its own switch, 'Claude 생성 켜기' (#432; ADR-0229 I-10). A plain read: a generator that
+ * files a market checks its category again inside its own write (readCategorySelectability), as
+ * every market write does.
  */
 export async function readAutoGenerationCategories(db: Reader): Promise<AutoGenerationCategory[]> {
   const parent = alias(categories, 'parent');

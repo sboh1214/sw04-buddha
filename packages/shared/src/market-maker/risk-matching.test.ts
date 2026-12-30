@@ -3,13 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { CONTRACT_TERMS } from '../contract.js';
 import type { BookOrder, OrderOwner } from '../matching.js';
 import { planIntakeMatch, type OrderTerms } from '../orders.js';
-import { maxBotFillQty, reservedPnl, type BotBook, type BotOrder } from './risk.js';
+import { maxBotFillQtyFromReservedPnl, reservedPnl, type BotBook, type BotOrder } from './risk.js';
 import { planRiskIntakeMatch, type RiskIntakeMatchPlan } from './risk-matching.js';
 
 const HUMAN: OrderOwner = { id: 'human', human: true };
 const OTHER: OrderOwner = { id: 'other', human: true };
 const BOT: OrderOwner = { id: 'bot', human: false };
 const HOLDINGS: BotBook = { coin: 1000n, invested: 1000n, recovered: 0n, yesQty: 0, noQty: 0 };
+const CAPS = { increaseQty: 20, decreaseQty: 100 };
 const TERMS: OrderTerms = {
   outcome: 'YES',
   side: 'buy',
@@ -52,6 +53,7 @@ const run = (
   planRiskIntakeMatch(book, { ...TERMS, ...terms }, 20, owner, {
     book: holdings,
     limits: { maxLoss },
+    supplyCaps: CAPS,
   });
 const planned = (result: RiskIntakeMatchPlan) => {
   expect(result.kind).toBe('planned');
@@ -66,6 +68,7 @@ describe('sequential bot risk intake', () => {
     const snapshot = {
       book: HOLDINGS,
       limits: { maxLoss: 100n },
+      supplyCaps: CAPS,
       liveOrders: [elapsed, resting].map((o) => ({ id: o.id, ...orderOf(o) })),
     };
     const result = planned(planRiskIntakeMatch([resting], TERMS, 20, HUMAN, snapshot));
@@ -157,9 +160,8 @@ describe('sequential bot risk intake', () => {
       [second, first],
     ] as const) {
       expect(
-        maxBotFillQty(
-          HOLDINGS,
-          [orderOf(other)],
+        maxBotFillQtyFromReservedPnl(
+          reservedPnl(HOLDINGS, [orderOf(other)], CONTRACT_TERMS),
           orderOf(current),
           10,
           { maxLoss: 100n },
@@ -287,109 +289,86 @@ describe('sequential bot risk intake', () => {
 });
 
 describe('incoming bot admission', () => {
-  it('checks the whole quantity at its protected price before any fill or remainder', () => {
-    const result = run([ask('a', 40, 1)], { qty: 2 }, HOLDINGS, 100n, BOT);
-    expect(result).toMatchObject({
-      kind: 'bot_risk_rejected',
-      reason: 'loss_limit',
-      referencePriceCoin: 40,
-      protectedLimitPriceCoin: 60,
-      widthTicks: 20,
+  const GTC = { timeInForce: 'gtc', limitPriceCoin: 50, qty: 2 } as const;
+  const POST_ONLY = { kind: 'bot_post_only_rejected' };
+  const place = (
+    book: readonly BookOrder[],
+    terms: Partial<OrderTerms> = {},
+    holdings = HOLDINGS,
+    maxLoss = 1000n,
+  ) => run(book, { ...GTC, ...terms }, holdings, maxLoss, BOT);
+
+  it('refuses a quote that would match a sale of the same outcome at once', () => {
+    expect(place([ask('a', 50, 1)])).toEqual(POST_ONLY);
+    expect(place([ask('a', 49, 1)])).toEqual(POST_ONLY);
+    // The quote is not cut to a safe price either: one tick above the bid it rests in full.
+    expect(planned(place([ask('a', 51, 1)])).plan).toMatchObject({
+      protectedLimitPriceCoin: 50,
+      result: { filledQty: 0, remainingQty: 2, remainder: 'rest' },
     });
+  });
+
+  it('refuses a quote that would match a bid of the opposite outcome at once', () => {
+    // A person bids 60 for NO: a YES bid of 40 or more makes a pair with it.
+    const person = { ...bid('p', 60, 1), owner: OTHER };
+    expect(place([person], { limitPriceCoin: 40 })).toEqual(POST_ONLY);
+    expect(place([person], { limitPriceCoin: 41 })).toEqual(POST_ONLY);
+    expect(planned(place([person], { limitPriceCoin: 39 })).plan.result).toMatchObject({
+      filledQty: 0,
+      remainder: 'rest',
+    });
+    // The mirror: a NO bid against a person's YES bid.
+    const yes = { ...person, outcome: 'YES' as const, priceCoin: 60 };
+    expect(place([yes], { outcome: 'NO', limitPriceCoin: 40 })).toEqual(POST_ONLY);
+    expect(place([yes], { outcome: 'NO', limitPriceCoin: 39 }).kind).toBe('planned');
+  });
+
+  it('refuses a sale below a resting bid and never matches its own quotes either', () => {
+    const buyer = { ...ask('p', 45, 1), side: 'buy' as const };
+    const holdings = { ...HOLDINGS, yesQty: 2, invested: 1100n };
+    const sale = { side: 'sell', limitPriceCoin: 45 } as const;
+    expect(place([buyer], sale, holdings)).toEqual(POST_ONLY);
+    expect(place([buyer], { ...sale, limitPriceCoin: 46 }, holdings).kind).toBe('planned');
+    expect(place([bid('own', 50, 1)])).toEqual(POST_ONLY);
+  });
+
+  it('does not widen the check to people: their order still matches the same book', () => {
+    const result = planned(run([ask('a', 50, 1)], GTC));
+    expect(result.plan.result).toMatchObject({ filledQty: 1, remainingQty: 1, remainder: 'rest' });
+  });
+
+  it('checks the book before the assets and the loss limit', () => {
+    const poor = { ...HOLDINGS, coin: 1n, invested: 1n };
+    expect(place([ask('a', 50, 1)], {}, poor, 1n)).toEqual(POST_ONLY);
+  });
+
+  it('reserves the whole quote with the live bot orders', () => {
+    expect(place([], { qty: 2 }, HOLDINGS, 100n).kind).toBe('planned');
+    const old = { ...bid('old', 40, 1), outcome: 'YES' as const };
+    const result = place([old], { qty: 2 }, HOLDINGS, 100n);
+    expect(result).toMatchObject({ kind: 'bot_risk_rejected', reason: 'loss_limit' });
     expect(result).not.toHaveProperty('plan');
     expect(result).not.toHaveProperty('botCancellations');
   });
 
-  it('admits with the narrowed limit instead of the requested limit', () => {
-    const result = planned(run([ask('a', 30, 1)], { qty: 2 }, HOLDINGS, 100n, BOT));
-    expect(result.plan.protectedLimitPriceCoin).toBe(50);
-    expect(result.projectedBook).toEqual({ ...HOLDINGS, coin: 970n, yesQty: 1 });
-  });
-
-  it('reserves the whole GTC remainder against old live bot orders', () => {
-    const result = run(
-      [bid('old', 50, 1)],
-      { qty: 2, timeInForce: 'gtc', limitPriceCoin: 99 },
-      HOLDINGS,
-      100n,
-      BOT,
-    );
-    expect(result).toMatchObject({ kind: 'bot_risk_rejected' });
-  });
-
-  it('returns existing asset refusals with row protection metadata', () => {
-    const result = run(
-      [ask('a', 40)],
-      { qty: 2 },
-      { ...HOLDINGS, coin: 100n, invested: 100n },
-      1000n,
-      BOT,
-    );
-    expect(result).toMatchObject({
+  it('returns asset refusals with the price they were checked at', () => {
+    expect(place([], {}, { ...HOLDINGS, coin: 99n, invested: 99n })).toMatchObject({
       kind: 'bot_asset_rejected',
       reason: 'insufficient_coin',
-      referencePriceCoin: 40,
-      protectedLimitPriceCoin: 60,
-      widthTicks: 20,
+      protectedLimitPriceCoin: 50,
     });
-    const sell = run([], { side: 'sell', qty: 1 }, HOLDINGS, 1000n, BOT);
-    expect(sell).toMatchObject({ kind: 'bot_asset_rejected', reason: 'insufficient_contracts' });
+    expect(place([], { side: 'sell', qty: 1 })).toMatchObject({
+      kind: 'bot_asset_rejected',
+      reason: 'insufficient_contracts',
+    });
   });
 
-  it('stops at its own bot group without canceling that order', () => {
-    const result = planned(
-      run([bid('own', 50, 1)], { qty: 1 }, HOLDINGS, 1000n, { id: 'other-bot', human: false }),
-    );
-    expect(result.plan.result.stop).toBe('self_trade');
-    expect(result.plan.referencePriceCoin).toBe(50);
-    expect(result.botCancellations).toEqual([]);
-    expect(result.projectedBook).toEqual(HOLDINGS);
-  });
-
-  it('checks a budget whole-plan at actual prices without guessing a quantity', () => {
-    const result = planned(
-      run(
-        [ask('a', 30, 1), ask('b', 40, 1, 4)],
-        { qty: null, budgetCoin: 99n },
-        HOLDINGS,
-        80n,
-        BOT,
-      ),
-    );
-    expect(result.plan.result).toMatchObject({ filledQty: 2, amountCoin: 70n, unspentCoin: 29n });
-    expect(result.projectedBook).toEqual({ ...HOLDINGS, coin: 930n, yesQty: 2 });
-  });
-
-  it('atomically discards an earlier safe budget fill when a later actual fill exceeds L', () => {
-    const result = run(
-      [ask('a', 30, 1), ask('b', 40, 1, 4)],
-      { qty: null, budgetCoin: 99n },
-      HOLDINGS,
-      60n,
-      BOT,
-    );
-    expect(result).toMatchObject({ kind: 'bot_risk_rejected', reason: 'loss_limit' });
-    expect(result).not.toHaveProperty('plan');
-    expect(result).not.toHaveProperty('projectedBook');
-    expect(HOLDINGS.coin).toBe(1000n);
-  });
-
-  it('reserves the entire budget even when actual fills would cost less', () => {
-    const result = run(
-      [ask('a', 30, 1)],
-      { qty: null, budgetCoin: 101n },
-      { ...HOLDINGS, coin: 100n, invested: 100n },
-      1000n,
-      BOT,
-    );
-    expect(result).toMatchObject({ kind: 'bot_asset_rejected', reason: 'insufficient_coin' });
-  });
-
-  it('includes untouched live reservations in every budget fill check', () => {
-    const old = { ...bid('old', 50, 1), outcome: 'YES' as const };
-    const result = run([old, ask('a', 30, 2)], { qty: null, budgetCoin: 60n }, HOLDINGS, 100n, BOT);
-    expect(result).toMatchObject({ kind: 'bot_risk_rejected' });
-  });
+  it.each([{ timeInForce: 'ioc' }, { timeInForce: 'ioc', qty: null, budgetCoin: 99n }] as const)(
+    'accepts no taking order of a bot: %o',
+    (terms) => {
+      expect(() => place([], terms)).toThrow(RangeError);
+    },
+  );
 
   it('does not hide malformed snapshot errors as risk refusals', () => {
     expect(() => run([], {}, { ...HOLDINGS, coin: -1n })).toThrow(RangeError);

@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import { marketMakerProtectionCountsSchema } from './market-maker-protection-signal.js';
 
 const period = z.enum(['day', 'week']);
 // A second regex on z.iso.date() exports two string schemas in allOf.
@@ -52,22 +53,24 @@ export const adminBetaMetricsSchema = z.strictObject({
     settlementMismatches: count,
   }),
   quality: z.strictObject({
-    generation: z
-      .strictObject({
-        attempts: count,
-        succeeded: count,
-        duplicates: count,
-        editedDrafts: count,
-        edits: count,
-        changedItems: count,
-      })
-      .nullable(),
+    generation: z.strictObject({
+      attempts: count,
+      succeeded: count,
+      duplicates: count,
+      editedDrafts: count,
+      edits: count,
+      changedItems: count,
+    }),
     timedQuotes: count,
     expiredWithoutRenewal: count,
     botQuotes: count,
-    protectionEntries: count,
+    protectionEntries: marketMakerProtectionCountsSchema,
     trialApprovals: count,
     expandedTrials: count,
+    /** Trials approved in the period that ended back in protection before they were expanded. */
+    failedTrials: count,
+    /** `directional_flow` entries whose following trial passed: alarms on normal flow. */
+    falseAlarms: count,
   }),
   latency: z.strictObject({
     trade: latencySummary.nullable(),
@@ -79,6 +82,8 @@ export const adminBetaMetricsSchema = z.strictObject({
     missed: count,
     maxHeldLossCoin: count.nullable(),
     maxReservedLossCoin: count.nullable(),
+    /** Markets whose held worst loss grew without reaching the cumulative-risk limit. */
+    slowLossMarkets: count,
   }),
 });
 export type AdminBetaMetrics = z.infer<typeof adminBetaMetricsSchema>;

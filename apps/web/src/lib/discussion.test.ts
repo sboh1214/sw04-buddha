@@ -212,9 +212,9 @@ describe('the 토론 section’s rungs (#47)', () => {
   });
 
   it('counts by the first page read, so the count matches the cards a 더 보기 walk can reach', async () => {
-    // Review on #47: a 더 보기 continues below the last card held and never reads the top again.
-    // Two posts written between the reads are above every card it can reach; counting by the
-    // later page said '글 23' beside 21 cards with no 더 보기 left to bring the two.
+    // A 더 보기 continues below the last card held and never reads the top again. Two posts written
+    // between the reads are above every card it can reach; counting by the later page said '글 23'
+    // beside 21 cards with no 더 보기 left to bring the two.
     const server = keysetServer(21);
     const { observer, view, done } = observe(server.read);
     try {
@@ -278,10 +278,10 @@ describe('the 토론 section’s rungs (#47)', () => {
   });
 
   it('keeps the cards, the count and 더 보기 when a 더 보기 fails, with the notice above it until asked again', async () => {
-    // Review on #47: TanStack reports a failed next page as `isFetchNextPageError`, not as a
-    // refresh's `isRefetchError`, so the section said nothing and looked as it did before the
-    // press. The notice is every 더 보기 list's (`LoadMoreFailed` on `moreFailed`, owner decision
-    // 2026-10-20 7); the section keeps its rung and its 더 보기.
+    // TanStack reports a failed next page as `isFetchNextPageError`, not as a refresh's
+    // `isRefetchError`, so the section reads both. The notice is every 더 보기 list's
+    // (`LoadMoreFailed` on `moreFailed`, owner decision 2026-10-20 7); the section keeps its rung
+    // and its 더 보기.
     let down = true;
     const { observer, view, failedMore, done } = observe((cursor) =>
       cursor === undefined

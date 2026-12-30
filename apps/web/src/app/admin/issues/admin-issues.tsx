@@ -91,6 +91,11 @@ async function submitDecision(request: IssueRequest) {
         params: { path: { id: request.id } },
         body: request.body,
       });
+    case 'retry':
+      return await api.POST('/api/v1/admin/issues/{id}/draft-retry', {
+        params: { path: { id: request.id } },
+        body: request.body,
+      });
   }
 }
 
@@ -109,6 +114,8 @@ function savedTitle(request: IssueRequest) {
       return copy.adminIssueDismissed;
     case 'stage':
       return copy.adminIssueStageSaved;
+    case 'retry':
+      return copy.adminIssueDraftRetrySaved;
   }
 }
 
@@ -238,7 +245,7 @@ function IssueQueue({ operatorId, issueId }: { operatorId: string; issueId?: str
     />
   );
   if ('issue' in query.data) {
-    const { issue, candidates } = query.data;
+    const { issue, candidates, failedDraft } = query.data;
     return (
       <Stack data-testid="admin-issue-detail" gap="4" w="full" overflowWrap="anywhere">
         {candidates.length > 0 && (
@@ -258,6 +265,19 @@ function IssueQueue({ operatorId, issueId }: { operatorId: string; issueId?: str
             {copy.adminIssueReload}
           </Button>
         </HStack>
+        {failedDraft && (
+          <FailedDraft
+            failed={failedDraft}
+            pending={write.isPending}
+            retry={() =>
+              write.mutate({
+                kind: 'retry',
+                id: issue.id,
+                body: { expectedAccountId: operatorId, runId: failedDraft.runId },
+              })
+            }
+          />
+        )}
         <IssueCard issue={issue} open={setAction} detail />
         <IssueRequestHistory recent={recent} operatorId={operatorId} detail={query.data} />
         {decision}
@@ -327,7 +347,7 @@ function IssueQueue({ operatorId, issueId }: { operatorId: string; issueId?: str
         </HStack>
       )}
       <Stack gap="3" as="section" data-testid="admin-issue-feeds">
-        <Heading as="h3" size="lg">
+        <Heading as="h4" size="md">
           {copy.adminIssueFeeds}
         </Heading>
         <Text fontSize="sm" color="fg.muted">
@@ -353,7 +373,7 @@ function ExistingMarkets({
   return (
     <Card.Root as="section" data-testid="issue-existing-markets" borderColor="orange.muted">
       <Card.Body gap="3" minW="0">
-        <Heading as="h3" size="lg">
+        <Heading as="h4" size="md">
           {copy.adminIssueExistingMarkets}
         </Heading>
         <Text fontSize="sm">{copy.adminIssueCandidateHint}</Text>
@@ -392,6 +412,51 @@ function ExistingMarkets({
         ))}
       </Card.Body>
     </Card.Root>
+  );
+}
+
+/** The last attempt failed and the issue has no draft. One more attempt waits for a collection. */
+function FailedDraft({
+  failed,
+  pending,
+  retry,
+}: {
+  failed: NonNullable<AdminIssueDetail['failedDraft']>;
+  pending: boolean;
+  retry: () => void;
+}) {
+  return (
+    <Alert.Root status="warning" role="status" data-testid="issue-failed-draft">
+      <Alert.Indicator />
+      <Alert.Content gap="2">
+        <Alert.Title>
+          {copy.adminIssueDraftFailed} · {formatKst(failed.failedAt)}
+        </Alert.Title>
+        <Alert.Description>
+          {failed.reason === 'provider_error'
+            ? copy.adminAlertsProviderError
+            : copy.adminAlertsInvalidResponse}
+        </Alert.Description>
+        {failed.retryRequestedAt ? (
+          <Alert.Description>
+            {copy.adminIssueDraftRetryWaiting.replace('{at}', formatKst(failed.retryRequestedAt))}
+          </Alert.Description>
+        ) : (
+          <>
+            <Alert.Description>{copy.adminIssueDraftRetryHint}</Alert.Description>
+            <Button
+              size="sm"
+              alignSelf="start"
+              loading={pending}
+              data-testid="issue-draft-retry"
+              onClick={retry}
+            >
+              {copy.adminIssueDraftRetry}
+            </Button>
+          </>
+        )}
+      </Alert.Content>
+    </Alert.Root>
   );
 }
 
@@ -541,7 +606,7 @@ function FeedCard({ feed, open }: { feed: FeedReview; open: Open }) {
     <Card.Root data-testid={`issue-feed-${feed.id}`}>
       <Card.Body gap="2" minW="0">
         <HStack flexWrap="wrap">
-          <Heading as="h4" size="md">
+          <Heading as="h5" size="sm">
             {feed.name}
           </Heading>
           <Badge colorPalette={approved ? 'green' : 'gray'}>

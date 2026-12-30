@@ -5,7 +5,8 @@ import { QueryBuilder } from 'drizzle-orm/pg-core';
 
 const { themeMarkets, themes, markets, series, seriesOccurrences } = schema;
 
-// SQL equivalent of representativeThemeId (ADR-0230 I-4, I-10). Check
+// The representative theme (ADR-0230 I-4, I-10): the one an admin set, else the
+// market's one theme when it is in exactly one, else none. Check
 // *all* other links, including unpublished ones. A published secondary
 // membership never becomes a substitute for a private representative.
 const representative = sql`(membership.representative_at is not null or not exists (

@@ -3,7 +3,8 @@
 import { type QueryClient, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { ADMIN_CALENDAR_KEY } from '@/hooks/use-admin-calendar';
 import { ADMIN_INTEREST_KEYWORDS_KEY, ADMIN_SOURCES_KEY } from '@/hooks/use-admin-collection';
-import { ADMIN_MARKETS_KEY, ADMIN_MARKET_KEY } from '@/hooks/use-admin-markets';
+import { ADMIN_MARKETS_KEY } from '@/hooks/use-admin-markets';
+import { ADMIN_MARKET_KEY } from '@/lib/market-keys';
 import { mergeAdminCategories } from '@/lib/admin-categories';
 import { type AdminCategory, type AdminCategoryChange, api, unwrap } from '@/lib/api';
 import { CATEGORIES_QUERY_KEY } from '@/lib/market-keys';

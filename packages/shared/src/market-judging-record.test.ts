@@ -8,18 +8,27 @@ import {
 const at = '2026-11-09T00:00:00.000Z';
 
 describe('public judging record', () => {
-  it('keeps the public pause facts when a legacy note is withheld', () => {
+  it('keeps the public facts and notices of a pause, without its operators and decision', () => {
+    const pause = {
+      notices: [{ revision: 1, note: '확인 중', confirmedAt: at, nextNoticeAt: at }],
+      reason: 'early_result',
+      note: '결과가 먼저 나왔다.',
+      resultPublishedAt: at,
+      pausedAt: at,
+      reviewResult: null,
+      endKind: 'early_closed',
+      endedAt: at,
+    };
+    const { success } = publicMarketPauseSchema.safeParse({ ...pause, note: null });
+    expect(success).toBe(false);
     expect(
       publicMarketPauseSchema.parse({
-        reason: 'early_result',
-        note: null,
-        resultPublishedAt: at,
-        pausedAt: at,
-        reviewResult: null,
-        endKind: 'closed_at_close',
-        endedAt: at,
+        ...pause,
+        pausedBy: { id: 'admin-1', nickname: '운영자1' },
+        endedBy: { id: 'admin-1', nickname: '운영자1' },
+        endReason: '규칙대로 마감한다.',
       }),
-    ).toMatchObject({ note: null, reason: 'early_result', resultPublishedAt: at, endedAt: at });
+    ).toEqual(pause);
   });
 
   it('keeps public grounds while removing identities, approvals, dispute bodies and internal errors', () => {
@@ -48,6 +57,7 @@ describe('public judging record', () => {
       ],
       pauses: [
         {
+          notices: [],
           reason: 'early_result',
           note: '결과가 먼저 발표되었다.',
           resultPublishedAt: at,
@@ -135,7 +145,6 @@ describe('public judging record', () => {
       requestId: 'private',
       registeredBy: { id: 'private', nickname: 'private' },
       confirmedBy: { id: 'private', nickname: 'private' },
-      paidRegisteredBy: 'private',
       reason: 'private',
       registeredAt: at,
       appliedTxid: 'private',

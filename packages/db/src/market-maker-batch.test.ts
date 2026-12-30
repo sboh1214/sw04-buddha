@@ -1,6 +1,5 @@
 import {
   BOT_ORDER_RENEW_SECONDS_SETTING,
-  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   MARKET_MAKER_PROTECTION_SETTINGS,
   RECALC_BATCH_MS_SETTING,
 } from '@buddha/shared';
@@ -22,8 +21,8 @@ import {
   setSupplyCapStandards,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { mintTestPairs } from './test/ledger.js';
 import {
+  cancelTestOrder,
   checkOrderInvariants,
   openOrderIntake,
   passMarketClose,
@@ -35,7 +34,6 @@ const liquiditySettings = {
   budgetCoin: 10_000n,
   maxLossCoin: 5_000n,
   b: 100_000,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
 };
@@ -59,8 +57,7 @@ describe.skipIf(!hasTestDb())('market-local ordinary recalculation window (#425)
     vi.restoreAllMocks();
   });
 
-  const open = async (m15Rules = true) =>
-    (await createOpenedMarket(t.db, { m15Rules, liquiditySettings })).market.id;
+  const open = async () => (await createOpenedMarket(t.db, { liquiditySettings })).market.id;
   const run = (marketId: string, batchDueAt?: number) =>
     t.db.transaction((tx) =>
       runMarketMakerCycle(tx, { marketId, ...(batchDueAt === undefined ? {} : { batchDueAt }) }),
@@ -95,10 +92,9 @@ describe.skipIf(!hasTestDb())('market-local ordinary recalculation window (#425)
   }
 
   it.each([RECALC_BATCH_MS_SETTING.key, BOT_ORDER_RENEW_SECONDS_SETTING.key])(
-    'compares completed M15 runs across approval and withdrawal of %s',
+    'compares completed runs across a change and withdrawal of %s',
     async (key) => {
       const id = await open();
-      const legacy = await open(false);
       const changed = async (marketId: string) => {
         const [row] = await t.db
           .select({ changed: makerPlanChangedSql() })
@@ -108,18 +104,16 @@ describe.skipIf(!hasTestDb())('market-local ordinary recalculation window (#425)
         return row!.changed;
       };
       await run(id);
-      await run(legacy);
       expect(await changed(id)).toBe(false);
       await setReleaseSetting(t.db, { adminId, key, status: 'approved', value: 5 });
       expect(await changed(id)).toBe(true);
-      expect(await changed(legacy)).toBe(false);
       await request(id, false);
       await run(id);
       expect(await changed(id)).toBe(false);
       await setReleaseSetting(t.db, { adminId, key, status: 'undecided', value: null });
       expect(await changed(id)).toBe(true);
       await request(id, false);
-      await run(id);
+      expect(await run(id)).toMatchObject({ outcome: 'waiting', reason: 'risk_settings_missing' });
       expect(await changed(id)).toBe(false);
     },
   );
@@ -139,16 +133,9 @@ describe.skipIf(!hasTestDb())('market-local ordinary recalculation window (#425)
   it('bypasses batching when the new planned loss crosses the halt threshold', async () => {
     await setting();
     await setSupplyCapStandards(t.db, { adminId, increase: 10, decrease: 100 });
-    await setReleaseSetting(t.db, {
-      adminId,
-      key: MARKET_MAKER_USE_PLANNED_RISK_SETTING.key,
-      status: 'test',
-      value: true,
-    });
     const {
       market: { id },
     } = await createOpenedMarket(t.db, {
-      m15Rules: true,
       liquiditySettings: { ...liquiditySettings, maxLossCoin: 700n },
     });
     await run(id);
@@ -172,8 +159,7 @@ describe.skipIf(!hasTestDb())('market-local ordinary recalculation window (#425)
     const {
       market: { id },
     } = await createOpenedMarket(t.db, {
-      m15Rules: true,
-      liquiditySettings: { ...liquiditySettings, maxLossCoin: 500n },
+      liquiditySettings: { ...liquiditySettings, maxLossCoin: 1_100n },
     });
     await setReleaseSetting(t.db, {
       adminId,
@@ -235,18 +221,16 @@ describe.skipIf(!hasTestDb())('market-local ordinary recalculation window (#425)
     expect(await run(id, dueAt.getTime())).toMatchObject({ reason: 'batch_superseded' });
     expect((await current(id)).normalDueAt).toEqual(at(501));
   });
-  it('starts a new window when a delayed bot cycle itself fills a resting human order', async () => {
+  it('starts a new window for the retry of a level skipped behind a member quote', async () => {
     const id = await open();
-    const other = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
-    await mintTestPairs(t.db, { marketId: id, yesHolderId: member, noHolderId: other, qty: 1 });
-    await placeTestOrder(t.db, {
+    const resting = await placeTestOrder(t.db, {
       marketId: id,
       ownerId: member,
       outcome: 'YES',
-      side: 'sell',
-      limitPriceCoin: 1,
+      limitPriceCoin: 60,
       qty: 1,
     });
+    if (resting.kind !== 'placed') throw new Error(resting.kind);
     await setting();
     const { at, tick } = await freeze();
     await request(id);
@@ -254,9 +238,15 @@ describe.skipIf(!hasTestDb())('market-local ordinary recalculation window (#425)
     tick(310);
     expect(await run(id, at(250).getTime())).toMatchObject({
       outcome: 'ready',
+      reason: 'post_only',
       generation: 2n,
-      nextGeneration: 3n,
     });
+    expect((await readLiveBook(t.db, id)).some((o) => !o.owner.human && o.outcome === 'NO')).toBe(
+      false,
+    );
+    expect(
+      await cancelTestOrder(t.db, { ownerId: member, orderId: resting.order.id }),
+    ).toMatchObject({ kind: 'cancelled', marketMakerGeneration: 3n });
     expect(await current(id)).toMatchObject({
       generation: 3n,
       completedGeneration: 2n,
@@ -264,7 +254,8 @@ describe.skipIf(!hasTestDb())('market-local ordinary recalculation window (#425)
     });
     expect(await run(id)).toMatchObject({ reason: 'batch_pending', delayMs: 250 });
     tick(560);
-    expect(await run(id)).toMatchObject({ outcome: 'ready', generation: 3n });
+    expect(await run(id)).toMatchObject({ outcome: 'ready', reason: null, generation: 3n });
+    expect((await readLiveBook(t.db, id)).map((o) => o.outcome).sort()).toEqual(['NO', 'YES']);
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
   it('never delays a directional protection, its cancellations, or a market close', async () => {
@@ -304,39 +295,29 @@ describe.skipIf(!hasTestDb())('market-local ordinary recalculation window (#425)
     // A waiting cycle leaves dirty work, but consumes its one delayed delivery.
     expect(await run(closing, at(270).getTime())).toMatchObject({ reason: 'batch_superseded' });
   });
-  it('bypasses batching on legacy markets, test/unset values, withdrawal and urgent refresh', async () => {
-    const marked = await open(),
-      legacy = await open(false);
-    await run(marked);
-    await run(legacy);
-    await request(marked);
-    expect((await current(marked)).normalDueAt).toBeNull();
+  it('batches at any decided window, but never an urgent refresh or a withdrawn setting', async () => {
+    const id = await open();
+    await run(id);
     await setting('test');
-    await fill(marked);
-    expect((await current(marked)).normalDueAt).toBeNull();
-    await run(marked);
-    await setting();
-    await fill(legacy);
-    expect((await current(legacy)).normalDueAt).toBeNull();
-    await request(legacy);
-    expect((await current(legacy)).normalDueAt).toBeNull();
     const { at, tick } = await freeze();
-    await request(marked);
-    expect(await run(marked)).toMatchObject({ reason: 'batch_pending' });
+    await request(id);
+    expect((await current(id)).normalDueAt).toEqual(at(250));
+    expect(await run(id)).toMatchObject({ reason: 'batch_pending' });
     tick(25);
-    await request(marked, false);
-    expect((await current(marked)).normalDueAt).toBeNull();
-    expect(await run(marked)).toMatchObject({ outcome: 'ready' });
+    await request(id, false);
+    expect((await current(id)).normalDueAt).toBeNull();
+    expect(await run(id)).toMatchObject({ outcome: 'ready' });
     // The clock hasn't advanced since the last run. A fill cannot make
     // the new urgent request wait merely because the timestamps coincide.
-    await request(marked, false);
-    await fill(marked);
-    expect((await current(marked)).normalDueAt).toBeNull();
-    expect(await run(marked)).toMatchObject({ outcome: 'ready' });
-    await request(marked);
-    expect((await current(marked)).normalDueAt).toEqual(at(275));
+    await request(id, false);
+    await fill(id);
+    expect((await current(id)).normalDueAt).toBeNull();
+    expect(await run(id)).toMatchObject({ outcome: 'ready' });
+    await request(id);
+    expect((await current(id)).normalDueAt).toEqual(at(275));
     await setting('undecided');
-    expect(await run(marked)).toMatchObject({ outcome: 'ready' });
-    expect((await current(marked)).normalDueAt).toBeNull();
+    expect(await run(id)).toMatchObject({ outcome: 'waiting', reason: 'risk_settings_missing' });
+    expect((await current(id)).normalDueAt).toBeNull();
+    expect(await readLiveBook(t.db, id)).toEqual([]);
   });
 });

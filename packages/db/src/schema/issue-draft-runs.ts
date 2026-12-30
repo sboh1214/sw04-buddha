@@ -46,6 +46,8 @@ export const issueDraftRuns = pgTable(
     draftChecks: jsonb().$type<MarketValidationCheck[]>(),
     lifecycleRevision: integer().notNull().default(0),
     requestedAt: timestampTz(),
+    /** An admin allowed one more attempt after this failed one (초안 다시 만들기). */
+    retryRequestedAt: timestampTz(),
     lifecycle: varchar({
       length: 16,
       enum: ['active', 'rejected', 'discarded', 'requested', 'replaced'],
@@ -67,6 +69,7 @@ export const issueDraftRuns = pgTable(
      AND (${t.lifecycle} IS NULL OR ${t.lifecycle} IN ('active','rejected','discarded','requested','replaced'))
      AND ${t.lifecycleRevision} >= 0
      AND (${t.lifecycle} IS NOT DISTINCT FROM 'requested') = (${t.requestedAt} IS NOT NULL)
+     AND (${t.retryRequestedAt} IS NULL OR ${t.marketId} IS NULL)
      AND (${t.pendingTags} IS NULL OR (${t.marketId} IS NOT NULL AND cardinality(${t.pendingTags}) <= 5))
      AND (${t.themeSuggestion} IS NULL OR ${t.marketId} IS NOT NULL)
      AND (${t.draftChecks} IS NULL OR jsonb_typeof(${t.draftChecks})='array')`,

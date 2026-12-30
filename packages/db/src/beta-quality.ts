@@ -1,31 +1,13 @@
-import {
-  CLAUDE_DAILY_DRAFT_LIMIT,
-  CLAUDE_GENERATION_SETTINGS,
-  CONTENT_VERSION_ITEMS,
-  RELEASE_SETTINGS,
-} from '@buddha/shared';
+import { CONTENT_VERSION_ITEMS } from '@buddha/shared';
 import { sql } from 'drizzle-orm';
 import { postedMakerQuote } from './beta-quotes.js';
 import type { Db } from './client.js';
-import { getReleaseSettings } from './release-settings.js';
+import { readProtectionCounts } from './market-maker-protection-counts.js';
 import { user } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 async function generation(tx: Tx, from: Date, to: Date) {
-  // #432 and #441. A disabled switch or any unapproved prerequisite
-  // suppresses this section even if a previous period has real receipts.
-  const { enabled, model, dailyUsd, monthlyUsd } = CLAUDE_GENERATION_SETTINGS;
-  const [on, ...limits] = await getReleaseSettings(tx, RELEASE_SETTINGS, [
-    enabled,
-    model,
-    dailyUsd,
-    monthlyUsd,
-    CLAUDE_DAILY_DRAFT_LIMIT,
-  ]);
-  if (on.status !== 'approved' || !on.value || limits.some((r) => r.status !== 'approved'))
-    return null;
-
   // A completed draft attempt owns one receipt, however many markets it
   // matched. A subsequent rejection or replacement never erases a creation.
   // Completion dates the attempt. Generation dates the draft independently:
@@ -92,7 +74,7 @@ async function generation(tx: Tx, from: Date, to: Date) {
 }
 
 /** #467. Share #466's read-only snapshot and caller-clipped [from, to).
- * Cohorts are posted orders and approved trials. Outcomes after the
+ * Cohorts are posted orders, protection entries and approved trials. Outcomes after the
  * reporting cutoff cannot turn an earlier period into a success or expiry. */
 export async function readBetaQuality(tx: Tx, from: Date, to: Date) {
   const {
@@ -101,9 +83,6 @@ export async function readBetaQuality(tx: Tx, from: Date, to: Date) {
     timedQuotes: string;
     expiredWithoutRenewal: string;
     botQuotes: string;
-    protectionEntries: string;
-    trialApprovals: string;
-    expandedTrials: string;
   }>(sql`
     WITH windows AS (
       SELECT m.id,greatest(m.open_at,${from}) AS starts,least(m.close_at,${to},(
@@ -128,17 +107,16 @@ export async function readBetaQuality(tx: Tx, from: Date, to: Date) {
       FROM windows w JOIN orders o ON o.market_id=w.id
       JOIN ${user} ON ${user.id}=o.user_id
       WHERE o.created_at>=w.starts AND o.created_at<w.ends AND ${postedMakerQuote}
-    ), episodes AS (
-      SELECT count(*) FILTER(WHERE e.state='protected')::text AS "protectionEntries",
-        count(*) FILTER(WHERE e.state='trial')::text AS "trialApprovals",
-        count(*) FILTER(WHERE e.state='trial' AND t.passed_at<${to} AND a.created_at<${to})::text AS "expandedTrials"
-      FROM market_maker_protection_events e
-      LEFT JOIN market_maker_trial_observations t ON t.trial_id=e.id
-      LEFT JOIN admin_actions a ON a.id=t.expansion_action_id AND a.type='market_maker_trial_expand'
-      WHERE e.created_at>=${from} AND e.created_at<${to}
     )
-    SELECT * FROM quotes CROSS JOIN episodes
+    SELECT * FROM quotes
   `);
   if (!quality) throw new Error('Missing beta quality aggregate');
-  return { generation: await generation(tx, from, to), ...quality };
+  const { entries, trials, ...protection } = await readProtectionCounts(tx, { from, to });
+  return {
+    generation: await generation(tx, from, to),
+    ...quality,
+    ...protection,
+    protectionEntries: entries,
+    trialApprovals: trials,
+  };
 }

@@ -9,7 +9,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it('ignores legacy, malformed and future times and never waits on metrics', async () => {
+it('ignores missing, malformed and future times and never waits on metrics', async () => {
   const write = vi.fn().mockRejectedValue(new Error('offline'));
   const latency = new RealtimeLatencyService({ eval: write, hgetall: vi.fn(), pipeline: vi.fn() });
   const at = Date.now();

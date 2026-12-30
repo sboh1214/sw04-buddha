@@ -63,7 +63,6 @@ export function reconciliationFindingLabel(
 }
 
 export type ReconciliationInputKind = 'market' | 'user' | 'account' | 'supply';
-export type RecoveryAction = 'request' | 'approve' | 'reject' | 'retract';
 
 export function reconciliationTargetDraft(
   kind: ReconciliationInputKind,
@@ -94,32 +93,22 @@ export function reconciliationHoldTarget(
   return null;
 }
 
+/** A paused market recovers with its resume or early close, never here. */
 export function reconciliationRecoveryState(
   detail: ReconciliationHoldDetail,
   operatorId: string | undefined,
 ) {
-  const pending = detail.requests.find((request) => request.status === 'pending') ?? null;
   const active = detail.hold.recoveredAt === null;
   const paused = detail.market?.status === 'paused';
-  const passed = detail.latestResult?.passed === true;
-  const stale = pending !== null && pending.failureResultId !== detail.hold.failureResultId;
-  const own = operatorId !== undefined && pending?.requestedBy.id === operatorId;
   return {
     active,
     paused,
-    passed,
-    pending,
-    stale,
-    own,
-    canRequest: operatorId !== undefined && active && !paused && passed && pending === null,
-    canApprove:
-      operatorId !== undefined && active && !paused && passed && pending !== null && !stale && !own,
-    canReject: operatorId !== undefined && pending !== null && !own,
-    canRetract: operatorId !== undefined && pending !== null && own,
+    passed: detail.latestResult?.passed === true,
+    canRecover: operatorId !== undefined && active && !paused,
   };
 }
 
-/** Every dialog keeps the operator and request it opened with; session errors close it. */
+/** Every dialog keeps the operator and hold it opened with; session errors close it. */
 export function reconciliationFailure(error: unknown): { message: string; close: boolean } {
   if (isForAnotherAccount(error)) return { message: copy.sessionChanged, close: true };
   if (isApiUnreachable(error)) return { message: copy.errNetwork, close: false };
@@ -132,12 +121,6 @@ export function reconciliationFailure(error: unknown): { message: string; close:
     not_passed: copy.reconciliationNotPassed,
     paused: copy.reconciliationPausePath,
     not_found: copy.reconciliationNotFound,
-    requester: copy.reconciliationOwnRequest,
-    no_decider: copy.errApprovalNoDecider,
-    decided: copy.errApprovalDecided,
-    retracted: copy.errApprovalRetracted,
-    not_requester: copy.errApprovalNotRequester,
-    pending: copy.reconciliationPendingRequest,
   };
   const reason = isApiError(error) ? validationMessage(error) : undefined;
   return {

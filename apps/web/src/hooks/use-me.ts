@@ -240,12 +240,12 @@ const AUTHOR_FACE_READS: readonly {
 
 /**
  * The profile image the member `publicId` has now (#141) — its address, or null once deleted —
- * on every face of theirs the tab holds (`AUTHOR_FACE_READS`; Codex review on PR #225, ADR-0079
- * 7-21). Without it a card, a post or a comment read before the change kept the old address until
- * its next read (30 seconds, a focus): Back to it showed the image just replaced — or, its file
- * removed at once (decision 4 #141), a broken one — and the deleted image instead of the
- * nickname's first letter. A member's list (#51), read again whenever it is shown, drew the old one
- * until that read answered (ADR-0080 7-24).
+ * on every face of theirs the tab holds (`AUTHOR_FACE_READS`; ADR-0079 7-21). Without it a card, a
+ * post or a comment read before the change kept the old address until its next read (30 seconds, a
+ * focus): Back to it showed the image just replaced — or, its file removed at once (decision 4
+ * #141), a broken one — and the deleted image instead of the nickname's first letter. A member's
+ * list (#51), read again whenever it is shown, drew the old one until that read answered (ADR-0080
+ * 7-24).
  *
  * Each entry is patched where it is, not read again: it changes nothing but the faces, so its
  * time, its stale mark and a failed read's error stay as they were — what was due to be read is
@@ -265,7 +265,7 @@ const AUTHOR_FACE_READS: readonly {
  * order of the writes does not matter. First, before any of the waits below: a read landing during
  * them must find it logged.
  */
-export async function storeAuthorImage(
+async function storeAuthorImage(
   queryClient: QueryClient,
   publicId: string,
   imageUrl: string | null,
@@ -317,7 +317,7 @@ async function putAuthorImage(
  * whoever `['me']` holds: the faces are public, and the answer is the server's word on the account
  * it names).
  */
-export async function storeProfileImage(
+async function storeProfileImage(
   queryClient: QueryClient,
   me: Me,
   onSessionChanged: () => void,
@@ -385,14 +385,14 @@ async function putTimeZone(body: UpdateTimeZoneBody): Promise<Me> {
  * through `storeMe`. Exported apart from its hook, as use-phone-verification.ts does its own,
  * because apps/web runs vitest under `environment: 'node'` (use-me.test.ts). `onSessionChanged`
  * is the hook's session refetch and `patch` stands in the request; both parameters so a test can
- * watch them. Since #58 the body names the account the screen shows (`expectedAccountId`), so the
- * 403 for another account asks for the session again, as the time zone's does: nothing was
- * written, and SessionCacheGuard puts the account really signed in on screen. A refusal that says
- * `['me']` is out of date for the account (`nicknameRefusalNeedsRefresh` — ONBOARDING_REQUIRED: a
- * revision asked for the consent again while the screen was open, and the server changes no
- * nickname of an account that has not done its onboarding, owner decision 2026-10-22 answer 1)
- * asks `['me']` again before the promise rejects, as the 소개's does, so the gate or MY 설정's step
- * (`useSettingsStep`) takes the member on from what the server says now.
+ * watch them. The body names the account the screen shows (`expectedAccountId`, #58), so the 403
+ * for another account asks for the session again, as the time zone's does: nothing was written, and
+ * SessionCacheGuard puts the account really signed in on screen. A refusal that says `['me']` is
+ * out of date for the account (`nicknameRefusalNeedsRefresh` — ONBOARDING_REQUIRED: a revision
+ * asked for the consent again while the screen was open, and the server changes no nickname of an
+ * account that has not done its onboarding, owner decision 2026-10-22 answer 1) asks `['me']` again
+ * before the promise rejects, as the 소개's does, so the gate or MY 설정's step (`useSettingsStep`)
+ * takes the member on from what the server says now.
  */
 export function updateNicknameOptions(
   queryClient: QueryClient,

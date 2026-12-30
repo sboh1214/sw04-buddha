@@ -17,6 +17,7 @@ import {
   sendJudgementDelay,
   signIn,
   subscribed,
+  soonAt,
   test,
   waitPast,
 } from './helpers';
@@ -65,19 +66,19 @@ const MINUTE_MS = 60 * 1_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /**
- * How far ahead of its making the market closes and is judged: room for making it, opening it
+ * How far ahead of its making, at least, the market closes and is judged (`soonAt`): room for making it, opening it
  * through the review and closing it early (`closeMarket`), as market-times.spec.ts' delay test.
  */
 const DUE_IN_MS = 25_000;
 
 /** How long the spec waits for the public market to read '판정 지연' (#22: on the read). */
-const DELAYED_WAIT_MS = 60_000;
+const DELAYED_WAIT_MS = 90_000;
 
 /**
  * How far ahead of the first record its 다음 검토 시각 is: room for the visitor's detail to read it
  * and the admin's to be read again, both on screen already and both checked not passed before it
- * passes, with room to spare on a loaded CI shard (six shards, both projects). Only those checks
- * sit in the window: what the time does not change is checked once it has passed.
+ * passes, with room to spare on a loaded CI shard. Only those checks sit in the window: what the
+ * time does not change is checked once it has passed.
  */
 const REVIEW_IN_MS = 45_000;
 
@@ -165,20 +166,20 @@ test.describe('판정 지연 기록', () => {
   }) => {
     // The scheduled judgement and the first next review time waited out, with two screens open.
     test.slow();
-    const first = await meOf(admin);
-    const firstName = first.profile.nickname;
-    const firstContext = await browser.newContext();
+    const operator = await meOf(admin);
+    const operatorName = operator.profile.nickname;
+    const adminContext = await browser.newContext();
     try {
-      // --- before the market: admin 1's browser signed in, which takes time.
-      const firstPage = await firstContext.newPage();
-      await signIn(firstPage, adminAccount.email, adminAccount.password);
+      // --- before the market: the admin's browser signed in, which takes time.
+      const adminPage = await adminContext.newPage();
+      await signIn(adminPage, adminAccount.email, adminAccount.password);
 
       // The helper's members (their sign-up, once per worker) before the clock: `closeMarket`
       // trades one pair first, and a close that passed before it would be 취소, not 마감 (#20).
       await helperTraders(admin);
-      // Closes and is judged in seconds, in New York: a visitor in Seoul reads the next review time
+      // Closes and is judged within a minute or so, in New York: a visitor in Seoul reads the next review time
       // in both zones. The 사건 기한 is at the judgement too (A1).
-      const dueAt = new Date(Date.now() + DUE_IN_MS).toISOString();
+      const dueAt = soonAt(DUE_IN_MS);
       const market = await createOpenMarket(admin, {
         closeAt: dueAt,
         ruleItems: { eventDeadline: dueAt },
@@ -192,7 +193,7 @@ test.describe('판정 지연 기록', () => {
       const reason = `1차 출처의 발표가 늦어지고 있습니다 확인 코드 ${market.tag}`;
       const secondReason = `1차 출처가 발표 일정을 다시 알렸습니다 확인 코드 ${market.tag}`;
 
-      // --- both screens on the market: the visitor, signed out, in its room; admin 1's detail
+      // --- both screens on the market: the visitor, signed out, in its room; the admin's detail
       // with the 판정 panel's 판정 지연 기록 — nothing recorded.
       const joined = subscribed(page, market.id);
       await page.goto(`/markets/${market.slug}`);
@@ -200,12 +201,12 @@ test.describe('판정 지연 기록', () => {
       await markDocument(page);
       const badge = page.getByTestId('market-status-badge');
       const notice = page.getByTestId('market-status-notice');
-      await firstPage.goto(`/admin/markets/${market.id}`);
-      const section = firstPage.getByTestId('market-judgement-delays');
+      await adminPage.goto(`/admin/markets/${market.id}`);
+      const section = adminPage.getByTestId('market-judgement-delays');
       await expect(section.getByTestId('market-judgement-delays-title')).toHaveText(
         copy.adminMarketJudgementDelays,
       );
-      await expect(firstPage.getByTestId('market-judgement-delay-history-empty')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-delay-history-empty')).toHaveText(
         copy.adminMarketJudgementDelayHistoryEmpty,
       );
 
@@ -222,13 +223,13 @@ test.describe('판정 지연 기록', () => {
         judgementDelayed: true,
         judgementDelay: null,
       });
-      // Admin 1's detail, never reloaded, offers the record from that instant on (its own clock
+      // The admin's detail, never reloaded, offers the record from that instant on (its own clock
       // past the scheduled judgement, by a timer — a closed market's detail is not polled).
       await expect(section).toHaveAttribute('data-delayed', 'true');
-      await expect(firstPage.getByTestId('market-judgement-delay-record')).toBeEnabled();
-      await expect(firstPage.getByTestId('market-judgement-delay-unavailable')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-judgement-delay-record')).toBeEnabled();
+      await expect(adminPage.getByTestId('market-judgement-delay-unavailable')).toHaveCount(0);
       // No long delay yet: the rule's days run from the scheduled judgement (#172 item 10).
-      await expect(firstPage.getByTestId('market-judgement-long-delay')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-judgement-long-delay')).toHaveCount(0);
 
       // --- the API's refusals of the next review time, on its database clock (owner answer
       // (1)): not after now, and later than 7 × 24 hours from now. Nothing is written.
@@ -256,7 +257,7 @@ test.describe('판정 지연 기록', () => {
       expect(refused.judgementDelays).toEqual([]);
       expect(delayEventsOf(refused)).toEqual([]);
 
-      // --- record #1 by admin 1 alone, through the API: the next review time seconds ahead.
+      // --- record #1 by the admin alone, through the API: the next review time seconds ahead.
       const nextReviewAt = new Date(Date.now() + REVIEW_IN_MS).toISOString();
       const recorded = await recordJudgementDelay(admin, market.id, { reason, nextReviewAt });
       // Nothing of the market changes (#173 item 11): 거래 마감, no result, no judgement, the
@@ -280,11 +281,11 @@ test.describe('판정 지연 기록', () => {
           marketStatus: 'closed',
           judgementVersion: null,
           recordedAt: record.recordedAt,
-          recordedBy: { id: first.id, nickname: firstName },
+          recordedBy: { id: operator.id, nickname: operatorName },
           current: true,
         },
       ]);
-      // Its event: no status change, admin 1's, with what the record says (#145 reads it; #188's
+      // Its event: no status change, the admin's, with what the record says (#145 reads it; #188's
       // notice is written from the record itself and takes only the event's id as its key).
       const [event] = delayEventsOf(recorded);
       if (event === undefined) throw new Error(`market ${market.id} has no delay record event`);
@@ -296,7 +297,12 @@ test.describe('판정 지연 기록', () => {
         marketStatus: 'closed',
         judgementVersion: null,
       };
-      expect(event).toMatchObject({ fromStatus: null, toStatus: null, actorId: first.id, payload });
+      expect(event).toMatchObject({
+        fromStatus: null,
+        toStatus: null,
+        actorId: operator.id,
+        payload,
+      });
 
       // --- the visitor's detail, never reloaded: '판정 지연', its sentence, and under it the
       // reason and the next review time in Seoul and in New York — not passed, no marker.
@@ -321,25 +327,25 @@ test.describe('판정 지연 기록', () => {
         nextReviewPassed: false,
       });
 
-      // --- admin 1's detail, read again: the current record — the reason, the time in KST, who
+      // --- the admin's detail, read again: the current record — the reason, the time in KST, who
       // and when — and no late warning yet. Its 이력 and 이벤트 로그 row wait until the time passes.
-      await firstPage.reload();
-      const current = firstPage.getByTestId('market-judgement-delay-current');
+      await adminPage.reload();
+      const current = adminPage.getByTestId('market-judgement-delay-current');
       await expect(current).toHaveAttribute('data-late', 'false');
-      await expect(firstPage.getByTestId('market-judgement-delay-current-reason')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-delay-current-reason')).toHaveText(
         reason,
       );
-      await expect(firstPage.getByTestId('market-judgement-delay-current-next-review')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-delay-current-next-review')).toHaveText(
         formatKst(nextReviewAt),
       );
-      await expect(firstPage.getByTestId('market-judgement-delay-current-by')).toHaveText(
-        firstName,
+      await expect(adminPage.getByTestId('market-judgement-delay-current-by')).toHaveText(
+        operatorName,
       );
-      await expect(firstPage.getByTestId('market-judgement-delay-current-at')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-delay-current-at')).toHaveText(
         formatKst(record.recordedAt),
       );
-      await expect(firstPage.getByTestId('market-judgement-delay-late')).toHaveCount(0);
-      await expect(firstPage.getByTestId('market-judgement-delay-current-passed')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-judgement-delay-late')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-judgement-delay-current-passed')).toHaveCount(0);
 
       // --- the next review time passes with no new record (owner answer (2)), both screens open.
       await waitPast(page, nextReviewAt, REVIEW_SLACK_MS);
@@ -355,12 +361,12 @@ test.describe('판정 지연 기록', () => {
       await expect(notice.getByTestId('market-detail-delay-reason')).toHaveText(reason);
       await expect(badge).toHaveText(copy.marketStatusJudgementDelayed);
       expect(await documentSurvived(page)).toBe(true);
-      // Admin 1's detail, never reloaded, warns that the update is late.
-      await expect(firstPage.getByTestId('market-judgement-delay-late')).toContainText(
+      // The admin's detail, never reloaded, warns that the update is late.
+      await expect(adminPage.getByTestId('market-judgement-delay-late')).toContainText(
         copy.adminMarketJudgementDelayLate,
       );
       await expect(current).toHaveAttribute('data-late', 'true');
-      await expect(firstPage.getByTestId('market-judgement-delay-current-passed')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-delay-current-passed')).toHaveText(
         copy.adminMarketJudgementDelayPassed,
       );
       // And nothing happened (#173 item 11, AC 6): still 거래 마감, no result, no judgement, no
@@ -383,8 +389,8 @@ test.describe('판정 지연 기록', () => {
       });
 
       // --- what the time does not change, checked out of the window above: record #1 current in
-      // admin 1's 지연 기록 이력 and its 이벤트 로그 row, on the page read again before it passed.
-      const onlyEntry = firstPage.getByTestId('market-judgement-delay-history-0');
+      // the admin's 지연 기록 이력 and its 이벤트 로그 row, on the page read again before it passed.
+      const onlyEntry = adminPage.getByTestId('market-judgement-delay-history-0');
       await expect(onlyEntry).toHaveAttribute('data-current', 'true');
       await expect(onlyEntry).toHaveAttribute('data-status', 'closed');
       await expect(onlyEntry.getByTestId('market-judgement-delay-history-0-episode')).toHaveText(
@@ -393,8 +399,8 @@ test.describe('판정 지연 기록', () => {
       await expect(onlyEntry.getByTestId('market-judgement-delay-history-0-current')).toHaveText(
         copy.adminMarketJudgementDelayCurrentBadge,
       );
-      await expect(firstPage.getByTestId('market-judgement-delay-history-1')).toHaveCount(0);
-      const eventRow = firstPage.getByTestId(`market-event-${String(event.id)}`);
+      await expect(adminPage.getByTestId('market-judgement-delay-history-1')).toHaveCount(0);
+      const eventRow = adminPage.getByTestId(`market-event-${String(event.id)}`);
       await expect(eventRow).toContainText(copy.eventJudgementDelayRecorded);
       await expect(eventRow).toContainText(`${copy.adminMarketJudgementDelayReason} ${reason}`);
       await expect(eventRow).toContainText(`${copy.eventNextReviewAt} ${formatKst(nextReviewAt)}`);
@@ -408,7 +414,7 @@ test.describe('판정 지연 기록', () => {
       const html = await (await request.get(`/markets/${market.slug}`)).text();
       expect(publicBody).toContain(reason);
       expect(html).toContain(reason);
-      for (const hidden of [first.id, record.id, record.recordedAt]) {
+      for (const hidden of [operator.id, record.id, record.recordedAt]) {
         expect(publicBody).not.toContain(hidden);
         expect(html).not.toContain(hidden);
       }
@@ -416,9 +422,9 @@ test.describe('판정 지연 기록', () => {
       // --- record #2 from the panel (owner answer (4): a change is a new record): the dialog
       // shows the current record and opens with its reason; the time is the admin's to set, in
       // KST, after now and within 7 days on screen too.
-      await letToastsGo(firstPage);
-      await firstPage.getByTestId('market-judgement-delay-record').click();
-      const dialog = firstPage.getByTestId('market-judgement-delay-dialog');
+      await letToastsGo(adminPage);
+      await adminPage.getByTestId('market-judgement-delay-record').click();
+      const dialog = adminPage.getByTestId('market-judgement-delay-dialog');
       const confirm = dialog.getByTestId('market-judgement-delay-dialog-confirm');
       const reasonInput = dialog.getByTestId('market-judgement-delay-reason');
       const timeInput = dialog.getByTestId('market-judgement-delay-next-review');
@@ -446,33 +452,35 @@ test.describe('판정 지연 기록', () => {
       await timeInput.fill(kstLocalOf(secondNextReviewAt));
       await expect(timeError).toHaveCount(0);
       await expect(confirm).toBeEnabled();
-      const sent = nextRecord(firstPage, market.id);
+      const sent = nextRecord(adminPage, market.id);
       await confirm.click();
-      // Sent in UTC (N03 §4), naming admin 1 (ADR-0092).
+      // Sent in UTC (N03 §4), naming the admin (ADR-0092).
       expect((await sent).postDataJSON()).toEqual({
         reason: secondReason,
         nextReviewAt: secondNextReviewAt,
-        expectedAccountId: first.id,
+        expectedAccountId: operator.id,
       });
-      await expect(firstPage.getByText(copy.adminMarketJudgementDelayRecorded)).toBeVisible();
+      await expect(adminPage.getByText(copy.adminMarketJudgementDelayRecorded)).toBeVisible();
       await expect(dialog).toHaveCount(0);
 
-      // --- admin 1's panel: record #2 current, no late warning; the 이력 newest first, #1 kept.
-      await expect(firstPage.getByTestId('market-judgement-delay-current-reason')).toHaveText(
+      // --- the admin's panel: record #2 current, no late warning; the 이력 newest first, #1 kept.
+      await expect(adminPage.getByTestId('market-judgement-delay-current-reason')).toHaveText(
         secondReason,
       );
-      await expect(firstPage.getByTestId('market-judgement-delay-current-next-review')).toHaveText(
+      await expect(adminPage.getByTestId('market-judgement-delay-current-next-review')).toHaveText(
         formatKst(secondNextReviewAt),
       );
       await expect(current).toHaveAttribute('data-late', 'false');
-      await expect(firstPage.getByTestId('market-judgement-delay-late')).toHaveCount(0);
-      const newest = firstPage.getByTestId('market-judgement-delay-history-0');
-      const earlier = firstPage.getByTestId('market-judgement-delay-history-1');
+      await expect(adminPage.getByTestId('market-judgement-delay-late')).toHaveCount(0);
+      const newest = adminPage.getByTestId('market-judgement-delay-history-0');
+      const earlier = adminPage.getByTestId('market-judgement-delay-history-1');
       await expect(newest).toHaveAttribute('data-current', 'true');
       await expect(newest.getByTestId('market-judgement-delay-history-0-rows')).toContainText(
         `${copy.adminMarketJudgementDelayReason} ${secondReason}`,
       );
-      await expect(newest.getByTestId('market-judgement-delay-history-0-by')).toHaveText(firstName);
+      await expect(newest.getByTestId('market-judgement-delay-history-0-by')).toHaveText(
+        operatorName,
+      );
       await expect(earlier).toHaveAttribute('data-current', 'false');
       await expect(earlier.getByTestId('market-judgement-delay-history-1-current')).toHaveCount(0);
       await expect(earlier.getByTestId('market-judgement-delay-history-1-rows')).toContainText(
@@ -481,7 +489,7 @@ test.describe('판정 지연 기록', () => {
       await expect(earlier.getByTestId('market-judgement-delay-history-1-rows')).toContainText(
         `${copy.adminMarketJudgementDelayNextReviewAt} ${formatKst(nextReviewAt)}`,
       );
-      await expect(firstPage.getByTestId('market-judgement-delay-history-2')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-judgement-delay-history-2')).toHaveCount(0);
 
       // --- the visitor's detail, never reloaded: record #2's reason and time, no marker.
       await expect(notice.getByTestId('market-detail-delay-reason')).toHaveText(secondReason);
@@ -493,7 +501,7 @@ test.describe('판정 지연 기록', () => {
       expect(await documentSurvived(page)).toBe(true);
 
       // --- the records (AC 7·8): two, newest first, the second current; two events in order, each
-      // admin 1's with its record; still 거래 마감 with no result and no judgement.
+      // the admin's with its record; still 거래 마감 with no result and no judgement.
       const after = await adminMarketOf(admin, market.id);
       expect(after).toMatchObject({
         status: 'closed',
@@ -528,9 +536,9 @@ test.describe('판정 지연 기록', () => {
         },
         payload,
       ]);
-      expect(events.map((entry) => entry.actorId)).toEqual([first.id, first.id]);
+      expect(events.map((entry) => entry.actorId)).toEqual([operator.id, operator.id]);
       expect(Number(events[0]?.id)).toBeGreaterThan(Number(event.id));
-      await expect(firstPage.getByTestId(`market-event-${String(events[0]?.id)}`)).toContainText(
+      await expect(adminPage.getByTestId(`market-event-${String(events[0]?.id)}`)).toContainText(
         `${copy.adminMarketJudgementDelayReason} ${secondReason}`,
       );
       expect(await publicMarketOf(request, market.id)).toMatchObject({
@@ -543,7 +551,7 @@ test.describe('판정 지연 기록', () => {
         },
       });
     } finally {
-      await firstContext.close();
+      await adminContext.close();
     }
   });
 

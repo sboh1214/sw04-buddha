@@ -36,7 +36,7 @@ const row = (key: number, patch: Partial<MarketSummary> = {}): MarketSummary => 
   statsRevision: '0',
   closeAt: at(day),
   openAt: at(-day),
-  scheduledOpenAt: null,
+  scheduledOpenAt: '2026-10-01T00:00:00.000Z',
   resolvedResult: null,
   judgementVersion: null,
   disputeDeadline: null,

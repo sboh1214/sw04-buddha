@@ -1,6 +1,5 @@
 import {
   type AllowedSourceKind,
-  type AllowedSourceMethod,
   type CollectionState,
   feedUrlAllowed,
   withinQ3,
@@ -23,9 +22,8 @@ export interface CollectionSource {
   name: string;
   kind: AllowedSourceKind;
   domain: string;
-  method: AllowedSourceMethod;
   /**
-   * The feed's or the API's address, on `domain` or a host under it and with no credential (a
+   * The feed's address, on `domain` or a host under it and with no credential (a
    * source with none, or with one the API would not store, is not read). The key's place is
    * written `{key}` (FEED_URL_KEY_SLOT of @buddha/shared): the collector puts its key there.
    */
@@ -51,8 +49,8 @@ type Reader = Pick<Db, 'select'>;
 /**
  * 수집 상태 (#434 AC2 '꺼진 출처와 키워드는 수집 대상 목록에서 빠진다'; ADR-0233 I-7·I-8·I-15·I-16):
  * whether a source or keyword with these values is read, and why not. Turned off is `disabled`;
- * a source (`kind` and `method` given) outside M15-Q3 — a press outlet, or a wire service read by
- * API (`withinQ3`) — is `outside_q3` until the owner decides otherwise; a source (`feedUrl` given,
+ * a source (`kind` given) outside M15-Q3 — a press outlet (`withinQ3`) — is `outside_q3` until the
+ * owner decides otherwise; a source (`feedUrl` given,
  * null or not) with no address is `no_feed_url` — there is nothing to read; one whose address the
  * API would not store for its `domain` (`feedUrlAllowed`: off the host, carrying a credential, not
  * http(s)) is `bad_feed_url` — the API refuses such an address, so only a row written around it
@@ -70,18 +68,11 @@ export function collectionStateOf(
     feedUrl?: string | null;
     domain?: string;
     kind?: string;
-    method?: string;
   },
   usable: ReadonlyMap<number, CollectionTargetCategory>,
 ): CollectionState {
   if (!row.enabled) return 'disabled';
-  if (
-    row.kind !== undefined &&
-    row.method !== undefined &&
-    !withinQ3(row.kind as AllowedSourceKind, row.method as AllowedSourceMethod)
-  ) {
-    return 'outside_q3';
-  }
+  if (row.kind !== undefined && !withinQ3(row.kind as AllowedSourceKind)) return 'outside_q3';
   if (row.feedUrl === null) return 'no_feed_url';
   if (row.feedUrl !== undefined && !feedUrlAllowed(row.feedUrl, row.domain ?? '')) {
     return 'bad_feed_url';
@@ -101,8 +92,8 @@ export async function readCollectionCategories(
 /**
  * 허용 출처 for the collector (#438) and the classifier (#441): every source whose state is
  * `collected` (collectionStateOf), in the order they were added. Turned-off sources — the seed's
- * suggested list until the owner confirms it (M15-Q3) among them —, press outlets and wire
- * services read by API (M15-Q3, I-16), sources with no address and sources whose address is off
+ * suggested list until the owner confirms it (M15-Q3) among them —, press outlets (M15-Q3,
+ * I-16), sources with no address and sources whose address is off
  * their host or carries a credential (`bad_feed_url`: checked here again, not only by the API,
  * so a row written around the API is never read; I-8) are left out; at most one wire source is
  * on (`allowed_sources_one_wire_on`). Several may share a host, each with its own address (I-4).
@@ -126,7 +117,6 @@ export async function readCollectionSources(db: Reader): Promise<CollectionSourc
             name: row.name,
             kind: row.kind as AllowedSourceKind,
             domain: row.domain,
-            method: row.method as AllowedSourceMethod,
             feedUrl: row.feedUrl,
             category: row.categoryId === null ? null : usable.get(row.categoryId)!,
             nightCollection: row.nightCollection,

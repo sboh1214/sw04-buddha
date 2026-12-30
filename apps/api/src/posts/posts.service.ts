@@ -667,9 +667,7 @@ export class PostsService {
  * The posts a list shows (#45-5, #45-7): neither deleted nor hidden — the rows the community list's
  * partial index holds. A deleted post with comments under it stays a placeholder on its own page
  * and out of the community list («이대로», ADR-0074 decision 1 — the owner's answer was about that
- * list). The market detail's 토론 follows the same rule, card and count alike, as this PR's choice
- * until the owner says whether such a post should stand there as a placeholder card (ADR-0075 5-4,
- * 결과 4).
+ * list). The market detail's 토론 follows the same rule, card and count alike (ADR-0075 5-4).
  */
 function listed(): SQL | undefined {
   const { posts } = schema;

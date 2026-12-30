@@ -1,6 +1,7 @@
-import { INT4_MAX, type SeriesCalendarChange } from '@buddha/shared';
+import { INT4_MAX, type SeriesCalendarChange, type SeriesDraftFailure } from '@buddha/shared';
 import { publicUrl } from '@buddha/shared/public-http';
 import { and, asc, eq, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { enqueueAdminAlert } from './admin-alerts.js';
 import type { Db } from './client.js';
 import {
   allowedSources,
@@ -69,55 +70,81 @@ export async function readSeriesCalendar(
   );
 }
 
+// Keep why a round has no draft. One alert for each reason, however many mornings it lasts.
+async function recordFailure(
+  tx: Tx,
+  period: { id: string; seriesId: string },
+  failure: SeriesDraftFailure,
+) {
+  const [saved] = await tx
+    .update(periods)
+    .set({ draftFailure: failure, draftFailedAt: await clockTimestamp(tx) })
+    .where(and(eq(periods.id, period.id), isNull(periods.marketId)))
+    .returning({ id: periods.id });
+  if (!saved) return;
+  await enqueueAdminAlert(tx, {
+    type: 'generation_failed',
+    eventKey: `series:${period.id}:${failure}`,
+    urgency: 'regular',
+    params: { kind: 'series', reason: failure, seriesId: period.seriesId },
+  });
+}
+
+/** 'done' covers a round that has its market, one that is not due and one that was drafted. */
 async function processOccurrence(
   tx: Tx,
   runId: string,
   slot: Date,
   seriesId: string,
   id: string,
-): Promise<boolean> {
+): Promise<'done' | SeriesDraftFailure> {
   // Follow the admin order. Re-read every condition after the previous
   // writer (manual draft, another timer, schedule correction or pause).
   const [row] = await tx.select().from(series).where(eq(series.id, seriesId)).for('no key update');
-  if (!row || row.state !== 'active' || row.revision === INT4_MAX) return false;
+  if (!row || row.state !== 'active' || row.revision === INT4_MAX) return 'done';
   const [period] = await tx
     .select()
     .from(periods)
     .where(and(eq(periods.id, id), eq(periods.seriesId, row.id)))
     .for('no key update');
-  if (!period) return false;
+  if (!period) return 'done';
   if (period.marketId) {
     const [current] = await tx
       .select({ id: markets.id })
       .from(markets)
       .where(and(eq(markets.id, period.marketId), inArray(markets.status, REVIEWABLE)))
       .for('share');
-    if (!current) return false;
+    if (!current) return 'done';
   } else if (
     period.scheduledOpenAt < slot ||
     period.scheduledOpenAt.getTime() >= slot.getTime() + WEEK
   )
-    return false;
+    return 'done';
 
   const event = (await readSeriesCalendar(tx, row, [period.calendarEventId])).get(
     period.calendarEventId,
   );
-  if (!event) return false;
+  if (!event) return 'done';
   const stamp = { runId, occurrenceId: id, calendarUpdatedAt: event.updatedAt };
-  let effect: { calendarChange: SeriesCalendarChange } | { marketId: string };
+  // Without a market a changed calendar also means that there is no draft.
+  const unconfirmed = period.marketId ? 'done' : 'calendar_changed';
+  let effect:
+    | { calendarChange: SeriesCalendarChange }
+    | { marketId: string; draftFailure: null; draftFailedAt: null };
   if (period.calendarUpdatedAt.getTime() !== event.updatedAt.getTime() || !event.valid) {
     const calendarChange = event.change;
     if (
       period.calendarChange?.eventUpdatedAt === calendarChange.eventUpdatedAt ||
       period.reviewedCalendarAt?.getTime() === event.updatedAt.getTime()
     )
-      return false;
+      return unconfirmed;
     effect = { calendarChange };
     await tx.insert(results).values({ ...stamp, calendarChange });
   } else {
     // Never replace a linked market, even after rejection, discard or
     // manual edits. Template changes have their own review in #446.
-    if (period.marketId || period.calendarChange) return false;
+    if (period.marketId) return 'done';
+    if (period.calendarChange) return 'calendar_changed';
     const [rule] = await tx
       .select({ value: rules.rule })
       .from(rules)
@@ -127,16 +154,17 @@ async function processOccurrence(
       .from(allowedSources)
       .where(eq(allowedSources.id, row.sourceId))
       .for('share');
-    if (!rule || !source || (source.categoryId !== null && source.categoryId !== row.categoryId))
-      return false;
+    if (!rule) return 'rule_invalid';
+    if (!source || (source.categoryId !== null && source.categoryId !== row.categoryId))
+      return 'source_changed';
     try {
       publicUrl(rule.value.primarySource.url, source.domain);
     } catch {
-      return false;
+      return 'source_changed';
     }
     const draft = await createSeriesDraft(tx, row, period, rule.value);
-    if (!draft) return false;
-    effect = { marketId: draft.marketId };
+    if (typeof draft === 'string') return draft;
+    effect = { marketId: draft.marketId, draftFailure: null, draftFailedAt: null };
     await tx.insert(results).values({ ...stamp, ...draft });
   }
   const now = await clockTimestamp(tx);
@@ -151,7 +179,7 @@ async function processOccurrence(
     .update(series)
     .set({ revision: row.revision + 1, updatedAt })
     .where(eq(series.id, row.id));
-  return true;
+  return 'marketId' in effect ? 'done' : unconfirmed;
 }
 
 /** The scheduled slot is the start of the window even on delayed delivery. */
@@ -187,14 +215,23 @@ export async function runSeriesSchedule(db: Db, scheduledAt: Date): Promise<void
       .orderBy(asc(periods.scheduledOpenAt), asc(periods.id));
     for (const candidate of candidates) {
       try {
-        const changed = await db.transaction((tx) =>
-          processOccurrence(tx, run!.id, scheduledAt, candidate.seriesId, candidate.id),
-        );
-        if (!changed) skipped++;
+        const outcome = await db.transaction(async (tx) => {
+          const reason = await processOccurrence(
+            tx,
+            run!.id,
+            scheduledAt,
+            candidate.seriesId,
+            candidate.id,
+          );
+          if (reason !== 'done') await recordFailure(tx, candidate, reason);
+          return reason;
+        });
+        if (outcome !== 'done') skipped++;
       } catch {
         // One failed occurrence must not strand the others. Retrying this
         // slot cannot recreate a committed market or the same proposal.
         failed++;
+        await db.transaction((tx) => recordFailure(tx, candidate, 'error')).catch(() => undefined);
       }
     }
   } catch {

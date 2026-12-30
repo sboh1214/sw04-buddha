@@ -1,20 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import {
-  MARKET_MAKER_CONTROL_KIND,
-  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
+  MARKET_MAKER_OPERATION_KIND,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS as settings,
   MARKET_MAKER_PROTECTION_SETTINGS as signal,
 } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  applyMarketMakerControl,
-  prepareMarketMakerControlRequest,
-} from './market-maker-control.js';
+import { applyMarketMakerControl } from './market-maker-control.js';
 import { readMarketMakerMetrics } from './market-maker-metrics.js';
 import * as signals from './market-maker-protection-signals.js';
 import { checkMarketMakerProtection } from './market-maker-protection-signals.js';
-import { enterMarketMakerProtection } from './market-maker-protection.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { approveMarketMakerTrial, expandMarketMakerTrial } from './market-maker-trial.js';
@@ -30,13 +25,13 @@ import {
   marketMakerTrialObservations as windows,
   orders,
 } from './schema/index.js';
-import {
-  createApprovalRequest,
-  createOpenedMarket,
-  createUser,
-  setReleaseSetting,
-} from './test/factories.js';
+import { createOpenedMarket, createUser, setReleaseSetting } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import {
+  approveTestControl,
+  enterTestProtection,
+  prepareTestControl,
+} from './test/market-maker.js';
 import {
   checkOrderInvariants,
   createFillRecord,
@@ -46,7 +41,7 @@ import {
   placeTestOrder,
 } from './test/orders.js';
 import { waitForLockWaiter } from './test/wait.js';
-import { clockTimestamp, lockAdminRoles, lockMarket } from './tx-helpers.js';
+import { clockTimestamp } from './tx-helpers.js';
 
 const limits = { windowSeconds: 60, minQty: 2, biasBp: 0 };
 type Tx = Parameters<Parameters<TestDb['db']['transaction']>[0]>[0];
@@ -80,19 +75,8 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
   });
   const expand = (body: Awaited<ReturnType<typeof decision>>) =>
     t.db.transaction((tx) => expandMarketMakerTrial(tx, body));
-  const protect = async () => {
-    const { controlGeneration } = await current();
-    expect(
-      await t.db.transaction((tx) =>
-        enterMarketMakerProtection(tx, {
-          marketId,
-          liquidityVersion: 1,
-          controlGeneration,
-          reason: 'directional_flow',
-        }),
-      ),
-    ).toMatchObject({ outcome: 'entered' });
-  };
+  const protect = async () =>
+    expect(await enterTestProtection(t.db, marketId)).toMatchObject({ outcome: 'entered' });
   const set = (key: string, value: number) =>
     setReleaseSetting(t.db, { adminId, key, value, status: 'test' });
   beforeEach(async () => {
@@ -100,17 +84,16 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     member = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
     await openOrderIntake(t.db, { adminId });
-    await set(MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING.key, 5);
     for (const field of ['minQty', 'windowSeconds', 'biasBp'] as const)
       await set(settings[field].key, limits[field]);
-    marketId = (await createOpenedMarket(t.db, { m15Rules: true })).market.id;
+    marketId = (await createOpenedMarket(t.db)).market.id;
     const risk = await readMarketMakerRiskSnapshot(t.db, marketId);
     if (risk.kind !== 'ready') throw new Error(risk.reason);
     bot = risk.ownerId;
     await protect();
     const before = await decision();
     const incidentKey = (await t.db.transaction((tx) => readMarketMakerMetrics(tx, marketId)))
-      ?.operation?.incidentKey;
+      ?.operation.incidentKey;
     if (!incidentKey) throw new Error('expected a trial incident');
     await t.db.transaction((tx) => approveMarketMakerTrial(tx, { ...before, incidentKey }));
     trialId = (await t.db.select().from(events).where(eq(events.state, 'trial')))[0]!.id;
@@ -229,69 +212,25 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     });
   }
 
-  it('does not mistake a resting maker order updated by a partial fill for the first eligible intake', async () => {
-    await setReleaseSetting(t.db, {
-      adminId,
-      key: settings.minQty.key,
-      status: 'undecided',
-      value: null,
-    });
-    const quote = await placeTestOrder(t.db, {
-      marketId,
-      ownerId: bot,
-      qty: 2,
-      limitPriceCoin: 50,
-    });
-    if (quote.kind !== 'placed') throw new Error(quote.kind);
-    const old = quote.order;
-    expect(old).toMatchObject({ status: 'open', trialInsertTxid: null });
-    await set(settings.minQty.key, limits.minQty);
-    await expect(
-      t.db.transaction(async (tx) => {
-        const intake = await placeOrder(tx, {
-          marketId,
-          ownerId: member,
-          requestId: randomUUID(),
-          outcome: 'NO',
-          side: 'buy',
-          timeInForce: 'gtc',
-          limitPriceCoin: 50,
-          qty: 1,
-          budgetCoin: null,
-        });
-        expect(intake).toMatchObject({
-          kind: 'placed',
-          fills: [{ qty: 1, restingOrderId: old.id }],
-        });
-        await tx.insert(windows).values({
-          trialId,
-          firstOrderId: old.id,
-          startedAt: old.createdAt,
-          deadline: new Date(old.createdAt.getTime() + 60_000),
-          ...limits,
-          totalQty: 1n,
-          netQty: 1n,
-        });
-      }),
-    ).rejects.toMatchObject({
-      cause: {
-        code: '23514',
-        message: 'trial requires a fresh maker order and decided observation criteria',
-      },
-    });
+  it('marks only the first resting quote of the trial as the start of its observation', async () => {
+    const [first, second] = [
+      await placeTestOrder(t.db, { marketId, ownerId: bot, qty: 2, limitPriceCoin: 50 }),
+      await placeTestOrder(t.db, { marketId, ownerId: bot, qty: 2, limitPriceCoin: 48 }),
+    ];
+    if (first.kind !== 'placed' || second.kind !== 'placed') throw new Error('missing quotes');
+    expect(first.order.trialInsertTxid).toMatch(/^\d+$/);
+    expect(second.order).toMatchObject({ status: 'open', trialInsertTxid: null });
+    const started = await observation();
+    expect(started).toMatchObject({ firstOrderId: first.order.id, totalQty: 0n });
     await expect(
       t.db.execute(
-        sql`UPDATE orders SET status='partially_filled', filled_qty=1, filled_amount_coin=50,
-          trial_insert_txid=pg_current_xact_id()::text WHERE id=${old.id}`,
+        sql`UPDATE orders SET status='partially_filled', filled_qty=1, filled_amount_coin=48,
+          trial_insert_txid=pg_current_xact_id()::text WHERE id=${second.order.id}`,
       ),
     ).rejects.toMatchObject({
       cause: { code: '23514', message: 'trial insertion evidence is immutable' },
     });
-    expect(await observation()).toBeUndefined();
-    const next = await placeTestOrder(t.db, { marketId, ownerId: bot, qty: 1, limitPriceCoin: 48 });
-    if (next.kind !== 'placed') throw new Error(next.kind);
-    expect(next.order.trialInsertTxid).toMatch(/^\d+$/);
-    expect(await observation()).toMatchObject({ firstOrderId: next.order.id, totalQty: 0n });
+    expect(await observation()).toEqual(started);
   });
 
   async function directQuote(tx: Tx, at: Date) {
@@ -497,30 +436,31 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     },
   );
 
-  it.each(['incoming', 'resting'])(
-    'refuses an omitted in-window %s maker fill at commit and allows a subsequent legitimate pass',
-    async (role) => {
-      await fill('YES');
-      const before = await observation();
-      await expect(
-        t.db.transaction(async (tx) => {
-          await createFillRecord(tx as unknown as TestDb['db'], {
-            marketId,
-            incomingOwnerId: role === 'incoming' ? bot : member,
-            restingOwnerId: role === 'incoming' ? member : bot,
-            outcome: role === 'incoming' ? 'NO' : 'YES',
-          });
-          await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
-        }),
-      ).rejects.toMatchObject({
-        cause: { code: '23514', message: 'trial fill requires an updated observation' },
+  it('refuses an omitted in-window maker fill at commit and allows a subsequent legitimate pass', async () => {
+    await fill('YES');
+    const before = await observation();
+    const record = (incomingOwnerId: string, restingOwnerId: string) =>
+      t.db.transaction(async (tx) => {
+        await createFillRecord(tx as unknown as TestDb['db'], {
+          marketId,
+          incomingOwnerId,
+          restingOwnerId,
+          outcome: 'YES',
+        });
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
       });
-      expect(await observation()).toEqual(before);
-      await fill('NO');
-      expect((await observation()).passedAt).toBeInstanceOf(Date);
-      expect(await checkOrderInvariants(t.db)).toEqual([]);
-    },
-  );
+    await expect(record(member, bot)).rejects.toMatchObject({
+      cause: { code: '23514', message: 'trial fill requires an updated observation' },
+    });
+    // The bot only rests: a fill that it took is no trial fill, and no fill at all.
+    await expect(record(bot, member)).rejects.toMatchObject({
+      cause: { code: '23514', constraint: 'fills_trading_types_check' },
+    });
+    expect(await observation()).toEqual(before);
+    await fill('NO');
+    expect((await observation()).passedAt).toBeInstanceOf(Date);
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
+  });
 
   it('catches an omitted trailing fill despite an earlier observation write in the transaction', async () => {
     await fill('YES');
@@ -983,7 +923,7 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     await expect(directExpansion()).rejects.toBe(simulated);
   });
 
-  it('waits for a first policy decision before evaluating the rolling flow', async () => {
+  it('waits for a policy decision before evaluating the rolling flow', async () => {
     await pass();
     await fill('YES');
     await set(signal.windowSeconds.key, 60);
@@ -992,13 +932,13 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     await t.asOwner('BEGIN');
     let pending!: Promise<unknown>;
     try {
-      // Same lock as a first write in ReleaseSettingsService. The fixture
-      // inserts its row independently while expansion waits for the key.
+      // Same lock as a write in ReleaseSettingsService. The fixture changes the
+      // row independently while expansion waits for the key.
       await t.asOwner('SELECT pg_advisory_xact_lock(hashtext($1::text))', [
         `release_setting:${signal.biasBp.key}`,
       ]);
       pending = expand(body).catch((error: unknown) => error);
-      await waitForLockWaiter(t.db.$client, 'first protection bias decision');
+      await waitForLockWaiter(t.db.$client, 'protection bias decision');
       await set(signal.biasBp.key, 3000);
     } finally {
       await t.asOwner('ROLLBACK');
@@ -1030,30 +970,15 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     expect(await observation()).toEqual(row);
   });
 
-  it('expands once, rejects stale two-admin controls and leaves the observation and decision immutable', async () => {
+  it('expands once, rejects a control prepared before it and leaves the observation and decision immutable', async () => {
     const row = await pass();
     const body = await decision();
     const before = await current();
-    const reviewer = (await createUser(t.db, { role: 'admin' })).user.id;
     const payload = await t.db.transaction((tx) =>
-      prepareMarketMakerControlRequest(tx, marketId, adminId, {
-        expectedAccountId: adminId,
-        baseVersion: body.baseVersion,
-        baseControlGeneration: body.baseControlGeneration,
-        change: { action: 'stop' },
-        reason,
-      }),
+      prepareTestControl(tx, { marketId, adminId, change: { action: 'stop' } }),
     );
-    const pending = await createApprovalRequest(t.db, {
-      kind: MARKET_MAKER_CONTROL_KIND,
-      targetType: 'market',
-      targetId: marketId,
-      requestedBy: adminId,
-      reason,
-      payload,
-    });
-    await expect(expand({ ...body, adminId: member })).rejects.toMatchObject({ code: 'approval' });
-    await expect(expand({ ...body, reason: ' \t ' })).rejects.toMatchObject({ code: 'approval' });
+    await expect(expand({ ...body, adminId: member })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(expand({ ...body, reason: ' \t ' })).rejects.toThrow();
     const result = await Promise.allSettled([expand(body), expand(body)]);
     expect(result.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(result.find((r) => r.status === 'rejected')).toMatchObject({
@@ -1076,23 +1001,16 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     });
     await expect(
       t.db.transaction(async (tx) => {
-        await lockMarket(tx, marketId);
-        await lockAdminRoles(tx, 'shared');
-        await tx
-          .update(approvalRequests)
-          .set({
-            status: 'approved',
-            decidedBy: reviewer,
-            decisionReason: '별도 검토',
-            decidedAt: await clockTimestamp(tx),
-          })
-          .where(eq(approvalRequests.id, pending.id));
-        return applyMarketMakerControl(tx, { approvalId: pending.id });
+        const { id } = await approveTestControl(tx, { marketId, adminId, payload });
+        return applyMarketMakerControl(tx, { approvalId: id });
       }),
     ).rejects.toMatchObject({ code: 'stale' });
     expect(
-      await t.db.select().from(approvalRequests).where(eq(approvalRequests.id, pending.id)),
-    ).toEqual([pending]);
+      await t.db
+        .select()
+        .from(approvalRequests)
+        .where(eq(approvalRequests.kind, MARKET_MAKER_OPERATION_KIND)),
+    ).toEqual([]);
     expect(await t.db.select().from(marketMakerControls)).toEqual([]);
     await expect(expand(await decision())).rejects.toMatchObject({ code: 'state' });
     await expect(directExpansion()).rejects.toMatchObject(checkViolation);

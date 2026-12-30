@@ -3,37 +3,29 @@ import { correctionFixtureUrls } from './reconciliation-correction-worker.mjs';
 
 type Reply = { id: number; data?: unknown; error?: string };
 
-/** One seed 개장 예정 market (ADR-0210) as `seedScheduled` makes it. */
-export interface SeedScheduledInput {
+/** One seed draft (ADR-0227) as `seedDraft` makes it. */
+export interface SeedDraftInput {
   /** The seed admin it names as its creator: the spec's admin (`GET /me`'s id). */
   createdBy: string;
   /** A sub-category the spec made, so the screen narrowed to its parent counts these alone. */
   categoryId: number;
   /** Its close (ms): more than 48 hours ahead to be eligible, less to be `close_soon`. */
   closeAt: number;
-  /** Inserted SCHEDULED (`created`), or a seed draft the seed moved there (`promoted`). */
-  shape: 'created' | 'promoted';
-  /** ASCII: `/markets/[slug]` does not reach a slug with Hangul in it. */
+  /** Its address, unique on the run's database. */
   slug: string;
   title: string;
 }
 
-/** One seed draft (ADR-0227) as `seedDraft` makes it: `SeedScheduledInput` without a shape. */
-export type SeedDraftInput = Omit<SeedScheduledInput, 'shape'>;
-
 /**
- * The seed's markets a spec needs (ADR-0213, ADR-0227) — its 개장 예정 markets of a seed before
- * ADR-0227 and its drafts as the seed inserts them since — made in a native child process
+ * The seed's drafts a spec needs (ADR-0213, ADR-0227), made in a native child process
  * (seed-opening-fixture-worker.mjs) — the repository's way to reach a state neither the API nor a
  * browser can (notification-fixture.ts, reconciliation-correction-fixture.ts): no route makes a
- * market the seed published with no review, nor a draft whose status event is the seed's insert.
- * The child is forked without Playwright's loader flags,
- * so the database graph stays out of Playwright's transformed module cache; it validates the
+ * draft whose status event is the seed's insert. The child is forked without Playwright's loader
+ * flags, so the database graph stays out of Playwright's transformed module cache; it validates the
  * database URLs (`correctionFixtureUrls`) before it imports anything of the database or connects,
  * connects with the app URL alone, and sends back sanitised errors only.
  *
- * `seedScheduled` and `seedDraft` answer the market's id and slug. `close` ends the child (call it
- * in a `finally`).
+ * `seedDraft` answers the market's id and slug. `close` ends the child (call it in a `finally`).
  */
 export async function seedOpeningFixture({ operationTimeoutMs = 60_000 } = {}) {
   const urls = correctionFixtureUrls();
@@ -120,8 +112,6 @@ export async function seedOpeningFixture({ operationTimeoutMs = 60_000 } = {}) {
   }
   return {
     seedEvidence: () => call<null>('seedEvidence'),
-    seedScheduled: (input: SeedScheduledInput) =>
-      call<{ id: string; slug: string }>('seedScheduled', { ...input }),
     seedDraft: (input: SeedDraftInput) =>
       call<{ id: string; slug: string }>('seedDraft', { ...input }),
     async close() {

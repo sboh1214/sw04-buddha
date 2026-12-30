@@ -13,7 +13,7 @@ import type {
   fetchScheduledMarketsPageServer as FetchScheduledMarketsPage,
   lookUpWriteMarketServer as LookUpWriteMarket,
 } from './api.server';
-import { type MarketFilters, type MarketSearch } from './market-keys';
+import { type MarketFilters, type SearchFilters } from './market-keys';
 
 /**
  * The SSR reads of `GET /markets`: the home's (`fetchMarketsPageServer`), per order, and the
@@ -159,7 +159,7 @@ describe('fetchMarketSearchPageServer', () => {
       MARKET_SORTS.map((sort) => ({ status, sort })),
     );
     for (const { status, sort } of cases) {
-      const plain: MarketSearch = { q: '금리', status, sort };
+      const plain: SearchFilters = { q: '금리', status, sort };
       await expect(fetchMarketSearchPageServer(plain)).resolves.toEqual({
         items: [],
         nextCursor: null,
@@ -224,7 +224,7 @@ describe('the write page’s read of its market (lookUpWriteMarketServer)', () =
   const refusal = (status: number, code: string) =>
     answer(status, { error: { code, message: 'x' } });
 
-  it('is none only when the API says there is no such market, and failed for any other failure (Codex review of #219, round 2)', async () => {
+  it('is none only when the API says there is no such market, and failed for any other failure', async () => {
     fakeFetch.mockImplementationOnce(() =>
       answer(200, {
         data: {

@@ -52,8 +52,8 @@ export class ProfilesService {
       .limit(1);
     if (!row) throw profileNotFound();
     const member = postAuthorOf(row);
-    // A withdrawn account's profile answers like an unknown one (#37-16): when #140 makes
-    // `postAuthorOf` name it a former member, this line is the rule.
+    // A withdrawn account, which `postAuthorOf` names a former member, answers like an unknown one
+    // (#37-16).
     if (member.kind !== 'member') throw profileNotFound();
     const [counts, interestCategories] = await Promise.all([
       readProfileCounts(this.db, row.userId),

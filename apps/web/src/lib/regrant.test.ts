@@ -13,6 +13,7 @@ import {
   regrantFailure,
   regrantFailureKept,
   regrantFailureShown,
+  regrantOutcomeUnknown,
   regrantGrantedText,
   regrantPeriodText,
   type RegrantPressFailure,
@@ -367,7 +368,11 @@ describe('a press', () => {
     const liveOrder: RegrantStatus = { ...eligible, eligible: false, refusals: ['live_orders'] };
     const error = apiError(409, 'REGRANT_NOT_ALLOWED', liveOrder);
     const failure = regrantPressFailure(error, at, readAt);
-    expect(failure).toEqual({ refusal: regrantFailure(error, at), readingAt: readAt });
+    expect(failure).toEqual({
+      refusal: regrantFailure(error, at),
+      readingAt: readAt,
+      unknown: false,
+    });
     // Drawn while that is the status's reading (a read again that failed leaves it so)…
     expect(regrantFailureShown(failure, liveOrder, readAt, at)).toEqual(failure.refusal);
     // …and gone at a newer one that says anything else: eligible, or another reason or number.
@@ -445,8 +450,38 @@ describe('a press', () => {
     expect(regrantFailure(apiError(401, 'UNAUTHENTICATED'), at)?.message).toBe(
       copy.errUnauthenticated,
     );
-    expect(regrantFailure(new TypeError('fetch failed'), at)?.message).toBe(copy.errNetwork);
-    expect(regrantFailure(new ApiError(502, undefined), at)?.message).toBe(copy.errNetwork);
-    expect(regrantFailure(apiError(500, 'INTERNAL'), at)?.message).toBe(copy.errUnknown);
+    // A refusal the server judged is not an unknown outcome.
+    for (const error of [forAnother, apiError(409, 'ONBOARDING_REQUIRED'), apiError(422, 'X')]) {
+      expect(regrantPressFailure(error, at, undefined).unknown).toBe(false);
+    }
+    expect(regrantFailure(apiError(422, 'X'), at).message).toBe(copy.errUnknown);
+  });
+
+  it('says an outcome no answer told is unknown, never that nothing was given', () => {
+    for (const error of [
+      new TypeError('fetch failed'),
+      new ApiError(502, undefined),
+      apiError(500, 'INTERNAL'),
+    ]) {
+      expect(regrantOutcomeUnknown(error)).toBe(true);
+      expect(regrantPressFailure(error, at, undefined)).toEqual({
+        refusal: { message: copy.regrantUnknown, restricted: false },
+        readingAt: null,
+        unknown: true,
+      });
+    }
+  });
+
+  it('leads a waiting order and a held contract to their lists, no other reason', () => {
+    const status: RegrantStatus = {
+      ...eligible,
+      eligible: false,
+      refusals: ['live_orders', 'unsettled_positions', 'not_exhausted'],
+    };
+    expect(regrantRefusals(status, at).map((line) => line.link?.href)).toEqual([
+      '/my/orders',
+      '/my/positions',
+      undefined,
+    ]);
   });
 });

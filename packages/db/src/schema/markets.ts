@@ -17,7 +17,7 @@ import { MARKET_BACKGROUND_LINKS_MAX } from '@buddha/shared';
 import { user } from './auth.js';
 import { categories } from './categories.js';
 import { createdAt, timestampTz, updatedAt } from './columns.js';
-import { marketResultEnum, marketStatusEnum, marketVisibilityEnum } from './enums.js';
+import { marketResultEnum, marketStatusEnum } from './enums.js';
 
 /**
  * `column`'s whole minute in UTC: the unit the market times' order CHECKs compare (#22, ADR-0098),
@@ -38,9 +38,8 @@ const BACKGROUND_LINKS_INVALID_PATH =
   `"^https?://[^/?#@[:space:][:cntrl:]]+([/?#][^[:space:][:cntrl:]]*)?$" flag "i"))'::jsonpath`;
 
 /**
- * Binary markets (PLAN 5.2, 6.2). A market holds no pricing-engine state: the direct AMM's
- * columns and `mechanism` were dropped with it (#125, migration 0017), and the CLOB's own shape
- * is #119's. `visibility`/`group_id` are group-readiness columns without a FK (PLAN 6.3).
+ * Binary markets (PLAN 5.2, 6.2). A market holds no pricing-engine state: the CLOB's own
+ * shape is `orders` and `fills` (#119).
  */
 export const markets = pgTable(
   'markets',
@@ -51,21 +50,19 @@ export const markets = pgTable(
     /**
      * The rule items (#23, ADR-0097; ADR-0093 decision 2 #172 items 7–10), RULE_ITEMS of
      * @buddha/shared, each required to open (the open-items check) and blank on a draft until
-     * written. Migration 0050 dropped the single `rules` text and `resolution_source` they replace,
-     * text and all (D4: no conversion). The texts hold at most MARKET_TEXT_MAX characters, the
-     * API's limit; no CHECK holds it, as none held `rules`'. The sources are `market_sources`.
+     * written. The texts hold at most MARKET_TEXT_MAX characters, the API's limit; no CHECK holds
+     * it. The sources are `market_sources`.
      *
-     * 배경. Kept from before the items, under its name, and nullable for older rows: null and blank
-     * are both not filled in.
+     * 배경. Null and blank are both not filled in; null only before the approval
+     * (`markets_approved_terms_check` below, as every other null of an approved term).
      */
     description: text(),
     /**
      * 배경 근거 링크 (#401, ADR-0222; N07 §4.1 '배경 | … 근거 링크 포함'): a JSON array of the http(s)
      * addresses 배경 rests on, in the order entered — `[]` for none. Part of 배경, so a rule item as
      * 배경 is (a rule version and a 내용 버전 item, held by `markets_keep_rule_version` after the
-     * open). Migration 0091 added it `[]` on every market (a constant default: no row was
-     * rewritten and no trigger fired); a market without one shows 배경 without links, and is no
-     * missing open item while `legacy_open_items`. The API takes absolute http(s) addresses only
+     * open). A seed market without one shows 배경 without links: it is no missing open item while
+     * `seed_draft_exempt`. The API takes absolute http(s) addresses only
      * (@buddha/shared `backgroundLinkSchema`); `markets_background_links_check` below holds the
      * count, the scheme and no credentials. The public detail renders them as links; nothing on
      * the server fetches them.
@@ -73,10 +70,9 @@ export const markets = pgTable(
     backgroundLinks: jsonb().$type<string[]>().notNull().default([]),
     /**
      * YES 쉬운 설명 and NO 쉬운 설명 (#400, ADR-0221; N07 §4.1 '선택지'): what each answer means in
-     * plain words. Migration 0090 added them blank on every market (a constant default: no row was
-     * rewritten and no trigger fired); a market without one hides it (M15-D31). Rule items as the
-     * others are, so a rule version and a 내용 버전 item; asked of a draft by the open-items check
-     * unless `legacy_open_items`.
+     * plain words. A seed market without one hides it (M15-D31). Rule items as the others are, so
+     * a rule version and a 내용 버전 item; asked of a draft by the open-items check unless
+     * `seed_draft_exempt`.
      */
     yesExplanation: text().notNull().default(''),
     noExplanation: text().notNull().default(''),
@@ -96,8 +92,8 @@ export const markets = pgTable(
     fallbackCondition: text().notNull().default(''),
     /**
      * 판정 기준 시점 (#400, ADR-0221; N07 §4.1, ADR-0215 #384 §3): which moment's fact or figure
-     * the judgement reads, as a text ('한국은행 보도자료 게시 시점 기준'). Added blank on every
-     * market by migration 0090, as the 쉬운 설명 were; the full rules hide a blank one.
+     * the judgement reads, as a text ('한국은행 보도자료 게시 시점 기준'). The full rules hide a blank
+     * one (a seed market's).
      */
     judgementAsOf: text().notNull().default(''),
     /**
@@ -118,8 +114,6 @@ export const markets = pgTable(
       .references(() => categories.id, { onDelete: 'restrict' }),
     imageUrl: text(),
     status: marketStatusEnum().notNull().default('draft'),
-    visibility: marketVisibilityEnum().notNull().default('public'),
-    groupId: uuid(),
     // statistics (#121, ADR-0116; ADR-0107 결정 1 #177 11–14항, 결정 4 #121 rows). Written only by
     // @buddha/db market-stats.ts, which the intake (`placeOrder`) calls once per intake that
     // filled, in its transaction under the market's lock (market-stats-writes.test.ts). Each can
@@ -148,8 +142,8 @@ export const markets = pgTable(
     tradeCount: integer().notNull().default(0),
     /**
      * 사용자 참여자 (#177 13항): the distinct person accounts (the account-type rule, #115) with a
-     * fill in the market on either side — the `hasMarketFill` basis (#173 6항). Never decreases:
-     * a full sell or a closure keeps the fills.
+     * fill in the market on either side, the fills classified as abnormal left out. A full sell or
+     * a closure keeps the fills, so only a classification lowers it.
      */
     traderCount: integer().notNull().default(0),
     /** General participant freshness, increased by fills and approved recounts. */
@@ -166,8 +160,7 @@ export const markets = pgTable(
     openAt: timestampTz(),
     /**
      * The market times (#22, ADR-0098; ADR-0093 decision 2 #172 items 11–14), TIME_ITEMS of
-     * @buddha/shared. Each is null until written — a draft may stay partial, and every market from
-     * before #22 has them null, as migration 0051 left it (D4, no conversion) — and the open-items
+     * @buddha/shared. Each is null until written — a draft may stay partial — and the open-items
      * check names the required ones. Stored as entered, to the millisecond (columns.ts); every
      * order between them compares whole UTC minutes (#172 item 12), in the API and in the CHECKs
      * below, which the API's refusals precede.
@@ -211,11 +204,10 @@ export const markets = pgTable(
     /**
      * The 선행 마감 gap in minutes this market's lead close was last checked against: the release
      * setting's reading its submission stored, or that an open market's first lead re-check (a
-     * close or announcement supplement's approval since #80, an edit before) stored; later
+     * close or announcement supplement's approval) stored; later
      * re-checks use it, and no rule version holds it (docs/SETTINGS.md: a long-lived piece of work
      * keeps the value it started with). Null until one of those stores a reading — before the
-     * submission, or after one with the setting undecided and no edit since (#22, ADR-0098). A
-     * market opened before #21 holds what the interim open stored.
+     * submission, or after one with the setting undecided and no edit since (#22, ADR-0098).
      *
      * The review (#78, ADR-0099; ADR-0098 결정 7-6 left it to #78): the submission stores the gap
      * it checked (null with the setting undecided and no announcement needing one), the approval
@@ -231,27 +223,25 @@ export const markets = pgTable(
      * from the release setting `order.price_protection_ticks` when the market is created (null
      * while it is undecided), filled by the review submission when still null — the open-items
      * check refuses the submission while both are null (`priceProtection`) — and fixed from then on
-     * (`markets_price_protection_fixed`, migration 0062), but for the after-open change of an OPEN
+     * (`markets_price_protection_fixed`), but for the after-open change of an OPEN
      * or PAUSED market with a reason (`price_protection_changed`). A 반려 or a 되돌리기 keeps it: it
-     * is a market term, not a reading. A non-draft market with none — one submitted before #119 —
-     * takes GTC orders and refuses IOC ones (ORDER_INTAKE_CLOSED) until the after-open change
-     * gives it one. 1..98, or null.
+     * is a market term, not a reading. 1..98, or null before the approval.
      */
     priceProtectionTicks: smallint(),
     /**
      * The current rule version (#80, ADR-0101; ADR-0093 decision 2 #172 items 6·7): the market's
      * newest `market_rule_versions.version` — 1 from the open, which records v1 in its own
-     * transaction (`openScheduledMarket`), then one more per approved supplement. Null before the
-     * open and for a market opened before #80 (D4, no backfill), which takes no supplement. No
+     * transaction (`openScheduledMarket`), then one more per approved supplement. Null exactly
+     * while the market has not opened (`markets_opened_check`). No
      * foreign key (the version row references the market): the open and the supplement approval
      * write both in one transaction each. The judgement follows it (#172 item 7).
      *
      * While it is set, the version items — the title, the rule items and the times, the columns
      * RULE_VERSION_ITEMS of @buddha/shared names — the market's `market_sources` and this column
      * change only in a transaction that names the market in `buddha.rule_supplement`
-     * (`allowRuleSupplement`), which the supplement approval alone does (migration 0053's
-     * triggers: '보충 외 경로로 규칙 버전에 든 항목을 고치는 일을 막는다'). A write of the same value is
-     * no change.
+     * (`allowRuleSupplement`), which the supplement approval alone does
+     * (`markets_keep_rule_version`, `market_sources_keep_rule_version`: '보충 외 경로로 규칙 버전에 든 항목을 고치는
+     * 일을 막는다'). A write of the same value is no change.
      */
     ruleVersion: integer(),
     /**
@@ -260,38 +250,34 @@ export const markets = pgTable(
      * open (@buddha/shared CONTENT_VERSION_ITEMS) or the liquidity version (`setMarketLiquidity`).
      * The review's submission and approval record the version they were about, and an approval
      * names the version its admin saw — refused unless it is this one. The category, the tags,
-     * the image, the slug and the scheduled open make no version. Migration 0089 added it at 1 for
-     * every market, its content as it stood (a metadata-only ADD COLUMN: no row was rewritten and
-     * no trigger fired); its trigger `markets_keep_content_version` lets it change only to one
-     * more, and only on a draft. Not rule_version, which counts the rules after the open (#80).
+     * the image, the slug and the scheduled open make no version. It starts at 1; the trigger
+     * `markets_keep_content_version` lets it change only to one more, and only on a draft. Not
+     * rule_version, which counts the rules after the open (#80).
      */
     contentVersion: integer().notNull().default(1),
     /**
-     * Held to the open items as they stood before N07 §4.1's additions (#400, ADR-0221; M15-D40
-     * '시드 데이터의 예외'): the open-items check leaves out a blank 쉬운 설명 or 판정 기준 시점
-     * (@buddha/shared ADDED_RULE_ITEMS). Migration 0090 added it true on every market there was —
-     * the 547 seed markets production opened (ADR-0214) among them — in one metadata-only step,
-     * then set the default to false: a draft the admin's form makes (a proposal's 채택 included)
-     * and, later, the generator's and the series' are asked for them. The seed scripts write
-     * true. No path changes it after the insert.
+     * A seed draft's exemption (#400, ADR-0221; M15-D40 '시드 데이터의 예외'): the open-items check
+     * leaves out a blank 쉬운 설명, 판정 기준 시점 (@buddha/shared ADDED_RULE_ITEMS), 배경 근거 링크
+     * and 담당 관리자. The seed scripts write true; every other draft — the admin's form's, a
+     * proposal's 채택, the generator's and the series' — is asked for them. No path changes it
+     * after the insert.
      */
-    legacyOpenItems: boolean().notNull().default(false),
+    seedDraftExempt: boolean().notNull().default(false),
     /**
      * 담당 관리자 (#401, ADR-0222; M15-D14, N07 §4.1 '운영 설정'): the admin account answerable for
      * the market's operation, null for none. A draft names it in its form; from the review on it
      * changes with a reason (`market_assigned_admin_change`), never by the edit, and it makes no
      * 내용 버전 and releases no approval (M15-D10). Asked before the approval of a draft made by
-     * the new paths; a `legacy_open_items` market approved without one is given the approving
-     * admin by that approval. Migration 0091 added it null on every market — the 547 production
-     * opened included, whose 담당 관리자 the app reads as their approver (ADR-0222 I-3), with no
-     * row rewritten. Its trigger `markets_assigned_admin_is_admin` refuses an account that holds
-     * no admin role now (the API refuses first); a role lost afterwards leaves it named (#406
-     * warns). No foreign key: the ALTER would lock "user" behind markets (ADR-0222 I-6).
+     * every other path; a `seed_draft_exempt` market approved without one is given the approving
+     * admin by that approval, so none from SCHEDULED on has a null. The trigger
+     * `markets_assigned_admin_is_admin` refuses an account that holds no admin role now (the API
+     * refuses first); a role lost afterwards leaves it named (#406 warns). No foreign key: the
+     * ALTER would lock "user" behind markets (ADR-0222 I-6).
      */
     assignedAdminId: text(),
-    /** Latest explicit configuration; draft edits append immutable versions (#72). */
+    /** Latest liquidity version (#72). Required from the approval on, `markets_liquidity_check`. */
     currentLiquidityVersion: integer(),
-    /** The current version pinned by the open; never rewritten, no legacy backfill. */
+    /** The current version pinned by the open; never rewritten. */
     openedLiquidityVersion: integer(),
     /**
      * The judgement's result type (YES·NO·VOID, #174): the current judgement's, written by the
@@ -306,18 +292,17 @@ export const markets = pgTable(
      * The current judgement (#152, ADR-0103): its `market_judgements.version` — 1 from the
      * approval that published the first one, then one more per approved correction (#176,
      * `correctMarketJudgement`, which moves it, the result and the deadline together). Null until a
-     * judgement is approved, and for a market judged by ADR-0046's interim route before #152 (D4,
-     * no backfill: no judgement row). No foreign key (the judgement row references the market):
-     * the approval writes both in one transaction. The settlement of a RESOLVED market is that
-     * version's (the `resolved` event names it too; #126 keys its payouts by it).
+     * judgement is approved, so on a CANCELLED market too; `markets_judged_check` requires it from
+     * PROVISIONAL on. No foreign key (the judgement row references the market): the approval writes
+     * both in one transaction. The settlement of a RESOLVED market is that version's (the
+     * `resolved` event names it too; #126 keys its payouts by it).
      */
     judgementVersion: integer(),
     /**
      * 이의 기한 of the current judgement (#152, ADR-0103; ADR-0093 decision 1 #173 item 5): its
      * `market_judgements.dispute_deadline`, mirrored here for the worker's scan (`market.resolve`,
      * the index below) and kept after the confirmation — a correction's approval moves it to its
-     * new deadline (#176). Null until a judgement is approved. Not named `dispute_until`: that M5
-     * column was dropped with its dispute flow (migration 0016).
+     * new deadline (#176). Null until a judgement is approved.
      */
     disputeDeadline: timestampTz(),
     /**
@@ -345,10 +330,10 @@ export const markets = pgTable(
      */
     correctionPending: boolean().notNull().default(false),
     /**
-     * When the result was confirmed (→ `resolved`): since #152 the worker's confirmation once the
-     * dispute deadline passed with no 판정 이의 holding it — after the last dismissal, for a held
-     * market (#175) — (`resolveProvisionalMarket`), never the provisional publication — theme
-     * results read it as 확정 시각 (ADR-0095 결과 5). Before #152, the interim judgement's.
+     * When the result was confirmed (→ `resolved`): the worker's confirmation once the dispute
+     * deadline passed with no 판정 이의 holding it — after the last dismissal, for a held market (#175)
+     * — (`resolveProvisionalMarket`), never the provisional publication — theme results read it as
+     * 확정 시각 (ADR-0095 결과 5).
      */
     resolvedAt: timestampTz(),
     /**
@@ -358,14 +343,13 @@ export const markets = pgTable(
      */
     settledAt: timestampTz(),
     /**
-     * `market_events.id` of the transition that produced `status` (M5, A-M3-19) — or, since #176,
+     * `market_events.id` of the transition that produced `status` (M5, A-M3-19) — or
      * of the `judgement_corrected` event that replaced its PROVISIONAL result with no status change
      * (`correctMarketJudgement`, ADR-0105), so the correction republishes under a newer key: the
      * ordering key of `market:status` and of the market DTOs. Written by every transition, and the
      * correction, in the same transaction as its event row, under the market's advisory lock, so
      * it is the market's commit order. No FK — market_events is append-only and the id is never
-     * reused. Null only for a row written outside the transition paths (a test factory; migration
-     * 0011 backfills every existing market from its newest transition event).
+     * reused. Null only for a row written outside the transition paths (a test factory).
      */
     statusEventId: bigint({ mode: 'number' }),
     /**
@@ -391,11 +375,10 @@ export const markets = pgTable(
      * predicate is an Index Cond like every other list's (A-M3-10, ADR-0039). Status-leading
      * because the home always filters on `open` (ADR-0061 decision 1, item 13).
      *
-     * The volume order's `(status, volume_coin DESC, id DESC)` went with that order (ADR-0065,
-     * migration 0024): nothing reads it until #132 brings the order back, and while it stood
-     * every fill's `volume_coin` update had to write it (no HOT update on an indexed column).
-     * 추천 orders by a 24-hour SUM no index can hold; its lateral reads
-     * `fills_market_id_created_at_id_idx`.
+     * The volume orders have no index here: 추천 and `volume` order by a SUM of the fills that
+     * leaves out the abnormal ones, which no index can hold, and their lateral reads
+     * `fills_market_id_created_at_id_idx`. An index on `volume_coin` would also make every fill's
+     * update of the row a non-HOT one.
      */
     index('markets_status_open_at_id_idx').on(
       t.status,
@@ -409,9 +392,8 @@ export const markets = pgTable(
      * Its own index rather than a `(status, created_at DESC, id DESC)` one, and the plan is the
      * reason: a leading column that is not constrained cannot yield an index-ordered scan, so
      * with only the status-leading index the unfiltered admin list falls back to
-     * `Seq Scan + top-N Sort` — measured at 1626 ms on 2M rows against 0.10 ms here. It served
-     * the public `newest` too while that order was `created_at` (ADR-0039 decision 3); since
-     * ADR-0065 `newest` is the open time and has its own index above.
+     * `Seq Scan + top-N Sort` — measured at 1626 ms on 2M rows against 0.10 ms here. The public
+     * `newest` is the open time, with its own index above (ADR-0065).
      */
     index('markets_created_at_id_idx').on(desc(t.createdAt), desc(t.id)),
     /**
@@ -427,6 +409,11 @@ export const markets = pgTable(
     check(
       'markets_liquidity_versions_check',
       sql`${t.currentLiquidityVersion} >= 1 AND ${t.openedLiquidityVersion} >= 1`,
+    ),
+    /** Only a market that was never approved can lack a liquidity version. */
+    check(
+      'markets_liquidity_check',
+      sql`${t.status} IN ('draft', 'review', 'cancelled') OR ${t.currentLiquidityVersion} IS NOT NULL`,
     ),
     check('markets_last_price_check', sql`${t.lastPrice} >= 1 AND ${t.lastPrice} <= 99`),
     // The 시장가격 and its 갱신시각 come from one fill and are set together (#121).
@@ -458,6 +445,24 @@ export const markets = pgTable(
     check('markets_lead_close_gap_minutes_check', sql`${t.leadCloseGapMinutes} >= 0`),
     check('markets_price_protection_ticks_check', sql`${t.priceProtectionTicks} BETWEEN 1 AND 98`),
     check('markets_rule_version_check', sql`${t.ruleVersion} >= 1`),
+    /**
+     * What every approval requires, so a market from SCHEDULED on has each of them (the rule texts
+     * are held by the open-items check, blank being no NULL; the tags are rows of `market_tags`).
+     * A CANCELLED market was SCHEDULED first and keeps them. An edit of a term of a SCHEDULED
+     * market releases its approval in the same transaction, and no edit empties one after the open.
+     */
+    check(
+      'markets_approved_terms_check',
+      sql`${t.status} IN ('draft', 'review') OR (${t.description} IS NOT NULL AND ${t.eventDeadline} IS NOT NULL AND ${t.longDelayDays} IS NOT NULL AND ${t.scheduledOpenAt} IS NOT NULL AND ${t.scheduledJudgementAt} IS NOT NULL AND ${t.judgementTimeZone} IS NOT NULL AND ${t.priceProtectionTicks} IS NOT NULL AND ${t.assignedAdminId} IS NOT NULL)`,
+    ),
+    /**
+     * The open writes its instant and rule version 1 with the status: a market before it has
+     * neither, one after it both, and a CANCELLED one what it had when it ended.
+     */
+    check(
+      'markets_opened_check',
+      sql`CASE WHEN ${t.status} IN ('draft', 'review', 'scheduled') THEN ${t.openAt} IS NULL AND ${t.ruleVersion} IS NULL WHEN ${t.status} = 'cancelled' THEN (${t.openAt} IS NULL) = (${t.ruleVersion} IS NULL) ELSE ${t.openAt} IS NOT NULL AND ${t.ruleVersion} IS NOT NULL END`,
+    ),
     check('markets_content_version_check', sql`${t.contentVersion} >= 1`),
     /**
      * 배경 근거 링크 (#401): an array of at most MARKET_BACKGROUND_LINKS_MAX strings, each
@@ -465,7 +470,7 @@ export const markets = pgTable(
      * user name or password — and no space or control character anywhere (by the locale's
      * classes). The API's `backgroundLinkSchema` refuses every link this does, and more: a parsed
      * URL, at most 500 characters, no `\`, no Unicode space, control or format character under
-     * any locale — so a link it takes never fails here (migration-0091.test.ts reads every code
+     * any locale — so a link it takes never fails here (guards-market.test.ts reads every code
      * point through this). This keeps any writer from storing a `javascript:` or a credential the
      * public detail would show.
      */
@@ -475,13 +480,13 @@ export const markets = pgTable(
     ),
     check('markets_judgement_version_check', sql`${t.judgementVersion} >= 1`),
     /**
-     * A PROVISIONAL market has a published judgement (#152): its version, its deadline and its
-     * result — the approval writes all three with the status. No CHECK ties them to the other
-     * statuses: a market judged by the interim route before #152 has neither version nor deadline.
+     * A market from PROVISIONAL on has a published judgement (#152): its version, its deadline and
+     * its result — the approval writes all three with the status, and every later status keeps
+     * them. A CANCELLED market has none.
      */
     check(
-      'markets_provisional_check',
-      sql`${t.status} <> 'provisional' OR (${t.judgementVersion} IS NOT NULL AND ${t.disputeDeadline} IS NOT NULL AND ${t.resolvedResult} IS NOT NULL)`,
+      'markets_judged_check',
+      sql`${t.status} NOT IN ('provisional', 'resolved', 'settling', 'settled') OR (${t.judgementVersion} IS NOT NULL AND ${t.disputeDeadline} IS NOT NULL AND ${t.resolvedResult} IS NOT NULL)`,
     ),
     /**
      * The dispute mirror (#175): never below 0, and 0 on a market that is not PROVISIONAL — a

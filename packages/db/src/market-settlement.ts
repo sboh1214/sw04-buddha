@@ -59,34 +59,31 @@ function failed(marketId: string, reason: string): never {
 const positionKey = (row: Pick<PositionRow, 'userId' | 'outcome'>): string =>
   JSON.stringify([row.userId, row.outcome]);
 
-/** The same immutable judgement authority gates payout, final reconciliation and audit recovery.
- * A NULL judgement version is the explicit legacy path; it still needs a final result.
- */
+/** The same immutable judgement authority gates payout, final reconciliation and audit recovery. */
 async function settlementJudgement(tx: Tx, market: MarketRow) {
+  // markets_judged_check holds both on a SETTLING market.
   if (market.resolvedResult === null) failed(market.id, 'result is missing');
-  let ruleVersion = market.ruleVersion;
-  if (market.judgementVersion !== null) {
-    const [judgement] = await tx
-      .select()
-      .from(marketJudgements)
-      .where(
-        and(
-          eq(marketJudgements.marketId, market.id),
-          eq(marketJudgements.version, market.judgementVersion),
-        ),
-      );
-    if (!judgement || judgement.result !== market.resolvedResult) {
-      failed(market.id, 'approved judgement does not match the final result');
-    }
-    ruleVersion = judgement.ruleVersion;
-    if (ruleVersion !== market.ruleVersion) {
-      failed(market.id, 'approved judgement does not match the final rules');
-    }
+  if (market.judgementVersion === null) failed(market.id, 'judgement is missing');
+  const [judgement] = await tx
+    .select()
+    .from(marketJudgements)
+    .where(
+      and(
+        eq(marketJudgements.marketId, market.id),
+        eq(marketJudgements.version, market.judgementVersion),
+      ),
+    );
+  if (!judgement || judgement.result !== market.resolvedResult) {
+    failed(market.id, 'approved judgement does not match the final result');
   }
-  return { ruleVersion, result: market.resolvedResult };
+  const { ruleVersion, version: judgementVersion } = judgement;
+  if (ruleVersion !== market.ruleVersion) {
+    failed(market.id, 'approved judgement does not match the final rules');
+  }
+  return { ruleVersion, judgementVersion, result: market.resolvedResult };
 }
 
-/** Re-read every authority under the market lock, including pre-version markets (NULL). */
+/** Re-read every authority under the market lock. */
 async function settlementMarket(tx: Tx, marketId: string) {
   await lockMarket(tx, marketId);
   const [market] = await tx.select().from(markets).where(eq(markets.id, marketId)).for('update');
@@ -135,7 +132,7 @@ export async function checkMarketSettlementBooks(
   allowOrderLocks = false,
 ): Promise<void> {
   const marketId = market.id;
-  const { result, ruleVersion } = await settlementJudgement(tx, market);
+  const { result, ruleVersion, judgementVersion } = await settlementJudgement(tx, market);
   const byPosition = new Map(holdings.map((row) => [positionKey(row), row]));
   const recorded = new Map(records.map((row) => [positionKey(row), row]));
   const collateral = await findLedgerAccount(tx, { kind: 'market_collateral', marketId });
@@ -204,7 +201,7 @@ export async function checkMarketSettlementBooks(
     }
     const unit = settlementPayoutPerContract(result, record.outcome);
     if (
-      record.judgementVersion !== market.judgementVersion ||
+      record.judgementVersion !== judgementVersion ||
       record.ruleVersion !== ruleVersion ||
       record.result !== result ||
       record.qty <= 0 ||
@@ -311,7 +308,7 @@ export async function settleMarketPositions(
   tx: Tx,
   marketId: string,
 ): Promise<MarketSettlementResult> {
-  const { market, result, ruleVersion } = await settlementMarket(tx, marketId);
+  const { market, result, ruleVersion, judgementVersion } = await settlementMarket(tx, marketId);
   const { holdings, records } = await rowsOf(tx, marketId);
   const pending = holdings.filter((row) => !row.settled);
   const recipients = new Map<string, LedgerAccountRef>();
@@ -343,7 +340,8 @@ export async function settleMarketPositions(
   ]);
   await checkMarketSettlementBooks(tx, market, holdings, records, false);
   // One VOID recipient can have two legitimate payouts. Even if the caller flushed
-  // this constraint earlier, check the pair only after its binding rows exist (0124).
+  // this constraint earlier, check the pair only after its binding rows exist
+  // (`maker_watch_payout`).
   if (result === 'VOID' && paying.length > 0)
     await tx.execute(sql`SET CONSTRAINTS public.maker_watch_payout DEFERRED`);
   const at = await clockTimestamp(tx);
@@ -360,12 +358,7 @@ export async function settleMarketPositions(
         amountCoin: after.payoutCoin,
         refType: 'market',
         refId: marketId,
-        idempotencyKey: ledgerKeys.settlement(
-          marketId,
-          market.judgementVersion,
-          row.userId,
-          row.outcome,
-        ),
+        idempotencyKey: ledgerKeys.settlement(marketId, judgementVersion, row.userId, row.outcome),
         memo: `정산 지급: ${market.title}`,
         at,
       });
@@ -378,7 +371,7 @@ export async function settleMarketPositions(
         marketId,
         userId: row.userId,
         outcome: row.outcome,
-        judgementVersion: market.judgementVersion,
+        judgementVersion,
         ruleVersion,
         result,
         qty: row.qty,

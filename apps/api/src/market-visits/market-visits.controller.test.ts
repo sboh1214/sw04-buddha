@@ -94,11 +94,11 @@ describe('the route #151 adds (static)', () => {
     expect(importers).toEqual(['apps/api/src/market-visits/market-visits.service.ts']);
   });
 
-  it('lets only the schema, the writer, the reader, the purge and the test fixtures name the two tables (결정 6 쓰임, no relations)', () => {
+  it('lets only the schema, the writer, the reader, the purge and the test fixtures name the table (결정 6 쓰임)', () => {
     // The drizzle identifiers, and the SQL table names where a statement names a table — the bare
     // `market_visits` is also the purge kind, the period and the setting key, left alone.
-    const identifier = /\b(marketVisits|marketVisitCollection)\b/;
-    const table = /\b(FROM|JOIN|INTO|UPDATE|TABLE)\s+"?market_visit(s|_collection)\b/i;
+    const identifier = /\bmarketVisits\b/;
+    const table = /\b(FROM|JOIN|INTO|UPDATE|TABLE)\s+"?market_visits\b/i;
     const allowed = [
       'apps/worker/src/jobs/retention-purge.ts',
       'packages/db/src/market-visits.ts',
@@ -123,8 +123,6 @@ describe('the route #151 adds (static)', () => {
     ]) {
       expect(naming).toContain(file);
     }
-    // No drizzle relation makes a visit reachable from an account or a market (`with: {…}`).
-    expect(naming).not.toContain('packages/db/src/schema/relations.ts');
   });
 });
 
@@ -299,7 +297,6 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/market-visits (integration)', () => {
       userId: member.id,
       createdBy: operator,
       type: 'account_restriction',
-      approvedBy: (await createUser(t.db, { role: 'admin' })).user.id,
     });
     expect((await visit()).statusCode).toBe(204);
     expect((await readVisits(t.db)).map((row) => row.userId)).toEqual([member.id]);

@@ -9,7 +9,6 @@ import type { Route } from 'next';
 import { copy } from '@/copy';
 import { nicknameShown } from './account-closure';
 import {
-  type AdminMarket,
   type AdminMarketDispute,
   isApiError,
   isApiUnreachable,
@@ -31,7 +30,7 @@ import { disputeRefusalOf } from './disputes';
 export const ADMIN_DISPUTES_PATH = '/admin/disputes' satisfies Route;
 
 /** The query parameter naming the half: `?status=decided`, 검토 대기 without it. */
-export const ADMIN_DISPUTE_QUEUE_PARAM = 'status';
+const ADMIN_DISPUTE_QUEUE_PARAM = 'status';
 
 /** The half a `?status=` names: `decided`, else `pending` (the default, as the API's). */
 export function adminDisputeQueueOf(
@@ -63,21 +62,18 @@ export function disputeSubmitterName(dispute: Pick<AdminMarketDispute, 'submitte
 }
 
 /**
- * Why the admin on screen may not dismiss or accept a dispute of the market's current judgement, or
- * null when they may (`disputeDecisionRefusal`, the API's own order): it is no longer pending
- * (`retracted`, `decided`), they registered that judgement (`registrant`, #173 item 2 — its
- * approver may decide), or they submitted it (`own`). `undefined` until `GET /me` has said who is
- * on screen (`useOperatorId`), and for a market whose judgement is gone from the read: the block
- * offers no decision then.
+ * Why the admin on screen may not dismiss or accept a dispute, or null when they may
+ * (`disputeDecisionRefusal`, the API's own order): it is no longer pending (`retracted`, `decided`)
+ * or they submitted it (`own`). The admin who registered or approved the judgement may decide it.
+ * `undefined` until `GET /me` has said who is on screen (`useOperatorId`): the block offers no
+ * decision then.
  */
 export function disputeDecisionUnavailable(
   dispute: Pick<AdminMarketDispute, 'status' | 'submitter'>,
-  market: Pick<AdminMarket, 'judgement'>,
   operatorId: string | undefined,
 ): DisputeDecisionRefusal | null | undefined {
-  const current = market.judgement.current;
-  if (operatorId === undefined || current === null) return undefined;
-  return disputeDecisionRefusal(dispute, operatorId, current.registeredBy.id, dispute.submitter.id);
+  if (operatorId === undefined) return undefined;
+  return disputeDecisionRefusal(dispute, operatorId, dispute.submitter.id);
 }
 
 /** The line '결과 확정을 기다리게 하는 이의 2건' of the block, from `AdminMarket.disputes.holding`. */
@@ -107,7 +103,6 @@ export const DISPUTE_DECISION_DIALOG: Readonly<
 const DECISION_REFUSAL_TEXT: Readonly<Record<DisputeDecisionRefusal, string>> = {
   retracted: copy.errAdminDisputeRetracted,
   decided: copy.errAdminDisputeDecided,
-  registrant: copy.adminMarketDisputesRegistrant,
   own: copy.adminMarketDisputesOwn,
 };
 
@@ -115,7 +110,7 @@ const DECISION_REFUSAL_TEXT: Readonly<Record<DisputeDecisionRefusal, string>> = 
  * Where a refused 기각 or 수용 is said:
  * - `field`: under the reason (VALIDATION_ERROR on `reason`: none, or over 500 characters);
  * - `alert`: in the dialog, which stays — DISPUTE_NOT_ALLOWED by its reason (retracted, decided,
- *   the registrant, the submitter), the dispute or the market unknown (NOT_FOUND), a session ended
+ *   the submitter), the dispute or the market unknown (NOT_FOUND), a session ended
  *   or a role revoked, a request that never reached the API or anything else. `refresh` when the
  *   screen behind is out of date: the caller reads the detail again;
  * - `toast`: the cookie of another account (ADR-0092): nothing was done, the dialog closes and the
@@ -129,12 +124,7 @@ export type DisputeDecisionFailure =
 export function disputeDecisionFailure(error: unknown): DisputeDecisionFailure {
   if (isForAnotherAccount(error)) return { kind: 'toast', message: copy.sessionChanged };
   const refused = disputeRefusalOf(error);
-  if (
-    refused === 'retracted' ||
-    refused === 'decided' ||
-    refused === 'registrant' ||
-    refused === 'own'
-  ) {
+  if (refused === 'retracted' || refused === 'decided' || refused === 'own') {
     return { kind: 'alert', message: DECISION_REFUSAL_TEXT[refused], refresh: true };
   }
   if (isApiError(error, 'DISPUTE_NOT_ALLOWED')) {

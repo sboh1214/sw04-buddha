@@ -3,7 +3,6 @@ import {
   type LiquidityPresetRef,
   type MarketLiquidityRefusal,
   type MarketLiquiditySettingsInput,
-  type ReleaseSettingsRegistry,
 } from '@buddha/shared';
 import { and, desc, eq } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -65,13 +64,11 @@ export async function readMarketLiquidityHistory(
  * Market → roles; no asset locks or Coin transfers. Caller owns the transaction and audit. A new
  * liquidity version — the bot's settings and its budget — is a new 내용 버전 too (#399, ADR-0220:
  * `content_version` one up in the same UPDATE), which the caller's record names. A draft or a
- * market in REVIEW takes one (#404, ADR-0226; M15-D10 — migration 0093 admits REVIEW beside the
- * draft): an approved SCHEDULED market is first released to REVIEW by the caller, in the same
- * transaction, and any other status is `non_draft`. The version's 'M15 운영 규칙' 표시 is chosen here
- * only (#410, ADR-0232): an OPEN market's control version carries its current one (migration 0097).
- * Every new version pins a preset (#427). A caller without a selector uses
- * the current standard unless the market already names a custom preset.
- * The marked version copies the selected pair and trial cap independently.
+ * market in REVIEW takes one (#404, ADR-0226; M15-D10 — `markets_keep_liquidity_versions` admits
+ * REVIEW beside the draft): an approved SCHEDULED market is first released to REVIEW by the caller,
+ * in the same transaction, and any other status is `non_draft`. Every version pins a preset (#427)
+ * and copies its supply caps and trial cap; one that lacks any of them is `caps_undecided`. A
+ * caller without a selection keeps the market's custom preset, or uses the current standard.
  */
 export async function setMarketLiquidity(
   tx: Writer,
@@ -79,18 +76,9 @@ export async function setMarketLiquidity(
     marketId: string;
     actorId: string;
     settings: MarketLiquiditySettingsInput;
-    /**
-     * The version's 'M15 운영 규칙' 표시 (#410, ADR-0232): the admin's choice. Absent, a later version
-     * keeps the current one's and a first version is unmarked (today's rules) — so a caller that
-     * does not know the field neither adds nor drops it (ADR-0232 I-2). A version that changes only
-     * this is a new version too.
-     */
-    m15Rules?: boolean;
     preset?: LiquidityPresetRef;
     baseVersion: number | null;
     reason: string;
-    /** Retained for existing callers. Migration 0125 records the standard on release changes. */
-    registry?: ReleaseSettingsRegistry;
   },
 ): Promise<MarketLiquidityVersionRow> {
   const settings = marketLiquiditySettingsInputSchema.parse({
@@ -118,26 +106,21 @@ export async function setMarketLiquidity(
     throw new MarketLiquidityError('non_draft');
   if (market.currentLiquidityVersion !== input.baseVersion) throw new MarketLiquidityError('stale');
   const current = await readMarketMakerConfig(tx, input.marketId);
-  const m15Rules = input.m15Rules ?? current?.m15Rules ?? false;
-  // An older form cannot silently switch a custom market to the standard
-  // or pick up a newer revision. A stale or archived selection must be
-  // replaced explicitly, just as in the current admin screen.
+  // Never silently switch a custom market to the standard or pick up a newer
+  // revision. A stale or archived selection must be replaced explicitly.
   const inherited =
-    current?.presetId && current.presetId !== STANDARD_LIQUIDITY_PRESET_ID && current.presetVersion
+    current && current.presetId !== STANDARD_LIQUIDITY_PRESET_ID
       ? { id: current.presetId, version: current.presetVersion }
       : undefined;
   const preset = await resolveLiquidityPreset(tx, input.preset ?? inherited);
-  const { supplyCaps: caps, trialCap } = m15Rules
-    ? preset.settings
-    : { supplyCaps: null, trialCap: null };
-  const supplyIncreaseCap = caps?.increaseQty ?? null;
-  const supplyDecreaseCap = caps?.decreaseQty ?? null;
-  // A version that would record other caps is a new one, the six values and the marker kept.
+  const { supplyCaps, trialCap } = preset.settings;
+  if (supplyCaps === null || trialCap === null) throw new MarketLiquidityError('caps_undecided');
+  const { increaseQty: supplyIncreaseCap, decreaseQty: supplyDecreaseCap } = supplyCaps;
+  // A version that would record other caps is a new one, the five values kept.
   if (
     current &&
     (!input.preset ||
       (current.presetId === preset.id && current.presetVersion === preset.version)) &&
-    current.m15Rules === m15Rules &&
     current.supplyIncreaseCap === supplyIncreaseCap &&
     current.supplyDecreaseCap === supplyDecreaseCap &&
     current.trialCap === trialCap &&
@@ -155,7 +138,6 @@ export async function setMarketLiquidity(
       ...settings,
       presetId: preset.id,
       presetVersion: preset.version,
-      m15Rules,
       supplyIncreaseCap,
       supplyDecreaseCap,
       trialCap,

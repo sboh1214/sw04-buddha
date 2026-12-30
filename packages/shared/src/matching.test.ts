@@ -11,7 +11,6 @@ import {
   type MatchFill,
   type MatchResult,
   type OrderOwner,
-  bookAfterMatch,
   fillProcessInput,
   matchLine,
   matchOrder,
@@ -142,7 +141,7 @@ describe('price-time priority at the resting price (AC 1, N01 §4)', () => {
   it('keeps a partly filled order in its place before a later order at its price', () => {
     let book: BookOrder[] = [resting('first', B, 'YES', 'sell', 50, 5, 1)];
     const first = order(A, 'YES', 'buy', 50, 2);
-    book = bookAfterMatch(book, first, matchOrder(book, first));
+    book = bookAfter(book, first, matchOrder(book, first), 2);
     expect(book).toEqual([resting('first', B, 'YES', 'sell', 50, 3, 1)]);
     book = [...book, resting('later', C, 'YES', 'sell', 50, 4, 10)];
     expect(brief(matchOrder(book, order(A, 'YES', 'buy', 50, 4)))).toEqual([
@@ -404,6 +403,35 @@ describe('the limit (AC 6, #177 2항)', () => {
   });
 });
 
+/** `book` once `result` is recorded, its resting remainder arriving at `arrival`. */
+function bookAfter(
+  book: readonly BookOrder[],
+  incoming: IncomingOrder,
+  result: MatchResult,
+  arrival: number,
+): BookOrder[] {
+  const after = book.flatMap((entry) => {
+    const filled = result.fills
+      .filter((fill) => fill.restingOrderId === entry.id)
+      .reduce((sum, fill) => sum + fill.qty, 0);
+    const remainingQty = entry.remainingQty - filled;
+    return remainingQty > 0 ? [{ ...entry, remainingQty }] : [];
+  });
+  if (result.remainder !== 'rest') return after;
+  const { outcome, side, limitPriceCoin } = incoming;
+  const id = `r${String(arrival)}`;
+  const rest = resting(
+    id,
+    incoming.owner!,
+    outcome,
+    side,
+    limitPriceCoin,
+    result.remainingQty!,
+    arrival,
+  );
+  return [...after, rest];
+}
+
 describe('the remainder (AC 7, #177 7항)', () => {
   it('cancels an IOC remainder', () => {
     expect(matchOrder([], order(A, 'YES', 'buy', 50, 3))).toMatchObject({
@@ -426,10 +454,6 @@ describe('the remainder (AC 7, #177 7항)', () => {
       remainder: 'rest',
       remainingQty: 2,
     });
-    expect(bookAfterMatch(book, incoming, result, { id: 'mine', arrival: 3 })).toEqual([
-      resting('ask55', C, 'YES', 'sell', 55, 1, 2),
-      resting('mine', A, 'YES', 'buy', 50, 2, 3),
-    ]);
   });
 
   it('rests a GTC whole when nothing fills, and after no_quote', () => {
@@ -441,17 +465,12 @@ describe('the remainder (AC 7, #177 7항)', () => {
       remainder: 'rest',
       remainingQty: 4,
     });
-    expect(bookAfterMatch([], incoming, result, { id: 'mine', arrival: 0 })).toEqual([
-      resting('mine', A, 'NO', 'sell', 30, 4, 0),
-    ]);
   });
 
-  it('adds nothing after a full fill, whatever rest is given', () => {
+  it('leaves no remainder after a full fill', () => {
     const book = [resting('ask48', B, 'YES', 'sell', 48, 2, 1)];
     const incoming = order(A, 'YES', 'buy', 50, 2, 'gtc');
-    const result = matchOrder(book, incoming);
-    expect(result.remainder).toBe('none');
-    expect(bookAfterMatch(book, incoming, result, { id: 'mine', arrival: 2 })).toEqual([]);
+    expect(matchOrder(book, incoming)).toMatchObject({ remainder: 'none', remainingQty: 0 });
   });
 });
 
@@ -467,16 +486,12 @@ describe('self-trade prevention (AC 8, #177 5·7항)', () => {
     const result = matchOrder(book, incoming);
     expect(brief(result)).toEqual([['b50', 'trade', 2, 50]]);
     expect(result).toMatchObject({ stop: 'self_trade', remainder: 'cancel', remainingQty: 3 });
-    expect(bookAfterMatch(book, incoming, result)).toEqual(book.slice(1));
   });
 
   it('does not rest a GTC that meets its own order', () => {
     const incoming = order(A, 'YES', 'buy', 60, 5, 'gtc');
     const result = matchOrder(book, incoming);
     expect(result).toMatchObject({ stop: 'self_trade', remainder: 'cancel' });
-    expect(bookAfterMatch(book, incoming, result, { id: 'mine', arrival: 9 })).toEqual(
-      book.slice(1),
-    );
   });
 
   it('stops with no fill when the own order comes first, never skipping it', () => {
@@ -552,16 +567,14 @@ describe('the non-person bundle (AC 9, #73 11항, ADR-0108 결과 5)', () => {
     ]);
   });
 
-  it('holds in a simulation (#71·#131), which passes real owners, never null', () => {
-    let book = [
+  it('holds for a bot’s own order, and only a quote has no owner', () => {
+    const book = [
       resting('m1No45', M1, 'NO', 'buy', 45, 5, 1),
       resting('aAsk60', A, 'YES', 'sell', 60, 2, 2),
     ];
     const botBid = order(M1, 'YES', 'buy', 56, 3, 'gtc');
     const result = matchOrder(book, botBid);
     expect(result).toMatchObject({ fills: [], stop: 'self_trade', remainder: 'cancel' });
-    book = bookAfterMatch(book, botBid, result, { id: 'm1Yes56', arrival: 3 });
-    expect(book.map((entry) => entry.id)).toEqual(['m1No45', 'aAsk60']);
     const own = matchOrder(book, order(A, 'YES', 'buy', 60, 6));
     expect(brief(own)).toEqual([['m1No45', 'pair_mint', 5, 55]]);
     expect(own).toMatchObject({ stop: 'self_trade', remainingQty: 1 });
@@ -797,11 +810,7 @@ describe('the Coin-amount IOC buy (#177 3항)', () => {
 
 describe('the bot ladder is YES supply only through a pair mint (ADR-0058 결과 4)', () => {
   it('fills a person’s YES buy against the bot’s NO bids at a non-decreasing YES price', () => {
-    const ladder = quoteLadder(
-      0,
-      { b: 10, safetyTicks: 1, levels: 5, quantity: 10 },
-      CONTRACT_TERMS,
-    );
+    const ladder = quoteLadder(0, { b: 10, safetyTicks: 1, quantity: 5 }, CONTRACT_TERMS);
     const book = ladder.noBids.map((level, index) =>
       resting(`m1No${String(level.priceCoin)}`, M1, 'NO', 'buy', level.priceCoin, level.qty, index),
     );
@@ -823,7 +832,7 @@ describe('N01 §10 scenarios matching alone runs (AC 12)', () => {
       const result = matchOrder(book, incoming);
       results.push(result);
       const arrival = firstArrival + index;
-      book = bookAfterMatch(book, incoming, result, { id: `r${String(arrival)}`, arrival });
+      book = bookAfter(book, incoming, result, arrival);
     });
     return { book, results };
   };
@@ -966,31 +975,6 @@ describe('validation: a caller’s bug is a RangeError', () => {
     expect(() => fillProcessInput(order(A, 'YES', 'sell', 60, 1), fill)).toThrow(RangeError);
     expect(() => fillProcessInput(badOrder({ limitPriceCoin: 0 }), fill)).toThrow(RangeError);
   });
-
-  it('refuses a book after a match that does not fit it', () => {
-    const gtc = order(A, 'YES', 'buy', 40, 2, 'gtc');
-    const resting50 = [ok];
-    const result = matchOrder(resting50, gtc);
-    expect(result.remainder).toBe('rest');
-    expect(() => bookAfterMatch(resting50, gtc, result)).toThrow(RangeError);
-    expect(() => bookAfterMatch(resting50, gtc, result, { id: 'ok', arrival: 5 })).toThrow(
-      RangeError,
-    );
-    expect(() => bookAfterMatch(resting50, gtc, result, { id: 'new', arrival: 1 })).toThrow(
-      RangeError,
-    );
-    expect(() => bookAfterMatch(resting50, gtc, result, { id: 'new', arrival: -1 })).toThrow(
-      RangeError,
-    );
-    const quote = order(null, 'YES', 'buy', 40, 2, 'gtc');
-    expect(() =>
-      bookAfterMatch(resting50, quote, matchOrder(resting50, quote), { id: 'n', arrival: 5 }),
-    ).toThrow(RangeError);
-    const filled = matchOrder(resting50, order(A, 'YES', 'buy', 50, 1));
-    expect(() => bookAfterMatch([], incoming, filled)).toThrow(RangeError);
-    const overfilled: MatchResult = { ...filled, fills: [{ ...filled.fills[0]!, qty: 2 }] };
-    expect(() => bookAfterMatch(resting50, incoming, overfilled)).toThrow(RangeError);
-  });
 });
 
 // ---- properties -------------------------------------------------------------------------------
@@ -1045,10 +1029,7 @@ const incomingArb = incomingArbOf(fc.option(ownerArb, { nil: null }));
 function replayBook(stream: readonly IncomingOrder[]): BookOrder[] {
   let book: BookOrder[] = [];
   stream.forEach((incoming, index) => {
-    book = bookAfterMatch(book, incoming, matchOrder(book, incoming), {
-      id: `r${String(index)}`,
-      arrival: index,
-    });
+    book = bookAfter(book, incoming, matchOrder(book, incoming), index);
   });
   return book;
 }
@@ -1286,7 +1267,7 @@ describe('properties', () => {
           expect(result.remainingQty).toBeNull();
         }
         if (incoming.owner === null && result.remainder === 'rest') return;
-        const after = bookAfterMatch(book, incoming, result, { id: 'new', arrival: 20_000 });
+        const after = bookAfter(book, incoming, result, 20_000);
         const total = (orders: readonly BookOrder[]) =>
           orders.reduce((sum, resting) => sum + resting.remainingQty, 0);
         const rested = result.remainder === 'rest' ? result.remainingQty! : 0;
@@ -1306,12 +1287,6 @@ describe('properties', () => {
         expect(matchOrder(frozenBook, frozenIncoming)).toEqual(first);
         expect(matchOrder(book, incoming)).toEqual(first);
         matchLine(frozenBook, incoming.outcome, incoming.side);
-        if (incoming.owner !== null) {
-          bookAfterMatch(frozenBook, frozenIncoming, deepFreeze(first), {
-            id: 'new',
-            arrival: 20_000,
-          });
-        }
         expect(book).toEqual(copy);
       }),
       RUNS,
@@ -1322,10 +1297,7 @@ describe('properties', () => {
     fc.assert(
       fc.property(replayedBookArb, incomingArbOf(ownerArb), (book, incoming) => {
         expect(isCrossed(book)).toBe(false);
-        const after = bookAfterMatch(book, incoming, matchOrder(book, incoming), {
-          id: 'new',
-          arrival: 20_000,
-        });
+        const after = bookAfter(book, incoming, matchOrder(book, incoming), 20_000);
         expect(isCrossed(after)).toBe(false);
       }),
       RUNS,
@@ -1386,7 +1358,7 @@ describe('properties', () => {
             const result = matchOrder(split, one);
             filledQty += result.filledQty;
             amountCoin += result.amountCoin;
-            split = bookAfterMatch(split, one, result);
+            split = bookAfter(split, one, result, 20_000);
           }
           expect([filledQty, amountCoin]).toEqual([whole.filledQty, whole.amountCoin]);
         },

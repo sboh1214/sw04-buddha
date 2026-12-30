@@ -20,7 +20,6 @@ import {
   adminMarketWorkEntrySchema,
   adminMarketWorkQuerySchema,
   isJudgementCorrection,
-  isMarketWorkActionType,
   marketSnapshotChanges,
   marketWorkActionTypesOf,
   marketWorkDetailsOf,
@@ -159,14 +158,7 @@ describe('작업 이력 classification (#145, ADR-0164; 145-12, 145-13)', () => 
       ].sort(),
     );
     expect(byKind('pause')).toEqual(
-      [
-        'market_pause',
-        'market_pause_notice',
-        'market_pause_decision_request',
-        'market_pause_decision_approve',
-        'market_pause_decision_reject',
-        'market_pause_decision_retract',
-      ].sort(),
+      ['market_pause', 'market_pause_notice', 'market_pause_decision'].sort(),
     );
     expect(byKind('judgement')).toEqual(
       [
@@ -178,7 +170,6 @@ describe('작업 이력 classification (#145, ADR-0164; 145-12, 145-13)', () => 
         'market_dispute_accept',
         'market_delay_record',
         'market_conflict_declare',
-        'market_resolve',
         // #144 (ADR-0165): the 판정 오류 사건's four, a judgement's review after the payout.
         'market_judgement_incident_register',
         'market_judgement_incident_confirm',
@@ -194,10 +185,7 @@ describe('작업 이력 classification (#145, ADR-0164; 145-12, 145-13)', () => 
         'market_judgement_compensation_approve',
         'market_judgement_compensation_reject',
         'market_judgement_compensation_retract',
-        'reconciliation_recovery_request',
-        'reconciliation_recovery_approve',
-        'reconciliation_recovery_reject',
-        'reconciliation_recovery_retract',
+        'reconciliation_recovery',
       ].sort(),
     );
     expect(byKind('other')).toEqual(
@@ -215,10 +203,7 @@ describe('작업 이력 classification (#145, ADR-0164; 145-12, 145-13)', () => 
         // #406 (ADR-0228): the '결과 선공개 의심' hold and its release.
         'market_known_result_hold_set',
         'market_known_result_hold_release',
-        'market_cancel_request',
-        'market_cancel_approve',
-        'market_cancel_reject',
-        'market_cancel_retract',
+        'market_cancel',
         'market_link',
         'market_unlink',
         // #82 (ADR-0184): 관련 소식의 등록·수정·삭제, beside 관련 시장.
@@ -227,14 +212,9 @@ describe('작업 이력 classification (#145, ADR-0164; 145-12, 145-13)', () => 
         'market_news_delete',
         'market_recommendation_change',
         'reconciliation_run',
-        'fill_classification_request',
-        'fill_classification_approve',
-        'fill_classification_reject',
-        'fill_classification_retract',
+        'fill_classification',
         'proposal_adopt',
         'proposal_link',
-        'market_open',
-        'market_close',
       ].sort(),
     );
     expect(marketWorkActionTypesOf()).toHaveLength(MARKET_WORK_ACTION_TYPES.length);
@@ -243,7 +223,7 @@ describe('작업 이력 classification (#145, ADR-0164; 145-12, 145-13)', () => 
   it('leaves out bots, themes, post and member moderation and the category list (145-13, 145-10)', () => {
     const excluded = Object.keys(MARKET_WORK_EXCLUDED_ACTIONS);
     for (const prefix of [
-      'market_maker_control_',
+      'market_maker_control',
       'theme_',
       'moderation_',
       'category_',
@@ -278,7 +258,7 @@ describe('작업 이력 classification (#145, ADR-0164; 145-12, 145-13)', () => 
   it('gives every entry type one kind, the step record under 지급', () => {
     expect(marketWorkKindOf('settlement_step')).toBe('settlement');
     expect(marketWorkKindOf('market_conflict_declare')).toBe('judgement');
-    expect(marketWorkKindOf('reconciliation_recovery_approve')).toBe('settlement');
+    expect(marketWorkKindOf('reconciliation_recovery')).toBe('settlement');
     expect(marketWorkKindOf('paused')).toBe('pause');
     expect(new Set(MARKET_WORK_ENTRY_TYPES).size).toBe(MARKET_WORK_ENTRY_TYPES.length);
     expect(MARKET_WORK_ENTRY_TYPES).toHaveLength(
@@ -320,7 +300,7 @@ describe('작업 이력 classification (#145, ADR-0164; 145-12, 145-13)', () => 
 
 describe('작업 이력 reason basis (145-16)', () => {
   it('shows the stored reason, the registration’s 설명 and a pause’s note', () => {
-    expect(marketWorkReasonOf('market_pause_decision_approve', { reason: '재개' })).toEqual({
+    expect(marketWorkReasonOf('market_pause_decision', { reason: '재개' })).toEqual({
       reason: '재개',
       reasonBasis: 'recorded',
     });
@@ -333,7 +313,7 @@ describe('작업 이력 reason basis (145-16)', () => {
     expect(
       marketWorkReasonOf('market_settlement_retry', { reason: '복구 뒤', outcome: 'failed' }),
     ).toEqual({ reason: '복구 뒤', reasonBasis: 'recorded' });
-    // An old row with no reason keeps its basis.
+    // A record without a reason keeps its basis.
     expect(marketWorkReasonOf('market_approve', { approvalId: ACTION })).toEqual({
       reason: null,
       reasonBasis: 'recorded',
@@ -482,8 +462,8 @@ describe('작업 이력 reason basis (145-16)', () => {
 
   it('points a retraction at its request (사유는 그 요청에 있음)', () => {
     const retracts = MARKET_WORK_ACTION_TYPES.filter((type) => type.endsWith('_retract'));
-    // #144 added the 판정 오류 사건's (ADR-0165) and the 판정 오류 보상's (ADR-0166).
-    expect(retracts.length).toBe(8);
+    // The two-step kinds: 규칙 보충, 판정, 판정 오류 사건 and 판정 오류 보상.
+    expect(retracts.length).toBe(4);
     for (const type of retracts) {
       expect(MARKET_WORK_ACTION_REASON[type], type).toBe('retracted');
       expect(marketWorkReasonOf(type, { approvalId: ACTION, reason: 'x' }).reason).toBeNull();
@@ -558,45 +538,21 @@ describe('작업 이력 changes (145-16 바뀐 항목)', () => {
     expect(fields).not.toContain('status');
   });
 
-  it('reads a field an older snapshot lacks (#400) as a change once it is filled in', () => {
-    const {
-      yesExplanation: _yes,
-      noExplanation: _no,
-      judgementAsOf: _asOf,
-      ...older
-    } = snapshotOf();
-    // Still blank: no change, though the key is new.
-    expect(marketSnapshotChanges(older, snapshotOf())).toEqual([]);
-    expect(
-      marketSnapshotChanges(older, snapshotOf({ judgementAsOf: '보도자료 게시 시점 기준' })),
-    ).toEqual([{ field: 'judgementAsOf', before: null, after: '보도자료 게시 시점 기준' }]);
-    // Both with the key: compared as any field.
+  it('compares each field of two snapshots, blank to filled and back', () => {
     expect(
       marketSnapshotChanges(
-        snapshotOf({ yesExplanation: '오른다' }),
-        snapshotOf({ yesExplanation: '' }),
-      ),
-    ).toEqual([{ field: 'yesExplanation', before: '오른다', after: '' }]);
-  });
-
-  it('reads #401’s 근거 링크 and 담당 관리자 as any field, absent in an older snapshot', () => {
-    const { backgroundLinks: _links, assignedAdminId: _admin, ...older } = snapshotOf();
-    expect(marketSnapshotChanges(older, snapshotOf())).toEqual([]);
-    expect(
-      marketSnapshotChanges(
-        older,
-        snapshotOf({ backgroundLinks: ['https://a.example'], assignedAdminId: 'admin-1' }),
+        snapshotOf({ yesExplanation: '오른다', assignedAdminId: 'admin-1' }),
+        snapshotOf({
+          yesExplanation: '',
+          backgroundLinks: ['https://a.example'],
+          assignedAdminId: 'admin-2',
+        }),
       ),
     ).toEqual([
-      { field: 'backgroundLinks', before: null, after: ['https://a.example'] },
-      { field: 'assignedAdminId', before: null, after: 'admin-1' },
+      { field: 'backgroundLinks', before: [], after: ['https://a.example'] },
+      { field: 'yesExplanation', before: '오른다', after: '' },
+      { field: 'assignedAdminId', before: 'admin-1', after: 'admin-2' },
     ]);
-    expect(
-      marketSnapshotChanges(
-        snapshotOf({ assignedAdminId: 'admin-1' }),
-        snapshotOf({ assignedAdminId: 'admin-2' }),
-      ),
-    ).toEqual([{ field: 'assignedAdminId', before: 'admin-1', after: 'admin-2' }]);
   });
 
   it('answers nothing for a liquidity setting, and keeps its payload as the details', () => {
@@ -652,7 +608,6 @@ describe('작업 이력 changes (145-16 바뀐 항목)', () => {
       'market_news_delete',
     ] as const) {
       expect(marketWorkKindOf(type), type).toBe('other');
-      expect(isMarketWorkActionType(type), type).toBe(true);
     }
   });
 });
@@ -723,7 +678,7 @@ describe('작업 이력 schemas', () => {
         ...base,
         id: `a:${ACTION}`,
         source: 'admin_action',
-        type: 'market_maker_control_request',
+        type: 'market_maker_control',
         kind: 'other',
         at: AT,
         actor: null,

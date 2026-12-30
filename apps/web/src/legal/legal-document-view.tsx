@@ -137,7 +137,8 @@ function Block({ block, stackedTables }: { block: LegalBlock; stackedTables: boo
       return (
         // Scrolls sideways on its own at 375px rather than widening the page. The cells wrap:
         // the scroll area's own `white-space: nowrap` would put each cell on one line and stretch
-        // the table to several screens' width.
+        // the table to several screens' width. `anywhere`, not the article's `break-word`: only it
+        // lets a long address stop setting its column's minimum width.
         <Table.ScrollArea borderWidth="1px" borderRadius="row">
           <Table.Root size="sm">
             <Table.Caption captionSide="top" textAlign="start" px="3" pt="2" color="fg.muted">
@@ -156,7 +157,12 @@ function Block({ block, stackedTables }: { block: LegalBlock; stackedTables: boo
               {block.rows.map((row, rowIndex) => (
                 <Table.Row key={rowIndex}>
                   {row.map((cell, cellIndex) => (
-                    <Table.Cell key={cellIndex} verticalAlign="top" whiteSpace="normal">
+                    <Table.Cell
+                      key={cellIndex}
+                      verticalAlign="top"
+                      whiteSpace="normal"
+                      overflowWrap="anywhere"
+                    >
                       {cell}
                     </Table.Cell>
                   ))}

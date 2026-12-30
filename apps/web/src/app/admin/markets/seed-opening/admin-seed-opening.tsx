@@ -3,6 +3,7 @@
 import {
   Alert,
   Badge,
+  Box,
   Button,
   Card,
   Field,
@@ -14,7 +15,7 @@ import {
   Stack,
   Text,
 } from '@chakra-ui/react';
-import { type SeedOpeningState } from '@buddha/shared';
+import { SEED_OPENING_STATES, type SeedOpeningState } from '@buddha/shared';
 import NextLink from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -23,7 +24,6 @@ import { useReleaseSettings } from '@/hooks/use-admin-release-settings';
 import { useSeedOpening, useSeedOpeningCandidates } from '@/hooks/use-admin-seed-opening';
 import { useCategories } from '@/hooks/use-categories';
 import { useTreasury } from '@/hooks/use-treasury';
-import { nicknameShown } from '@/lib/account-closure';
 import { type AdminSeedOpening as Summary } from '@/lib/api';
 import { groupCategories } from '@/lib/category-tree';
 import { formatKst } from '@/lib/datetime';
@@ -35,7 +35,6 @@ import {
 } from '@/lib/release-settings';
 import {
   SEED_OPENING_READINESS_KEYS,
-  SEED_OPENING_SHOWN_STATES,
   SEED_OPENING_STATE_LABEL,
   fillText,
   openItemLine,
@@ -50,7 +49,6 @@ const PATH = '/admin/markets/seed-opening';
 const COUNT_OF: Readonly<Record<SeedOpeningState, keyof Summary['counts']>> = {
   eligible: 'eligible',
   touched: 'touched',
-  no_approver: 'noApprover',
   close_soon: 'closeSoon',
   open_items_missing: 'openItemsMissing',
   known_result: 'knownResult',
@@ -59,16 +57,15 @@ const COUNT_OF: Readonly<Record<SeedOpeningState, keyof Summary['counts']>> = {
 
 /**
  * 시드 시장 일괄 개장 (ADR-0213; the owner's answer of 2026-12-08, "Bulk admin tool"; ADR-0227): the
- * seed's drafts (ADR-0227, M15-D15: the seed inserts drafts) and the 개장 예정 markets a seed before
- * it published without a review (ADR-0210), opened in two steps that one admin may take both of
- * (ADR-0219, M15-D40) — 1단계 일괄 준비 (a 개장 예정 market back to a draft, then each one
- * scheduled open, liquidity version 1, submitted for review, each in its own transaction) and
+ * seed's drafts (ADR-0227, M15-D15: the seed inserts drafts), opened in two steps that one admin
+ * may take both of (ADR-0219, M15-D40) — 1단계 일괄 준비 (each one scheduled open, liquidity
+ * version 1, submitted for review, each in its own transaction) and
  * 2단계 일괄 승인 (one batch's reviews approved with the checklist confirmed once). Above them the
  * rules, the category the screen is narrowed to (`?categoryId=`, to open in parts), what to check
  * before opening (the release settings the open and the trading after it read, and the treasury),
  * and the counts by state as the server judges them, the same for every admin, with the excluded
- * markets listed by why. Not in the menu: the market list and the seed note of a market's
- * 검수 link here (I-7). Access is checked in the admin layout; the API checks it on every call.
+ * markets listed by why. Not in the menu: the market list links here (I-7). Access is checked in
+ * the admin layout; the API checks it on every call.
  *
  * The two steps hold their run (the markets sent, what came back, 이어서 보내기) in their own
  * state, so once the summary has been read they stay drawn whatever it does next: a read again
@@ -256,12 +253,10 @@ function Readiness() {
 /**
  * The seed's markets the tool takes under the category by state, as the server judges them: the
  * ones the prepare takes, and the ones it leaves — each of those listed by why — with the open
- * items the excluded miss and who created the eligible ones (a record: any one admin prepares and
- * approves them, their creator too — ADR-0219, ADR-0227). `no_approver` is not shown
- * (`SEED_OPENING_SHOWN_STATES`).
+ * items the excluded miss.
  */
 function Counts({ summary, categoryId }: { summary: Summary; categoryId: number | undefined }) {
-  const excluded = SEED_OPENING_SHOWN_STATES.filter(
+  const excluded = SEED_OPENING_STATES.filter(
     (state) => state !== 'eligible' && summary.counts[COUNT_OF[state]] > 0,
   );
   return (
@@ -271,7 +266,7 @@ function Counts({ summary, categoryId }: { summary: Summary; categoryId: number 
           {copy.adminSeedOpeningCounts}
         </Heading>
         <Stack gap="1" fontSize="sm">
-          {SEED_OPENING_SHOWN_STATES.map((state) => (
+          {SEED_OPENING_STATES.map((state) => (
             <HStack key={state} gap="2" data-testid={`seed-opening-count-${state}`}>
               <Text>{SEED_OPENING_STATE_LABEL[state]}</Text>
               <Text fontWeight="medium" data-testid={`seed-opening-count-${state}-value`}>
@@ -290,17 +285,6 @@ function Counts({ summary, categoryId }: { summary: Summary; categoryId: number 
               .join(' · ')}
           </Text>
         )}
-        {summary.creators.length > 0 && (
-          <Stack gap="1" fontSize="sm" data-testid="seed-opening-creators">
-            <Text>
-              {copy.adminSeedOpeningCreators}:{' '}
-              {summary.creators
-                .map(({ actor, count }) => `${nicknameShown(actor.nickname)} ${count}`)
-                .join(' · ')}
-            </Text>
-            <Text color="fg.muted">{copy.adminSeedOpeningCreatorsHint}</Text>
-          </Stack>
-        )}
         {excluded.length > 0 && (
           <Stack gap="3">
             <Text fontSize="sm" color="fg.muted">
@@ -316,7 +300,10 @@ function Counts({ summary, categoryId }: { summary: Summary; categoryId: number 
   );
 }
 
-/** Each excluded market with its detail link, close, missing items and any preview warnings. */
+/**
+ * Each excluded market with its detail link, close, missing items and any preview warnings, in a
+ * box that scrolls by keyboard too: while a release setting is 미정 every draft can be here.
+ */
 function ExcludedList({
   state,
   categoryId,
@@ -333,26 +320,38 @@ function ExcludedList({
       ) : list.isError ? (
         <Text color="fg.error">{copy.errUnknown}</Text>
       ) : (
-        <Stack as="ul" gap="1" ps="5" listStyleType="disc">
-          {list.data.map((market) => (
-            <li key={market.id} data-testid={`seed-opening-excluded-${state}-${market.id}`}>
-              <ChakraLink asChild>
-                <NextLink href={`/admin/markets/${market.id}`}>{market.title}</NextLink>
-              </ChakraLink>{' '}
-              <Text as="span" color="fg.muted">
-                · {market.categoryName} · {formatKst(market.closeAt)}
-                {market.missingItems.length > 0 && ` · ${openItemLine(market.missingItems)}`}
-              </Text>
-              {market.state === 'validation_warnings' && (
-                <SeedOpeningWarnings
-                  step="preview"
-                  marketId={market.id}
-                  warnings={market.warnings}
-                />
-              )}
-            </li>
-          ))}
-        </Stack>
+        <Box
+          role="region"
+          aria-label={SEED_OPENING_STATE_LABEL[state]}
+          tabIndex={0}
+          maxH="40vh"
+          overflowY="auto"
+          borderWidth="1px"
+          borderRadius="l2"
+          px="3"
+          py="2"
+        >
+          <Stack as="ul" gap="1" ps="5" listStyleType="disc">
+            {list.data.map((market) => (
+              <li key={market.id} data-testid={`seed-opening-excluded-${state}-${market.id}`}>
+                <ChakraLink asChild>
+                  <NextLink href={`/admin/markets/${market.id}`}>{market.title}</NextLink>
+                </ChakraLink>{' '}
+                <Text as="span" color="fg.muted">
+                  · {market.categoryName} · {formatKst(market.closeAt)}
+                  {market.missingItems.length > 0 && ` · ${openItemLine(market.missingItems)}`}
+                </Text>
+                {market.state === 'validation_warnings' && (
+                  <SeedOpeningWarnings
+                    step="preview"
+                    marketId={market.id}
+                    warnings={market.warnings}
+                  />
+                )}
+              </li>
+            ))}
+          </Stack>
+        </Box>
       )}
     </Stack>
   );

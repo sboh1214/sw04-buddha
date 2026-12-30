@@ -7,13 +7,13 @@ import { copy } from '@/copy';
 import { PILL_BUTTON } from '../market-filters';
 
 /**
- * The market filter of MY's filtered lists (ADR-0135 G3; #124's, ADR-0143 결정 6, shared with the
- * wallet since #69, ADR-0144 결정 2-9): the filter line — the screen's other controls first
- * (`children`), then '시장 고르기' or the chip of the market set with its 해제 — and under it, as
- * the line's sibling, the picker's panel while it is open. The screen owns the address: it hands
- * the market set (`market`, from the address it normalised) and takes a pick or a clear through
- * `onChange`, which writes the address. The words that differ between screens come as props
- * (`prompt`); the chip's and the clear's are the same everywhere.
+ * The market filter of MY's filtered lists (ADR-0135 G3; ADR-0143 결정 6, shared with the wallet by
+ * ADR-0144 결정 2-9): the filter line — the screen's other controls first (`children`), then '시장 고르기'
+ * or the chip of the market set with its 해제 — and under it, as the line's sibling, the picker's
+ * panel while it is open. The screen owns the address: it hands the market set (`market`, from the
+ * address it normalised) and takes a pick or a clear through `onChange`, which writes the address.
+ * The words that differ between screens come as props (`prompt`); the chip's and the clear's are
+ * the same everywhere.
  *
  * The picker is open only while no market is set, whichever way one was set: picked here, a row's
  * '이 시장만 보기', Back or Forward. The screen is not mounted again for a new address, so an open

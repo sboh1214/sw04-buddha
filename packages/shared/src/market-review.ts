@@ -24,23 +24,22 @@ import { SEMANTIC_WARNINGS, semanticReviewSchema } from './semantic-review.js';
  * - 검수 제출 (DRAFT → REVIEW, `POST /admin/markets/:id/submit`, the body of the close,
  *   `expectedAccountBodySchema`): any admin, once the open-items check (`missingOpenItems`) passes
  *   and the close is still ahead. It opens a `market_review` approval request (#171, approvals.ts).
- *   Since #404 (ADR-0226; M15-D10) the content is not locked by it: an edit in REVIEW makes the
+ *   The content is not locked by it (#404, ADR-0226; M15-D10): an edit in REVIEW makes the
  *   next 내용 버전 and leaves the pending request as it is, and an edit of a version item — or a
  *   new liquidity version — of an approved SCHEDULED market releases its approval (승인 해제,
  *   SCHEDULED → REVIEW with a new request, `approval_released`).
  * - 승인 (REVIEW → SCHEDULED) and 반려 (REVIEW → DRAFT, #173 item 1: no end state of its own): any
  *   one admin, the open-items check passing again — the creator, anyone who edited the market's
- *   content and the submitter too (ADR-0219, N07 §4.3 '관리자 3인 중 1인 승인', which ended #172
- *   item 5's exclusions; ONE_ADMIN_APPROVAL_KINDS in approvals.ts). They stay a record: the
- *   creator, the editors and the submitter are shown with the review (`AdminMarketReview`), and
- *   the 검수 기록 names who decided. An approval
- *   confirms every MARKET_REVIEW_CHECKLIST item with a reason; a 반려 names one of
- *   MARKET_REJECT_REASONS with a description. Since #404 (M15-D11) the approval chooses when the
- *   market opens (`openTiming`): '즉시' (the decision instant is its scheduled open, and the
+ *   content and the submitter too (ADR-0219, N07 §4.3 '관리자 3인 중 1인 승인'). The creator, the
+ *   editors and the submitter are shown with the review (`AdminMarketReview`), and the 검수 기록 names
+ *   who decided. An approval confirms every MARKET_REVIEW_CHECKLIST item with a reason; a 반려 names one of
+ *   MARKET_REJECT_REASONS with a description. The approval chooses when the market opens
+ *   (`openTiming`, #404, M15-D11): '즉시' (the decision instant is its scheduled open, and the
  *   worker's next open — the job registered at it or the per-minute scan — opens it) or '예약' (a
- *   chosen instant ahead). An approval that chooses neither keeps the stored scheduled open, and
- *   one at or past it opens the market in the same transaction (SCHEDULED → OPEN, #21, ADR-0100;
- *   #172 item 6); otherwise the worker opens it at that time.
+ *   chosen instant ahead). A seed batch's approval (ADR-0213) chooses neither: it keeps the
+ *   scheduled open the prepare stored, and one at or past it opens the market in the same
+ *   transaction (SCHEDULED → OPEN, #21, ADR-0100; #172 item 6); otherwise the worker opens it at
+ *   that time.
  * - 되돌리기 (REVIEW or SCHEDULED → DRAFT): any admin, with a reason, to edit the market and have it
  *   reviewed again (#172 item 6) — the only way on for a SCHEDULED market whose close has passed,
  *   which never opens (#21).
@@ -72,13 +71,13 @@ export const MARKET_REVIEW_APPROVAL_KIND = 'market_review';
 export const MARKET_REVIEW_REQUEST_REASON = '시장 개설 검수';
 
 /**
- * 검수 체크리스트 (ADR-0093 decision 2 #172 item 4), in the screen's order — since #402 (ADR-0224,
- * M15-D9 '기존 8항목 체크리스트는 의미 판단 항목(결과 선공개·모호성·독립성)만 남김') the three items of
- * meaning the admin judges: a question whose result is already known (`knownResult`), an ambiguous
- * criterion (`ambiguity`) and independent judgement (`independence`, #172 item 3: no market's
- * result is a judgement condition). The server's checks took the mechanical ones (자동 검증,
- * market-validation.ts): the required items, the order of the times and the lead close are its
- * errors. An approval confirms every one (`isCompleteReviewChecklist`).
+ * 검수 체크리스트 (ADR-0093 decision 2 #172 item 4; ADR-0224, M15-D9 '의미 판단 항목만'), in the
+ * screen's order: the three items of meaning the admin judges — a question whose result is already
+ * known (`knownResult`), an ambiguous criterion (`ambiguity`) and independent judgement
+ * (`independence`, #172 item 3: no market's result is a judgement condition). The server's checks
+ * hold the mechanical ones (자동 검증, market-validation.ts): the required items, the order of the
+ * times and the lead close are its errors. An approval confirms every one
+ * (`isCompleteReviewChecklist`).
  */
 export const MARKET_REVIEW_CHECKLIST = ['knownResult', 'ambiguity', 'independence'] as const;
 export type MarketReviewChecklistItem = (typeof MARKET_REVIEW_CHECKLIST)[number];
@@ -87,13 +86,13 @@ export const marketReviewChecklistItemSchema = z
   .meta({ id: 'MarketReviewChecklistItem' });
 
 /**
- * Every item a recorded approval may name: the eight of the checklist before #402 (#78 and #72:
- * the plan's three bans — 결과 선공개, 모호성, 중복 (`duplicate`, MARKET_REVIEW_UNFINISHED_STATUSES) —
- * the required items, the order of the times, the lead close, independent judgement and the
- * liquidity configuration), in that order. The 검수 기록 reads an approval's checklist by it, and
- * the 반려 사유 are its items (MARKET_REJECT_REASONS).
+ * 반려 사유 (#172 item 4: one reason from a list and a description), in the screen's order: the
+ * item the market fails — the plan's three bans (결과 선공개, 모호성, 중복 —
+ * MARKET_REVIEW_UNFINISHED_STATUSES), the required items, the order of the times, the lead close,
+ * independent judgement and the liquidity configuration (ADR-0224) — or `other`. The creator reads
+ * it, with the description, in the 검수 기록 (no notification).
  */
-export const MARKET_REVIEW_RECORDED_CHECKLIST = [
+export const MARKET_REJECT_REASONS = [
   'knownResult',
   'ambiguity',
   'duplicate',
@@ -102,18 +101,8 @@ export const MARKET_REVIEW_RECORDED_CHECKLIST = [
   'leadClose',
   'independence',
   'liquidity',
-] as const satisfies readonly string[];
-export type MarketReviewRecordedChecklistItem = (typeof MARKET_REVIEW_RECORDED_CHECKLIST)[number];
-export const marketReviewRecordedChecklistItemSchema = z
-  .enum(MARKET_REVIEW_RECORDED_CHECKLIST)
-  .meta({ id: 'MarketReviewRecordedChecklistItem' });
-
-/**
- * 반려 사유 (#172 item 4: one reason from a list and a description): the item the market fails —
- * of the eight the checklist had before #402, which a 반려 still names (ADR-0224) — or `other`.
- * The creator reads it, with the description, in the 검수 기록 (no notification).
- */
-export const MARKET_REJECT_REASONS = [...MARKET_REVIEW_RECORDED_CHECKLIST, 'other'] as const;
+  'other',
+] as const;
 export type MarketRejectReason = (typeof MARKET_REJECT_REASONS)[number];
 export const marketRejectReasonSchema = z
   .enum(MARKET_REJECT_REASONS)
@@ -133,7 +122,6 @@ export const MARKET_REVIEW_UNFINISHED_STATUSES = [
   'closed',
   'provisional',
 ] as const satisfies readonly MarketStatus[];
-export type MarketReviewUnfinishedStatus = (typeof MARKET_REVIEW_UNFINISHED_STATUSES)[number];
 
 /** Whether a checklist confirms every MARKET_REVIEW_CHECKLIST item, each exactly once. */
 export function isCompleteReviewChecklist(checklist: readonly string[]): boolean {
@@ -150,13 +138,12 @@ export const REVIEW_CHECKLIST_INCOMPLETE = 'every item must be confirmed';
 
 // ---- 내용 버전 -------------------------------------------------------------------------
 /**
- * What makes a new 내용 버전 (#399, ADR-0220; M15-D10 '질문 내용 전부(§4.1 항목, 담당자 제외)와
- * 봇 설정·배정 예산'): the rule-version items (RULE_VERSION_ITEMS — the title, the rule items and
- * the times) but the 예정 개장 시각, which changes with a reason and no new review (M15-D10), and
- * `liquidity`, a new liquidity version (#72: the bot's settings and its budget A). The category,
- * the tags, the image and the slug are no version item (#399 '카테고리·태그는 계기가 아님'). A
- * rule item a later issue adds to RULE_ITEMS is one too (market-review.test.ts holds the list to
- * RULE_VERSION_ITEMS).
+ * What makes a new 내용 버전 (#399, ADR-0220; M15-D10 '질문 내용 전부(§4.1 항목, 담당자 제외)와 봇 설정·배정 예산'): the
+ * rule-version items (RULE_VERSION_ITEMS — the title, the rule items and the times) but the 예정 개장
+ * 시각, which changes with a reason and no new review (M15-D10), and `liquidity`, a new liquidity
+ * version (#72: the bot's settings and its budget A). The category, the tags, the image and the
+ * slug are no version item (#399 '카테고리·태그는 계기가 아님'). Every rule item is one (market-review.test.ts
+ * holds the list to RULE_VERSION_ITEMS).
  */
 export const CONTENT_VERSION_ITEMS = [
   'title',
@@ -175,25 +162,8 @@ export const contentVersionItemSchema = z
 /** A 내용 버전: 1 from the creation, one more per version-making write (`markets.content_version`). */
 export const contentVersionSchema = z.number().int().min(1).max(INT4_MAX);
 
-/**
- * The version a submission or an approval written before #399 is read as: migration 0089 made every
- * market's content as it stood version 1 (ADR-0220), so a request submitted or approved before it
- * was about version 1 — its `submitted`/`approved` payload names none.
- */
-export const LEGACY_CONTENT_VERSION = 1;
-
-/**
- * The 내용 버전 a `submitted` or `approved` payload names: its `version`, or LEGACY_CONTENT_VERSION
- * for one written before #399.
- */
-export function recordedContentVersion(
-  payload: Readonly<Record<string, unknown>> | null | undefined,
-): number {
-  const version = payload?.['version'];
-  return typeof version === 'number' && Number.isInteger(version) && version >= 1
-    ? version
-    : LEGACY_CONTENT_VERSION;
-}
+/** The 내용 버전 a `submitted`, `approved` or `approval_released` payload names. */
+export const recordedContentVersionSchema = z.object({ version: contentVersionSchema });
 
 /**
  * The version items whose content differs between two full texts (`changedRuleVersionItems`: the
@@ -248,11 +218,6 @@ export type OpenTiming = (typeof OPEN_TIMINGS)[number];
 export const openTimingSchema = z.enum(OPEN_TIMINGS).meta({ id: 'OpenTiming' });
 
 /**
- * The refusal on `openTiming` (VALIDATION_ERROR) of an approval that chooses no open timing for a
- * market with no stored scheduled open: an approval without one keeps the stored instant (#404).
- */
-export const OPEN_TIMING_REQUIRED = 'required without a scheduled open';
-/**
  * The refusal on `scheduledOpenAt` (VALIDATION_ERROR) of a '예약' at or before the decision instant
  * (#404): the open chosen must be ahead — '즉시' is the choice for now.
  */
@@ -295,9 +260,7 @@ export const SCHEDULED_OPEN_MOVED = 'moved since read';
  * `POST /admin/markets/:id/approve` (#78): every checklist item confirmed, each once, in any order
  * (`isCompleteReviewChecklist`, refused on `checklist` before anything is read), the approving
  * admin's reason (approvals.ts: required, trimmed), the open timing (#404) and the admin on screen
- * (ADR-0092). The answer is the market after it: SCHEDULED, or — an approval that chose no open
- * timing — OPEN when its stored scheduled open had already come: the approval opened it at once
- * (#21, ADR-0100; ADR-0093 decision 2 #172 item 6).
+ * (ADR-0092). The answer is the SCHEDULED market: the worker opens it at the instant chosen.
  */
 export const approveMarketReviewBodySchema = z
   .object({
@@ -352,11 +315,8 @@ export const approveMarketReviewBodySchema = z
      * close in whole minutes and not at or after the 사건 기한 or the announcement
      * (OPEN_AFTER_KNOWN_RESULT), each on `scheduledOpenAt`. The approval stores the open it chose
      * as the market's scheduled open and opens nothing itself: the worker does at that instant.
-     * Absent, the approval keeps the stored scheduled open as before #404 — the seed opening's bulk
-     * approval (ADR-0213) and API callers — and a market with none is refused on `openTiming`
-     * (OPEN_TIMING_REQUIRED).
      */
-    openTiming: openTimingSchema.optional(),
+    openTiming: openTimingSchema,
     /** 예약 시각: required with `scheduled`, refused with anything else. */
     scheduledOpenAt: storableInstantSchema.optional(),
     /**
@@ -364,10 +324,9 @@ export const approveMarketReviewBodySchema = z
      * null for none; #404, ADR-0226 I-6): an edit in REVIEW moves it without a new 내용 버전, so
      * the server approves only while it is still the stored one, by its moment — otherwise
      * VALIDATION_ERROR on `expectedScheduledOpenAt`, SCHEDULED_OPEN_MOVED, before anything is
-     * decided. Absent — the seed opening's bulk approval (ADR-0213) and API callers — nothing is
-     * compared.
+     * decided.
      */
-    expectedScheduledOpenAt: storableInstantSchema.nullable().optional(),
+    expectedScheduledOpenAt: storableInstantSchema.nullable(),
     expectedAccountId: expectedAccountIdSchema,
   })
   .superRefine((body, ctx) => {
@@ -462,7 +421,7 @@ export const marketReviewEventTypeSchema = z
 
 /**
  * `submitted`'s payload: the request it opened, the lead-close gap the check used and the 내용 버전
- * submitted (#399; none before it — `recordedContentVersion`).
+ * submitted (#399).
  */
 export interface MarketSubmittedPayload {
   approvalId: string;
@@ -471,17 +430,14 @@ export interface MarketSubmittedPayload {
   version: number;
 }
 /**
- * `approved`'s payload (and `market_approve`'s). Since #399 (ADR-0220; N07 §4.3 '작성자·변경
- * 내용·승인자·승인 버전을 모두 기록한다') also the 승인 버전, its 작성자 and what changed to it: the
- * market's creator (`authorId`, who wrote version 1), the version the market's previous approval
- * approved (`sinceVersion`, null on its first — then counted from version 1, the creation), the
- * items the versions after it changed (`changedItems`) and the admins who made them
- * (`editorIds`, the first first). Both of the last two are null — unrecorded, never said as none —
- * when an edit written before #399, which made no version, falls after the previous approval (or
- * anywhere, on a first approval). An approval from before #399 has none of the five: version 1,
- * its author and changes unrecorded. Since #401 (ADR-0222; M15-D40 '담당자는 승인한 관리자로
- * 채운다') `assignedAdminId`, the 담당 관리자 the approval named — the approving admin, on a market
- * that had none (a seed draft or one from before #401); absent when it had one already.
+ * `approved`'s payload (and `market_approve`'s; ADR-0220, N07 §4.3 '작성자·변경 내용·승인자·승인
+ * 버전을 모두 기록한다'): the 승인 버전, its 작성자 and what changed to it — the market's creator
+ * (`authorId`, who wrote version 1), the version the market's previous approval approved
+ * (`sinceVersion`, null on its first — then counted from version 1, the creation), the items the
+ * versions after it changed (`changedItems`) and the admins who made them (`editorIds`, the first
+ * first). `assignedAdminId` (#401, ADR-0222; M15-D40 '담당자는 승인한 관리자로 채운다'): the 담당
+ * 관리자 the approval named — the approving admin, on a seed draft that had none; absent when the
+ * market had one already.
  */
 export interface MarketApprovedPayload {
   approvalId: string;
@@ -490,12 +446,12 @@ export interface MarketApprovedPayload {
   version: number;
   authorId: string;
   sinceVersion: number | null;
-  changedItems: ContentVersionItem[] | null;
-  editorIds: string[] | null;
+  changedItems: ContentVersionItem[];
+  editorIds: string[];
   assignedAdminId?: string;
   /**
-   * Since #402 (ADR-0224): the run the approval made of the version (`market_validation_runs.id`),
-   * the warnings it passed (none on a run that passed) and their 경고 무시 사유 (null with none).
+   * The run the approval made of the version (#402, ADR-0224; `market_validation_runs.id`), the
+   * warnings it passed (none on a run that passed) and their 경고 무시 사유 (null with none).
    */
   validationRunId: string;
   warnings: MarketValidationWarningCheck[];
@@ -503,11 +459,11 @@ export interface MarketApprovedPayload {
   resultUnconfirmed?: true;
   resultUnconfirmedReason?: string | null;
   /**
-   * Since #404 (ADR-0226; M15-D11): the open timing the approval chose (absent when it chose none
-   * and kept the stored scheduled open) and the scheduled open it left the market with, ISO.
+   * The open timing the approval chose (#404, ADR-0226; M15-D11) — null for a seed batch's, which
+   * keeps the stored scheduled open — and the scheduled open it left the market with, ISO.
    */
-  openTiming?: OpenTiming;
-  scheduledOpenAt?: string;
+  openTiming: OpenTiming | null;
+  scheduledOpenAt: string;
 }
 /** `rejected`'s payload (and `market_reject`'s). */
 export interface MarketRejectedPayload {
@@ -517,11 +473,8 @@ export interface MarketRejectedPayload {
 }
 /** `reverted`'s payload; `market_revert` adds `from`, the status it left. */
 export interface MarketRevertedPayload {
-  /**
-   * The request it ended (REVIEW) or the approved one (SCHEDULED); null for a seed 개장 예정
-   * market (ADR-0210), which reached SCHEDULED through the seed and no review.
-   */
-  approvalId: string | null;
+  /** The request it ended (REVIEW) or the approved one (SCHEDULED). */
+  approvalId: string;
   reason: string;
 }
 /**
@@ -556,12 +509,10 @@ export interface MarketOpenRescheduledPayload {
  * null for `open_rescheduled`) and what the event's payload says, each field null where its type
  * carries none: the reason of an approval, a 반려, a 되돌리기 or a reschedule (null for a
  * submission), a 반려's reason from the list, an approval's checklist, and a reschedule's times.
- * Since #399 (ADR-0220) a submission's and an approval's 내용 버전 (`version` — 1 for one from
- * before it, `recordedContentVersion`), and an approval's author and changes to it
- * (`MarketApprovedPayload`): `author`, `sinceVersion`, `changedItems` and `editors` (each id as
- * the admin records name it) — all four null for an approval from before #399, which recorded
- * none, and the last two for one whose changes went partly unrecorded (an edit from before #399).
- * Since #404 (ADR-0226) an approval's open timing (`openTiming`, null when it chose none) and the
+ * A submission's and an approval's 내용 버전 (`version`, #399, ADR-0220), and an approval's author
+ * and changes to it (`MarketApprovedPayload`): `author`, `sinceVersion` (null on the first),
+ * `changedItems` and `editors` (each id as the admin records name it). An approval's open timing
+ * (`openTiming`, #404, ADR-0226 — null for a seed batch's, which keeps the stored instant) and the
  * scheduled open it left (`scheduledOpenAfter`), and a release (`approval_released`): the version
  * the edit made (`version`), the version the released approval approved (`sinceVersion`) and the
  * items that released it (`changedItems`), its actor the admin whose edit it was.
@@ -575,7 +526,7 @@ export const marketReviewLogEntrySchema = z
     toStatus: marketStatusSchema.nullable(),
     reason: z.string().nullable(),
     rejectReason: marketRejectReasonSchema.nullable(),
-    checklist: z.array(marketReviewRecordedChecklistItemSchema).nullable(),
+    checklist: z.array(marketReviewChecklistItemSchema).nullable(),
     scheduledOpenBefore: z.iso.datetime().nullable(),
     scheduledOpenAfter: z.iso.datetime().nullable(),
     version: contentVersionSchema.nullable(),
@@ -585,7 +536,7 @@ export const marketReviewLogEntrySchema = z
     editors: z.array(adminAccountActorSchema).nullable(),
     /**
      * An approval's warnings it passed and its 경고 무시 사유 (#402, ADR-0224): `[]` and null for one
-     * whose run passed; both null for an approval from before #402 and for any other entry.
+     * whose run passed; both null for any other entry.
      */
     warnings: z.array(marketValidationCheckCodeSchema).nullable(),
     warningReason: z.string().nullable(),
@@ -619,16 +570,15 @@ export type MarketReviewSameCondition = z.infer<typeof marketReviewSameCondition
 
 /**
  * The market's current 내용 버전 (#399, ADR-0220) and the write that made it: the items it changed
- * against the version before (none for version 1), who made it and when. `by` and `at` are null
- * where no record names them — version 1 of a market from before #399, its content as migration
- * 0089 found it — and `by` is null too once the account is gone.
+ * against the version before (none for version 1), who made it and when. `by` is null once the
+ * account is gone.
  */
 export const adminMarketContentVersionSchema = z
   .object({
     version: contentVersionSchema,
     changedItems: z.array(contentVersionItemSchema),
     by: adminAccountActorSchema.nullable(),
-    at: z.iso.datetime().nullable(),
+    at: z.iso.datetime(),
   })
   .meta({ id: 'AdminMarketContentVersion' });
 export type AdminMarketContentVersion = z.infer<typeof adminMarketContentVersionSchema>;
@@ -653,7 +603,7 @@ export const adminMarketReviewSchema = z
     editors: z.array(adminAccountActorSchema),
     /**
      * The other markets in MARKET_REVIEW_UNFINISHED_STATUSES with exactly the same YES condition
-     * (trimmed) and event deadline (the same instant), the checklist's 중복 aid; empty while
+     * (trimmed) and event deadline (the same instant), the reviewer's 중복 aid; empty while
      * either is blank.
      */
     sameCondition: z.array(marketReviewSameConditionSchema),

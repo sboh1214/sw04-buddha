@@ -2,7 +2,6 @@ import { RECENT_PERIODS } from '@buddha/shared';
 import { describe, expect, it } from 'vitest';
 import { MY_HISTORY_PATH } from './my';
 import {
-  DEFAULT_HISTORY_FILTERS,
   HISTORY_KINDS,
   HISTORY_PAGE,
   historyFiltersFromSearchParams,
@@ -22,7 +21,6 @@ const MARKET = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 describe('historyFiltersFromSearchParams', () => {
   it('opens on 주문, the whole history and no market', () => {
     expect(historyFiltersFromSearchParams({})).toEqual({ kind: 'orders' });
-    expect(DEFAULT_HISTORY_FILTERS).toEqual({ kind: 'orders' });
     expect(HISTORY_KINDS).toEqual(['orders', 'fills', 'settlements']);
     expect(HISTORY_PAGE).toBe(20);
   });

@@ -136,7 +136,7 @@ export function MarketWorkHistory({ id, kind }: { id: string; kind: MarketWorkKi
         list={list}
         count={rows.length}
         header={
-          <Table.Row>
+          <Table.Row display={{ base: 'none', md: 'table-row' }}>
             <Table.ColumnHeader>{copy.adminMarketWorkColAt}</Table.ColumnHeader>
             <Table.ColumnHeader>{copy.adminMarketWorkColKind}</Table.ColumnHeader>
             <Table.ColumnHeader>{copy.adminMarketWorkColWork}</Table.ColumnHeader>
@@ -174,28 +174,57 @@ function Choice({
   );
 }
 
+/**
+ * The line under an entry is the row's on a phone, its cells' from `md` up. The role is written out
+ * because a browser may drop a cell's own when its row is not drawn as a table row.
+ */
+const CELL = {
+  role: 'cell',
+  verticalAlign: 'top',
+  borderBottomWidth: { base: '0', md: '1px' },
+} as const;
+/** A phone's full-width line of the entry, its text wrapped; a column of its own from `md` up. */
+const WIDE_CELL = {
+  ...CELL,
+  gridColumn: { base: '1 / -1', md: 'auto' },
+  whiteSpace: 'normal',
+  wordBreak: 'break-word',
+} as const;
+
+/**
+ * One entry: five columns from `md` up; on a phone 시각 and 분류 on one line, then 작업, 담당자 and
+ * 사유 under it at full width, so nothing waits outside the frame. The column names are not drawn
+ * there, so 담당자, a bare nickname, carries its own.
+ */
 function EntryRow({ entry }: { entry: AdminMarketWorkEntry }) {
   const prefix = `${ENTRY}-${entry.id}`;
   return (
     <Table.Row
+      role="row"
+      display={{ base: 'grid', md: 'table-row' }}
+      gridTemplateColumns="auto 1fr"
+      borderBottomWidth={{ base: '1px', md: '0' }}
       data-testid={prefix}
       data-kind={entry.kind}
       data-source={entry.source}
       data-type={entry.type}
     >
-      <Table.Cell whiteSpace="nowrap" verticalAlign="top" data-testid={`${prefix}-at`}>
+      <Table.Cell {...CELL} whiteSpace="nowrap" data-testid={`${prefix}-at`}>
         {formatKst(entry.at)}
       </Table.Cell>
-      <Table.Cell whiteSpace="nowrap" verticalAlign="top" data-testid={`${prefix}-kind`}>
+      <Table.Cell {...CELL} whiteSpace="nowrap" data-testid={`${prefix}-kind`}>
         {MARKET_WORK_KIND_LABEL[entry.kind]}
       </Table.Cell>
-      <Table.Cell minW="48" verticalAlign="top">
+      <Table.Cell {...WIDE_CELL} minW={{ md: '48' }}>
         <WorkCell entry={entry} prefix={prefix} />
       </Table.Cell>
-      <Table.Cell whiteSpace="nowrap" verticalAlign="top" data-testid={`${prefix}-actor`}>
-        {marketWorkActorText(entry.actor)}
+      <Table.Cell {...WIDE_CELL} whiteSpace="nowrap">
+        <Text as="span" display={{ md: 'none' }} color="fg.muted">
+          {copy.adminMarketWorkColActor}{' '}
+        </Text>
+        <span data-testid={`${prefix}-actor`}>{marketWorkActorText(entry.actor)}</span>
       </Table.Cell>
-      <Table.Cell minW="64" verticalAlign="top" data-testid={`${prefix}-reason`}>
+      <Table.Cell {...WIDE_CELL} minW={{ base: '0', md: '64' }} data-testid={`${prefix}-reason`}>
         <ReasonCell entry={entry} prefix={prefix} />
       </Table.Cell>
     </Table.Row>
@@ -304,9 +333,8 @@ function ReasonCell({ entry, prefix }: { entry: AdminMarketWorkEntry; prefix: st
 
 /**
  * The changes, '항목: 이전 → 새' each: the first three, and the rest under one disclosure saying how
- * many — a draft's creation sets every field, and a line each would make that one row a screen tall
- * (a hidden column's height too, where the table scrolls sideways). The folded ones are in the same
- * list, so the list's text is every change, open or not.
+ * many — a draft's creation sets every field, and a line each would make that one row a screen tall.
+ * The folded ones are in the same list, so the list's text is every change, open or not.
  */
 function Changes({
   changes,

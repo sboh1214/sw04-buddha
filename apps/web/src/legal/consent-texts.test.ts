@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   CONSENT_DOCUMENTS,
   CONSENT_ITEMS,
-  LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
+  LEGAL_FIRST_EFFECTIVE_DATE,
   currentConsentVersion,
   findExcludedText,
   type ConsentItem,
@@ -11,7 +11,12 @@ import { describe, expect, it } from 'vitest';
 import { CONSENT_LABELS } from '@/lib/consent';
 import { BUSINESS_INFO } from './business-info';
 import { MARKETING_CONSENT_TEXT, PRIVACY_CONSENT_TEXT } from './consent-texts';
-import { type LegalDocument, legalDocumentStrings, resolveLegalDocument } from './document';
+import {
+  type LegalDocument,
+  effectiveDateText,
+  legalDocumentStrings,
+  resolveLegalDocument,
+} from './document';
 import { PRIVACY } from './privacy';
 import { retentionPeriodText } from './retention-periods';
 import { TERMS } from './terms';
@@ -136,15 +141,20 @@ describe('마케팅 정보 수신 동의', () => {
  * What an agreement to each item is an agreement to: its line on the consent step and its text —
  * /terms for the terms, the consent text and /privacy for the privacy item, the consent text for
  * the marketing item, the line alone for the age check. The raw strings, placeholders unfilled:
- * entering a business fact the owner supplies (상호) is no new wording. The 시행일 and the
- * retention figures are written into the strings, so they are part of the wording.
+ * entering a business fact the owner supplies (상호) is no new wording, nor is the 시행일, which the
+ * version itself names. The retention figures are written into the strings, so they are part of
+ * the wording.
  */
+const undated = (doc: LegalDocument): string[] =>
+  legalDocumentStrings(doc).map((string) =>
+    string.replaceAll(effectiveDateText(LEGAL_FIRST_EFFECTIVE_DATE), '{시행일}'),
+  );
 const AGREED_TO: Readonly<Record<ConsentItem, readonly string[]>> = {
-  terms: [CONSENT_LABELS.terms, ...legalDocumentStrings(TERMS)],
+  terms: [CONSENT_LABELS.terms, ...undated(TERMS)],
   privacy: [
     CONSENT_LABELS.privacy,
     ...legalDocumentStrings(PRIVACY_CONSENT_TEXT),
-    ...legalDocumentStrings(PRIVACY),
+    ...undated(PRIVACY),
   ],
   age: [CONSENT_LABELS.age],
   marketing: [CONSENT_LABELS.marketing, ...legalDocumentStrings(MARKETING_CONSENT_TEXT)],
@@ -160,27 +170,15 @@ function fingerprint(strings: readonly string[]): string {
  * `ConsentVersion.version`). When this fails, the text an item's agreement covers was edited: add a
  * version to that item in CONSENT_DOCUMENTS (@buddha/shared) — `requiresReconsent: true` if the
  * revision changes members' rights, which sends every account back to the consent step at its next
- * sign-in (#57-5) — then pin the new version and fingerprint here. Before #58 was merged, while no
- * record anywhere named a version, the privacy and marketing texts were reworded in review under
- * the same draft version, and only their fingerprints re-pinned (ADR-0072 7-8). #137's revision
- * (ADR-0176) is the first version of the terms and the privacy item that takes effect: until it is
- * merged no record names it, so its fingerprint is re-pinned under it as its placeholders are
- * filled, together with the documents' own pins (legal.test.ts `VERSION_FINGERPRINTS`): the
- * privacy item's was re-pinned when the approved retention periods went into
- * POLICY_RETENTION_DAYS (owner answer 2 on #137, ADR-0176 결과 3), and the terms' and the privacy
- * item's are re-pinned once more when the 시행일 (LEGAL_FIRST_EFFECTIVE_DATE), which the 부칙
- * writes out, is set to the deployment day. #339's revision of the 개인정보처리방침 (ADR-0181) added
- * the privacy item's next version (announced, `requiresReconsent: false` — owner answer 339-3),
- * and #137's mail service revision (ADR-0182) the one after it (announced too — owner answer
- * 137-12). #357's revision (ADR-0200) adds the terms' and the privacy item's next versions
- * (announced — owner answer 363-1), re-pinned the same way while their 시행일
- * (LEGAL_HIDE_REQUEST_EFFECTIVE_DATE) is not yet the deploy day.
+ * sign-in (#57-5) — then pin the new version and fingerprint here. Until the launch no member's
+ * record names the first version, so a change of the words is re-pinned under it, together with
+ * the documents' own pins (legal.test.ts `VERSION_FINGERPRINTS`).
  */
 const PINNED: Readonly<Record<ConsentItem, { version: string; fingerprint: string }>> = {
-  terms: { version: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE, fingerprint: 'de784db74397bcd5' },
-  privacy: { version: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE, fingerprint: 'acef912e5e80ae1f' },
-  age: { version: 'draft-2026-10-18', fingerprint: '2b86fed295e0c120' },
-  marketing: { version: 'draft-2026-10-18', fingerprint: '079d6754df83aa51' },
+  terms: { version: LEGAL_FIRST_EFFECTIVE_DATE, fingerprint: '2364d46576cb4863' },
+  privacy: { version: LEGAL_FIRST_EFFECTIVE_DATE, fingerprint: 'b7b074018685d93b' },
+  age: { version: LEGAL_FIRST_EFFECTIVE_DATE, fingerprint: '2b86fed295e0c120' },
+  marketing: { version: LEGAL_FIRST_EFFECTIVE_DATE, fingerprint: '079d6754df83aa51' },
 };
 
 describe('the consent versions (#57-5)', () => {
@@ -195,13 +193,11 @@ describe('the consent versions (#57-5)', () => {
   );
 
   it('names the 시행일 of the version in force for the terms and the privacy item (#137, ADR-0176)', () => {
-    // `draft-` and the day the text was fixed while no 시행일 was set (decision 4 #58); from #137
-    // on, the document's own 시행일 `YYYY-MM-DD`.
     expect(currentConsentVersion('terms')).toBe(TERMS.effectiveDate);
     expect(currentConsentVersion('privacy')).toBe(PRIVACY.effectiveDate);
     for (const item of CONSENT_ITEMS) {
       for (const { version } of CONSENT_DOCUMENTS[item].versions) {
-        expect(version).toMatch(/^(?:draft-)?\d{4}-\d{2}-\d{2}$/);
+        expect(version).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       }
     }
   });

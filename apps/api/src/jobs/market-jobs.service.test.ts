@@ -93,12 +93,7 @@ describe.skipIf(!hasTestInfra)('MarketJobs (integration)', () => {
         await jobs[method](runId);
         const job = await generation.getJob(jobId);
         expect(job?.name).toBe(JOB_NAMES.claudeGenerate);
-        expect(job?.data).toEqual({
-          runId,
-          kind,
-          trigger: 'manual',
-          ...(kind === 'weekly' ? { planVersion: 1 } : {}),
-        });
+        expect(job?.data).toEqual({ runId, kind, trigger: 'manual' });
         expect(job?.opts).toMatchObject({
           jobId,
           attempts: 1,
@@ -210,8 +205,8 @@ describe.skipIf(!hasTestInfra)('MarketJobs (integration)', () => {
     });
     expect(await queue.getDelayedCount()).toBe(1);
     expect(await queue.getWaitingCount()).toBe(0);
-    // Nothing moves a deadline in #152, so nothing takes the job back; and the finalize is the
-    // worker's own since #152 (it registers it after its confirmation).
+    // Nothing takes the job back; and the finalize is the worker's own (it registers it after its
+    // confirmation).
     expect('cancelResolve' in jobs).toBe(false);
     expect('scheduleFinalize' in jobs).toBe(false);
 

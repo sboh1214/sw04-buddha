@@ -67,7 +67,7 @@ export function RequestCard({
   return (
     <Card.Root>
       <Card.Header>
-        <Card.Title>{planText.inputs}</Card.Title>
+        <Card.Title as="h4">{planText.inputs}</Card.Title>
       </Card.Header>
       <Card.Body>
         <OperatorFieldset disabled={busy}>
@@ -107,7 +107,7 @@ export function RequestCard({
               />
             )}
             <Stack gap="3" borderTopWidth="1px" pt="3">
-              <Card.Title>{planText.request}</Card.Title>
+              <Card.Title as="h4">{planText.request}</Card.Title>
               {theme && <Text data-testid="plan-pinned-theme">{theme.title}</Text>}
               <Field.Root required>
                 <Field.Label>{copy.adminCollectionCategory}</Field.Label>

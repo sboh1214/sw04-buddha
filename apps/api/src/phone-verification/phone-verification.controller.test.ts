@@ -580,7 +580,7 @@ describe.skipIf(!hasTestInfra)('본인확인 /api/v1/me/phone-verification (inte
     expect((await request(fourth)).statusCode).toBe(200);
   });
 
-  it('no longer lets one other account’s ten sends block a number’s holder (owner decision 2026-10-18)', async () => {
+  it('does not let one other account’s ten sends block a number’s holder (owner decision 2026-10-18)', async () => {
     // One account, sixty seconds apart, ten codes to a number that is not its own: its own pair's
     // ten. The number's holder, a second account at it, still receives a code.
     const { user: sender } = await createUser(t.db);

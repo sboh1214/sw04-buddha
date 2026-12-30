@@ -19,12 +19,14 @@ import {
   createStartGrant,
   createUser,
   mintTestPairs,
+  moveMarketToConfirmed,
   openOrderIntake,
   placeTestOrder,
   type PlaceTestOrderInput,
 } from '@buddha/db/test';
 import {
   mySettlementSchema,
+  type MarketResult,
   type MyFill,
   type MySettlement,
   type Outcome,
@@ -323,11 +325,10 @@ describe.skipIf(!hasTestInfra)('positions (integration)', () => {
     return result.order;
   }
   /** The real payout of `marketId`'s holdings, as the worker's step runs it. */
-  async function settle(marketId: string, set: Partial<typeof schema.markets.$inferInsert>) {
-    await t.db
-      .update(schema.markets)
-      .set({ status: 'settling', ...set })
-      .where(eq(schema.markets.id, marketId));
+  async function settle(marketId: string, result: MarketResult, resolvedAt?: Date) {
+    await moveMarketToConfirmed(t.db, marketId, { result });
+    if (resolvedAt)
+      await t.db.update(schema.markets).set({ resolvedAt }).where(eq(schema.markets.id, marketId));
     return t.db.transaction((tx) => settleMarketPositions(tx, marketId));
   }
   const fillsOf = async (who: TestUser) => {
@@ -391,8 +392,8 @@ describe.skipIf(!hasTestInfra)('positions (integration)', () => {
     // Nothing is settled yet: no record, whatever is held.
     expect((await settlementsOf(a)).data).toEqual([]);
     const resolvedAt = new Date(base);
-    const first = await settle(market.id, { resolvedResult: 'YES', resolvedAt });
-    const second = await settle(voided.id, { resolvedResult: 'VOID' });
+    const first = await settle(market.id, 'YES', resolvedAt);
+    const second = await settle(voided.id, 'VOID');
 
     // The sale's realised P&L is on the seller's sell line alone (N02 §8): net proceeds minus the
     // cost released. The buys, and the buyer's line of the same fill, carry none.
@@ -560,17 +561,13 @@ describe.skipIf(!hasTestInfra)('positions (integration)', () => {
   it('GET /me/settlements pages two markets paid at one instant without a gap or a repeat, filters by market and period, and reads the session’s own alone', async () => {
     const stranger = await signUpTestUser(t);
     const marketMaker = await createMarketMakerAccount(t.db);
-    const settling = () => createMarket(t.db, { status: 'settling', resolvedResult: 'YES' });
+    const settling = (resolvedResult: MarketResult = 'YES') =>
+      createMarket(t.db, { status: 'settling', resolvedResult });
     // Two markets paid at the same instant. The one with the greater id comes first, and its
     // losing contract is NO (key 0) while the other's is YES (key 1): a cursor compared in the
     // order it is written — time, contract, market — would skip the second.
-    const [small, big] = [await settling(), await settling()].sort((x, y) =>
-      x.id < y.id ? -1 : 1,
-    ) as [MarketRow, MarketRow];
-    await t.db
-      .update(schema.markets)
-      .set({ resolvedResult: 'NO' })
-      .where(eq(schema.markets.id, small.id));
+    let [small, big] = [await settling('NO'), await settling()];
+    while (small.id >= big.id) [small, big] = [await settling('NO'), await settling()];
     const paidAt = new Date(base);
     const DAY_MS = 24 * 60 * 60 * 1_000;
     // One payout just inside the last 7 × 24 hours and one just outside, a minute either way.

@@ -16,7 +16,7 @@ import {
 import { parseCoinAmount } from '@buddha/shared';
 import NextLink from 'next/link';
 import { type ReactNode } from 'react';
-import { EMPTY, SignedCoin } from '@/components/history/history-parts';
+import { SignedCoin } from '@/components/history/history-parts';
 import { MarketHistoryLink } from '@/components/market/settled-recap';
 import { useFormatDateTime } from '@/components/time-zone/time-zone-provider';
 import { CoinText } from '@/components/ui/coin-text';
@@ -144,9 +144,9 @@ export function MyMarketTrades({ marketId }: { marketId: string }) {
 /**
  * One fill of the account's, as its own order took it. A sell line adds its 실현 손익 (N02 §8: 순매도
  * 수령액 − 처분 원가) — the record the server kept for that fill (`MyFill.realizedPnlCoin`, #124), as
- * the history's fill line draws it: '—' for a sell with no record (one the backfill left out), and
- * no such cell on a buy. Lines are never summed: a backfill gap would make a sum disagree with the
- * position's (ADR-0145). Props alone, so a static render draws it.
+ * the history's fill line draws it, and no such cell on a buy. Lines are never summed: only the
+ * latest are here, and the position has its own total (ADR-0145). Props alone, so a static render
+ * draws it.
  */
 export function TradeRow({ fill }: { fill: MyFill }) {
   const formatDateTime = useFormatDateTime();
@@ -174,13 +174,9 @@ export function TradeRow({ fill }: { fill: MyFill }) {
         <Item label={copy.orderAmount}>
           <CoinText amount={parseCoinAmount(fill.amountCoin)} />
         </Item>
-        {fill.side === 'sell' && (
+        {fill.realizedPnlCoin !== null && (
           <Item label={copy.positionRealizedPnl} testId="market-my-trade-realized">
-            {fill.realizedPnlCoin === null ? (
-              EMPTY
-            ) : (
-              <SignedCoin amount={parseCoinAmount(fill.realizedPnlCoin)} />
-            )}
+            <SignedCoin amount={parseCoinAmount(fill.realizedPnlCoin)} />
           </Item>
         )}
       </DataList.Root>

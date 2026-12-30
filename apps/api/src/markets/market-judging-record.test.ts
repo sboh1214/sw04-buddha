@@ -18,7 +18,6 @@ import {
 import {
   DISPUTE_WINDOW_SETTING,
   marketSchema,
-  PUBLIC_MARKET_STATUSES,
   RECONCILIATION_WATCH_PAUSE_NOTE,
   type Market,
 } from '@buddha/shared';
@@ -108,7 +107,7 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
     expect((await detail(open.slug)).disputeWindowMinutes).toBeNull();
   });
 
-  it('preserves the published window through correction without a fallback for missing judgements (#460)', async () => {
+  it('preserves the published window through correction, never today’s setting (#460)', async () => {
     const { market } = await createProvisionalMarket(t.db, { disputeWindowMinutes: 107 });
     expect((await detail(market.id)).disputeWindowMinutes).toBe(107);
     await setReleaseSetting(t.db, {
@@ -123,10 +122,8 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
       judgementVersion: 2,
       disputeWindowMinutes: 107,
     });
-    for (const status of ['provisional', 'resolved', 'settling', 'settled', 'cancelled'] as const) {
-      const legacy = await createMarket(t.db, { status });
-      expect((await detail(legacy.id)).disputeWindowMinutes).toBeNull();
-    }
+    const cancelled = await createMarket(t.db, { status: 'cancelled' });
+    expect((await detail(cancelled.id)).disputeWindowMinutes).toBeNull();
     expect(setting).not.toHaveBeenCalledWith(DISPUTE_WINDOW_SETTING, expect.anything());
     const admin = t.app.get(MarketAdminService);
     expect(await admin.get(market.id)).toMatchObject({
@@ -134,12 +131,10 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
       disputeWindowMinutes: 107,
       judgement: { current: { version: 2, disputeWindowMinutes: 107 } },
     });
-    const legacy = await createMarket(t.db, { status: 'provisional' });
-    expect((await admin.get(legacy.id)).disputeWindowMinutes).toBeNull();
   });
 
-  it('includes an empty record for every public status without inventing a legacy judgement', async () => {
-    for (const status of PUBLIC_MARKET_STATUSES) {
+  it('includes an empty record for every public status without a judgement', async () => {
+    for (const status of ['scheduled', 'open', 'paused', 'closed', 'cancelled'] as const) {
       const market = await createMarket(t.db, { status });
       const read = await detail(market.id);
       expect(read.status).toBe(status);
@@ -149,15 +144,6 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
       const market = await createMarket(t.db, { status });
       expect((await response(market.id)).statusCode).toBe(404);
     }
-    const resolvedAt = new Date(Date.now() - 2 * HOUR);
-    const settledAt = new Date(Date.now() - HOUR);
-    const legacy = await createMarket(t.db, { status: 'settled', resolvedAt, settledAt });
-    expect(await detail(legacy.slug)).toMatchObject({
-      resolvedAt: resolvedAt.toISOString(),
-      settledAt: settledAt.toISOString(),
-      judgementVersion: null,
-      judgingRecord: emptyRecord,
-    });
   });
 
   it('returns approved versions and correction grounds identically in public/admin detail, omitting pending, rejected and retracted registrations', async () => {
@@ -228,7 +214,7 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
           marketId,
           type: 'paused',
           actorId,
-          payload: { pauseId, reason: 'ledger_failure', resultPublishedAt: null, notePublic: true },
+          payload: { pauseId, reason: 'ledger_failure', resultPublishedAt: null },
           createdAt: pausedAt,
         })
         .returning();
@@ -247,12 +233,11 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
     },
   );
 
-  it('publishes legacy pause facts and previous delay reasons while retaining private notes and identities', async () => {
+  it('publishes the pauses with their notes and previous delay reasons, never why an operator ended one or who', async () => {
     const open = await createMarket(t.db, { status: 'open' });
     const resumed = await resumeMarket(t.db, open.id, {
       pause: { reason: 'basis_change', note: '출처의 기준 변경' },
-      reason: 'private-resume-request',
-      approvalReason: 'private-resume-approval',
+      reason: 'private-resume-reason',
       reviewResult: 'judgeable',
     });
     const early = await createMarketPause(t.db, {
@@ -263,7 +248,7 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
     expect((await detail(open.id)).judgingRecord.pauses).toEqual([
       {
         reason: 'early_result',
-        note: null,
+        note: early.pause.note,
         resultPublishedAt: early.pause.resultPublishedAt!.toISOString(),
         pausedAt: early.pause.pausedAt.toISOString(),
         notices: [],
@@ -273,7 +258,7 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
       },
       {
         reason: 'basis_change',
-        note: null,
+        note: resumed.pause.note,
         resultPublishedAt: null,
         pausedAt: resumed.pause.pausedAt.toISOString(),
         notices: [],
@@ -282,9 +267,9 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
         endedAt: resumed.pause.endedAt!.toISOString(),
       },
     ]);
-    const legacy = await response(open.id);
-    expect(legacy.body).not.toContain(early.pause.note);
-    expect(legacy.body).not.toContain(resumed.pause.note);
+    const answer = await response(open.id);
+    expect(answer.body).not.toContain('private-resume-reason');
+    expect(answer.body).not.toContain(resumed.pause.endedBy!);
     const admin = await t.app.get(MarketAdminService).get(open.id);
     expect(admin.pause.history.map((pause) => pause.note)).toEqual([
       early.pause.note,
@@ -333,107 +318,6 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
     ]);
   });
 
-  it.each([
-    'missing',
-    'false',
-    'string-true',
-    'object',
-    'wrong-market',
-    'wrong-pause',
-    'wrong-type',
-    'wrong-event',
-    'confirmed',
-  ] as const)(
-    'reveals a pause note only with exact immutable publication provenance: %s',
-    async (kind) => {
-      // Old/malformed durable records can exist. Insert rather than mutate immutable history;
-      // a marker elsewhere must never retroactively publish this row's private note.
-      const market = await createMarket(t.db, { status: 'paused' });
-      const foreign = await createMarket(t.db, { status: 'paused' });
-      const admin = (await createUser(t.db, { role: 'admin' })).user;
-      const pauseId = randomUUID();
-      const pausedAt = new Date();
-      const publishedAt = new Date(pausedAt.getTime() - HOUR);
-      const note = `private-pause-${kind}`;
-      const flag =
-        kind === 'missing'
-          ? {}
-          : {
-              notePublic:
-                kind === 'false'
-                  ? false
-                  : kind === 'string-true'
-                    ? 'true'
-                    : kind === 'object'
-                      ? { value: true }
-                      : true,
-            };
-      const [event] = await t.db
-        .insert(schema.marketEvents)
-        .values({
-          marketId: kind === 'wrong-market' ? foreign.id : market.id,
-          type: kind === 'wrong-type' ? 'opened' : 'paused',
-          actorId: admin.id,
-          payload: {
-            pauseId: kind === 'wrong-pause' ? randomUUID() : pauseId,
-            reason: 'early_result',
-            resultPublishedAt: publishedAt.toISOString(),
-            ...flag,
-          },
-          createdAt: pausedAt,
-        })
-        .returning();
-      let eventId = event!.id;
-      if (kind === 'wrong-event') {
-        const [legacyEvent] = await t.db
-          .insert(schema.marketEvents)
-          .values({
-            marketId: market.id,
-            type: 'paused',
-            payload: {
-              pauseId,
-              reason: 'early_result',
-              resultPublishedAt: publishedAt.toISOString(),
-            },
-            createdAt: pausedAt,
-          })
-          .returning();
-        eventId = legacyEvent!.id;
-      }
-      await t.db.insert(schema.marketPauses).values({
-        id: pauseId,
-        marketId: market.id,
-        reason: 'early_result',
-        note,
-        resultPublishedAt: publishedAt,
-        pausedAt,
-        pausedBy: admin.id,
-        pauseEventId: eventId,
-      });
-      const res = await response(market.id);
-      expect(res.statusCode, res.body).toBe(200);
-      const read = marketSchema.parse(res.json<{ data: Market }>().data);
-      expect(read.judgingRecord.pauses).toEqual([
-        {
-          reason: 'early_result',
-          note: kind === 'confirmed' ? note : null,
-          notices: [],
-          pausedAt: pausedAt.toISOString(),
-          resultPublishedAt: publishedAt.toISOString(),
-          reviewResult: null,
-          endKind: null,
-          endedAt: null,
-        },
-      ]);
-      if (kind !== 'confirmed') expect(res.body).not.toContain(note);
-      for (const privateValue of [admin.id, pauseId, 'notePublic'])
-        expect(res.body).not.toContain(privateValue);
-      const privateRead = await t.app.get(MarketAdminService).get(market.id);
-      expect(privateRead.pause.history[0]?.note).toBe(note);
-      expect(privateRead.judgingRecord).toEqual(read.judgingRecord);
-    },
-  );
-
   it('keeps fallback evidence and a corrected VOID reason, without manufacturing a VOID source', async () => {
     const first = await createProvisionalMarket(t.db, {
       market: { fallbackSources: [{ name: '대체 발표', url: 'https://example.com/fallback' }] },
@@ -461,7 +345,7 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
     });
   });
 
-  it('counts all dispute statuses/versions while retaining validated decision history after reopening and avoiding duplicate legacy decisions', async () => {
+  it('counts all dispute statuses/versions while retaining validated decision history after reopening', async () => {
     const { market } = await createProvisionalMarket(t.db);
     const admin = (await createUser(t.db, { role: 'admin' })).user;
     const at = new Date(Date.now() - 1000);
@@ -481,11 +365,11 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
       fill: false,
       status: 'pending',
     });
-    await createDispute(t.db, {
+    const accepted = await createDispute(t.db, {
       marketId: market.id,
       fill: false,
       status: 'accepted',
-      decisionReason: '기록 없는 과거 인정',
+      decisionReason: '인정 공개 사유',
     });
     await createDispute(t.db, { marketId: market.id, fill: false, status: 'retracted' });
     const foreign = await createDispute(t.db, { fill: false });
@@ -514,6 +398,7 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
       .values([
         audit(dismissed.dispute.id, 1, '기각 공개 사유', 'market_dispute_dismiss'),
         audit(reopened.dispute.id, 1, '재개 전 인정 공개 사유'),
+        audit(accepted.dispute.id, 1, '인정 공개 사유'),
         audit(foreign.dispute.id, 1, 'private-foreign-dispute'),
         audit(reopened.dispute.id, 999, 'private-wrong-version'),
         audit(reopened.dispute.id, 1, { text: 'private-invalid-reason' }),
@@ -547,7 +432,7 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
       expect.arrayContaining([
         { judgementVersion: 1, decision: 'dismissed', reason: '기각 공개 사유' },
         { judgementVersion: 1, decision: 'accepted', reason: '재개 전 인정 공개 사유' },
-        { judgementVersion: 1, decision: 'accepted', reason: '기록 없는 과거 인정' },
+        { judgementVersion: 1, decision: 'accepted', reason: '인정 공개 사유' },
       ]),
     );
     expect(read.judgingRecord.disputes.decisions).toHaveLength(3);

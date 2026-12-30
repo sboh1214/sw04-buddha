@@ -36,10 +36,10 @@ import { OperatorFieldset } from '@/components/ui/operator-fieldset';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import { applyProposal, useAdminProposal } from '@/hooks/use-admin-proposals';
-import { useCategories } from '@/hooks/use-markets';
+import { useCategories } from '@/hooks/use-categories';
 import { useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
-import { type AdminProposal, type MarketSummary, api, isApiError, unwrap } from '@/lib/api';
+import { type AdminProposal, type AdminMarketSummary, api, isApiError, unwrap } from '@/lib/api';
 import { CATEGORY_TRAIL_SEPARATOR } from '@/lib/category-label';
 import { type CategoryNode, groupCategories } from '@/lib/category-tree';
 import { formatKst } from '@/lib/datetime';
@@ -524,7 +524,7 @@ function AdoptForm({ proposal }: { proposal: AdminProposal }) {
   // The admin on screen, whom the confirmed write names (ADR-0092): the confirm waits for it.
   const operatorId = useOperatorId();
   const { tree, view } = useDraftCategories(proposal);
-  const [picked, setPicked] = useState<MarketSummary | null>(null);
+  const [picked, setPicked] = useState<AdminMarketSummary | null>(null);
   const [confirming, setConfirming] = useState<AdoptProposalFormValues | null>(null);
   const { wishFits } = view;
   const schema = useMemo(() => adoptProposalFormSchema(wishFits), [wishFits]);
@@ -663,7 +663,7 @@ function LinkMarketForm({ proposal }: { proposal: AdminProposal }) {
   // The admin on screen, whom the confirmed write names (ADR-0092): the confirm waits for it.
   const operatorId = useOperatorId();
   const { tree, view } = useDraftCategories(proposal);
-  const [picked, setPicked] = useState<MarketSummary | null>(null);
+  const [picked, setPicked] = useState<AdminMarketSummary | null>(null);
   const [confirming, setConfirming] = useState<LinkProposalMarketFormValues | null>(null);
   const { wishFits } = view;
   const schema = useMemo(() => linkProposalMarketFormSchema(wishFits), [wishFits]);
@@ -797,7 +797,7 @@ function RejectForm({ proposal }: { proposal: AdminProposal }) {
   const queryClient = useQueryClient();
   // The admin on screen, whom the confirmed write names (ADR-0092): the confirm waits for it.
   const operatorId = useOperatorId();
-  const [picked, setPicked] = useState<MarketSummary | null>(null);
+  const [picked, setPicked] = useState<AdminMarketSummary | null>(null);
   const [confirming, setConfirming] = useState<RejectProposalFormValues | null>(null);
   const {
     control,

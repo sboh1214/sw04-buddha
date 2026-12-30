@@ -107,21 +107,21 @@ describe('ticksQueryFor', () => {
     }
   });
 
-  it('names NEITHER end of the window as an instant, which is the whole fix', () => {
-    // THE HAZARD: `from` used to be `Date.now()` minus the range while the server closed `to` on
-    // the DATABASE clock — one end measured on each machine, so the served span was wrong by the
-    // visitor's skew (25h an hour slow, 23h an hour fast). Past a full day fast the request
-    // inverted, the server clamped it to a single instant, and the chart's accessible summary
-    // then asserted `시작 61%, 최고 61%, 최저 61%` on a day that had opened at 41%.
+  it('names NEITHER end of the window as an instant', () => {
+    // THE HAZARD: with `from` as `Date.now()` minus the range and `to` closed on the DATABASE
+    // clock, one end is measured on each machine, so the served span is wrong by the visitor's skew
+    // (25h an hour slow, 23h an hour fast). Past a full day fast the request inverts, the server
+    // clamps it to a single instant, and the chart's accessible summary asserts `시작 61%, 최고 61%, 최저
+    // 61%` on a day that opened at 41%.
     expect(Object.keys(ticksQueryFor('1D')).sort()).toEqual(['resolution', 'windowSeconds']);
     expect(Object.keys(ticksQueryFor('1W')).sort()).toEqual(['resolution', 'windowSeconds']);
-    // 'all' was always immune: it names no lower bound at all.
+    // 'all' names no lower bound at all.
     expect(Object.keys(ticksQueryFor('all'))).toEqual(['resolution']);
   });
 
   it('reads the same in every zone and at every instant, so it needs no clock at all', () => {
-    // The old bound had to be floored onto a stride so a server render and its hydration agreed;
-    // a duration is the same number whenever it is asked for, so that quantisation is gone.
+    // A duration is the same number whenever it is asked for, so a server render and its hydration
+    // agree with nothing floored.
     for (const tz of ZONES) {
       process.env.TZ = tz;
       expect(ticksQueryFor('1D'), tz).toEqual({ windowSeconds: 86_400, resolution: '1m' });
@@ -178,7 +178,7 @@ function trade(fillId: string, price: number, qty = 3, ts = TIME): MarketTradeEv
 }
 
 function fill(fillId: string, pYesBp: number, ts = TIME, quantity = 3): PriceTick {
-  return { ts, fillId, pYesBp, quantity, trigger: 'trade' };
+  return { ts, fillId, pYesBp, quantity };
 }
 
 function apply(held: CachedSeries, ...events: (MarketTickEvent | MarketTradeEvent)[]) {
@@ -306,9 +306,6 @@ describe('live fill sampling', () => {
     expect(appendTickToSeries(series({ points: [] }), tick(TIME))?.points).toMatchObject([
       fill('42', 5000),
     ]);
-    const legacy = { ...held, tradeCount: undefined } as unknown as PriceSeries;
-    expect(appendTickToSeries(legacy, tick(TIME))).toBeDefined();
-    expect(appendTickToSeries(legacy, tick(held.to))).toBeUndefined();
   });
 
   it('takes a later fill even if the server clock was already ahead, without erasing same-ms executions', () => {

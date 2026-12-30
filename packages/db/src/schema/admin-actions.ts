@@ -25,7 +25,7 @@ export const adminActions = pgTable(
     /**
      * One type's records, newest first, with the row-comparison cursor (`keysetPredicate`):
      * `GET /admin/release-settings/changes` (#170), and the release_settings constraint trigger
-     * that looks up a change's row by type and instant (migration 0020).
+     * that looks up a change's row by type and instant.
      */
     index('admin_actions_type_created_at_id_idx').on(t.type, desc(t.createdAt), desc(t.id)),
     /**
@@ -39,20 +39,18 @@ export const adminActions = pgTable(
       .on(t.targetId, desc(t.createdAt), desc(t.id))
       .where(sql`${t.type} = 'admin_revoke' AND ${t.targetType} = 'user'`),
     /**
-     * One market's records, oldest first (#78, ADR-0099; migration 0052). Read by the review's
+     * One market's records, oldest first (#78, ADR-0099). Read by the review's
      * editors lookup — every admin with a `market_update` or `market_reschedule` record on the
-     * market, at any time: a record shown with the review since ADR-0219 (they no longer keep
-     * anyone from deciding it, as ADR-0093 decision 2 #172 item 5 did), and by the seed opening's
-     * check for an admin's move of a seed draft's scheduled open (`seedDraftOpenMovedSql`,
-     * ADR-0227). Once read by the seed opening's `no_approver` (ADR-0213) and the seed's check for
-     * an admin edit of a seed draft (ADR-0210), neither of which is left since ADR-0227. The 검수
-     * 기록 reads `market_events`, not these. `target_id` is text (the market's uuid as text), as
-     * each target's is.
+     * market, at any time: a record shown with the review (ADR-0219: it keeps no one from deciding
+     * it) — and by the seed opening's check for an admin's move of a seed draft's scheduled open
+     * (`seedDraftOpenMovedSql`, ADR-0227). The 검수 기록 reads `market_events`, not these. `target_id`
+     * is text (the market's uuid as text), as each target's is.
      */
     index('admin_actions_market_target_idx')
       .on(t.targetId, t.createdAt)
       .where(sql`${t.targetType} = 'market'`),
-    // A release must cite the very change checked against OLD by 0020.
+    // A release must cite the very change checked against OLD by
+    // `release_settings_change_recorded`.
     uniqueIndex('admin_actions_loss_budget_change_idx')
       .on(t.createdAt)
       .where(

@@ -10,10 +10,10 @@
  * images too — while the admin screens read it; the latest pinned first; the admin's notice screen
  * reads its operation records and its earlier versions (and their images); an edit opened from a
  * version a save replaced since is refused (NOTICE_EDIT_CONFLICT) — whoever saved, the same admin
- * included (the second answers: one neutral sentence whoever it was). And this PR's choices: a
- * pin always after the ones in place; a notice's image belongs to it alone, never to a post; two
- * saves of one notice take turns, the second refused when both were opened from one version. Skips
- * when TEST_* are unset.
+ * included (the second answers: one neutral sentence whoever it was). And: a pin always after the
+ * ones in place; a notice's image belongs to it alone, never to a post; two saves of one notice
+ * take turns, the second refused when both were opened from one version. Skips when TEST_* are
+ * unset.
  */
 import { schema } from '@buddha/db';
 import {

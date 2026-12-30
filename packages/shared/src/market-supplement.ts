@@ -24,8 +24,8 @@ import { TIME_ITEMS, changedTimeItems, marketTimesSchema } from './market-times.
  * - 규칙 v1: the open (`openScheduledMarket`, packages/db — the worker's, an approval's or a
  *   reschedule's) records the content locked at the review as version 1 (`market_rule_versions`)
  *   in its own transaction, and the market's current version (`markets.rule_version`) becomes 1.
- *   The `opened` event is its record; v1 writes no event of its own. A market opened before #80
- *   has no version (D4, no backfill) and takes no supplement.
+ *   The `opened` event is its record; v1 writes no event of its own. So every market that has
+ *   opened has a version.
  * - A version is the full text of RULE_VERSION_ITEMS — the title, the rule items and the time
  *   items (`marketRuleContentSchema`); the category, the tags, the image, the slug and the bot's
  *   settings are outside it (#172 item 7). The judgement and the settlement follow the last
@@ -34,16 +34,17 @@ import { TIME_ITEMS, changedTimeItems, marketTimesSchema } from './market-times.
  *   admin writes the new text of the items to change (`changes`, SUPPLEMENT_ITEMS), the reason and
  *   the 정산 영향 검토, against the current version (`baseVersion`). It opens a `market_supplement`
  *   approval request (#171, approvals.ts) and changes nothing yet; one waits per market at a time.
- * - 승인 (`…/supplements/:requestId/approve`): an admin other than the requester, the market still
- *   OPEN or PAUSED, its close ahead and its version the request's, every item rule checked again.
- *   The market takes the new text, a new version (`baseVersion` + 1) records the full text with the
- *   changed items and the reason, and one `rules_supplemented` market event is written: the public
- *   detail's history shows it from then on (`Market.ruleVersions`).
- * - 반려 (`…/reject`: one of MARKET_SUPPLEMENT_REJECT_REASONS and a reason) by an admin other than
- *   the requester, and 철회 (`…/retract`) by the requester alone, in any status — a request still
- *   waiting at the close ends only so. An approver who reads a change of meaning rejects it
- *   (`meaning_change`): the 반려 changes nothing, and the admin screen then offers the pause of an
- *   OPEN market for `basis_change` (#114, ADR-0102; market-pause.ts).
+ * - 승인 (`…/supplements/:requestId/approve`): any admin, the requester too, after reading the old
+ *   and the new text — the market still OPEN or PAUSED, its close ahead and its version the
+ *   request's, every item rule checked again. The market takes the new text, a new version
+ *   (`baseVersion` + 1) records the full text with the changed items and the reason, and one
+ *   `rules_supplemented` market event is written: the public detail's history shows it from then
+ *   on (`Market.ruleVersions`).
+ * - 반려 (`…/reject`: one of MARKET_SUPPLEMENT_REJECT_REASONS and a reason) by any admin, and 철회
+ *   (`…/retract`) by the requester alone, in any status — a request still waiting at the close
+ *   ends only so. An admin who reads a change of meaning rejects it (`meaning_change`): the 반려
+ *   changes nothing, and the admin screen then offers the pause of an OPEN market for
+ *   `basis_change` (#114, ADR-0102; market-pause.ts).
  *
  * The request, the approval, the 반려 and the 철회 each write an `admin_actions` row
  * (`market_supplement_request` … `market_supplement_retract`, enums.ts); the approval alone writes
@@ -156,7 +157,6 @@ export const MARKET_SUPPLEMENT_STATUSES = [
   'open',
   'paused',
 ] as const satisfies readonly MarketStatus[];
-export type MarketSupplementStatus = (typeof MARKET_SUPPLEMENT_STATUSES)[number];
 
 /** A rule version's number: 1 for the open's, then one more per approved supplement (int4). */
 export const ruleVersionNumberSchema = z.number().int().min(1).max(INT4_MAX);
@@ -169,9 +169,9 @@ const { scheduledOpenAt, scheduledAnnouncementAt, scheduledJudgementAt, judgemen
  * A version's full text (`market_rule_versions.content`, jsonb; decision 3 '#80 보충의 형태'): every
  * RULE_VERSION_ITEMS item, in that order, as the market carries it (`Market`) — the rule items as
  * `marketRuleItemsSchema` (the sources as `{name, url}`, priority order), the instants as ISO, the
- * zone by name. Blank items stay blank: a market may open with an item the open-items check would
- * name (the open checks nothing again, #21), and its v1 keeps it so. A version recorded before
- * #400 has no ADDED_RULE_ITEMS key (market-rules.ts), which reads as blank.
+ * zone by name. A seed market's exempt items stay blank in its versions too; the six terms every
+ * approval requires are nullable here only because a draft's text is compared in this shape
+ * (`changedContentItems`).
  */
 export const marketRuleContentSchema = z
   .object({
@@ -302,7 +302,6 @@ export const marketSupplementRejectReasonSchema = z
  * - `status`: the market is neither OPEN nor PAUSED (MARKET_SUPPLEMENT_STATUSES);
  * - `closeAt`: its close has come — by the clock too, since a market stays OPEN past its close
  *   until the worker closes it: no supplement after the close (#172 item 15);
- * - `ruleVersion`: it has no rule version, opened before #80 (D4);
  * - `baseVersion`: the request's version is not the market's current one;
  * - `supplement`: another supplement of the market is waiting — one at a time, so a request never
  *   overwrites another;
@@ -311,7 +310,6 @@ export const marketSupplementRejectReasonSchema = z
 export const MARKET_SUPPLEMENT_REFUSALS = {
   status: 'not open or paused',
   closeAt: 'closed',
-  ruleVersion: 'none',
   baseVersion: 'stale',
   supplement: 'pending',
   changes: 'unchanged',
@@ -324,9 +322,9 @@ export const MARKET_SUPPLEMENT_REFUSALS = {
 export const SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED = 'fixed while paused';
 
 /**
- * The refusal of a PATCH of an OPEN or PAUSED market (PAUSED since #114, ADR-0102) that changes a
- * version item (#172 item 14): one detail per such item, on the item. After the open they change
- * by a supplement alone; the same value again is no change.
+ * The refusal of a PATCH of an OPEN or PAUSED market (ADR-0102) that changes a version item (#172
+ * item 14): one detail per such item, on the item. After the open they change by a supplement
+ * alone; the same value again is no change.
  */
 export const SUPPLEMENT_ONLY_WHILE_OPEN = 'supplement only while open';
 
@@ -381,9 +379,9 @@ export type RetractMarketSupplementBody = ExpectedAccountBody;
 
 // ---- records --------------------------------------------------------------------------
 /**
- * `approval_requests.payload` of a supplement (frozen at the insert, migration 0021): the version
- * it was written against, the 보충 문구 and the 정산 영향 검토; the request reason is the
- * supplement's reason. No `.meta`: no route answers it as is.
+ * `approval_requests.payload` of a supplement (frozen at the insert by
+ * `approval_requests_keep_record`): the version it was written against, the 보충 문구 and the 정산 영향 검토;
+ * the request reason is the supplement's reason. No `.meta`: no route answers it as is.
  */
 export const marketSupplementRequestPayloadSchema = z.object({
   baseVersion: ruleVersionNumberSchema,
@@ -443,7 +441,7 @@ export type AdminRuleVersion = z.infer<typeof adminRuleVersionSchema>;
 /**
  * The supplement waiting on a market (`AdminMarket.supplement.pending`): the request, who asked and
  * when, the version it was written against, the items it changes (SUPPLEMENT_ITEMS order) and their
- * new values, the reason and the 정산 영향 검토. Its requester may not decide it (approvals.ts).
+ * new values, the reason and the 정산 영향 검토. Any admin decides it, its requester too.
  */
 export const marketSupplementPendingSchema = z
   .object({
@@ -492,7 +490,7 @@ export type AdminMarketSupplement = z.infer<typeof adminMarketSupplementSchema>;
 
 // ---- the queue ------------------------------------------------------------------------
 /**
- * One row of `GET /admin/market-supplements` (규칙 보충 대기, #80; query `cursorQuerySchema`): a
+ * One row of `GET /admin/market-supplements` (규칙 보충 승인 대기, #80; query `cursorQuerySchema`): a
  * waiting supplement request and its market, the oldest request first — on a market whose close
  * has come too, which only a 반려 or a 철회 ends.
  */

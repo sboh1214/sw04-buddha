@@ -6,7 +6,7 @@
  * `market_maker_funds`. An event moves a positive amount from one account to another, or mints
  * into one (no from-account) or burns from one (no to-account). Which (from, to) pairs a type may
  * take is this table, and nothing else: the write API refuses any other (@buddha/db `ledger.ts`)
- * and the database refuses it again (`ledger_entry_direction_allowed`, migration 0060, which a db
+ * and the database refuses it again (`ledger_entry_direction_allowed`, which a db
  * test keeps equal to `isLedgerDirectionAllowed` for every type and pair).
  *
  * The plan's words (N01 §2·§9) and the types that carry them:
@@ -197,7 +197,8 @@ export const LEDGER_ENTRY_RULES: { readonly [T in LedgerEntryType]: LedgerEntryR
   /**
    * 판정 오류 보상 (#144, ADR-0166; #73 8항): a new issue straight into the compensated account,
    * naming the market it compensates (144-12's 시장 링크 and the wallet's `?marketId=` filter read
-   * `ledger_entries.market_id`; migration 0081 lets this type name one, as TRADE_FILL does).
+   * `ledger_entries.market_id`; `ledger_entries_check` lets this type name one, as TRADE_FILL
+   * does).
    */
   JUDGEMENT_COMPENSATION: {
     flow: 'mint',
@@ -228,22 +229,13 @@ export const LEDGER_BURN_TYPES: readonly LedgerEntryType[] = typesWhere((r) => r
 export const PRESERVED_LEDGER_TYPES: readonly LedgerEntryType[] = typesWhere(
   (r) => r.plan === '보존',
 );
-/**
- * The grant sources, apart from trading (#116 수용 기준): 시작 지급, 재지급 (#74, ADR-0155) and 판정
- * 오류 보상 (#144, ADR-0166).
- */
-export const LEDGER_GRANT_TYPES = [
-  'START_GRANT',
-  'REGRANT',
-  'JUDGEMENT_COMPENSATION',
-] as const satisfies readonly LedgerEntryType[];
 
 /**
  * 사용자 계정 유입 (ADR-0107 결정 2 #73 3항): the only types that may increase a user's ledger
- * account — the grants (시작 지급, 재지급 since #74 by ADR-0155, 판정 오류 보상 since #144 by
- * ADR-0166 — "시작 지급·재지급·판정 오류 보상 셋뿐인 닫힌 목록"), 체결 대금 and 정산 지급. Written
- * out by hand on purpose: 목록을 바꾸려면 ADR이 필요하다. The shared test fails when any type's rule
- * credits a user's account and the type is in neither this list nor USER_INFLOW_EXCEPTIONS.
+ * account — the grants (시작 지급, 재지급 by ADR-0155, 판정 오류 보상 by ADR-0166 — "시작 지급·재지급·판정 오류 보상 셋뿐인 닫힌
+ * 목록"), 체결 대금 and 정산 지급. Written out by hand on purpose: 목록을 바꾸려면 ADR이 필요하다. The shared test fails
+ * when any type's rule credits a user's account and the type is in neither this list nor
+ * USER_INFLOW_EXCEPTIONS.
  */
 export const USER_INFLOW_TYPES = [
   'START_GRANT',
@@ -256,7 +248,7 @@ export const USER_INFLOW_TYPES = [
 /**
  * The exceptions to the closed list (3항): the kept paid-Coin and coupon mints, which nothing
  * writes while sales are closed (2항), and 대사 정정, which refers to an `audit_failures` row and
- * is approved by another admin (10항).
+ * is applied by an approved request alone (10항).
  */
 export const USER_INFLOW_EXCEPTIONS = [
   'DEPOSIT',
@@ -300,7 +292,6 @@ export const MEMBER_LEDGER_ENTRY_TYPES = [
   'JUDGEMENT_COMPENSATION',
 ] as const satisfies readonly LedgerEntryType[];
 export type MemberLedgerEntryType = (typeof MEMBER_LEDGER_ENTRY_TYPES)[number];
-export const memberLedgerEntryTypeSchema = z.enum(MEMBER_LEDGER_ENTRY_TYPES);
 
 /** The side of an event a person's account stands on: `from` pays, `to` is paid. */
 export type LedgerAccountSide = 'from' | 'to';

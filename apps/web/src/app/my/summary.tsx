@@ -33,7 +33,7 @@ import { MyAuthoredPreview } from './posts/my-authored';
 import { MyProposalsPreview } from './proposals/my-proposals';
 import { NotificationsBody } from './notifications/my-notifications';
 import { LedgerRow } from './wallet/ledger-list';
-import { StartGrantPendingNotice } from './wallet/start-grant-notice';
+import { StartGrantNotice } from './wallet/start-grant-notice';
 import { WatchlistBody } from './watchlist/watchlist';
 
 /**
@@ -54,12 +54,12 @@ function tab(key: MyTabKey) {
 }
 
 /**
- * `/my`, MY's first screen (owner decision 2026-10-13): 잔고 요약 — the old portfolio's card —
- * and a preview of each tab, the first `MY_PREVIEW_ROWS` rows through the tab's own list body
- * with a 전체 보기 to the tab. 설정 has no rows to preview. The previews run in the tab bar's order
- * (MY_TABS, the owner's): 내 글 — rows since #51 (ADR-0080), the newest three posts and the newest
- * three comments — then 관심 시장 — rows since #89 (ADR-0064), the newest three watches as market
- * cards — then 알림 — rows since #53 (ADR-0157, 53-11 ②), the newest three notifications.
+ * `/my`, MY's first screen (owner decision 2026-10-13): 잔고 요약 and a preview of each tab, the first
+ * `MY_PREVIEW_ROWS` rows through the tab's own list body with a 전체 보기 to the tab. 설정 has no rows to
+ * preview. The previews run in the tab bar's order (MY_TABS, the owner's): 내 글 — rows (#51,
+ * ADR-0080), the newest three posts and the newest three comments — then 관심 시장 — rows (#89,
+ * ADR-0064), the newest three watches as market cards — then 알림 — rows (#53, ADR-0157, 53-11 ②),
+ * the newest three notifications.
  *
  * 내 제안 (#77, ADR-0089) closes the summary: not a tab (ADR-0069 decision 4 #77 위치), so after
  * the tab bar's previews, its newest proposals with 전체 보기 to `/my/proposals`.
@@ -260,9 +260,9 @@ function WatchlistPreview() {
 }
 
 /**
- * 지갑's preview: the balance as the wallet's own card states it — with the wallet's notice while
- * the start Coin waits for its amount (`StartGrantPendingNotice`, owner decision 2026-10-18) — and
- * the newest ledger rows. A failed `GET /me` leaves the balance here a dash, and no notice.
+ * 지갑's preview: the balance as the wallet's own card states it — with the wallet's reason while
+ * the account has no start Coin (`StartGrantNotice`, owner decision 2026-10-18) — and the newest
+ * ledger rows. A failed `GET /me` leaves the balance here a dash, and no notice.
  *
  * The rows are the wallet tab's own query (`useLedger`) — its unfiltered entry for the account
  * `GET /me` names (#69, ADR-0144 결정 2-10), so it reads once that account is known, and until then
@@ -307,11 +307,7 @@ function WalletPreview() {
             </HStack>
           </HStack>
         )}
-        <StartGrantPendingNotice
-          me={me.data}
-          size="sm"
-          testId="my-preview-wallet-start-grant-pending"
-        />
+        <StartGrantNotice me={me.data} size="sm" testId="my-preview-wallet-start-grant" />
         <Stack gap="3">
           <Heading as="h4" size="sm">
             {copy.ledgerTitle}

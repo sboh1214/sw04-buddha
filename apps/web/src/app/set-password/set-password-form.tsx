@@ -17,7 +17,7 @@ import { clearSessionOrderDrafts } from '@/lib/order-drafts';
 import { newPasswordSchema, type NewPasswordValues } from '@/lib/password';
 
 /**
- * The email sign-up's first password (ADR-0024). Nothing else is asked here since ADR-0070: the
+ * The email sign-up's first password (ADR-0024). Nothing else is asked here (ADR-0070): the
  * consent, the real name and the number, and the nickname are the onboarding's steps on
  * /onboarding (#58). `next` — the page the visitor signed up from, home without one — is where the
  * form goes on, and the onboarding gate takes the account from there to its remaining step, as it

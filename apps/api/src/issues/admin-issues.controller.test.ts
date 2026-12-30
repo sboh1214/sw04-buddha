@@ -114,6 +114,7 @@ describe.skipIf(!hasTestInfra)('admin issue triage, stage reviews and feed permi
           'issue_promote',
           'issue_stage_set',
           'issue_question_dismiss',
+          'issue_draft_retry',
           'issue_urgent_request',
           'source_article_approve',
           'source_article_revoke',
@@ -131,7 +132,6 @@ describe.skipIf(!hasTestInfra)('admin issue triage, stage reviews and feed permi
       .values({
         name: domain,
         kind: 'official',
-        method: 'rss',
         domain,
         feedUrl,
         enabled,
@@ -161,6 +161,7 @@ describe.skipIf(!hasTestInfra)('admin issue triage, stage reviews and feed permi
         canonicalUrl: url,
         url,
         fingerprint: hash.repeat(64),
+        titleFingerprint: hash.repeat(64),
       })
       .returning();
     return item!;
@@ -192,6 +193,7 @@ describe.skipIf(!hasTestInfra)('admin issue triage, stage reviews and feed permi
             url,
             canonicalUrl: url,
             fingerprint: i.toString(16).padStart(64, '0'),
+            titleFingerprint: i.toString(16).padStart(64, '0'),
             publishedAt: time,
             collectedAt: time,
           };
@@ -487,6 +489,98 @@ describe.skipIf(!hasTestInfra)('admin issue triage, stage reviews and feed permi
     expect(await t.db.select().from(schema.issueQuestionDismissals)).toMatchObject([
       { issueId: id, marketId: market.id, adminId: actor.id, reason },
     ]);
+  });
+
+  it('allows one more draft after the failed attempt the admin saw, and only one', async () => {
+    const category = await createCategory(t.db);
+    const { id, lead } = await issue();
+    const failed = async (minutesAgo: number, status: 'provider_error' | 'invalid_response') => {
+      const at = new Date(Date.now() - minutesAgo * 60_000);
+      const answered = status === 'invalid_response';
+      const [run] = await t.db
+        .insert(schema.claudeRuns)
+        .values({
+          id: randomUUID(),
+          kind: 'draft',
+          trigger: 'scheduled',
+          model: 'claude-opus-5-5',
+          status,
+          failure: answered ? null : 'server',
+          promptVersion: 'draft-v3',
+          fake: true,
+          reservedUsdE7: 100n,
+          costUsdE7: answered ? 10n : 0n,
+          inputTokens: answered ? 1 : null,
+          outputTokens: answered ? 1 : null,
+          startedAt: at,
+          finishedAt: at,
+        })
+        .returning();
+      await t.db.insert(schema.issueDraftRuns).values({
+        runId: run!.id,
+        issueId: id,
+        itemId: lead.id,
+        approvalId: randomUUID(),
+        observedAt: at,
+      });
+      return { runId: run!.id, failedAt: at.toISOString(), reason: status, retryRequestedAt: null };
+    };
+    const shown = async () =>
+      adminIssueDetailSchema.parse((await send('GET', '/' + id)).json<{ data: unknown }>().data)
+        .failedDraft;
+    const retry = (runId: string, issueId = id, body: object = {}) =>
+      send('POST', '/' + issueId + '/draft-retry', { runId, ...body });
+
+    expect(await shown()).toBeNull();
+    expect((await retry(randomUUID())).statusCode).toBe(409);
+    const first = await failed(60, 'provider_error');
+    const last = await failed(30, 'invalid_response');
+    expect(await shown()).toEqual(last);
+    expect((await retry(first.runId)).statusCode).toBe(409);
+    expect((await retry(last.runId, randomUUID())).statusCode).toBe(404);
+    expect((await retry('run')).statusCode).toBe(400);
+    expect((await retry(last.runId, id, { expectedAccountId: 'other-account' })).statusCode).toBe(
+      403,
+    );
+    expect(await audit()).toEqual([]);
+
+    const writes = await Promise.all([retry(last.runId), retry(last.runId)]);
+    expect(writes.map((res) => res.statusCode).sort()).toEqual([204, 409]);
+    const allowed = await shown();
+    expect(allowed).toMatchObject({ ...last, retryRequestedAt: expect.any(String) as string });
+    expect(await audit()).toMatchObject([
+      {
+        type: 'issue_draft_retry',
+        adminId: actor.id,
+        targetType: 'issue_group',
+        targetId: id,
+        payload: { runId: last.runId, failure: 'invalid_response' },
+      },
+    ]);
+
+    // An issue with a draft has nothing to retry, whatever failed before it.
+    const drafted = await generatedDraftFixture(
+      t.db,
+      actor.id,
+      category.id,
+      Date.now() + 7 * 86_400_000,
+    );
+    const detail = await send('GET', '/' + drafted.issueId);
+    expect(detail.json<{ data: { failedDraft: unknown } }>().data.failedDraft).toBeNull();
+    expect((await retry(drafted.runId, drafted.issueId)).statusCode).toBe(409);
+  });
+
+  it('allows no retry to an admin whose role ended while the request waited', async () => {
+    const { id } = await issue();
+    const res = await afterChange(
+      async (tx) => {
+        await lockAdminRoles(tx, 'exclusive');
+        await tx.update(profiles).set({ role: 'user' }).where(eq(profiles.userId, actor.id));
+      },
+      () => send('POST', '/' + id + '/draft-retry', { runId: randomUUID() }),
+    );
+    expect(res.statusCode).toBe(403);
+    expect(await audit()).toEqual([]);
   });
 
   it('promotes one grade 4 issue once, preserving the evidence and recording only IDs and reason', async () => {

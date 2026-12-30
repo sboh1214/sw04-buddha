@@ -1,6 +1,6 @@
 import {
   APPEAL_WINDOW_DAYS,
-  LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
+  LEGAL_FIRST_EFFECTIVE_DATE,
   WRITING_RESTRICTION_DAYS,
 } from '@buddha/shared';
 import { copy } from '@/copy';
@@ -9,13 +9,11 @@ import { type LegalDocument, effectiveDateText, numbered, paragraph } from './do
 import { SERVICE_FACTS as S } from './service-facts';
 
 /**
- * 이용약관 (ADR-0044), revised by #137 (ADR-0176) for the product as it is: free Coin, YES/NO
- * contracts traded on an order book, judging with a provisional result, disputes and VOID, the
- * operating liquidity, the mobile 본인확인, and no paid Coin (N06, D9), and by #357 (ADR-0196,
- * ADR-0200) for the basic procedure of anyone's request to hide a post or comment that infringes
- * their rights (제14조 제7항, owner answer 357-6). #137's version is frozen in
- * terms-2026-11-28.ts. Business facts are `{{placeholders}}` (business-info.ts). No external legal
- * review (D11).
+ * 이용약관 (ADR-0044) for the product as it is: free Coin, YES/NO contracts traded on an order book,
+ * judging with a provisional result, disputes and VOID, the operating liquidity, the mobile
+ * 본인확인, no paid Coin (N06, D9), and the basic procedure of anyone's request to hide a post or
+ * comment that infringes their rights (제14조 제7항, owner answer 357-6). Business facts are
+ * `{{placeholders}}` (business-info.ts). No external legal review (D11).
  *
  * It only puts decided values and rules into sentences — every member duty and company right in it
  * comes from the plan, an owner decision or a decision issue's answer (#137's 수용 기준); ADR-0176
@@ -28,8 +26,9 @@ import { SERVICE_FACTS as S } from './service-facts';
  * the writing restriction's terms — each from its constant. A value an admin changes is
  * '화면에 표시한 값을 따릅니다'; an internal limit is only said to exist (133-30).
  *
- * Changing a word changes what members agreed to: add a version (versions.ts, and the consent
- * version in CONSENT_DOCUMENTS, @buddha/shared) rather than rewriting this one in place.
+ * Once the service is public, changing a word changes what members agreed to: add a version
+ * (versions.ts, and the consent version in CONSENT_DOCUMENTS, @buddha/shared) rather than rewriting
+ * this one in place.
  */
 
 const writingRestrictionTerms = `${WRITING_RESTRICTION_DAYS.map((days) => `${String(days)}일`).join('·')} 또는 무기한`;
@@ -37,7 +36,7 @@ const writingRestrictionTerms = `${WRITING_RESTRICTION_DAYS.map((days) => `${Str
 export const TERMS: LegalDocument = {
   title: copy.legalTermsTitle,
   numbering: 'article',
-  effectiveDate: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
+  effectiveDate: LEGAL_FIRST_EFFECTIVE_DATE,
   intro: [],
   sections: [
     {
@@ -194,7 +193,7 @@ export const TERMS: LegalDocument = {
       blocks: [
         numbered(
           S.resolvedError,
-          '보상은 계정마다 부족분을 정하고, 그 보상을 등록한 관리자와 다른 관리자가 승인한 뒤 지급합니다. 계정 제한 중에도 지급하고, 탈퇴한 계정에는 지급하지 않습니다.',
+          '보상은 계정마다 부족분을 정하고, 관리자가 사유를 남기고 승인한 뒤 지급합니다. 계정 제한 중에도 지급하고, 탈퇴한 계정에는 지급하지 않습니다.',
           '판정 오류를 알리거나 보상에 대해 문의하려면 고객센터({{email}})로 연락합니다.',
         ),
       ],
@@ -239,20 +238,20 @@ export const TERMS: LegalDocument = {
               '글·댓글 숨김',
               '경고',
               `작성 제한(${writingRestrictionTerms})`,
-              '계정 제한(기간을 정하거나 무기한으로 하며, 다른 운영자가 승인해야 효력이 생깁니다)',
+              '계정 제한(기간을 정하거나 무기한으로 합니다)',
               '프로필 조치(닉네임을 자동 닉네임으로 바꾸기, 소개 비우기, 프로필 이미지 지우기)',
             ],
           },
           '회사는 신고 횟수만으로 자동으로 숨기거나 제재하지 않고, 운영자가 건마다 판단합니다. 같은 IP 주소를 썼다는 것만으로 다계정이나 공모로 단정하지 않습니다.',
-          '조치는 정해지는 즉시(계정 제한은 승인되는 즉시) 효력이 있습니다. 회사는 조치를 받은 회원에게 조치의 종류, 사유, 기간, 이의 방법을 알립니다. 제재 상태는 본인에게만 보입니다.',
+          '조치는 정해지는 즉시 효력이 있습니다. 회사는 조치를 받은 회원에게 조치의 종류, 사유, 기간, 이의 방법을 알립니다. 제재 상태는 본인에게만 보입니다.',
           `회원은 조치마다 한 번, 조치를 받은 때부터 ${String(APPEAL_WINDOW_DAYS)}일 안에 고객센터 이메일({{email}})로 제재 이의를 낼 수 있습니다. 검토하는 동안 조치는 그대로 유지되고, 결과는 유지·취소·감경 가운데 하나입니다.`,
           '계정 제한 중에는 새 주문(매도 포함), 재지급 신청, 시장 제안, 공개 프로필에 새 값 넣기, 탈퇴를 할 수 없고, 기다리던 주문은 취소됩니다. 잔액과 기록, 보유한 계약의 지급, 판정 오류의 보상, 판정 이의와 제재 이의는 그대로입니다. 글·댓글 쓰기와 좋아요, 신고, 관심 시장 등록은 막지 않습니다.',
           '작성 제한 중에는 글·댓글을 쓰거나 고칠 수 없고, 공개 프로필에 새 값을 넣거나 시장을 제안할 수 없습니다. 자기 글·댓글과 프로필 항목을 지우는 것, 좋아요와 신고는 할 수 있습니다.',
-          // #357's basic procedure (owner answer 357-6, ADR-0196 결정 6): a route by the customer
-          // centre's email for anyone, judged under the rules above, and the company's reply — no
-          // new member duty or company power. What a request carries is ADR-0196 I-13's reading,
-          // with '근거' for its '소명': the terms never use '소명' — #45-13 gives no hearing before
-          // an action (legal.test.ts).
+          // The basic procedure of a request to hide (owner answer 357-6, ADR-0196 결정 6): a route
+          // by the customer centre's email for anyone, judged under the rules above, and the
+          // company's reply — no new member duty or company power. What a request carries is
+          // ADR-0196 I-13's reading, with '근거' for its '소명': the terms never use '소명' — #45-13
+          // gives no hearing before an action (legal.test.ts).
           '회원이 아닌 사람을 포함해 누구나 자신의 권리를 침해한 글·댓글의 숨김을 고객센터 이메일({{email}})로 요청할 수 있습니다. 요청에는 요청하는 사람, 대상 글·댓글, 침해의 내용과 그 근거를 적습니다. 운영자는 그 글·댓글이 제13조의 금지 행위인지 제2항에 따라 판단하고, 금지 행위이면 숨깁니다. 회사는 요청한 사람에게 숨겼는지를 이메일로 알립니다. 숨김을 받은 회원은 제4항에 따라 제재 이의를 낼 수 있습니다.',
         ),
       ],
@@ -321,7 +320,7 @@ export const TERMS: LegalDocument = {
     },
   ],
   addendum: [
-    paragraph(`이 약관은 ${effectiveDateText(LEGAL_HIDE_REQUEST_EFFECTIVE_DATE)}부터 시행합니다.`),
+    paragraph(`이 약관은 ${effectiveDateText(LEGAL_FIRST_EFFECTIVE_DATE)}부터 시행합니다.`),
     // The transitional clause of owner answer 137-2a (133-12): the one reset before the first
     // market, which the 제7조 and 제15조 rules above would otherwise forbid.
     paragraph(

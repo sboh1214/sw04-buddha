@@ -22,9 +22,9 @@ import { orderHistoryQueryOptions } from './use-my-history';
 
 /**
  * /my/history's request budget on its account's fills (#301, ADR-0148): one tab at most 50 a
- * minute (the address's bucket is 100, a 429 is not retried). Measured for #124, a fill re-read
- * every loaded page of the list on screen — 'pages × fills a minute', 36 at 3 pages and 12 fills —
- * so the bound here is built from the window alone and must not depend on the fill rate.
+ * minute (the address's bucket is 100, a 429 is not retried). Reading every loaded page again on
+ * each fill would cost 'pages × fills a minute' — 36 at 3 pages and 12 fills — so the bound here is
+ * built from the window alone and must not depend on the fill rate.
  *
  * What makes the arithmetic the code's: `positionRestartsOrder` leaves the history lists on
  * screen out of the fill's `ORDERS_KEY` restart (driven below through a real client), the round
@@ -34,11 +34,11 @@ import { orderHistoryQueryOptions } from './use-my-history';
  *
  * The bound counts one more window. The unread notification count beside MY (#53, ADR-0157) is in
  * the header on this page too, and its own window (`NOTIFICATION_REFRESH_MS`, owner answer 53-9)
- * reads it again on `user:notification`, 3 rounds a minute at most — since #134 (ADR-0158), a
- * resting order's every later fill publishes one. So the steady state is 7 × K + 3, which moved the
- * documented limit from 7 loaded pages to 6 (ADR-0148 '일부 대체됨'). use-wallet-budget.test.ts
- * pins the provider's wiring of that window; on /my/notifications a round reads the count and
- * every loaded page of the list (use-notifications.test.ts).
+ * reads it again on `user:notification`, 3 rounds a minute at most: a resting order's every later
+ * fill publishes one (#134, ADR-0158). So the steady state is 7 × K + 3, and the documented limit
+ * is 6 loaded pages (ADR-0148). use-wallet-budget.test.ts pins the provider's wiring of that
+ * window; on /my/notifications a round reads the count and every loaded page of the list
+ * (use-notifications.test.ts).
  */
 const MINUTE = 60_000;
 const ACCOUNT = 'a1e1c0de-0000-4000-8000-000000000001';
@@ -110,7 +110,8 @@ describe('/my/history in budget on fills (#301, ADR-0148)', () => {
     const notificationRounds = roundsPerMinute(NOTIFICATION_REFRESH_MS);
     expect(notificationRounds).toBe(3);
     const steady = (pages: number) => list(pages) + notificationRounds;
-    // Measured for #124 at 3 pages and 12 fills a minute: 36 before; at most 21 after (#301).
+    // The list's window at 3 pages: at most 21, where a read of every page on each of 12 fills
+    // costs 36.
     expect(list(3)).toBe(21);
     expect(list(5)).toBe(35);
     // ADR-0148's limit, the list's window alone: 7 pages (49), 8 past 50.
@@ -119,14 +120,15 @@ describe('/my/history in budget on fills (#301, ADR-0148)', () => {
     // With the count's rounds: 6 pages (45); 7 pages, 121 rows or more, can pass 50 (52).
     expect(steady(6)).toBe(45);
     expect(steady(7)).toBe(52);
-    // Under the address's 100 up to 13 pages (14 before #53).
+    // Under the address's 100 up to 13 pages.
     expect(steady(13)).toBeLessThanOrEqual(100);
     expect(steady(14)).toBeGreaterThan(100);
-    // Before #301 the same pages cost 'pages × fills', past 50 from 3 pages at 17 fills a minute.
+    // Reading every page on each fill would cost 'pages × fills', past 50 from 3 pages at 17 fills
+    // a minute.
     expect(3 * 17).toBeGreaterThan(50);
-    // Measured 2026-11-20 on this code, before #53 (ADR-0148 결과 2): the steady list reads of the
-    // three history targets, at 3 and 5 pages × 12 and 30 own fills a minute — within 7 × K, and
-    // not growing with the fill rate.
+    // Measured 2026-11-20 (ADR-0148 결과 2): the steady list reads of the three history targets, at 3
+    // and 5 pages × 12 and 30 own fills a minute — within 7 × K, and not growing with the fill
+    // rate.
     const measuredSteady = {
       '3x12': [18, 18, 18],
       '5x12': [30, 30, 30],
@@ -164,7 +166,7 @@ describe('/my/history in budget on fills (#301, ADR-0148)', () => {
       });
     }) as never);
     // A filtered list on screen, with the MY summary's unfiltered preview and a market-only
-    // entry of the same list still cached: both are key prefixes of it (codex review).
+    // entry of the same list still cached: both are key prefixes of it.
     const options = orderHistoryQueryOptions({ market: MARKET, period: '7d' }, ACCOUNT, {
       user: {},
     });

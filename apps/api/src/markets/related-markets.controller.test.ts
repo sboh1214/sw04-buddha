@@ -1,10 +1,10 @@
 /**
  * 관련 시장 (#65, ADR-0068) against the docker `test` profile: an admin links and unlinks two
- * markets (`/admin/markets/:id/related`), and a detail lists its related markets in public
- * (`GET /markets/:id/related`). Owner decisions under test (ADR-0061 decision 1, item 19; decision
- * 3, the #65 rows): two-way; every public status shown but cancelled, never a VOID result, a
- * draft or a review (ADR-0093 decision 3); the home's 추천 order; no cap; any status may be linked;
- * actor and time recorded, and only for a change; admins only; and a link touches neither market.
+ * markets (`/admin/markets/:id/related`), and a detail shows up to three of its related markets in
+ * public (`GET /markets/:id/suggestions`, M15-D4). Owner decisions under test (ADR-0061 decision
+ * 1, item 19; decision 3, the #65 rows): two-way; every public status shown but cancelled, never
+ * a VOID result, a draft or a review (ADR-0093 decision 3); any status may be linked; actor and
+ * time recorded, and only for a change; admins only; and a link touches neither market.
  * And ADR-0068's of 2026-10-17: the admin's list names who linked each market by nickname. Skips
  * when TEST_* are unset.
  */
@@ -94,12 +94,6 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
   const data = <T>(res: { json: <U>() => U }) => res.json<{ data: T }>().data;
   const errorOf = (res: { json: <U>() => U }) => res.json<ErrorBody>().error;
 
-  /** The public section's ids, first page. */
-  async function shown(id: string): Promise<string[]> {
-    const res = await get(`/api/v1/markets/${id}/related`);
-    expect(res.statusCode).toBe(200);
-    return res.json<ListPage>().data.map((row) => row.id);
-  }
   async function suggestions(id: string, cookie?: string) {
     const res = await get(`/api/v1/markets/${id}/suggestions`, cookie);
     expect(res.statusCode, res.body).toBe(200);
@@ -108,6 +102,8 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
     expect(body).toStrictEqual(parsed);
     return parsed.items;
   }
+  /** The public section's ids. */
+  const shown = async (id: string) => (await suggestions(id)).map((row) => row.id);
   const theme = (published = true) =>
     createTheme(t.db, { createdBy: admin.id, publishedAt: published ? new Date() : null });
   const put = (themeId: string, marketId: string, representative = false) =>
@@ -151,23 +147,6 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
     return one.id < two.id ? [one, two] : [two, one];
   }
 
-  /** Follows `meta.nextCursor` to the end: every id in page order. */
-  async function walk(url: string): Promise<string[]> {
-    const ids: string[] = [];
-    let cursor: string | null = null;
-    let pages = 0;
-    do {
-      const res = await get(cursor ? `${url}&cursor=${encodeURIComponent(cursor)}` : url);
-      expect(res.statusCode).toBe(200);
-      const page = res.json<ListPage>();
-      ids.push(...page.data.map((row) => row.id));
-      cursor = page.meta.nextCursor;
-      pages += 1;
-      if (pages > 50) throw new Error(`cursor never ended for ${url}`);
-    } while (cursor);
-    return ids;
-  }
-
   it('links two-way: B on A’s detail and A on B’s, one row and one audit row with both ids', async () => {
     const a = await market();
     const b = await market();
@@ -188,7 +167,7 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
     expect(await shown(b.id)).toEqual([a.id]);
     expect(await adminLinks(b.id)).toEqual([a.id]);
     // The public item is the list row every card draws, and nothing about who linked it.
-    const [item] = (await get(`/api/v1/markets/${a.id}/related`)).json<ListPage>().data;
+    const [item] = await suggestions(a.id);
     const listRow = (await get('/api/v1/markets')).json<ListPage>().data.find((r) => r.id === b.id);
     expect(item).toEqual(listRow);
     expect(item).not.toHaveProperty('linkedBy');
@@ -375,8 +354,7 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
   it('links in any status; the detail shows every public status but cancelled, never a VOID result or a draft', async () => {
     // ADR-0093 decision 3, the #174 row: 관련 시장 leaves out 취소 and 무효 (a VOID result, in
     // whatever status holds it — a PROVISIONAL VOID too); DRAFT and REVIEW are on no public route.
-    const hub = await market();
-    const byStatus = {
+    const shownStatuses = {
       scheduled: await market({ status: 'scheduled' }),
       open: await market(),
       paused: await market({ status: 'paused' }),
@@ -390,6 +368,8 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
         resolvedAt: new Date(),
         settledAt: new Date(),
       }),
+    };
+    const leftOut = {
       cancelled: await market({ status: 'cancelled' }),
       provisionalVoid: await market({ status: 'provisional', resolvedResult: 'VOID' }),
       settledVoid: await market({
@@ -402,51 +382,28 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
       review: await market({ status: 'review' }),
     };
     // Every status may be linked, a draft, a cancelled and a VOID market included (ADR-0061
-    // decision 3, #65).
-    for (const linked of Object.values(byStatus)) {
-      expect((await link(hub.id, linked.id)).statusCode).toBe(200);
+    // decision 3, #65). A hub of its own each: the section shows three at most.
+    for (const [status, linked] of Object.entries({ ...shownStatuses, ...leftOut })) {
+      const hub = await market();
+      expect((await link(hub.id, linked.id)).statusCode, status).toBe(200);
+      expect(await shown(hub.id), status).toEqual(status in shownStatuses ? [linked.id] : []);
+      // The admin keeps the link either way, with its status and result.
+      const [kept] = data<AdminRelatedMarket[]>(
+        await get(`/api/v1/admin/markets/${hub.id}/related`, admin.cookie),
+      );
+      expect(kept, status).toMatchObject({
+        id: linked.id,
+        status: linked.status,
+        resolvedResult: linked.resolvedResult,
+      });
+      // Seen from the other end: a draft or a review is NOT_FOUND like the detail; a cancelled or
+      // VOID market shows what it is linked to.
+      if (linked === leftOut.draft || linked === leftOut.review) {
+        expect((await get(`/api/v1/markets/${linked.id}/suggestions`)).statusCode).toBe(404);
+      } else {
+        expect(await shown(linked.id), status).toEqual([hub.id]);
+      }
     }
-    const visible = [
-      byStatus.scheduled,
-      byStatus.open,
-      byStatus.paused,
-      byStatus.closed,
-      byStatus.provisional,
-      byStatus.resolved,
-      byStatus.settling,
-      byStatus.settled,
-    ];
-    expect((await shown(hub.id)).sort()).toEqual(visible.map((row) => row.id).sort());
-    // The admin keeps every link, with its status and result.
-    const admins = data<AdminRelatedMarket[]>(
-      await get(`/api/v1/admin/markets/${hub.id}/related`, admin.cookie),
-    );
-    expect(admins.map((row) => row.id).sort()).toEqual(
-      Object.values(byStatus)
-        .map((row) => row.id)
-        .sort(),
-    );
-    expect(admins.find((row) => row.id === byStatus.provisionalVoid.id)).toMatchObject({
-      status: 'provisional',
-      resolvedResult: 'VOID',
-    });
-
-    // Seen from the other end, a market left out lists the hub but may have no public detail of
-    // its own: a draft or a review is NOT_FOUND like the detail, a cancelled or VOID market lists
-    // what it is linked to.
-    expect(await shown(byStatus.closed.id)).toEqual([hub.id]);
-    expect(await shown(byStatus.cancelled.id)).toEqual([hub.id]);
-    expect(await shown(byStatus.settledVoid.id)).toEqual([hub.id]);
-    for (const hidden of [byStatus.draft, byStatus.review]) {
-      expect((await get(`/api/v1/markets/${hidden.id}/related`)).statusCode).toBe(404);
-    }
-    // A hub that is itself left out shows nowhere: a cancelled or VOID hub is not on its
-    // partner's detail.
-    const cancelledHub = await market({ status: 'cancelled' });
-    await link(cancelledHub.id, byStatus.open.id);
-    const voidHub = await market({ status: 'resolved', resolvedResult: 'VOID' });
-    await link(voidHub.id, byStatus.open.id);
-    expect(await shown(byStatus.open.id)).toEqual([hub.id]);
   });
 
   it('answers NOT_FOUND for a draft, a review or an unknown market, and 400 for a malformed id', async () => {
@@ -456,15 +413,13 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
     await createMarketLink(t.db, { marketId: draft.id, relatedMarketId: open.id });
     await createMarketLink(t.db, { marketId: review.id, relatedMarketId: open.id });
     for (const id of [draft.id, review.id, randomUUID()]) {
-      const res = await get(`/api/v1/markets/${id}/related`);
+      const res = await get(`/api/v1/markets/${id}/suggestions`);
       expect(res.statusCode).toBe(404);
       expect(errorOf(res).code).toBe('NOT_FOUND');
-      expect((await get(`/api/v1/markets/${id}/suggestions`)).statusCode).toBe(404);
     }
     expect((await get('/api/v1/markets/not-a-uuid/suggestions')).statusCode).toBe(400);
-    expect((await get('/api/v1/markets/not-a-uuid/related')).statusCode).toBe(400);
     // The slug is the detail's address, not this route's.
-    expect((await get(`/api/v1/markets/${open.slug}/related`)).statusCode).toBe(400);
+    expect((await get(`/api/v1/markets/${open.slug}/suggestions`)).statusCode).toBe(400);
   });
 
   it('exposes only the public representative on cards and details, counting private links when resolving it', async () => {
@@ -522,7 +477,6 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
     expect(await suggestions(sole.id, member.cookie)).toMatchObject([
       { id: hub.id, representativeTheme: ref },
     ]);
-    expect(await shown(hub.id)).toEqual([manual.id]);
     for (const row of [ambiguous, hidden, unassigned]) {
       expect(await suggestions(row.id)).toMatchObject([{ id: manual.id }]);
     }
@@ -568,10 +522,9 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
     expect(cards.map((row) => row.id)).toEqual([later.id, earlier.id, busy.id]);
     expect(cards[0]?.bestAsks).toEqual({ yes: null, no: null });
     expect(cards[2]).not.toHaveProperty('bestAsks');
-    expect(await shown(hub.id)).toEqual([manual.id]);
   });
 
-  it('orders by 추천 — 24-hour volume, then the latest opening — and pages with no cap', async () => {
+  it('shows three of any number of links: open first, then 24-hour volume, then the latest opening', async () => {
     const hub = await market();
     const now = (await clockTimestamp(t.db)).getTime();
     const fill = (marketId: string, amountCoin: bigint, ageMs: number) =>
@@ -589,41 +542,13 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
     for (const linked of [old, earlier, ended, later, busy]) {
       await createMarketLink(t.db, { marketId: linked.id, relatedMarketId: hub.id });
     }
-    const expected = [busy.id, ended.id, later.id, earlier.id, old.id];
-    expect(await shown(hub.id)).toEqual(expected);
-    // No public representative. Keep all manual links in the legacy
-    // route, while the detail gives three trading markets priority.
-    expect((await suggestions(hub.id)).map((row) => row.id)).toEqual([
-      busy.id,
-      later.id,
-      earlier.id,
-    ]);
-    // The same order the home and the search use (`marketOrder`), page by page on its cursor.
-    expect(await walk(`/api/v1/markets/${hub.id}/related?limit=2`)).toEqual(expected);
+    expect(await shown(hub.id)).toEqual([busy.id, later.id, earlier.id]);
+    // The same order the home and the search use (`marketOrder`), but for the open ones first.
     const search = (await get('/api/v1/markets?status=all&sort=recommended')).json<ListPage>();
-    expect(search.data.map((row) => row.id).filter((id) => expected.includes(id))).toEqual(
-      expected,
-    );
-    // A cursor of another shape serves the first page, not a 500.
-    const foreign = await get(`/api/v1/markets/${hub.id}/related?cursor=1_${randomUUID()}`);
-    expect(foreign.json<ListPage>().data.map((row) => row.id)).toEqual(expected);
-  });
-
-  it('lists every link with no cap: 25 related markets over two pages of the default 20', async () => {
-    const hub = await market();
-    const linked: string[] = [];
-    for (let i = 0; i < 25; i += 1) {
-      const row = await market();
-      await createMarketLink(t.db, { marketId: hub.id, relatedMarketId: row.id });
-      linked.push(row.id);
-    }
-    const first = (await get(`/api/v1/markets/${hub.id}/related`)).json<ListPage>();
-    expect(first.data).toHaveLength(20);
-    expect(first.meta.nextCursor).toBeTypeOf('string');
-    expect((await walk(`/api/v1/markets/${hub.id}/related?limit=20`)).sort()).toEqual(
-      linked.sort(),
-    );
-    expect(await adminLinks(hub.id)).toHaveLength(25);
+    const linked = [busy.id, ended.id, later.id, earlier.id, old.id];
+    expect(search.data.map((row) => row.id).filter((id) => linked.includes(id))).toEqual(linked);
+    // The admin's list keeps every one.
+    expect((await adminLinks(hub.id)).sort()).toEqual([...linked].sort());
   });
 
   it('lists the admin’s links latest first, and finds markets to link by title', async () => {
@@ -702,7 +627,7 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
       .where(eq(schema.profiles.userId, other.id));
     expect((await linkers()).get(b.id)).toEqual({ id: other.id, nickname: renamed });
     // The public list still says nothing of who linked it.
-    const [item] = (await get(`/api/v1/markets/${hub.id}/related`)).json<ListPage>().data;
+    const [item] = await suggestions(hub.id);
     expect(item).not.toHaveProperty('linkedBy');
   });
 

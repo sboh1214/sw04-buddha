@@ -51,8 +51,8 @@ export type Payment = z.infer<typeof paymentSchema>;
 /**
  * What a Coin correction's ledger row did (#69, ADR-0144): `ledger_only` — the ledger replenished
  * to the balance already held (원장 보충: `replenish_ledger` with no balance change) — or
- * `ledger_amount`, the ledger and the balance moved by the amount (and every legacy row, which has
- * no correction record). `GET /me/reconciliation-corrections` already says the same.
+ * `ledger_amount`, the ledger and the balance moved by the amount.
+ * `GET /me/reconciliation-corrections` already says the same.
  */
 export const LEDGER_CORRECTION_EFFECTS = ['ledger_only', 'ledger_amount'] as const;
 export type LedgerCorrectionEffect = (typeof LEDGER_CORRECTION_EFFECTS)[number];
@@ -69,7 +69,7 @@ export const ledgerEntrySchema = z
     id: z.string(),
     /**
      * The wallet's kind (LEDGER_KIND_SOURCES): the stored type and the caller's side of it. The
-     * stored type itself is not answered (ADR-0135 결과 4) — a field change, not a renamed word.
+     * stored type itself is not answered (ADR-0135 결과 4).
      */
     kind: ledgerEntryKindSchema,
     /**

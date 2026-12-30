@@ -4,11 +4,10 @@
  * (`/admin/themes`). Owner decisions under test (ADR-0069 decision 4, the #81 rows): admins only;
  * free composition (any market status, no cap, a market in several themes, editable after the
  * period); unpublished, never deleted; the admin and the time recorded for every change and
- * nothing else, no second admin; a theme touches none of its markets. And of 2026-10-19
- * (ADR-0088): the period in Korean dates, a notice hidden and never deleted, the slug chosen at
- * creation and fixed once published, a publish only with a market in it. And this PR's choice:
- * every write that changes nothing records nothing.
- * Skips when TEST_* are unset.
+ * nothing else; a theme touches none of its markets. And of 2026-10-19 (ADR-0088): the period in
+ * Korean dates, a notice hidden and never deleted, the slug chosen at creation and fixed once
+ * published, a publish only with a market in it. And: every write that changes nothing records
+ * nothing. Skips when TEST_* are unset.
  */
 import { clockTimestamp, schema } from '@buddha/db';
 import {
@@ -19,6 +18,8 @@ import {
   createTheme,
   createThemeMarket,
   createThemeNotice,
+  TEST_PRICE_PROTECTION_TICKS,
+  giveFixtureLiquidity,
 } from '@buddha/db/test';
 import {
   PUBLIC_MARKET_STATUSES,
@@ -397,7 +398,10 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
     expect(await publicStatus(theme.id)).toBe(404);
     // A draft does not count (second round), nor a review (#174): neither is on a public page, so
     // the theme would go public as an empty page.
-    const draft = await market({ status: 'draft' });
+    const draft = await market({
+      status: 'draft',
+      priceProtectionTicks: TEST_PRICE_PROTECTION_TICKS,
+    });
     const review = await market({ status: 'review' });
     await send('POST', `/admin/themes/${theme.id}/markets`, { marketId: draft.id });
     await send('POST', `/admin/themes/${theme.id}/markets`, { marketId: review.id });
@@ -406,9 +410,10 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
     expect(errorOf(draftOnly)).toMatchObject({ code: 'VALIDATION_ERROR', details: [refusedFor] });
     expect(await publicStatus(theme.id)).toBe(404);
     // Once the draft opens, it counts.
+    await giveFixtureLiquidity(t.db, draft);
     await t.db
       .update(schema.markets)
-      .set({ status: 'open' })
+      .set({ status: 'open', openAt: new Date(), ruleVersion: 1 })
       .where(eq(schema.markets.id, draft.id));
     const published = await send('POST', `/admin/themes/${theme.id}/publish`);
     expect(published.statusCode).toBe(200);
@@ -518,7 +523,7 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
     expect(list.map((row) => row.id)).toEqual([theme.id]);
     expect((await send('DELETE', `/admin/themes/${theme.id}`)).statusCode).toBe(404);
     expect(await t.db.select().from(schema.themes)).toHaveLength(1);
-    // Another admin may publish it again: any admin, no second admin's approval.
+    // Another admin may publish it again: any admin may.
     const republished = await send(
       'POST',
       `/admin/themes/${theme.id}/publish`,
@@ -1405,8 +1410,8 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
       const linking = send('POST', url, { marketId: linked.id });
       await reading;
       const unlinking = send('DELETE', `${url}/${linked.id}`, undefined, other.cookie);
-      // Before #409's fix the link read its clock before any lock: the unlink went through at
-      // once, and the held link then put the market back in with a record before the unlink's.
+      // A link that read its clock before any lock would let the unlink through at once, and then
+      // put the market back in with a record before the unlink's.
       await waitForLockWaiter(poll, 'the unlink, on the link the held link locked');
       release();
       const answers = await Promise.all([linking, unlinking]);

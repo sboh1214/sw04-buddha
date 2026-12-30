@@ -16,6 +16,7 @@ const event: AdminCalendarEvent = {
   id: '9c02e2a6-f3c6-4dde-a201-7736caf9cc65',
   title: '시험 일정',
   category,
+  respondFrom: '2027-11-03T14:30:00.000Z',
   startsAt: '2027-11-17T14:30:00.000Z',
   endsAt: '2027-11-17T15:30:00.000Z',
   keywords: ['수능', '교육부'],
@@ -51,6 +52,7 @@ describe('AdminCalendar (#435)', () => {
     for (const value of [
       '2027-11-17 23:30',
       '2027-11-18 00:30',
+      '대응 시작 시각 · 2027-11-03 23:30',
       'KST',
       event.title,
       category.nameKo,

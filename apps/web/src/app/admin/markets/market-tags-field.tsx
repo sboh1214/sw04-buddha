@@ -15,9 +15,10 @@ interface MarketTagsFieldProps {
 /**
  * 태그 (#17, ADR-0093 decision 2 #172 item 2), the market form's field after the category: a box
  * where the operator types a name and adds it with Enter or 넣기 — a pasted '서울, 기상청' goes in as
- * two — and the tags as chips in entry order, each with its 빼기. `addTags` holds every rule (1..5,
- * the shared name rules, one name per tag whatever its case), so a refused name stays in the box
- * with the reason under it, and the form's schema checks the same again on save.
+ * two — and the tags as chips in entry order, each with its 빼기 unless the field is off. `addTags`
+ * holds every rule (1..5, the shared name rules, one name per tag whatever its case), so a refused
+ * name stays in the box with the reason under it, and the form's schema checks the same again on
+ * save.
  *
  * A plain input and Chakra's `Tag` rather than its TagsInput: Ark's tags input validates with a
  * yes or no, so it could not say which rule a name broke, and it keeps the names as typed rather
@@ -113,16 +114,17 @@ export function MarketTagsField({ form, disabled }: MarketTagsFieldProps) {
                 data-testid={`market-tags-item-${String(index)}`}
               >
                 <Tag.Label>{name}</Tag.Label>
-                <Tag.EndElement>
-                  <Tag.CloseTrigger
-                    disabled={disabled}
-                    aria-label={`${name} ${copy.adminMarketTagRemove}`}
-                    onClick={() => {
-                      changeTags(tags.value.filter((_, at) => at !== index));
-                    }}
-                    data-testid={`market-tags-remove-${String(index)}`}
-                  />
-                </Tag.EndElement>
+                {!disabled && (
+                  <Tag.EndElement>
+                    <Tag.CloseTrigger
+                      aria-label={`${name} ${copy.adminMarketTagRemove}`}
+                      onClick={() => {
+                        changeTags(tags.value.filter((_, at) => at !== index));
+                      }}
+                      data-testid={`market-tags-remove-${String(index)}`}
+                    />
+                  </Tag.EndElement>
+                )}
               </Tag.Root>
             ))}
           </HStack>

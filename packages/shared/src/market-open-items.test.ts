@@ -43,7 +43,7 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
     priceProtectionTicks: 5,
     liquidityVersion: 1,
     assignedAdminId: 'admin-1',
-    legacyOpenItems: false,
+    seedDraftExempt: false,
   };
   const blank = {
     title: '  ',
@@ -72,7 +72,7 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
     priceProtectionTicks: null,
     liquidityVersion: null,
     assignedAdminId: null,
-    legacyOpenItems: false,
+    seedDraftExempt: false,
   };
 
   it('finds nothing missing with every item, a selectable category and 1..5 tags', () => {
@@ -82,7 +82,7 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
 
   it('names every missing item in OPEN_ITEMS order', () => {
     // The close is listed and never missing (a market always has one), nor is the scheduled open
-    // since #404 (M15-D11: the approval chooses it). A blank draft's order cannot be judged; with
+    // (M15-D11: the approval chooses it). A blank draft's order cannot be judged; with
     // a deadline after its judgement it fails too.
     expect(
       missingOpenItems({
@@ -121,21 +121,21 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
   });
 
   it('asks the 쉬운 설명 and 판정 기준 시점 of a new-path draft alone (#400, M15-D40)', () => {
-    const without = { ...ready, yesExplanation: ' ', noExplanation: '', judgementAsOf: undefined };
+    const without = { ...ready, yesExplanation: ' ', noExplanation: '', judgementAsOf: '' };
     // A draft made by the admin's form: each is missing, in RULE_ITEMS order.
     expect(missingOpenItems(without)).toEqual(['yesExplanation', 'noExplanation', 'judgementAsOf']);
     expect(missingOpenItems({ ...ready, noExplanation: '' })).toEqual(['noExplanation']);
-    // A market from before them, or a seed draft: the open items as they stood, nothing more.
-    expect(missingOpenItems({ ...without, legacyOpenItems: true })).toEqual([]);
-    expect(missingOpenItems({ ...without, legacyOpenItems: true, backgroundLinks: [] })).toEqual(
+    // A seed draft: none of the three.
+    expect(missingOpenItems({ ...without, seedDraftExempt: true })).toEqual([]);
+    expect(missingOpenItems({ ...without, seedDraftExempt: true, backgroundLinks: [] })).toEqual(
       [],
     );
-    // Every other item is asked of it as before — 취소·연기·자료 미발표 처리 included (M15-D13).
-    expect(missingOpenItems({ ...without, legacyOpenItems: true, delayHandling: '' })).toEqual([
+    // Every other item is asked of it — 취소·연기·자료 미발표 처리 included (M15-D13).
+    expect(missingOpenItems({ ...without, seedDraftExempt: true, delayHandling: '' })).toEqual([
       'delayHandling',
     ]);
     expect(
-      missingOpenItems({ ...blank, legacyOpenItems: true }).filter((item) =>
+      missingOpenItems({ ...blank, seedDraftExempt: true }).filter((item) =>
         RULE_ITEMS.includes(item as (typeof RULE_ITEMS)[number]),
       ),
     ).toEqual(
@@ -147,34 +147,32 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
   });
 
   it('asks the 근거 링크 and the 담당 관리자 of a new-path draft alone (#401, M15-D40)', () => {
-    // A draft made by the admin's form: none, or an absent list, is missing — after 배경.
+    // A draft made by the admin's form: none is missing — after 배경.
     expect(missingOpenItems({ ...ready, backgroundLinks: [] })).toEqual(['backgroundLinks']);
-    expect(missingOpenItems({ ...ready, backgroundLinks: undefined })).toEqual(['backgroundLinks']);
     // The 담당 관리자 closes the list, as the §4.1 운영 설정 with the liquidity.
     expect(missingOpenItems({ ...ready, assignedAdminId: null, liquidityVersion: null })).toEqual([
       'liquidity',
       'assignedAdmin',
     ]);
-    // A seed draft or a market from before them: neither is asked (its approval names the
-    // approving admin).
+    // A seed draft: neither is asked (its approval names the approving admin).
     expect(
       missingOpenItems({
         ...ready,
         backgroundLinks: [],
         assignedAdminId: null,
-        legacyOpenItems: true,
+        seedDraftExempt: true,
       }),
     ).toEqual([]);
   });
 
   it('names the time items, the order and the lead close after the rule items (#22)', () => {
     // #404 (M15-D11): no scheduled open is no missing item — the approval chooses the open — on a
-    // new-path draft and a legacy one alike.
+    // new-path draft and a seed draft alike.
     expect(missingOpenItems({ ...ready, scheduledOpenAt: null, judgementTimeZone: null })).toEqual([
       'judgementTimeZone',
     ]);
     expect(missingOpenItems({ ...ready, scheduledOpenAt: null })).toEqual([]);
-    expect(missingOpenItems({ ...ready, scheduledOpenAt: null, legacyOpenItems: true })).toEqual(
+    expect(missingOpenItems({ ...ready, scheduledOpenAt: null, seedDraftExempt: true })).toEqual(
       [],
     );
     expect(missingOpenItems({ ...ready, scheduledJudgementAt: null, tagCount: 0 })).toEqual([
@@ -259,8 +257,6 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
     ]);
     // The announcement is optional ('없음', #172 item 13): no open item.
     expect(openItemSchema.safeParse('scheduledAnnouncementAt').success).toBe(false);
-    // The old single rules item and its label are gone (ADR-0097).
-    expect(openItemSchema.safeParse('rules').success).toBe(false);
   });
 });
 

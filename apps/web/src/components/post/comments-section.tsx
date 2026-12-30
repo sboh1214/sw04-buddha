@@ -1006,7 +1006,7 @@ function Thread({
               </Button>
             </Stack>
           )}
-          {replying && replyable && viewer !== undefined && (
+          {replying && replyable && (
             <CommentComposer
               postId={postId}
               parentId={threadId}
@@ -1203,7 +1203,7 @@ function PublishedCommentItem({
               authorPublicId={authorPublicIdOf(comment.author)}
             />
             <CommentOperatorLink commentId={comment.id} />
-            {own && viewer !== undefined && (
+            {own && (
               <>
                 <Button
                   ref={editButton}

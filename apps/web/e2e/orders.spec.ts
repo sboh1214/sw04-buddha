@@ -34,6 +34,7 @@ import {
   placeOrder,
   quote,
   sendOrder,
+  showActivity,
   signIn,
   signUp,
   subscribed,
@@ -896,6 +897,17 @@ test.describe('보유 계약 (#67)', () => {
         (await coinOn(yesRow.getByTestId('position-value'))) +
           (await coinOn(noRow.getByTestId('position-value'))),
       ).toBe(await coinOn(page.getByTestId('portfolio-value')));
+      // The wallet, on a page of its own so this one stays in the market's room: the same figure
+      // apart from the balance, with the way here.
+      const wallet = await page.context().newPage();
+      await wallet.goto('/my/wallet');
+      await expect(wallet.getByTestId('wallet-holdings-value')).toHaveText('145 Coin');
+      await expect(wallet.getByTestId('wallet-holdings')).toContainText(copy.walletHoldingsNotice);
+      await expect(wallet.getByTestId('wallet-holdings-link')).toHaveAttribute(
+        'href',
+        '/my/positions',
+      );
+      await wallet.close();
 
       // --- 4단계: C's YES bid of one at 44 — part of the YES holding sells now, NO has no bid.
       // Through the book window, no reload; the valuation does not move (a bid is no fill). The
@@ -952,8 +964,9 @@ test.describe('보유 계약 (#67)', () => {
       await yesHolding.getByTestId('order-holding-yes-sell').click();
       await expect(place.getByTestId('order-contract-yes')).toHaveAttribute('aria-pressed', 'true');
       await expect(place.getByTestId('order-side-sell')).toHaveAttribute('aria-pressed', 'true');
-      await expect(place.getByTestId('order-qty')).toHaveValue('1');
-      await expect(place.getByTestId('order-limit')).toHaveValue('70');
+      // What was typed to sell the NO does not become the YES sale's.
+      await expect(place.getByTestId('order-qty')).toHaveValue('');
+      await expect(place.getByTestId('order-limit')).toHaveValue('');
       await expect(place.getByTestId('order-sellable')).toHaveText(
         '매도 가능 1계약(대기 매도 잠금 1계약)',
       );
@@ -1389,12 +1402,15 @@ const QUOTE_KEYS = [
 ];
 
 /** `GET /markets/:id/book` as `context` (a visitor's, or a member's: the same answer). */
-async function readBook(context: APIRequestContext, marketId: string): Promise<OrderBook> {
+async function readBook(
+  context: APIRequestContext,
+  marketId: string,
+): Promise<Omit<OrderBook, 'readStartedAt' | 'asOf'>> {
   const { readStartedAt, asOf, ...levels } = await dataOf<OrderBook>(
     await context.get(`/api/v1/markets/${marketId}/book`),
   );
   // Only the window varies between readers. Preserve exact comparisons for all public data.
-  expect(Date.parse(readStartedAt!)).toBeLessThanOrEqual(Date.parse(asOf!));
+  expect(Date.parse(readStartedAt)).toBeLessThanOrEqual(Date.parse(asOf));
   return levels;
 }
 
@@ -1461,11 +1477,6 @@ async function expectBookSide(page: Page, side: BookSideId, rows: BookSideRows):
   }
 }
 
-// Both panels must stay visible on phones as well as wide screens (#458).
-async function showActivity(page: Page, view: 'book' | 'history'): Promise<void> {
-  await expect(page.getByTestId('market-activity-' + view)).toBeVisible();
-}
-
 /** An order's intake as a quote states it: the quote is what the order then did. */
 function asQuoted(order: Order): Omit<OrderQuote, 'feeCoin' | 'maxSpendCoin' | 'stop'> {
   return {
@@ -1491,7 +1502,7 @@ function quoted({
 }
 
 test.describe('공개 호가와 견적 (#179)', () => {
-  test('주문 패널에서 NO를 선택하고 호가를 누르면 수량은 유지되고 지정가만 입력되며 주문은 전송되지 않는다 (#452)', async ({
+  test('매도호가를 누르면 매수 지정가, 매수호가를 누르면 매도 지정가가 입력되고 주문은 전송되지 않는다 (#452)', async ({
     admin,
     page,
   }) => {
@@ -1546,16 +1557,19 @@ test.describe('공개 호가와 견적 (#179)', () => {
     await expectBookSide(page, 'no-bids', [[37, 1]]);
     if (mobile) await expectNoSideScroll(page);
 
-    for (const [side, price, action] of [
-      ['asks', 71, 'Enter'],
-      ['bids', 37, 'Space'],
-      ['asks', 75, 'click'],
+    // The quantity typed for a buy stays with an ask and goes with the first bid, a sale.
+    for (const [side, price, action, qty] of [
+      ['asks', 71, 'Enter', '4'],
+      ['asks', 75, 'click', '4'],
+      ['bids', 37, 'Space', ''],
+      ['asks', 75, 'click', ''],
     ] as const) {
       const name = side === 'asks' ? copy.marketBookAsks : copy.marketBookBids;
+      const starts = side === 'asks' ? copy.marketBookPickAsk : copy.marketBookPickBid;
       const button = page
         .getByTestId(`market-order-book-no-${side}-level-${String(price)}`)
         .getByRole('button', {
-          name: `NO ${name} ${bookPrice(price)} ${copy.marketBookLimitAction}`,
+          name: `NO ${name} ${bookPrice(price)} ${starts}`,
           exact: true,
         });
       await button.scrollIntoViewIfNeeded();
@@ -1564,12 +1578,17 @@ test.describe('공개 호가와 견적 (#179)', () => {
       // The price itself reopens the mobile panel. No order-entry button is needed.
       await expect(panel).toBeVisible();
       await expect(panel.getByTestId('order-contract-no')).toHaveAttribute('aria-pressed', 'true');
-      await expect(panel.getByTestId('order-side-buy')).toHaveAttribute('aria-pressed', 'true');
+      await expect(
+        panel.getByTestId(side === 'asks' ? 'order-side-buy' : 'order-side-sell'),
+      ).toHaveAttribute('aria-pressed', 'true');
       await expect(panel.getByTestId('order-kind-gtc')).toHaveAttribute('aria-pressed', 'true');
+      await expect(panel.getByTestId('order-switched-to-limit')).toHaveText(
+        copy.orderSwitchedToLimit,
+      );
       await expect(panel.getByTestId('order-limit')).toHaveValue(String(price));
-      await expect(panel.getByTestId('order-qty')).toHaveValue('4');
+      await expect(panel.getByTestId('order-qty')).toHaveValue(qty);
       if (!mobile) await expect(panel.getByTestId('order-limit')).toBeFocused();
-      await expect(panel.getByTestId('order-confirm-open')).toBeEnabled();
+      if (qty !== '') await expect(panel.getByTestId('order-confirm-open')).toBeEnabled();
       await expect(panel.getByTestId('order-review')).toHaveCount(0);
       expect(submitted).toBe(0);
       await closeSheet();
@@ -2309,7 +2328,7 @@ test.describe('시장 통계 (#121)', () => {
       });
       // The chart reads the fills as they are: one point, the fill's YES value at its time.
       expect((await readRawTicks()).points).toEqual([
-        { ts: first.createdAt, pYesBp: 6000, trigger: 'trade', fillId: first.id, quantity: 1 },
+        { ts: first.createdAt, pYesBp: 6000, fillId: first.id, quantity: 1 },
       ]);
 
       // --- B buys again: another trade and its volume, but B is no new participant.
@@ -2378,12 +2397,10 @@ test.describe('시장 통계 (#121)', () => {
         `${copy.marketLastFillAt} ${formatKst(after.lastFillAt ?? '')}`,
       );
       await expect(card.getByTestId('market-card-traders')).toHaveText(`${copy.marketTraders} 2`);
-      // A card that has traded still draws no payout multiple ('1.59x', O-21), no 거래량 and no
-      // price trend line (ADR-0061 decision 1, item 4): the first spec to read one (market.spec).
+      // A card that has traded draws no payout multiple ('1.59x', O-21) and no 거래량 (ADR-0061
+      // decision 1, item 4) either.
       await expect(card).not.toContainText(/\d\.\d{2}x/);
       await expect(card).not.toContainText(copy.marketVolume);
-      await expect(card.getByTestId('market-card-volume')).toHaveCount(0);
-      await expect(card.getByTestId('market-card-sparkline')).toHaveCount(0);
       // The footer's two boxes stay inside the tile's padding and on screen at this project's
       // width (375 or 1280), and the page does not scroll sideways. Not the tile's outer box: a
       // one-column grid (`1fr` at 375) lets a `nowrap` piece too long for its column widen the

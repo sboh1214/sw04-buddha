@@ -16,7 +16,7 @@ export const ERROR_CODES = [
   /**
    * A supplement of an open market would leave a rule item missing that was filled before it, as
    * the open-items check counts one (#23), or clear its judgement time zone, a judgement item too
-   * (#22); since #80 an open market's rules change by a supplement alone. Details carry one issue
+   * (#22); an open market's rules change by a supplement alone (#80). Details carry one issue
    * per such item, its path naming the item as a field. Items already missing block no other
    * change.
    */
@@ -43,10 +43,8 @@ export const ERROR_CODES = [
    */
   'ROLE_CHANGE_NOT_ALLOWED',
   /**
-   * A decision on a two-person request the rule refuses: the decider requested it, it is decided
-   * already, or its requester retracted it; or a retraction by anyone but the requester, or of one
-   * no longer pending; or, for a market review (#78), the decider created or edited the market; or
-   * a market supplement (#80) asked for while no admin but the requester could decide it. The
+   * A decision on an approval request the rules refuse: it is decided already, or its requester
+   * retracted it; or a retraction by anyone but the requester, or of one no longer pending. The
    * first detail names which, one of APPROVAL_REFUSALS in approvals.ts.
    */
   'APPROVAL_NOT_ALLOWED',
@@ -156,15 +154,13 @@ export const ERROR_CODES = [
    */
   'REPORT_LIMITED',
   /**
-   * An operator action or a processing of reports the rules refuse: the target is the acting
-   * operator, the item is hidden already or deleted, there is nothing to take away, the action
-   * was cancelled already, a report was processed already, a warning or a restriction names a
-   * post or a comment of another member, or a shortening or a lift is not of a writing
-   * restriction, of one that ended already, or not to an earlier end still to come — or an account
-   * restriction request no admin could decide (none but the one asking and the member), or a new
-   * warning, writing restriction or account restriction request, or the approval of one, against
-   * an account its member closed (#140). Details carry the reason,
-   * moderationNotAllowedDetailsSchema.
+   * An operator action or a processing of reports the rules refuse: a warning, a restriction or a
+   * profile action is the acting operator's own, the item is hidden already or deleted, there is
+   * nothing to take away, the action was cancelled already, a report was processed already, a
+   * warning or a restriction names a post or a comment of another member, or a shortening or a lift
+   * is not of a restriction, of one that ended already, or not to an earlier end still to come — or
+   * a new warning or restriction is against an account its member closed (#140). Details carry the
+   * reason, moderationNotAllowedDetailsSchema.
    */
   'MODERATION_NOT_ALLOWED',
   /**
@@ -246,14 +242,10 @@ export const ERROR_CODES = [
   'DISPUTE_NOT_ALLOWED',
   /**
    * No order was taken and no order row written, 409 (#119): the release setting order.accepting
-   * is not true, so the server takes no new order from anyone, the market maker included; or the
-   * order is an immediate one on an OPEN market that has no price-protection width yet, and then
-   * the first detail names the path priceProtection — an immediate order's quote there
-   * (`POST /markets/:id/quote`, #179, ADR-0114) is answered the same. A market not OPEN answers
-   * its status rejection first, width or none: the order (a resting one too) as a rejected row,
-   * the quote as a rejected quote. order.accepting never closes the quote or the book reads;
-   * resting orders, their cancel and the order history are not refused. A rejected order, a
-   * market or asset or quote reason, is no error: it is answered with its order row.
+   * is not true, so the server takes no new order from anyone, the market maker included. It never
+   * closes the quote or the book reads; resting orders, their cancel and the order history are not
+   * refused. A rejected order, a market or asset or quote reason, is no error: it is answered with
+   * its order row.
    */
   'ORDER_INTAKE_CLOSED',
   'MARKET_MAKER_CONTROL_NOT_ALLOWED',
@@ -270,9 +262,9 @@ export const ERROR_CODES = [
    */
   'REGRANT_NOT_ALLOWED',
   /**
-   * A write of the signup allowlist its rules refuse: the removal of its last entry, a clear of an
-   * empty list, or a clear asked while another waits. The details carry the reason,
-   * signupAllowlistNotAllowedDetailsSchema in signup-allowlist.ts.
+   * A write of the signup allowlist its rules refuse: the removal of its last entry, or a clear of
+   * an empty list. The details carry the reason, signupAllowlistNotAllowedDetailsSchema in
+   * signup-allowlist.ts.
    */
   'SIGNUP_ALLOWLIST_NOT_ALLOWED',
   /**
@@ -283,10 +275,9 @@ export const ERROR_CODES = [
    */
   'PRICE_ALERT_NOT_ALLOWED',
   /**
-   * A release setting change or a change request's approval its rules refuse (#331, ADR-0175): a
-   * two-admin change of a key whose request waits already, the approval of a request whose item
-   * changed since, or whose requester is no longer an open admin. The details carry the reason,
-   * releaseSettingNotAllowedDetailsSchema in release-settings.ts.
+   * A release setting change its rules refuse: the item changed since the revision on screen, or
+   * the market makers or the loss budget it bears on cannot follow it. The details carry the
+   * reason, releaseSettingNotAllowedDetailsSchema in release-settings.ts.
    */
   'RELEASE_SETTING_NOT_ALLOWED',
   'INTERNAL',
@@ -318,10 +309,8 @@ export type ErrorEnvelope = z.infer<typeof errorEnvelopeSchema>;
 /**
  * The PLAN 7 failure envelope, built in one place.
  *
- * `details` is OMITTED rather than set to `undefined` when there is none: the REST filter and
- * the realtime filter used to build this object by hand in two files, and the socket's copy
- * always carried the key. JSON drops an `undefined` value, so the wire bytes agreed and the
- * drift was invisible until something serialised the envelope some other way.
+ * `details` is OMITTED rather than set to `undefined` when there is none, so the REST filter and
+ * the realtime filter answer the same object however it is serialised.
  */
 export function errorEnvelope(code: ErrorCode, message: string, details?: unknown): ErrorEnvelope {
   return { error: details === undefined ? { code, message } : { code, message, details } };

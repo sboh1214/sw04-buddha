@@ -94,13 +94,7 @@ export function LedgerSection({
  * figures no longer follow from one row to the next (ADR-0144 결정 2-6). 'Coin 보정' filtered says
  * where the corrections with no ledger row are (결정 2-8).
  */
-export function LedgerList({
-  accountId,
-  filters,
-}: {
-  accountId: string;
-  filters: WalletFiltersValue;
-}) {
+function LedgerList({ accountId, filters }: { accountId: string; filters: WalletFiltersValue }) {
   const listFilters = walletListFilters(filters);
   const list = useLedger(listFilters, accountId);
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, refetch } = list;

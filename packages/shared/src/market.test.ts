@@ -88,13 +88,17 @@ const summary = {
 // The full text of the market's rules (#80): every version item, as its v1 holds it.
 const ruleContent = {
   title: summary.title,
-  description: null,
+  description: '코스피는 한국거래소의 주가지수다.',
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
   yesCondition: '12월 30일 코스피 종가가 3000 이상이면 YES.',
   noCondition: '사건 기한까지 3000 이상으로 마감하지 않으면 NO.',
   eventDeadline: '2026-12-30T06:30:00.000Z',
   primarySource: { name: '한국거래소', url: 'https://data.krx.co.kr' },
   fallbackSources: [{ name: '한국거래소 보도자료', url: 'https://www.krx.co.kr' }],
   fallbackCondition: '1차 출처에 종가가 없으면 대체 출처를 본다.',
+  judgementAsOf: '',
   longDelayDays: 14,
   delayHandling: '장기 지연 기한까지 종가가 나오지 않으면 무효로 판정한다.',
   scheduledOpenAt: '2026-09-01T00:00:00.000Z',
@@ -120,6 +124,7 @@ const market = {
   ruleVersion: 1,
   ruleVersions: [versionOne],
   judgementDelay: null,
+  disputeWindowMinutes: null,
   judgingRecord: {
     versions: [],
     pauses: [],
@@ -144,10 +149,65 @@ const event = {
   id: '1',
   type: 'opened',
   actorId: 'admin-1',
+  actorNickname: '관리자',
   fromStatus: 'draft',
   toStatus: 'open',
   payload: null,
   createdAt: at,
+};
+/** The admin's detail of `market`. */
+const adminMarket = {
+  ...market,
+  liquidity: { current: null, openedVersion: null, history: [] },
+  assignedAdmin: { id: 'admin-1', nickname: '운영자1', isAdmin: true },
+  openReadiness: { hold: null, knownResultHold: null, warnings: [] },
+  createdBy: 'admin-1',
+  updatedAt: at,
+  openInterest: { yes: 10, no: 0 },
+  settlementSteps: [
+    {
+      step: 'coin',
+      status: 'failed',
+      attempts: 2,
+      completedAt: null,
+      lastError: 'Balance not found for account u-1',
+      updatedAt: at,
+    },
+  ],
+  events: [event],
+  missingOpenItems: [],
+  leadCloseGapMinutes: 60,
+  priceProtectionTicks: 5,
+  review: {
+    pending: null,
+    contentVersion: { version: 1, changedItems: [], by: null, at },
+    createdBy: { id: 'admin-1', nickname: '운영자1' },
+    editors: [],
+    sameCondition: [],
+    log: [],
+    validation: null,
+  },
+  ruleVersions: [
+    {
+      ...versionOne,
+      approvalId: null,
+      requestedBy: null,
+      createdBy: null,
+      settlementImpact: null,
+    },
+  ],
+  supplement: { pending: null, log: [] },
+  pause: { history: [] },
+  judgement: {
+    current: null,
+    history: [],
+    pending: null,
+    log: [],
+    disputeWindowUndecided: true,
+  },
+  disputes: { holding: 0, items: [] },
+  judgementDelays: [],
+  judgementIncident: noJudgementIncident,
 };
 const order = {
   id: marketId,
@@ -233,7 +293,8 @@ describe('read DTOs', () => {
   });
 
   it('exposes only the bounded window in minutes on the detail and its admin preview (#460)', () => {
-    expect(marketSchema.parse(market)).not.toHaveProperty('disputeWindowMinutes');
+    const { disputeWindowMinutes: _window, ...withoutWindow } = market;
+    expect(issuePaths(marketSchema.safeParse(withoutWindow))).toEqual(['disputeWindowMinutes']);
     for (const disputeWindowMinutes of [null, 1, 83, 10_080]) {
       const detail = { ...market, disputeWindowMinutes };
       expect(marketSchema.parse(detail).disputeWindowMinutes).toBe(disputeWindowMinutes);
@@ -323,7 +384,6 @@ describe('read DTOs', () => {
       quantity: 7,
       ts: at,
       pYesBp: 5250,
-      trigger: 'trade',
     };
     expect(priceTickSchema.parse(tick)).toEqual(tick);
     for (const fillId of [undefined, 42, '01', '0', '-1', '1.5'])
@@ -334,7 +394,7 @@ describe('read DTOs', () => {
   });
 
   it('show a market with no fill yet as a null price, never a made-up one (N02 §5)', () => {
-    // No AMM state any more (#125): before its first fill a market has no price to show.
+    // Before its first fill a market has no price to show.
     const untraded = {
       ...summary,
       lastPrice: null,
@@ -370,67 +430,27 @@ describe('read DTOs', () => {
     expect(marketSchema.safeParse(withoutDayAgo).success).toBe(false);
     // The 24-hour-ago price is the detail's: no card carries it.
     expect(marketSummarySchema.parse(market)).not.toHaveProperty('lastPrice24hAgo');
-    // The AMM probability and the slippage guards are gone from the shapes.
-    expect(marketSummarySchema.parse({ ...summary, pYesBp: 5250 })).not.toHaveProperty('pYesBp');
-    expect(orderSchema.parse({ ...order, maxCostCoin: '600' })).not.toHaveProperty('maxCostCoin');
+  });
+
+  it('serve the admin a draft whose approved terms are not filled in yet', () => {
+    const draft = { ...adminMarket, status: 'draft', openAt: null, ruleVersion: null };
+    for (const field of [
+      'description',
+      'eventDeadline',
+      'longDelayDays',
+      'scheduledOpenAt',
+      'scheduledJudgementAt',
+      'judgementTimeZone',
+    ] as const) {
+      expect(issuePaths(marketSchema.safeParse({ ...market, [field]: null })), field).toEqual([
+        field,
+      ]);
+      expect(adminMarketSchema.parse({ ...draft, [field]: null })[field], field).toBeNull();
+    }
   });
 
   it('keep the author and exposure out of the public shape but in the admin one', () => {
-    const admin = {
-      ...market,
-      liquidity: { current: null, openedVersion: null, history: [] },
-      assignedAdmin: { id: 'admin-1', nickname: '운영자1', source: 'assigned', isAdmin: true },
-      openReadiness: { hold: null, knownResultHold: null, warnings: [] },
-      createdBy: 'admin-1',
-      updatedAt: at,
-      openInterest: { yes: 10, no: 0 },
-      settlementSteps: [
-        {
-          step: 'coin',
-          status: 'failed',
-          attempts: 2,
-          completedAt: null,
-          lastError: 'Balance not found for account u-1',
-          updatedAt: at,
-        },
-      ],
-      events: [event],
-      missingOpenItems: [],
-      leadCloseGapMinutes: 60,
-      priceProtectionTicks: 5,
-      review: {
-        pending: null,
-        contentVersion: { version: 1, changedItems: [], by: null, at: null },
-        createdBy: { id: 'admin-1', nickname: '운영자1' },
-        editors: [],
-        sameCondition: [],
-        log: [],
-        validation: null,
-      },
-      ruleVersions: [
-        {
-          ...versionOne,
-          approvalId: null,
-          requestedBy: null,
-          createdBy: null,
-          settlementImpact: null,
-        },
-      ],
-      supplement: { pending: null, log: [] },
-      pause: { history: [], pending: null, log: [] },
-      cancel: { pending: null, log: [] },
-      judgement: {
-        current: null,
-        history: [],
-        pending: null,
-        log: [],
-        disputeWindowUndecided: true,
-      },
-      disputes: { holding: 0, items: [] },
-      judgementDelays: [],
-      judgementIncident: noJudgementIncident,
-    };
-    expect(adminMarketSchema.parse(admin)).toEqual(admin);
+    expect(adminMarketSchema.parse(adminMarket)).toEqual(adminMarket);
     // So are the judgement's registrations (#152) and the 판정 이의 (#175, #173 item 13): the
     // admin's, in every status; the public shape keeps none of them.
     // So is the 판정 오류 사건 (#144, ADR-0165): the public record has its 판정 정정 alone. And the
@@ -443,20 +463,20 @@ describe('read DTOs', () => {
       'assignedAdmin',
       'openReadiness',
     ] as const) {
-      expect(marketSchema.parse(admin)).not.toHaveProperty(field);
-      const { [field]: _gone, ...without } = admin;
+      expect(marketSchema.parse(adminMarket)).not.toHaveProperty(field);
+      const { [field]: _gone, ...without } = adminMarket;
       expect(issuePaths(adminMarketSchema.safeParse(without)), field).toEqual([field]);
     }
-    // The version and its deadline are public since #175 (#173 items 6·13), required on both.
+    // The version and its deadline are public (#173 items 6·13), required on both.
     for (const field of ['judgementVersion', 'disputeDeadline'] as const) {
-      expect(marketSchema.parse(admin)).toHaveProperty(field, null);
-      const { [field]: _gone, ...without } = admin;
+      expect(marketSchema.parse(adminMarket)).toHaveProperty(field, null);
+      const { [field]: _gone, ...without } = adminMarket;
       expect(issuePaths(adminMarketSchema.safeParse(without)), field).toEqual([field]);
       const { [field]: _public, ...publicWithout } = market;
       expect(issuePaths(marketSchema.safeParse(publicWithout)), field).toEqual([field]);
     }
     const provisional = {
-      ...admin,
+      ...adminMarket,
       status: 'provisional',
       resolvedResult: 'VOID',
       judgementVersion: 1,
@@ -502,11 +522,11 @@ describe('read DTOs', () => {
       issuePaths(adminMarketSchema.safeParse({ ...held, disputes: { holding: -1, items: [] } })),
     ).toEqual(['disputes.holding']);
     // So is the pause (#114): the public shape carries none of it, the admin one always.
-    expect(marketSchema.parse(admin)).not.toHaveProperty('pause');
-    const { pause: _pause, ...withoutPause } = admin;
+    expect(marketSchema.parse(adminMarket)).not.toHaveProperty('pause');
+    const { pause: _pause, ...withoutPause } = adminMarket;
     expect(issuePaths(adminMarketSchema.safeParse(withoutPause))).toEqual(['pause']);
     const paused = {
-      ...admin,
+      ...adminMarket,
       status: 'paused',
       pause: {
         history: [
@@ -517,103 +537,91 @@ describe('read DTOs', () => {
             resultPublishedAt: at,
             pausedAt: at,
             pausedBy: { id: 'admin-1', nickname: '운영자1' },
+            notices: [],
             reviewResult: null,
             endKind: null,
             endedAt: null,
             endedBy: null,
+            endReason: null,
           },
         ],
-        pending: null,
-        log: [],
       },
     };
     expect(adminMarketSchema.parse(paused)).toEqual(paused);
     expect(marketSchema.parse(paused)).not.toHaveProperty('pause');
-    // So is a SCHEDULED market's cancel request (#20): the admin's, in every status.
-    expect(marketSchema.parse(admin)).not.toHaveProperty('cancel');
-    const { cancel: _cancel, ...withoutCancel } = admin;
-    expect(issuePaths(adminMarketSchema.safeParse(withoutCancel))).toEqual(['cancel']);
     // The review (#78) is the admin's, in every status, and never optional.
-    expect(marketSchema.parse(admin)).not.toHaveProperty('review');
-    const { review: _review, ...withoutReview } = admin;
+    expect(marketSchema.parse(adminMarket)).not.toHaveProperty('review');
+    const { review: _review, ...withoutReview } = adminMarket;
     expect(adminMarketSchema.safeParse(withoutReview).success).toBe(false);
     // So is the supplement (#80), and its versions name who asked and who made them.
-    expect(marketSchema.parse(admin)).not.toHaveProperty('supplement');
-    const { supplement: _supplement, ...withoutSupplement } = admin;
+    expect(marketSchema.parse(adminMarket)).not.toHaveProperty('supplement');
+    const { supplement: _supplement, ...withoutSupplement } = adminMarket;
     expect(adminMarketSchema.safeParse(withoutSupplement).success).toBe(false);
     expect(
-      issuePaths(adminMarketSchema.safeParse({ ...admin, ruleVersions: [versionOne] })),
+      issuePaths(adminMarketSchema.safeParse({ ...adminMarket, ruleVersions: [versionOne] })),
     ).toEqual([
       'ruleVersions.0.approvalId',
       'ruleVersions.0.requestedBy',
       'ruleVersions.0.createdBy',
       'ruleVersions.0.settlementImpact',
     ]);
-    expect(marketSchema.parse(admin).ruleVersions).toEqual([versionOne]);
+    expect(marketSchema.parse(adminMarket).ruleVersions).toEqual([versionOne]);
     expect(
-      adminMarketSchema.safeParse({ ...admin, missingOpenItems: ['tags', 'deadline'] }).success,
+      adminMarketSchema.safeParse({ ...adminMarket, missingOpenItems: ['tags', 'deadline'] })
+        .success,
     ).toBe(false);
-    // The AMM's net collection is gone (#121): a CLOB market collects nothing.
-    expect(adminMarketSchema.parse({ ...admin, netCollectedCoin: '520' })).not.toHaveProperty(
-      'netCollectedCoin',
-    );
-    // The rule items are in the open-items check's list (#23); the old single item is not.
+    // Each rule item is in the open-items check's list by its own name (#23).
     expect(
-      adminMarketSchema.parse({ ...admin, missingOpenItems: ['title', 'eventDeadline', 'tags'] })
-        .missingOpenItems,
+      adminMarketSchema.parse({
+        ...adminMarket,
+        missingOpenItems: ['title', 'eventDeadline', 'tags'],
+      }).missingOpenItems,
     ).toEqual(['title', 'eventDeadline', 'tags']);
-    expect(adminMarketSchema.safeParse({ ...admin, missingOpenItems: ['rules'] }).success).toBe(
-      false,
-    );
+    expect(
+      adminMarketSchema.safeParse({ ...adminMarket, missingOpenItems: ['rules'] }).success,
+    ).toBe(false);
     // #22's items, the relation items among them; the announcement is no open item.
     expect(
       adminMarketSchema.parse({
-        ...admin,
+        ...adminMarket,
         missingOpenItems: ['scheduledOpenAt', 'judgementTimeZone', 'timeOrder', 'leadClose'],
       }).missingOpenItems,
     ).toEqual(['scheduledOpenAt', 'judgementTimeZone', 'timeOrder', 'leadClose']);
     expect(
-      adminMarketSchema.safeParse({ ...admin, missingOpenItems: ['scheduledAnnouncementAt'] })
+      adminMarketSchema.safeParse({ ...adminMarket, missingOpenItems: ['scheduledAnnouncementAt'] })
         .success,
     ).toBe(false);
     // The lead-close gap the check used: whole minutes from 0, or null while undecided (#22).
     for (const leadCloseGapMinutes of [0, 60, null]) {
-      expect(adminMarketSchema.parse({ ...admin, leadCloseGapMinutes }).leadCloseGapMinutes).toBe(
-        leadCloseGapMinutes,
-      );
+      expect(
+        adminMarketSchema.parse({ ...adminMarket, leadCloseGapMinutes }).leadCloseGapMinutes,
+      ).toBe(leadCloseGapMinutes);
     }
     for (const leadCloseGapMinutes of [-1, 1.5, '60', undefined]) {
       expect(
-        adminMarketSchema.safeParse({ ...admin, leadCloseGapMinutes }).success,
+        adminMarketSchema.safeParse({ ...adminMarket, leadCloseGapMinutes }).success,
         String(leadCloseGapMinutes),
       ).toBe(false);
     }
-    expect(marketSchema.parse(admin)).not.toHaveProperty('leadCloseGapMinutes');
+    expect(marketSchema.parse(adminMarket)).not.toHaveProperty('leadCloseGapMinutes');
     // The 가격 보호 폭 (#119): 1..98 ticks, or null while the default is undecided; admin only.
     for (const priceProtectionTicks of [1, 98, null]) {
-      expect(adminMarketSchema.parse({ ...admin, priceProtectionTicks }).priceProtectionTicks).toBe(
-        priceProtectionTicks,
-      );
+      expect(
+        adminMarketSchema.parse({ ...adminMarket, priceProtectionTicks }).priceProtectionTicks,
+      ).toBe(priceProtectionTicks);
     }
     for (const priceProtectionTicks of [0, 99, 1.5, '5', undefined]) {
       expect(
-        adminMarketSchema.safeParse({ ...admin, priceProtectionTicks }).success,
+        adminMarketSchema.safeParse({ ...adminMarket, priceProtectionTicks }).success,
         String(priceProtectionTicks),
       ).toBe(false);
     }
-    expect(marketSchema.parse(admin)).not.toHaveProperty('priceProtectionTicks');
+    expect(marketSchema.parse(adminMarket)).not.toHaveProperty('priceProtectionTicks');
     expect(adminMarketSchema.safeParse(market).success).toBe(false);
-    // No LMSR state on the admin shape either (#125).
+    // A step is one of SETTLEMENT_STEPS.
+    const [step] = adminMarket.settlementSteps;
     expect(
-      adminMarketSchema.parse({ ...admin, qYes: '0.0000000000', reserveCoin: '69315' }),
-    ).not.toHaveProperty('reserveCoin');
-    // The M5 dispute stage is gone (ADR-0046): not its deadline on the public shape (#175's is
-    // `disputeDeadline`), nor its counts on the admin one; a step is one of SETTLEMENT_STEPS.
-    expect(marketSchema.parse({ ...market, disputeUntil: at })).not.toHaveProperty('disputeUntil');
-    expect(adminMarketSchema.parse(admin)).not.toHaveProperty('disputeCounts');
-    const [step] = admin.settlementSteps;
-    expect(
-      adminMarketSchema.safeParse({ ...admin, settlementSteps: [{ ...step, step: 'score' }] })
+      adminMarketSchema.safeParse({ ...adminMarket, settlementSteps: [{ ...step, step: 'score' }] })
         .success,
     ).toBe(false);
   });
@@ -638,25 +646,7 @@ describe('read DTOs', () => {
   });
 
   it('carry the rule items on the detail and none of them on a card (#23)', () => {
-    // The single rules text and the free-text source are gone, stripped like any unknown key.
-    const parsed = marketSchema.parse({ ...market, rules: '종가 기준', resolutionSource: 'KRX' });
-    expect(parsed).toEqual(market);
-    expect(parsed).not.toHaveProperty('rules');
-    expect(parsed).not.toHaveProperty('resolutionSource');
-    // A market opened before #23: every item blank.
-    const older = {
-      ...market,
-      description: null,
-      yesCondition: '',
-      noCondition: '',
-      eventDeadline: null,
-      primarySource: null,
-      fallbackSources: [],
-      fallbackCondition: '',
-      longDelayDays: null,
-      delayHandling: '',
-    };
-    expect(marketSchema.parse(older)).toEqual(older);
+    expect(marketSchema.parse(market)).toEqual(market);
     const { yesCondition: _yes, ...withoutYes } = market;
     expect(marketSchema.safeParse(withoutYes).success).toBe(false);
     const card = marketSummarySchema.parse(market);
@@ -666,15 +656,15 @@ describe('read DTOs', () => {
   });
 
   it('carry the times and the time zone on the detail and two on a card (#22, #61)', () => {
-    // The close and the scheduled open are the summary's too; the three others are the detail's,
-    // each null while not filled in.
+    // The close and the scheduled open are the summary's too; the three others are the detail's.
     expect(TIME_ITEMS.filter((item) => item in marketSchema.shape)).toEqual([...TIME_ITEMS]);
     const card = marketSummarySchema.parse(market);
     expect(TIME_ITEMS.filter((item) => item in card)).toEqual(['scheduledOpenAt', 'closeAt']);
     // One definition: the card's scheduled open is the detail's (ADR-0135 A3).
     expect(marketSummarySchema.shape.scheduledOpenAt).toBe(marketSchema.shape.scheduledOpenAt);
-    expect(marketSummarySchema.parse({ ...summary, scheduledOpenAt: null }).scheduledOpenAt).toBe(
-      null,
+    // Null on a draft alone, which only the admin's reads serve.
+    expect(marketSummarySchema.safeParse({ ...summary, scheduledOpenAt: null }).success).toBe(
+      false,
     );
     expect(marketSummarySchema.parse({ ...summary, status: 'scheduled' }).scheduledOpenAt).toBe(
       '2026-09-01T00:00:00.000Z',
@@ -684,15 +674,10 @@ describe('read DTOs', () => {
     ).toBe(false);
     const { scheduledOpenAt: _open, ...withoutOpen } = summary;
     expect(marketSummarySchema.safeParse(withoutOpen).success).toBe(false);
-    // A market opened before #22: every new time null, the zone too.
-    const older = {
-      ...market,
-      scheduledOpenAt: null,
-      scheduledAnnouncementAt: null,
-      scheduledJudgementAt: null,
-      judgementTimeZone: null,
-    };
-    expect(marketSchema.parse(older)).toEqual(older);
+    // 발표 예정 '없음' is null on any market, the others on a draft alone.
+    expect(
+      marketSchema.parse({ ...market, scheduledAnnouncementAt: null }).scheduledAnnouncementAt,
+    ).toBeNull();
     const { scheduledJudgementAt: _judgement, ...withoutJudgement } = market;
     expect(marketSchema.safeParse(withoutJudgement).success).toBe(false);
     // An instant before the storage bound is no market's (ADR-0097); a read zone is not checked.
@@ -757,7 +742,7 @@ describe('read DTOs', () => {
   });
 
   it('carry the current rule version and every version on the detail, nobody on them (#80)', () => {
-    // Before the open, and on a market opened before #80 (D4): no version, an empty history.
+    // Before the open: no version, an empty history.
     const unversioned = { ...market, ruleVersion: null, ruleVersions: [] };
     expect(marketSchema.parse(unversioned)).toEqual(unversioned);
     // A supplement made v2: the newest first, with the items it changed and its reason.
@@ -883,7 +868,7 @@ describe('read DTOs', () => {
       priceProtectionTicks: null,
       review: {
         pending: null,
-        contentVersion: { version: 1, changedItems: [], by: null, at: null },
+        contentVersion: { version: 1, changedItems: [], by: null, at },
         createdBy: { id: 'admin-1', nickname: '운영자1' },
         editors: [],
         sameCondition: [],
@@ -892,8 +877,7 @@ describe('read DTOs', () => {
       },
       ruleVersions: [],
       supplement: { pending: null, log: [] },
-      pause: { history: [], pending: null, log: [] },
-      cancel: { pending: null, log: [] },
+      pause: { history: [] },
       judgement: {
         current: null,
         history: [],
@@ -923,7 +907,7 @@ describe('read DTOs', () => {
   });
 
   it('describe a price series by the stride and the window the server served', () => {
-    const point = { fillId: '7', quantity: 3, ts: at, pYesBp: 5250, trigger: 'trade' };
+    const point = { fillId: '7', quantity: 3, ts: at, pYesBp: 5250 };
     const series = {
       resolution: '1h',
       bucketSeconds: 3_600,
@@ -1176,7 +1160,7 @@ describe('own order and fill DTOs (#119)', () => {
 describe('the public fill (#121)', () => {
   // A `fills` row as @buddha/db reads it: owners, orders, account types and the direction too.
   const row = {
-    id: 12,
+    id: '12',
     marketId,
     kind: 'trade' as const,
     incomingOrderId: marketId,
@@ -1210,7 +1194,7 @@ describe('the public fill (#121)', () => {
       ['amountCoin', 'createdAt', 'id', 'outcome', 'priceCoin', 'qty', 'yesPriceCoin'].sort(),
     );
     expect(fillSchema.parse(made)).toEqual(made);
-    expect(publicFill({ ...row, id: 9007199254740993n }).id).toBe('9007199254740993');
+    expect(publicFill({ ...row, id: '9007199254740993' }).id).toBe('9007199254740993');
   });
 
   it('strips a taker direction, an order, an owner or a type from a parsed fill', () => {
@@ -1410,10 +1394,6 @@ describe('createMarketBodySchema', () => {
       slug: 'kospi-3000',
     });
     expect(full.slug).toBe('kospi-3000');
-    // No initial probability or liquidity any more (#125): a market is created without them.
-    expect(
-      createMarketBodySchema.parse({ ...body, initialProbBp: 5000, liquidityB: 1000 }),
-    ).toEqual({ ...body, title: '2026년 안에 코스피 3000?' });
   });
 
   it("takes the fields in the form's order, the version items among them (#80)", () => {
@@ -1542,11 +1522,8 @@ describe('updateMarketBodySchema', () => {
       yesCondition: '새 조건',
       ...account,
     });
-    // The AMM inputs are stripped, so a patch of only them is an empty patch.
-    expect(
-      updateMarketBodySchema.safeParse({ liquidityB: 500, initialProbBp: 3000, ...account })
-        .success,
-    ).toBe(false);
+    // An unknown key is stripped, so a patch of only one is an empty patch.
+    expect(updateMarketBodySchema.safeParse({ unknown: 500, ...account }).success).toBe(false);
     expect(updateMarketBodySchema.parse({ description: null, imageUrl: null, ...account })).toEqual(
       { description: null, imageUrl: null, ...account },
     );
@@ -1598,14 +1575,6 @@ describe('the rule items of the create and update bodies (#23)', () => {
       ...trimmed,
       ...account,
     });
-    // The old fields are gone: stripped like any unknown key.
-    const old = createMarketBodySchema.parse({
-      ...body,
-      rules: '종가 기준',
-      resolutionSource: 'KRX',
-    });
-    expect(old).not.toHaveProperty('rules');
-    expect(old).not.toHaveProperty('resolutionSource');
   });
 
   it('clears a nullable item with null and replaces the fallbacks as a whole', () => {
@@ -1807,7 +1776,7 @@ describe('the time items of the create and update bodies (#22)', () => {
         ).toBe(true);
       }
       // Year 0000 (Postgres refuses it) and any year below 100 (read back as another), ADR-0097:
-      // a close too, which before #22 only the future check refused.
+      // a close too.
       for (const value of ['0000-12-31T15:00:00Z', '0099-12-31T23:59:59.999Z']) {
         for (const parsed of [
           createMarketBodySchema.safeParse({ ...body, [field]: value }),

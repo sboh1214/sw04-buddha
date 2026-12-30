@@ -1,7 +1,7 @@
 /**
  * A CANCELLED market is left alone by every market job (#20, ADR-0117; ADR-0107 결정 5 '#20
  * CANCELLED 시장의 결과 유형': result type empty, no judgement, 판정 이의 or payout). One market per
- * path into CANCELLED — the close of a market nobody traded on, an approved early close of one, and
+ * path into CANCELLED — the close of a market nobody traded on, an early close of one, and
  * an operator's cancel of a SCHEDULED market whose scheduled open has passed — then each per-minute
  * scan and each per-market job a stale delayed job or a script would run: the open finds it not
  * SCHEDULED (a cancelled market never opens), the close not OPEN or PAUSED (no closed → cancelled
@@ -80,7 +80,7 @@ describe.skipIf(!hasTestDb())('a CANCELLED market and the market jobs (#20, inte
     // The close of a market nobody traded on (the worker's own job).
     const closed = await createMarket(t.db, { closeAt: new Date(Date.now() - MINUTE_MS) });
     expect(await closeMarket(t.db, closed.id, publish)).toMatchObject({ outcome: 'cancelled' });
-    // An approved early close with no fill (the approver's).
+    // An early close with no fill (the admin's).
     const early = await createMarket(t.db);
     expect((await closeMarketEarly(t.db, early.id, { humanFill: false })).market.status).toBe(
       'cancelled',

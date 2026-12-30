@@ -45,26 +45,16 @@ const done = {
   transfer: copy.adminDraftReviewTransferDone,
 } satisfies Record<ChangeDraftReviewerBody['action'], string>;
 
-export function DraftReviewMarker({ runId, marketId }: { runId: string; marketId: string }) {
+export function DraftReviewMarker({ marketId }: { marketId: string }) {
   const operator = useDraftReviewOperator();
   if (!operator) return null;
-  return (
-    <Reviewer key={`${operator}:${runId}`} runId={runId} marketId={marketId} operator={operator} />
-  );
+  return <Reviewer key={`${operator}:${marketId}`} marketId={marketId} operator={operator} />;
 }
 
 /** The marker coordinates work only. The review and the publication
  * assignment continue to use their own checks and their own endpoints. */
-function Reviewer({
-  runId,
-  marketId,
-  operator,
-}: {
-  runId: string;
-  marketId: string;
-  operator: string;
-}) {
-  const read = useDraftReviewer({ operator, runId, marketId });
+function Reviewer({ marketId, operator }: { marketId: string; operator: string }) {
+  const read = useDraftReviewer({ operator, marketId });
   const operatorId = useOperatorId();
   const client = useQueryClient();
   const sessionChanged = useSessionChanged();
@@ -74,13 +64,13 @@ function Reviewer({
     mutationFn: async (body: ChangeDraftReviewerBody): Promise<DraftReview> =>
       unwrap(
         await api.PUT('/api/v1/admin/draft-reviews/{id}', {
-          params: { path: { id: runId } },
+          params: { path: { id: marketId } },
           body,
         }),
       ).data,
     onSuccess: async (updated, body) => {
       setDialog(null);
-      const key = draftReviewerKey(operator, runId);
+      const key = draftReviewerKey(operator, marketId);
       await client.cancelQueries({ queryKey: key, exact: true });
       if (client.getQueryData<Me>(ME_QUERY_KEY)?.id !== operator) return;
       client.setQueryData<DraftReview>(key, (old) =>
@@ -102,7 +92,7 @@ function Reviewer({
     },
   });
   if (read.isPending) return <Skeleton height="16" />;
-  if (read.isError || read.data.marketId !== marketId || read.data.runId !== runId) {
+  if (read.isError || read.data.marketId !== marketId) {
     if (dialog) setDialog(null);
     return (
       <HStack flexWrap="wrap" gap="2" data-testid="draft-review-unavailable">

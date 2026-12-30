@@ -20,9 +20,11 @@ import {
   createOrder,
   createStartGrant,
   createUser,
+  decideMarketMakerSettings,
   fundMarketMakerFunds,
   ledgerAccountBalance,
   openOrderIntake,
+  setSupplyCapStandards,
 } from '@buddha/db/test';
 import {
   fillSchema,
@@ -72,6 +74,8 @@ describe.skipIf(!hasTestInfra)('order risk publication and privacy (integration,
     await completeOnboarding(t.db, { userId: buyer.id });
     await createStartGrant(t.db, { userId: buyer.id, amountCoin: START_COIN });
     await openOrderIntake(t.db, { adminId });
+    await decideMarketMakerSettings(t.db, adminId);
+    await setSupplyCapStandards(t.db, { adminId, increase: 20, decrease: 100 });
   });
 
   /** Explicit initial test configuration, never a release default or an after-open edit. */
@@ -92,7 +96,6 @@ describe.skipIf(!hasTestInfra)('order risk publication and privacy (integration,
           budgetCoin: 1_000n,
           maxLossCoin: 100n,
           b: 100,
-          levels: 3,
           quantity: 10,
           safetyTicks: 1,
         },
@@ -108,6 +111,7 @@ describe.skipIf(!hasTestInfra)('order risk publication and privacy (integration,
         .set({
           status: 'open',
           openAt: await clockTimestamp(tx),
+          ruleVersion: 1,
           openedLiquidityVersion: config.version,
         })
         .where(eq(schema.markets.id, draft.id));
@@ -117,8 +121,8 @@ describe.skipIf(!hasTestInfra)('order risk publication and privacy (integration,
   }
   type RiskMarket = Awaited<ReturnType<typeof riskMarket>>;
 
-  /** Asset-backed reservations predating the risk gate: bypass admission, never asset locks. */
-  async function legacyBid(market: RiskMarket, price: number) {
+  /** An asset-backed quote larger than the risk gate admits: bypasses admission, never the locks. */
+  async function oversizedBid(market: RiskMarket, price: number) {
     return t.db.transaction(async (tx) => {
       await lockMarket(tx, market.id);
       const locked = await lockForOrder(tx, {
@@ -126,7 +130,7 @@ describe.skipIf(!hasTestInfra)('order risk publication and privacy (integration,
         ownerId: market.mm,
         lock: { kind: 'coin', amountCoin: BigInt(price) * 10n },
       });
-      if (!locked.locked) throw new Error(`legacy bid lock refused: ${locked.reason}`);
+      if (!locked.locked) throw new Error(`bid lock refused: ${locked.reason}`);
       return createOrder(tx as unknown as Db, {
         marketId: market.id,
         userId: market.mm,
@@ -140,8 +144,8 @@ describe.skipIf(!hasTestInfra)('order risk publication and privacy (integration,
 
   async function overreserved() {
     const market = await riskMarket();
-    const zero = await legacyBid(market, 50);
-    const capped = await legacyBid(market, 40);
+    const zero = await oversizedBid(market, 50);
+    const capped = await oversizedBid(market, 40);
     return { market, zero, capped };
   }
 

@@ -48,7 +48,7 @@ export const helmetOptions: FastifyHelmetOptions = {
    */
   hsts: { maxAge: 63_072_000, includeSubDomains: true, preload: false },
   /**
-   * `DENY`, not helmet's `SAMEORIGIN`. It is the legacy twin of the CSP above, and leaving the
+   * `DENY`, not helmet's `SAMEORIGIN`. It is the older twin of the CSP above, and leaving the
    * two disagreeing — `frame-ancestors 'none'` beside `X-Frame-Options: SAMEORIGIN` — means a
    * browser that reads only one of them gets a different answer from the one that reads both.
    */

@@ -10,7 +10,7 @@ import {
   type ReconciliationFinding,
   type ReconciliationSource,
 } from '@buddha/shared';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { isHumanAccountSql, isHumanAccountTypeSql } from './account-types.js';
 import type { Db } from './client.js';
 import { checkMarketSettlementBooks } from './market-settlement.js';
@@ -55,7 +55,7 @@ export interface ReconciliationRun {
    * event's id and the run's instant. Null for every run that paused nothing (a pass, a market not
    * OPEN, an account or supply run). The transaction owner passes it to
    * `deliverReconciliationNotices` (market-notifications.ts) last in its transaction; a caller that
-   * cannot pause (a recovery, a pause decision's request) asserts it is null after its pass check.
+   * cannot pause (a recovery, a pause's end) asserts it is null after its pass check.
    * Never part of a response: who was told is nobody's to read (ADR-0064).
    */
   systemPause: ReconciliationSystemPause | null;
@@ -82,15 +82,6 @@ export async function activeReconciliationHold(reader: Reader, targetKey: string
       and(eq(reconciliationHolds.targetKey, targetKey), isNull(reconciliationHolds.recoveredAt)),
     );
   return hold ?? null;
-}
-export async function latestReconciliationResult(reader: Reader, targetKey: string) {
-  const [result] = await reader
-    .select()
-    .from(reconciliationResults)
-    .where(eq(reconciliationResults.targetKey, targetKey))
-    .orderBy(desc(reconciliationResults.id))
-    .limit(1);
-  return result ?? null;
 }
 
 /** Account-only lock, never followed by a market lock. The intake rechecks its hold after this. */
@@ -230,11 +221,14 @@ async function saveResult(
   return result;
 }
 
-/** Failure persistence is separate from passing observations. A legacy pause is imported lazily. */
+/**
+ * The target's hold: opened or renewed by a failure, never ended by a pass. A ledger-failure pause
+ * that no recovery ended (`pauseId`) needs one too, whatever this result says.
+ */
 async function keepHold(
   tx: Tx,
   result: ReconciliationResultRow,
-  legacyPauseId: string | null = null,
+  pauseId: string | null = null,
 ): Promise<ReconciliationHoldRow | null> {
   let hold: ReconciliationHoldRow | null | undefined = await activeReconciliationHold(
     tx,
@@ -242,7 +236,7 @@ async function keepHold(
   );
   const scope = result.scope === 'market' ? 'market' : 'account';
   if (result.scope === 'supply' || (scope === 'account' && result.userId === null)) return null;
-  if (!hold && (!result.passed || legacyPauseId !== null)) {
+  if (!hold && (!result.passed || pauseId !== null)) {
     [hold] = await tx
       .insert(reconciliationHolds)
       .values({
@@ -251,7 +245,7 @@ async function keepHold(
         marketId: result.marketId,
         userId: result.userId,
         failureResultId: result.passed ? null : result.id,
-        legacyPauseId,
+        pauseId,
         startedAt: result.checkedAt,
       })
       .returning();
@@ -578,7 +572,6 @@ async function checkTradingBatch(tx: Tx, ids: string[], actorId: string, autoPau
         duplicateStrategy: null,
         duplicatePayout: null,
         assets: [],
-        baseline: [],
       };
     }
     rows.push({ ...audit, passed: true });
@@ -607,7 +600,7 @@ export async function runMarketReconciliation(
   const watchOnly = audit.findings.length === 0 && observation.blocking.length > 0;
   audit.findings.push(...observation.blocking);
   const result = await saveResult(tx, audit);
-  const [legacy] = await tx
+  const [unrecovered] = await tx
     .select({ id: marketPauses.id })
     .from(marketPauses)
     .where(
@@ -615,14 +608,14 @@ export async function runMarketReconciliation(
         eq(marketPauses.marketId, marketId),
         eq(marketPauses.reason, 'ledger_failure'),
         sql`(${marketPauses.endedAt} IS NULL OR ${marketPauses.endKind}='closed_at_close')`,
-        sql`NOT EXISTS (SELECT 1 FROM ${reconciliationRecoveries} r WHERE r.legacy_pause_id=${marketPauses.id})`,
+        sql`NOT EXISTS (SELECT 1 FROM ${reconciliationRecoveries} r WHERE r.pause_id=${marketPauses.id})`,
       ),
     )
     .limit(1);
   let hold: ReconciliationHoldRow | null | undefined = await keepHold(
     tx,
     result,
-    legacy?.id ?? null,
+    unrecovered?.id ?? null,
   );
   let statusEvent: MarketStatusEvent | null = null;
   let systemPause: ReconciliationSystemPause | null = null;
@@ -635,7 +628,7 @@ export async function runMarketReconciliation(
       type: 'paused',
       actorId: null,
       at,
-      payload: { pauseId, reason: 'ledger_failure', resultPublishedAt: null, notePublic: true },
+      payload: { pauseId, reason: 'ledger_failure', resultPublishedAt: null },
     });
     await tx.insert(marketPauses).values({
       id: pauseId,
@@ -648,10 +641,10 @@ export async function runMarketReconciliation(
       resultPublishedAt: null,
     });
     // Bind the system pause too, so a scheduled close before approval can later be recovered.
-    if (hold && !hold.legacyPauseId) {
+    if (hold && !hold.pauseId) {
       [hold] = await tx
         .update(reconciliationHolds)
-        .set({ legacyPauseId: pauseId })
+        .set({ pauseId })
         .where(eq(reconciliationHolds.id, hold.id))
         .returning();
     }
@@ -813,9 +806,6 @@ export async function selectDueMarketReconciliationIds(
         WHERE o.market_id=m.id AND o.status IN ('open','partially_filled')
           AND (m.status='settled' OR (NOT ${isHumanAccountSql(sql`o.user_id`)}
             AND NOT EXISTS(SELECT 1 FROM ledger_accounts a WHERE a.market_id=m.id AND a.kind='market_maker_funds'))))
-      -- Revisit each pre-0124 audit once, even before the first position
-      -- revision. An explicit JSON null means this market was checked.
-      OR NOT (r.facts ? 'positionRevision')
       OR p.revision::text IS DISTINCT FROM r.facts->>'positionRevision'
       OR ${makerWatchDueSql(sql`m.id`, sql`r.facts`)}
     ORDER BY r.checked_at ASC NULLS FIRST,m.id LIMIT ${limit}`);

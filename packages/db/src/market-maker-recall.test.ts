@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { RECONCILIATION_AUTO_PAUSE_SETTING } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -12,7 +11,6 @@ import { runMarketReconciliation, runSupplyReconciliation } from './reconciliati
 import {
   adminAlerts,
   adminAlertDeliveries,
-  makerWatchBaseline,
   balances,
   ledgerEntries,
   marketMakerRecalls,
@@ -40,7 +38,7 @@ import {
   ledgerAccountBalance,
   ledgerSupply,
   mintTestPairs,
-  recordLegacyMarketMakerCapitalForTest,
+  recordUnboundMarketMakerCapitalForTest,
   withLedgerGuardsOff,
 } from './test/ledger.js';
 import { createOrder, closeTestMarket, passMarketClose } from './test/orders.js';
@@ -65,7 +63,7 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     t.db.transaction((tx) => runMarketReconciliation(tx, marketId, { source: 'manual' }));
   const transfers = () =>
     t.db.select().from(ledgerEntries).where(eq(ledgerEntries.type, 'BOT_RECALL'));
-  async function legacyTerminal(status: 'settled' | 'cancelled' = 'cancelled', amount = 1_000n) {
+  async function terminal(status: 'settled' | 'cancelled' = 'cancelled', amount = 1_000n) {
     const market = await createMarket(t.db, {
       status,
       ...(status === 'settled' ? { resolvedResult: 'YES' as const } : {}),
@@ -231,7 +229,7 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     expect(await t.db.select().from(marketMakerRecalls)).toEqual([]);
   });
   it('preserves held terminal funds and does not release hold after a passing audit', async () => {
-    const { market } = await legacyTerminal();
+    const { market } = await terminal();
     const funds = (await findLedgerAccount(t.db, fundsRef(market.id)))!;
     await damageActualCoinForTest(funds.id, -1n);
     const broken = await audit(market.id);
@@ -244,7 +242,7 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     expect(await t.db.select().from(reconciliationHolds)).toHaveLength(1);
     expect(await transfers()).toEqual([]);
   });
-  it('also waits for recovery of a legacy ledger pause that ended at the automatic close', async () => {
+  it('also waits for recovery of a ledger pause that ended at the automatic close', async () => {
     const { market } = await createOpenedMarket(t.db);
     await createMarketPause(t.db, { marketId: market.id, reason: 'ledger_failure' });
     await passMarketClose(t.db, market.id);
@@ -258,7 +256,7 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
   it.each(['funds', 'treasury'] as const)(
     'refuses a missing %s balance instead of assuming zero',
     async (kind) => {
-      const { market } = await legacyTerminal();
+      const { market } = await terminal();
       const account = (await findLedgerAccount(
         t.db,
         kind === 'funds' ? fundsRef(market.id) : { kind: 'treasury' },
@@ -276,7 +274,7 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
   it.each(['funds', 'treasury'] as const)(
     'checks actual ledger chain and sum for %s, not just matching mirrors',
     async (kind) => {
-      const { market } = await legacyTerminal();
+      const { market } = await terminal();
       const account = (await findLedgerAccount(
         t.db,
         kind === 'funds' ? fundsRef(market.id) : { kind: 'treasury' },
@@ -295,11 +293,11 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     },
   );
   it('does not hide unexpected live orders, contracts or collateral behind terminal status', async () => {
-    const { market, owner } = await legacyTerminal();
+    const { market, owner } = await terminal('settled');
     await createOrder(t.db, { marketId: market.id, userId: owner, qty: 1, limitPriceCoin: 50 });
     expect(await run(market.id)).toEqual({ outcome: 'unavailable', reason: 'books_inconsistent' });
     expect(await transfers()).toEqual([]);
-    const other = await legacyTerminal();
+    const other = await terminal();
     await createPosition(t.db, {
       marketId: other.market.id,
       userId: other.owner,
@@ -313,7 +311,7 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     });
   });
   it('rolls back the transfer and completion together and then retries once', async () => {
-    const { market } = await legacyTerminal();
+    const { market } = await terminal();
     const before = await t.db.select().from(balances);
     await expect(
       t.db.transaction(async (tx) => {
@@ -376,8 +374,8 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     expect(await t.db.select().from(reconciliationHolds)).toEqual([]);
   });
   it('serializes same-market retries and different markets sharing the treasury', async () => {
-    const a = await legacyTerminal();
-    const b = await legacyTerminal();
+    const a = await terminal();
+    const b = await terminal();
     const supply = await ledgerSupply(t.db);
     let release!: () => void;
     let locked!: () => void;
@@ -410,7 +408,7 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     expect(await ledgerSupply(t.db)).toEqual(supply);
   });
   it('rejects a new raw recall without its completion and leaves every balance unchanged', async () => {
-    const { market } = await legacyTerminal();
+    const { market } = await terminal();
     const before = await t.db.select().from(balances);
     await expect(
       t.db.transaction((tx) =>
@@ -437,7 +435,7 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
   ])(
     'rejects a partial/false raw completion $transferred/$claimed/$status atomically',
     async ({ transferred, claimed, status }) => {
-      const { market } = await legacyTerminal();
+      const { market } = await terminal();
       const funds = (await findLedgerAccount(t.db, fundsRef(market.id)))!;
       const before = await t.db.select().from(balances);
       await expect(
@@ -476,9 +474,9 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     },
   );
   it('cannot retroactively bind an old full ledger return to a new completion', async () => {
-    const { market } = await legacyTerminal();
+    const { market } = await terminal();
     const funds = (await findLedgerAccount(t.db, fundsRef(market.id)))!;
-    const old = await recordLegacyMarketMakerCapitalForTest({
+    const old = await recordUnboundMarketMakerCapitalForTest({
       type: 'BOT_RECALL',
       amountCoin: 1_000n,
       from: fundsRef(market.id),
@@ -505,9 +503,9 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     ).rejects.toThrow();
     expect(await t.db.select().from(marketMakerRecalls)).toEqual([]);
   });
-  it('refuses SETTLED with no final result or with incomplete preserved settlement claims', async () => {
-    const { market } = await legacyTerminal('settled');
-    await t.db.update(markets).set({ resolvedResult: null }).where(eq(markets.id, market.id));
+  it('refuses SETTLED with no final judgement or with incomplete preserved settlement claims', async () => {
+    const { market } = await terminal('settled');
+    await t.db.update(markets).set({ judgementVersion: 2 }).where(eq(markets.id, market.id));
     expect(await run(market.id)).toEqual({ outcome: 'unavailable', reason: 'books_inconsistent' });
     const other = await settled('YES');
     await withLedgerGuardsOff(async (client) => {
@@ -522,7 +520,7 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     expect(await transfers()).toEqual([]);
   });
   it('waits if the existing treasury has no Coin capacity instead of dropping or burning the return', async () => {
-    const { market } = await legacyTerminal();
+    const { market } = await terminal();
     await fundTestTreasury(t.db, 1_000_000_000_000_000n);
     const before = await t.db.select().from(balances);
     expect(await run(market.id)).toEqual({ outcome: 'unavailable', reason: 'treasury_capacity' });
@@ -530,7 +528,7 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     expect(await transfers()).toEqual([]);
   });
   it('keeps completions immutable and detects owner-injected funds after completion without paying twice', async () => {
-    const { market } = await legacyTerminal();
+    const { market } = await terminal();
     await run(market.id);
     await expect(
       t.db
@@ -548,7 +546,7 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
       status: 'test',
       value: true,
     });
-    await fundMarketMakerFunds(t.db, market.id, 10n); // explicit legacy/owner incident helper
+    await fundMarketMakerFunds(t.db, market.id, 10n); // explicit owner incident helper
     expect(await run(market.id)).toEqual({ outcome: 'unavailable', reason: 'recall_inconsistent' });
     const observed = await audit(market.id);
     expect(observed.result.findings).toContainEqual(
@@ -562,31 +560,9 @@ describe.skipIf(!hasTestDb())('terminal market maker recall (#181)', () => {
     ).toMatchObject([{ params: { cause: 'asset_mismatch', automaticPause: false } }]);
     expect((await t.db.select().from(adminAlertDeliveries)).length).toBeGreaterThan(0);
   });
-  it('baselines funds already remaining after a completed recall and alerts on the next change', async () => {
-    const { market } = await legacyTerminal();
-    await run(market.id);
-    await fundMarketMakerFunds(t.db, market.id, 10n);
-    const baseline = readFileSync(
-      new URL('../drizzle/0124_maker_watch.sql', import.meta.url),
-      'utf8',
-    )
-      .split('--> statement-breakpoint')
-      .find((s) => s.includes('INSERT INTO maker_watch_baseline'))!;
-    await t.asOwner(baseline);
-    expect(await t.db.select().from(makerWatchBaseline)).toMatchObject([
-      { marketId: market.id, code: 'market_maker_recall', detail: 'recall:remaining', delta: '10' },
-    ]);
-    expect((await audit(market.id)).result.passed).toBe(false);
-    const alerts = () =>
-      t.db.select().from(adminAlerts).where(eq(adminAlerts.type, 'reconciliation_watch'));
-    expect(await alerts()).toEqual([]);
-    await fundMarketMakerFunds(t.db, market.id, 1n);
-    await audit(market.id);
-    expect(await alerts()).toMatchObject([{ params: { cause: 'asset_mismatch' } }]);
-  });
   it('does not invent completion for an old unbound recall and observes it as an audit failure', async () => {
-    const { market } = await legacyTerminal();
-    await recordLegacyMarketMakerCapitalForTest({
+    const { market } = await terminal();
+    await recordUnboundMarketMakerCapitalForTest({
       type: 'BOT_RECALL',
       amountCoin: 10n,
       from: fundsRef(market.id),

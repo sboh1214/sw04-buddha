@@ -526,16 +526,15 @@ describe.skipIf(!hasTestInfra)('admin market judgement delays (integration)', ()
       );
       expect(await delaysOf(otherStatus.id)).toEqual([]);
     }
-    // Not delayed — before the time too: a CLOSED market before its scheduled judgement or with
-    // none (opened before #22), a PROVISIONAL one before its deadline though a dispute holds it,
-    // or past it with nothing holding.
+    // Not delayed — before the time too: a CLOSED market before its scheduled judgement, a
+    // PROVISIONAL one before its deadline though a dispute holds it, or past it with nothing
+    // holding.
     const early = await closed({ closeAt: new Date(Date.now() - HOUR_MS) });
     expect(early.scheduledJudgementAt!.getTime()).toBeGreaterThan(Date.now());
-    const unscheduled = await closed({ scheduledJudgementAt: null });
     const { market: open } = await provisional(new Date(Date.now() - 1_000));
     await held(open);
     const { market: quiet } = await provisional();
-    const notDelayed = [early, unscheduled, open, quiet];
+    const notDelayed = [early, open, quiet];
     for (const notYet of notDelayed) {
       expectRefused(await record(notYet.id, recorder, past), 'status', 'not delayed');
     }

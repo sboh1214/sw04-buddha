@@ -1,6 +1,5 @@
 import {
   NOTIFICATION_SETTING_CATEGORIES,
-  NOTIFICATION_UNREAD_COUNT_CAP,
   type NotificationCategory,
   type NotificationTarget,
   type NotificationTargetKind,
@@ -67,17 +66,17 @@ export const notificationSettingsKey = (accountId: string | undefined) =>
 /**
  * The window of the unread count's and the list's re-read on `user:notification` (53-1, owner
  * answer 53-9: 30 s), leading and trailing (`RoundWindow`, realtime-provider.tsx): a lone signal is
- * read at once, and signals that keep coming — since #134 (ADR-0158), a resting order's every
- * later fill publishes one — are read together at most this long after. The count is on every
- * page beside MY, so its rounds count against every page's request budget: at 30 s, 3 a minute,
- * which lowers the wallet's entry limit from 9 ledger pages to 5 (ADR-0144 결정 6, ADR-0157;
+ * read at once, and signals that keep coming — a resting order's every later fill publishes one
+ * (#134, ADR-0158) — are read together at most this long after. The count is on every page beside
+ * MY, so its rounds count against every page's request budget: at 30 s, 3 a minute, which lowers
+ * the wallet's entry limit from 9 ledger pages to 5 (ADR-0144 결정 6, ADR-0157;
  * use-wallet-budget.test.ts) and /my/history's from 7 loaded pages to 6 (ADR-0148;
  * use-my-history-budget.test.ts).
  */
 export const NOTIFICATION_REFRESH_MS = 30_000;
 
 /** The most the count shows as a number; past it, `99+` (53-11 ①). */
-export const UNREAD_COUNT_SHOWN_MAX = 99;
+const UNREAD_COUNT_SHOWN_MAX = 99;
 
 /**
  * The unread count as the header, the bottom tabs and the 알림 tab show it: nothing at 0, the
@@ -101,9 +100,6 @@ export function unreadNotificationsText(count: number): string | null {
     : `${copy.unreadNotifications} ${String(count)}${copy.unreadNotificationsCount}`;
 }
 
-/** The server's cap, restated where the web relies on it (notifications.test.ts pins the two). */
-export const UNREAD_COUNT_CAP = NOTIFICATION_UNREAD_COUNT_CAP;
-
 /** Each category's name (52-21): 거래 · 시장 · 커뮤니티, and #146's 가격 변동 (146-2, ADR-0183). */
 const CATEGORY_LABELS: Readonly<Record<NotificationCategory, string>> = {
   trade: copy.notificationCategoryTrade,
@@ -112,16 +108,16 @@ const CATEGORY_LABELS: Readonly<Record<NotificationCategory, string>> = {
   price: copy.notificationCategoryPrice,
 };
 
-/** A category's name; undefined for one a newer server sends that this web does not know. */
+/** A category's name; undefined for one this web does not know. */
 export function notificationCategoryLabel(category: NotificationCategory): string | undefined {
   return Object.hasOwn(CATEGORY_LABELS, category) ? CATEGORY_LABELS[category] : undefined;
 }
 
 /**
  * The title of a notification whose type this web does not render (53-11 ④): its category's name
- * and '알림' — '시장 알림' ('알림' alone for a category this web does not know). A type a newer
- * server sends reaches it, and params its definition refuses; a producer's type comes with its
- * renderer (components/notifications — #134's 거래 three, ADR-0158).
+ * and '알림' — '시장 알림' ('알림' alone for a category this web does not know). A type it does not
+ * know reaches it, and params its definition refuses; a producer's type comes with its renderer
+ * (components/notifications — #134's 거래 three, ADR-0158).
  */
 export function notificationFallbackTitle(category: NotificationCategory): string {
   const label = notificationCategoryLabel(category);
@@ -248,7 +244,7 @@ const SETTING_TEXTS: Readonly<Record<NotificationCategory, { label: string; hint
   price: { label: copy.notificationSettingPrice, hint: copy.notificationSettingPriceHint },
 };
 
-/** A category's switch name ('거래 알림'); undefined for one a newer server sends. */
+/** A category's switch name ('거래 알림'); undefined for one this web does not know. */
 export function notificationSettingLabel(category: NotificationCategory): string | undefined {
   return Object.hasOwn(SETTING_TEXTS, category) ? SETTING_TEXTS[category].label : undefined;
 }

@@ -6,8 +6,8 @@ import type { Executor } from './market-item-rules.js';
 export type PauseNotices = ReadonlyMap<string, MarketPauseNotice[]>;
 
 /**
- * One query per detail, shared by both views of the admin response. Only explicitly
- * published updates live here. A legacy pause's note is never a fallback for one.
+ * One query per detail, shared by both views of the admin response. Only the confirmed
+ * notices live here: a pause the reconciliation made has none until an admin adds one.
  * The join key groups episodes internally and is not part of any public notice.
  */
 export async function readPauseNotices(reader: Executor, marketId: string): Promise<PauseNotices> {

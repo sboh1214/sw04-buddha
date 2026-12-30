@@ -13,7 +13,7 @@ describe('current private MM observations', () => {
     const risk = byTestId(html, 'maker-metrics-risk')!.text;
     expect(risk).toContain(copy.marketMakerStageUndecided);
     expect(risk).not.toContain(copy.makerMetricsNormal);
-    expect(risk).not.toContain(copy.makerMetricsStageBasis);
+    expect(risk).not.toContain(copy.makerMetricsPlannedLoss);
     expect(risk).toContain('20.00%');
     expect(risk).toContain('200 Coin');
     expect(byTestId(html, 'maker-metrics-scenario-pnl')?.text).toContain('−200 Coin');
@@ -39,32 +39,59 @@ describe('current private MM observations', () => {
       expect(text).toContain(`${copy.makerMetricsReservedLoss}200 Coin`);
       expect(text).toContain(`${copy.makerMetricsUtilization}20.00%`);
       expect(text).toContain(`${copy.makerMetricsPlannedLoss}350 Coin (70.00%)`);
-      expect(text).toContain(`${copy.makerMetricsStageBasis}${copy.makerMetricsPlannedBasis}`);
       expect(text).toContain(`${copy.makerMetricsStage}${copy.makerMetricsReduce}`);
       expect(byTestId(html, 'maker-metrics-planned-hint')?.text).toBe(copy.makerMetricsPlannedHint);
     }
   });
-  it('distinguishes zero planned loss from a holdings-only stage on a legacy answer', () => {
+  it('shows a planned loss of zero as zero, not as missing', () => {
     if (makerMetrics.risk.kind !== 'ready') throw new Error('Expected ready fixture');
-    const risk = {
-      ...makerMetrics.risk,
-      stage: 'normal' as const,
-      stageStatus: 'ready' as const,
-      worstLossCoin: '0',
-      utilizationBp: '0',
-    };
-    const legacy = renderWithQueries(<MakerRiskFacts risk={risk} compact />);
-    expect(byTestId(legacy, 'maker-metrics-risk')?.text).toContain(
-      `${copy.makerMetricsStageBasis}${copy.makerMetricsHoldingsPnl}`,
+    const html = renderWithQueries(
+      <MakerRiskFacts
+        risk={{
+          ...makerMetrics.risk,
+          stage: 'normal',
+          stageStatus: 'ready',
+          plannedWorstLossCoin: '0',
+        }}
+        compact
+      />,
     );
-    expect(legacy).not.toContain(copy.makerMetricsPlannedLoss);
-    expect(byTestId(legacy, 'maker-metrics-planned-hint')).toBeUndefined();
-    const zero = renderWithQueries(
-      <MakerRiskFacts risk={{ ...risk, plannedWorstLossCoin: '0' }} compact />,
-    );
-    expect(byTestId(zero, 'maker-metrics-risk')?.text).toContain(
+    expect(byTestId(html, 'maker-metrics-risk')?.text).toContain(
       `${copy.makerMetricsPlannedLoss}0 Coin (0.00%)`,
     );
+  });
+  it('shows no stage outside trading, and why there is none while a setting is missing', () => {
+    const { risk } = makerMetrics;
+    if (risk.kind !== 'ready') throw new Error('Expected ready fixture');
+    const text = (stageStatus: typeof risk.stageStatus) =>
+      byTestId(
+        renderWithQueries(
+          <MakerRiskFacts
+            risk={{ ...risk, stage: null, stageStatus, plannedWorstLossCoin: null }}
+          />,
+        ),
+        'maker-metrics-risk',
+      )!.text;
+    expect(text('ready')).not.toContain(copy.makerMetricsStage);
+    expect(text('undecided')).toContain(
+      `${copy.makerMetricsStage}${copy.marketMakerStageUndecided}`,
+    );
+  });
+  it('shows the curve, the best quotes and the last fill on both list and detail', () => {
+    for (const [panel, fill] of [
+      [<MakerMetricsRow key="list" data={makerMetricsRow} />, true],
+      [<MarketMakerMetricsFacts key="detail" data={makerMetrics} />, true],
+      [<MarketMakerMetricsFacts key="none" data={{ ...makerMetrics, lastFill: null }} />, false],
+    ] as const) {
+      const text = byTestId(renderWithQueries(panel), 'maker-metrics-curve')!.text;
+      expect(text).toContain(`${copy.makerMetricsQDiff}-3`);
+      expect(text).toContain(`${copy.makerMetricsReferencePrice}50.75 Coin`);
+      expect(text).toContain(`${copy.makerMetricsPairCollateral}100 Coin`);
+      expect(text).toContain('49 Coin × 12계약 / 99 Coin × 2계약');
+      expect(text).toContain('— / 51 Coin × 3계약');
+      expect(text.includes(copy.makerMetricsNoFill)).toBe(!fill);
+      expect(text.includes('2026. 11. 11.')).toBe(fill);
+    }
   });
   it('shows every bot/human level and exact large quantities without a fixed best-price truncation', () => {
     const html = renderWithQueries(<MarketMakerMetricsFacts data={makerMetrics} />);
@@ -185,12 +212,7 @@ describe('current private MM observations', () => {
     expect(html).toContain('1,000 Coin');
     expect(byTestId(html, 'treasury-availableCoin')?.text).toContain('1,000 Coin');
     expect(html).not.toContain(copy.makerMetricsComplete);
-    // The separate #130 inbox may filter its requests; the overview itself never acts on money.
-    expect(byTagName(html, 'button').map((button) => button.text)).toEqual([
-      copy.makerControlsPending,
-      copy.makerControlsAll,
-    ]);
-    expect(byTestId(html, 'maker-controls-inbox')?.text).toContain(copy.makerControlsHelp);
+    expect(byTagName(html, 'button')).toEqual([]);
   });
   it('preserves missing treasury readings and runtime failure independently from ready risk', () => {
     const overview = renderWithQueries(

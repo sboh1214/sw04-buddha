@@ -16,7 +16,6 @@ export const liquidityCurveBSchema = z
   );
 const ladderShape = {
   b: liquidityCurveBSchema,
-  levels: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   quantity: z.number().int().min(1).max(ORDER_QTY_MAX),
   safetyTicks: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
 };
@@ -25,7 +24,7 @@ const positiveCoinInput = coinAmountInputSchema.refine(
   'must be positive and no greater than MAX_COIN_AMOUNT',
 );
 
-/** Admin-only market terms; no default is inferred for a missing field or an old market. */
+/** Admin-only market terms; no default is inferred for a missing field. */
 export const marketLiquiditySettingsSchema = z
   .object({
     budgetCoin: coinAmountSchema,
@@ -49,29 +48,37 @@ export const marketLiquiditySettingsInputSchema = z
   });
 export type MarketLiquiditySettingsInput = z.infer<typeof marketLiquiditySettingsInputSchema>;
 
-/**
- * 공급 상한 (#411, ADR-0235; M15-D19): a marked version's caps on each side's risk-increasing and
- * risk-decreasing bot supply, in contracts. Null when the version has none.
- */
+/** 공급 상한 (#411, ADR-0235; M15-D19): caps on each side's risk-increasing and risk-decreasing supply. */
 export const marketSupplyCapsSchema = z
   .object({
     increaseQty: z.number().int().min(1).max(ORDER_QTY_MAX),
     decreaseQty: z.number().int().min(1).max(ORDER_QTY_MAX),
   })
   .strict()
-  .nullable()
   .meta({
     id: 'MarketSupplyCaps',
     description:
-      "공급 상한 (#411, ADR-0235): on a version with the 'M15 운영 규칙' 표시, the most risk-decreasing (`decreaseQty`, ending at neutral) and risk-increasing (`increaseQty` — the bot uses at most `quantity` of it, times the ratio at the reduce stage) contracts the bot keeps on each of YES and NO, every price and pending cancel counted, with no 호가 단계 limit. Copied from the two standard values before opening. A subsequent settings version may explicitly replace the pair (#426). Null — today's quote plan — on an unmarked version, one saved while either standard value was 미정, and every version before migration 0099.",
+      '공급 상한 (#411, ADR-0235): the most risk-decreasing (`decreaseQty`, ending at neutral) and risk-increasing (`increaseQty` — the bot uses at most `quantity` of it, times the ratio at the reduce stage) contracts the bot keeps on each of YES and NO, every price and pending cancel counted. A new version takes them from its preset; a settings change on the open market may replace both (#426).',
   });
 export type MarketSupplyCaps = z.infer<typeof marketSupplyCapsSchema>;
 
-/** 시험 공급 상한 (#420, ADR-0269). Frozen independently of the directional pair. */
-export const marketTrialCapSchema = z.number().int().min(1).max(ORDER_QTY_MAX).nullable().meta({
+/** 시험 공급 상한 (#420, ADR-0269). */
+export const marketTrialCapSchema = z.number().int().min(1).max(ORDER_QTY_MAX).meta({
   description:
-    '시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 상한을 정하지 않은 버전이면 null. 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426).',
+    '시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426).',
 });
+
+/** Everything the bot plans with, as a version stores it. Both supply caps change together. */
+export interface MarketLiquidityTerms {
+  budgetCoin: bigint;
+  maxLossCoin: bigint;
+  b: number;
+  quantity: number;
+  safetyTicks: number;
+  supplyIncreaseCap: number;
+  supplyDecreaseCap: number;
+  trialCap: number;
+}
 
 /** A preset identifies a version, never an instruction to follow later edits.
  * Coins stay decimal strings inside immutable JSON snapshots too. */
@@ -107,11 +114,10 @@ export const liquidityPresetValuesSchema = z
     budgetCoin: presetCoin.nullable(),
     maxLossCoin: presetCoin.nullable(),
     b: ladderShape.b.nullable(),
-    levels: ladderShape.levels.nullable(),
     quantity: ladderShape.quantity.nullable(),
     safetyTicks: ladderShape.safetyTicks.nullable(),
-    supplyCaps: marketSupplyCapsSchema,
-    trialCap: marketTrialCapSchema,
+    supplyCaps: marketSupplyCapsSchema.nullable(),
+    trialCap: marketTrialCapSchema.nullable(),
   })
   .meta({ id: 'LiquidityPresetValues' });
 export type LiquidityPresetValues = z.infer<typeof liquidityPresetValuesSchema>;
@@ -154,7 +160,8 @@ export const liquidityPresetNameSchema = z
   .min(1)
   .max(64)
   .refine(
-    // Migration 0125 rejects the same control, format, separator and invisible characters.
+    // `liquidity_preset_guard` rejects the same control, format, separator and invisible
+    // characters.
     (name) =>
       name !== '표준' &&
       !name.includes('  ') &&
@@ -185,8 +192,8 @@ export const changeLiquidityPresetBodySchema = z
   .meta({ id: 'ChangeLiquidityPresetBody' });
 export type ChangeLiquidityPresetBody = z.infer<typeof changeLiquidityPresetBodySchema>;
 
-/** M15-D33. A future allocation is a volume setting here. Only a live
- * increase transfers Coin and needs a second approver. */
+/** M15-D33. The budget of a future allocation is a volume setting here. Only an increase on an
+ * open market transfers Coin. */
 export function liquidityPresetChangedGroup(
   before: LiquidityPresetValues,
   after: LiquidityPresetValues,
@@ -195,7 +202,6 @@ export function liquidityPresetChangedGroup(
   const volume =
     before.budgetCoin !== after.budgetCoin ||
     before.maxLossCoin !== after.maxLossCoin ||
-    before.levels !== after.levels ||
     before.quantity !== after.quantity ||
     before.safetyTicks !== after.safetyTicks ||
     before.trialCap !== after.trialCap ||
@@ -209,11 +215,7 @@ export const marketLiquidityVersionSchema = marketLiquiditySettingsSchema
   .extend({
     marketId: uuidSchema,
     version: z.number().int().positive(),
-    preset: liquidityPresetPinSchema.optional(),
-    m15Rules: z.boolean().meta({
-      description:
-        "'M15 운영 규칙' 표시 (#410, ADR-0232): the version runs M15's per-market and per-quote market maker and realtime rules (`runsM15Rules`). Chosen by an admin with a new version of a draft or a market in review; an OPEN market's control version carries it unchanged. False on every version before migration 0097.",
-    }),
+    preset: liquidityPresetPinSchema,
     supplyCaps: marketSupplyCapsSchema,
     trialCap: marketTrialCapSchema,
     reason: z.string(),
@@ -245,13 +247,6 @@ export const setMarketLiquidityBodySchema = z
      * was in REVIEW never releases an approval given meanwhile. Not read in another status.
      */
     releaseApproval: z.boolean().optional(),
-    /**
-     * The new version's 'M15 운영 규칙' 표시 (#410, ADR-0232): the admin's choice on screen, which
-     * always sends it. Absent, the current version's (unmarked for a first version — today's
-     * rules), so a client that does not know it neither adds nor drops it (I-2). A version that
-     * changes only this is a new version too.
-     */
-    m15Rules: z.boolean().optional(),
     expectedAccountId: expectedAccountIdSchema,
   })
   .strict()
@@ -264,5 +259,7 @@ export const MARKET_LIQUIDITY_REFUSALS = [
   'non_draft',
   'stale',
   'unchanged',
+  /** The preset gives no supply or trial cap: a value of the standard one is 미정. */
+  'caps_undecided',
 ] as const;
 export type MarketLiquidityRefusal = (typeof MARKET_LIQUIDITY_REFUSALS)[number];

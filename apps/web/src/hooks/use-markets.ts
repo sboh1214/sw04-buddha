@@ -14,8 +14,8 @@ import { type Fill, type Market, type OrderBook, api, isApiError, unwrap } from 
 import { settlementPollInterval } from '@/lib/market-admin';
 import {
   type MarketFilters,
-  type MarketSearch,
   type ScheduledListFilters,
+  type SearchFilters,
   homeMarketsKey,
   homeMarketsQuery,
   holdingMarketsKey,
@@ -210,7 +210,7 @@ export function useScheduledMarkets(filters: ScheduledListFilters) {
  * and its own loading state is what says so, where held cards would show the last search's
  * results under the new term.
  */
-export function marketSearchInfiniteQueryOptions(search: MarketSearch) {
+export function marketSearchInfiniteQueryOptions(search: SearchFilters) {
   return {
     queryKey: marketSearchKey(search),
     queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<MarketPage> => {
@@ -226,7 +226,7 @@ export function marketSearchInfiniteQueryOptions(search: MarketSearch) {
   };
 }
 
-export function useMarketSearch(search: MarketSearch) {
+export function useMarketSearch(search: SearchFilters) {
   return useInfiniteQuery(marketSearchInfiniteQueryOptions(search));
 }
 
@@ -349,7 +349,7 @@ export function holdingMarketsQueryOptions(
           await api.GET('/api/v1/markets', { params: { query: { ids: [...marketIds] } }, signal }),
         );
         // Only an answer the cache takes stands as the chunk's read: a cancelled one (a restart,
-        // a resnapshot) would mark it fresh after a newer reason to read it (codex review).
+        // a resnapshot) would mark it fresh after a newer reason to read it.
         if (signal?.aborted !== true) noteHoldingRead(hash, Date.now());
         return { pages: [{ items: data, nextCursor: null }], pageParams: [undefined] };
       } catch (error) {
@@ -373,12 +373,12 @@ export function holdingMarketsQueryOptions(
 
 /**
  * Whether a chunk of held markets is read again when the window regains focus (ADR-0142 결정
- * 2-22, per chunk since #300): when it has no rows or its read failed, and when any of its markets
- * is 거래 마감 or 잠정 결과 — the two statuses whose label moves with time alone ('판정 지연'
- * `readsJudgementDelayed`, '이의 검토 중' `readsDisputeUnderReview`). Any other row's price, time,
- * trade count and status key come with the `GET /me/positions` that focus re-reads anyway, and
- * `markToLiveMarket` takes the later of the two. One request for the chunk however many of its
- * markets are closed. Still subject to `staleTime` — the chunk's own (`holdingChunkStaleTime`).
+ * 2-22, per chunk): when it has no rows or its read failed, and when any of its markets is 거래 마감 or
+ * 잠정 결과 — the two statuses whose label moves with time alone ('판정 지연' `readsJudgementDelayed`, '이의
+ * 검토 중' `readsDisputeUnderReview`). Any other row's price, time, trade count and status key come
+ * with the `GET /me/positions` that focus re-reads anyway, and `markToLiveMarket` takes the later
+ * of the two. One request for the chunk however many of its markets are closed. Still subject to
+ * `staleTime` — the chunk's own (`holdingChunkStaleTime`).
  */
 export function holdingMarketsRefetchOnFocus(query: {
   state: { data: MarketPages | undefined; status: string; fetchFailureCount: number };
@@ -487,25 +487,16 @@ export function scheduleTickRefresh(
  * It delegates to the declaration the admin detail already uses rather than repeating it: the key
  * is SHARED between the two screens, and two declarations of one key mean two query functions, of
  * which whichever observer mounts last owns the fetch (the reason `useLinkedAccounts` lives in
- * use-me.ts). `enabled` defaults to true because a market that reached a public route is public
- * — a draft or one in review is NOT_FOUND there (ADR-0093 decision 1, item 12) — while the admin
- * caller still gates its own (`isPublicMarketStatus`).
+ * use-me.ts). Always on, because a market that reached a public route is public — a draft or one
+ * in review is NOT_FOUND there (ADR-0093 decision 1, item 12) — while the admin caller gates its
+ * own (`isPublicMarketStatus`).
  */
-export function usePublicMarketFills(marketId: string, enabled = true) {
+export function usePublicMarketFills(marketId: string) {
   const queryClient = useQueryClient();
-  const fills = useMarketFillsQuery(marketId, enabled);
-  useEffect(
-    () => (enabled ? scheduleRecentFillsCheck(queryClient, marketId) : undefined),
-    [queryClient, marketId, enabled],
-  );
+  const fills = useMarketFillsQuery(marketId, true);
+  useEffect(() => scheduleRecentFillsCheck(queryClient, marketId), [queryClient, marketId]);
   return fills;
 }
-
-/**
- * The shorter name the market components may import; both resolve to the one declaration above,
- * and it is spelled like the admin hook because it is the admin hook.
- */
-export { usePublicMarketFills as useMarketFills };
 
 /**
  * A gap can leave a hole even when later fills have pushed the list back to
@@ -567,11 +558,3 @@ export function orderBookQueryOptions(marketId: string) {
 export function useOrderBook(marketId: string) {
   return useQuery(orderBookQueryOptions(marketId));
 }
-
-/**
- * Active categories in display order (`GET /categories`) for the header's category row, the
- * home headline and the sub-category sidebar. Public, and
- * re-exported for the same reason the fills are delegated: `CATEGORIES_QUERY_KEY` is one key, so
- * it deserves one query function.
- */
-export { useCategories } from './use-admin-markets';

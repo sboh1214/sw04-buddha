@@ -22,7 +22,7 @@ import { type DraftStorage, POST_DRAFT_TTL_MS } from './post-drafts';
 /** How long a kept input waits: the post drafts' hour (ADR-0135 P5, a code constant). */
 export const ORDER_DRAFT_TTL_MS = POST_DRAFT_TTL_MS;
 
-export const ORDER_DRAFT_PREFIX = 'buddha.orderDraft:';
+const ORDER_DRAFT_PREFIX = 'buddha.orderDraft:';
 
 const ORDER_DRAFT_VERSION = 1;
 

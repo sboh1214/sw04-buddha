@@ -8,7 +8,7 @@ import { hashTargetId } from '@/lib/admin-operations';
  * each read on their own after the market (the market maker panel's 시장 자금 회수 block, #181),
  * so the block may come a moment after the detail.
  */
-export const HASH_SCROLL_WAIT_MS = 15_000;
+const HASH_SCROLL_WAIT_MS = 15_000;
 
 /**
  * Scrolls the element `location.hash` names into view once per mount, as soon as it is drawn after

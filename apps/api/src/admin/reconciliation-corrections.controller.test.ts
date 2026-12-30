@@ -11,7 +11,7 @@ import {
   fundTestTreasury,
   ledgerSupply,
   mintTestPairs,
-  recordLegacyCorrectionForTest,
+  recordUnboundCorrectionForTest,
   withLedgerGuardsOff,
 } from '@buddha/db/test';
 import {
@@ -137,7 +137,11 @@ describe.skipIf(!hasTestInfra)('Coin correction approval and member privacy (int
     await fundTestTreasury(t.db, amountCoin);
   }
 
-  it('restores only the missing 10, preserves the old ledger and supply, and publishes once after commit', async () => {
+  it('restores only the missing 10 for the only admin, preserves the old ledger and supply, and publishes once after commit', async () => {
+    await t.db
+      .update(schema.profiles)
+      .set({ role: 'user' })
+      .where(eq(schema.profiles.userId, approver.id));
     const { detail, candidate, holdId } = await broken();
     expect(candidate).toMatchObject({
       mode: 'restore_actual',
@@ -155,15 +159,6 @@ describe.skipIf(!hasTestInfra)('Coin correction approval and member privacy (int
     const asked = await request(detail);
     expect(await balance()).toMatchObject({ availableCoin: 90n, ledgerCoin: 100n });
     expect((await history()).json<{ data: unknown[] }>().data).toEqual([]);
-    for (const action of ['approve', 'reject']) {
-      const res = await post(decisionPath(detail.result.id, asked.id, action), asker, {
-        reason: '본인 결정',
-      });
-      expect(res.statusCode, res.body).toBe(409);
-      expect(res.json()).toMatchObject({
-        error: { code: 'APPROVAL_NOT_ALLOWED', details: [{ message: 'requester' }] },
-      });
-    }
     const published: UserBalanceEvent[] = [];
     vi.spyOn(t.app.get(MarketPublisher), 'publishUser').mockImplementation(
       async (userId, event) => {
@@ -174,7 +169,7 @@ describe.skipIf(!hasTestInfra)('Coin correction approval and member privacy (int
         published.push(event as UserBalanceEvent);
       },
     );
-    const res = await post(decisionPath(detail.result.id, asked.id), approver, {
+    const res = await post(decisionPath(detail.result.id, asked.id), asker, {
       reason: approvalReason,
     });
     expect(res.statusCode, res.body).toBe(200);
@@ -197,7 +192,13 @@ describe.skipIf(!hasTestInfra)('Coin correction approval and member privacy (int
       carriedCoin: 100n,
     });
     const [record] = await t.db.select().from(schema.reconciliationCorrections);
-    expect(record).toMatchObject({ amountCoin: 10n, ledgerEntryId: null, userReason });
+    expect(record).toMatchObject({
+      amountCoin: 10n,
+      ledgerEntryId: null,
+      userReason,
+      requestedBy: asker.id,
+      approvedBy: asker.id,
+    });
     expect(record!.eventId).toBeGreaterThan(ledgerBefore.at(-1)!.id);
     expect(published).toEqual([
       {
@@ -214,7 +215,7 @@ describe.skipIf(!hasTestInfra)('Coin correction approval and member privacy (int
       .where(eq(schema.reconciliationHolds.id, holdId));
     expect(hold!.recoveredAt).toBeNull();
     expect((await audit()).result.passed).toBe(true);
-    const repeated = await post(decisionPath(detail.result.id, asked.id), approver, {
+    const repeated = await post(decisionPath(detail.result.id, asked.id), asker, {
       reason: approvalReason,
     });
     expect(repeated.statusCode).toBe(409);
@@ -274,56 +275,6 @@ describe.skipIf(!hasTestInfra)('Coin correction approval and member privacy (int
     expect(me.json()).toMatchObject({
       data: { balance: { availableCoin: '100', lockedCoin: '0' } },
     });
-  });
-
-  it('keeps legacy correction ledger rows readable without disclosing their old audit reference or memo', async () => {
-    await fundTreasury(10n);
-    const internalRef = randomUUID();
-    const internalMemo = 'LEGACY_INTERNAL_CORRECTION_MEMO';
-    await recordLegacyCorrectionForTest({
-      amountCoin: 10n,
-      from: { kind: 'treasury' },
-      to: { kind: 'user', userId: member.id },
-      refType: 'audit_failure',
-      refId: internalRef,
-      idempotencyKey: randomUUID(),
-      memo: internalMemo,
-    });
-    const [entry] = await t.db
-      .select()
-      .from(schema.ledgerEntries)
-      .where(eq(schema.ledgerEntries.type, 'RECONCILIATION_CORRECTION'));
-    const response = await t.app.inject({
-      method: 'GET',
-      url: '/api/v1/me/ledger',
-      headers: { cookie: member.cookie },
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(
-      response
-        .json<{ data: Record<string, unknown>[] }>()
-        .data.find((row) => row.id === String(entry!.id)),
-    ).toEqual({
-      id: String(entry!.id),
-      kind: 'RECONCILIATION_CORRECTION',
-      amountCoin: '10',
-      balanceAfterCoin: '110',
-      refType: 'reconciliation_correction',
-      refId: `legacy:${entry!.id}`,
-      memo: null,
-      // A user's correction names no market (#69); a legacy row has no record, so its effect is
-      // the ledger's amount (ADR-0144).
-      marketId: null,
-      marketSlug: null,
-      marketTitle: null,
-      orderId: null,
-      correctionEffect: 'ledger_amount',
-      createdAt: entry!.createdAt.toISOString(),
-    });
-    expect(response.body).not.toContain(internalRef);
-    expect(response.body).not.toContain(internalMemo);
-    expect((await history()).json<{ data: unknown[] }>().data).toEqual([]);
-    expect(await t.db.select().from(schema.reconciliationCorrections)).toHaveLength(0);
   });
 
   it('keeps an unfunded replenishment pending, then accepts the same snapshot after funding and repeated audits', async () => {
@@ -417,7 +368,7 @@ describe.skipIf(!hasTestInfra)('Coin correction approval and member privacy (int
     expect(publish).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects a changed gap without committing approval and still permits rejecting the old request', async () => {
+  it('rejects a changed gap without committing approval and still permits its own admin to reject the old request', async () => {
     const { detail } = await broken();
     const asked = await request(detail);
     await tamper(-1);
@@ -433,7 +384,7 @@ describe.skipIf(!hasTestInfra)('Coin correction approval and member privacy (int
       .from(schema.approvalRequests)
       .where(eq(schema.approvalRequests.id, asked.id));
     expect(pending!.status).toBe('pending');
-    const reject = await post(decisionPath(detail.result.id, asked.id, 'reject'), approver, {
+    const reject = await post(decisionPath(detail.result.id, asked.id, 'reject'), asker, {
       reason: '새 불일치로 재요청',
     });
     expect(reject.statusCode, reject.body).toBe(200);
@@ -456,7 +407,7 @@ describe.skipIf(!hasTestInfra)('Coin correction approval and member privacy (int
       });
       const collateral = { kind: 'market_collateral' as const, marketId: market.id };
       if (mode === 'return_collateral') await fundTreasury(20n);
-      await recordLegacyCorrectionForTest({
+      await recordUnboundCorrectionForTest({
         amountCoin: 20n,
         from: mode === 'fund_collateral' ? collateral : { kind: 'treasury' },
         to: mode === 'fund_collateral' ? { kind: 'treasury' } : collateral,
@@ -530,7 +481,7 @@ describe.skipIf(!hasTestInfra)('Coin correction approval and member privacy (int
     // Two breaks of the market's books: the collateral's, which the correction fixes, and the
     // funds', which it leaves — so the correction's own run fails again.
     const collateral = { kind: 'market_collateral' as const, marketId: market.id };
-    await recordLegacyCorrectionForTest({
+    await recordUnboundCorrectionForTest({
       amountCoin: 20n,
       from: collateral,
       to: { kind: 'treasury' },

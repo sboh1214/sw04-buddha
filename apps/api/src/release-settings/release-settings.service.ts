@@ -5,14 +5,18 @@ import {
   reconcileMakerTimingMarkets,
   MarketMakerControlError,
   getReleaseSetting,
+  readMarketMakerSettings,
   lockAdminRoles,
   invalidateMakerPlans,
+  lockReleaseSettings,
   schema,
   storedReleaseSettingValue,
+  TransactionBusyError,
+  withTransactionRetry,
   type Db,
 } from '@buddha/db';
 import {
-  classifyReleaseSettingChange,
+  awaitsLaunchValue,
   decodeKeyset,
   encodeKeyset,
   isReleaseSettingUnchanged,
@@ -20,44 +24,28 @@ import {
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
   MARKET_MAKER_TIMING_SETTINGS,
-  ORDER_ACCEPTING_SETTING,
-  BOT_ORDER_RENEW_SECONDS_SETTING,
-  RECALC_BATCH_MS_SETTING,
   parseReleaseSettingChange,
-  RELEASE_SETTING_CHANGE_APPROVAL_KIND,
-  RELEASE_SETTING_STAGE_SLOTS,
   RELEASE_SETTING_UNCHANGED_MESSAGE,
   releaseSettingChangePayloadSchema,
-  releaseSettingChangeRequestPayloadSchema,
+  releaseSettingState,
   releaseSettingValueJsonSchema,
-  type ApprovalStatus,
+  sameReleaseSettingJson,
+  type ApplyLaunchValuesBody,
   type ReleaseSetting,
   type ReleaseSettingChange,
-  type ReleaseSettingChangeBasis,
   type ReleaseSettingChangeBody,
   type ReleaseSettingChangePayload,
-  type ReleaseSettingChangeRequest,
-  type ReleaseSettingChangeRequestPayload,
-  type ReleaseSettingChangeRequestWrite,
-  type ReleaseSettingChangeResult,
   type ReleaseSettingDefinition,
   type ReleaseSettingNotAllowedDetails,
   type ReleaseSettingReading,
   type ReleaseSettingsRegistry,
-  type ReleaseSettingStageSlot,
   type ReleaseSettingState,
   type ReleaseSettingStatus,
   type ReleaseSettingValue,
+  type ResumeAllMarketMakersResult,
   type WithoutExpectedAccount,
 } from '@buddha/shared';
-import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
-import {
-  ApprovalService,
-  approvalDecisionRefusal,
-  approvalNotAllowed,
-  type ApprovalRequest,
-} from '../approvals/approval.service.js';
+import { and, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
 import { keysetPredicate } from '../common/keyset.js';
 import { clockTimestamp } from '../infra/db/clock.js';
@@ -70,20 +58,16 @@ import { MarketJobs } from '../jobs/market-jobs.service.js';
 const makerInputs = new Set<string>(MARKET_MAKER_PLAN_SETTINGS.map((d) => d.key));
 
 const makerTimingKeys = new Set<string>(MARKET_MAKER_TIMING_SETTINGS.map((d) => d.key));
-/** Retry the withdrawal in a fresh transaction, before taking role or setting locks. */
-class MakerTimingWithdrawal extends Error {}
+/** Retry the change in a fresh transaction that takes the market locks before role or key locks. */
+class MakerTimingLocks extends Error {}
 
 type TimingLock = Awaited<ReturnType<typeof lockMakerTimingMarkets>>;
 type TimingChange = { rows: Awaited<ReturnType<typeof reconcileMakerTimingMarkets>>; at: Date };
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Reader = Db | Tx;
 
-/** admin_actions.target_type of a release setting's records, and approval_requests' too. */
+/** admin_actions.target_type of a release setting's records. */
 const TARGET_TYPE = 'release_setting';
-
-const { approvalRequests: requests } = schema;
-const requester = alias(schema.profiles, 'release_setting_requester');
-const decider = alias(schema.profiles, 'release_setting_decider');
 
 const settingColumns = {
   key: schema.releaseSettings.key,
@@ -109,29 +93,18 @@ interface StoredState extends ReleaseSettingState {
   updatedAt: Date;
 }
 
-/** What a change record's payload adds to `{key, before, after}` beyond the state. */
-type RecordExtra = Omit<ReleaseSettingChangePayload, 'key' | 'before' | 'after'>;
-
-const ownKind = () =>
-  and(
-    eq(requests.kind, RELEASE_SETTING_CHANGE_APPROVAL_KIND),
-    eq(requests.targetType, TARGET_TYPE),
-  );
-
-/** A stored state as the API answers it: no row reads as undecided with no value. */
-function stateOf(row: ReleaseSettingState | undefined): ReleaseSettingState {
-  return { status: row?.status ?? 'undecided', value: row?.value ?? null };
+/** One item's change: its row under the key's lock, and the state it moves to. */
+interface Change {
+  definition: ReleaseSettingDefinition;
+  current: StoredState | undefined;
+  after: ReleaseSettingState & { value: ReleaseSettingValue | null };
 }
 
-export function releaseSettingNotAllowed(
-  reason: ReleaseSettingNotAllowedDetails['reason'],
-): AppError {
+function releaseSettingNotAllowed(reason: ReleaseSettingNotAllowedDetails['reason']): AppError {
   const messages = {
-    request_pending: 'A change request of this release setting waits for its decision already',
-    stale: 'The release setting does not match the revision under review',
-    requester_ineligible: 'The requester is no longer an admin; reject the request',
+    stale: 'The release setting changed since the revision on screen',
     maker_timing_unavailable:
-      'Unable to cancel and reconcile the affected market maker orders. The timing setting is unchanged.',
+      'Unable to cancel and reconcile the affected market maker orders. No setting was changed.',
     loss_budget_unavailable:
       'The loss assessment is incomplete. The budget is unchanged and the stop remains in effect.',
   } as const satisfies Record<ReleaseSettingNotAllowedDetails['reason'], string>;
@@ -142,43 +115,35 @@ export function releaseSettingNotAllowed(
 }
 
 /**
+ * `ReleaseSetting.revision`: the item's last change, and for the halt ratio also how many times
+ * every bot was stopped (`stops`). A stop of bots already stopped changes no setting, yet an admin
+ * who saw only the one before must not end it.
+ */
+function revisionOf(key: string, updatedAt: Date | undefined, stops: number): string {
+  const changed = updatedAt?.toISOString() ?? 'unset';
+  return key === MARKET_MAKER_HALT_AT_BP_SETTING.key ? `${changed}/${String(stops)}` : changed;
+}
+
+/**
  * Release settings (#170): the registry (what each item is) merged with `release_settings` (its
- * status and value); a registered key with no row is `undecided`. The only writer of that table —
- * every change appends its `release_setting_change` record in the same transaction, at an instant
- * later than the key's previous one, which migration 0020's constraint trigger also demands.
+ * status and value); a registered key with no row is `undecided`, or holds the launch value it has
+ * in force from the start (`releaseSettingState`). The only writer of that table — every change
+ * appends its `release_setting_change` record in the same transaction, at an instant later than
+ * the key's previous one, which the constraint trigger `release_settings_change_recorded` also
+ * demands.
  *
- * Who changes an item is its approval rule's call (#331, ADR-0175; ADR-0171 결정 6, owner answers
- * 331-1…331-7): `classifyReleaseSettingChange` reads it against the row under the key's lock. A
- * one-admin change — a reduction or a stop in the item's direction, an observation value, closing
- * order intake, a status-only move away from 승인됨 — is written at once, whether or not another
- * admin exists (133-27 step 1). A two-admin one — anything else, and every change to 승인됨 — is a
- * `release_setting_change` approval request that another admin approves (written in the same
- * transaction, by the approver) or rejects, or its requester retracts: one waits per key, it is
- * refused when no other admin could decide it (`no_decider`), and its approval is refused when the
- * item changed since (`stale`) or its requester is no longer an open admin (`requester_ineligible`).
- * After any required market locks, every write re-reads the actor's role under the admin-roles lock first, then takes the key's
- * lock — the three risk stages' together, whose combination one change is judged by.
+ * One admin changes any item at once, with a reason, from the revision on screen (`stale`
+ * otherwise). After any required market locks, every write re-reads the actor's role under the
+ * admin-roles lock first, then takes the locks of the keys it changes, in key order.
  */
 @Injectable()
 export class ReleaseSettingsService {
-  /** The key of each risk stage slot (#129) in this registry, for their combination. */
-  private readonly stageKeys: Partial<Record<ReleaseSettingStageSlot, string>>;
-
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(RELEASE_SETTINGS_REGISTRY) private readonly registry: ReleaseSettingsRegistry,
-    private readonly approvals: ApprovalService,
     private readonly jobs: MarketJobs,
     private readonly publisher: MarketPublisher,
-  ) {
-    this.stageKeys = {};
-    for (const definition of registry.values()) {
-      const { approval } = definition;
-      if ('stage' in approval && approval.stage !== undefined) {
-        this.stageKeys[approval.stage] = definition.key;
-      }
-    }
-  }
+  ) {}
 
   /**
    * The reading server code uses: `undecided` with no value, or the value typed by the
@@ -210,89 +175,93 @@ export class ReleaseSettingsService {
   async list(status?: ReleaseSettingStatus): Promise<ReleaseSetting[]> {
     const definitions = [...this.registry.values()];
     if (definitions.length === 0) return [];
-    const keys = definitions.map((definition) => definition.key);
-    const rows = await this.rows(this.db, keys);
-    const pending = await this.pendingRequests(this.db, undefined, rows);
-    return definitions
-      .map((definition) =>
-        this.toReleaseSetting(definition, rows.get(definition.key), pending.get(definition.key)),
-      )
-      .filter((item) => status === undefined || item.status === status);
+    return (await this.read(definitions)).filter(
+      (item) => status === undefined || item.status === status,
+    );
   }
 
   /** #422. After the market locks, keep the stop and cancellations in one
    * transaction. A repeat still cleans up orders, without a fictitious setting change. */
   async stopMarketMakerSupply(tx: Tx, adminId: string, reason: string): Promise<void> {
     const definition = this.definition(MARKET_MAKER_HALT_AT_BP_SETTING.key);
-    const { classification } = await this.applyDirectChange(
-      tx,
-      adminId,
-      definition,
-      { status: 'undecided', value: null },
-      reason,
-    );
-    if (classification.path === 'two_admin') {
-      throw new AppError('MARKET_MAKER_CONTROL_NOT_ALLOWED', { details: { reason: 'settings' } });
-    }
-  }
-
-  /** Classify against the locked state. Only the direct path writes a value here. */
-  private async applyDirectChange(
-    tx: Tx,
-    adminId: string,
-    definition: ReleaseSettingDefinition,
-    after: ReleaseSettingState & { value: ReleaseSettingValue | null },
-    reason: string,
-    expectedUpdatedAt?: string | null,
-    locked: TimingLock | null = null,
-  ) {
-    await this.currentAdmin(tx, adminId);
-    const states = await this.lockAndRead(tx, definition);
+    const states = await this.lockAndRead(tx, adminId, [definition.key]);
     const current = states.get(definition.key);
-    const timed = makerTimingKeys.has(definition.key);
-    // An edit of an inactive value must never become a withdrawal because
-    // someone else approved it. Missing and explicitly never set are distinct.
-    // #429. An emergency close names the intake revision it confirmed.
-    // Existing callers that omit it retain the normal intake approval rules.
-    const reviewedIntake =
-      definition.key === ORDER_ACCEPTING_SETTING.key && expectedUpdatedAt !== undefined;
-    if (
-      (timed || reviewedIntake) &&
-      expectedUpdatedAt !== (current?.updatedAt.toISOString() ?? null)
-    )
-      throw releaseSettingNotAllowed('stale');
-    const classification = classifyReleaseSettingChange(
-      definition.approval,
-      current,
-      after,
-      this.stages(definition, states),
-    );
-    let timing: TimingChange | null = null;
-    if (classification.path === 'one_admin') {
-      if (timed && current?.status === 'approved' && !locked) throw new MakerTimingWithdrawal();
-      timing = await this.prepareTiming(tx, locked, adminId, current, after);
-      await this.write(tx, adminId, definition.key, current, after, { reason, ...classification });
-    }
-    return { current, classification, timing };
+    const after = { status: 'undecided', value: null } as const;
+    if (isReleaseSettingUnchanged(releaseSettingState(definition, current), after)) return;
+    await this.write(tx, adminId, [{ definition, current, after }], reason);
   }
 
   /**
-   * A change of one item: the status/value rule and the item's schema first (VALIDATION_ERROR
-   * naming `value`), then, under the key's lock, its path (`classifyReleaseSettingChange`). A change
-   * that keeps the status and value as they are is refused (VALIDATION_ERROR, path `[]`,
-   * RELEASE_SETTING_UNCHANGED_MESSAGE; owner decision 2026-10-13~14), so a change another admin
-   * made first counts. One admin's: the row and its `release_setting_change` record, with the state
-   * before and after, the reason, the path and its basis, the admin and one instant (`applied`).
-   * Two admins': a `release_setting_change` approval request and its `release_setting_change_request`
-   * record, nothing else (`requested`) — refused when one waits for the key already
-   * (`request_pending`) or no other admin could decide it (`no_decider`). Nothing is written when
-   * any part fails.
+   * The end of a stop of every bot: the halt ratio as the change to 미정 found it, read from that
+   * change's record, or its launch value when nothing was decided before. Refused unless the ratio
+   * is 미정 (`not_stopped`) and is the very revision on the admin's screen (`stale`), which every
+   * stop moves, so that a stop made since is never undone unseen. Answers what is in force now,
+   * and the bot settings that still keep every bot stopped.
    */
-  async submit(
+  async resumeMarketMakerSupply(
+    tx: Tx,
+    adminId: string,
+    reason: string,
+    expectedRevision: string,
+  ): Promise<ResumeAllMarketMakersResult> {
+    const definition = this.definition(MARKET_MAKER_HALT_AT_BP_SETTING.key);
+    const { key } = definition;
+    const states = await this.lockAndRead(tx, adminId, [key]);
+    const current = states.get(key);
+    const refuse = (reason: 'not_stopped' | 'stale') =>
+      new AppError('MARKET_MAKER_CONTROL_NOT_ALLOWED', { details: { reason } });
+    if (releaseSettingState(definition, current).status !== 'undecided')
+      throw refuse('not_stopped');
+    if (revisionOf(key, current?.updatedAt, await this.stops(tx)) !== expectedRevision)
+      throw refuse('stale');
+    const [stop] = current
+      ? await tx
+          .select({ payload: schema.adminActions.payload })
+          .from(schema.adminActions)
+          .where(
+            and(
+              eq(schema.adminActions.type, 'release_setting_change'),
+              eq(schema.adminActions.targetType, TARGET_TYPE),
+              eq(schema.adminActions.targetId, key),
+              eq(schema.adminActions.createdAt, current.updatedAt),
+            ),
+          )
+      : [];
+    const replaced = parseReleaseSettingChange(
+      definition,
+      releaseSettingChangePayloadSchema.safeParse(stop?.payload).data?.before ?? {
+        status: 'undecided',
+      },
+    );
+    const after =
+      replaced.success && replaced.state.status !== 'undecided'
+        ? replaced.state
+        : ({ status: 'approved', value: MARKET_MAKER_HALT_AT_BP_SETTING.launch! } as const);
+    await this.write(tx, adminId, [{ definition, current, after }], reason);
+    const settings = await readMarketMakerSettings(tx, this.registry);
+    return {
+      haltAtBp: after.value as number,
+      status: after.status,
+      settings:
+        settings.kind === 'ready'
+          ? { status: 'ready', keys: [] }
+          : { status: settings.reason, keys: settings.keys },
+    };
+  }
+
+  /**
+   * A change of one item, applied at once: the status/value rule and the item's schema first
+   * (VALIDATION_ERROR naming `value`), then, under the key's lock, the revision the admin saw
+   * (`stale`). A change that keeps the status and value as they are is refused (VALIDATION_ERROR,
+   * path `[]`, RELEASE_SETTING_UNCHANGED_MESSAGE; owner decision 2026-10-13~14). The row and its
+   * `release_setting_change` record hold the state before and after, the reason, the admin and one
+   * instant. Nothing is written when any part fails.
+   */
+  async change(
     adminId: string,
     key: string,
     body: WithoutExpectedAccount<ReleaseSettingChangeBody>,
-  ): Promise<ReleaseSettingChangeResult> {
+  ): Promise<ReleaseSetting> {
     const definition = this.definition(key);
     const parsed = parseReleaseSettingChange(definition, body);
     if (!parsed.success) {
@@ -302,158 +271,120 @@ export class ReleaseSettingsService {
       });
     }
     const after = parsed.state;
-
-    // A proposal or candidate edit never locks supply. If the locked
-    // revision is approved, drop all locks and re-check it supply-first.
-    const attempt = (withdraw: boolean) =>
-      this.db.transaction(async (tx) => {
-        const locked = withdraw ? await lockMakerTimingMarkets(tx) : null;
-        const { current, classification, timing } = await this.applyDirectChange(
-          tx,
-          adminId,
-          definition,
-          after,
-          body.reason,
-          body.expectedUpdatedAt,
-          locked,
-        );
-        if (classification.path === 'unchanged') {
-          throw new AppError('VALIDATION_ERROR', {
-            message: 'The status and value are already the current ones',
-            details: [{ path: [], message: RELEASE_SETTING_UNCHANGED_MESSAGE }],
-          });
-        }
-        if (classification.path === 'one_admin') return { requestId: null, timing };
-        const { basis } = classification;
-        if ((await this.pendingRow(tx, key)) !== undefined) {
-          throw releaseSettingNotAllowed('request_pending');
-        }
-        if (!(await this.approvals.hasDecider([adminId], tx)))
-          throw approvalNotAllowed('no_decider');
-        const payload: ReleaseSettingChangeRequestPayload = {
-          key,
-          before: stateOf(current),
-          after,
-          reason: body.reason,
-          basis,
-          ...(makerTimingKeys.has(key) ||
-          (key === ORDER_ACCEPTING_SETTING.key && body.expectedUpdatedAt !== undefined)
-            ? { expectedUpdatedAt: current?.updatedAt.toISOString() ?? null }
-            : {}),
-        };
-        const request = await this.approvals.request(
-          {
-            kind: RELEASE_SETTING_CHANGE_APPROVAL_KIND,
-            targetType: TARGET_TYPE,
-            targetId: key,
-            requestedBy: adminId,
-            reason: body.reason,
-            payload,
-          },
-          tx,
-        );
-        await this.audit(tx, adminId, 'release_setting_change_request', key, request.requestedAt, {
-          approvalId: request.id,
-          ...payload,
+    await this.apply(adminId, body.reason, [key], (states, stops) => {
+      const current = states.get(key);
+      if (revisionOf(key, current?.updatedAt, stops) !== body.expectedRevision)
+        throw releaseSettingNotAllowed('stale');
+      if (isReleaseSettingUnchanged(releaseSettingState(definition, current), after)) {
+        throw new AppError('VALIDATION_ERROR', {
+          message: 'The status and value are already the current ones',
+          details: [{ path: [], message: RELEASE_SETTING_UNCHANGED_MESSAGE }],
         });
-        return { requestId: request.id, timing: null };
-      });
-
-    const { requestId, timing } = await attempt(false).catch((error: unknown) => {
-      if (error instanceof MakerTimingWithdrawal) return attempt(true);
-      throw error;
+      }
+      return [{ definition, current, after }];
     });
-    if (requestId === null) await this.refreshMakers(definition.key, timing);
-    const setting = await this.setting(this.db, definition);
-    if (requestId === null) return { outcome: 'applied', setting, request: null };
-    return { outcome: 'requested', setting, request: await this.requestById(this.db, requestId) };
+    return (await this.read([definition]))[0]!;
   }
 
   /**
-   * Another admin's approval of a two-admin change, which writes it in the same transaction: the
-   * shared rule's refusals first (`requester`, `retracted`, `decided`), then `requester_ineligible`
-   * and `stale`. Each refusal rolls the approval back, so the request still waits. An incomplete
-   * loss assessment (#415) allows retrying the same request after repair.
-   * The row's writer (`updated_by`, the record's admin) is the approver; the record
-   * keeps the request's reason and the approval (I-e).
+   * Sets every item that is 미정 and has a launch value to it, as 승인됨, in one transaction with
+   * one record each. Refused as `stale` unless `body.settings` names exactly those items, each at
+   * the revision and with the launch value on screen: the admin confirmed that list, so a second
+   * click, another admin's change or a release in between sets nothing unseen. Answers every item
+   * as it is now.
    */
-  async approve(
+  async applyLaunchValues(
     adminId: string,
-    id: string,
-    reason: string,
-  ): Promise<ReleaseSettingChangeRequestWrite> {
-    const { definition, timing } = await this.db.transaction(async (tx) => {
-      // The immutable request identifies the lock set. As for the global
-      // stop, take the supply and market locks before role and setting locks.
-      const { request, payload } = await this.ownRequest(tx, id);
-      const definition = this.definition(payload.key);
-      const timed = makerTimingKeys.has(payload.key);
-      const refusal = timed && approvalDecisionRefusal(request, adminId);
-      if (refusal) {
-        // A definitive refusal never takes supply or market locks. Preserve
-        // the role check even when the guard's cached decision was stale.
-        await this.currentAdmin(tx, adminId);
-        throw approvalNotAllowed(refusal);
-      }
-      // Reject an obsolete confirmation before stopping supply across
-      // markets. A matching preview still requires the locked check below.
-      if (
-        timed &&
-        (payload.expectedUpdatedAt === undefined ||
-          this.isStale(definition, payload, await this.rows(tx, [payload.key])))
-      ) {
-        await this.currentAdmin(tx, adminId);
-        const pending = await this.approvals.lockForDecision(tx, id, adminId);
-        if (!(await this.isOpenAdmin(tx, pending.requestedBy)))
-          throw releaseSettingNotAllowed('requester_ineligible');
-        throw releaseSettingNotAllowed('stale');
-      }
-      const locked = timed ? await lockMakerTimingMarkets(tx) : null;
-      await this.currentAdmin(tx, adminId);
-      const states = await this.lockAndRead(tx, definition);
-      const approved = await this.approvals.approve(adminId, id, reason, tx);
-      if (!(await this.isOpenAdmin(tx, approved.requestedBy))) {
-        throw releaseSettingNotAllowed('requester_ineligible');
-      }
-      const current = states.get(payload.key);
-      if (this.isStale(definition, payload, states)) throw releaseSettingNotAllowed('stale');
-      const parsed = parseReleaseSettingChange(definition, payload.after);
-      if (!parsed.success) {
-        throw new AppError('INTERNAL', { message: `Change request ${id} no longer fits its item` });
-      }
-      const timing = await this.prepareTiming(tx, locked, adminId, current, parsed.state);
-      await this.write(tx, adminId, payload.key, current, parsed.state, {
-        reason: payload.reason,
-        path: 'two_admin',
-        basis: payload.basis,
-        approval: {
-          id,
-          requestedBy: approved.requestedBy,
-          requestedAt: approved.requestedAt.toISOString(),
-          decisionReason: approved.decisionReason!,
-        },
-      });
-      return { definition, timing };
-    });
-    await this.refreshMakers(definition.key, timing);
-    return this.requestWrite(id, definition);
+    body: WithoutExpectedAccount<ApplyLaunchValuesBody>,
+  ): Promise<ReleaseSetting[]> {
+    // Written in key order, as the readers that hold several rows lock them.
+    const launched = [...this.registry.values()]
+      .filter(({ launch }) => launch !== undefined)
+      .sort((a, b) => (a.key < b.key ? -1 : 1));
+    const confirmed = new Map(body.settings.map((item) => [item.key, item]));
+    await this.apply(
+      adminId,
+      body.reason,
+      launched.map(({ key }) => key),
+      (states, stops) => {
+        const changes = launched
+          .map((definition) => ({ definition, current: states.get(definition.key) }))
+          .filter(({ definition, current }) =>
+            awaitsLaunchValue({
+              status: releaseSettingState(definition, current).status,
+              launchValue: definition.launch,
+            }),
+          );
+        if (
+          changes.length !== confirmed.size ||
+          changes.some(({ definition: { key, launch }, current }) => {
+            const seen = confirmed.get(key);
+            return (
+              seen?.expectedRevision !== revisionOf(key, current?.updatedAt, stops) ||
+              !sameReleaseSettingJson(seen.expectedValue, launch)
+            );
+          })
+        )
+          throw releaseSettingNotAllowed('stale');
+        return changes.map((change) => ({
+          ...change,
+          after: { status: 'approved', value: change.definition.launch! },
+        }));
+      },
+    );
+    return this.list();
   }
 
-  /** #426. Only approved timing affects orders. Candidate edits do not
-   * invalidate a book. Withdrawing approval does, even at the same value. */
-  private async prepareTiming(
-    tx: Tx,
-    locked: TimingLock | null,
+  /**
+   * One admin's changes in one transaction: `decide` names them from the rows of `keys` under
+   * their locks. Another maker timing, or none, cancels the outstanding quotes, and
+   * their market locks come before the role and key locks: only a change that needs them starts
+   * again with them, so a refused one never holds up supply. Work that holds several settings
+   * may take them in another order (a bot's trial order), so a deadlock with it starts the whole
+   * transaction again; when no attempt gets through, nothing is set (TRANSACTION_BUSY).
+   */
+  private async apply(
     adminId: string,
-    current: StoredState | undefined,
-    after: ReleaseSettingState,
-  ): Promise<TimingChange | null> {
-    if (!locked) return null;
+    reason: string,
+    keys: string[],
+    decide: (states: ReadonlyMap<string, StoredState>, stops: number) => Change[],
+  ): Promise<void> {
+    const attempt = (withMarkets: boolean) =>
+      withTransactionRetry(this.db, async (tx) => {
+        const locked = withMarkets ? await lockMakerTimingMarkets(tx) : null;
+        const changes = decide(await this.lockAndRead(tx, adminId, keys), await this.stops(tx));
+        const timed = changes.some(
+          ({ definition, current, after }) =>
+            makerTimingKeys.has(definition.key) &&
+            releaseSettingState(definition, current).value !== after.value,
+        );
+        if (timed && !locked) throw new MakerTimingLocks();
+        const timing = timed ? await this.stopTimedQuotes(tx, locked!, adminId) : null;
+        await this.write(tx, adminId, changes, reason);
+        return { changed: changes.map(({ definition }) => definition.key), timing };
+      });
+    const { changed, timing } = await attempt(false)
+      .catch((error: unknown) => {
+        if (error instanceof MakerTimingLocks) return attempt(true);
+        throw error;
+      })
+      .catch((error: unknown) => {
+        if (error instanceof TransactionBusyError)
+          throw new AppError('TRANSACTION_BUSY', { cause: error });
+        throw error;
+      });
+    await this.refreshMakers(changed, timing);
+  }
+
+  /** #426. A quote keeps the timing it was made with, so another value ends every quote. A change
+   * of the status alone does not. */
+  private async stopTimedQuotes(
+    tx: Tx,
+    locked: TimingLock,
+    adminId: string,
+  ): Promise<TimingChange> {
     try {
-      const rows =
-        after.status === 'approved' || current?.status === 'approved'
-          ? await reconcileMakerTimingMarkets(tx, locked, adminId)
-          : [];
+      const rows = await reconcileMakerTimingMarkets(tx, locked, adminId);
       return { rows, at: await clockTimestamp(tx) };
     } catch (error) {
       if (error instanceof MarketMakerControlError)
@@ -465,7 +396,7 @@ export class ReleaseSettingsService {
   /** #425. Never wait for a market while holding a setting lock. Re-read
    * eligibility after commit. A stale plan or unavailable queue is also
    * covered by the regular settings scan. An applied change stays applied. */
-  private async refreshMakers(key: string, timing: TimingChange | null): Promise<void> {
+  async refreshMakers(keys: readonly string[], timing: TimingChange | null = null): Promise<void> {
     if (timing) {
       const changed = timing.rows.filter((row) => row.bookChanged).map((row) => row.marketId);
       await Promise.all([
@@ -474,112 +405,18 @@ export class ReleaseSettingsService {
       ]);
       return;
     }
-    if (
-      makerTimingKeys.has(key) ||
-      !makerInputs.has(key) ||
-      !this.registry.has(RECALC_BATCH_MS_SETTING.key)
-    )
-      return;
-    const retry = () =>
-      Logger.warn('Maker refresh deferred to the settings scan', ReleaseSettingsService.name);
+    if (!keys.some((key) => makerInputs.has(key) && !makerTimingKeys.has(key))) return;
     try {
-      const batching = await getReleaseSetting(this.db, this.registry, RECALC_BATCH_MS_SETTING);
-      const renewal = this.registry.has(BOT_ORDER_RENEW_SECONDS_SETTING.key)
-        ? await getReleaseSetting(this.db, this.registry, BOT_ORDER_RENEW_SECONDS_SETTING)
-        : null;
-      if (batching.status !== 'approved' && renewal?.status !== 'approved') return;
       const work = await invalidateMakerPlans(this.db, false);
       await this.jobs.refreshMarketMakers(work);
     } catch {
-      retry();
+      Logger.warn('Maker refresh deferred to the settings scan', ReleaseSettingsService.name);
     }
-  }
-
-  /** Another admin's 반려: nothing changes; recorded as `release_setting_change_reject`. */
-  async reject(
-    adminId: string,
-    id: string,
-    reason: string,
-  ): Promise<ReleaseSettingChangeRequestWrite> {
-    const key = await this.db.transaction(async (tx) => {
-      await this.currentAdmin(tx, adminId);
-      const { payload } = await this.ownRequest(tx, id);
-      const rejected = await this.approvals.reject(adminId, id, reason, tx);
-      await this.audit(
-        tx,
-        adminId,
-        'release_setting_change_reject',
-        payload.key,
-        rejected.decidedAt!,
-        {
-          approvalId: id,
-          key: payload.key,
-          reason: rejected.decisionReason,
-        },
-      );
-      return payload.key;
-    });
-    return this.requestWrite(id, this.registry.get(key));
-  }
-
-  /** Its requester's retraction: nothing changes; recorded as `release_setting_change_retract`. */
-  async retract(adminId: string, id: string): Promise<ReleaseSettingChangeRequestWrite> {
-    const key = await this.db.transaction(async (tx) => {
-      await this.currentAdmin(tx, adminId);
-      const { payload } = await this.ownRequest(tx, id);
-      const retracted = await this.approvals.retract(adminId, id, tx);
-      await this.audit(
-        tx,
-        adminId,
-        'release_setting_change_retract',
-        payload.key,
-        retracted.retractedAt!,
-        { approvalId: id, key: payload.key },
-      );
-      return payload.key;
-    });
-    return this.requestWrite(id, this.registry.get(key));
-  }
-
-  /**
-   * The change requests, newest first (keyset over approval_requests' `(requested_at, id)`), of
-   * one status and one key when given. A waiting one is `stale` once its item no longer holds the
-   * state it saw.
-   */
-  async listRequests(
-    status: ApprovalStatus | undefined,
-    key: string | undefined,
-    cursor: string | undefined,
-    limit: number,
-  ): Promise<Page<ReleaseSettingChangeRequest>> {
-    const keyset = decodeKeyset(cursor, 'uuid');
-    const rows = await this.requestRows(
-      this.db,
-      and(
-        status === undefined ? undefined : eq(requests.status, status),
-        key === undefined ? undefined : eq(requests.targetId, key),
-        keyset ? keysetPredicate(requests.requestedAt, requests.id, keyset, 'uuid') : undefined,
-      ),
-      limit + 1,
-    );
-    const hasMore = rows.length > limit;
-    const kept = hasMore ? rows.slice(0, limit) : rows;
-    const last = kept.at(-1);
-    const current = await this.rows(this.db, this.keysOf(kept.map((row) => row.payload.key)));
-    return {
-      items: kept.map((row) => this.toRequest(row, current)),
-      nextCursor:
-        hasMore && last
-          ? encodeKeyset({ createdAt: last.request.requestedAt, id: last.request.id })
-          : null,
-    };
   }
 
   /**
    * The change records, newest first (keyset over admin_actions' `(created_at, id)`), of one key
-   * when `key` is given. A key no longer registered keeps its history, with no label. A record
-   * says whether one admin made the change at once or another approved it (331-4), and the latter
-   * names its requester and the approval.
+   * when `key` is given. A key no longer registered keeps its history, with no label.
    */
   async listChanges(
     key: string | undefined,
@@ -587,9 +424,6 @@ export class ReleaseSettingsService {
     limit: number,
   ): Promise<Page<ReleaseSettingChange>> {
     const keyset = decodeKeyset(cursor, 'uuid');
-    const requestedById = sql<
-      string | null
-    >`${schema.adminActions.payload} -> 'approval' ->> 'requestedBy'`;
     const rows = await this.db
       .select({
         id: schema.adminActions.id,
@@ -597,11 +431,9 @@ export class ReleaseSettingsService {
         payload: schema.adminActions.payload,
         createdAt: schema.adminActions.createdAt,
         nickname: schema.profiles.nickname,
-        requesterNickname: requester.nickname,
       })
       .from(schema.adminActions)
       .innerJoin(schema.profiles, eq(schema.profiles.userId, schema.adminActions.adminId))
-      .leftJoin(requester, eq(requester.userId, requestedById))
       .where(
         and(
           eq(schema.adminActions.type, 'release_setting_change'),
@@ -631,26 +463,17 @@ export class ReleaseSettingsService {
             cause: payload.error,
           });
         }
-        const { key: changedKey, before, after, reason, path, basis, approval } = payload.data;
+        const { key: changedKey, before, after, reason } = payload.data;
         const definition = this.registry.get(changedKey);
         return {
           id: row.id,
           key: changedKey,
           label: definition?.label ?? null,
-          before: stateOf(before),
-          after: stateOf(after),
+          before: releaseSettingState(definition, before),
+          after: releaseSettingState(definition, after),
           reason,
           actor: { id: row.adminId, nickname: row.nickname },
           createdAt: row.createdAt.toISOString(),
-          path: path ?? null,
-          basis:
-            basis ??
-            (path === 'one_admin' && definition?.approval.group === 'claude' ? 'claude' : null),
-          requestedBy: approval
-            ? { id: approval.requestedBy, nickname: row.requesterNickname }
-            : null,
-          approvalId: approval?.id ?? null,
-          approvalReason: approval?.decisionReason ?? null,
         };
       }),
       nextCursor: hasMore && last ? encodeKeyset({ createdAt: last.createdAt, id: last.id }) : null,
@@ -665,55 +488,79 @@ export class ReleaseSettingsService {
     return definition;
   }
 
+  /** The items as they stand. */
+  private async read(definitions: readonly ReleaseSettingDefinition[]): Promise<ReleaseSetting[]> {
+    // The stops first: one made between the two reads leaves the older revision, never the newer.
+    const stops = await this.stops(this.db);
+    const rows = await this.rows(
+      this.db,
+      definitions.map(({ key }) => key),
+    );
+    return definitions.map((item) => this.toReleaseSetting(item, rows.get(item.key), stops));
+  }
+
+  /**
+   * How many times every bot was stopped. The records are never deleted, and a stop writes its own
+   * under the halt ratio's lock, so under that lock no stop is missed. The stop never asks this.
+   */
+  private async stops(reader: Reader): Promise<number> {
+    const [row] = await reader
+      .select({ n: count() })
+      .from(schema.adminActions)
+      .where(eq(schema.adminActions.type, 'market_maker_stop_all'));
+    return row!.n;
+  }
+
   private toReleaseSetting(
     definition: ReleaseSettingDefinition,
     row: SettingRow | undefined,
-    pendingRequest: ReleaseSettingChangeRequest | undefined,
+    stops: number,
   ): ReleaseSetting {
+    // As stored, not re-parsed: a value a changed definition no longer accepts stays visible here
+    // so an admin can replace it (`get` refuses to hand it to server code).
+    const state = releaseSettingState(definition, row);
     return {
       key: definition.key,
       label: definition.label,
       unit: definition.unit,
       description: definition.description,
       valueSchema: releaseSettingValueJsonSchema(definition),
-      status: row?.status ?? 'undecided',
-      // As stored, not re-parsed: a value a changed definition no longer accepts stays visible
-      // here so an admin can replace it (`get` refuses to hand it to server code).
-      value: row?.value ?? null,
+      ...state,
       updatedAt: row?.updatedAt.toISOString() ?? null,
-      // Every account has a profile (trigger 0002); the join is LEFT only so that a missing one
-      // could never hide a stored value behind `undecided`.
+      // Every account has a profile (`create_profile_for_user`); the join is LEFT only so that a
+      // missing one could never hide a stored value behind `undecided`.
       updatedBy: row ? { id: row.updatedBy, nickname: row.nickname } : null,
-      approval: definition.approval,
-      pendingRequest: pendingRequest ?? null,
+      revision: revisionOf(definition.key, row?.updatedAt, stops),
+      // A stop before any ratio was decided changes no setting, and leaves no row.
+      holdsMakerStop:
+        definition.key === MARKET_MAKER_HALT_AT_BP_SETTING.key &&
+        state.status === 'undecided' &&
+        (row !== undefined || stops > 0),
+      launchValue: definition.launch ?? null,
     };
   }
 
-  private async setting(
-    reader: Reader,
-    definition: ReleaseSettingDefinition,
-  ): Promise<ReleaseSetting> {
-    const rows = await this.rows(reader, this.judgedKeys(definition));
-    const pending = await this.pendingRequests(reader, definition.key, rows);
-    return this.toReleaseSetting(definition, rows.get(definition.key), pending.get(definition.key));
-  }
-
   /**
-   * The keys one change of `definition` is judged by, locked in key order: its own, and all three
-   * risk stages' for a stage (331-2: their combination). Two first changes of one key would both
-   * find no row and collide on the primary key; two later ones would each record a `before` the
-   * other overwrote. Transaction-scoped, like `lockMarket`, and taken before the clock is read.
+   * The rows of `keys` for one admin's change: the shared admin-roles lock and FORBIDDEN unless
+   * `adminId` is an open admin now, then the keys' locks in key order. Two first changes of one key
+   * would both find no row and collide on the primary key; two later ones would each record a
+   * `before` the other overwrote. Transaction-scoped, like `lockMarket`, and taken before the clock
+   * is read.
    */
   private async lockAndRead(
     tx: Tx,
-    definition: ReleaseSettingDefinition,
+    adminId: string,
+    keys: string[],
   ): Promise<Map<string, StoredState>> {
-    const keys = this.judgedKeys(definition);
-    for (const key of keys) {
-      await tx.execute(
-        sql`SELECT pg_advisory_xact_lock(hashtext(${`${TARGET_TYPE}:${key}`}::text))`,
-      );
+    await lockAdminRoles(tx, 'shared');
+    const [admin] = await tx
+      .select({ role: schema.profiles.role, closedAt: schema.profiles.closedAt })
+      .from(schema.profiles)
+      .where(eq(schema.profiles.userId, adminId));
+    if (admin?.role !== 'admin' || admin.closedAt !== null) {
+      throw new AppError('FORBIDDEN', { message: 'Admin only' });
     }
+    await lockReleaseSettings(tx, keys, 'write');
     const rows = await tx
       .select({
         key: schema.releaseSettings.key,
@@ -726,291 +573,83 @@ export class ReleaseSettingsService {
     return new Map(rows.map(({ key, ...state }) => [key, state]));
   }
 
-  /** The keys a change of `definition` is judged by, in key order (see `lockAndRead`). */
-  private judgedKeys(definition: ReleaseSettingDefinition): string[] {
-    const { approval } = definition;
-    return 'stage' in approval && approval.stage !== undefined
-      ? [...new Set([definition.key, ...Object.values(this.stageKeys)])].sort()
-      : [definition.key];
-  }
-
   /**
-   * Whether a waiting request can no longer be approved as it was asked: its item no longer holds
-   * the state the request saw, or — for a risk stage — the other stages moved so that the change
-   * would now do something else (its basis differs: a raise that would now restart every bot, say,
-   * after one admin stopped them through another stage). `states` must hold the judged keys.
+   * The rows and their `release_setting_change` records, by `actorId`, at one instant strictly
+   * after the changes these ones waited for: the clock has millisecond precision, so a change
+   * right behind another can read that change's instant again (or an earlier one, should the clock
+   * step back). One key's records then sort in the order they were made — the change log and each
+   * `before` → `after` chain — and `release_settings_change_recorded` refuses an UPDATE that does
+   * not move `updated_at` forward.
    */
-  private isStale(
-    definition: ReleaseSettingDefinition | undefined,
-    payload: ReleaseSettingChangeRequestPayload,
-    states: ReadonlyMap<string, StoredState>,
-  ): boolean {
-    const current = states.get(payload.key);
-    // A timing change cancels outstanding quotes. Even a return to the
-    // same value needs fresh review. Missing pre-#426 revisions fail closed.
-    if (
-      (makerTimingKeys.has(payload.key) ||
-        (payload.key === ORDER_ACCEPTING_SETTING.key && payload.expectedUpdatedAt !== undefined)) &&
-      payload.expectedUpdatedAt !== (current?.updatedAt.toISOString() ?? null)
-    )
-      return true;
-    if (!isReleaseSettingUnchanged(current, payload.before)) return true;
-    if (definition === undefined) return false;
-    const now = classifyReleaseSettingChange(
-      definition.approval,
-      current,
-      stateOf(payload.after),
-      this.stages(definition, states),
-    );
-    return now.path === 'unchanged' || now.basis !== payload.basis;
-  }
-
-  /** The three stages' current states, when `definition` is one of them. */
-  private stages(
-    definition: ReleaseSettingDefinition,
-    states: ReadonlyMap<string, ReleaseSettingState>,
-  ): Record<ReleaseSettingStageSlot, ReleaseSettingState | undefined> | undefined {
-    const { approval } = definition;
-    if (!('stage' in approval) || approval.stage === undefined) return undefined;
-    const entries = RELEASE_SETTING_STAGE_SLOTS.map((slot) => {
-      const key = this.stageKeys[slot];
-      return [slot, key === undefined ? undefined : states.get(key)] as const;
-    });
-    return Object.fromEntries(entries) as Record<
-      ReleaseSettingStageSlot,
-      ReleaseSettingState | undefined
-    >;
-  }
-
-  /**
-   * The row and its `release_setting_change` record, by `actorId` (the one admin, or the approver),
-   * strictly after the change this one waited for: the clock has millisecond precision, so a
-   * change right behind another can read that change's instant again (or an earlier one, should
-   * the clock step back). One key's records then sort in the order they were made — the change log
-   * and each `before` → `after` chain — and migration 0020 refuses an UPDATE that does not move
-   * `updated_at` forward.
-   */
-  private async write(
-    tx: Tx,
-    actorId: string,
-    key: string,
-    current: StoredState | undefined,
-    after: ReleaseSettingState & { value: ReleaseSettingValue | null },
-    extra: RecordExtra,
-  ): Promise<void> {
+  private async write(tx: Tx, actorId: string, changes: Change[], reason: string): Promise<void> {
     const clock = await clockTimestamp(tx);
     const changedAt = new Date(
-      Math.max(clock.getTime(), (current?.updatedAt.getTime() ?? -Infinity) + 1),
+      Math.max(
+        clock.getTime(),
+        ...changes.map(({ current }) => (current?.updatedAt.getTime() ?? -Infinity) + 1),
+      ),
     );
-    const payload: ReleaseSettingChangePayload = {
-      key,
-      // The row this change replaces, or undecided with no value when there is none: migration
-      // 0020 refuses, at commit, a record whose `before` is anything else.
-      before: stateOf(current),
-      after,
-      // Trimmed, 1 to 500 characters (the request's, for a two-admin change): migration 0020
-      // refuses, at commit, a record whose reason the body schema would not take.
-      ...extra,
-    };
-    // ADR-0237: pre-#432 readers reject unknown bases for the entire history page. For
-    // these one-admin keys, listChanges can recover the basis from the registry and path.
-    if (payload.basis === 'claude' && payload.path === 'one_admin') delete payload.basis;
-    const [change] = await tx
+    const records = await tx
       .insert(schema.adminActions)
-      .values({
-        adminId: actorId,
-        type: 'release_setting_change',
-        targetType: TARGET_TYPE,
-        targetId: key,
-        payload,
-        createdAt: changedAt,
-      })
-      .returning({ id: schema.adminActions.id });
-    const written = {
-      status: after.status,
-      value: after.value,
-      updatedAt: changedAt,
-      updatedBy: actorId,
-    };
+      .values(
+        changes.map(({ definition, current, after }) => ({
+          adminId: actorId,
+          type: 'release_setting_change' as const,
+          targetType: TARGET_TYPE,
+          targetId: definition.key,
+          payload: {
+            key: definition.key,
+            // The state this change replaces, a value in force or undecided when there is no row:
+            // the table's trigger refuses, at commit, a record whose `before` is anything else.
+            before: releaseSettingState(definition, current),
+            after,
+            reason,
+          } satisfies ReleaseSettingChangePayload,
+          createdAt: changedAt,
+        })),
+      )
+      .returning({ id: schema.adminActions.id, key: schema.adminActions.targetId });
     await tx
       .insert(schema.releaseSettings)
-      .values({ key, ...written })
-      .onConflictDoUpdate({ target: schema.releaseSettings.key, set: written });
-    if (key === MARKET_MAKER_LOSS_BUDGET_COIN_SETTING.key) {
+      .values(
+        changes.map(({ definition, after }) => ({
+          key: definition.key,
+          status: after.status,
+          value: after.value,
+          updatedAt: changedAt,
+          updatedBy: actorId,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: schema.releaseSettings.key,
+        set: {
+          status: sql`excluded.status`,
+          value: sql`excluded.value`,
+          updatedAt: sql`excluded.updated_at`,
+          updatedBy: sql`excluded.updated_by`,
+        },
+      });
+    const budget = changes.find(
+      ({ definition }) => definition.key === MARKET_MAKER_LOSS_BUDGET_COIN_SETTING.key,
+    );
+    if (budget) {
       const applied = await applyMarketMakerLossBudgetChange(
         tx,
-        current?.value,
-        after.value,
-        change!.id,
+        budget.current?.value,
+        budget.after.value,
+        records.find(({ key }) => key === budget.definition.key)!.id,
       );
       if (!applied) throw releaseSettingNotAllowed('loss_budget_unavailable');
     }
   }
 
-  /** `keys` with the keys each registered one is judged by, for `stale`. */
-  private keysOf(keys: readonly string[]): string[] {
-    return [
-      ...new Set(
-        keys.flatMap((key) => {
-          const definition = this.registry.get(key);
-          return definition ? this.judgedKeys(definition) : [key];
-        }),
-      ),
-    ];
-  }
-
   /** Stored rows of `keys` with the nickname of whoever changed each last. */
   private async rows(reader: Reader, keys: string[]): Promise<Map<string, SettingRow>> {
-    if (keys.length === 0) return new Map();
     const rows = await reader
       .select(settingColumns)
       .from(schema.releaseSettings)
       .leftJoin(schema.profiles, eq(schema.profiles.userId, schema.releaseSettings.updatedBy))
       .where(inArray(schema.releaseSettings.key, keys));
     return new Map(rows.map((row) => [row.key, row]));
-  }
-
-  /** The waiting request of `key` (or of every key), by key, with `stale` against `rows`. */
-  private async pendingRequests(
-    reader: Reader,
-    key: string | undefined,
-    rows: ReadonlyMap<string, SettingRow>,
-  ): Promise<Map<string, ReleaseSettingChangeRequest>> {
-    const pending = await this.requestRows(
-      reader,
-      and(
-        eq(requests.status, 'pending'),
-        key === undefined ? undefined : eq(requests.targetId, key),
-      ),
-    );
-    return new Map(pending.map((row) => [row.payload.key, this.toRequest(row, rows)]));
-  }
-
-  /** The waiting request of `key`, read in the change's transaction under the key's lock. */
-  private async pendingRow(tx: Tx, key: string): Promise<{ id: string } | undefined> {
-    const [row] = await tx
-      .select({ id: requests.id })
-      .from(requests)
-      .where(and(ownKind(), eq(requests.status, 'pending'), eq(requests.targetId, key)))
-      .limit(1);
-    return row;
-  }
-
-  private async requestRows(reader: Reader, where: SQL | undefined, limit?: number) {
-    const query = reader
-      .select({
-        request: requests,
-        requesterNickname: requester.nickname,
-        deciderNickname: decider.nickname,
-      })
-      .from(requests)
-      .leftJoin(requester, eq(requester.userId, requests.requestedBy))
-      .leftJoin(decider, eq(decider.userId, requests.decidedBy))
-      .where(and(ownKind(), where))
-      .orderBy(desc(requests.requestedAt), desc(requests.id));
-    const rows = await (limit === undefined ? query : query.limit(limit));
-    return rows.map((row) => ({ ...row, payload: this.parsePayload(row.request) }));
-  }
-
-  private toRequest(
-    row: Awaited<ReturnType<ReleaseSettingsService['requestRows']>>[number],
-    current: ReadonlyMap<string, SettingRow>,
-  ): ReleaseSettingChangeRequest {
-    const { request, payload, requesterNickname, deciderNickname } = row;
-    const pending = request.status === 'pending';
-    return {
-      id: request.id,
-      key: payload.key,
-      label: this.registry.get(payload.key)?.label ?? null,
-      before: stateOf(payload.before),
-      after: stateOf(payload.after),
-      reason: request.requestReason,
-      basis: payload.basis,
-      requestedBy: { id: request.requestedBy, nickname: requesterNickname },
-      requestedAt: request.requestedAt.toISOString(),
-      status: request.status,
-      decidedBy:
-        request.decidedBy === null ? null : { id: request.decidedBy, nickname: deciderNickname },
-      decisionReason: request.decisionReason,
-      decidedAt: request.decidedAt?.toISOString() ?? null,
-      retractedAt: request.retractedAt?.toISOString() ?? null,
-      stale: pending && this.isStale(this.registry.get(payload.key), payload, current),
-    };
-  }
-
-  private async requestById(reader: Reader, id: string): Promise<ReleaseSettingChangeRequest> {
-    const [row] = await this.requestRows(reader, eq(requests.id, id));
-    if (!row) throw new AppError('NOT_FOUND', { message: 'Change request not found' });
-    return this.toRequest(row, await this.rows(reader, this.keysOf([row.payload.key])));
-  }
-
-  /**
-   * The request after its decision or retraction, and its item — null when a release dropped the
-   * key while the request waited: the decision committed, so the answer is not NOT_FOUND.
-   */
-  private async requestWrite(
-    id: string,
-    definition: ReleaseSettingDefinition | undefined,
-  ): Promise<ReleaseSettingChangeRequestWrite> {
-    const request = await this.requestById(this.db, id);
-    return { request, setting: definition ? await this.setting(this.db, definition) : null };
-  }
-
-  private parsePayload(request: ApprovalRequest): ReleaseSettingChangeRequestPayload {
-    const parsed = releaseSettingChangeRequestPayloadSchema.safeParse(request.payload);
-    if (!parsed.success || request.targetId !== parsed.data.key) {
-      throw new AppError('INTERNAL', { message: `Malformed change request ${request.id}` });
-    }
-    return parsed.data;
-  }
-
-  /** A `release_setting_change` request, or NOT_FOUND (another kind's id included). */
-  private async ownRequest(
-    tx: Tx,
-    id: string,
-  ): Promise<{ request: ApprovalRequest; payload: ReleaseSettingChangeRequestPayload }> {
-    const [request] = await tx
-      .select()
-      .from(requests)
-      .where(and(ownKind(), eq(requests.id, id)));
-    if (!request) throw new AppError('NOT_FOUND', { message: 'Change request not found' });
-    return { request, payload: this.parsePayload(request) };
-  }
-
-  private async isOpenAdmin(tx: Tx, id: string): Promise<boolean> {
-    const [profile] = await tx
-      .select({ role: schema.profiles.role, closedAt: schema.profiles.closedAt })
-      .from(schema.profiles)
-      .where(eq(schema.profiles.userId, id));
-    return profile?.role === 'admin' && profile.closedAt === null;
-  }
-
-  /** The shared admin-roles lock, then FORBIDDEN unless `id` is an open admin now. */
-  private async currentAdmin(tx: Tx, id: string): Promise<void> {
-    await lockAdminRoles(tx, 'shared');
-    if (!(await this.isOpenAdmin(tx, id))) {
-      throw new AppError('FORBIDDEN', { message: 'Admin only' });
-    }
-  }
-
-  private async audit(
-    tx: Tx,
-    adminId: string,
-    type:
-      | 'release_setting_change_request'
-      | 'release_setting_change_reject'
-      | 'release_setting_change_retract',
-    key: string,
-    at: Date,
-    payload: Record<string, unknown> & { basis?: ReleaseSettingChangeBasis },
-  ): Promise<void> {
-    await tx.insert(schema.adminActions).values({
-      adminId,
-      type,
-      targetType: TARGET_TYPE,
-      targetId: key,
-      payload,
-      createdAt: at,
-    });
   }
 }

@@ -23,10 +23,12 @@ import { type DisputeAction, DisputeDecisionDialog } from './market-dispute-dial
  */
 export function MarketDisputes({
   market,
+  blocked = false,
   formOpen = false,
   onCorrect,
 }: {
   market: AdminMarket;
+  blocked?: boolean;
   formOpen?: boolean;
   onCorrect?: () => void;
 }) {
@@ -49,6 +51,7 @@ export function MarketDisputes({
       <MarketDisputesBody
         market={market}
         operatorId={operatorId}
+        blocked={blocked}
         onOpen={setAction}
         formOpen={formOpen}
         onCorrect={onCorrect}
@@ -73,21 +76,23 @@ export function MarketDisputes({
  * disputes, the oldest first (`AdminMarket.disputes.items`), each as the operators read it
  * (`DisputeRecord`: the submitter, the links, the reason, how it ended), and how many hold the
  * confirmation (`holding` — pending, or accepted and waiting for its correction). A pending one
- * offers 기각 and 수용 to any admin who did not register the judgement (#173 item 2: the approver
- * may), off until the admin on screen is known; for the registrant both are off, with the note why
- * (`disputeDecisionUnavailable`), and so for an admin who submitted it — a dispute a rejected or
- * retracted correction sent back to 검토 중 (#176, owner answer 2026-11-02) among them. An accepted
- * one offers 정정 등록 (`onCorrect`, #176, ADR-0105; #173 item 7: 수용은 곧 정정) to any admin while
- * a correction can be registered (`judgementCorrectionBase`: PROVISIONAL, none waiting) — the
- * correction is registered with every accepted dispute of the version, so each row opens the same
- * form. While that form is open (`formOpen`) each row's 정정 등록 is hidden, not taken out: it would
- * open nothing more and name the form's own submit twice, and kept drawn it is where focus goes
- * back once the form closes unsent (the panel's `useJudgementRefocus`). No market price, volume,
- * count or majority is drawn (N03 §5, #152 AC 8). `headingRef` is what focus comes back to.
+ * offers 기각 and 수용 to any admin, the judgement's registrant and approver included — a dispute a
+ * rejected or retracted correction sent back to 검토 중 (#176, owner answer 2026-11-02) among them —
+ * off until the admin on screen is known, for one with an interest in the market (`blocked`, #143,
+ * which the 판정 panel says) and, with the note why, for one who submitted it
+ * (`disputeDecisionUnavailable`). An accepted one offers 정정 등록 (`onCorrect`, #176, ADR-0105; #173
+ * item 7: 수용은 곧 정정) to any admin while a correction can be registered (`judgementCorrectionBase`:
+ * PROVISIONAL, none waiting) — the correction is registered with every accepted dispute of the
+ * version, so each row opens the same form. While that form is open (`formOpen`) each row's 정정 등록
+ * is hidden, not taken out: it would open nothing more and name the form's own submit twice, and
+ * kept drawn it is where focus goes back once the form closes unsent (the panel's
+ * `useJudgementRefocus`). No market price, volume, count or majority is drawn (N03 §5, #152 AC 8).
+ * `headingRef` is what focus comes back to.
  */
 export function MarketDisputesBody({
   market,
   operatorId,
+  blocked = false,
   onOpen,
   formOpen = false,
   onCorrect,
@@ -95,6 +100,7 @@ export function MarketDisputesBody({
 }: {
   market: AdminMarket;
   operatorId: string | undefined;
+  blocked?: boolean;
   onOpen: (action: DisputeAction) => void;
   formOpen?: boolean;
   onCorrect?: () => void;
@@ -102,12 +108,7 @@ export function MarketDisputesBody({
 }) {
   const { holding, items } = market.disputes;
   const correctable = onCorrect !== undefined && judgementCorrectionBase(market) !== null;
-  const pending = items.filter((dispute) => dispute.status === 'pending');
-  const unavailable = pending.map((dispute) =>
-    disputeDecisionUnavailable(dispute, market, operatorId),
-  );
-  const registrant = unavailable.includes('registrant');
-  const own = unavailable.includes('own');
+  const own = items.some((dispute) => disputeDecisionUnavailable(dispute, operatorId) === 'own');
   return (
     <Stack
       gap="3"
@@ -134,18 +135,6 @@ export function MarketDisputesBody({
           {disputeHoldingText(holding)}
         </Text>
       )}
-      {registrant && (
-        <Alert.Root
-          status="warning"
-          role="status"
-          data-testid="market-judgement-disputes-registrant-note"
-        >
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{copy.adminMarketDisputesRegistrant}</Alert.Description>
-          </Alert.Content>
-        </Alert.Root>
-      )}
       {own && (
         <Alert.Root status="warning" role="status" data-testid="market-judgement-disputes-own-note">
           <Alert.Indicator />
@@ -162,7 +151,7 @@ export function MarketDisputesBody({
         <Stack gap="3" data-testid="market-judgement-disputes-list">
           {items.map((dispute) => {
             const prefix = `market-judgement-dispute-${dispute.id}`;
-            const unavailable = disputeDecisionUnavailable(dispute, market, operatorId);
+            const unavailable = disputeDecisionUnavailable(dispute, operatorId);
             return (
               <DisputeRecord
                 key={dispute.id}
@@ -180,7 +169,7 @@ export function MarketDisputesBody({
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={operatorId === undefined}
+                            disabled={operatorId === undefined || blocked}
                             onClick={onCorrect}
                             data-testid={`${prefix}-correct`}
                           >
@@ -193,7 +182,7 @@ export function MarketDisputesBody({
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={operatorId === undefined || unavailable !== null}
+                            disabled={operatorId === undefined || blocked || unavailable !== null}
                             onClick={() => onOpen({ kind: 'dismiss', disputeId: dispute.id })}
                             data-testid={`${prefix}-dismiss`}
                           >
@@ -202,7 +191,7 @@ export function MarketDisputesBody({
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={operatorId === undefined || unavailable !== null}
+                            disabled={operatorId === undefined || blocked || unavailable !== null}
                             onClick={() => onOpen({ kind: 'accept', disputeId: dispute.id })}
                             data-testid={`${prefix}-accept`}
                           >

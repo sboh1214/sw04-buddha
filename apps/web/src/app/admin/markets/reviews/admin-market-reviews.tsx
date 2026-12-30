@@ -34,7 +34,7 @@ export function AdminMarketReviews() {
   const rows = list.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <Stack gap="4" data-testid="admin-market-reviews">
-      <Heading as="h3" size="lg">
+      <Heading as="h4" size="md">
         {copy.adminMarketReviews}
       </Heading>
       <Text fontSize="sm" color="fg.muted">
@@ -94,7 +94,7 @@ export function AdminMarketReviews() {
                     key={`${row.marketId}:${row.requestedAt}`}
                     data-testid={`admin-market-review-${row.marketId}`}
                   >
-                    <Table.Cell minW="48" wordBreak="break-word">
+                    <Table.Cell minW="48" whiteSpace="normal" wordBreak="break-word">
                       <ChakraLink asChild fontWeight="semibold">
                         <NextLink
                           href={marketReviewScreenPath(row.marketId)}

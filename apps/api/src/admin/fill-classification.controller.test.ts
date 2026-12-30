@@ -6,9 +6,8 @@ import {
   createWatch,
   openOrderIntake,
   placeTestOrder,
-  withLedgerGuardsOff,
 } from '@buddha/db/test';
-import { adminClassifiableFillSchema, fillClassificationWriteSchema } from '@buddha/shared';
+import { adminClassifiableFillSchema, fillClassificationSchema } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -18,11 +17,10 @@ import { hasTestInfra } from '../test/setup-env.js';
 import { FillClassificationService } from './fill-classification.service.js';
 
 const origin = 'http://localhost:3000';
-const reason = 'CLASSIFICATION_PRIVATE_REQUEST_SENTINEL';
-const decision = 'CLASSIFICATION_PRIVATE_APPROVAL_SENTINEL';
-describe.skipIf(!hasTestInfra)('fixed fill classification API (#132)', () => {
+const reason = 'CLASSIFICATION_PRIVATE_REASON_SENTINEL';
+describe.skipIf(!hasTestInfra)('fill classification API (#132)', () => {
   let t: TestApp;
-  let asker: TestUser, decider: TestUser, third: TestUser, member: TestUser, other: TestUser;
+  let admin: TestUser, member: TestUser, other: TestUser;
   let market: typeof schema.markets.$inferSelect;
   let fillId: string;
   beforeAll(async () => {
@@ -34,21 +32,19 @@ describe.skipIf(!hasTestInfra)('fixed fill classification API (#132)', () => {
   beforeEach(async () => {
     vi.restoreAllMocks();
     await t.reset();
-    asker = await person(true);
-    decider = await person(true);
-    third = await person(true);
+    admin = await person(true);
     member = await person();
     other = await person();
     await createStartGrant(t.db, { userId: member.id, amountCoin: 10000n });
     await createStartGrant(t.db, { userId: other.id, amountCoin: 10000n });
-    await openOrderIntake(t.db, { adminId: asker.id });
-    market = await createMarket(t.db, { createdBy: asker.id });
+    await openOrderIntake(t.db, { adminId: admin.id });
+    market = await createMarket(t.db, { createdBy: admin.id });
     fillId = await pair();
   });
-  async function person(admin = false) {
+  async function person(isAdmin = false) {
     const who = await signUpTestUser(t);
     await completeOnboarding(t.db, { userId: who.id });
-    if (admin) {
+    if (isAdmin) {
       await t.db
         .update(schema.profiles)
         .set({ role: 'admin' })
@@ -81,35 +77,34 @@ describe.skipIf(!hasTestInfra)('fixed fill classification API (#132)', () => {
     return String(done.fills[0]!.id);
   }
   const base = () => `/api/v1/admin/fills/${fillId}`;
-  const get = (path = '', who: TestUser | undefined = asker) =>
+  const get = (path = '', who: TestUser | undefined = admin) =>
     t.app.inject({
       method: 'GET',
       url: `${base()}${path}`,
       headers: who ? { cookie: who.cookie } : {},
     });
-  const post = (path: string, who = asker, body: Record<string, unknown> = {}) =>
+  const post = (body: Record<string, unknown> = {}, who = admin) =>
     t.app.inject({
       method: 'POST',
-      url: `${base()}${path}`,
+      url: `${base()}/classifications`,
       headers: { origin, cookie: who.cookie },
-      payload: { expectedAccountId: who.id, ...body },
+      payload: { expectedAccountId: who.id, reason, ...body },
     });
   const parse = (r: { json: <T>() => T }) =>
-    fillClassificationWriteSchema.parse(r.json<{ data: unknown }>().data);
-  async function request(action: 'mark' | 'clear' = 'mark', by = asker) {
-    const fill = adminClassifiableFillSchema.parse(
-      (await get('', by)).json<{ data: unknown }>().data,
-    );
-    const response = await post('/classification-requests', by, {
-      action,
-      baseRevision: fill.classificationRevision,
-      reason,
-    });
+    adminClassifiableFillSchema.parse(r.json<{ data: unknown }>().data);
+  async function classify(action: 'mark' | 'clear' = 'mark', who = admin) {
+    const fill = parse(await get('', who));
+    const response = await post({ action, baseRevision: fill.classificationRevision }, who);
     expect(response.statusCode, response.body).toBe(200);
     return parse(response);
   }
-  const approve = (id: string, by = decider) =>
-    post(`/classification-requests/${id}/approve`, by, { reason: decision });
+  const approvals = () =>
+    t.db
+      .select()
+      .from(schema.approvalRequests)
+      .where(eq(schema.approvalRequests.kind, 'fill_classification'));
+  const audit = () =>
+    t.db.select().from(schema.adminActions).where(eq(schema.adminActions.targetType, 'fill'));
   async function economics() {
     return {
       fills: await t.db.select().from(schema.fills).orderBy(schema.fills.id),
@@ -126,10 +121,9 @@ describe.skipIf(!hasTestInfra)('fixed fill classification API (#132)', () => {
     return (await t.db.select().from(schema.markets).where(eq(schema.markets.id, market.id)))[0]!;
   }
 
-  it('commits a fixed mark once, emits only generic statistics after COMMIT, and clears via another immutable approval', async () => {
+  it('marks a fill in one action, emits only generic statistics after COMMIT, and clears it as another immutable record', async () => {
     const before = await economics();
     const original = await row();
-    const requested = await request();
     const publish = vi
       .spyOn(t.app.get(MarketPublisher), 'publishMarket')
       .mockImplementation(async (id, event) => {
@@ -141,10 +135,28 @@ describe.skipIf(!hasTestInfra)('fixed fill classification API (#132)', () => {
         expect(event).not.toHaveProperty('reason');
         expect(event).not.toHaveProperty('classificationRevision');
       });
-    const response = await approve(requested.request.id);
-    expect(response.statusCode, response.body).toBe(200);
-    const marked = parse(response);
-    expect(marked.fill).toMatchObject({ excluded: true, classificationRevision: '1' });
+    const marked = await classify();
+    expect(marked).toMatchObject({
+      excluded: true,
+      classificationRevision: '1',
+      classification: { action: 'mark', performedBy: { id: admin.id }, reason },
+    });
+    expect(await approvals()).toEqual([
+      expect.objectContaining({
+        id: marked.classification!.approvalId,
+        status: 'approved',
+        requestedBy: admin.id,
+        decidedBy: admin.id,
+      }),
+    ]);
+    expect(await audit()).toEqual([
+      expect.objectContaining({
+        type: 'fill_classification',
+        adminId: admin.id,
+        targetId: fillId,
+        payload: { approvalId: marked.classification!.approvalId, action: 'mark', reason },
+      }),
+    ]);
     expect(await row()).toMatchObject({
       traderCount: 0,
       tradeCount: original.tradeCount,
@@ -154,27 +166,54 @@ describe.skipIf(!hasTestInfra)('fixed fill classification API (#132)', () => {
     });
     expect(await economics()).toEqual(before);
     expect(publish).toHaveBeenCalledTimes(1);
-    expect((await approve(requested.request.id, third)).statusCode).toBe(409);
-    expect(publish).toHaveBeenCalledTimes(1);
-    const clearing = await request('clear');
-    const cleared = await approve(clearing.request.id);
-    expect(cleared.statusCode, cleared.body).toBe(200);
-    expect(parse(cleared).fill).toMatchObject({ excluded: false, classificationRevision: '2' });
+    const cleared = await classify('clear');
+    expect(cleared).toMatchObject({ excluded: false, classificationRevision: '2' });
     expect((await row()).traderCount).toBe(2);
     expect(await economics()).toEqual(before);
     expect(publish).toHaveBeenCalledTimes(2);
-    const history = await get('/classification-history?limit=1');
-    expect(history.statusCode).toBe(200);
-    const first = history.json<{ data: { action: string }[]; meta: { nextCursor: string } }>();
-    expect(first.data[0]?.action).toBe('clear');
-    const last = await get(
-      `/classification-history?limit=1&cursor=${encodeURIComponent(first.meta.nextCursor)}`,
-    );
-    expect(last.json<{ data: { action: string }[] }>().data[0]?.action).toBe('mark');
+    type HistoryPage = { data: unknown[]; meta: { nextCursor: string } };
+    for (const read of [
+      (query: string) => get(`/classifications?${query}`),
+      (query: string) =>
+        t.app.inject({
+          method: 'GET',
+          url: `/api/v1/admin/fill-classifications?${query}`,
+          headers: { cookie: admin.cookie },
+        }),
+    ]) {
+      const response = await read('limit=1');
+      expect(response.statusCode, response.body).toBe(200);
+      const first = response.json<HistoryPage>();
+      expect(first.data.map((item) => fillClassificationSchema.parse(item))).toEqual([
+        cleared.classification,
+      ]);
+      const last = await read(`limit=1&cursor=${encodeURIComponent(first.meta.nextCursor)}`);
+      expect(last.json<HistoryPage>().data).toEqual([marked.classification]);
+    }
+  });
+  it('lists only its own fill’s classifications, and every fill’s across markets', async () => {
+    const first = await classify();
+    const firstId = fillId;
+    fillId = await pair();
+    const second = await classify();
+    const own = (await get('/classifications')).json<{ data: unknown[] }>().data;
+    expect(own).toEqual([second.classification]);
+    fillId = firstId;
+    expect((await get('/classifications')).json<{ data: unknown[] }>().data).toEqual([
+      first.classification,
+    ]);
+    const all = await t.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/fill-classifications',
+      headers: { cookie: admin.cookie },
+    });
+    expect(all.json<{ data: unknown[] }>().data).toEqual([
+      second.classification,
+      first.classification,
+    ]);
   });
   it('keeps identities, private evidence and classifications off every public market projection', async () => {
-    const requested = await request();
-    expect((await approve(requested.request.id)).statusCode).toBe(200);
+    const marked = await classify();
     for (const url of [
       `/api/v1/markets/${market.slug}`,
       '/api/v1/markets?sort=recommended',
@@ -186,10 +225,8 @@ describe.skipIf(!hasTestInfra)('fixed fill classification API (#132)', () => {
       expect(response.statusCode, `${url}: ${response.body}`).toBe(200);
       for (const forbidden of [
         reason,
-        decision,
-        asker.id,
-        decider.id,
-        requested.request.id,
+        admin.id,
+        marked.classification!.approvalId,
         'classificationRevision',
         'classificationCutoff',
         'excluded',
@@ -202,83 +239,36 @@ describe.skipIf(!hasTestInfra)('fixed fill classification API (#132)', () => {
       detail.json<{ data: { traderCount: number; tradeCount: number; volumeCoin: string } }>().data,
     ).toMatchObject({ traderCount: 0, tradeCount: 1, volumeCoin: '60' });
   });
-  it('blocks self approval, replacement payload, stale account and malformed path before any write', async () => {
-    const requested = await request();
+  it('refuses an unknown field, another account’s screen, malformed paths and unknown fills before any write', async () => {
     const before = await economics();
-    expect((await approve(requested.request.id, asker)).statusCode).toBe(409);
-    expect(
-      (
-        await post(`/classification-requests/${requested.request.id}/approve`, decider, {
-          reason: decision,
-          action: 'clear',
-        })
-      ).statusCode,
-    ).toBe(400);
-    expect(
-      (
-        await post('/classification-requests', asker, {
-          action: 'mark',
-          baseRevision: '0',
-          reason,
-          expectedAccountId: decider.id,
-        })
-      ).statusCode,
-    ).toBe(403);
-    expect(
-      (
-        await t.app.inject({
-          method: 'GET',
-          url: '/api/v1/admin/fills/9007199254740992',
-          headers: { cookie: asker.cookie },
-        })
-      ).statusCode,
-    ).toBe(400);
-    expect((await get('/classification-requests/not-a-uuid')).statusCode).toBe(400);
+    const body = { action: 'mark', baseRevision: '0' };
+    expect((await post({ ...body, approvalId: 'x' })).statusCode).toBe(400);
+    expect((await post({ ...body, reason: ' ' })).statusCode).toBe(400);
+    expect((await post({ ...body, expectedAccountId: member.id })).statusCode).toBe(403);
+    const at = (id: string) =>
+      t.app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/fills/${id}`,
+        headers: { cookie: admin.cookie },
+      });
+    expect((await at('9007199254740992')).statusCode).toBe(400);
+    expect((await at('9007199254740991')).statusCode).toBe(404);
     expect(await t.db.select().from(schema.fillClassifications)).toEqual([]);
+    expect(await approvals()).toEqual([]);
     expect(await economics()).toEqual(before);
   });
-  it('requires a current independent requester and approver even after the session guard cached admin status', async () => {
-    const first = await request();
+  it('requires a current administrator even after the session guard cached admin status', async () => {
+    const fill = parse(await get());
     await t.db
       .update(schema.profiles)
       .set({ role: 'user' })
-      .where(eq(schema.profiles.userId, asker.id));
-    expect((await approve(first.request.id)).statusCode).toBe(409);
-    const pending = await request('mark', third);
-    await t.db
-      .update(schema.profiles)
-      .set({ role: 'user' })
-      .where(eq(schema.profiles.userId, decider.id));
-    expect((await approve(pending.request.id)).statusCode).toBe(403);
+      .where(eq(schema.profiles.userId, admin.id));
+    const refused = await post({ action: 'mark', baseRevision: fill.classificationRevision });
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(await approvals()).toEqual([]);
     expect(await t.db.select().from(schema.fillClassifications)).toEqual([]);
   });
-  it('allows cleanup of stale requests without asking for healthy assets or changing their records', async () => {
-    const left = await request(),
-      right = await request();
-    expect((await approve(left.request.id)).statusCode).toBe(200);
-    await withLedgerGuardsOff(async (owner) => {
-      await owner.query('DELETE FROM balances WHERE user_id=$1', [member.id]);
-    });
-    const before = await economics();
-    const publish = vi
-      .spyOn(t.app.get(MarketPublisher), 'publishMarket')
-      .mockResolvedValue(undefined);
-    expect(
-      (
-        await post(`/classification-requests/${right.request.id}/reject`, third, {
-          reason: '더 이상 유효하지 않은 요청',
-        })
-      ).statusCode,
-    ).toBe(200);
-    const clearing = await request('clear');
-    expect(
-      (await post(`/classification-requests/${clearing.request.id}/retract`, asker)).statusCode,
-    ).toBe(200);
-    expect(await economics()).toEqual(before);
-    expect(publish).not.toHaveBeenCalled();
-  });
-  it('rolls back approval, execution, stats and audit without an event when the response snapshot fails', async () => {
-    const requested = await request();
+  it('rolls back approval, execution, stats and audit without an event when the response read fails', async () => {
     const before = await row();
     const economicsBefore = await economics();
     const publish = vi
@@ -286,43 +276,37 @@ describe.skipIf(!hasTestInfra)('fixed fill classification API (#132)', () => {
       .mockResolvedValue(undefined);
     const service: FillClassificationService = t.app.get(FillClassificationService);
     vi.spyOn(
-      service as unknown as { snapshot: () => Promise<unknown> },
-      'snapshot',
+      service as unknown as { readFill: () => Promise<unknown> },
+      'readFill',
     ).mockRejectedValueOnce(new Error('fixture projection failure'));
-    expect((await approve(requested.request.id)).statusCode).toBe(500);
+    expect((await post({ action: 'mark', baseRevision: '0' })).statusCode).toBe(500);
     expect(await row()).toEqual(before);
     expect(await economics()).toEqual(economicsBefore);
     expect(await t.db.select().from(schema.fillClassifications)).toEqual([]);
+    expect(await approvals()).toEqual([]);
+    expect(await audit()).toEqual([]);
     expect(publish).not.toHaveBeenCalled();
-    expect(
-      (
-        await t.db
-          .select()
-          .from(schema.approvalRequests)
-          .where(eq(schema.approvalRequests.id, requested.request.id))
-      )[0]?.status,
-    ).toBe('pending');
   });
-  it('lets only one competing fixed request approve and keeps the loser pending', async () => {
-    const a = await request(),
-      b = await request();
-    const responses = await Promise.all([
-      approve(a.request.id, decider),
-      approve(b.request.id, third),
-    ]);
+  it('applies one of two sends of the same screen and refuses the other as stale', async () => {
+    const body = { action: 'mark', baseRevision: '0' };
+    const responses = await Promise.all([post(body), post(body)]);
     expect(responses.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const refused = responses.find((r) => r.statusCode === 409)!;
+    expect(refused.json()).toMatchObject({
+      error: { code: 'FILL_CLASSIFICATION_NOT_ALLOWED', details: { reason: 'stale' } },
+    });
     expect(await t.db.select().from(schema.fillClassifications)).toHaveLength(1);
-    const rows = await t.db
-      .select()
-      .from(schema.approvalRequests)
-      .where(eq(schema.approvalRequests.kind, 'fill_classification'));
-    expect(rows.map((r) => r.status).sort()).toEqual(['approved', 'pending']);
+    expect(await approvals()).toHaveLength(1);
+    expect(await audit()).toHaveLength(1);
+    const unchanged = await post({ action: 'mark', baseRevision: '1' });
+    expect(unchanged.statusCode, unchanged.body).toBe(409);
+    expect(unchanged.json()).toMatchObject({ error: { details: { reason: 'unchanged' } } });
   });
   it.each(['recommended', 'volume'])(
     'pins the internal exclusion prefix through public %s pagination without exposing it',
     async (sort) => {
       const firstMarket = market;
-      market = await createMarket(t.db, { createdBy: asker.id });
+      market = await createMarket(t.db, { createdBy: admin.id });
       const otherMarket = market;
       const one = await pair(),
         two = await pair();
@@ -337,8 +321,7 @@ describe.skipIf(!hasTestInfra)('fixed fill classification API (#132)', () => {
       expect(first.data[0]?.id).toBe(otherMarket.id);
       for (const target of [one, two]) {
         fillId = target;
-        const requested = await request();
-        expect((await approve(requested.request.id)).statusCode).toBe(200);
+        await classify();
       }
       const second = await list(first.meta.nextCursor);
       expect(second.statusCode, second.body).toBe(200);
@@ -353,18 +336,18 @@ describe.skipIf(!hasTestInfra)('fixed fill classification API (#132)', () => {
       expect(malformed.statusCode, malformed.body).toBe(200);
     },
   );
-  it('ranks 거래량 순 and 추천 without one approved abnormal fill, on the home and the watchlist (#63)', async () => {
+  it('ranks 거래량 순 and 추천 without one marked abnormal fill, on the home and the watchlist (#63)', async () => {
     // The lighter market: 60 + 60. The heavier one: 180 + 60, then 60 once its big fill is marked,
     // still above the idle market's 0 (excluding the whole market would tie it with idle, and the
     // later opening would put idle first).
     const lighter = market;
     await pair();
-    market = await createMarket(t.db, { createdBy: asker.id });
+    market = await createMarket(t.db, { createdBy: admin.id });
     const heavier = market;
     const big = await pair(3);
     await pair();
     const idle = await createMarket(t.db, {
-      createdBy: asker.id,
+      createdBy: admin.id,
       openAt: new Date(heavier.openAt!.getTime() + 1),
     });
     for (const watched of [lighter, heavier, idle])
@@ -393,20 +376,21 @@ describe.skipIf(!hasTestInfra)('fixed fill classification API (#132)', () => {
     const first = await page('/api/v1/markets?sort=volume&limit=1');
     expect(first.data.map((r) => r.id)).toEqual([heavier.id]);
     fillId = big;
-    expect((await approve((await request()).request.id)).statusCode).toBe(200);
+    await classify();
     expect(await orders()).toEqual(
       urls.map((url) => ({ url, ids: [lighter.id, heavier.id, idle.id] })),
     );
-    // A page read before the approval keeps its cutoff: heavier (240 then, 60 now) does not return.
+    // A page read before the mark keeps its cutoff: heavier (240 then, 60 now) does not return.
     const cursor = encodeURIComponent(first.meta.nextCursor!);
     const rest = await page(`/api/v1/markets?sort=volume&limit=2&cursor=${cursor}`);
     expect(rest.data.map((r) => r.id)).toEqual([lighter.id, idle.id]);
   });
   it('allows only admins and requires onboarding for every read/write surface', async () => {
-    for (const path of ['', '/classification-requests', '/classification-history']) {
+    for (const path of ['', '/classifications']) {
       expect((await t.app.inject({ method: 'GET', url: `${base()}${path}` })).statusCode).toBe(401);
       expect((await get(path, member)).statusCode).toBe(403);
     }
+    expect((await post({ action: 'mark', baseRevision: '0' }, member)).statusCode).toBe(403);
     const fresh = await signUpTestUser(t);
     await t.db
       .update(schema.profiles)
@@ -420,7 +404,7 @@ describe.skipIf(!hasTestInfra)('fixed fill classification API (#132)', () => {
       (
         await t.app.inject({
           method: 'GET',
-          url: '/api/v1/admin/fill-classifications/requests',
+          url: '/api/v1/admin/fill-classifications',
           headers: { cookie: member.cookie },
         })
       ).statusCode,

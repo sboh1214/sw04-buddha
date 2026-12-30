@@ -77,14 +77,14 @@ export interface TestDb {
   /** Application-role handle (buddha_app): pass this to the code under test and factories. */
   db: Db;
   /**
-   * Truncates every table in schema `public` (RESTART IDENTITY) with the statement migrations
-   * 0017, 0048 and 0060 and deploy/reset-db.sh run (wipe.ts). Call in beforeEach.
+   * Truncates every table in schema `public` (RESTART IDENTITY) with the statement `db:wipe` runs
+   * (wipe.ts). Call in beforeEach.
    */
   reset(): Promise<void>;
   /**
    * Runs one statement as the table owner (buddha_migrate — not a superuser: row triggers and
    * CHECKs apply) over the harness's own connection, for fixtures buddha_app may not write: a
-   * dated visit row or the visit collection's start (#151, migration 0082 — buddha_app inserts a
+   * dated visit row or the visit collection's start (#151 — buddha_app inserts a
    * visit's account and market only). Test-only; the code under test never gets this handle.
    */
   asOwner: <R extends QueryResultRow = QueryResultRow>(

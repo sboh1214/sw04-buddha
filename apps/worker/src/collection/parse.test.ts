@@ -5,7 +5,7 @@ const url = 'https://notice.example.org/news/latest';
 const publishedAt = '2026-12-15T09:01:02+09:00';
 const published = new Date('2026-12-15T00:01:02Z');
 const item = {
-  title: '<b>새</b> 소식',
+  title: '새 소식',
   body: '<p>본문</p><p>둘째 단락</p>',
   url: '123',
   publishedAt,
@@ -18,15 +18,20 @@ const article = {
 };
 
 function rss(text: string, contentType = 'application/rss+xml') {
-  return parseFeed({ url, contentType, text }, 'rss');
+  return parseFeed({ url, contentType, text });
 }
 
-function api(items: unknown) {
-  return parseFeed(
-    { url, contentType: 'application/json', text: JSON.stringify({ items }) },
-    'api',
+function feedOf(items: (typeof item)[]) {
+  const entries = items.map(
+    ({ title, body, url: link, publishedAt: date }) => `<item><title>${title}</title>
+      <link>${link}</link><description><![CDATA[${body}]]></description>
+      <pubDate>${date}</pubDate></item>`,
   );
+  return rss(`<rss><channel>${entries.join('')}</channel></rss>`);
 }
+
+// Left out, but its address can still be told.
+const unusable = { articles: [], unread: [expect.any(String) as string] };
 
 function emergency(text: string) {
   return parseEmergency({ url, contentType: 'text/html; charset=UTF-8', text });
@@ -34,7 +39,7 @@ function emergency(text: string) {
 
 describe('feed extraction', () => {
   it('reads each item separately, prefers content:encoded, and ignores unrelated extensions', () => {
-    const entries = rss(
+    const feed = rss(
       `<?xml version="1.0"?>
       <rss version="2.0" xmlns:media="urn:media"
           xmlns:content="http://purl.org/rss/1.0/modules/content/"
@@ -58,15 +63,18 @@ describe('feed extraction', () => {
       </rss>`,
       'Application/XML; charset=utf-8',
     );
-    expect(entries).toEqual([
-      article,
-      {
-        title: '교육 & 과학',
-        body: '자료 발표',
-        url: 'https://notice.example.org/news/456?x=1&y=2',
-        publishedAt: published,
-      },
-    ]);
+    expect(feed).toEqual({
+      articles: [
+        article,
+        {
+          title: '교육 & 과학',
+          body: '자료 발표',
+          url: 'https://notice.example.org/news/456?x=1&y=2',
+          publishedAt: published,
+        },
+      ],
+      unread: [],
+    });
   });
 
   it('uses the Atom alternate link and publication time, handling XHTML and inline summaries', () => {
@@ -87,8 +95,12 @@ describe('feed extraction', () => {
         <content src="/outside"/><summary>본문 둘째 단락</summary>
       </entry>
     </feed>`;
-    expect(rss(feed, 'application/atom+xml')).toEqual([article, article]);
-    expect(() => rss(feed.replace(/<published>.*?<\/published>/, ''))).toThrow(/^invalid_content$/);
+    expect(rss(feed, 'application/atom+xml')).toEqual({ articles: [article, article], unread: [] });
+    // The edit time does not stand in for a missing publication time.
+    expect(rss(feed.replace(/<published>.*?<\/published>/, ''))).toEqual({
+      articles: [article],
+      unread: [article.url],
+    });
   });
 
   it('normalizes Atom link and field types with mixed case and parameters before decoding', () => {
@@ -106,7 +118,7 @@ describe('feed extraction', () => {
         <content type="TEXT/PLAIN; charset=UTF-8">&lt;ABC&gt; 본문</content>
       </entry>
     </feed>`;
-    expect(rss(feed)).toEqual([article, { ...article, body: '<ABC> 본문' }]);
+    expect(rss(feed).articles).toEqual([article, { ...article, body: '<ABC> 본문' }]);
   });
 
   it('preserves decoded text and XHTML while parsing declared HTML exactly once', () => {
@@ -127,7 +139,7 @@ describe('feed extraction', () => {
       </entry>
     </feed>`;
     const decoded = { ...article, title: literal, body: literal };
-    expect(rss(feed)).toEqual([
+    expect(rss(feed).articles).toEqual([
       decoded,
       decoded,
       { ...article, title: '화제', body: '<ABC> 관련 이슈' },
@@ -135,7 +147,7 @@ describe('feed extraction', () => {
     expect(
       rss(`<rss><channel><item><title>${plain}</title><link>123</link>
       <description><p>${plain}</p></description><pubDate>${publishedAt}</pubDate>
-      </item></channel></rss>`),
+      </item></channel></rss>`).articles,
     ).toEqual([decoded]);
   });
 
@@ -154,7 +166,7 @@ describe('feed extraction', () => {
     const feed = `<rss><channel><item><title>소식</title><link>123</link>
       <description>본문</description><pubDate>Tue, 10 Jun 2003 04:00:00 ${zone}</pubDate>
       </item></channel></rss>`;
-    expect(rss(feed)[0]?.publishedAt).toEqual(new Date(Date.UTC(2003, 5, 10, utcHour)));
+    expect(rss(feed).articles[0]?.publishedAt).toEqual(new Date(Date.UTC(2003, 5, 10, utcHour)));
   });
 
   it('inherits xml:base at every level and preserves the resolved origin for collection checks', () => {
@@ -168,7 +180,7 @@ describe('feed extraction', () => {
         <published>${publishedAt}</published><summary>본문</summary>
       </entry>
     </feed>`;
-    expect(rss(atom).map((entry) => entry.url)).toEqual([
+    expect(rss(atom).articles.map((entry) => entry.url)).toEqual([
       'https://elsewhere.example.org/news/2026/dec/123',
       'https://elsewhere.example.org/news/456',
     ]);
@@ -177,8 +189,13 @@ describe('feed extraction', () => {
         <pubDate>${publishedAt}</pubDate><description>본문</description>
       </item>
     </channel></rss>`;
-    expect(rss(feed)[0]?.url).toBe('https://notice.example.org/bulletins/official/2026/dec/123');
-    expect(() => rss(feed.replace('dec/', 'https://['))).toThrow(/^invalid_content$/);
+    expect(rss(feed).articles[0]?.url).toBe(
+      'https://notice.example.org/bulletins/official/2026/dec/123',
+    );
+    expect(rss(feed.replace('dec/', 'https://['))).toEqual({
+      articles: [],
+      unread: [undefined],
+    });
     expect(() => rss(atom.replace('news/', 'x'.repeat(2049) + '/'))).toThrow(/^invalid_content$/);
   });
 
@@ -191,26 +208,24 @@ describe('feed extraction', () => {
       'www.example.org',
       `(${link}) · ${link}`,
     ]) {
-      expect(() => api([{ ...item, body }])).toThrow(/^invalid_content$/);
-      expect(() =>
+      expect(feedOf([{ ...item, body }])).toEqual(unusable);
+      expect(
         rss(`<rss><channel><item><title>발표</title><link>123</link>
         <description>${body}</description><pubDate>${publishedAt}</pubDate></item></channel></rss>`),
-      ).toThrow(/^invalid_content$/);
-      expect(() =>
+      ).toEqual(unusable);
+      expect(
         rss(`<feed><entry><title>발표</title><link href="123"/>
         <published>${publishedAt}</published><content type="text">${body}</content></entry></feed>`),
-      ).toThrow(/^invalid_content$/);
+      ).toEqual(unusable);
     }
-    expect(() => api([{ ...item, body: `<a href="/1">원문</a> ${link}` }])).toThrow(
-      /^invalid_content$/,
-    );
+    expect(feedOf([{ ...item, body: `<a href="/1">원문</a> ${link}` }])).toEqual(unusable);
     expect(() =>
       emergency(
         `<article><h1>발표</h1><time datetime="${publishedAt}"></time><p>${link}</p></article>`,
       ),
     ).toThrow(/^invalid_content$/);
     const body = `원문 ${link} 에서 발표를 확인했습니다.`;
-    expect(api([{ ...item, body }])[0]?.body).toBe(body);
+    expect(feedOf([{ ...item, body }]).articles[0]?.body).toBe(body);
   });
 
   it('rejects navigation as a feed body and preserves link text within article prose', () => {
@@ -228,27 +243,26 @@ describe('feed extraction', () => {
       (text: string) => rssPage(`<p>${text}</p>`),
       (text: string) => atomPage(`<summary type="html"><![CDATA[${text}]]></summary>`),
       (text: string) => atomPage(`<content type="xhtml"><div>${text}</div></content>`),
-      (text: string) => api([{ ...item, body: text }]),
     ]) {
-      expect(() => read(link)).toThrow(/^invalid_content$/);
-      expect(read(`기관이 ${link}을 발표했다.`)[0]?.body).toBe('기관이 원문을 발표했다.');
+      expect(read(link)).toEqual(unusable);
+      expect(read(`기관이 ${link}을 발표했다.`).articles[0]?.body).toBe('기관이 원문을 발표했다.');
     }
   });
 
   it('requires an article URL distinct from the feed after resolving and normalizing links', () => {
     for (const href of ['#123', url, './latest/?utm_source=feed#top']) {
-      expect(() => api([{ ...item, url: href }])).toThrow(/^invalid_content$/);
-      expect(() =>
+      expect(feedOf([{ ...item, url: href }])).toEqual(unusable);
+      expect(
         rss(`<feed><entry><title>소식</title><link href="${href}"/>
         <published>${publishedAt}</published><summary>본문</summary></entry></feed>`),
-      ).toThrow(/^invalid_content$/);
+      ).toEqual(unusable);
     }
-    expect(() =>
+    expect(
       rss(`<rss xml:base="https://notice.example.org/"><channel><item>
       <title>소식</title><link>news/latest</link><pubDate>${publishedAt}</pubDate>
       <description>본문</description></item></channel></rss>`),
-    ).toThrow(/^invalid_content$/);
-    expect(api([{ ...item, url: '?article=123' }])[0]?.url).toBe(url + '?article=123');
+    ).toEqual(unusable);
+    expect(feedOf([{ ...item, url: '?article=123' }]).articles[0]?.url).toBe(url + '?article=123');
   });
 
   it('bounds publication instants by the UTC value stored by the database', () => {
@@ -258,38 +272,46 @@ describe('feed extraction', () => {
       '0099-12-31T23:59:59Z',
       '0100-01-01T00:00:00+09:00',
     ]) {
-      expect(() => api([{ ...item, publishedAt: date }])).toThrow(/^invalid_content$/);
+      expect(feedOf([{ ...item, publishedAt: date }])).toEqual(unusable);
     }
-    expect(api([{ ...item, publishedAt: '0100-01-01T09:00:00+09:00' }])[0]?.publishedAt).toEqual(
-      new Date('0100-01-01T00:00:00Z'),
-    );
+    expect(
+      feedOf([{ ...item, publishedAt: '0100-01-01T09:00:00+09:00' }]).articles[0]?.publishedAt,
+    ).toEqual(new Date('0100-01-01T00:00:00Z'));
   });
 
-  it('reads only the explicit JSON adapter and requires all fields for the entire response', () => {
-    expect(api([item])).toEqual([article]);
+  it('keeps the readable entries of a feed and gives the address of the others', () => {
     for (const invalid of [
       { title: '' },
       { url: ' ' },
+      { url: 'https://[' },
+      { body: '' },
       { body: '<script>ignore</script>' },
-      { publishedAt: 42 },
-      { title: '\0' },
-      { body: '\ud800' },
+      { publishedAt: '2026-12-15' },
     ]) {
-      expect(() => api([item, { ...item, ...invalid }])).toThrow(/^invalid_content$/);
+      const other = { ...item, ...invalid };
+      const address = 'url' in invalid ? undefined : article.url;
+      expect(feedOf([item, other, { ...item, url: '456' }])).toEqual({
+        articles: [article, { ...article, url: 'https://notice.example.org/news/456' }],
+        unread: [address],
+      });
+      expect(feedOf([other, other])).toEqual({ articles: [], unread: [address, address] });
     }
-    expect(() => api(null)).toThrow(/^invalid_content$/);
+    // An entry that names two links or two titles is ambiguous. The next one is not.
+    expect(
+      rss(`<feed><entry><title>하나</title><title>둘</title><link href="1"/>
+        <published>${publishedAt}</published><summary>본문</summary></entry>
+        <entry><title>새 소식</title><link href="123"/><published>${publishedAt}</published>
+        <summary>본문 둘째 단락</summary></entry></feed>`),
+    ).toEqual({ articles: [article], unread: ['https://notice.example.org/news/1'] });
   });
 
-  it('distinguishes a valid empty feed from a non-feed, wrong method or missing channel', () => {
-    expect(rss('<rss><channel/></rss>', 'text/xml')).toEqual([]);
-    expect(rss('<feed/>')).toEqual([]);
-    expect(api([])).toEqual([]);
+  it('distinguishes a valid empty feed from a non-feed or missing channel', () => {
+    expect(rss('<rss><channel/></rss>', 'text/xml')).toEqual({ articles: [], unread: [] });
+    expect(rss('<feed/>')).toEqual({ articles: [], unread: [] });
     expect(() => rss('<rss/>')).toThrow(/^invalid_content$/);
     expect(() => rss('<html><body>page</body></html>')).toThrow(/^invalid_content$/);
     expect(() => rss('<feed/>', 'text/html')).toThrow(/^invalid_content$/);
-    expect(() => parseFeed({ url, contentType: 'text/html', text: '{"items":[]}' }, 'api')).toThrow(
-      /^invalid_content$/,
-    );
+    expect(() => rss('{"items":[]}', 'application/json')).toThrow(/^invalid_content$/);
     expect(() => parseEmergency({ url, contentType: 'application/xml', text: '<feed/>' })).toThrow(
       /^invalid_content$/,
     );
@@ -307,7 +329,7 @@ describe('feed extraction', () => {
     '30 Feb 2026 09:01:02 GMT',
     'not a date',
   ])('rejects ambiguous or invalid publication date %s', (date) => {
-    expect(() => api([{ ...item, publishedAt: date }])).toThrow(/^invalid_content$/);
+    expect(feedOf([{ ...item, publishedAt: date }])).toEqual(unusable);
   });
 });
 
@@ -547,7 +569,7 @@ describe('manual single article', () => {
 });
 
 describe('untrusted response limits', () => {
-  it('rejects DTDs, custom entities, malformed XML and JSON, without leaking input through errors', () => {
+  it('rejects DTDs, custom entities, and malformed XML, without leaking input through errors', () => {
     const cases = [
       () => rss('<!DOCTYPE feed SYSTEM "https://private.example/secret"><feed/>'),
       () => rss('<!DOCTYPE feed [<!ENTITY custom "secret">]><feed>&custom;</feed>'),
@@ -562,8 +584,7 @@ describe('untrusted response limits', () => {
           `<title>Title</title><article><time datetime="${publishedAt}" datetime="secret"></time>Body</article>`,
         ),
       () => rss('<feed><entry>secret</feed>'),
-      () => parseFeed({ url, contentType: 'application/json', text: 'secret' }, 'api'),
-      () => api([{ ...item, url: 'https://[secret]' }]),
+      () => rss('<feed>\ud800</feed>'),
     ];
     for (const parse of cases) expect(parse).toThrow(/^invalid_content$/);
   });
@@ -572,33 +593,31 @@ describe('untrusted response limits', () => {
     const many = Array.from({ length: 20_001 }, (_, index) => 'a' + index).join(' ');
     const story = `<article><h1>소식</h1><time datetime="${publishedAt}"></time>내용</article>`;
     expect(() => emergency(`<aside ${many}></aside>${story}`)).toThrow(/^invalid_content$/);
-    expect(() => api([{ ...item, body: `<p ${many}>내용</p>` }])).toThrow(/^invalid_content$/);
+    // No single entry can be left out to get past the budget of the whole response.
+    expect(() => feedOf([item, { ...item, body: `<p ${many}>내용</p>` }])).toThrow(
+      /^invalid_content$/,
+    );
   });
 
   it('counts text created inside hidden subtrees and embedded HTML fragments', () => {
     const many = '<b>a</b>'.repeat(10_001);
     const story = `<article><h1>소식</h1><time datetime="${publishedAt}"></time>내용</article>`;
     expect(() => emergency(`<aside>${many}</aside>${story}`)).toThrow(/^invalid_content$/);
-    expect(() => api([{ ...item, body: `<div hidden>${many}</div>내용` }])).toThrow(
+    expect(() => feedOf([{ ...item, body: `<div hidden>${many}</div>내용` }])).toThrow(
       /^invalid_content$/,
     );
     expect(emergency(`<aside>${'<b>a</b>'.repeat(9000)}</aside>${story}`).body).toBe('내용');
   });
 
-  it('counts depth and nodes even in ignored content, and limits entries and UTF-8 bytes', () => {
+  it('counts depth and nodes even in ignored content, and limits UTF-8 bytes', () => {
     expect(() => rss('<feed>' + '<x>'.repeat(65) + '</x>'.repeat(65) + '</feed>')).toThrow(
       /^invalid_content$/,
     );
     expect(() => rss('<feed>' + '<x/>'.repeat(20_001) + '</feed>')).toThrow(/^invalid_content$/);
-    expect(() =>
-      api([{ ...item, body: '<div>'.repeat(65) + 'text' + '</div>'.repeat(65) }]),
-    ).toThrow(/^invalid_content$/);
-    const text = '{"items":[],"other":' + '['.repeat(65) + ']'.repeat(65) + '}';
-    expect(() => parseFeed({ url, text, contentType: 'application/json' }, 'api')).toThrow(
-      /^invalid_content$/,
-    );
-    expect(api(Array.from({ length: 100 }, () => item))).toHaveLength(100);
-    expect(() => api(Array.from({ length: 101 }, () => item))).toThrow(/^invalid_content$/);
-    expect(() => api([{ ...item, body: '한'.repeat(350_000) }])).toThrow(/^invalid_content$/);
+    expect(
+      feedOf([item, { ...item, body: '<div>'.repeat(65) + 'text' + '</div>'.repeat(65) }]),
+    ).toEqual({ articles: [article], unread: [article.url] });
+    expect(feedOf(Array.from({ length: 150 }, () => item)).articles).toHaveLength(150);
+    expect(() => feedOf([{ ...item, body: '한'.repeat(350_000) }])).toThrow(/^invalid_content$/);
   });
 });

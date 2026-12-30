@@ -256,7 +256,10 @@ describe('OrderPanelProvider', () => {
       source.indexOf('const pickBookPrice = useCallback('),
       source.indexOf('// ---- 매도 진입 from MY'),
     );
-    expect(pick).toContain("dispatch({ type: 'bookPrice', outcome, priceCoin, sheet: !wide });");
+    expect(pick).toContain("const side = bookSide === 'asks' ? 'buy' : 'sell';");
+    expect(pick).toContain(
+      "dispatch({ type: 'bookPrice', outcome, side, priceCoin, sheet: !wide });",
+    );
     expect(pick).toContain('sheetOrigin.current = wide ? null : origin;');
     expect(pick).toContain('if (wide) focusColumnLimit();');
     const focus = source.slice(
@@ -479,7 +482,7 @@ describe('OrderPanelProvider', () => {
   it('reads a lost answer back and never sends from the read-back', () => {
     expect(recovery).toContain('fetchOrderByRequest(requestId)');
     expect(recovery).not.toMatch(/placeOrder|usePlaceOrder|mutate/);
-    expect(recovery).toContain('export const RECOVERY_DELAYS_MS = [0, 2_000, 3_000] as const;');
+    expect(recovery).toContain('const RECOVERY_DELAYS_MS = [0, 2_000, 3_000] as const;');
   });
 
   it("sends the same id again only at the press of '같은 요청 다시 보내기' (결정 2-5·2-6, 66-Q2)", () => {

@@ -41,7 +41,7 @@ import { expectDetailTab, selectDetailTab } from './detail-tabs';
  *
  * What the API leaves out — deleted and hidden posts, a draft market, an author's holdings or
  * orders — is the API's integration and guard tests' (posts.controller.test.ts,
- * private-data.test.ts); this walks the screens, and since #189 (기준 10, ADR-0178) reads them
+ * private-data.test.ts); this walks the screens, and (#189 기준 10, ADR-0178) reads them
  * for an author's holding, resting order and balance as another member and a visitor see them.
  */
 
@@ -405,8 +405,8 @@ test.describe('시장 상세 · 토론', () => {
     admin,
     page,
   }) => {
-    // Reachable now that the browser makes the first read (owner decision 2026-10-20 1): before,
-    // the server read the first page and `page.route` could not refuse it.
+    // The browser makes the first read (owner decision 2026-10-20 1), so `page.route` can refuse
+    // it.
     const market = await createOpenMarket(admin);
     const tag = freshTag();
     const title = `첫 읽기 ${tag}`;

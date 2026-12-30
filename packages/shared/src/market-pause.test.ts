@@ -4,10 +4,8 @@ import {
   APPROVAL_KIND_MAX_LENGTH,
   APPROVAL_KIND_PATTERN,
   APPROVAL_REASON_MAX_LENGTH,
-  APPROVAL_REFUSALS,
 } from './approvals.js';
 import { MARKET_STATUSES } from './enums.js';
-import { expectedAccountBodySchema } from './expected-account.js';
 import { findExcludedIdentifier } from './guards/excluded.js';
 import * as shared from './index.js';
 import { MARKET_LIFECYCLE_TRANSITIONS, canTransitionMarket } from './market-lifecycle.js';
@@ -20,36 +18,27 @@ import {
   MARKET_PAUSE_REASONS,
   MARKET_PAUSE_REFUSALS,
   MARKET_PAUSE_REVIEW_RESULTS,
-  adminMarketPauseDecisionItemSchema,
   adminMarketPauseSchema,
   adminMarketPauseStateSchema,
   appendPauseNoticeBodySchema,
-  approvePauseDecisionBodySchema,
-  marketPauseDecisionLogEntrySchema,
-  marketPauseDecisionPendingSchema,
-  marketPauseDecisionRequestPayloadSchema,
   marketPauseEndKindSchema,
   marketPausePathSchema,
   marketPauseReasonSchema,
   marketPauseReviewResultSchema,
+  pauseDecisionBodySchema,
   pauseDecisionRefusal,
   pauseMarketBodySchema,
   pauseReasonClosesEarlyOnly,
   pauseReasonNeedsPublishedAt,
   pauseReasonNeedsReview,
-  rejectPauseDecisionBodySchema,
-  requestPauseDecisionBodySchema,
-  retractPauseDecisionBodySchema,
 } from './market-pause.js';
 import { STORABLE_INSTANT_TOO_EARLY } from './market-rules.js';
 
 const at = '2026-11-02T00:00:00.000Z';
 const account = 'admin-1';
-const requestId = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
-const marketId = '9b2e1f4c-1a2b-4c3d-8e9f-0a1b2c3d4e5f';
 const pauseId = '6c1d2e3f-4a5b-4c6d-9e7f-8091a2b3c4d5';
-const requester = { id: 'admin-1', nickname: '운영자1' };
-const approver = { id: 'admin-2', nickname: null };
+const operator = { id: 'admin-1', nickname: '운영자1' };
+const closedAccount = { id: 'admin-2', nickname: null };
 
 const issues = (result: { error?: { issues: { path: PropertyKey[]; message: string }[] } }) =>
   result.error?.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`) ?? [];
@@ -63,8 +52,6 @@ describe('the pause and its next path (#114, ADR-0093 decision 1 #173 items 2·3
     expect(MARKET_PAUSE_DECISION_APPROVAL_KIND.length).toBeLessThanOrEqual(
       APPROVAL_KIND_MAX_LENGTH,
     );
-    // The request is refused when no other admin could decide it (#139's refusal, as #80's).
-    expect(APPROVAL_REFUSALS).toContain('no_decider');
   });
 
   it('pauses for the three reasons only (#173 item 3), Q2’s earlier schedule among them', () => {
@@ -119,7 +106,7 @@ describe('the pause and its next path (#114, ADR-0093 decision 1 #173 items 2·3
       expectedRevision: { stale: 'stale' },
       status: { notOpen: 'not open', notPaused: 'not paused' },
       closeAt: { closed: 'closed' },
-      pause: { pending: 'pending', stale: 'stale' },
+      pause: { stale: 'stale' },
       reviewResult: { required: 'required', basisChangeOnly: 'only for basis_change' },
       path: { earlyCloseOnly: 'early close only' },
       resultPublishedAt: {
@@ -305,7 +292,7 @@ describe('the pause body', () => {
     );
   });
 
-  it('requires a literal public-note acknowledgement from new clients', () => {
+  it('requires a literal public-note acknowledgement', () => {
     for (const publicNoticeConfirmed of [undefined, null, false, 'true', 1]) {
       expect(paths(pauseMarketBodySchema.safeParse({ ...body, publicNoticeConfirmed }))).toEqual([
         'publicNoticeConfirmed',
@@ -364,69 +351,50 @@ describe('the pause body', () => {
   });
 });
 
-describe('the next-path bodies', () => {
+describe('the next-path body', () => {
   const body = { pauseId, path: 'resume', reason: ' 대사를 마쳤다 ', expectedAccountId: account };
 
-  it('take a request of a pause for either path, with or without a review result, trimmed', () => {
+  it('takes a pause and either path, with or without a review result, trimmed', () => {
     for (const path of MARKET_PAUSE_PATHS) {
-      expect(requestPauseDecisionBodySchema.parse({ ...body, path })).toEqual({
+      expect(pauseDecisionBodySchema.parse({ ...body, path })).toEqual({
         pauseId,
         path,
         reason: '대사를 마쳤다',
         expectedAccountId: account,
       });
       for (const reviewResult of [null, ...MARKET_PAUSE_REVIEW_RESULTS]) {
-        expect(
-          requestPauseDecisionBodySchema.parse({ ...body, path, reviewResult }).reviewResult,
-        ).toBe(reviewResult);
+        expect(pauseDecisionBodySchema.parse({ ...body, path, reviewResult }).reviewResult).toBe(
+          reviewResult,
+        );
       }
     }
     // Shapes alone: what the pause's reason allows is the service's (pauseDecisionRefusal).
     expect(
-      requestPauseDecisionBodySchema.safeParse({ ...body, reviewResult: 'not_judgeable' }).success,
+      pauseDecisionBodySchema.safeParse({ ...body, reviewResult: 'not_judgeable' }).success,
     ).toBe(true);
   });
 
-  it('refuse a request with no pause, an unknown path or result, no reason or no account', () => {
-    // The pause its author saw (`pause` 'stale' when it is not the lasting one: the service's).
+  it('refuses no pause, an unknown path or result, no reason or no account', () => {
+    // The pause on screen (`pause` 'stale' when it is not the lasting one: the service's).
     for (const id of [undefined, null, '', 'pause-1', pauseId.slice(1)]) {
-      expect(paths(requestPauseDecisionBodySchema.safeParse({ ...body, pauseId: id }))).toEqual([
+      expect(paths(pauseDecisionBodySchema.safeParse({ ...body, pauseId: id }))).toEqual([
         'pauseId',
       ]);
     }
     for (const path of [undefined, null, 'close', 'reopen']) {
-      expect(paths(requestPauseDecisionBodySchema.safeParse({ ...body, path }))).toEqual(['path']);
+      expect(paths(pauseDecisionBodySchema.safeParse({ ...body, path }))).toEqual(['path']);
     }
     for (const reviewResult of ['', 'void', 'unjudgeable']) {
-      expect(paths(requestPauseDecisionBodySchema.safeParse({ ...body, reviewResult }))).toEqual([
+      expect(paths(pauseDecisionBodySchema.safeParse({ ...body, reviewResult }))).toEqual([
         'reviewResult',
       ]);
     }
     for (const reason of [undefined, '', ' ', 'x'.repeat(APPROVAL_REASON_MAX_LENGTH + 1)]) {
-      expect(paths(requestPauseDecisionBodySchema.safeParse({ ...body, reason }))).toEqual([
-        'reason',
-      ]);
+      expect(paths(pauseDecisionBodySchema.safeParse({ ...body, reason }))).toEqual(['reason']);
     }
     expect(
-      paths(requestPauseDecisionBodySchema.safeParse({ ...body, expectedAccountId: undefined })),
+      paths(pauseDecisionBodySchema.safeParse({ ...body, expectedAccountId: undefined })),
     ).toEqual(['expectedAccountId']);
-  });
-
-  it('take an approval and a 반려 each with a reason, and a 철회 with the account alone', () => {
-    for (const schema of [approvePauseDecisionBodySchema, rejectPauseDecisionBodySchema]) {
-      expect(schema.parse({ reason: ' 확인함 ', expectedAccountId: account })).toEqual({
-        reason: '확인함',
-        expectedAccountId: account,
-      });
-      for (const reason of ['', ' ', 'x'.repeat(APPROVAL_REASON_MAX_LENGTH + 1), undefined]) {
-        expect(paths(schema.safeParse({ reason, expectedAccountId: account }))).toEqual(['reason']);
-      }
-      expect(paths(schema.safeParse({ reason: '확인함' }))).toEqual(['expectedAccountId']);
-    }
-    expect(retractPauseDecisionBodySchema).toBe(expectedAccountBodySchema);
-    expect(retractPauseDecisionBodySchema.parse({ expectedAccountId: account })).toEqual({
-      expectedAccountId: account,
-    });
   });
 });
 
@@ -437,47 +405,24 @@ describe('the pause records and read models', () => {
     note: '사건 일정이 앞당겨졌다.',
     resultPublishedAt: null,
     pausedAt: at,
-    pausedBy: requester,
+    pausedBy: operator,
+    notices: [{ revision: 1, note: '일정을 확인한다.', confirmedAt: at, nextNoticeAt: at }],
     reviewResult: null,
     endKind: null,
     endedAt: null,
     endedBy: null,
-  };
-  const pending = {
-    requestId,
-    pauseId,
-    path: 'early_close',
-    reviewResult: 'judgeable',
-    reason: '일정이 앞당겨져 마감을 당긴다',
-    requestedBy: requester,
-    requestedAt: at,
-  };
-  const undecided = {
-    decidedBy: null,
-    decidedAt: null,
-    decisionReason: null,
-    retractedAt: null,
+    endReason: null,
   };
 
-  it('store the request payload frozen at the insert', () => {
-    const payload = { pauseId, path: 'resume', reviewResult: null };
-    expect(marketPauseDecisionRequestPayloadSchema.parse(payload)).toEqual(payload);
-    expect(
-      paths(marketPauseDecisionRequestPayloadSchema.safeParse({ pauseId, path: 'resume' })),
-    ).toEqual(['reviewResult']);
-    expect(
-      paths(marketPauseDecisionRequestPayloadSchema.safeParse({ ...payload, pauseId: 'x' })),
-    ).toEqual(['pauseId']);
-  });
-
-  it('show each pause with how it ended, nobody for the worker’s close', () => {
+  it('show each pause with how it ended and why, nobody for the worker’s close', () => {
     expect(adminMarketPauseSchema.parse(pause)).toEqual(pause);
     const closedEarly = {
       ...pause,
       reviewResult: 'not_judgeable',
       endKind: 'early_closed',
       endedAt: '2026-11-02T01:00:00.000Z',
-      endedBy: approver,
+      endedBy: closedAccount,
+      endReason: '기존 규칙으로 판정할 수 없다.',
     };
     const earlyResult = {
       ...pause,
@@ -499,48 +444,10 @@ describe('the pause records and read models', () => {
     ]);
   });
 
-  it('show the waiting request, every request with how it ended, and the queue', () => {
-    expect(marketPauseDecisionPendingSchema.parse(pending)).toEqual(pending);
-    const waiting = { ...pending, status: 'pending', ...undecided };
-    const approved = {
-      ...pending,
-      status: 'approved',
-      ...undecided,
-      decidedBy: approver,
-      decidedAt: at,
-      decisionReason: '확인함',
-    };
-    const rejected = { ...approved, status: 'rejected', decisionReason: '아직 이르다' };
-    const retracted = { ...pending, status: 'retracted', ...undecided, retractedAt: at };
-    for (const entry of [waiting, approved, rejected, retracted]) {
-      expect(marketPauseDecisionLogEntrySchema.parse(entry)).toEqual(entry);
+  it('show the pauses of a market, none before the first', () => {
+    for (const state of [{ history: [pause] }, { history: [] }]) {
+      expect(adminMarketPauseStateSchema.parse(state)).toEqual(state);
     }
-    const { retractedAt: _retractedAt, ...withoutRetraction } = approved;
-    expect(paths(marketPauseDecisionLogEntrySchema.safeParse(withoutRetraction))).toEqual([
-      'retractedAt',
-    ]);
-    const state = { history: [pause], pending, log: [waiting, retracted] };
-    expect(adminMarketPauseStateSchema.parse(state)).toEqual(state);
-    const none = { history: [], pending: null, log: [] };
-    expect(adminMarketPauseStateSchema.parse(none)).toEqual(none);
-    const item = {
-      requestId,
-      marketId,
-      slug: 'kospi-3000',
-      title: '2026년 안에 코스피 3000?',
-      status: 'closed',
-      closeAt: at,
-      pauseId,
-      reason: 'basis_change',
-      path: 'early_close',
-      reviewResult: 'judgeable',
-      requestedBy: requester,
-      requestedAt: at,
-    };
-    expect(adminMarketPauseDecisionItemSchema.parse(item)).toEqual(item);
-    expect(
-      paths(adminMarketPauseDecisionItemSchema.safeParse({ ...item, reason: 'meaning_change' })),
-    ).toEqual(['reason']);
   });
 });
 
@@ -558,14 +465,9 @@ describe('the OpenAPI component ids of the pause', () => {
       'MarketPausePath',
       'MarketPauseEndKind',
       'PauseMarketBody',
-      'RequestPauseDecisionBody',
-      'ApprovePauseDecisionBody',
-      'RejectPauseDecisionBody',
+      'PauseDecisionBody',
       'AdminMarketPause',
-      'MarketPauseDecisionPending',
-      'MarketPauseDecisionLogEntry',
       'AdminMarketPauseState',
-      'AdminMarketPauseDecisionItem',
     ]) {
       expect(ids.has(id), id).toBe(true);
     }
@@ -574,10 +476,7 @@ describe('the OpenAPI component ids of the pause', () => {
         z.object({
           market: shared.adminMarketSchema,
           pause: pauseMarketBodySchema,
-          request: requestPauseDecisionBodySchema,
-          approve: approvePauseDecisionBodySchema,
-          reject: rejectPauseDecisionBodySchema,
-          queue: adminMarketPauseDecisionItemSchema,
+          decision: pauseDecisionBodySchema,
         }),
       ),
     ).not.toThrow();

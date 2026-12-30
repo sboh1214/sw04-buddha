@@ -86,7 +86,7 @@ async function refusalOf(response: APIResponse, status: number, code: string): P
   return error.details;
 }
 
-/** A browser of the first seed admin, at the market's admin detail; the caller closes it. */
+/** A browser of the seed admin, at the market's admin detail; the caller closes it. */
 async function adminDetail(
   browser: Browser,
   marketId: string,

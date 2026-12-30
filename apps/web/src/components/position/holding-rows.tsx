@@ -44,7 +44,7 @@ import {
  * 내 포지션 both draw it — the same cells in the same places for a contract held at 1 or more. Two
  * groups, always open: '보유·원가' (보유 수량, 매도 잠금, 평균 매입가, 잔여 원가, 실현 손익) and
  * '평가·매도' (최근 체결가 with '최근 체결 <절대 시각>' under it, 참고 평가, 미실현 손익, 매도 가능).
- * Which cell sits in which group, and their order, is this PR's choice; the owner named the groups.
+ * The owner named the groups.
  *
  * Every figure is the server's or `use-portfolio.ts`'s arithmetic in bigint, none worked out here:
  * 참고 평가 is qty × 최근 체결가 (NO the complement of the market price), 미실현 손익 that minus
@@ -98,7 +98,7 @@ export interface HoldingRowProps {
 function NoHoldingRow({ position, testId }: { position: Position; testId: string }) {
   const yes = position.outcome === 'YES';
   return (
-    <Stack gap="2" data-testid={testId}>
+    <Stack gap="2" pt="4" _first={{ pt: 0 }} data-testid={testId}>
       <HStack gap="2">
         <Badge colorPalette={yes ? 'yes' : 'no'} variant="subtle">
           {yes ? copy.yes : copy.no}
@@ -144,7 +144,7 @@ export function HoldingRow(props: HoldingRowProps) {
   const twoColumns =
     layout === 'my' ? { base: '1fr', md: '1fr 1fr' } : { base: '1fr', lg: '1fr 1fr' };
   return (
-    <Stack gap="3" minW="0" data-testid={testId}>
+    <Stack gap="3" minW="0" pt="4" _first={{ pt: 0 }} data-testid={testId}>
       <HStack gap="2" justify="space-between" flexWrap="wrap">
         <Badge colorPalette={yes ? 'yes' : 'no'} variant="subtle">
           {yes ? copy.yes : copy.no}

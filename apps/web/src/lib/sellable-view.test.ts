@@ -60,7 +60,7 @@ const ready = (over: Partial<SellableContract> = {}): SellableReading => ({
 const view = (sellable: SellableReading, marketStatus: MarketStatus = 'open', qty = 3) =>
   sellableView({ marketStatus, position: { qty }, sellable });
 
-describe('sellableView: the nine branches, in order', () => {
+describe('sellableView: the eight branches, in order', () => {
   it('1. a market that does not trade is 마감 from its status alone, the lock still shown (F2)', () => {
     for (const status of ['closed', 'provisional', 'resolved', 'settling'] as const) {
       const out = sellableView({
@@ -124,13 +124,7 @@ describe('sellableView: the nine branches, in order', () => {
     expect(sellableCellText(allLocked.cell)?.line).toBe('매도 가능 0계약(대기 매도 잠금 3계약)');
   });
 
-  it('6. no quote with something unlocked is a market with no width: 지정가 still open (A4)', () => {
-    const noWidth = view(ready({ quote: null }));
-    expect(noWidth.cell).toEqual({ kind: 'noWidth' });
-    expect(sellableCellText(noWidth.cell)?.line).toBe(copy.orderBlockNoWidth);
-  });
-
-  it('7. a quote filling nothing says why: 호가 없음, 가격 한도, 자기 체결 (A3, M6)', () => {
+  it('6. a quote filling nothing says why: 호가 없음, 가격 한도, 자기 체결 (A3, M6)', () => {
     const none = (over: Partial<OrderQuote>) =>
       view(ready({ quote: quote({ filledQty: 0, filledAmountCoin: '0', ...over }) })).cell;
     expect(none({ rejectReason: 'no_quote', stop: 'no_quote' })).toEqual({
@@ -143,7 +137,7 @@ describe('sellableView: the nine branches, in order', () => {
     expect(sellableCellText(none({ rejectReason: 'self_trade' }))?.line).toBe('자기 체결');
   });
 
-  it('8. part of it is 일부 수량만 가능 with its figures and its stop', () => {
+  it('7. part of it is 일부 수량만 가능 with its figures and its stop', () => {
     const partial = (stop: OrderQuote['stop']) =>
       view(ready({ quote: quote({ filledQty: 1, filledAmountCoin: '44', stop }) })).cell;
     expect(partial('no_quote')).toEqual({
@@ -160,7 +154,7 @@ describe('sellableView: the nine branches, in order', () => {
     expect(sellableCellText(partial('self_trade'))?.reason).toBe('자기 체결');
   });
 
-  it('9. all of it is N계약 · M Coin, the server’s figures as they are', () => {
+  it('8. all of it is N계약 · M Coin, the server’s figures as they are', () => {
     const full = view(ready({ quote: quote({ filledQty: 3, filledAmountCoin: '132' }) }));
     expect(full.cell).toEqual({ kind: 'full', qty: 3, amountCoin: 132n });
     expect(sellableCellText(full.cell)?.line).toBe('3계약 · 132 Coin');
@@ -372,7 +366,6 @@ describe('the panel and the row read one quote the same (M6)', () => {
     const block = orderBlock({
       input: { ...initialOrderInput(), side: 'sell', qty: '3' },
       quote: q,
-      noWidth: false,
       bestOpposite: 40,
       account: null,
       unlockedQty: 3,

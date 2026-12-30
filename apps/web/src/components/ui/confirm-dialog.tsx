@@ -29,12 +29,11 @@ export interface ConfirmDialogProps {
 
 /**
  * The one confirmation shape the admin market detail's transitions and open-market edit share,
- * with the admin theme screen (#81), and since #77 (ADR-0089) the 시장 제안 screens too: the
- * proposer's 철회 and the operators' 채택 and 반려, all final. Moved out of admin-market-detail.tsx
- * unchanged so a member screen can use it.
- * Mounted only while open (several of these live on a page; a closed one must not answer a test
- * id), and pinned while the mutation runs: Cancel, Esc and the backdrop all wait, since dismissing
- * it mid-flight would leave the request running against a screen that no longer shows it.
+ * with the admin theme screen (#81) and the 시장 제안 screens (#77, ADR-0089): the proposer's 철회 and
+ * the operators' 채택 and 반려, all final. Mounted only while open (several of these live on a page; a
+ * closed one must not answer a test id), and pinned while the mutation runs: Cancel, Esc and the
+ * backdrop all wait, since dismissing it mid-flight would leave the request running against a
+ * screen that no longer shows it.
  */
 export function ConfirmDialog({
   testId,

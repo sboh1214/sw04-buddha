@@ -3,8 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { lmsrCost, probabilityYes, referencePriceCoin, yesUnitCostCoin } from './lmsr.js';
 
 // The curve alone (N01 §6). The quotes built on it and their properties are in
-// market-maker/ladder.test.ts; the direct-AMM examples and checks are not results of this engine
-// (N01 §10), so none of them is reused here.
+// market-maker/ladder.test.ts.
 const RUNS = { numRuns: 1000 };
 const P = 100;
 

@@ -22,7 +22,7 @@ export const MEMBER_CORRECTIONS_KEY = ['reconciliation-corrections'] as const;
 type Pages<T> = InfiniteData<{ items: T[]; nextCursor: string | null }, string | undefined>;
 
 /** An old pending answer cannot undo a committed approval, rejection or retraction. */
-export function mergeCorrectionRequests(
+function mergeCorrectionRequests(
   old: readonly ReconciliationCorrectionRequest[],
   fresh: readonly ReconciliationCorrectionRequest[],
 ): ReconciliationCorrectionRequest[] {

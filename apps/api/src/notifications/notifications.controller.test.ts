@@ -38,6 +38,7 @@ import {
   createModerationAction,
   createPost,
   createTestNotification,
+  createUser,
 } from '@buddha/db/test';
 import {
   NOTIFICATION_CATEGORIES,
@@ -391,28 +392,17 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/notifications (integration)', () => {
   });
 
   it('lets a restricted account list, count and mark its notifications (53-6)', async () => {
-    const admins: TestUser[] = [];
-    for (let i = 0; i < 2; i += 1) {
-      const admin = await signUpTestUser(t);
-      await t.db
-        .update(schema.profiles)
-        .set({ role: 'admin' })
-        .where(eq(schema.profiles.userId, admin.id));
-      await completeOnboarding(t.db, { userId: admin.id });
-      await t.app.get(AdminGuard).invalidate(admin.id);
-      admins.push(admin);
-    }
+    const { user: operator } = await createUser(t.db, { role: 'admin' });
     await completeOnboarding(t.db, { userId: member.id });
     await createModerationAction(t.db, {
       userId: member.id,
-      createdBy: admins[0]!.id,
+      createdBy: operator.id,
       type: 'account_restriction',
       reason: 'multi_account',
-      approvedBy: admins[1]!.id,
     });
     await createModerationAction(t.db, {
       userId: member.id,
-      createdBy: admins[0]!.id,
+      createdBy: operator.id,
       type: 'writing_restriction',
       endsAt: new Date(Date.now() + 24 * 60 * 60 * 1_000),
     });
@@ -728,7 +718,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/notifications (integration)', () => {
     });
 
     it('refuses an unknown category and a malformed body (400), writing nothing', async () => {
-      // 'price' is a category since #146 (ADR-0183): the unknown ones are channels and spellings.
+      // 'price' is a category (ADR-0183): the unknown ones are channels and spellings.
       for (const category of ['email', 'push', 'sms', 'all', 'TRADE', 'PRICE', 'prices']) {
         const details = errorOf(
           await put(category, { enabled: false, expectedAccountId: member.id }),
@@ -824,30 +814,19 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/notifications (integration)', () => {
     });
 
     it('lets a restricted account read and change its own settings — a private setting (ADR-0157 결과 6, ADR-0069 #37-9)', async () => {
-      const admins: TestUser[] = [];
-      for (let i = 0; i < 2; i += 1) {
-        const admin = await signUpTestUser(t);
-        await t.db
-          .update(schema.profiles)
-          .set({ role: 'admin' })
-          .where(eq(schema.profiles.userId, admin.id));
-        await completeOnboarding(t.db, { userId: admin.id });
-        await t.app.get(AdminGuard).invalidate(admin.id);
-        admins.push(admin);
-      }
+      const { user: operator } = await createUser(t.db, { role: 'admin' });
       await completeOnboarding(t.db, { userId: member.id });
       await completeOnboarding(t.db, { userId: other.id });
       // `member` under an account restriction, `other` under a writing restriction.
       await createModerationAction(t.db, {
         userId: member.id,
-        createdBy: admins[0]!.id,
+        createdBy: operator.id,
         type: 'account_restriction',
         reason: 'multi_account',
-        approvedBy: admins[1]!.id,
       });
       await createModerationAction(t.db, {
         userId: other.id,
-        createdBy: admins[0]!.id,
+        createdBy: operator.id,
         type: 'writing_restriction',
         endsAt: new Date(Date.now() + 24 * 60 * 60 * 1_000),
       });

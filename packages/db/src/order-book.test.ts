@@ -5,7 +5,6 @@ import {
   orderBookOf,
   quoteOrder,
   sellableOf,
-  type OrderQuoteFigures,
   type OrderSide,
   type Outcome,
   type QuoteTerms,
@@ -16,12 +15,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { readPublicBestAsks } from './public-best-asks.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { cancelledMarketIds } from './order-cancel.js';
-import {
-  readHoldings,
-  readMarketTradingFacts,
-  readPublicBook,
-  readPublicBookSnapshot,
-} from './order-book.js';
+import { readHoldings, readMarketTradingFacts, readPublicBookSnapshot } from './order-book.js';
 import { ownerOf, placeOrderChangedBook, type PlaceOrderResult } from './orders.js';
 import { balances, fills, ledgerEntries, markets, orders, positions } from './schema/index.js';
 import {
@@ -121,11 +115,6 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
           : { book: [], risk: null };
       return quoteOrder(book, facts, terms, null, risk);
     });
-  const figuresOf = async (marketId: string, terms: QuoteTerms): Promise<OrderQuoteFigures> => {
-    const answer = await quoteNow(marketId, terms);
-    if (answer.kind !== 'quoted') throw new Error(`expected a quote, got ${answer.kind}`);
-    return answer.figures;
-  };
   const bookNow = (marketId: string) =>
     snapshot(async (tx) => {
       const facts = (await readMarketTradingFacts(tx, marketId))!;
@@ -177,7 +166,7 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
     m: string,
     quote: QuoteTerms,
   ): Promise<Extract<PlaceOrderResult, { kind: 'placed' }>> {
-    const figures = await figuresOf(m, quote);
+    const figures = await quoteNow(m, quote);
     const ownerId =
       quote.side === 'sell' ? await holder(m, quote.outcome, quote.qty!) : await member(100_000n);
     const done = await placed({
@@ -324,13 +313,13 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
       });
       // A's NO buy shows twice (NO bid 40, YES ask 60) and fills 3 at most: a YES buy of all the
       // asks fills Σ YES asks, each order once.
-      const all = await figuresOf(m, terms({ qty: 50, limitPriceCoin: 63 }));
+      const all = await quoteNow(m, terms({ qty: 50, limitPriceCoin: 63 }));
       expect(all).toMatchObject({ filledQty: 14, stop: 'no_quote' });
     });
 
     it('drops the owners’ account types at the boundary: only the matcher’s fields', async () => {
       const { m } = await seededBook();
-      const book = await snapshot((tx) => readPublicBook(tx, m));
+      const { book } = await snapshot((tx) => readPublicBookSnapshot(tx, m));
       expect(book).toHaveLength(6);
       for (const order of book) {
         expect(Object.keys(order).sort()).toEqual([
@@ -384,7 +373,7 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
           marketRejectReason: reason,
           contracts: bookDepth([]),
         });
-        expect(await figuresOf(m, terms({ side: 'sell', qty: 1 }))).toMatchObject({
+        expect(await quoteNow(m, terms({ side: 'sell', qty: 1 }))).toMatchObject({
           filledQty: 0,
           stop: null,
           status: 'rejected',
@@ -397,7 +386,7 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
         .from(markets)
         .where(eq(markets.id, pastClose));
       expect(open!.status).toBe('open');
-      expect(await figuresOf(pastClose, terms({ timeInForce: 'gtc', limitPriceCoin: 70 }))).toEqual(
+      expect(await quoteNow(pastClose, terms({ timeInForce: 'gtc', limitPriceCoin: 70 }))).toEqual(
         expect.objectContaining({ status: 'rejected', rejectReason: 'closed', maxSpendCoin: null }),
       );
       // A held market is never OPEN, so the OPEN-only book never shows its locked orders.
@@ -523,12 +512,12 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
         status: 'undecided',
         value: null,
       });
-      expect(await figuresOf(m, terms({ qty: 2 }))).toMatchObject({
+      expect(await quoteNow(m, terms({ qty: 2 }))).toMatchObject({
         filledQty: 2,
         status: 'filled',
       });
       const refused = await placeTestOrder(t.db, { ownerId: await member(), marketId: m });
-      expect(refused).toEqual({ kind: 'closed', why: 'intake' });
+      expect(refused).toEqual({ kind: 'closed' });
     });
   });
 
@@ -538,7 +527,7 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
       const figures = await snapshot(async (tx) => {
         const facts = (await readMarketTradingFacts(tx, m))!;
         const owner = (await ownerOf(tx, b))!;
-        const book = await readPublicBook(tx, m);
+        const { book } = await readPublicBookSnapshot(tx, m);
         return (await readHoldings(tx, b, m)).map((holding) =>
           sellableOf(book, facts, holding, { id: owner.id, human: owner.human }),
         );
@@ -583,14 +572,14 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
       await rest(await member(), m, 'YES', 'buy', 40, 3);
       const [publicQuote, own] = await snapshot(async (tx) => {
         const facts = (await readMarketTradingFacts(tx, m))!;
-        const book = await readPublicBook(tx, m);
+        const { book } = await readPublicBookSnapshot(tx, m);
         const [yes] = await readHoldings(tx, a, m);
         return [
           quoteOrder(book, facts, terms({ side: 'sell', qty: 5 }), null),
           sellableOf(book, facts, yes!, { id: a, human: true }),
         ] as const;
       });
-      expect(publicQuote).toMatchObject({ kind: 'quoted', figures: { filledQty: 5 } });
+      expect(publicQuote).toMatchObject({ filledQty: 5 });
       expect(own.quote).toMatchObject({ filledQty: 0, stop: 'self_trade' });
       const done = await placed({
         ownerId: a,
@@ -634,7 +623,7 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
       await quoteNow(m, terms({ qty: null, budgetCoin: 500n }));
       await snapshot(async (tx) => {
         const facts = (await readMarketTradingFacts(tx, m))!;
-        const book = await readPublicBook(tx, m);
+        const { book } = await readPublicBookSnapshot(tx, m);
         for (const holding of await readHoldings(tx, b, m)) {
           sellableOf(book, facts, holding, { id: b, human: true });
         }
@@ -667,7 +656,7 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
       // One snapshot: an intake that commits in the middle is not seen until the next read.
       const [first, second] = await snapshot(async (tx) => {
         const facts = (await readMarketTradingFacts(tx, m))!;
-        const before = orderBookOf(m, facts, await readPublicBook(tx, m));
+        const before = orderBookOf(m, facts, (await readPublicBookSnapshot(tx, m)).book);
         await placed({
           ownerId: a,
           marketId: m,
@@ -676,7 +665,7 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
           limitPriceCoin: 50,
           qty: 7,
         });
-        const after = orderBookOf(m, facts, await readPublicBook(tx, m));
+        const after = orderBookOf(m, facts, (await readPublicBookSnapshot(tx, m)).book);
         return [before, after];
       });
       expect(second).toEqual(first);
@@ -689,31 +678,22 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
       for (const id of [draft, review, '3f2504e0-4f89-41d3-9a0c-0305e82c3301']) {
         expect(await readMarketTradingFacts(t.db, id)).toBeNull();
       }
-      const noWidth = (await createMarket(t.db, { createdBy: adminId, priceProtectionTicks: null }))
-        .id;
-      const [stored] = await t.db
-        .select({ closeAt: markets.closeAt })
-        .from(markets)
-        .where(eq(markets.id, noWidth));
+      const stored = await createMarket(t.db, { createdBy: adminId, priceProtectionTicks: 7 });
       const before = await clockTimestamp(t.db);
-      const facts = await readMarketTradingFacts(t.db, noWidth);
+      const facts = await readMarketTradingFacts(t.db, stored.id);
       const after = await clockTimestamp(t.db);
       expect(facts!.readStartedAt.getTime()).toBeLessThanOrEqual(facts!.now.getTime());
       expect(facts).toEqual({
         readStartedAt: expect.any(Date) as unknown,
         status: 'open',
         ledgerHeld: false,
-        widthTicks: null,
-        closeAt: stored!.closeAt,
+        widthTicks: 7,
+        closeAt: stored.closeAt,
         now: expect.any(Date) as unknown,
       });
       // The DB clock read with the facts (#120), not the transaction's start or the app's.
       expect(facts!.now.getTime()).toBeGreaterThanOrEqual(before.getTime());
       expect(facts!.now.getTime()).toBeLessThanOrEqual(after.getTime());
-      expect(await quoteNow(noWidth, terms({}))).toEqual({
-        kind: 'closed',
-        why: 'price_protection',
-      });
     });
   });
 
@@ -756,7 +736,7 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
       });
       expect(replay.kind).toBe('replayed');
       expect(placeOrderChangedBook(replay)).toBe(false);
-      expect(placeOrderChangedBook({ kind: 'closed', why: 'intake' })).toBe(false);
+      expect(placeOrderChangedBook({ kind: 'closed' })).toBe(false);
       expect(placeOrderChangedBook({ kind: 'not_found' })).toBe(false);
       expect(placeOrderChangedBook({ kind: 'conflict' })).toBe(false);
     });

@@ -53,8 +53,8 @@ import { PRICE_ALERT_THRESHOLD_MAX_PP } from './price-alerts.js';
  * and #56's 수신 설정 (ADR-0162) turns a category off. The Korean labels (거래·시장·커뮤니티·가격
  * 변동) are the web's copy. Two CHECKs are generated from this list, as a retention purge kind's
  * is — `notifications_category_check` and the off-list's `notification_inboxes_categories_off_check`
- * — so a new category comes with a migration of its own (0079 made the off-list; 0085 rebuilt both
- * for the fourth), appended so the existing order and 56-2's settings order stay.
+ * — so a new category comes with a migration of its own, appended so the existing order and 56-2's
+ * settings order stay.
  *
  * 가격 변동 (`price`, #146, ADR-0183) starts on like the three: 146-2 puts 처음엔 꺼짐 on the
  * per-watched-market switch (`market_watches.price_alert`), the unit members turn on (146-12), and
@@ -69,7 +69,7 @@ export const notificationCategorySchema = z
 
 /**
  * A type's name: lower-case words joined by `_`, 2 to 48 characters — the shape the database's
- * CHECK holds `notifications.type` and `notification_keys.type` to (migration 0078).
+ * CHECK holds `notifications.type` and `notification_keys.type` to.
  */
 export const NOTIFICATION_TYPE_PATTERN = /^[a-z][a-z0-9_]{1,47}$/;
 
@@ -220,11 +220,9 @@ export type NotificationMerge<Params extends NotificationParamValues> = {
  *   (52-6 a resting order's fills, 52-7 replies to one post or comment), how an event joins the
  *   unread notification of the same merge key. One type is one merge group: a state that changes
  *   as events merge (52-6 부분 → 전량 체결) is a parameter of the type, never a second type.
- *   An unread row may hold params an earlier version of the type stored, so a mergeable type's
- *   `params` should only gain optional fields and its `merge` should accept every shape it ever
- *   stored. When it cannot — the held params no longer parse, the merge throws or its result does
- *   not parse — the write path replaces the held params with the event's (`paramsReset`) and the
- *   producer's event still commits: a safety net, not a way to change a type.
+ *   When the held params cannot take the event — they do not parse, the merge throws or its result
+ *   does not parse — the write path replaces them with the event's (`paramsReset`) and the
+ *   producer's event still commits: an order or a settlement never fails over an unread notice.
  */
 export interface NotificationDefinition<
   Type extends string = string,
@@ -313,7 +311,6 @@ export const NOTIFIED_CANCEL_REASONS = [
   'admin_role',
   'restricted',
 ] as const satisfies readonly OrderCancelReason[];
-export type NotifiedCancelReason = (typeof NOTIFIED_CANCEL_REASONS)[number];
 
 /**
  * `orders_cancelled` (N05 §4 취소 완료; 52-3, 52-4): the recipient's resting orders a system batch
@@ -398,7 +395,7 @@ const noticePauseReasonSchema = z.enum(MARKET_PAUSE_REASONS);
 
 /**
  * `market_closed` (N05 §4 거래 마감; 52-1, 52-8): the market's trading ended CLOSED — at its
- * `close_at` (OPEN, or PAUSED on schedule: `early` false) or by an approved 조기 마감 (`early`
+ * `close_at` (OPEN, or PAUSED on schedule: `early` false) or by an admin's 조기 마감 (`early`
  * true). A market that ends with no fill a person's account is on is `market_cancelled` instead,
  * never both.
  */
@@ -437,7 +434,7 @@ export const MARKET_PAUSED_NOTIFICATION = defineNotification({
 });
 
 /**
- * `market_resumed` (52-9 "재개도 알리고", 54-2): an approved resume, PAUSED → OPEN, told to the
+ * `market_resumed` (52-9 "재개도 알리고", 54-2): an admin's resume, PAUSED → OPEN, told to the
  * audience at the resume. `reason` is the ended pause's label: which pause ended.
  */
 export const marketResumedParamsSchema = z.object({
@@ -457,7 +454,7 @@ export const MARKET_RESUMED_NOTIFICATION = defineNotification({
 
 /**
  * `market_cancelled` (52-5 시장 취소 알림): the market ended CANCELLED — at its `close_at` or by
- * an approved 조기 마감 with no fill a person's account is on (#20), or a SCHEDULED market's
+ * an admin's 조기 마감 with no fill a person's account is on (#20), or a SCHEDULED market's
  * cancel before its open. Nobody holds a contract there, so its audience is the watchers.
  */
 export const marketCancelledParamsSchema = z.object({ marketTitle: noticeTitleSchema });
@@ -523,7 +520,7 @@ const noticeResultSchema = z.enum(MARKET_RESULTS);
 const noticeInstantSchema = z.iso.datetime();
 
 /**
- * The market's public 판정 기준 시간대 at the event (#22), null for a market opened before #22.
+ * The market's public 판정 기준 시간대 at the event (#22).
  * Whatever `markets.judgement_time_zone` can hold — NOT timeZoneSchema (its `isKnownTimeZone`
  * refine runs Intl on the server: a zone a newer tzdata stored would refuse the input and roll the
  * approval or the payout back), no `.min(1)` and the generic cap, not TIME_ZONE_MAX_LENGTH: the
@@ -532,7 +529,7 @@ const noticeInstantSchema = z.iso.datetime();
  * noticeTitleSchema's reasoning (ADR-0158 12-16). The web drops a zone it cannot read, '' and
  * unknown ones included (`judgementLineZone` → `isKnownTimeZone`).
  */
-const noticeJudgementZoneSchema = z.string().max(NOTIFICATION_PARAM_STRING_MAX).nullable();
+const noticeJudgementZoneSchema = z.string().max(NOTIFICATION_PARAM_STRING_MAX);
 
 /**
  * `market_judgement_delayed` (N05 §4 판정 지연, N03 §4; 52-11, 52-15, 188-5): an operator's 판정
@@ -737,8 +734,6 @@ const laterReply = (held: ReplyParams, next: ReplyParams): ReplyParams => {
   return held.replyId >= next.replyId ? held : next;
 };
 
-export type PostRepliedParams = ReplyParams;
-
 /**
  * `post_replied` (N05 §2·§4 내 글의 답글; 52-7, 52-15, 52-18, 135-3, 135-4): a 댓글 another member
  * wrote on the recipient's post, merged per post while unread (the merge key is the post: the
@@ -751,8 +746,6 @@ export const POST_REPLIED_NOTIFICATION = defineNotification({
   params: replyParamsSchema,
   merge: laterReply,
 });
-
-export type CommentRepliedParams = ReplyParams;
 
 /**
  * `comment_replied` (52-7, 52-15, 52-18, 135-3, 135-4): a 대댓글 another member wrote under the
@@ -787,7 +780,7 @@ const isRestrictionAction = (action: string): action is RestrictionActionType =>
 /**
  * `moderation_action_taken` (N05 §4·§5 운영 처리 결과; 52-16, 135-2, 135-6): an action taken on
  * the recipient — a hiding of their post or comment, a warning, a profile item's action, a writing
- * restriction or an account restriction (at its approval, any reason). `endsAt` is a restriction's
+ * restriction or an account restriction (any reason). `endsAt` is a restriction's
  * own end (135-6: the value its MY card shows), null for 무기한 and for the five others; what it
  * hid, why, by whom and on whose report stay in MY 조치·신고 내역 (135-2).
  */

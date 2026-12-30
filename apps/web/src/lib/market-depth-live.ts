@@ -175,7 +175,7 @@ export function observeBooks(client: QueryClient) {
  * samples at the end of two overlapping reads do not tell which saw the
  * commit. Serial gateway deliveries need no extra GET, nor do serial REST
  * reads. A GET begun after the held socket update is also authoritative,
- * even on millisecond ties and from a server without either clock. */
+ * even on millisecond ties. */
 export function joinBook(
   held: OrderBook | undefined,
   incoming: OrderBook,
@@ -187,33 +187,18 @@ export function joinBook(
   const state = stateFor(query);
   if (state.publishing === incoming) return incoming;
 
-  if (
-    held &&
-    incoming.asOf &&
-    held.readStartedAt &&
-    Date.parse(incoming.asOf) < Date.parse(held.readStartedAt)
-  )
-    return held;
+  if (held && Date.parse(incoming.asOf) < Date.parse(held.readStartedAt)) return held;
   const market = client.getQueryData<Market>(marketKey(incoming.marketId));
   const reading = !live && query.state.fetchStatus === 'fetching' ? state.reading : undefined;
   if (held) {
     const unchanged = reading?.version === query.state.dataUpdateCount;
     const delivery = unchanged ? reading?.equalDelivery : undefined;
     const bound = delivery || held;
-    if (
-      delivery?.readStartedAt &&
-      incoming.asOf &&
-      Date.parse(incoming.asOf) < Date.parse(delivery.readStartedAt)
-    )
-      return held;
+    if (delivery && Date.parse(incoming.asOf) < Date.parse(delivery.readStartedAt)) return held;
     const freshRead = unchanged && !delivery;
-    const newer =
-      bound.asOf &&
-      incoming.readStartedAt &&
-      Date.parse(incoming.readStartedAt) > Date.parse(bound.asOf);
+    const newer = Date.parse(incoming.readStartedAt) > Date.parse(bound.asOf);
     if (!freshRead && !newer) {
       const crossSource = Boolean(state.live || delivery) !== live;
-      const complete = incoming.readStartedAt && bound.readStartedAt;
       if (crossSource) {
         // Identical levels do not prove order. Keep the original window and
         // source so a later delivery cannot use this tie as an ordering bound.
@@ -228,15 +213,9 @@ export function joinBook(
           return held;
         }
         reconcile(client, query);
-        // A legacy REST server might be missing one or both bounds. A
-        // subsequent read can settle that race, just like a complete tie.
-        if (
-          incoming.marketRejectReason !== 'closed' &&
-          (complete ||
-            !live ||
-            (held.asOf && (!incoming.asOf || Date.parse(incoming.asOf) < Date.parse(held.asOf))))
-        )
-          return held;
+        // Overlapping windows: the held book stands until that read settles
+        // the race, except that a close is shown at once.
+        if (incoming.marketRejectReason !== 'closed') return held;
       }
     }
     if (
@@ -256,7 +235,6 @@ export function joinBook(
     market?.status === 'open' &&
     state.closingAt === market.closeAt &&
     incoming.marketRejectReason === null &&
-    incoming.asOf &&
     Date.parse(incoming.asOf) < Date.parse(market.closeAt)
   ) {
     // A fresh REST read after the local close shows the database still accepts orders.
@@ -272,7 +250,7 @@ export function joinBook(
     // market row. Do not pin that answer to the newly approved deadline.
     if (market.status === 'open' && reading?.closeAt && reading.closeAt !== market.closeAt)
       reconcile(client, query);
-    else if (!incoming.asOf || Date.parse(incoming.asOf) >= Date.parse(market.closeAt))
+    else if (Date.parse(incoming.asOf) >= Date.parse(market.closeAt))
       state.closingAt = market.closeAt;
   }
   return incoming;

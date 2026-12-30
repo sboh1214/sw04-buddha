@@ -53,9 +53,9 @@ export class AdminMarketJudgementDelaysController {
   // VALIDATION_ERROR names, from the body, `reason` (1–500 characters, trimmed) or `nextReviewAt`
   // (an ISO instant in UTC); then, in this order on the database clock read after the market
   // lock, `status` 'not awaiting a judgement' (neither closed nor provisional), `status` 'not
-  // delayed' (closed before its scheduled judgement or with none, provisional before its dispute
-  // deadline or held by nothing), `nextReviewAt` 'not after now' and `nextReviewAt` 'more than 7
-  // days ahead' (exactly 7 × 24 hours is taken).
+  // delayed' (closed before its scheduled judgement, provisional before its dispute deadline or
+  // held by nothing), `nextReviewAt` 'not after now' and `nextReviewAt` 'more than 7 days ahead'
+  // (exactly 7 × 24 hours is taken).
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
   adminRecordMarketJudgementDelay(
     @CurrentUser() admin: SessionUser,

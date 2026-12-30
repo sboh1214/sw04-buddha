@@ -49,8 +49,8 @@ describe('optionalCouponCode', () => {
   });
 
   it('rejects what the API would reject, rather than leaving it to a generic 400', () => {
-    // Each of these passed the old `.max(32)`-only field and came back as an unexplained
-    // toast: an underscore and a space break the charset, and 'ABC' is under the minimum.
+    // Under a `.max(32)`-only field each of these would come back as an unexplained toast: an
+    // underscore and a space break the charset, and 'ABC' is under the minimum.
     for (const code of ['WELCOME_2026', 'SUMMER SALE', 'ABC', 'A'.repeat(33)]) {
       const result = schema.safeParse(code);
       expect({ code, success: result.success }).toEqual({ code, success: false });

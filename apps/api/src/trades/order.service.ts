@@ -49,7 +49,6 @@ import { MarketPublisher } from '../realtime/market-publisher.js';
 import { RealtimeLatencyService } from '../realtime/realtime-latency.service.js';
 import { RELEASE_SETTINGS_REGISTRY } from '../release-settings/release-settings.registry.js';
 import { balanceEvent, type Page } from '../wallet/wallet.service.js';
-import { priceProtectionClosed } from './price-protection-closed.js';
 
 const { fillRealizations, fills, markets, orders, profiles } = schema;
 
@@ -72,9 +71,9 @@ const MARKET_REF = { slug: markets.slug, title: markets.title, status: markets.s
  * order left unfilled. The market's slug and title only while it is public
  * (`isPublicMarketStatus`): a SCHEDULED market's rejected order outlives #78's 되돌리기, and the
  * draft being fixed is the admin's alone — the rule ADR-0099's owner answer (2026-11-01) gave posts
- * (`postMarketOf`), which this PR extends to the owner's orders (ADR-0112 10-18).
- * `held`: whether its market waits for a ledger-failure recovery (`ledgerHeldMarketIds`), shown on
- * a live order only as `awaitingRecovery` (#123, ADR-0141) — the cancel's 409 condition.
+ * (`postMarketOf`), kept for the owner's orders too (ADR-0112 10-18). `held`: whether its market
+ * waits for a ledger-failure recovery (`ledgerHeldMarketIds`), shown on a live order only as
+ * `awaitingRecovery` (#123, ADR-0141) — the cancel's 409 condition.
  */
 export function toOrder(row: OrderRow, market: MarketRef, held: boolean): Order {
   const ended = row.status === 'cancelled' || row.status === 'expired';
@@ -177,10 +176,8 @@ const notFound = (what: 'Market' | 'Order') =>
  *   included). Then the intake:
  *   a request id that named an order before answers that order as it stands now (`replayed`) or
  *   DUPLICATE_REQUEST with other terms; ORDER_INTAKE_CLOSED while `order.accepting` is not true
- *   (결정 3) or an immediate order meets a market with no 가격 보호 폭 (details `priceProtection`) —
- *   a market not OPEN, or past its `close_at` by the DB clock, answers its rejected row first;
- *   NOT_FOUND for a market that is not public. Every other answer is an order row — taken, or
- *   rejected with its reason (#177 7항) — in 200; a market past its `close_at` by the DB clock is
+ *   (결정 3); NOT_FOUND for a market that is not public. Every other answer is an order row — taken,
+ *   or rejected with its reason (#177 7항) — in 200; a market past its `close_at` by the DB clock is
  *   a 마감 (`closed`) row even while OPEN, before the worker's close (#120, ADR-0115). After COMMIT,
  *   best effort, `user:balance` for each person whose ledger the fills moved and `user:position`
  *   for each position row they or a sell lock wrote; the 운영 마켓메이커 has no room. A buy that only
@@ -267,6 +264,7 @@ export class OrderService {
         );
         switch (result.kind) {
           case 'bot_risk_rejected':
+          case 'bot_post_only_rejected':
             // This endpoint admits members only. MM refusal details must never become public.
             throw new Error('A member intake received an internal market maker refusal');
           case 'not_found':
@@ -277,9 +275,7 @@ export class OrderService {
               message: 'This Idempotency-Key was already used for a different order',
             });
           case 'closed':
-            throw result.why === 'intake'
-              ? new AppError('ORDER_INTAKE_CLOSED', { message: 'Orders are not taken now' })
-              : priceProtectionClosed();
+            throw new AppError('ORDER_INTAKE_CLOSED', { message: 'Orders are not taken now' });
           case 'replayed':
           case 'placed': {
             const market = await this.marketRef(tx, result.order.marketId);
@@ -327,7 +323,7 @@ export class OrderService {
   /** `POST /me/orders/:id/cancel`: the class doc's 취소. */
   async cancel(userId: string, orderId: string): Promise<Order> {
     const started = performance.now();
-    const { answer, touched } = await this.db.transaction(async (tx) => {
+    const { answer, done } = await this.db.transaction(async (tx) => {
       const result = await cancelOrder(tx, { ownerId: userId, orderId, reason: 'by_owner' });
       switch (result.kind) {
         case 'not_found':
@@ -342,15 +338,20 @@ export class OrderService {
           const market = await this.marketRef(tx, result.order.marketId);
           // Ended either way (an answer is a final state; a held live one is the 409 above).
           const answer = toOrder(result.order, market, false);
-          return { answer, touched: result.kind === 'cancelled' ? result.touched : null };
+          return { answer, done: result.kind === 'cancelled' ? result : null };
         }
       }
     });
-    if (touched) {
+    if (done) {
       // Only a newly committed cancellation. Replays return the same final
       // order without a new observation. Delivery time is separate (#467).
       this.latency.recordCancel(performance.now() - started);
-      await this.publishCancel(answer.marketId, touched, new Date(answer.endedAt!));
+      await Promise.all([
+        this.publishCancel(answer.marketId, done.touched, new Date(answer.endedAt!)),
+        done.marketMakerGeneration === undefined
+          ? undefined
+          : this.jobs.refreshMarketMaker(answer.marketId, done.marketMakerGeneration),
+      ]);
     }
     return answer;
   }
@@ -483,6 +484,8 @@ export class OrderService {
     return {
       items: kept.map((row) => {
         const priceCoin = ownFillPrice(row.outcome, row.yesPriceCoin);
+        if (row.side === 'sell' && row.realizedPnlCoin === null)
+          throw new AppError('INTERNAL', { message: `Sale ${row.id} has no realization` });
         return {
           id: String(row.id),
           orderId: row.orderId,
@@ -556,7 +559,10 @@ export class OrderService {
       ...touched.positions.map((row) => this.publisher.publishUser(row.userId, positionEvent(row))),
       book && this.publisher.publishBook([book.marketId], book.at),
       ...filled.map((fill) =>
-        this.publisher.publishMarket(fill.marketId, marketTradeEvent(fill.marketId, fill)),
+        this.publisher.publishMarket(
+          fill.marketId,
+          marketTradeEvent(fill.marketId, { ...fill, id: fill.idText }),
+        ),
       ),
       ...(notices?.userIds ?? []).map((userId) =>
         this.publisher.publishUser(userId, notificationEvent(notices!.at)),

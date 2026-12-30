@@ -8,7 +8,7 @@ import { SearchHistoryService } from './search-history.service.js';
  * The caller's 최근 검색 (#15, ADR-0066): `GET` and `POST /me/search-history`, `POST
  * /me/search-history/:id/delete` and `POST /me/search-history/clear`. A module of its own like
  * `WatchlistModule`: it owns two tables nothing else reads (`market_searches`, and the
- * per-term `market_search_terms` the migration 0026 triggers keep), and the search it records is
+ * per-term `market_search_terms` the triggers on it keep), and the search it records is
  * the public `GET /markets?q=`, which it does not touch.
  */
 @Module({

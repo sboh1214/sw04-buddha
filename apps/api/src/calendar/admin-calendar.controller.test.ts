@@ -50,6 +50,7 @@ describe.skipIf(!hasTestInfra)('operations calendar for admins (#435)', () => {
     fields = {
       title: '시험 결과 발표',
       categoryId: category.id,
+      respondFrom: '2027-11-03T14:30:00.000Z',
       startsAt: '2027-11-17T14:30:00.000Z',
       endsAt: '2027-11-17T15:30:00.000Z',
       keywords: ['성적 발표', '교육부'],
@@ -65,7 +66,6 @@ describe.skipIf(!hasTestInfra)('operations calendar for admins (#435)', () => {
       .values({
         name: domain,
         kind: 'official',
-        method: 'rss',
         domain,
         enabled,
         expectedIntervalMinutes: 60,
@@ -144,6 +144,7 @@ describe.skipIf(!hasTestInfra)('operations calendar for admins (#435)', () => {
     expect(event).toMatchObject({
       title: fields.title,
       category: { id: fields.categoryId, nameKo: '교육' },
+      respondFrom: fields.respondFrom,
       startsAt: fields.startsAt,
       endsAt: fields.endsAt,
       keywords: fields.keywords,
@@ -162,6 +163,7 @@ describe.skipIf(!hasTestInfra)('operations calendar for admins (#435)', () => {
       event,
       {
         ...original,
+        respondFrom: '2027-11-03T14:30:00Z',
         startsAt: '2027-11-17T14:30:00Z',
         sourceIds: [...original.sourceIds].reverse(),
         adminIds: [...original.adminIds].reverse(),
@@ -175,6 +177,7 @@ describe.skipIf(!hasTestInfra)('operations calendar for admins (#435)', () => {
     const changes = {
       sourceIds: [disabled],
       adminIds: [second.id],
+      respondFrom: '2027-11-10T00:00:00.000Z',
       memo: '',
       keywords: ['교육부'],
     };
@@ -185,6 +188,8 @@ describe.skipIf(!hasTestInfra)('operations calendar for admins (#435)', () => {
       id: event.id,
       sources: [{ id: disabled, enabled: false }],
       admins: [{ id: second.id, active: true }],
+      respondFrom: changes.respondFrom,
+      startsAt: fields.startsAt,
       keywords: changes.keywords,
       memo: '',
       updatedBy: { id: second.id },
@@ -201,6 +206,7 @@ describe.skipIf(!hasTestInfra)('operations calendar for admins (#435)', () => {
       before: {
         sourceIds: original.sourceIds,
         adminIds: original.adminIds,
+        respondFrom: fields.respondFrom,
         memo: fields.memo,
         keywords: fields.keywords,
       },
@@ -213,6 +219,7 @@ describe.skipIf(!hasTestInfra)('operations calendar for admins (#435)', () => {
     const late = await create();
     const early = await create({
       ...fields,
+      respondFrom: '2027-01-06T03:04:05.006Z',
       startsAt: '2027-01-06T03:04:05.006Z',
       endsAt: '2027-01-06T03:04:05.007Z',
       keywords: [],
@@ -356,6 +363,7 @@ describe.skipIf(!hasTestInfra)('operations calendar for admins (#435)', () => {
       ['adminIds', [], 400],
       ['adminIds', [actor.id, actor.id], 400],
       ['endsAt', fields.startsAt, 400],
+      ['respondFrom', '2027-11-17T14:30:00.001Z', 400],
       ['keywords', ['성과', ' 성과 '], 400],
     ] as const) {
       const bad = { ...fields, title: '저장되지 않는 변경', [field]: value };

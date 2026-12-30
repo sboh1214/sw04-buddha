@@ -1,9 +1,15 @@
-import { tagKey, type DraftGenerationBody, type GeneratedDraft } from '@buddha/shared';
-import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
+import {
+  tagKey,
+  type AdminIssueDetail,
+  type DraftGenerationBody,
+  type GeneratedDraft,
+} from '@buddha/shared';
+import { and, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { lockIssue } from './issue-queue.js';
 import {
   adminActions,
+  claudeRuns,
   collectedItems,
   issueDraftRuns as drafts,
   markets,
@@ -166,4 +172,53 @@ export async function currentIssueDraft(db: Reader, issueId: string) {
     .from(drafts)
     .where(and(eq(drafts.issueId, issueId), ne(drafts.lifecycle, 'replaced')));
   return draft;
+}
+
+/** The last attempt of an issue that has no draft, when that attempt failed. */
+export async function readFailedDraft(
+  db: Reader,
+  issueId: string,
+): Promise<AdminIssueDetail['failedDraft']> {
+  if (await currentIssueDraft(db, issueId)) return null;
+  const [last] = await db
+    .select({
+      runId: drafts.runId,
+      status: claudeRuns.status,
+      failedAt: claudeRuns.finishedAt,
+      retryRequestedAt: drafts.retryRequestedAt,
+    })
+    .from(drafts)
+    .innerJoin(claudeRuns, eq(claudeRuns.id, drafts.runId))
+    .where(eq(drafts.issueId, issueId))
+    .orderBy(desc(claudeRuns.startedAt), desc(claudeRuns.id))
+    .limit(1);
+  if (!last?.failedAt) return null;
+  if (last.status !== 'provider_error' && last.status !== 'invalid_response') return null;
+  return {
+    runId: last.runId,
+    failedAt: last.failedAt.toISOString(),
+    reason: last.status,
+    retryRequestedAt: last.retryRequestedAt?.toISOString() ?? null,
+  };
+}
+
+/**
+ * 초안 다시 만들기: allow one more attempt after the failed run the admin saw. The caller has
+ * checked the admin under the roles' lock, which every issue write of an admin takes first.
+ */
+export async function requestDraftRetry(tx: Tx, adminId: string, issueId: string, runId: string) {
+  await lockIssue(tx, issueId);
+  const failed = await readFailedDraft(tx, issueId);
+  if (failed?.runId !== runId || failed.retryRequestedAt) return false;
+  const now = await clockTimestamp(tx);
+  await tx.update(drafts).set({ retryRequestedAt: now }).where(eq(drafts.runId, runId));
+  await tx.insert(adminActions).values({
+    adminId,
+    type: 'issue_draft_retry',
+    targetType: 'issue_group',
+    targetId: issueId,
+    payload: { runId, failure: failed.reason },
+    createdAt: now,
+  });
+  return true;
 }

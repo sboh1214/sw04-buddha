@@ -3,10 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '@/lib/api';
 import { adminMarketMakerKey } from './use-admin-market-maker';
 import { ADMIN_RELEASE_SETTINGS_KEY } from './use-admin-release-settings';
-import { controlDetailKey, MakerControlOffline } from './use-market-maker-controls';
+import { CONTROL_KEY, MakerControlOffline } from './use-market-maker-controls';
 import { makerMetricsKey, makerMetricsListKey, makerOverviewKey } from './use-market-maker-metrics';
 import { ME_QUERY_KEY } from './use-me';
-import { stopAllOptions } from './use-stop-all-market-makers';
+import { resumeAllOptions, stopAllOptions } from './use-stop-all-market-makers';
 
 const body = { expectedAccountId: 'admin-a', reason: '점검' };
 const result = { stoppedMarkets: 1, cancelledOrders: 12, heldMarkets: 2 };
@@ -85,16 +85,16 @@ describe('global market maker stop (#422)', () => {
       sessionChanged.mockReturnValue(false);
       const stale = [
         [...ADMIN_RELEASE_SETTINGS_KEY, 'list'],
-        [...ADMIN_RELEASE_SETTINGS_KEY, 'requests'],
+        [...ADMIN_RELEASE_SETTINGS_KEY, 'changes'],
         adminMarketMakerKey('one'),
-        controlDetailKey('admin-a', 'one', 'request'),
+        [...CONTROL_KEY, 'admin-a', 'one', 'history'],
         makerMetricsListKey('admin-a'),
         makerMetricsKey('admin-a', 'one'),
         makerOverviewKey('admin-a'),
       ];
       const untouched = [
         makerOverviewKey('admin-b'),
-        controlDetailKey('admin-b', 'one', 'request'),
+        [...CONTROL_KEY, 'admin-b', 'one', 'history'],
       ];
       for (const key of [...stale, ...untouched]) client.setQueryData(key, 1);
       await options.onError(error, body);
@@ -150,12 +150,12 @@ describe('global market maker stop (#422)', () => {
         [...ADMIN_RELEASE_SETTINGS_KEY, 'changes'],
         adminMarketMakerKey('one'),
         adminMarketMakerKey('two'),
-        controlDetailKey('admin-a', 'one', 'request'),
+        [...CONTROL_KEY, 'admin-a', 'one', 'history'],
         makerOverviewKey('admin-a'),
         makerMetricsKey('admin-a', 'one'),
         makerMetricsListKey('admin-a'),
       ];
-      const held = [makerOverviewKey('admin-b'), controlDetailKey('admin-b', 'one', 'request')];
+      const held = [makerOverviewKey('admin-b'), [...CONTROL_KEY, 'admin-b', 'one', 'history']];
       for (const key of [...changed, ...held]) client.setQueryData(key, 1);
       await options.onSuccess(result, body);
       expect(done).toHaveBeenCalledExactlyOnceWith(result);
@@ -193,6 +193,54 @@ describe('global market maker stop (#422)', () => {
       expect(mismatch).toHaveBeenCalledOnce();
       expect(done).not.toHaveBeenCalled();
       expect(invalidate).not.toHaveBeenCalled();
+    } finally {
+      client.clear();
+    }
+  });
+});
+
+describe('global market maker restart', () => {
+  const restart = { ...body, expectedRevision: '2026-12-23T00:00:00.000Z/1' };
+  const resumed = { haltAtBp: 9000, status: 'approved' as const, undecided: [] };
+
+  it('sends the stop on screen once and keeps the server receipt', async () => {
+    const { client, sessionChanged, mismatch } = setup();
+    const done = vi.fn();
+    const post = vi.spyOn(api, 'POST').mockResolvedValue({
+      data: { data: resumed },
+      response: new Response(),
+    });
+    const observer = new MutationObserver(
+      client,
+      resumeAllOptions(client, done, sessionChanged, mismatch),
+    );
+    try {
+      await observer.mutate(restart);
+      expect(post).toHaveBeenCalledExactlyOnceWith('/api/v1/admin/market-makers/resume-all', {
+        body: restart,
+      });
+      expect(done).toHaveBeenCalledExactlyOnceWith(resumed);
+    } finally {
+      post.mockRestore();
+      client.clear();
+    }
+  });
+
+  it('re-reads the settings when the server refuses the restart, with no receipt', async () => {
+    const { client, sessionChanged, mismatch } = setup();
+    const done = vi.fn();
+    try {
+      sessionChanged.mockReturnValue(false);
+      const key = [...ADMIN_RELEASE_SETTINGS_KEY, 'list'];
+      client.setQueryData(key, 1);
+      const refused = new ApiError(409, {
+        code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED',
+        message: 'refused',
+        details: { reason: 'not_stopped' },
+      });
+      await resumeAllOptions(client, done, sessionChanged, mismatch).onError(refused, restart);
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(done).not.toHaveBeenCalled();
     } finally {
       client.clear();
     }

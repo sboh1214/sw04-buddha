@@ -11,8 +11,8 @@ import type { ReleaseSettingReading } from './release-settings.js';
  * the threshold away from the price 24 hours before — the 24시간 badge's own calculation, up or
  * down alike (146-3, 146-11) — at most once per re-alert interval per member and market (146-10),
  * never the member whose order request made that change (146-7, 146-15). The threshold and the
- * interval are two release settings (146-4, release-settings.ts `PRICE_ALERT_SETTINGS`), registered
- * with no value (146-13); nothing is told until two admins have approved both.
+ * interval are two release settings (146-4, release-settings.ts `PRICE_ALERT_SETTINGS`);
+ * nothing is told until both are '승인됨'.
  *
  * A price is shown in % and a change in %p, never as a probability (146-5, ADR-0061 결정 1의 2).
  */

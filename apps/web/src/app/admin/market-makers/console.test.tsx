@@ -17,7 +17,7 @@ import {
   api,
   ApiError,
 } from '@/lib/api';
-import { marketMaker } from '@/test/market-maker';
+import { idleOperation, marketMaker } from '@/test/market-maker';
 import { makerMetricsRow, makerOverview } from '@/test/market-maker-metrics';
 import { byTestId, renderWithQueries } from '@/test/render';
 import { AdminMarketMakersScreen, MakerMetricsRow } from './admin-market-makers';
@@ -32,10 +32,10 @@ import {
 
 if (makerMetricsRow.risk.kind !== 'ready') throw new Error('Expected ready risk');
 const risk = { ...makerMetricsRow.risk, stage: 'normal' as const, stageStatus: 'ready' as const };
-const protectedBot: NonNullable<Row['operation']> = {
+const protectedBot: Row['operation'] = {
+  ...idleOperation,
   state: 'protected',
   trialRequired: true,
-  fault: null,
   incidentKey: 'a'.repeat(64),
 };
 const row: Row = {
@@ -47,14 +47,10 @@ const row: Row = {
   operationControlGeneration: '1',
   runtime: { controlGeneration: '1', state: 'ready', desiredEnabled: true, reason: null },
 };
-const maker: AdminMarketMaker = {
-  ...marketMaker,
-  operation: protectedBot,
-  config: { ...marketMaker.config!, m15Rules: true, trialCap: 5 },
-};
+const maker: AdminMarketMaker = { ...marketMaker, operation: protectedBot };
 const stopped: Row = {
   ...row,
-  operation: { state: 'manual_stop', trialRequired: false, fault: null },
+  operation: { ...idleOperation, state: 'manual_stop' },
   runtime: {
     controlGeneration: '1',
     desiredEnabled: false,
@@ -138,18 +134,35 @@ describe('bot console (#428)', () => {
       />,
     );
     expect(byTestId(html, 'maker-console-reserved-percent')?.text).toBe('89.99%');
-    expect(byTestId(html, 'maker-console-meter')?.text).toContain('70%90%');
+    expect(byTestId(html, 'maker-console-meter')?.text).toContain('70.00%90.00%');
     expect(byTestId(html, 'maker-metrics-risk')?.text).toContain('20.00%');
     expect(byTestId(html, 'maker-metrics-risk')?.text).toContain(copy.makerMetricsNormal);
     const over = renderWithQueries(
-      <ReservedLossMeter risk={{ ...risk, reservedWorstLossCoin: '600' }} />,
+      <ReservedLossMeter
+        risk={{ ...risk, reservedWorstLossCoin: '600' }}
+        limits={row.stageLimits}
+      />,
     );
     expect(over).toContain('role="meter"');
     expect(over).toContain('aria-valuenow="100"');
     expect(over).toContain('aria-valuetext="120.00%"');
-    expect(renderWithQueries(<ReservedLossMeter risk={{ ...risk, maxLossCoin: '0' }} />)).toEqual(
-      '',
+    expect(
+      renderWithQueries(
+        <ReservedLossMeter risk={{ ...risk, maxLossCoin: '0' }} limits={row.stageLimits} />,
+      ),
+    ).toEqual('');
+  });
+
+  it('marks the ratios in force and none while they are undecided', () => {
+    const custom = renderWithQueries(
+      <ReservedLossMeter risk={risk} limits={{ reduceAtBp: 6500, haltAtBp: 10000 }} />,
     );
+    expect(byTestId(custom, 'maker-console-meter')?.text).toContain('65.00%100.00%');
+    expect(custom).toContain(copy.makerConsoleMeterHint);
+    const undecided = renderWithQueries(<ReservedLossMeter risk={risk} limits={null} />);
+    expect(byTestId(undecided, 'maker-console-mark')).toBeUndefined();
+    expect(undecided).toContain(copy.makerConsoleMeterUndecided);
+    expect(undecided).not.toContain(copy.makerConsoleMeterHint);
   });
 
   it('uses server counts, inventory, cash and order locks without a full detail read', () => {
@@ -418,7 +431,7 @@ describe('bot console (#428)', () => {
   it('requires the detail operation and incident to match even when a stop keeps the same generation', () => {
     const selected = { row, action: 'stop' as const };
     expect(consoleSnapshot(selected, row, maker)).toEqual(maker);
-    const ordinary = { ...row, operation: { state: null, trialRequired: false, fault: null } };
+    const ordinary = { ...row, operation: idleOperation };
     expect(consoleSnapshot({ row: ordinary, action: 'stop' }, ordinary, maker)).toBeUndefined();
     for (const operation of [
       { ...protectedBot, incidentKey: 'd'.repeat(64) },
@@ -427,8 +440,8 @@ describe('bot console (#428)', () => {
       expect(consoleSnapshot(selected, row, { ...maker, operation })).toBeUndefined();
       expect(consoleSnapshot(selected, { ...row, operation }, maker)).toBeUndefined();
     }
-    const legacy = { ...row, operation: undefined, operationControlGeneration: undefined };
-    expect(consoleSnapshot({ row: legacy, action: 'stop' }, legacy, marketMaker)).toBeDefined();
+    const idle: AdminMarketMaker = { ...maker, operation: idleOperation };
+    expect(consoleSnapshot({ row: ordinary, action: 'stop' }, ordinary, idle)).toBe(idle);
   });
 
   it('discards matching pre-commit detail and list responses after an acknowledged control change', () => {
@@ -446,19 +459,14 @@ describe('bot console (#428)', () => {
     }
   });
 
-  it('pins the legacy generation even after a stop/resume restores the same state', () => {
-    const legacy = { ...row, operation: undefined, operationControlGeneration: undefined };
-    const target = { row: legacy, action: 'stop' as const };
-    const later = { ...marketMaker, runtime: { ...marketMaker.runtime!, controlGeneration: '3' } };
-    expect(consoleSnapshot(target, legacy, marketMaker)).toBe(marketMaker);
-    expect(consoleSnapshot(target, legacy, later)).toBeUndefined();
+  it('pins the control generation even after a stop/resume restores the same state', () => {
+    const target = { row, action: 'stop' as const };
+    const later = { ...maker, runtime: { ...maker.runtime!, controlGeneration: '3' } };
+    expect(consoleSnapshot(target, row, maker)).toBe(maker);
+    expect(consoleSnapshot(target, row, later)).toBeUndefined();
+    expect(consoleSnapshot(target, { ...row, runtime: later.runtime }, maker)).toBeUndefined();
     expect(
-      consoleSnapshot(target, { ...legacy, runtime: later.runtime }, marketMaker),
-    ).toBeUndefined();
-    const unpinned = { ...legacy, runtime: { ...legacy.runtime!, controlGeneration: '' } };
-    expect(consoleActions(unpinned)).toEqual([]);
-    expect(
-      consoleSnapshot({ row: unpinned, action: 'stop' }, unpinned, marketMaker),
+      consoleSnapshot(target, { ...row, operationControlGeneration: null }, maker),
     ).toBeUndefined();
   });
   it('accepts stopping a paused bot only when both market readings still indicate paused', () => {
@@ -469,27 +477,20 @@ describe('bot console (#428)', () => {
     expect(consoleSnapshot({ row: paused, action: 'stop' }, paused, blocked)).toBe(blocked);
   });
   it.each(['open', 'paused'] as const)(
-    'does not control a legacy %s market past its deadline',
+    'does not control a bot of a %s market past its deadline',
     (status) => {
-      const legacy = {
-        ...row,
-        status,
-        operation: undefined,
-        operationControlGeneration: undefined,
-      };
+      const current = { ...row, status };
       const detail: AdminMarketMaker =
-        status === 'paused'
-          ? { ...marketMaker, readiness: { blockers: ['market_not_open'] } }
-          : marketMaker;
-      const target = { row: legacy, action: 'stop' as const };
-      expect(consoleSnapshot(target, legacy, detail)).toBe(detail);
-      for (const controlWindowOpen of [false, undefined]) {
-        const expired = { ...legacy, controlWindowOpen };
-        expect(consoleActions(expired)).toEqual([]);
-        expect(consoleActions({ ...expired, runtime: stopped.runtime })).toEqual([]);
-        expect(consoleSnapshot(target, expired, detail)).toBeUndefined();
-        expect(consoleSnapshot(target, legacy, { ...detail, controlWindowOpen })).toBeUndefined();
-      }
+        status === 'paused' ? { ...maker, readiness: { blockers: ['market_not_open'] } } : maker;
+      const target = { row: current, action: 'stop' as const };
+      expect(consoleSnapshot(target, current, detail)).toBe(detail);
+      const expired = { ...current, controlWindowOpen: false };
+      expect(consoleActions(expired)).toEqual([]);
+      expect(consoleActions({ ...expired, runtime: stopped.runtime })).toEqual([]);
+      expect(consoleSnapshot(target, expired, detail)).toBeUndefined();
+      expect(
+        consoleSnapshot(target, current, { ...detail, controlWindowOpen: false }),
+      ).toBeUndefined();
     },
   );
 
@@ -527,7 +528,12 @@ describe('bot console (#428)', () => {
   it('requires healthy assets for stop, but does not require stage settings to stop', () => {
     const assets = {
       ...row,
-      operation: { state: 'fault' as const, trialRequired: true, fault: 'assets' as const },
+      operation: {
+        ...idleOperation,
+        state: 'fault' as const,
+        trialRequired: true,
+        fault: 'assets' as const,
+      },
     };
     const inconsistent = { ...row, risk: { kind: 'inconsistent' as const, reason: 'coin_gap' } };
     for (const item of [assets, inconsistent]) {
@@ -546,7 +552,7 @@ describe('bot console (#428)', () => {
     expect(
       consoleSnapshot({ row: off, action: 'stop' }, off, {
         ...maker,
-        stageSettings: { ...maker.stageSettings, status: 'undecided' },
+        settings: { status: 'undecided', keys: ['market_maker.halt_at_bp'] },
       }),
     ).toBeDefined();
   });
@@ -566,7 +572,7 @@ describe('bot console (#428)', () => {
     expect(
       consoleSnapshot(target, row, {
         ...maker,
-        stageSettings: { ...maker.stageSettings, status: 'undecided' },
+        settings: { status: 'undecided', keys: ['market_maker.halt_at_bp'] },
       }),
     ).toBeUndefined();
     expect(
@@ -581,7 +587,7 @@ describe('bot console (#428)', () => {
     const resume = { row: stopped, action: 'resume' as const };
     const manual = {
       ...maker,
-      operation: stopped.operation!,
+      operation: stopped.operation,
       runtime: { ...maker.runtime!, desiredEnabled: false },
     };
     expect(consoleSnapshot(resume, stopped, manual)).toBeDefined();
@@ -607,7 +613,7 @@ describe('bot console (#428)', () => {
     const trial = { limitQty: 5, filledQty: 1, liveQty: 2, remainingQty: 2, observation };
     const active = {
       ...row,
-      operation: { state: 'trial' as const, fault: null, trialRequired: false, trial },
+      operation: { ...idleOperation, state: 'trial' as const, trial },
     };
     const target = { row: active, action: 'expand' as const };
     const detail = { ...maker, operation: active.operation };

@@ -8,7 +8,6 @@ import { findExcludedIdentifier } from './guards/excluded.js';
 import * as shared from './index.js';
 import {
   ADMIN_DISPUTE_LIST_STATUSES,
-  ADMIN_DISPUTE_LIST_STATUS_MEMBERS,
   DISPUTE_DECISION_REFUSALS,
   DISPUTE_ELIGIBILITIES,
   DISPUTE_LINKS_MAX,
@@ -23,12 +22,10 @@ import {
   MARKET_DISPUTE_DECISION_STATUSES,
   MARKET_DISPUTE_REFUSALS,
   MARKET_DISPUTE_STATUSES,
-  MARKET_DISPUTE_TRANSITIONS,
   adminDisputeListQuerySchema,
   adminDisputeQueueItemSchema,
   adminMarketDisputeSchema,
   adminMarketDisputesSchema,
-  canMoveMarketDispute,
   decideDisputeBodySchema,
   disputeDecisionRefusal,
   disputeEligibilitySchema,
@@ -78,37 +75,9 @@ describe('판정 이의 (#175, ADR-0093 decision 1 #173 items 2·6·7)', () => {
     for (const other of ['withdrawn', 'open', 'rejected', 'closed', 'corrected', '']) {
       expect(marketDisputeStatusSchema.safeParse(other).success, other).toBe(false);
     }
-    expect(Object.keys(MARKET_DISPUTE_TRANSITIONS)).toEqual([...MARKET_DISPUTE_STATUSES]);
-    for (const from of MARKET_DISPUTE_STATUSES) {
-      for (const to of MARKET_DISPUTE_STATUSES) {
-        expect(canMoveMarketDispute(from, to), `${from} → ${to}`).toBe(
-          (from === 'pending' && to !== 'pending') || (from === 'accepted' && to === 'pending'),
-        );
-      }
-    }
     // market_disputes.status is varchar(20): '정정으로 종결' fills it exactly.
     for (const status of MARKET_DISPUTE_STATUSES) expect(status.length).toBeLessThanOrEqual(20);
     expect('closed_by_correction').toHaveLength(20);
-  });
-
-  it('closes a corrected version’s pending disputes and reopens an accepted one (#176)', () => {
-    // #173 item 8: a correction's approval closes the replaced version's pending disputes, no
-    // admin deciding them — the one move into the status, and none out of it.
-    expect(
-      MARKET_DISPUTE_STATUSES.filter((from) => canMoveMarketDispute(from, 'closed_by_correction')),
-    ).toEqual(['pending']);
-    expect(MARKET_DISPUTE_TRANSITIONS.closed_by_correction).toEqual([]);
-    // Owner answer 2026-11-02: a rejected (or retracted) correction sends the accepted disputes it
-    // answered back to pending, to be decided again — the one move back, and nothing else leaves
-    // a decision.
-    expect(MARKET_DISPUTE_TRANSITIONS.accepted).toEqual(['pending']);
-    expect(MARKET_DISPUTE_STATUSES.filter((from) => canMoveMarketDispute(from, 'pending'))).toEqual(
-      ['accepted'],
-    );
-    expect(MARKET_DISPUTE_TRANSITIONS.dismissed).toEqual([]);
-    expect(MARKET_DISPUTE_TRANSITIONS.retracted).toEqual([]);
-    // A closed dispute holds nothing: its version is not the current one any more.
-    expect(isHoldingDisputeStatus('closed_by_correction')).toBe(false);
   });
 
   it('holds the confirmation by a pending or an accepted dispute (owner answer 2026-11-02)', () => {
@@ -144,14 +113,13 @@ describe('the refusals (DISPUTE_NOT_ALLOWED)', () => {
       'duplicate',
       'decided',
       'retracted',
-      'registrant',
       'own',
     ]);
     for (const reason of DISPUTE_NOT_ALLOWED_REASONS) {
       expect(disputeNotAllowedDetailsSchema.parse({ reason })).toEqual({ reason });
     }
-    // No restriction refuses a dispute (#173 item 6, ADR-0069 #45-12), nor admin staffing (C5).
-    for (const reason of ['restricted', 'no_decider', 'onboarding', 'requester']) {
+    // No restriction refuses a dispute (#173 item 6, ADR-0069 #45-12), nor who judged the market.
+    for (const reason of ['restricted', 'onboarding', 'requester', 'registrant']) {
       expect(disputeNotAllowedDetailsSchema.safeParse({ reason }).success, reason).toBe(false);
     }
   });
@@ -166,7 +134,7 @@ describe('the refusals (DISPUTE_NOT_ALLOWED)', () => {
       'duplicate',
     ]);
     expect(DISPUTE_RETRACTION_REFUSALS).toEqual(['decided', 'retracted', 'deadline_passed']);
-    expect(DISPUTE_DECISION_REFUSALS).toEqual(['retracted', 'decided', 'registrant', 'own']);
+    expect(DISPUTE_DECISION_REFUSALS).toEqual(['retracted', 'decided', 'own']);
     expect(
       new Set([
         ...DISPUTE_SUBMISSION_REFUSALS,
@@ -202,16 +170,15 @@ describe('the refusals (DISPUTE_NOT_ALLOWED)', () => {
     }
   });
 
-  it('lets any admin but the version’s registrant and the submitter decide a pending one', () => {
+  it('lets any admin but the submitter decide a pending one', () => {
     const pending = { status: 'pending' } as const;
-    expect(disputeDecisionRefusal(pending, 'admin-2', 'admin-1', 'member')).toBeNull();
-    expect(disputeDecisionRefusal(pending, 'admin-1', 'admin-1', 'member')).toBe('registrant');
+    expect(disputeDecisionRefusal(pending, 'admin-1', 'member')).toBeNull();
     // A member given the admin role after disputing never decides their own dispute.
-    expect(disputeDecisionRefusal(pending, 'member', 'admin-1', 'member')).toBe('own');
-    // The status first, so the registrant learns a dispute is gone rather than theirs to skip.
-    for (const adminId of ['admin-1', 'admin-2', 'member']) {
+    expect(disputeDecisionRefusal(pending, 'member', 'member')).toBe('own');
+    // The status first, so the submitter learns a dispute is gone rather than theirs to skip.
+    for (const adminId of ['admin-1', 'member']) {
       const refusal = (status: 'retracted' | 'dismissed' | 'accepted' | 'closed_by_correction') =>
-        disputeDecisionRefusal({ status }, adminId, 'admin-1', 'member');
+        disputeDecisionRefusal({ status }, adminId, 'member');
       expect(refusal('retracted')).toBe('retracted');
       expect(refusal('dismissed')).toBe('decided');
       expect(refusal('accepted')).toBe('decided');
@@ -499,16 +466,6 @@ describe('the read models', () => {
 
   it('lists the waiting disputes or every other one, waiting unless asked', () => {
     expect(ADMIN_DISPUTE_LIST_STATUSES).toEqual(['pending', 'decided']);
-    // 처리됨 holds every ended one, 정정으로 종결 too (#176); a reopened dispute is waiting again.
-    expect(ADMIN_DISPUTE_LIST_STATUS_MEMBERS).toEqual({
-      pending: ['pending'],
-      decided: ['dismissed', 'accepted', 'retracted', 'closed_by_correction'],
-    });
-    expect(
-      [...ADMIN_DISPUTE_LIST_STATUS_MEMBERS.pending, ...ADMIN_DISPUTE_LIST_STATUS_MEMBERS.decided]
-        .slice()
-        .sort(),
-    ).toEqual([...MARKET_DISPUTE_STATUSES].sort());
     expect(adminDisputeListQuerySchema.parse({})).toEqual({ status: 'pending', limit: 20 });
     expect(adminDisputeListQuerySchema.parse({ status: 'decided', limit: '5' })).toEqual({
       status: 'decided',

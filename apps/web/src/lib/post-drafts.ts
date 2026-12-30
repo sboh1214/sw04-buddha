@@ -517,11 +517,10 @@ export function clearSessionPostDrafts(): void {
  * (a notice's edit screen reads it) — keeps the moment of the render that sent (`heldPostDraftAt`,
  * hooks/use-post-draft.ts), so it never comes after the landing.
  *
- * By account (ADR-0073 9-48 — the gap Codex's review of #48 found in the comment drafts, PR #220):
- * a write sent by account A can land after the tab changed to account B, and B can have the same
- * screen open meanwhile — its own draft, kept for B across an onboarding step. A's landing says
- * nothing of B's form: it neither removes B's kept draft nor counts B's form as saved, which would
- * let B's draft go unkept as the gate takes the form away.
+ * By account (ADR-0073 9-48): a write sent by account A can land after the tab changed to account
+ * B, and B can have the same screen open meanwhile — its own draft, kept for B across an onboarding
+ * step. A's landing says nothing of B's form: it neither removes B's kept draft nor counts B's form
+ * as saved, which would let B's draft go unkept as the gate takes the form away.
  */
 const landings = draftLandings();
 

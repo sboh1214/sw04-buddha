@@ -4,7 +4,6 @@ import { findExcludedIdentifier, identifierWords } from './guards/excluded.js';
 import { findPrivateField } from './guards/private-data.js';
 import * as shared from './index.js';
 import {
-  OBSERVATION_COLLECTED_SINCE,
   OBSERVATION_GROUPINGS,
   OBSERVATION_METRICS,
   OBSERVATION_METRIC_GROUPING,
@@ -14,7 +13,6 @@ import {
   OBSERVATION_WEEKS_SHOWN,
   OBSERVATION_WINDOW_HOURS,
   OBSERVATION_WINDOW_MS,
-  POSITION_SETTLEMENTS_SINCE,
   adminObservationAfterSettlementWeekSchema,
   adminObservationDiscussionWeekSchema,
   adminObservationFirstFillWeekSchema,
@@ -45,7 +43,6 @@ const kst = (local: string) => new Date(`${local}+09:00`);
 /** #96's coverage: the data start only, no visit marker, nothing purged. */
 const covering = (dataStart: Date | null): ObservationCoverage => ({
   dataStart,
-  visitsSince: null,
   visitsPurgedThrough: null,
 });
 const VISIT_METRICS: readonly ObservationVisitMetric[] = ['revisit', 'resultView'];
@@ -86,13 +83,6 @@ describe('관측 지표 constants (#96, ADR-0169)', () => {
       resultView: { from: 0, to: 7 },
     });
     expect(OBSERVATION_METRICS.filter(isObservationVisitMetric)).toEqual([...VISIT_METRICS]);
-  });
-
-  it('starts 정산 후 재참여 at 0064 deploy only (96-11), a Monday 23:34:45 KST', () => {
-    expect(POSITION_SETTLEMENTS_SINCE.toISOString()).toBe('2026-11-09T14:34:45.000Z');
-    expect(OBSERVATION_COLLECTED_SINCE).toEqual({ afterSettlement: POSITION_SETTLEMENTS_SINCE });
-    expect(kstDateOf(POSITION_SETTLEMENTS_SINCE)).toBe('2026-11-09');
-    expect(kstWeekStartOf(POSITION_SETTLEMENTS_SINCE)).toEqual(kst('2026-11-09T00:00:00.000'));
   });
 
   it('is exported from the package root', () => {
@@ -270,37 +260,6 @@ describe('observationWeekFlags (결정 8의 6·7, 95-7, 95-8, 96-11)', () => {
       }
     }
   });
-
-  it('shows 자료 없음 for 정산 후 재참여 alone in weeks starting before 0064 deploy (96-11)', () => {
-    const around = observationWeeks(kst('2026-11-25T10:00:00.000'));
-    const deployWeek = around.find((week) => week.week === '2026-11-09')!;
-    const nextWeek = around.find((week) => week.week === '2026-11-16')!;
-    const earlier = around.find((week) => week.week === '2026-11-02')!;
-    const asOfLater = kst('2026-12-31T00:00:00.000');
-    // The week holding the deploy instant is partly before it: 자료 없음 too.
-    for (const week of [deployWeek, earlier]) {
-      expect(observationWeekFlags(week, 'afterSettlement', asOfLater, covering(dataStart))).toEqual(
-        {
-          inProgress: false,
-          noData: true,
-        },
-      );
-      for (const metric of ['firstFill', 'discussion', 'reportHandling'] as const) {
-        expect(
-          observationWeekFlags(week, metric, asOfLater, covering(dataStart)).noData,
-          metric,
-        ).toBe(false);
-      }
-    }
-    expect(
-      observationWeekFlags(nextWeek, 'afterSettlement', asOfLater, covering(dataStart)),
-    ).toEqual({
-      inProgress: false,
-      noData: false,
-    });
-    expect(deployWeek.start.getTime()).toBeLessThan(POSITION_SETTLEMENTS_SINCE.getTime());
-    expect(deployWeek.end.getTime()).toBeGreaterThan(POSITION_SETTLEMENTS_SINCE.getTime());
-  });
 });
 
 describe('Korean dates (95-12, #151)', () => {
@@ -377,96 +336,9 @@ describe('observationWeekFlags for the visit-based cohorts (#151, 결정 8의 6�
     }
   });
 
-  describe('the collection start (visitsSince, migration 0082)', () => {
-    // A marker inside weeks[4] (2026-11-02), Wednesday 15:20 KST.
-    const deployWeek = weeks[4]!;
-    const marker = kst('2026-11-04T15:20:00.000');
-    const withMarker = (visitsSince: Date | null, start: Date | null = dataStart) => ({
-      dataStart: start,
-      visitsSince,
-      visitsPurgedThrough: null,
-    });
-
-    it('cuts nothing without a marker (a wiped or reset database)', () => {
-      for (const metric of VISIT_METRICS) {
-        for (const week of weeks) {
-          expect(observationWeekFlags(week, metric, asOf, withMarker(null)).noData).toBe(false);
-        }
-      }
-    });
-
-    it('cuts nothing when the marker is not later than the data start (migrated before the seed)', () => {
-      for (const since of [dataStart, new Date(dataStart.getTime() - 1), kst('2025-06-01T00:00')]) {
-        for (const metric of VISIT_METRICS) {
-          for (const week of weeks) {
-            expect(observationWeekFlags(week, metric, asOf, withMarker(since)).noData).toBe(false);
-          }
-        }
-      }
-    });
-
-    it('shows 자료 없음 for every week starting before a later marker, the deploy week included', () => {
-      expect(deployWeek.week).toBe('2026-11-02');
-      expect(deployWeek.start.getTime()).toBeLessThan(marker.getTime());
-      expect(deployWeek.end.getTime()).toBeGreaterThan(marker.getTime());
-      for (const metric of VISIT_METRICS) {
-        expect(
-          weeks.map((week) => observationWeekFlags(week, metric, asOf, withMarker(marker)).noData),
-          metric,
-        ).toEqual([false, false, false, false, ...Array<boolean>(8).fill(true)]);
-      }
-      // #96's four do not read the visits: the marker changes none of them.
-      for (const metric of [
-        'firstFill',
-        'afterSettlement',
-        'discussion',
-        'reportHandling',
-      ] as const) {
-        for (const week of weeks) {
-          expect(observationWeekFlags(week, metric, asOf, withMarker(marker)), metric).toEqual(
-            observationWeekFlags(week, metric, asOf, covering(dataStart)),
-          );
-        }
-      }
-    });
-
-    it('shows a week starting exactly at the marker (a Monday 00:00 KST marker)', () => {
-      const monday = weeks[3]!;
-      for (const metric of VISIT_METRICS) {
-        expect(observationWeekFlags(monday, metric, asOf, withMarker(monday.start)).noData).toBe(
-          false,
-        );
-        expect(
-          observationWeekFlags(
-            monday,
-            metric,
-            asOf,
-            withMarker(new Date(monday.start.getTime() + 1)),
-          ).noData,
-        ).toBe(true);
-        expect(observationWeekFlags(weeks[4]!, metric, asOf, withMarker(monday.start)).noData).toBe(
-          true,
-        );
-      }
-    });
-
-    it('lets 자료 없음 win over 진행 중 in the newest weeks', () => {
-      const late = new Date(weeks[0]!.start.getTime() + 1);
-      for (const metric of VISIT_METRICS) {
-        for (const week of weeks.slice(0, 2)) {
-          expect(observationWeekFlags(week, metric, asOf, withMarker(late))).toEqual({
-            inProgress: false,
-            noData: true,
-          });
-        }
-      }
-    });
-  });
-
   describe('the purge horizon (visitsPurgedThrough, 방문 기록 보존기간)', () => {
     const purged = (visitsPurgedThrough: string | null) => ({
       dataStart,
-      visitsSince: null,
       visitsPurgedThrough,
     });
 
@@ -554,7 +426,6 @@ describe('observationWeekFlags for the visit-based cohorts (#151, 결정 8의 6�
         (week) =>
           observationWeekFlags(week, metric, at, {
             dataStart: kst('2024-01-01T00:00:00.000'),
-            visitsSince: null,
             visitsPurgedThrough: kstDatePlusDays(today, -period),
           }).noData,
       );
@@ -656,7 +527,6 @@ function sampleAnswer(): AdminObservationMetrics {
   return {
     asOf: asOf.toISOString(),
     dataStart: kst('2026-01-01T00:00:00.000').toISOString(),
-    visitsSince: kst('2026-11-04T15:20:00.000').toISOString(),
     visitsPurgedThrough: '2026-09-01',
     firstFill: base.map((week) => ({ ...week, accounts: 7, filled: 3 })),
     afterSettlement: base.map((week) => ({ ...week, pairs: 0, returned: 0 })),
@@ -681,7 +551,6 @@ describe('AdminObservationMetrics (the answer)', () => {
     const empty = {
       ...answer,
       dataStart: null,
-      visitsSince: null,
       visitsPurgedThrough: null,
       revisit: answer.revisit.map((week) => ({ ...week, noData: true, pairs: 0, revisited: 0 })),
       reportHandling: answer.reportHandling.map((week) => ({
@@ -713,8 +582,7 @@ describe('AdminObservationMetrics (the answer)', () => {
       { ...answer, resultView: answer.resultView.map((week) => ({ ...week, viewed: 0.5 })) },
       { ...answer, resultView: answer.resultView.slice(1) },
       { ...answer, revisit: [...answer.revisit, answer.revisit[0]] },
-      // The collection start is an instant, the purge horizon a Korean date.
-      { ...answer, visitsSince: '2026-11-04' },
+      // The purge horizon is a Korean date.
       { ...answer, visitsPurgedThrough: '2026-09-01T00:00:00.000Z' },
       { ...answer, visitsPurgedThrough: '2026-02-30' },
       (({ revisit: _revisit, ...rest }) => rest)(answer),
@@ -797,11 +665,10 @@ describe('AdminObservationMetrics (the answer)', () => {
       'pairs',
       'viewed',
     ]);
-    // #96's answer with #151's two coverage fields beside dataStart and its two arrays last.
+    // #96's answer with #151's coverage field beside dataStart and its two arrays last.
     expect(Object.keys(adminObservationMetricsSchema.shape)).toEqual([
       'asOf',
       'dataStart',
-      'visitsSince',
       'visitsPurgedThrough',
       'firstFill',
       'afterSettlement',
@@ -836,8 +703,6 @@ describe('AdminObservationMetrics (the answer)', () => {
       'kstWeekStartOf',
       'kstDatePlusDays',
       'kstStartOfDate',
-      'POSITION_SETTLEMENTS_SINCE',
-      'OBSERVATION_COLLECTED_SINCE',
       'OBSERVATION_VISIT_WINDOWS',
       'ObservationCoverage',
       'ObservationVisitMetric',
@@ -858,7 +723,6 @@ describe('AdminObservationMetrics (the answer)', () => {
       'reportHandling',
       'afterSettlement',
       'resultView',
-      'visitsSince',
       'visitsPurgedThrough',
     ]) {
       expect(
@@ -867,7 +731,7 @@ describe('AdminObservationMetrics (the answer)', () => {
       ).toContain('observation-metrics');
     }
     // #151's visit words are the visit records' own item (ADR-0170).
-    for (const name of ['revisit', 'revisited', 'visitsSince', 'visitsPurgedThrough']) {
+    for (const name of ['revisit', 'revisited', 'visitsPurgedThrough']) {
       expect(
         findPrivateField(name).map((hit) => hit.item),
         name,

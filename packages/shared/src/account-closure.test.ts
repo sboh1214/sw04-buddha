@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   ACCOUNT_CLOSURE_CONFIRMATION,
-  ACCOUNT_CLOSURE_DECISION_REASON,
   ACCOUNT_CLOSURE_REFUSALS,
   accountClosureBodySchema,
   accountClosureCheckSchema,
@@ -35,11 +34,6 @@ describe('탈퇴 (#140)', () => {
     expect(placeholder).toBe(closedAccountEmail('abc123'));
     expect(placeholder).not.toBe(closedAccountEmail('abc124'));
     expect(isNoEmailAddress(placeholder)).toBe(true);
-  });
-
-  it('closes the waiting account restriction requests with the owner’s reason', () => {
-    // Owner decision 2026-10-23 (ADR-0085 결과 5): «거절로 기록, 까닭 '탈퇴'».
-    expect(ACCOUNT_CLOSURE_DECISION_REASON).toBe('탈퇴');
   });
 
   it('names its refusals in the order the closure asks them, with a code of its own', () => {

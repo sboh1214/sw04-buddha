@@ -60,11 +60,11 @@ const TIME_INPUT: InputProps = { type: 'datetime-local', maxW: '56' };
  * market is held to ('선행 마감 간격: 60분', or 미정). The hints carry the owner's rules the form
  * cannot check: a match closes before kick-off, an election before the polls close (#172 item 13).
  *
- * Past the open (`fixed`, the 규칙 보충 form since #80) the scheduled open and judgement are locked,
- * as the API holds them, and the close only moves later, up to the scheduled judgement (owner
- * answer 2026-10-31 A2) — `supplementFormSchema` says so under the input — and not at all while
- * PAUSED (`closeLocked`). A broken rule's message stands under both of its inputs; after a submit
- * a change to either re-checks both (`timeRuleDeps`).
+ * Past the open (`fixed`, the 규칙 보충 form, #80) the scheduled open and judgement are locked, as the
+ * API holds them, and the close only moves later, up to the scheduled judgement (owner answer
+ * 2026-10-31 A2) — `supplementFormSchema` says so under the input — and not at all while PAUSED
+ * (`closeLocked`). A broken rule's message stands under both of its inputs; after a submit a change
+ * to either re-checks both (`timeRuleDeps`).
  */
 export function MarketTimeFields({
   form,

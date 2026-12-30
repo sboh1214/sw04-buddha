@@ -107,10 +107,8 @@ describe.skipIf(!hasTestInfra)('auth (integration)', () => {
   }
 
   it('passes better-auth’s schema check, which every auth request awaits (ADR-0094)', async () => {
-    // Since 1.7.3 better-auth checks @buddha/db's Drizzle tables on every request, getSession
-    // included (since 1.7.22 on first use, no longer at start), and a mismatch fails them all: a
-    // 1.7.2 schema's NOT NULL `account.issuer` (PR #244) failed some 850 tests at once. This
-    // names the cause.
+    // better-auth checks @buddha/db's Drizzle tables on every request, getSession
+    // included (on first use, not at start), and a mismatch fails them all. This names the cause.
     const check = (await t.auth.$context).explicitSchemaCheck;
     expect(check).toBeDefined();
     await expect(Promise.resolve(check?.())).resolves.toBeUndefined();
@@ -197,7 +195,7 @@ describe.skipIf(!hasTestInfra)('auth (integration)', () => {
     );
     expect(rows.rows).toHaveLength(1);
     expect(rows.rows[0]!.nickname).toMatch(/^user_[23456789A-HJ-NP-Z]{4}$/);
-    // Signing up grants nothing (migration 0031, #70): no Coin and no ledger entry. The start Coin
+    // Signing up grants nothing (#70): no Coin and no ledger entry. The start Coin
     // comes once the onboarding is done (ADR-0071).
     expect(String(rows.rows[0]!.available_coin)).toBe('0');
     expect(String(rows.rows[0]!.entries)).toBe('0');
@@ -735,10 +733,10 @@ describe.skipIf(!hasTestInfra)('auth (integration)', () => {
     new URL(String(location), 'http://localhost:3000').searchParams.get('error');
 
   it('a change from an unverified address applies at the link and stays unverified until the resend (ADR-0151)', async () => {
-    // better-auth 1.7.16 (GHSA-hwq2-v29r-p69r): a requester who never proved the CURRENT address
-    // gets no verified address from the change. For this service that is the Kakao/Naver account
-    // without an email: the link applies the real address, the settings card then shows it
-    // 미인증 with its resend, and that link verifies it. Up to 1.7.15 the first link did both.
+    // GHSA-hwq2-v29r-p69r: a requester who never proved the CURRENT address gets no verified
+    // address from the change. For this service that is the Kakao/Naver account without an email:
+    // the link applies the real address, the settings card then shows it 미인증 with its resend, and
+    // that link verifies it.
     const own = await signUpTestUser(t, { email: 'it-auth-unverified-change@test.local' });
     await t.db
       .update(schema.user)
@@ -780,8 +778,8 @@ describe.skipIf(!hasTestInfra)('auth (integration)', () => {
   });
 
   it('a change link signs nobody in: opened without a session it changes the address and stops (ADR-0151)', async () => {
-    // better-auth 1.7.16 (GHSA-hwq2): the link proves the inbox, not the account. Up to 1.7.15 the
-    // second link minted a session for the account in whatever browser the mail was opened in.
+    // GHSA-hwq2: the link proves the inbox, not the account, so it mints no session in whatever
+    // browser the mail is opened in.
     const own = await signUpTestUser(t, { email: 'it-auth-signed-out-change@test.local' });
     t.mailer.messages.length = 0;
     const newEmail = 'it-auth-signed-out-change-new@test.local';
@@ -807,8 +805,8 @@ describe.skipIf(!hasTestInfra)('auth (integration)', () => {
 
   it('a change link stops working once its address belongs to another account (GHSA-hwq2-v29r-p69r)', async () => {
     // The advisory's attack: A asks to move from X, keeps the confirmation link unopened, leaves X,
-    // and X is registered again by B. Up to 1.7.15 the link acted on whoever held X — B — and
-    // mailed A's chosen address the link that would hand A both B's address and a session.
+    // and X is registered again by B. A link that acted on whoever holds X — B — would
+    // mail A's chosen address the link that hands A both B's address and a session.
     const attacker = await signUpTestUser(t, { email: 'it-auth-hwq2-released@test.local' });
     const released = attacker.email;
     t.mailer.messages.length = 0;
@@ -832,9 +830,8 @@ describe.skipIf(!hasTestInfra)('auth (integration)', () => {
   });
 
   it('a sign-up link issued to an earlier holder of the address neither verifies nor signs in the next one (GHSA-hwq2-v29r-p69r)', async () => {
-    // The same binding on the plain link (better-auth 1.7.16): it names the account it was mailed
-    // for. Up to 1.7.15 it verified whoever held the address when it was opened and, with
-    // `autoSignInAfterVerification`, handed that account a session.
+    // The same binding on the plain link: it names the account it was mailed for, so it neither
+    // verifies whoever holds the address when it is opened nor hands that account a session.
     const address = 'it-auth-hwq2-signup@test.local';
     expect((await register({ email: address })).statusCode).toBe(200);
     const earlier = verificationLinkFor(t.mailer, address);

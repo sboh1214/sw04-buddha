@@ -162,7 +162,7 @@ async function fillForm(page: Page, question: string, deadline: string): Promise
   await page.getByTestId('proposal-expected-sources').fill('공식 보도자료와 통계 누리집');
 }
 
-/** A browser signed in as the first seed admin (its fixture onboarded it). */
+/** A browser signed in as the seed admin (its fixture onboarded it). */
 async function adminBrowser(browser: Browser): Promise<{ page: Page; close: () => Promise<void> }> {
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -227,7 +227,7 @@ test.describe('시장 제안', () => {
     const question = `E2E 제안 ${tag}: 연말까지 발표될까?`;
     await fillForm(page, question, koreanDateIn(2));
     await page.getByTestId('proposal-background').fill('배경 설명입니다.');
-    // A parent that has a sub-category — the run's own (E2E_TREE; the seed's five have none since
+    // A parent that has a sub-category — the run's own (E2E_TREE; the seed's five have none,
     // ADR-0231): a wish the form takes at either level.
     const tree = (await (await request.get('/api/v1/categories')).json()) as {
       data: { id: number; slug: string }[];
@@ -361,7 +361,7 @@ test.describe('시장 제안', () => {
         'judgementAsOf',
         'longDelayDays',
         'delayHandling',
-        // No scheduled open: a draft's choice since #404 (ADR-0226; M15-D11).
+        // No scheduled open: a draft's choice (#404, ADR-0226).
         'scheduledJudgementAt',
         'judgementTimeZone',
         'tags',
@@ -389,8 +389,7 @@ test.describe('시장 제안', () => {
             longDelayDays: items.longDelayDays,
             delayHandling: items.delayHandling,
             tags: [tag],
-            // An ASCII address before it goes public: `/markets/[slug]` does not reach the slug
-            // made from the Korean question yet (a defect apart from #23).
+            // An ASCII address, as every e2e market has (helpers.ts).
             slug: `e2e-${tag}`,
             assignedAdminId: await accountIdOf(admin),
             expectedAccountId: await accountIdOf(admin),
@@ -402,8 +401,8 @@ test.describe('시장 제안', () => {
 
       // --- the times, on the draft's own screen: the zone shows Asia/Seoul pre-filled (#172 item
       // 11), and the operator fills only the scheduled open and judgement — the save sends the
-      // zone with them, which confirms it. 검수 제출 is on then, and the review opens it: the
-      // operator who adopted it submits, the second admin approves past its scheduled open (#21).
+      // zone with them, which confirms it. 검수 제출 is on then, and the review opens it: submitted,
+      // then approved past its scheduled open (#21).
       await adminPage.goto(`/admin/markets/${marketId}`);
       await expect(adminPage.getByTestId('market-judgement-time-zone')).toHaveValue(
         DEFAULT_JUDGEMENT_TIME_ZONE,

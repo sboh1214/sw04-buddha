@@ -53,20 +53,21 @@ export interface RuleSources {
 }
 
 /**
- * The transaction-local setting that lets a write change a versioned market's rules (migration
- * 0053's triggers): it holds the market's id while the supplement approval writes.
+ * The transaction-local setting that lets a write change a versioned market's rules
+ * (`markets_keep_rule_version`, `market_sources_keep_rule_version`): it holds the market's id while
+ * the supplement approval writes.
  */
 export const RULE_SUPPLEMENT_SETTING = 'buddha.rule_supplement';
 
 /**
  * Lets the rest of the caller's transaction change the rules of `marketId` once it has a rule
  * version — its version items, its `market_sources` rows and `markets.rule_version` — which
- * migration 0053's triggers otherwise refuse, whoever writes: `set_config(RULE_SUPPLEMENT_SETTING,
- * id, true)`, so it ends at COMMIT or ROLLBACK and names this one market (a later call names
- * another instead). Only the supplement approval calls it (#172 item 15: after the open the rules
- * change by an approved supplement alone), and the factories that make one. Call it on the
- * transaction handle, under `lockMarket`; the id is taken as its canonical text, as `lockMarket`
- * takes it, and a string that is not a uuid fails (22P02).
+ * `markets_keep_rule_version` and `market_sources_keep_rule_version` otherwise refuse, whoever
+ * writes: `set_config(RULE_SUPPLEMENT_SETTING, id, true)`, so it ends at COMMIT or ROLLBACK and
+ * names this one market (a later call names another instead). Only the supplement approval calls it
+ * (#172 item 15: after the open the rules change by an approved supplement alone), and the
+ * factories that make one. Call it on the transaction handle, under `lockMarket`; the id is taken
+ * as its canonical text, as `lockMarket` takes it, and a string that is not a uuid fails (22P02).
  */
 export async function allowRuleSupplement(tx: StatementExecutor, marketId: string): Promise<void> {
   await tx.execute(
@@ -77,8 +78,8 @@ export async function allowRuleSupplement(tx: StatementExecutor, marketId: strin
 /**
  * A market's full rule text (`marketRuleContentSchema` of @buddha/shared) from its version columns
  * and its sources, in RULE_VERSION_ITEMS order: the texts as stored (blank ones blank), the
- * instants as ISO, the zone by its name. Every item, #400's and #401's included (a version written
- * before them lacks those: `market_rule_versions_content_check`).
+ * instants as ISO, the zone by its name — every item, as `market_rule_versions_content_check`
+ * requires.
  */
 export function ruleContentOf(row: VersionColumns, sources: RuleSources): MarketRuleContent {
   return {
@@ -146,7 +147,7 @@ export async function readRuleContent(
 export interface RuleVersionSupplement {
   /** The approved `market_supplement` request. */
   approvalId: string;
-  /** Its requester, never the version's maker. */
+  /** Its requester, who may also be the version's maker (`createdBy`, the approver). */
   requestedBy: string;
   /** The supplement's reason, the request's: public in the history. */
   reason: string;

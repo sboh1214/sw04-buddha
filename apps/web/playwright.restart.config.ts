@@ -4,7 +4,7 @@ import base, { e2eReporters } from './playwright.config';
 /** The restart fixture owns its servers and runs setup once they are ready. */
 export default defineConfig({
   ...base,
-  metadata: { ...base.metadata, marketMakerProfile: 'quotes' },
+  metadata: { ...base.metadata, marketMakerProfile: 'restart' },
   testMatch: '**/restart.e2e.ts',
   grepInvert: undefined,
   workers: 1,

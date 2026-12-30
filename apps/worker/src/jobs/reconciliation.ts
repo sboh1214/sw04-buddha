@@ -21,6 +21,15 @@ export type ReconciliationTarget =
   | { scope: 'account'; accountId: number }
   | { scope: 'supply' };
 
+/**
+ * Statement timeout for the connection the daily and manual audits run on. They read every account
+ * and the whole ledger (ADR-0025), so their cost grows with it, and under createDb's 30-second
+ * default every attempt of the nightly job would die at the same point once the ledger is large
+ * enough. Ten minutes at 04:00 KST is cheap; the worker's other jobs keep the default guard on
+ * their own pool.
+ */
+export const LEDGER_AUDIT_QUERY_TIMEOUT_MS = 10 * 60_000;
+
 type Source = 'scheduled' | 'manual';
 type DbResult = Awaited<ReturnType<typeof runMarketReconciliation>>;
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];

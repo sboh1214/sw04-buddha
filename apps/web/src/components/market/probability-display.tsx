@@ -59,16 +59,10 @@ const PRICE_META_SEPARATOR = ' · ';
 /** The same glyphs as a CSS string, for the room the name keeps after itself (`PriceMeta`). */
 const PRICE_META_SEPARATOR_ROOM = JSON.stringify(PRICE_META_SEPARATOR);
 
-const VALUE_FONT_SIZE = {
-  sm: '2xl',
-  lg: { base: '3xl', sm: '4xl', md: '5xl' },
-} as const;
+const VALUE_FONT_SIZE = { base: '3xl', sm: '4xl', md: '5xl' } as const;
 
 /** The NO complement's size under the YES figure: a reading, not a second headline. */
-const COMPLEMENT_FONT_SIZE = {
-  sm: 'md',
-  lg: { base: 'lg', md: 'xl' },
-} as const;
+const COMPLEMENT_FONT_SIZE = { base: 'lg', md: 'xl' } as const;
 
 export interface ProbabilityDisplayProps {
   /** `Market.lastPrice`, 1..99, or `null` before the first fill. Never recomputed here. */
@@ -80,7 +74,6 @@ export interface ProbabilityDisplayProps {
   delta24hPp?: number | null;
   /** `Market.lastFillAt`, the server time of the fill `lastPrice` is; null before the first. */
   lastFillAt: string | null;
-  size?: 'sm' | 'lg';
   'data-testid'?: string;
 }
 
@@ -88,7 +81,6 @@ export function ProbabilityDisplay({
   lastPrice,
   delta24hPp = null,
   lastFillAt,
-  size = 'lg',
   'data-testid': testId = 'market-probability',
 }: ProbabilityDisplayProps) {
   const label =
@@ -104,7 +96,7 @@ export function ProbabilityDisplay({
       <HStack gap="2" align="baseline" flexWrap="wrap">
         <Text
           as="span"
-          fontSize={VALUE_FONT_SIZE[size]}
+          fontSize={VALUE_FONT_SIZE}
           fontWeight="bold"
           // Locked to the roll cells' own line box (rolling-number.tsx), so the digit stacks and
           // the YES label share one baseline whatever Pretendard's metrics do at this size.
@@ -148,7 +140,7 @@ export function ProbabilityDisplay({
       {complement !== null && (
         <Text
           as="span"
-          fontSize={COMPLEMENT_FONT_SIZE[size]}
+          fontSize={COMPLEMENT_FONT_SIZE}
           fontWeight="medium"
           color="fg.muted"
           whiteSpace="nowrap"

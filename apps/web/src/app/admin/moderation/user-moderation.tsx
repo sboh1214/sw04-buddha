@@ -36,7 +36,6 @@ import {
   ModerationDialog,
   OwnNotice,
   ReportRows,
-  RequestRows,
   type SubjectOption,
   UserName,
   accountRestrictDialog,
@@ -51,15 +50,12 @@ import {
  * action took away (kept for operators for the retention period, never restored). The actions,
  * with a report or without one: 경고 (about the profile or about nothing in particular), the
  * nickname back to an auto nickname, the 소개 emptied, the image removed (each offered only while
- * there is something to take away), and 신고 기각 of the profile's pending reports. None on the
- * operator's own account (decision 4 #50). And 작성 제한 (#185, ADR-0082 — decision 4 #185
+ * there is something to take away), and 신고 기각 of the profile's pending reports — the only one of
+ * them on the operator's own account. And 작성 제한 (#185, ADR-0082 — decision 4 #185
  * «운영자가 사용자를 골라 직접 걸 수 있다»): a term and a reason, about the profile (its pending
  * reports resolved) or nothing in particular, as a warning; its 조기 해제 and 감경 in the list.
- * And the request of 계정 제한 (#139, ADR-0085 — directly on the member, the brief's «admin user
- * detail»): the owner's eight reasons with a required explanation and a term, about the profile or
- * nothing in particular, in force once another admin approves it — the member's requests waiting
- * for a decision are listed here with 승인 and 거절 for an admin who did not ask (ADR-0056 decision
- * 1-7), and each standing account restriction's 감경, 조기 해제 and 취소 are requests too.
+ * And 계정 제한 (#139): the owner's eight reasons with a required explanation and a term, about the
+ * profile or nothing in particular, in force at once; its 조기 해제, 감경 and 취소 in the list too.
  */
 export function UserModeration({ userId }: { userId: string }) {
   return <MemberModeration query={useAdminUserModeration(userId)} />;
@@ -135,7 +131,7 @@ function UserView({
   onOpen: (spec: DialogSpec) => void;
 }) {
   const own = concernsOperator(member.user.id, useOperatorId());
-  // Closed by its member (#140): the only account with no nickname (migration 0043).
+  // Closed by its member (#140): the only account with no nickname (`profiles_closed_check`).
   const closed = member.user.nickname === null;
   const pendingProfileReports = pendingReportIds(member.reports).length > 0;
   // About the profile first while its reports wait, so the warning resolves them by default.
@@ -165,6 +161,16 @@ function UserView({
       body: { reason, note, subject, expectedAccountId },
     }),
   };
+  const dismiss = pendingProfileReports && (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={() => onOpen(dismissDialog(member.reports))}
+      data-testid="moderation-dismiss"
+    >
+      {copy.adminModerationDismiss}
+    </Button>
+  );
 
   return (
     <Stack gap="5">
@@ -184,7 +190,12 @@ function UserView({
         )}
       </HStack>
 
-      {own === true && <OwnNotice />}
+      {own === true && (
+        <Stack gap="3" align="flex-start">
+          <OwnNotice />
+          {dismiss}
+        </Stack>
+      )}
       {own === false && (
         <HStack gap="2" flexWrap="wrap" data-testid="moderation-action-bar">
           {/* No new action against a closed account (#140, owner decision 2026-10-23 (2차) 1). */}
@@ -253,16 +264,7 @@ function UserView({
               {copy.adminModerationImageRemove}
             </Button>
           )}
-          {pendingProfileReports && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => onOpen(dismissDialog(member.reports))}
-              data-testid="moderation-dismiss"
-            >
-              {copy.adminModerationDismiss}
-            </Button>
-          )}
+          {dismiss}
         </HStack>
       )}
 
@@ -293,15 +295,8 @@ function UserView({
       >
         <ReportRows reports={member.reports} />
       </Block>
-      <Block title={copy.adminAccountRequestsMember} testId="moderation-account-requests">
-        <RequestRows
-          requests={member.accountRestrictionRequests}
-          onOpen={onOpen}
-          empty={copy.adminAccountRequestsMemberEmpty}
-        />
-      </Block>
       <Block title={copy.adminModerationMemberActions} testId="moderation-author-actions">
-        <ActionRows actions={member.actions} anchors onOpen={onOpen} />
+        <ActionRows actions={member.actions} onOpen={onOpen} />
       </Block>
     </Stack>
   );

@@ -17,7 +17,7 @@ import { useState } from 'react';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
 import { copy } from '@/copy';
 import { useAdminRelatedSearch } from '@/hooks/use-admin-markets';
-import { type MarketSummary } from '@/lib/api';
+import { type AdminMarketSummary } from '@/lib/api';
 import { MARKET_STATUS_LABEL, MARKET_STATUS_PALETTE } from '@/lib/market-admin';
 import { SEARCH_INPUT_MAX_LENGTH } from '@/lib/market-search';
 import { relatedSearchSection, relatedSearchSubmit } from '@/lib/related-markets';
@@ -27,7 +27,7 @@ export function AdminMarketLine({
   market,
   testId,
 }: {
-  market: { id: string; title: string; status: MarketSummary['status'] };
+  market: { id: string; title: string; status: AdminMarketSummary['status'] };
   testId?: string;
 }) {
   return (
@@ -60,8 +60,8 @@ export function MarketPicker({
   testId,
 }: {
   label: string;
-  picked: MarketSummary | null;
-  onPick: (market: MarketSummary | null) => void;
+  picked: AdminMarketSummary | null;
+  onPick: (market: AdminMarketSummary | null) => void;
   error?: string;
   testId: string;
 }) {

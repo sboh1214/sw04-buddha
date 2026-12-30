@@ -9,10 +9,10 @@ import {
   REALTIME_BUDGET_MS,
   type OrderTerms,
   accountIdOf,
-  approvePauseDecisionAsReviewer,
   commentThroughApi,
   createOpenMarket,
   dataOf,
+  decidePause,
   expect,
   expectNoSideScroll,
   freshEmail,
@@ -20,7 +20,6 @@ import {
   inboxOf,
   judgeMarket,
   leaveNoJudgement,
-  leaveNoPauseDecision,
   meOf,
   myUnread,
   notificationCategoryOn,
@@ -34,7 +33,6 @@ import {
   pauseMarket,
   placeOrder,
   postThroughApi,
-  requestPauseDecision,
   setNotificationCategory,
   signUp,
   skipUnlessResolvable,
@@ -90,7 +88,7 @@ const YES_TAKE: OrderTerms = {
 
 /**
  * What no line of the card may name (#56 AC 9, N05 §4, N04 §7, N06). '가격' only in the 가격 변동
- * row's name and hint (#146, ADR-0183 I-16 — ADR-0162 결정 7 superseded for that row alone):
+ * row's name and hint (#146, ADR-0183 I-16):
  * `PRICE_WORDS` is checked on every other line.
  */
 const PRICE_WORDS = ['가격'];
@@ -382,9 +380,8 @@ test.describe('알림 수신 설정 (#56)', () => {
     browser,
     page,
   }) => {
-    test.slow(); // two members, a market through the review, a pause and its approved resume
+    test.slow(); // two members, a market through the review, a pause and its resume
     const cContext = await browser.newContext();
-    let marketId: string | undefined;
     try {
       const cPage = await cContext.newPage();
       await signUp(page, freshEmail());
@@ -392,7 +389,6 @@ test.describe('알림 수신 설정 (#56)', () => {
       const a = page.request;
       const c = cPage.request;
       const market = await createOpenMarket(admin);
-      marketId = market.id;
 
       // --- Both rest a NO bid and watch; A: 거래 off · 시장 on; C: 거래 on · 시장 off.
       await placeOrder(a, market.id, crypto.randomUUID(), NO_BID(1));
@@ -411,16 +407,12 @@ test.describe('알림 수신 설정 (#56)', () => {
         target: { kind: 'market', slug: market.slug },
       });
 
-      // --- C turns 시장 on; the approved 재개 reaches both (AC 5), the pause never C's.
+      // --- C turns 시장 on; the 재개 reaches both (AC 5), the pause never C's.
       await setNotificationCategory(c, 'market', true);
-      const requested = await requestPauseDecision(admin, market.id, 'resume', {
+      const resumedMarket = await decidePause(admin, market.id, 'resume', {
         reviewResult: 'judgeable',
       });
-      const requestId = requested.pause.pending?.requestId;
-      if (requestId === undefined) throw new Error('no 재개 waits after its request');
-      expect((await approvePauseDecisionAsReviewer(admin, market.id, requestId)).status).toBe(
-        'open',
-      );
+      expect(resumedMarket.status).toBe('open');
       expect(await noticeTypesOf(a)).toEqual(['market_paused', 'market_resumed']);
       expect(await noticeTypesOf(c)).toEqual(['market_resumed', 'orders_cancelled']);
       expect(onlyNoticeOf(await inboxOf(c), 'market_resumed')).toMatchObject({
@@ -428,7 +420,6 @@ test.describe('알림 수신 설정 (#56)', () => {
         params: { marketTitle: market.title, reason: 'basis_change' },
       });
     } finally {
-      if (marketId !== undefined) await leaveNoPauseDecision(admin, marketId);
       await cContext.close();
     }
   });
@@ -561,10 +552,12 @@ test.describe('알림 수신 설정 (#56)', () => {
         await switchNotificationCategoryOnScreen(page, category, false);
       }
 
-      // --- The pause, the approved 조기 마감, the judgement (YES — S holds NO) and the payout.
+      // --- The pause, the 조기 마감, the judgement (YES — S holds NO) and the payout.
       await pauseMarket(admin, market.id);
-      await requestPauseDecision(admin, market.id, 'early_close', { reviewResult: 'judgeable' });
-      expect((await approvePauseDecisionAsReviewer(admin, market.id)).status).toBe('closed');
+      const early = await decidePause(admin, market.id, 'early_close', {
+        reviewResult: 'judgeable',
+      });
+      expect(early.status).toBe('closed');
       await judgeMarket(admin, market.id, 'YES');
       const settled = await waitForSettled(admin, market.id);
       expect(settled.resolvedResult).toBe('YES');
@@ -594,10 +587,7 @@ test.describe('알림 수신 설정 (#56)', () => {
       if ((viewport?.width ?? 0) < 768) await expectNoSideScroll(page);
       await expectNoExcludedText(page);
     } finally {
-      if (marketId !== undefined) {
-        await leaveNoPauseDecision(admin, marketId);
-        await leaveNoJudgement(admin, marketId);
-      }
+      if (marketId !== undefined) await leaveNoJudgement(admin, marketId);
       await hContext.close();
     }
   });

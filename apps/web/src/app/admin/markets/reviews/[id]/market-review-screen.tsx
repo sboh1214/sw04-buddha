@@ -26,6 +26,7 @@ import { issueDetailPath } from '@/lib/admin-issues';
 import { adminMarketPath } from '@/lib/admin-operations';
 import { type AdminMarket, isApiError } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
+import { inDraftReview } from '@/lib/draft-reviews';
 import { MARKET_STATUS_LABEL, MARKET_STATUS_PALETTE, marketIdParam } from '@/lib/market-admin';
 import { backgroundLinksShown } from '@/lib/market-detail';
 import { PresetRecord } from '../../liquidity-preset';
@@ -94,8 +95,8 @@ export function MarketReviewScreen({ id }: { id: string }) {
  * - 사용자 노출 미리보기 and the 내용 버전 it shows: the member screen's own `MarketCard`,
  *   YES/NO explanations, 핵심 규칙, 배경 and 전체 규칙, drawn from the stored row (ADR-0225 I-3).
  * - 근거 (the source used for generation, when available), 자동 검증, 운영 설정 with the 예정 개장
- *   시각, 카테고리 and 태그, and the 승인 칸 (`MarketReviewPanel`, moved from the admin detail).
- * Each panel is keyed by the market, as on the detail, so a dialog never names the next market.
+ *   시각, 카테고리 and 태그, and the 승인 칸 (`MarketReviewPanel`). Each panel is keyed by the market, as on
+ * the detail, so a dialog never names the next market.
  */
 export function ReviewScreenBody({
   market,
@@ -158,6 +159,16 @@ export function ReviewScreenBody({
               </NextLink>
             </ChakraLink>
           )}
+          {market.seriesDraft && (
+            <ChakraLink asChild fontSize="sm" colorPalette="brand" color="colorPalette.fg">
+              <NextLink
+                href={`/admin/series/${market.seriesDraft.seriesId}`}
+                data-testid="market-review-screen-series-link"
+              >
+                {copy.adminDraftReviewFromSeries} · {market.seriesDraft.name}
+              </NextLink>
+            </ChakraLink>
+          )}
         </HStack>
         <Text fontSize="sm" color="fg.muted" fontFamily="mono">
           {market.slug}
@@ -171,11 +182,7 @@ export function ReviewScreenBody({
       >
         <PreviewColumn market={market} />
         <Stack gap="4" minW="0" data-testid="market-review-side">
-          {market.generatedDraft &&
-            (market.generatedDraft.state === 'draft' ||
-              market.generatedDraft.state === 'submitted') && (
-              <DraftReviewMarker runId={market.generatedDraft.runId} marketId={market.id} />
-            )}
+          {inDraftReview(market) && <DraftReviewMarker marketId={market.id} />}
           {market.generatedDraft ? (
             <GeneratedDraftCard
               key={`draft-${market.id}`}
@@ -289,19 +296,20 @@ function EvidenceCard({ market }: { market: AdminMarket }) {
 function ReviewSettingRows({ market }: { market: AdminMarket }) {
   return (
     <>
-      {market.liquidity.current?.preset && (
-        <Row label={copy.liquidityPreset} testId="market-operations-preset-row">
-          <PresetRecord
-            preset={market.liquidity.current.preset}
-            reason={market.liquidity.current.reason}
-            testId="market-operations-preset"
-          />
-        </Row>
-      )}
-      {market.liquidity.current?.m15Rules && (
-        <Row label={copy.marketLiquidityTrialCap} testId="market-operations-trial-cap">
-          {trialCapText(market.liquidity.current.trialCap)}
-        </Row>
+      {market.liquidity.current && (
+        <>
+          <Row label={copy.liquidityPreset} testId="market-operations-preset-row">
+            <PresetRecord
+              labelled
+              preset={market.liquidity.current.preset}
+              reason={market.liquidity.current.reason}
+              testId="market-operations-preset"
+            />
+          </Row>
+          <Row label={copy.marketLiquidityTrialCap} testId="market-operations-trial-cap">
+            {trialCapText(market.liquidity.current.trialCap)}
+          </Row>
+        </>
       )}
       <Row label={copy.adminMarketScheduledOpenAt} testId="market-operations-scheduled-open-at">
         {market.scheduledOpenAt === null ? '—' : formatKst(market.scheduledOpenAt)}

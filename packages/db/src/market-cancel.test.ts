@@ -5,11 +5,7 @@ import { and, asc, count, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from './client.js';
 import { burnMarketMakerPairs } from './contracts.js';
-import {
-  cancelScheduledMarket,
-  marketHasHumanFill,
-  type CancelScheduledMarketInput,
-} from './market-cancel.js';
+import { cancelScheduledMarket, marketHasHumanFill } from './market-cancel.js';
 import { closeMarketAtClose } from './market-close.js';
 import { submitMarketDispute } from './market-dispute.js';
 import { recordJudgementDelay } from './market-judgement-delay.js';
@@ -29,14 +25,15 @@ import {
 import {
   cancelScheduledMarketNow,
   closeMarketEarly,
+  createApprovalRequest,
   createFill,
   createJudgementRequest,
   createConfiguredOpenMarket,
   TEST_MM_TRADING_LIQUIDITY,
   createMarket,
-  createMarketCancelRequest,
   createScheduledMarket,
   createUser,
+  updateMarketRules,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import {
@@ -63,6 +60,8 @@ import {
 } from './test/orders.js';
 import { waitForLockWaiter } from './test/wait.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
+
+const REASON = '사건이 개장 전에 끝나 결과가 이미 정해졌다.';
 
 /** Thrown to roll a probing transaction back. */
 class Probed extends Error {}
@@ -119,14 +118,11 @@ describe.skipIf(!hasTestDb())('market cancel (#20, docker test profile)', () => 
     };
   }
 
-  type Approving = Omit<CancelScheduledMarketInput, 'market' | 'orders' | 'now'>;
-
   /**
-   * As the approval cancels: the market lock, the row FOR UPDATE after it, its orders locked, the
-   * clock, then `cancelScheduledMarket`; the request is marked approved only when it cancelled (the
-   * API refuses the approval otherwise, so its transaction writes nothing).
+   * As the API cancels: the market lock, the row FOR UPDATE after it, its orders locked, then the
+   * `market_cancel` request the same admin asks for and approves, and `cancelScheduledMarket`.
    */
-  function approve(marketId: string, input: Approving) {
+  function cancel(marketId: string, approverId: string) {
     return t.db.transaction(async (tx) => {
       await lockMarket(tx, marketId);
       const [market] = await tx
@@ -135,43 +131,26 @@ describe.skipIf(!hasTestDb())('market cancel (#20, docker test profile)', () => 
         .where(eq(markets.id, marketId))
         .for('update');
       const locked = await lockMarketOrders(tx, marketId);
-      const now = await clockTimestamp(tx);
+      const request = await createApprovalRequest(tx as unknown as Db, {
+        kind: MARKET_CANCEL_APPROVAL_KIND,
+        targetType: 'market',
+        targetId: marketId,
+        payload: { statusEventId: market!.statusEventId },
+        requestedBy: approverId,
+        reason: REASON,
+        decision: { status: 'approved', by: approverId, reason: REASON },
+      });
+      const now = request.decidedAt!;
       const result = await cancelScheduledMarket(tx, {
         market: market!,
         orders: locked,
         now,
-        ...input,
+        approverId,
+        approvalId: request.id,
+        reason: REASON,
       });
-      if (result.cancelled) {
-        await tx
-          .update(approvalRequests)
-          .set({
-            status: 'approved',
-            decidedBy: input.approverId,
-            decisionReason: '확인함',
-            decidedAt: now,
-          })
-          .where(eq(approvalRequests.id, input.approvalId));
-      }
-      return { now, result };
+      return { now, request, result };
     });
-  }
-
-  /** A pending `market_cancel` request of the market and what its approval passes. */
-  async function requested(marketId: string, statusEventId?: number): Promise<Approving> {
-    const requestedBy = await admin();
-    const request = await createMarketCancelRequest(t.db, {
-      marketId,
-      by: requestedBy,
-      ...(statusEventId === undefined ? {} : { statusEventId }),
-    });
-    return {
-      approverId: await admin(),
-      approvalId: request.id,
-      requestedBy,
-      reason: request.requestReason,
-      statusEventId: (request.payload as { statusEventId: number }).statusEventId,
-    };
   }
 
   /** The worker's open, in its own transaction (`openScheduledMarket`, `source: 'job'`). */
@@ -212,10 +191,10 @@ describe.skipIf(!hasTestDb())('market cancel (#20, docker test profile)', () => 
       expect(await marketHasHumanFill(t.db, resting.id)).toBe(false);
     });
 
-    it('is true for a person ↔ person fill, a person ↔ 운영 마켓메이커 fill either way, a pair mint and a partial fill', async () => {
+    it('is true for a person ↔ person fill, a person ↔ 운영 마켓메이커 fill, a pair mint and a partial fill', async () => {
       const minted = await createMarket(t.db);
       await tradeOnce(t.db, minted.id);
-      // The 운영 마켓메이커 rests, a person fills it — and the other way round.
+      // The 운영 마켓메이커 rests and a person fills it.
       const botResting = await createConfiguredOpenMarket(t.db, {
         liquiditySettings: TEST_MM_TRADING_LIQUIDITY,
       });
@@ -231,11 +210,6 @@ describe.skipIf(!hasTestDb())('market cancel (#20, docker test profile)', () => 
         marketId: botResting.id,
         timeInForce: 'ioc',
       });
-      const botIncoming = await createConfiguredOpenMarket(t.db, {
-        liquiditySettings: TEST_MM_TRADING_LIQUIDITY,
-      });
-      await fundMarketMakerFunds(t.db, botIncoming.id, 500n);
-      await createFill(t.db, { marketId: botIncoming.id, userId: mm, amountCoin: 50n, qty: 1 });
       const paired = await createMarket(t.db);
       await fundMarketMakerFunds(t.db, paired.id, 500n);
       await mintTestPairs(t.db, {
@@ -257,36 +231,32 @@ describe.skipIf(!hasTestDb())('market cancel (#20, docker test profile)', () => 
         marketId: partial.id,
         timeInForce: 'ioc',
       });
-      for (const m of [minted, botResting, botIncoming, paired, partial]) {
+      for (const m of [minted, botResting, paired, partial]) {
         expect(await marketHasHumanFill(t.db, m.id), m.id).toBe(true);
       }
     });
   });
 
   describe('cancelScheduledMarket', () => {
-    it('cancels a SCHEDULED market: the approver’s cancelled event, the request’s reason, the result empty', async () => {
+    it('cancels a SCHEDULED market: the admin’s cancelled event with the reason, the result empty', async () => {
       const { market: scheduled } = await createScheduledMarket(t.db, {
         scheduledOpenAt: new Date(Date.now() + 3_600_000),
       });
-      const approving = await requested(scheduled.id);
-      expect(approving.statusEventId).toBe(scheduled.statusEventId);
       const entries = (await t.db.select({ n: count() }).from(ledgerEntries))[0]!.n;
-      const { now, result } = await approve(scheduled.id, approving);
-      if (!result.cancelled) throw new Error('cancelled');
+      const { now, request, result } = await cancel(scheduled.id, adminId);
       expect(result.expired).toEqual({ expired: [], held: [], touched: { positions: [] } });
       expect((await eventsOf(scheduled.id)).at(-1)).toEqual({
         id: result.eventId,
         marketId: scheduled.id,
         type: 'cancelled',
-        actorId: approving.approverId,
+        actorId: adminId,
         fromStatus: 'scheduled',
         toStatus: 'cancelled',
         payload: {
           cancelledAt: now.toISOString(),
           source: 'operator',
-          reason: approving.reason,
-          approvalId: approving.approvalId,
-          requestedBy: approving.requestedBy,
+          reason: REASON,
+          approvalId: request.id,
         },
         createdAt: now,
       });
@@ -304,84 +274,27 @@ describe.skipIf(!hasTestDb())('market cancel (#20, docker test profile)', () => 
       });
       expect(await marketStatsOf(t.db, scheduled.id)).toEqual(NO_MARKET_STATS);
       expect((await t.db.select({ n: count() }).from(ledgerEntries))[0]!.n).toBe(entries);
-      // The request keeps who asked, who decided, when and both reasons.
-      const [request] = await t.db
-        .select()
-        .from(approvalRequests)
-        .where(eq(approvalRequests.id, approving.approvalId));
-      expect(request).toMatchObject({
-        kind: MARKET_CANCEL_APPROVAL_KIND,
-        targetType: 'market',
-        targetId: scheduled.id,
-        status: 'approved',
-        requestedBy: approving.requestedBy,
-        decidedBy: approving.approverId,
-        decidedAt: now,
-      });
       await expectSound();
     });
 
     it.each(MARKET_STATUSES.filter((status) => status !== 'scheduled'))(
-      'skips a %s market as not_scheduled, writing nothing — no operator path from it',
+      'throws on a %s market, writing nothing — no operator path from it',
       async (status) => {
         const market = await createMarket(t.db, { status });
-        const approving = await requested(market.id, 1);
-        expect((await approve(market.id, approving)).result).toEqual({
-          cancelled: false,
-          reason: 'not_scheduled',
-        });
+        const events = await eventsOf(market.id);
+        await expect(cancel(market.id, adminId)).rejects.toThrow(
+          'Only a scheduled market is cancelled by an admin',
+        );
         expect(await rowOf(market.id)).toEqual(market);
-        expect(await eventsOf(market.id)).toEqual([]);
+        expect(await eventsOf(market.id)).toEqual(events);
+        expect(
+          await t.db
+            .select()
+            .from(approvalRequests)
+            .where(eq(approvalRequests.kind, MARKET_CANCEL_APPROVAL_KIND)),
+        ).toEqual([]);
       },
     );
-
-    it('skips a request asked in an earlier SCHEDULED state as stale: sent back and approved again', async () => {
-      const { market: scheduled } = await createScheduledMarket(t.db, {
-        scheduledOpenAt: new Date(Date.now() + 3_600_000),
-      });
-      const old = await requested(scheduled.id);
-      // 되돌리기 and a new review: SCHEDULED again, under a newer status event.
-      for (const [from, to, type] of [
-        ['scheduled', 'draft', 'reverted'],
-        ['draft', 'review', 'submitted'],
-        ['review', 'scheduled', 'approved'],
-      ] as const) {
-        await t.db.transaction(async (tx) => {
-          await lockMarket(tx, scheduled.id);
-          await transitionMarket(tx, {
-            marketId: scheduled.id,
-            from,
-            to,
-            type,
-            actorId: adminId,
-            at: await clockTimestamp(tx),
-          });
-        });
-      }
-      const again = await rowOf(scheduled.id);
-      expect(again.status).toBe('scheduled');
-      expect((await approve(scheduled.id, old)).result).toEqual({
-        cancelled: false,
-        reason: 'stale',
-      });
-      expect(await rowOf(scheduled.id)).toEqual(again);
-      // A request of the new state cancels it.
-      expect((await approve(scheduled.id, await requested(scheduled.id))).result).toMatchObject({
-        cancelled: true,
-      });
-    });
-
-    it('throws on an approval by the requester, writing nothing', async () => {
-      const { market: scheduled } = await createScheduledMarket(t.db);
-      const approving = await requested(scheduled.id);
-      await expect(
-        approve(scheduled.id, { ...approving, approverId: approving.requestedBy }),
-      ).rejects.toThrow('approved by an admin other than its requester');
-      expect(await rowOf(scheduled.id)).toEqual(scheduled);
-      await expect(
-        cancelScheduledMarketNow(t.db, scheduled.id, { requestedBy: adminId, approvedBy: adminId }),
-      ).rejects.toThrow('the requester never approves the cancel');
-    });
 
     it('cancels one past its open and its close, and ends a live order a test left 만료', async () => {
       // No time is checked (ADR-0107 결정 5 says SCHEDULED only); and every entry into CANCELLED
@@ -393,17 +306,18 @@ describe.skipIf(!hasTestDb())('market cancel (#20, docker test profile)', () => 
         kind: 'placed',
         order: { status: 'rejected', rejectReason: 'not_open_yet' },
       });
+      // This deliberately leaves a stray live order: opened, then put back.
       const setStatus = (status: 'open' | 'scheduled') =>
-        t.db
-          .update(markets)
-          .set({
-            status,
-            // This deliberately leaves a stray live order; still respect #72's opening pin.
-            ...(status === 'open'
-              ? { openedLiquidityVersion: scheduled.currentLiquidityVersion }
-              : {}),
-          })
-          .where(eq(markets.id, scheduled.id));
+        updateMarketRules(t.db, scheduled.id, {
+          status,
+          ...(status === 'open'
+            ? {
+                openAt: new Date(),
+                ruleVersion: 1,
+                openedLiquidityVersion: scheduled.currentLiquidityVersion,
+              }
+            : { openAt: null, ruleVersion: null }),
+        });
       await setStatus('open');
       const stray = await placeTestOrder(t.db, {
         ownerId: a,
@@ -431,15 +345,15 @@ describe.skipIf(!hasTestDb())('market cancel (#20, docker test profile)', () => 
   });
 
   describe('the race with the scheduled open (one market lock)', () => {
-    it('opens or cancels, never both: whichever comes second skips not_scheduled', async () => {
+    it('opens or cancels, never both: whichever comes second finds it no longer SCHEDULED', async () => {
       for (const first of ['open', 'cancel'] as const) {
         const { market: scheduled } = await createScheduledMarket(t.db);
         await prepareMarketMakerOpening(t.db, scheduled.id);
-        const approving = await requested(scheduled.id);
+        const cancelNow = () => cancel(scheduled.id, adminId).catch((error: Error) => error);
         const held = await holdMarket(scheduled.id);
-        const one = first === 'open' ? openNow(scheduled.id) : approve(scheduled.id, approving);
+        const one = first === 'open' ? openNow(scheduled.id) : cancelNow();
         await waitForLockWaiter(t.db.$client, `the ${first} waits on the market`);
-        const two = first === 'open' ? approve(scheduled.id, approving) : openNow(scheduled.id);
+        const two = first === 'open' ? cancelNow() : openNow(scheduled.id);
         await waitForLockWaiter(t.db.$client, 'both wait on the market', 2);
         await held.release();
         const [opened, cancelled] =
@@ -447,12 +361,10 @@ describe.skipIf(!hasTestDb())('market cancel (#20, docker test profile)', () => 
         const row = await rowOf(scheduled.id);
         if (first === 'open') {
           expect(opened).toMatchObject({ opened: true });
-          expect(cancelled).toMatchObject({
-            result: { cancelled: false, reason: 'not_scheduled' },
-          });
+          expect(cancelled).toBeInstanceOf(Error);
           expect(row.status).toBe('open');
         } else {
-          expect(cancelled).toMatchObject({ result: { cancelled: true } });
+          expect(cancelled).toMatchObject({ result: { market: { status: 'cancelled' } } });
           expect(opened).toEqual({ opened: false, reason: 'not_scheduled' });
           expect(row).toMatchObject({ status: 'cancelled', openAt: null, ruleVersion: null });
         }
@@ -521,21 +433,25 @@ describe.skipIf(!hasTestDb())('market cancel (#20, docker test profile)', () => 
                 actorId: adminId,
                 reason: 'basis_change',
                 note: '실질 기준이 바뀌었다.',
+                nextNoticeAt: new Date(now.getTime() + 3_600_000),
                 resultPublishedAt: null,
               }),
             ).toEqual({ paused: false, reason: 'not_open' });
-            // No judgement: its registration is never approved (#152), no dispute (#175).
-            const request = await createJudgementRequest(tx as unknown as Db, { marketId: id });
-            expect(
-              await approveMarketJudgement(tx, {
-                market: market!,
-                request,
-                now,
-                approverId: await admin(),
-                eventDeadlineConfirmed: true,
-                disputeWindowMinutes: 1_440,
-              }),
-            ).toEqual({ published: false, reason: 'not_closed' });
+            // No judgement: its registration, made while it was CLOSED, is never approved (#152);
+            // no dispute (#175).
+            if (market!.ruleVersion !== null) {
+              const request = await createJudgementRequest(tx as unknown as Db, { marketId: id });
+              expect(
+                await approveMarketJudgement(tx, {
+                  market: market!,
+                  request,
+                  now,
+                  approverId: await admin(),
+                  eventDeadlineConfirmed: true,
+                  disputeWindowMinutes: 1_440,
+                }),
+              ).toEqual({ published: false, reason: 'not_closed' });
+            }
             expect(
               await submitMarketDispute(tx, {
                 market: market!,

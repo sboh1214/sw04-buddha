@@ -25,12 +25,7 @@ import {
   postTitleInputSchema,
   updatePostBodySchema,
 } from './post.js';
-import {
-  PUBLIC_ID_ALPHABET,
-  PUBLIC_ID_LENGTH,
-  PUBLIC_ID_PATTERN,
-  publicIdSchema,
-} from './public-id.js';
+import { PUBLIC_ID_ALPHABET, PUBLIC_ID_PATTERN, publicIdSchema } from './public-id.js';
 
 const MARKET = '0b6f6a3e-2c1d-4c8e-9f0a-1b2c3d4e5f60';
 const BODY = {
@@ -300,7 +295,6 @@ describe('public ids', () => {
     expect(new Set(PUBLIC_ID_ALPHABET).size).toBe(32);
     for (const ambiguous of ['0', '1', 'o', 'i'])
       expect(PUBLIC_ID_ALPHABET).not.toContain(ambiguous);
-    expect(PUBLIC_ID_LENGTH).toBe(10);
     expect(PUBLIC_ID_PATTERN.test('abcdefgh23')).toBe(true);
     for (const id of ['abcdefgh2', 'abcdefgh234', 'ABCDEFGH23', 'abcdefgh10']) {
       expect(publicIdSchema.safeParse(id).success, id).toBe(false);

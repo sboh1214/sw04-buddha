@@ -37,7 +37,7 @@ import { createAccountToast } from './order-toasts';
  */
 
 /** The waits before each read: at once, then 2 s and 3 s more — 0 s, 2 s and 5 s in. */
-export const RECOVERY_DELAYS_MS = [0, 2_000, 3_000] as const;
+const RECOVERY_DELAYS_MS = [0, 2_000, 3_000] as const;
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

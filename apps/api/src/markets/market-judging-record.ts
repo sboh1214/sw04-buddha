@@ -55,11 +55,7 @@ export async function readMarketJudgingRecord(
       pauseId: marketPauses.id,
       reason: marketPauses.reason,
       systemPause: sql<boolean>`${marketPauses.pausedBy} IS NULL`,
-      // Legacy notes were entered under an admin-only promise. Only the matching immutable
-      // pause event can prove that this note was written for publication; never select the
-      // private text into the application when that provenance is absent or malformed.
-      note: sql<string | null>`CASE WHEN ${marketEvents.payload}->'notePublic' = 'true'::jsonb
-        THEN ${marketPauses.note} ELSE NULL END`,
+      note: marketPauses.note,
       resultPublishedAt: marketPauses.resultPublishedAt,
       pausedAt: marketPauses.pausedAt,
       reviewResult: marketPauses.reviewResult,
@@ -67,15 +63,6 @@ export async function readMarketJudgingRecord(
       endedAt: marketPauses.endedAt,
     })
     .from(marketPauses)
-    .leftJoin(
-      marketEvents,
-      and(
-        eq(marketEvents.id, marketPauses.pauseEventId),
-        eq(marketEvents.marketId, marketPauses.marketId),
-        eq(marketEvents.type, 'paused'),
-        sql`${marketEvents.payload}->>'pauseId' = ${marketPauses.id}::text`,
-      ),
-    )
     .where(eq(marketPauses.marketId, market.id))
     .orderBy(desc(marketPauses.pausedAt), desc(marketPauses.pauseEventId));
   const notices =
@@ -210,27 +197,21 @@ export async function readMarketJudgingRecord(
 /**
  * Counts describe current states, including older versions. Decision history is separate: a
  * correction's rejection/retraction clears the current acceptance, but not the public reason.
- * Internal ids join/validate records and deduplicate the legacy fallback; none leave this reader.
+ * Internal ids join and validate the records; none leave this reader.
  */
 async function readDisputes(reader: Executor, marketId: string): Promise<PublicMarketDisputes> {
   const rows = await reader
     .select({
-      id: marketDisputes.id,
       judgementVersion: marketDisputes.judgementVersion,
       status: marketDisputes.status,
-      reason: marketDisputes.decisionReason,
-      decidedAt: marketDisputes.decidedAt,
     })
     .from(marketDisputes)
     .where(eq(marketDisputes.marketId, marketId));
   const actions = await reader
     .select({
-      id: adminActions.id,
-      disputeId: marketDisputes.id,
       judgementVersion: marketDisputes.judgementVersion,
       type: adminActions.type,
       reason: sql<unknown>`${adminActions.payload}->'reason'`,
-      at: adminActions.createdAt,
     })
     .from(adminActions)
     .innerJoin(
@@ -250,22 +231,13 @@ async function readDisputes(reader: Executor, marketId: string): Promise<PublicM
     )
     .orderBy(desc(adminActions.createdAt), desc(adminActions.id));
   const byVersion = new Map<number, PublicMarketDisputes['byVersion'][number]>();
-  const decisions: { id: string; at: number; value: PublicDisputeDecision }[] = [];
-  const recorded = new Set<string>();
-  const decisionKey = (id: string, decision: string, reason: string, at: Date) =>
-    JSON.stringify([id, decision, reason, at.toISOString()]);
+  const decisions: PublicDisputeDecision[] = [];
   for (const action of actions) {
     if (typeof action.reason !== 'string' || action.reason.trim() === '') continue;
-    const decision = action.type === 'market_dispute_accept' ? 'accepted' : 'dismissed';
-    recorded.add(decisionKey(action.disputeId, decision, action.reason, action.at));
     decisions.push({
-      id: action.id,
-      at: action.at.getTime(),
-      value: {
-        judgementVersion: action.judgementVersion,
-        decision,
-        reason: action.reason,
-      },
+      judgementVersion: action.judgementVersion,
+      decision: action.type === 'market_dispute_accept' ? 'accepted' : 'dismissed',
+      reason: action.reason,
     });
   }
   for (const row of rows) {
@@ -281,28 +253,10 @@ async function readDisputes(reader: Executor, marketId: string): Promise<PublicM
     }
     summary.total++;
     summary.counts[status]++;
-    if (
-      (status === 'accepted' || status === 'dismissed') &&
-      row.reason !== null &&
-      row.decidedAt !== null &&
-      !recorded.has(decisionKey(row.id, status, row.reason, row.decidedAt))
-    ) {
-      decisions.push({
-        id: row.id,
-        at: row.decidedAt.getTime(),
-        value: {
-          judgementVersion: row.judgementVersion,
-          decision: status,
-          reason: row.reason,
-        },
-      });
-    }
   }
   return {
     total: rows.length,
     byVersion: [...byVersion.values()].sort((a, b) => b.judgementVersion - a.judgementVersion),
-    decisions: decisions
-      .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id))
-      .map((row) => row.value),
+    decisions,
   };
 }

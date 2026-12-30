@@ -5,17 +5,17 @@ import { MarketCard } from '@/components/market/market-card';
 import { MarketPayout } from '@/components/market/market-payout';
 import { RulesSection } from '@/components/market/rules-section';
 import { copy } from '@/copy';
-import { type Category, type MarketSummary } from '@/lib/api';
+import { type Category, type MarketCardRow } from '@/lib/api';
 import { type MarketFormValues, toCreateMarketBody } from '@/lib/market-form';
 import { toPreviewMarket, toPreviewRules } from '@/lib/market-preview';
 
 /**
- * 카드·상세 미리보기 (PLAN 12), the preview ADR-0027 deferred to M4 (Q-M3-6).
+ * 카드·상세 미리보기 (PLAN 12, Q-M3-6).
  *
  * It draws the REAL `MarketCard` and the REAL `RulesSection` from what the form is holding right
- * now — that deferral is the whole point. A preview assembled out of lookalike markup would drift
- * from the visitor's screen the first time either component changed, and the admin would be
- * approving a picture of a market nobody sees. So nothing here re-implements a card.
+ * now. A preview assembled out of lookalike markup would drift from the visitor's screen the first
+ * time either component changed, and the admin would be approving a picture of a market nobody
+ * sees. So nothing here re-implements a card.
  *
  * Read-only in the strict sense: no query, no mutation, and no clock. `CountdownBadge` with no
  * `now` shows the absolute close time until it has mounted (countdown-badge.tsx), which is what a
@@ -33,7 +33,7 @@ export interface MarketPreviewProps {
    * the traded price above all — so the preview of an already-open market is the card visitors
    * actually see rather than the one it opened as. Absent on 시장 만들기, which has no history.
    */
-  base?: MarketSummary;
+  base?: MarketCardRow;
   disputeWindowMinutes?: number | null;
 }
 
@@ -41,7 +41,7 @@ export function MarketPreview({
   values,
   categories,
   base,
-  disputeWindowMinutes,
+  disputeWindowMinutes = null,
 }: MarketPreviewProps) {
   const body = toCreateMarketBody(values);
   // Nothing worth previewing before the question is typed, and a card without one would put a
@@ -59,12 +59,10 @@ export function MarketPreview({
           {/*
             The card is a picture of the form, not a way out of it: `/markets/[slug]` is a page
             that does not exist for an unsaved draft, and following it from 수정 would abandon
-            what is typed. `interactive={false}` makes the title plain text; the capture-phase
-            `preventDefault` that used to sit on this Stack is gone with it, because cancelling a
-            click leaves the anchor in the tab order and in a screen reader's links list — an
-            admin reached a link named after the market that did nothing — and never saw the
-            middle-click (`auxclick`) that opened the href in a new tab anyway.
-          */}
+            what is typed. `interactive={false}` makes the title plain text. Cancelling the click
+            with `preventDefault` would not do: the anchor would stay in the tab order and in a
+            screen reader's links list, a link named after the market that does nothing, and a
+            middle-click (`auxclick`) would still open the href in a new tab. */}
           <MarketCard market={toPreviewMarket(body, categories, base)} interactive={false} />
         </Stack>
         <Stack gap="2">

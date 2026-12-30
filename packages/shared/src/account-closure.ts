@@ -26,13 +26,6 @@ import { restrictedDetailsSchema } from './moderation.js';
 export const ACCOUNT_CLOSURE_CONFIRMATION = '탈퇴';
 
 /**
- * The reason a two-person request about a closing member is closed with (owner decision
- * 2026-10-23, ADR-0085 결과 5: «탈퇴 때 그 요청은 저절로 닫음(거절로 기록, 까닭 '탈퇴')»): rejected
- * by no admin, at the closure.
- */
-export const ACCOUNT_CLOSURE_DECISION_REASON = '탈퇴';
-
-/**
  * The address a closed account's `user.email` is replaced with: the member's address is deleted at
  * once (#57-18) and freed for a new sign-up (#57-17 «같은 이메일·소셜 로그인·번호로 곧바로 다시 가입»),
  * while better-auth's column cannot be empty and stays unique. On the service's own unroutable
@@ -63,8 +56,8 @@ export type AccountClosureBody = z.infer<typeof accountClosureBodySchema>;
 
 /**
  * Why a closure is refused (CLOSURE_NOT_ALLOWED), in the order the closure asks:
- * - `admin`: the account holds the admin role — closed only after it is revoked (#57-17, with at
- *   least two admins, ADR-0056);
+ * - `admin`: the account holds the admin role — closed only after it is revoked (#57-17), which
+ *   the last admin's never is (MIN_ADMINS);
  * - `unsettled_contracts`: a contract it holds is not settled yet (#57-16: not until all are);
  * - `payment_in_progress`: a payment of the kept paid-Coin code (D9) is pending or refunding
  *   (ADR-0069 decision 7: never today, sales being closed);

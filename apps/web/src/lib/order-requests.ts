@@ -28,7 +28,7 @@ import { type PendingOrderRequest } from './order-panel';
  * the older text it holds is not the slot's once a newer one went to memory. Nothing here throws.
  */
 
-export const ORDER_REQUEST_PREFIX = 'buddha:order-request:';
+const ORDER_REQUEST_PREFIX = 'buddha:order-request:';
 
 export function orderRequestStorageKey(accountId: string, marketId: string): string {
   return `${ORDER_REQUEST_PREFIX}${accountId}:${marketId.toLowerCase()}`;

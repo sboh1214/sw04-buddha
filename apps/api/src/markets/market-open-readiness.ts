@@ -7,6 +7,7 @@
 import {
   readKnownResultHolds,
   readMarketMakerOpenAttempts,
+  readMarketMakerSettings,
   schema,
   type KnownResultHold,
 } from '@buddha/db';
@@ -32,10 +33,7 @@ export const NO_OPEN_READINESS: AdminMarketOpenReadiness = {
 
 /** A market and its 담당 관리자 as the screen shows it (`readAssignedAdmin`). */
 export interface OpenReadinessEntry {
-  row: Pick<
-    MarketRow,
-    'id' | 'status' | 'scheduledOpenAt' | 'closeAt' | 'statusEventId' | 'currentLiquidityVersion'
-  >;
+  row: Pick<MarketRow, 'id' | 'status' | 'scheduledOpenAt' | 'closeAt' | 'statusEventId'>;
   assignedAdmin: AdminMarketAssignedAdmin | null;
 }
 
@@ -59,10 +57,10 @@ export async function readOpenReadiness(
 }
 
 /**
- * `readOpenReadiness` of each entry, in its order, in five reads at most whatever their number —
- * the holds, their setters' profiles, and for the due SCHEDULED markets their open attempts and
- * status events — so the admin list's page costs as much as one market (#406, ADR-0228). A
- * market past its open reads nothing.
+ * `readOpenReadiness` of each entry, in its order, in six reads at most whatever their number — the
+ * holds, their setters' profiles, and for the due SCHEDULED markets their open attempts, status
+ * events and the bot settings (the ones to decide first) — so the admin list's page costs as much
+ * as one market (#406, ADR-0228). A market past its open reads nothing.
  */
 export async function readOpenReadinessOf(
   executor: Executor,
@@ -86,6 +84,8 @@ export async function readOpenReadinessOf(
     executor,
     due.map((row) => row.id),
   );
+  const settings = due.length === 0 ? null : await readMarketMakerSettings(executor);
+  const settingKeys = settings === null || settings.kind === 'ready' ? [] : settings.keys;
   const statusEventIds = due.flatMap((row) =>
     row.statusEventId === null ? [] : [row.statusEventId],
   );
@@ -109,13 +109,13 @@ export async function readOpenReadinessOf(
           status: row.status,
           scheduledOpenAt: row.scheduledOpenAt,
           closeAt: row.closeAt,
-          liquidityConfigured: row.currentLiquidityVersion !== null,
           statusEventAt:
             dueIds.has(row.id) && row.statusEventId !== null
               ? (statusEventAt.get(row.statusEventId) ?? null)
               : null,
           attempt: attempts.get(row.id) ?? null,
           knownResultHoldActive: hold !== null,
+          settingKeys,
         },
         now,
       ),

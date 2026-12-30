@@ -38,10 +38,10 @@ const HELD: Order = {
   awaitingRecovery: true,
 };
 
-function body(refreshFailed: boolean) {
+function body(refreshFailed: boolean, over: Partial<Order> = {}) {
   return renderWithQueries(
     <OrderDetailBody
-      order={HELD}
+      order={{ ...HELD, ...over }}
       accountId="account-a"
       watched
       refreshFailed={refreshFailed}
@@ -62,6 +62,23 @@ describe('OrderDetailBody', () => {
 
   it('says nothing while the reading is current', () => {
     expect(byTestId(body(false), 'order-detail-stale')).toBeUndefined();
+  });
+
+  it('says what the rest locks, and leads to the wallet’s rows once something filled', () => {
+    const html = body(false);
+    expect(byTestId(html, 'order-detail-locked')?.text).toBe('80 Coin');
+    expect(byTestId(html, 'order-detail-ledger')).toBeUndefined();
+    const filled = body(false, {
+      status: 'filled',
+      filledQty: 2,
+      filledAmountCoin: '80',
+      endedAt: '2026-11-16T00:01:00.000Z',
+      awaitingRecovery: false,
+    });
+    expect(byTestId(filled, 'order-detail-locked')).toBeUndefined();
+    expect(byTestId(filled, 'order-detail-ledger')?.attributes.href).toBe(
+      `/my/wallet?kind=buy-fill&market=${HELD.marketId}`,
+    );
   });
 
   it('is told by the query’s own refresh failure (`refreshFailed`)', () => {

@@ -26,7 +26,6 @@ import {
   minuteOf,
   missingTimeItems,
   sameTimeItem,
-  timeItemSchema,
   timeRuleIssues,
   timeRuleViolations,
 } from './market-times.js';
@@ -55,7 +54,6 @@ describe('the time items (#22)', () => {
       'scheduledJudgementAt',
       'judgementTimeZone',
     ]);
-    expect(timeItemSchema.options).toEqual([...TIME_ITEMS]);
     // N03 §2's 개장·거래 마감·예정 판정 시각 and the zone (#22 AC 4); 발표 예정 may be '없음'.
     expect(REQUIRED_TIME_ITEMS).toEqual([
       'scheduledOpenAt',
@@ -400,6 +398,7 @@ describe('longDelayDeadline (#172 item 10)', () => {
     expect(longDelayDeadline('2026-11-30T01:00:00.000Z', 14)).toBe('2026-12-14T01:00:00.000Z');
     expect(longDelayDeadline('2026-11-30T01:00:00Z', 1)).toBe('2026-12-01T01:00:00.000Z');
     expect(longDelayDeadline('2026-12-31T01:00:00.000Z', 365)).toBe('2027-12-31T01:00:00.000Z');
+    // A draft with either not filled in has none.
     expect(longDelayDeadline(null, 14)).toBeNull();
     expect(longDelayDeadline('2026-11-30T01:00:00.000Z', null)).toBeNull();
   });
@@ -418,7 +417,7 @@ describe('longDelayDeadline (#172 item 10)', () => {
         hourCycle: 'h23',
       }).format(new Date(iso));
     expect(newYorkHour(judgement)).toBe('10');
-    expect(newYorkHour(deadline!)).toBe('09');
+    expect(newYorkHour(deadline)).toBe('09');
   });
 });
 

@@ -62,21 +62,19 @@ import {
  * The moderation pages of a 근거 글 and of a 댓글 or 대댓글 (#50, ADR-0081; #50 guidance: «target
  * detail (content incl. deleted original and revision history, reporter count, past actions on the
  * user), action dialogs with required reason»): the item whatever its state — the deleted original
- * and a hidden one too (until #184's retention empties it once its period has passed — a hidden
- * one only a withdrawn member's, owner decision 2026-10-24 3: then that it was emptied, and when),
- * its images at their operator address (`adminMediaPath`) — its earlier versions (#45-4) still
- * kept, the reports on it with their reporters, the actions about it and every action its author
- * received — and, on a post's page, every comment under it with the way to its own page
- * (`CommentRows`), reported or not. The actions, chosen by the violation's weight
- * (#45-11): 숨기기 (while it is public), 경고 (about this item or about nothing in particular), 작성 제한 of
- * its author (#185, ADR-0082 — a term and a reason, about this item, whose pending reports it
- * resolves, or nothing in particular), the request of its author's 계정 제한 (#139, ADR-0085 —
- * the report queue's way to it, ADR-0069 decision 2 #45-11: about this item, whose pending reports
- * its approval resolves, or nothing in particular; another admin approves it on the member's page
- * or the requests' list) and 신고 기각 (the pending reports on screen); 조치 취소, and a standing
- * restriction's 조기 해제 and 감경 — an account restriction's as requests — in the lists. None is
- * offered on the operator's own item (decision 4 #50 — `OwnNotice`), and none while the operator
- * on screen is unknown.
+ * and a hidden one too (until the retention job empties it once its period has passed, #184 — a
+ * hidden one only a withdrawn member's, owner decision 2026-10-24 3: then that it was emptied, and
+ * when), its images at their operator address (`adminMediaPath`) — its earlier versions (#45-4)
+ * still kept, the reports on it with their reporters, the actions about it and every action its
+ * author received — and, on a post's page, every comment under it with the way to its own page
+ * (`CommentRows`), reported or not. The actions, chosen by the violation's weight (#45-11): 숨기기
+ * (while it is public), 경고 (about this item or about nothing in particular), 작성 제한 of its author
+ * (#185, ADR-0082 — a term and a reason, about this item, whose pending reports it resolves, or
+ * nothing in particular), 계정 제한 of its author (#139 — the report queue's way to it, ADR-0069
+ * decision 2 #45-11: about this item, whose pending reports it resolves, or nothing in particular)
+ * and 신고 기각 (the pending reports on screen); 조치 취소, and a standing restriction's 조기 해제 and 감경, in
+ * the lists. On the operator's own item only 숨기기, its cancellation and 신고 기각 are offered
+ * (`OwnNotice`), and nothing while the operator on screen is unknown.
  */
 
 function BackLink() {
@@ -188,8 +186,8 @@ function warnDialog(author: ModerationUser, thisItem: WarningSubject): DialogSpe
 }
 
 /**
- * The page's action bar, or the notice that the item is the operator's own. Nothing while the
- * operator is unknown.
+ * The page's action bar. On the operator's own item it hides and dismisses, under a notice that
+ * the actions on a member are not for oneself. Nothing while the operator is unknown.
  */
 function ActionBar({
   author,
@@ -207,8 +205,8 @@ function ActionBar({
 }) {
   const own = concernsOperator(author.id, useOperatorId());
   if (own === undefined) return null;
-  if (own) return <OwnNotice />;
-  return (
+  const dismissible = pendingReportIds(reports).length > 0;
+  const bar = (
     <HStack gap="2" flexWrap="wrap" data-testid="moderation-action-bar">
       {hide !== null && (
         <Button
@@ -223,7 +221,7 @@ function ActionBar({
       {/* An author who closed the account (#140, the only one with no nickname) takes no new
           action (owner decision 2026-10-23 (2차) 1); the item is still hidden, and its reports
           dismissed, as any. */}
-      {author.nickname === null ? (
+      {own ? null : author.nickname === null ? (
         <ClosedMemberNotice />
       ) : (
         <>
@@ -255,7 +253,7 @@ function ActionBar({
           </Button>
         </>
       )}
-      {pendingReportIds(reports).length > 0 && (
+      {dismissible && (
         <Button
           size="sm"
           variant="outline"
@@ -266,6 +264,13 @@ function ActionBar({
         </Button>
       )}
     </HStack>
+  );
+  if (!own) return bar;
+  return (
+    <Stack gap="3">
+      <OwnNotice />
+      {(hide !== null || dismissible) && bar}
+    </Stack>
   );
 }
 

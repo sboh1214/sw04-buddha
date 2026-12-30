@@ -7,8 +7,8 @@ import { and, eq, inArray, isNull, notExists, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db } from './client.js';
 import type { MarketRowWrite } from './market-stats.js';
+import { seedDraftEventSql } from './seed-drafts.js';
 import type { SeedMarket } from './seed-markets.js';
-import { seedDraftEventSql } from './seed-scheduled.js';
 import { clockTimestamp } from './tx-helpers.js';
 import {
   categories,
@@ -34,7 +34,7 @@ export async function lockSeed(tx: Pick<Db, 'execute'>): Promise<void> {
 
 /**
  * The database clock (ADR-0027; `clockTimestamp` in tx-helpers.ts, which the API and the worker
- * share since M5): what the staleness report compares close times against. The seed runner and
+ * share): what the staleness report compares close times against. The seed runner and
  * Postgres are two machines — a Windows host and a Docker VM, most obviously — and every market
  * instant the seed leaves behind comes from the database (column defaults), so the report must
  * judge them on the same clock.
@@ -52,10 +52,9 @@ export async function dbNow(tx: Pick<Db, 'execute'>): Promise<Date> {
  * every market in it, if any, is one of the seed's own drafts — a DRAFT whose status event is the
  * seed's insert (`seedDraftEventSql`). So a fresh database and one a reset emptied (RESET.md) get
  * the seed's markets, and a seed that stopped half way finishes on its next run; a database that
- * holds any other market — a market submitted, approved, opened or closed, an admin's own draft, or
- * a market a seed before ADR-0227 made 개장 예정 (the deployed site's 547, ADR-0214) — gets no new
- * seed market from a deploy's seed, whatever slug it lacks. Read once by the CLI before the market
- * steps; a market with no status event (one made before M5) counts as past the seed's drafts.
+ * holds any other market — a market submitted, approved, opened or closed, or an admin's own
+ * draft — gets no new seed market from a deploy's seed, whatever slug it lacks. Read once by the
+ * CLI before the market steps.
  */
 export async function seedMarketsInsertable(db: Pick<Db, 'select'>): Promise<boolean> {
   const [inUse] = await db
@@ -76,9 +75,9 @@ export async function seedMarketsInsertable(db: Pick<Db, 'select'>): Promise<boo
  * seed inserts its markets into a database whose markets are its own drafts alone
  * (`seedMarketsInsertable`), which is a fresh or reset one whose tree the seed made, or one whose
  * seed stopped half way. A slug that names any other row — a top-level category with
- * sub-categories (the deployed site's legacy tree has 경제·문화·테크·정치 so, M15-Q6), or a
- * sub-category an operator gave the slug — is not here, and the market is skipped and reported
- * (`no-category`): a seed market never sits on a category that takes no new market (#17), nor on
+ * sub-categories, or a sub-category an operator gave the slug — is not here, and the market is
+ * skipped and reported (`no-category`): a seed market never sits on a category that takes no new
+ * market (#17), nor on
  * an operator's leaf it was not written for.
  */
 export async function seedMarketCategoryIds(db: Pick<Db, 'select'>): Promise<Map<string, number>> {
@@ -134,8 +133,7 @@ export function assertSeedMarketLiteral(seed: SeedMarket): void {
  * new tags are inserted in key order, as the API inserts them, so a seed and an admin making the
  * same new tags at once wait on each other's index entries in one order and never in a cycle (a
  * deadlock would fail the deploy's seed or the admin's write). `position` is the order given,
- * 1..n. The market has no `market_tags` rows when this runs. Tags are never updated or deleted
- * (migration 0049).
+ * 1..n. The market has no `market_tags` rows when this runs. Tags are never updated or deleted.
  */
 export async function insertSeedTags(
   tx: Tx,
@@ -166,11 +164,11 @@ export async function insertSeedTags(
 
 /**
  * A seed market's rule items (#23) as `markets` columns; its sources are `market_sources` rows
- * (`insertSeedSources`). 배경 is `description`, written apart: the fill in `seedMarkets` keeps one
- * a market already has.
+ * (`insertSeedSources`).
  */
 export function seedRuleColumns(seed: SeedMarket) {
   return {
+    description: seed.description,
     yesCondition: seed.yesCondition,
     noCondition: seed.noCondition,
     eventDeadline: new Date(seed.eventDeadline),

@@ -2,15 +2,13 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 /**
- * ADR-0092: the admin writes the server did not check before — 반복 링크 '확인함', 시장 (만들기·고치기·
- * 공개·마감·판정·관련 시장; the one-admin 공개, 마감 and 판정 since gone, #21·#114·#152), 테마 (and its markets and
- * notices), 운영 공지 (쓰기·수정·고정·고정 해제), 시장 제안 처리, 출시 설정, 쿠폰, 충전 상품, and since the owner closed Q-PG-8 ①
- * («이 PR에서 더함») 환불 (and 잔고 조정 until #116) — name the admin on screen (`expectedAccountId`), which the API now
- * compares with the cookie's account. In the render between the session naming B and
- * SessionCacheGuard's reset the admin screens are still A's; a write from one went with B's cookie
- * and was recorded as B. No component renders under node (vitest's `environment: 'node'`), so the
- * wiring is pinned in the sources, as ADR-0091 pinned the operator writes it fixed
- * (admin-accounts.test.ts): each screen's admin is `useOperatorId` (`GET /me`'s — never the
+ * ADR-0092: the admin writes — 반복 링크 '확인함', 시장 (만들기·고치기·관련 시장), 주제 (and its markets and notices),
+ * 운영 공지 (쓰기·수정·고정·고정 해제), 시장 제안 처리, 출시 설정, 쿠폰, 충전 상품 and 환불 (Q-PG-8 ①) — name the admin on screen
+ * (`expectedAccountId`), which the API compares with the cookie's account. In the render between
+ * the session naming B and SessionCacheGuard's reset the admin screens are still A's; a write from
+ * one would go with B's cookie and be recorded as B. No component renders under node (vitest's
+ * `environment: 'node'`), so the wiring is pinned in the sources, as ADR-0091 pins the operator
+ * writes (admin-accounts.test.ts): each screen's admin is `useOperatorId` (`GET /me`'s — never the
  * session's), its writes name it, its buttons wait for it, and the refusal asks for the session
  * again (`useSessionChanged`). e2e admin-writes.spec.ts drives the screens.
  */
@@ -18,11 +16,6 @@ const source = (file: string) => readFileSync(new URL(file, import.meta.url), 'u
 
 /** Each screen, with the writes it must send as the admin on screen. */
 const SCREENS: Readonly<Record<string, readonly string[]>> = {
-  '../app/admin/treasury/treasury-dialogs.tsx': [
-    'body: { expectedAccountId: by, amountCoin: draft.amountCoin, reason: draft.reason },',
-    'body: { expectedAccountId: by, reason: draft.reason },',
-    'body: { expectedAccountId: by },',
-  ],
   // #404 (ADR-0226 I-10): the body spans lines since it may carry `releaseApproval`.
   '../app/admin/markets/[id]/market-liquidity-panel.tsx': [
     '...(releases ? { releaseApproval: true } : {}),\n              expectedAccountId: by,',
@@ -39,11 +32,9 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     '.mutateAsync({ ...toCreateMarketBody(values), expectedAccountId: operatorId })',
   ],
   '../app/admin/markets/[id]/admin-market-detail.tsx': [
-    // The interim 공개 went with #21 (ADR-0100: a market opens from 개장 예정 by itself, or by the
-    // approval or the reschedule below), the one-admin 마감 with #114 (ADR-0102: a pause and
-    // another admin's approved early close, below) and the one-admin 판정 with #152 (ADR-0103: a
-    // registration and another admin's approval, below)
-    // 수정, at once and after the open market's confirmation
+    // A market opens from 개장 예정 by itself, or by the approval or the reschedule below (ADR-0100);
+    // its early close is a paused market's (ADR-0102) and its 판정 a registration and its approval
+    // (ADR-0103), both below. 수정, at once and after the open market's confirmation
     '.mutateAsync({ ...body, expectedAccountId: operatorId })',
     // with its reason after the submission, and an approved market's saying it releases the
     // approval (#404, ADR-0226 I-10)
@@ -95,15 +86,16 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     'body: { rejectReason, reason, expectedAccountId: by },',
     'body: { expectedAccountId: by },',
   ],
-  // 거래 일시 중단 (#114, ADR-0102), new since and written the same way: 거래 일시 중단 and 재개·조기
-  // 마감 요청 (naming the pause its dialog opened on) from their dialogs, then 승인 · 반려 · 철회
-  // (each naming the request in its path)
+  // 거래 일시 중단 (#114, ADR-0102), new since and written the same way: 거래 일시 중단, 공개 안내 추가
+  // and 재개·조기 마감 (both naming the pause their dialog opened on) from their dialogs
   '../app/admin/markets/[id]/market-pause-dialogs.tsx': [
     'body: {\n            reason,\n            note,\n            publicNoticeConfirmed: true,\n            nextNoticeAt,\n            resultPublishedAt,\n            expectedAccountId: by,\n          },',
     'body: {\n            pauseId,\n            expectedRevision,\n            note,\n            publicNoticeConfirmed: true,\n            nextNoticeAt,\n            expectedAccountId: by,\n          },',
     'body: { pauseId, path, reviewResult, reason, expectedAccountId: by },',
-    'body: { reason, expectedAccountId: by },',
-    'body: { expectedAccountId: by },',
+  ],
+  // 시장 취소 (#20, ADR-0117), naming the SCHEDULED state its dialog opened on
+  '../app/admin/markets/[id]/market-cancel-dialog.tsx': [
+    'body: { statusEventId, reason, expectedAccountId: by },',
   ],
   // 판정 (#152, ADR-0103), new since and written the same way: 판정 등록 from its form, then 승인 (with
   // the event-deadline confirmation) · 반려 · 철회 from their dialogs (each naming the registration
@@ -155,7 +147,7 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
   // 시드 시장 일괄 개장 (ADR-0213), new since and written the same way: 일괄 준비 and 일괄 승인, each
   // chunk of a run naming the admin on screen when it was confirmed
   '../app/admin/markets/seed-opening/seed-opening-prepare.tsx': [
-    "await api.POST('/api/v1/admin/seed-opening/prepare', {\n            body: {\n              batchId,\n              marketIds,\n              preset: from.input.preset,\n              scheduledOpenAt,\n              settings,\n              m15Rules,\n              reason,\n              expectedAccountId: by,\n            },",
+    "await api.POST('/api/v1/admin/seed-opening/prepare', {\n            body: {\n              batchId,\n              marketIds,\n              preset: from.input.preset,\n              scheduledOpenAt,\n              settings,\n              reason,\n              expectedAccountId: by,\n            },",
   ],
   '../app/admin/markets/seed-opening/seed-opening-approve.tsx': [
     "await api.POST('/api/v1/admin/seed-opening/batches/{batchId}/approve', {\n            params: { path: { batchId: sent } },\n            body: { items, checklist, reason, expectedAccountId: by },",
@@ -237,6 +229,7 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
   ],
   '../app/admin/settings/admin-release-settings.tsx': [
     'body: toReleaseSettingChangeBody(values, item, operatorId)',
+    'toApplyLaunchValuesBody(applied, reason, operatorId)',
   ],
   '../app/admin/coupons/admin-coupons.tsx': [
     'expectedAccountId: by,',
@@ -251,8 +244,7 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     '{ noticeId: notice.id, expectedAccountId: operatorId },',
   ],
   '../app/admin/notices/admin-notices.tsx': ['{ noticeId: id, expectedAccountId: operatorId },'],
-  // Q-PG-8 ① (owner decision 2026-10-26 17:21 answer 4 «이 PR에서 더함»); 잔고 조정, the other half,
-  // went with #116 (ADR-0109, below)
+  // Q-PG-8 ① (owner decision 2026-10-26 17:21 answer 4)
   '../app/admin/payments/admin-payments.tsx': [
     '{ id: payment.id, body: { reason: values.reason, expectedAccountId: operatorId } },',
   ],
@@ -264,6 +256,25 @@ describe('the admin the admin writes name (ADR-0092)', () => {
     expect(text.match(/api\.POST\(/g)).toHaveLength(4);
     expect(text.match(/expectedAccountId: by/g)).toHaveLength(4);
     expect(text.match(/body: \{ expectedAccountId: by, reason: draft.reason \}/g)).toHaveLength(2);
+  });
+  it('pins the treasury issue, its key and its dialog to the operator on screen', () => {
+    // The dialog is drawn only for the operator it is held for, so it is given that account.
+    expect(source('../app/admin/treasury/admin-treasury.tsx')).toMatch(
+      /\{issuing && operatorId !== undefined && \(\s*<TreasuryIssueDialog operatorId=\{operatorId\}/,
+    );
+    const dialog = source('../app/admin/treasury/treasury-dialogs.tsx');
+    expect(dialog).toContain("new IdempotencyKeys(operatorId, undefined, 'treasury-issue-key')");
+    // The id a dialog waits on lives as long as the dialog, not as the tab's stored copy.
+    expect(dialog).toContain(
+      'const [sent] = useState<{ key: string | null }>(() => ({ key: null }));',
+    );
+    expect(dialog).toContain('(by) => issueTreasury(by, draft, keys, sent)');
+    expect(dialog).toContain('mutation.mutate(operatorId)');
+    expect(dialog).toContain('const sessionChanged = useSessionChanged();');
+    expect(dialog).not.toMatch(/useSession\b|session\.user|user\.id/);
+    expect(source('../hooks/use-treasury.ts')).toContain(
+      'body: { expectedAccountId: by, amountCoin: draft.amountCoin, reason: draft.reason },',
+    );
   });
   it('is the admin of the `Me` the screen is drawn from, never the session’s', () => {
     for (const [file, sends] of Object.entries(SCREENS)) {
@@ -288,24 +299,22 @@ describe('the admin the admin writes name (ADR-0092)', () => {
 
   it('waits for `GET /me` before any of them can be pressed', () => {
     // A write before the admin on screen is known would name nobody; the API needs the field.
-    // Since owner decision 2026-10-26 17:21 answer 1 the buttons that open a dialog held for the
-    // admin and the fields of a form drawn for it wait too (the describe below).
+    // By owner decision 2026-10-26 17:21 answer 1 the buttons that open a dialog held for the admin
+    // and the fields of a form drawn for it wait too (the describe below).
     const waits: Readonly<Record<string, number>> = {
       '../app/admin/issues/admin-issues.tsx': 1,
       '../app/admin/issues/urgent-issues.tsx': 2,
       // #435: the editor, its submit, edit, cancel and the cancel confirmation.
       '../app/admin/calendar/admin-calendar.tsx': 5,
-      '../app/admin/treasury/treasury-dialogs.tsx': 2,
       '../app/admin/treasury/admin-treasury.tsx': 1,
-      // 저장, opening the dialog, fields, M15 checkbox, preset and manual recovery (#427)
-      '../app/admin/markets/[id]/market-liquidity-panel.tsx': 6,
+      // 저장, opening the dialog, fields, preset and manual recovery (#427)
+      '../app/admin/markets/[id]/market-liquidity-panel.tsx': 5,
       '../app/admin/audit-failures/reconciliation-correction-dialogs.tsx': 3,
       // 확인함, and the button that opens its dialog
       '../app/admin/moderation/link-flags/admin-link-flags.tsx': 2,
       // 만들기, and the form's fields
       '../app/admin/markets/admin-markets.tsx': 2,
       // 저장 and its confirm, 연결, 해제's confirm; the button opening 해제, and the edit form's fields
-      // (공개 went with #21, 마감 with #114, 판정 with #152)
       '../app/admin/markets/[id]/admin-market-detail.tsx': 6,
       // 관련 소식 (#82): 넣기 and an item's 저장 (their forms' fields), the buttons opening 고치기 and
       // 삭제, and 삭제's confirm
@@ -323,11 +332,14 @@ describe('the admin the admin writes name (ADR-0092)', () => {
       '../app/admin/markets/[id]/market-supplement-panel.tsx': 6,
       // the confirms of 승인, 반려 and 철회 (#80)
       '../app/admin/markets/[id]/market-supplement-dialogs.tsx': 3,
-      // the buttons opening 거래 일시 중단 (and the 의미 변경 반려's offer of it), 재개·조기 마감 요청,
-      // 승인, 반려 and 철회 (#114), and 공개 안내 추가 (#462)
-      '../app/admin/markets/[id]/market-pause-panel.tsx': 7,
-      // 거래 일시 중단, 재개·조기 마감 요청, 승인, 반려, 철회 and 공개 안내 추가
-      '../app/admin/markets/[id]/market-pause-dialogs.tsx': 6,
+      // the buttons opening 거래 일시 중단 (and the 의미 변경 반려's offer of it), 재개·조기 마감 (#114)
+      // and 공개 안내 추가 (#462)
+      '../app/admin/markets/[id]/market-pause-panel.tsx': 4,
+      // the confirms of 거래 일시 중단, 재개·조기 마감 and 공개 안내 추가
+      '../app/admin/markets/[id]/market-pause-dialogs.tsx': 3,
+      // the button opening 시장 취소, and its confirm (#20)
+      '../app/admin/markets/[id]/market-cancel-panel.tsx': 1,
+      '../app/admin/markets/[id]/market-cancel-dialog.tsx': 1,
       // the buttons opening 판정 등록, 판정 정정 (#176), 승인, 반려 and 철회, the form's fields and its
       // 판정 등록 (#152)
       '../app/admin/markets/[id]/market-judgement-panel.tsx': 7,
@@ -371,8 +383,8 @@ describe('the admin the admin writes name (ADR-0092)', () => {
       '../app/admin/categories/admin-categories.tsx': 17,
       // 검토 시작, 채택·연결·반려의 confirm, 메모 저장; the fields of 채택, 연결, 반려 and the memo
       '../app/admin/proposals/[id]/admin-proposal-detail.tsx': 9,
-      // 저장, and the button that opens the dialog
-      '../app/admin/settings/admin-release-settings.tsx': 2,
+      // 다음 and 변경 적용, and the buttons that open the change and the launch values
+      '../app/admin/settings/admin-release-settings.tsx': 4,
       // 발급, 중지·재개, and the form's fields
       '../app/admin/coupons/admin-coupons.tsx': 3,
       // 추가, 판매 중지·재개, 삭제, and the form's fields
@@ -450,7 +462,7 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       'const [held, hold] = useHeldForOperator<DraftTarget>();',
     ],
     '../app/admin/treasury/admin-treasury.tsx': [
-      'const [dialog, setDialog] = useHeldForOperator<TreasuryDialogTarget>();',
+      'const [issuing, setIssuing] = useHeldForOperator<true>();',
     ],
     '../app/admin/markets/[id]/market-liquidity-panel.tsx': [
       'const [editing, setEditing] = useHeldForOperator<true>();',
@@ -461,7 +473,7 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
     '../app/admin/audit-failures/admin-reconciliation.tsx': [
       'const [dialog, setDialog] = useHeldForOperator<DialogState>();',
     ],
-    // A related market's 해제 (마감 went with #114, 판정 with #152 — the 판정 panel's, below)
+    // A related market's 해제
     '../app/admin/markets/[id]/admin-market-detail.tsx': [
       'const [unlinking, setUnlinking] = useHeldForOperator<AdminRelatedMarket>();',
     ],
@@ -482,6 +494,10 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
     // review result picked and typed
     '../app/admin/markets/[id]/market-pause-panel.tsx': [
       'const [action, setAction] = useHeldForOperator<PauseAction>();',
+    ],
+    // 시장 취소 (#20): its dialog, with the reason typed
+    '../app/admin/markets/[id]/market-cancel-panel.tsx': [
+      "const [action, setAction] = useHeldForOperator<'cancel'>();",
     ],
     // 판정 (#152): the registration form — a first judgement's or a correction's (#176) — and the
     // three dialogs, with the result, the source, the reasons, the links, the instant, the
@@ -549,10 +565,10 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       'const [scoping, setScoping] = useHeldForOperator<number>();',
       'const [allowing, setAllowing] = useHeldForOperator<AdminCategory>();',
     ],
-    // the change dialog, with its status and reason, and a change request's decision reason (#331)
+    // the change dialog, with its status and reason, and the launch values' over the list it opened on
     '../app/admin/settings/admin-release-settings.tsx': [
       'const [editing, setEditing] = useHeldForOperator<ReleaseSetting>();',
-      'const [held, setHeld] = useHeldForOperator<{ reason: string }>();',
+      'const [held, hold] = useHeldForOperator<readonly ReleaseSetting[]>();',
     ],
     // 확인함으로 표시, with its outcome and note
     '../app/admin/moderation/link-flags/admin-link-flags.tsx': [
@@ -669,12 +685,12 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       expect(text, file).toContain('useHeldForOperator, useOperatorId }');
       for (const hold of holds) expect(text, `${file}: ${hold}`).toContain(hold);
       expect(text.match(/= useHeldForOperator</g), file).toHaveLength(holds.length);
-      // No dialog of these is opened in plain state any more.
+      // No dialog of these is opened in plain state.
       expect(text, file).not.toMatch(
         /useState<(?:'close' \| 'resolve'|'resolve'|AdminRelatedMarket|AdminMarketNewsItem|PauseAction|JudgementAction|AdminThemeMarket|AdminThemeNotice|ReleaseSetting|RefundAction) \| null>|const \[(?:confirming|marking), set\w+\] = useState\(false\)|const \[editing, setEditing\] = useState<string/,
       );
     }
-    // The one-admin 판정 dialog went with #152 (ADR-0103): nothing on the detail opens it.
+    // No one-step 판정 dialog (ADR-0103): a judgement is registered and approved in its own panel.
     const detail = source('../app/admin/markets/[id]/admin-market-detail.tsx');
     expect(detail).not.toContain('ResolveDialog');
     expect(detail).not.toContain("'/api/v1/admin/markets/{id}/resolve'");
@@ -691,6 +707,10 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
     // And each pause dialog (#114).
     expect(source('../app/admin/markets/[id]/market-pause-panel.tsx')).toContain(
       '{action !== null && (\n        <PauseDialog kind={action} market={market} readAt={readAt} onClose={close} />',
+    );
+    // And the 시장 취소 dialog (#20).
+    expect(source('../app/admin/markets/[id]/market-cancel-panel.tsx')).toContain(
+      '{action !== null && <CancelMarketDialog market={market} onClose={close} />}',
     );
     // And each judgement dialog (#152), and the registration form — a correction's too (#176) —
     // only while held for its admin.
@@ -721,13 +741,13 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
     // An accepted dispute's 정정 등록 opens the panel's correction form, held as the panel's (#176):
     // every action opens through `open`, which holds it (and notes what opened a form, for focus).
     expect(judgement).toContain(
-      "<MarketDisputes\n            market={market}\n            formOpen={isFormAction(action)}\n            onCorrect={() => open('correct')}\n          />",
+      "<MarketDisputes\n            market={market}\n            blocked={blocked}\n            formOpen={isFormAction(action)}\n            onCorrect={() => open('correct')}\n          />",
     );
     expect(judgement).toContain(
       'const open = (next: JudgementAction) => {\n    if (isFormAction(next)) refocus.opened();\n    setAction(next);\n  };',
     );
     expect(source('../app/admin/settings/admin-release-settings.tsx')).toContain(
-      '{editing !== null && (\n        <ChangeDialog item={editing} items={settings.data ?? []} onClose={() => setEditing(null)} />\n      )}',
+      '{editing !== null && <ChangeDialog item={editing} onClose={() => setEditing(null)} />}',
     );
     expect(source('../app/admin/moderation/link-flags/admin-link-flags.tsx')).toContain(
       '{marking !== null && (',
@@ -824,34 +844,36 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
         "disabled={operatorId === undefined}\n                onClick={() => onOpen('revert')}",
         '<ReviewPanelBody market={market} readAt={readAt} operatorId={operatorId} onOpen={setDialog} />',
       ],
-      // The supplement panel likewise (#80): 승인 and 반려 off for the requester, 철회 its alone.
+      // The supplement panel likewise (#80): 승인 and 반려 for any admin, 철회 the requester's alone.
       '../app/admin/markets/[id]/market-supplement-panel.tsx': [
         "disabled={operatorId === undefined}\n                onClick={() => onOpen('request')}",
-        "disabled={operatorId === undefined || requester !== false || !approvable}\n          onClick={() => onOpen('approve')}",
-        "disabled={operatorId === undefined || requester !== false}\n          onClick={() => onOpen('reject')}",
+        "disabled={operatorId === undefined || !approvable}\n          onClick={() => onOpen('approve')}",
+        "disabled={operatorId === undefined}\n          onClick={() => onOpen('reject')}",
         "disabled={operatorId === undefined}\n            onClick={() => onOpen('retract')}",
         '<SupplementPanelBody\n        market={market}\n        readAt={readAt}\n        operatorId={operatorId}\n        onOpen={setAction}',
       ],
-      // The pause panel likewise (#114): 승인 and 반려 off for the requester, 철회 its alone.
+      // The pause panel likewise (#114).
       '../app/admin/markets/[id]/market-pause-panel.tsx': [
         "disabled={operatorId === undefined}\n          onClick={() => onOpen('offer')}",
         "disabled={operatorId === undefined}\n      onClick={() => onOpen('pause')}",
         "disabled={operatorId === undefined}\n        onClick={() => onOpen('notice')}",
-        "disabled={operatorId === undefined}\n        onClick={() => onOpen('request')}",
-        "disabled={operatorId === undefined || requester !== false || !approvable}\n          onClick={() => onOpen('approve')}",
-        "disabled={operatorId === undefined || requester !== false}\n          onClick={() => onOpen('reject')}",
-        "disabled={operatorId === undefined}\n            onClick={() => onOpen('retract')}",
-        '<PausePanelBody\n        market={market}\n        readAt={readAt}\n        operatorId={operatorId}\n        onOpen={setAction}',
+        "disabled={operatorId === undefined}\n        onClick={() => onOpen('decide')}",
+        '<PausePanelBody\n          market={market}\n          readAt={readAt}\n          operatorId={operatorId}\n          onOpen={setAction}',
       ],
-      // The judgement panel likewise (#152): 판정 등록 off while the dispute window is undecided,
-      // 판정 정정 (#176) for any admin, 승인 and 반려 off for the registrant, 철회 its alone.
+      // The cancel panel likewise (#20).
+      '../app/admin/markets/[id]/market-cancel-panel.tsx': [
+        'disabled={operatorId === undefined}\n            onClick={onOpen}',
+        "<CancelPanelBody\n          market={market}\n          operatorId={operatorId}\n          onOpen={() => setAction('cancel')}",
+      ],
+      // The judgement panel likewise (#152): 판정 등록, 판정 정정 (#176) and 승인 off for an admin
+      // with an interest in the market (#143), 판정 등록 while the dispute window is undecided too.
       '../app/admin/markets/[id]/market-judgement-panel.tsx': [
-        "disabled={operatorId === undefined || unavailable !== null}\n                  onClick={() => onOpen('register')}",
-        "disabled={operatorId === undefined}\n                onClick={() => onOpen('correct')}",
-        "disabled={operatorId === undefined || requester !== false || !approvable}\n          onClick={() => onOpen('approve')}",
-        "disabled={operatorId === undefined || requester !== false}\n          onClick={() => onOpen('reject')}",
+        "disabled={operatorId === undefined || blocked || unavailable !== null}\n                  onClick={() => onOpen('register')}",
+        "disabled={operatorId === undefined || blocked}\n                onClick={() => onOpen('correct')}",
+        "disabled={operatorId === undefined || blocked || !approvable}\n          onClick={() => onOpen('approve')}",
+        "disabled={operatorId === undefined}\n            onClick={() => onOpen('reject')}",
         "disabled={operatorId === undefined}\n            onClick={() => onOpen('retract')}",
-        '<JudgementPanelBody\n        market={market}\n        readAt={readAt}\n        operatorId={operatorId}\n        onOpen={open}',
+        '<JudgementPanelBody\n        market={market}\n        readAt={readAt}\n        operatorId={operatorId}\n        blocked={blocked}\n        onOpen={open}',
       ],
       // The 판정 지연 기록 section likewise (#142): 지연 기록 등록 for any admin while the market reads
       // 판정 지연 — the registrant of a waiting judgement included (#173 item 2).

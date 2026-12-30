@@ -167,12 +167,9 @@ describe('toLedgerEntry (#69)', () => {
       toLedgerEntry(corrected, ME, { correction: { ...record, mode: 'restore_actual' } })
         .correctionEffect,
     ).toBe('ledger_amount');
-    // A legacy row has no record: the ledger moved by its amount, and no reason is made up.
-    expect(toLedgerEntry(corrected, ME)).toMatchObject({
-      refId: 'legacy:41',
-      memo: null,
-      correctionEffect: 'ledger_amount',
-    });
+    // Every correction has its record: one read without it is a broken read, and throws.
+    expect(() => toLedgerEntry(corrected, ME)).toThrow('without its correction record');
+    expect(() => toLedgerEntry(corrected, ME, { correction: null })).toThrow();
   });
 
   it('throws for a pair no rule lets a person’s account take', () => {

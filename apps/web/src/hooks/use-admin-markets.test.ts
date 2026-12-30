@@ -17,6 +17,7 @@ import {
   CATEGORIES_QUERY_KEY,
   DEFAULT_MARKET_FILTERS,
   homeMarketsKey,
+  marketFillsKey,
   marketsKey,
   relatedMarketsKey,
 } from '@/lib/market-keys';
@@ -26,6 +27,7 @@ import { relatedSearchSection } from '@/lib/related-markets';
 import { relatedMarketsInfiniteQueryOptions } from './use-markets';
 import { ADMIN_RECONCILIATION_KEY } from './use-reconciliation';
 import { adminMarketMakerKey } from './use-admin-market-maker';
+import { makerMetricsKey } from './use-market-maker-metrics';
 import { treasuryBalanceKey } from './use-treasury';
 import {
   ADMIN_JUDGEMENT_COMPENSATION_RECIPIENTS_KEY,
@@ -33,20 +35,16 @@ import {
   ADMIN_MARKET_DISPUTES_KEY,
   ADMIN_MARKET_JUDGEMENTS_KEY,
   ADMIN_MARKET_JUDGEMENT_INCIDENTS_KEY,
-  ADMIN_MARKET_CANCEL_REQUESTS_KEY,
-  ADMIN_MARKET_PAUSE_DECISIONS_KEY,
   ADMIN_MARKET_REVIEWS_KEY,
   ADMIN_MARKET_SUPPLEMENTS_KEY,
   ADMIN_RELATED_MARKETS_KEY,
   adminJudgementCompensationRecipientsKey,
   adminJudgementCompensationRecipientsQueryOptions,
   adminMarketDisputesKey,
-  adminMarketCancelRequestsQueryOptions,
   adminMarketDisputesQueryOptions,
   adminMarketJudgementIncidentsQueryOptions,
   adminMarketJudgementsQueryOptions,
   adminMarketKey,
-  adminMarketPauseDecisionsQueryOptions,
   adminMarketReviewsQueryOptions,
   adminMarketSupplementsQueryOptions,
   adminMarketQueryOptions,
@@ -55,7 +53,6 @@ import {
   adminRelatedSearchQueryOptions,
   applyMarket,
   applyRelatedMarkets,
-  marketFillsKey,
   refreshAfterMarketFormRefusal,
 } from './use-admin-markets';
 
@@ -68,6 +65,11 @@ const draft: AdminMarket = {
   slug: 'rate-cut-2026',
   title: '기준금리 인하?',
   description: null,
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
+  disputeWindowMinutes: null,
   yesCondition: '한국은행이 기준금리를 내리면 YES.',
   noCondition: '',
   eventDeadline: null,
@@ -105,7 +107,7 @@ const draft: AdminMarket = {
   statusEventId: '1',
   events: [],
   tags: [],
-  // No rule version (#80): not opened yet, or opened before #80 (D4).
+  // Not opened yet: no rule version.
   ruleVersion: null,
   judgingRecord: {
     versions: [],
@@ -118,8 +120,7 @@ const draft: AdminMarket = {
   },
   ruleVersions: [],
   supplement: { pending: null, log: [] },
-  pause: { history: [], pending: null, log: [] },
-  cancel: { pending: null, log: [] },
+  pause: { history: [] },
   // Not judged (#152): no judgement, none waiting, the dispute window decided.
   judgementVersion: null,
   disputeDeadline: null,
@@ -145,7 +146,7 @@ const draft: AdminMarket = {
   openReadiness: { hold: null, knownResultHold: null, warnings: [] },
   review: {
     pending: null,
-    contentVersion: { version: 1, changedItems: [], by: null, at: null },
+    contentVersion: { version: 1, changedItems: [], by: null, at: '2026-10-01T00:00:00.000Z' },
     createdBy: { id: 'admin', nickname: '운영자' },
     editors: [],
     sameCondition: [],
@@ -190,10 +191,13 @@ describe('applyMarket', () => {
     const queryClient = new QueryClient();
     try {
       const key = adminMarketMakerKey(ID);
+      const metrics = makerMetricsKey('admin', ID);
       queryClient.setQueryData(key, { observed: 'before transition' });
+      queryClient.setQueryData(metrics, { observed: 'before transition' });
       queryClient.setQueryData(treasuryBalanceKey, { observed: 'before allocation' });
       await applyMarket(queryClient, ID, opened);
       expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(metrics)?.isInvalidated).toBe(true);
       expect(queryClient.getQueryState(treasuryBalanceKey)?.isInvalidated).toBe(true);
       expect(queryClient.getQueryData(key)).toEqual({ observed: 'before transition' });
     } finally {
@@ -222,9 +226,9 @@ describe('applyMarket', () => {
     },
   );
   it('keeps the transitioned row on screen when the invalidation refetch fails', async () => {
-    // The bug this pins: the approval succeeded and opened the market at once (#21, ADR-0100),
-    // so the admin was told it opened. With the response discarded and the refetch failing,
-    // react-query keeps the row it had — `review`, with a live 승인, under a success toast.
+    // THE HAZARD: the approval succeeds and opens the market at once (#21, ADR-0100), so the admin
+    // is told it opened. With the response discarded and the refetch failing, react-query keeps the
+    // row it had — `review`, with a live 승인, under a success toast.
     const { queryClient, observer, unsubscribe, fetches } = await loadedDetail(
       ID,
       adminMarketKey(ID),
@@ -363,7 +367,7 @@ const linkedOther: AdminRelatedMarket = {
   statsRevision: '0',
   closeAt: '2026-10-01T00:00:00.000Z',
   openAt: '2026-09-07T00:00:00.000Z',
-  scheduledOpenAt: null,
+  scheduledOpenAt: '2026-10-01T00:00:00.000Z',
   resolvedResult: null,
   judgementVersion: null,
   disputeDeadline: null,
@@ -542,12 +546,11 @@ describe('applyRelatedMarkets (#65, ADR-0068)', () => {
   });
 
   it("re-reads every other market's links on a transition, never seeds them, and leaves its own", async () => {
-    // Review on #65: each row of a 관련 시장 list badges the market at its other end. B's list
-    // holds A, so A's transition must reach it — or B's panel, mounted again inside `staleTime`,
-    // goes on calling A '초안' under a hint that says a draft is not shown. A's own list holds only
-    // other markets, which A's transition does not move, and it is mounted on A's screen: asking
-    // it again would be one request per write for nothing. (This test pinned the opposite for
-    // every list before: no transition asked any of them.)
+    // Each row of a 관련 시장 list badges the market at its other end. B's list holds A, so A's
+    // transition must reach it — or B's panel, mounted again inside `staleTime`, goes on calling A
+    // '초안' under a hint that says a draft is not shown. A's own list holds only other markets,
+    // which A's transition does not move, and it is mounted on A's screen: asking it again would be
+    // one request per write for nothing.
     const { queryClient, unsubscribe } = await loadedDetail();
     const THIRD_ID = 'c3d4e5f6-0000-4000-8000-000000000003';
     const linkedSelf: AdminRelatedMarket = {
@@ -586,14 +589,13 @@ describe('applyRelatedMarkets (#65, ADR-0068)', () => {
   });
 
   it('asks again for every public 관련 시장 list on a transition or an edit, and writes none', async () => {
-    // Codex review on #214: which markets a public 관련 시장 list shows is decided by their
-    // statuses, and each card carries the title. B's public list was read while A was a draft,
-    // so it held no A; the admin approves A and it opens (every transition and the edit come
-    // here, through `applyMarket`) and goes back to B's detail inside `staleTime` — the cached
-    // page would come back with A still missing. Those lists are not on screen during the admin
-    // write and no socket room repairs them, so the whole family is marked: A's own and B's, not
-    // mounted, are asked on their next mount; one that is mounted asks now. Nothing is written
-    // into them.
+    // Which markets a public 관련 시장 list shows is decided by their statuses, and each card carries
+    // the title. B's public list was read while A was a draft, so it held no A; the admin approves
+    // A and it opens (every transition and the edit come here, through `applyMarket`) and goes back
+    // to B's detail inside `staleTime` — the cached page would come back with A still missing.
+    // Those lists are not on screen during the admin write and no socket room repairs them, so the
+    // whole family is marked: A's own and B's, not mounted, are asked on their next mount; one that
+    // is mounted asks now. Nothing is written into them.
     const { queryClient, unsubscribe } = await loadedDetail();
     const THIRD_ID = 'c3d4e5f6-0000-4000-8000-000000000003';
     let fetches = 0;
@@ -656,7 +658,7 @@ const found = (id: string, title: string): MarketSummary => ({
   statsRevision: '0',
   closeAt: '2026-10-01T00:00:00.000Z',
   openAt: '2026-09-07T00:00:00.000Z',
-  scheduledOpenAt: null,
+  scheduledOpenAt: '2026-10-01T00:00:00.000Z',
   resolvedResult: null,
   judgementVersion: null,
   disputeDeadline: null,
@@ -667,11 +669,11 @@ const found = (id: string, title: string): MarketSummary => ({
 
 describe('the 관련 시장 picker’s search (#65, ADR-0068)', () => {
   it('shows no row of the last term, and no 더 보기, while a newly submitted term loads', async () => {
-    // Codex review on #214: with the last term's pages held as a placeholder, the panel drew
-    // them as ready rows under the new term while a slow request ran, each with a live 연결, so a
-    // press linked a market the submitted search had not found. An observer over the hook's own
-    // options (so whatever placeholder they hold is held here too), read through the panel's own
-    // reading of it (`relatedSearchSection`).
+    // With the last term's pages held as a placeholder, the panel drew them as ready rows under the
+    // new term while a slow request ran, each with a live 연결, so a press linked a market the
+    // submitted search had not found. An observer over the hook's own options (so whatever
+    // placeholder they hold is held here too), read through the panel's own reading of it
+    // (`relatedSearchSection`).
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -783,7 +785,7 @@ describe('the 검수 대기 queue (#78, ADR-0099)', () => {
   });
 });
 
-describe('the 규칙 보충 대기 queue (#80, ADR-0101)', () => {
+describe('the 규칙 보충 승인 대기 queue (#80, ADR-0101)', () => {
   it('asks `GET /admin/market-supplements` a page per cursor, under the private admin root', async () => {
     const get = vi.spyOn(api, 'GET').mockResolvedValue({
       data: { data: [], meta: { nextCursor: 'c2' } },
@@ -829,106 +831,6 @@ describe('the 규칙 보충 대기 queue (#80, ADR-0101)', () => {
   });
 });
 
-describe('the 일시 중단 결정 대기 queue (#114, ADR-0102)', () => {
-  it('asks `GET /admin/market-pause-decisions` a page per cursor, under the private admin root', async () => {
-    const get = vi.spyOn(api, 'GET').mockResolvedValue({
-      data: { data: [], meta: { nextCursor: 'c2' } },
-      response: new Response(null, { status: 200 }),
-    } as never);
-    try {
-      const options = adminMarketPauseDecisionsQueryOptions();
-      expect(options.queryKey).toEqual(['admin', 'market-pause-decisions']);
-      expect(await options.queryFn({ pageParam: undefined })).toEqual({
-        items: [],
-        nextCursor: 'c2',
-      });
-      expect(get).toHaveBeenLastCalledWith('/api/v1/admin/market-pause-decisions', {
-        params: { query: {} },
-      });
-      await options.queryFn({ pageParam: 'c2' });
-      expect(get).toHaveBeenLastCalledWith('/api/v1/admin/market-pause-decisions', {
-        params: { query: { cursor: 'c2' } },
-      });
-      expect(options.getNextPageParam({ items: [], nextCursor: null })).toBeUndefined();
-      // Its own root segment: neither a status filter of the admin list nor another queue.
-      for (const other of [
-        ADMIN_MARKETS_KEY,
-        ADMIN_MARKET_REVIEWS_KEY,
-        ADMIN_MARKET_SUPPLEMENTS_KEY,
-      ]) {
-        expect(partialMatchKey(ADMIN_MARKET_PAUSE_DECISIONS_KEY, other)).toBe(false);
-      }
-    } finally {
-      get.mockRestore();
-    }
-  });
-
-  it('is asked again by every admin write to a market: a request adds a row, a decision takes one', async () => {
-    const { queryClient, unsubscribe } = await loadedDetail();
-    try {
-      queryClient.setQueryData(ADMIN_MARKET_PAUSE_DECISIONS_KEY, { pages: [], pageParams: [] });
-      await applyMarket(queryClient, ID, { ...draft, status: 'paused' });
-      expect(queryClient.getQueryState(ADMIN_MARKET_PAUSE_DECISIONS_KEY)?.isInvalidated).toBe(true);
-      expect(queryClient.getQueryData(ADMIN_MARKET_PAUSE_DECISIONS_KEY)).toEqual({
-        pages: [],
-        pageParams: [],
-      });
-    } finally {
-      unsubscribe();
-      queryClient.clear();
-    }
-  });
-});
-
-describe('the 시장 취소 대기 queue (#20, ADR-0117)', () => {
-  it('asks `GET /admin/market-cancel-requests` a page per cursor, under the private admin root', async () => {
-    const get = vi.spyOn(api, 'GET').mockResolvedValue({
-      data: { data: [], meta: { nextCursor: 'c2' } },
-      response: new Response(null, { status: 200 }),
-    } as never);
-    try {
-      const options = adminMarketCancelRequestsQueryOptions();
-      expect(options.queryKey).toEqual(['admin', 'market-cancel-requests']);
-      expect(await options.queryFn({ pageParam: undefined })).toEqual({
-        items: [],
-        nextCursor: 'c2',
-      });
-      expect(get).toHaveBeenLastCalledWith('/api/v1/admin/market-cancel-requests', {
-        params: { query: {} },
-      });
-      await options.queryFn({ pageParam: 'c2' });
-      expect(get).toHaveBeenLastCalledWith('/api/v1/admin/market-cancel-requests', {
-        params: { query: { cursor: 'c2' } },
-      });
-      expect(options.getNextPageParam({ items: [], nextCursor: null })).toBeUndefined();
-      // Its own root segment: neither a status filter of the admin list nor another queue.
-      for (const other of [
-        ADMIN_MARKETS_KEY,
-        ADMIN_MARKET_REVIEWS_KEY,
-        ADMIN_MARKET_SUPPLEMENTS_KEY,
-        ADMIN_MARKET_PAUSE_DECISIONS_KEY,
-        ADMIN_MARKET_JUDGEMENTS_KEY,
-      ]) {
-        expect(partialMatchKey(ADMIN_MARKET_CANCEL_REQUESTS_KEY, other)).toBe(false);
-      }
-    } finally {
-      get.mockRestore();
-    }
-  });
-
-  it('is asked again by every admin write to a market: a request adds a row, a decision takes one', async () => {
-    const { queryClient, unsubscribe } = await loadedDetail();
-    try {
-      queryClient.setQueryData(ADMIN_MARKET_CANCEL_REQUESTS_KEY, { pages: [], pageParams: [] });
-      await applyMarket(queryClient, ID, { ...draft, status: 'cancelled' });
-      expect(queryClient.getQueryState(ADMIN_MARKET_CANCEL_REQUESTS_KEY)?.isInvalidated).toBe(true);
-    } finally {
-      unsubscribe();
-      queryClient.clear();
-    }
-  });
-});
-
 describe('the 판정 승인 대기 queue (#152, ADR-0103)', () => {
   it('asks `GET /admin/market-judgements` a page per cursor, under the private admin root', async () => {
     const get = vi.spyOn(api, 'GET').mockResolvedValue({
@@ -955,7 +857,6 @@ describe('the 판정 승인 대기 queue (#152, ADR-0103)', () => {
         ADMIN_MARKETS_KEY,
         ADMIN_MARKET_REVIEWS_KEY,
         ADMIN_MARKET_SUPPLEMENTS_KEY,
-        ADMIN_MARKET_PAUSE_DECISIONS_KEY,
       ]) {
         expect(partialMatchKey(ADMIN_MARKET_JUDGEMENTS_KEY, other)).toBe(false);
       }
@@ -1053,7 +954,6 @@ describe('the 판정 오류 사건 검토 대기 queue (#144, ADR-0165)', () => 
         ADMIN_MARKETS_KEY,
         ADMIN_MARKET_REVIEWS_KEY,
         ADMIN_MARKET_SUPPLEMENTS_KEY,
-        ADMIN_MARKET_PAUSE_DECISIONS_KEY,
         ADMIN_MARKET_JUDGEMENTS_KEY,
       ]) {
         expect(partialMatchKey(ADMIN_MARKET_JUDGEMENT_INCIDENTS_KEY, other)).toBe(false);
@@ -1139,7 +1039,6 @@ describe('이의 접수 (#175, ADR-0104)', () => {
         ADMIN_MARKETS_KEY,
         ADMIN_MARKET_REVIEWS_KEY,
         ADMIN_MARKET_SUPPLEMENTS_KEY,
-        ADMIN_MARKET_PAUSE_DECISIONS_KEY,
         ADMIN_MARKET_JUDGEMENTS_KEY,
       ]) {
         expect(partialMatchKey(ADMIN_MARKET_DISPUTES_KEY, other)).toBe(false);

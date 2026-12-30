@@ -30,7 +30,6 @@ import { priceAlertRuleSchema } from './price-alerts.js';
  * of nothing writes none.
  */
 export const WATCH_EVENT_ACTIONS = ['watch', 'unwatch'] as const;
-export type WatchEventAction = (typeof WATCH_EVENT_ACTIONS)[number];
 
 /**
  * The orders of `GET /me/watchlist` (ADR-0061 decision 3, the #63 row; ADR-0065): `watched`

@@ -42,11 +42,10 @@ import {
  *
  * The status boundaries, the list's order and the cancelled and 무효 markets are the API's
  * integration tests' (themes.controller.test.ts): no spec here sets up a cancelled market
- * (cancel.spec.ts and pause.spec.ts drive the paths to CANCELLED, #20), a confirmed 무효 stays
- * 지급 중 until #126 pays it (ADR-0103) — on an e2e database kept between runs,
- * so no spec confirms one — and the order is checked against themes of chosen dates where no other
- * spec's themes share the list, which the e2e database — shared by every spec and kept between
- * runs — cannot promise.
+ * (cancel.spec.ts and pause.spec.ts drive the paths to CANCELLED, #20) or a confirmed 무효
+ * (settlement.spec.ts pays one), and the order is checked against themes of chosen dates where no
+ * other spec's themes share the list, which the e2e database — shared by every spec and kept
+ * between runs — cannot promise.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;

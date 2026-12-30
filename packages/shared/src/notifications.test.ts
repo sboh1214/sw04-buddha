@@ -75,7 +75,7 @@ const notification: Notification = {
 };
 
 describe('notification categories (N05 §4, 52-21; #146)', () => {
-  it('are the four settings units, exactly, #146’s 가격 변동 appended last (migration 0085)', () => {
+  it('are the four settings units, exactly, #146’s 가격 변동 appended last', () => {
     expect(NOTIFICATION_CATEGORIES).toEqual(['trade', 'market', 'community', 'price']);
     for (const category of NOTIFICATION_CATEGORIES) {
       expect(notificationCategorySchema.parse(category)).toBe(category);
@@ -170,7 +170,7 @@ describe('수신 설정 (#56, ADR-0162; 52-21, 56-2)', () => {
   });
 });
 
-describe('the database shapes (migration 0078)', () => {
+describe('the database shapes', () => {
   it('holds a type to lower-case words of 2 to 48 characters', () => {
     for (const type of ['ab', 'order_filled', 'market_closed', `a${'b'.repeat(47)}`]) {
       expect(NOTIFICATION_TYPE_PATTERN.test(type), type).toBe(true);
@@ -915,7 +915,7 @@ describe('판정·정산 알림 (#188, ADR-0160; 52-1·52-11~52-15, 188-1~188-6)
   const notInstants = ['2026-09-07 15:00', '2026-09-07', 'tomorrow', '', 1_788_000_000_000, null];
   // Whatever `markets.judgement_time_zone` may hold, an unknown but well-shaped zone and ''
   // included: no Intl refine, no minimum (an approval or a payout must never roll back on it).
-  const zones = ['Asia/Seoul', 'America/New_York', 'Mars/Olympus_Mons', '', null];
+  const zones = ['Asia/Seoul', 'America/New_York', 'Mars/Olympus_Mons', ''];
   const keys = (definition: { params: z.ZodType }) =>
     Object.keys((definition.params as z.ZodObject).shape).sort();
 
@@ -953,6 +953,7 @@ describe('판정·정산 알림 (#188, ADR-0160; 52-1·52-11~52-15, 188-1~188-6)
       { ...delayed, marketTitle: tooLong },
       { ...delayed, judgementTimeZone: tooLong },
       { ...delayed, judgementTimeZone: 9 },
+      { ...delayed, judgementTimeZone: null },
       { marketTitle: title, reason: '사유', nextReviewAt: at },
     ]) {
       expect(params.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
@@ -983,7 +984,7 @@ describe('판정·정산 알림 (#188, ADR-0160; 52-1·52-11~52-15, 188-1~188-6)
       }
       for (const disputeDeadline of notInstants) {
         expect(
-          params.safeParse({ ...judged, judgementTimeZone: null, disputeDeadline }).success,
+          params.safeParse({ ...judged, judgementTimeZone: 'Asia/Seoul', disputeDeadline }).success,
           String(disputeDeadline),
         ).toBe(false);
       }
@@ -996,7 +997,7 @@ describe('판정·정산 알림 (#188, ADR-0160; 52-1·52-11~52-15, 188-1~188-6)
         { marketTitle: '' },
       ]) {
         expect(
-          params.safeParse({ ...judged, judgementTimeZone: null, ...bad }).success,
+          params.safeParse({ ...judged, judgementTimeZone: 'Asia/Seoul', ...bad }).success,
           JSON.stringify(bad),
         ).toBe(false);
       }
@@ -1004,12 +1005,12 @@ describe('판정·정산 알림 (#188, ADR-0160; 52-1·52-11~52-15, 188-1~188-6)
       expect(
         params.parse({
           ...judged,
-          judgementTimeZone: null,
+          judgementTimeZone: 'Asia/Seoul',
           previousResult: 'YES',
           expectedPayoutCoin: '100',
           disputeCount: 2,
         }),
-      ).toEqual({ ...judged, judgementTimeZone: null });
+      ).toEqual({ ...judged, judgementTimeZone: 'Asia/Seoul' });
     }
   });
 
@@ -1044,7 +1045,7 @@ describe('판정·정산 알림 (#188, ADR-0160; 52-1·52-11~52-15, 188-1~188-6)
 
   it('market_dispute_closed_by_correction: the new deadline only, not the corrected result (188-1)', () => {
     const { params } = MARKET_DISPUTE_CLOSED_BY_CORRECTION_NOTIFICATION;
-    const closed = { marketTitle: title, disputeDeadline: at, judgementTimeZone: null };
+    const closed = { marketTitle: title, disputeDeadline: at, judgementTimeZone: 'Asia/Seoul' };
     expect(params.parse(closed)).toEqual(closed);
     expect(params.parse({ ...closed, result: 'NO' })).toEqual(closed);
     for (const judgementTimeZone of zones) {
@@ -1183,7 +1184,7 @@ describe('판정·정산 알림 (#188, ADR-0160; 52-1·52-11~52-15, 188-1~188-6)
         marketTitle: title,
         reason: longest,
         nextReviewAt: at,
-        judgementTimeZone: null,
+        judgementTimeZone: 'Asia/Seoul',
       }).success,
     ).toBe(true);
     expect(

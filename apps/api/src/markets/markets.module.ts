@@ -9,10 +9,7 @@ import { RedisModule } from '../infra/redis/redis.module.js';
 import { JobsModule } from '../jobs/jobs.module.js';
 import { RealtimeModule } from '../realtime/realtime.module.js';
 import { ReleaseSettingsModule } from '../release-settings/release-settings.module.js';
-import {
-  AdminMarketCancelQueueController,
-  AdminMarketCancelsController,
-} from './admin-market-cancels.controller.js';
+import { AdminMarketCancelsController } from './admin-market-cancels.controller.js';
 import {
   AdminMarketDisputeQueueController,
   AdminMarketDisputesController,
@@ -32,10 +29,7 @@ import {
   AdminMarketJudgementQueueController,
   AdminMarketJudgementsController,
 } from './admin-market-judgements.controller.js';
-import {
-  AdminMarketPauseDecisionQueueController,
-  AdminMarketPausesController,
-} from './admin-market-pauses.controller.js';
+import { AdminMarketPausesController } from './admin-market-pauses.controller.js';
 import { AdminMarketReviewsController } from './admin-market-reviews.controller.js';
 import {
   AdminMarketSupplementQueueController,
@@ -58,7 +52,6 @@ import { MarketSupplementService } from './market-supplement.service.js';
 import { MarketService } from './market.service.js';
 import {
   CategoriesController,
-  FeaturedMarketsController,
   HomeMarketsController,
   MarketsController,
 } from './markets.controller.js';
@@ -75,14 +68,14 @@ import { SeedOpeningService } from './seed-opening.service.js';
  * announcement change hold a market to (#22, ADR-0098), and the dispute window
  * `market.dispute_window` a judgement's approval fixes the deadline with (#152, ADR-0103).
  * ApprovalsModule is the approval rule (#171) the review takes its `market_review` requests
- * through (#78, ADR-0099 — one admin's since ADR-0219, every other kind two-person), and
+ * through (#78, ADR-0099 — any admin decides one, the one who asked included), and
  * AdminMarketReviewsController the 검수 대기 queue; the rule supplement (#80, ADR-0101) takes its
  * `market_supplement` requests through it too (MarketSupplementService), with its routes and its 규칙
  * 보충 대기 queue, the pause (#114, ADR-0102) its `market_pause_decision` requests — 재개 and 조기 마감 of a
- * paused market (MarketPauseService) — with its routes and its 일시 중단 결정 대기 queue, and the judgement
+ * paused market (MarketPauseService), each approved as it is made — with its routes, and the judgement
  * (#152, ADR-0103) its `market_judgement` registrations (MarketJudgementService) with its routes
  * and its 판정 승인 대기 queue, and the cancel of a SCHEDULED market (#20, ADR-0117) its `market_cancel`
- * requests (MarketCancelService) with its routes and its 시장 취소 대기 queue. 판정 이의 (#175, ADR-0104;
+ * requests (MarketCancelService), approved as they are made, with its route. 판정 이의 (#175, ADR-0104;
  * MarketDisputeService) are no approval kind: a member's
  * submission (MarketDisputesController) and own reads and 철회 (MeDisputesController,
  * `/me/disputes`), one admin's 기각·수용 (AdminMarketDisputesController) and the 이의 접수 list.
@@ -97,9 +90,8 @@ import { SeedOpeningService } from './seed-opening.service.js';
  * market's news items (AdminMarketNewsController) while it is scheduled, open or paused and before
  * its close, and the detail lists them in public (`GET /markets/:id/news`). 시드 시장 일괄 개장
  * (ADR-0213, ADR-0227; SeedOpeningService) is no approval kind of its own: one admin prepares a
- * chunk of the seed's unedited drafts (ADR-0227) and of the 개장 예정 markets of a seed before it
- * into `market_review` requests and approves them — the same admin or another — each through the
- * single review's writes (AdminSeedOpeningController).
+ * chunk of the seed's unedited drafts (ADR-0227) into `market_review` requests and approves them —
+ * the same admin or another — each through the single review's writes (AdminSeedOpeningController).
  */
 @Module({
   imports: [
@@ -113,7 +105,6 @@ import { SeedOpeningService } from './seed-opening.service.js';
   ],
   controllers: [
     MarketsController,
-    FeaturedMarketsController,
     HomeMarketsController,
     CategoriesController,
     AdminMarketsController,
@@ -122,9 +113,7 @@ import { SeedOpeningService } from './seed-opening.service.js';
     AdminMarketSupplementsController,
     AdminMarketSupplementQueueController,
     AdminMarketPausesController,
-    AdminMarketPauseDecisionQueueController,
     AdminMarketCancelsController,
-    AdminMarketCancelQueueController,
     AdminMarketJudgementsController,
     AdminMarketJudgementQueueController,
     AdminMarketJudgementDelaysController,

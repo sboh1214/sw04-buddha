@@ -4,10 +4,6 @@ import {
   CONSENT_ITEMS,
   CONSENT_VERSION_MAX_LENGTH,
   LEGAL_FIRST_EFFECTIVE_DATE,
-  LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
-  PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE,
-  PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE,
-  REQUIRED_CONSENT_ITEMS,
   consentAgreed,
   consentAnswerStands,
   consentItemsToAsk,
@@ -37,10 +33,12 @@ function body(marketing: boolean, overrides: Record<string, unknown> = {}) {
   };
 }
 
+const REQUIRED_ITEMS = CONSENT_ITEMS.filter((item) => CONSENT_DOCUMENTS[item].required);
+
 describe('consent items (#57-4·#57-5)', () => {
   it('requires the terms, the privacy collection and the age check, and not the marketing', () => {
     expect(CONSENT_ITEMS).toEqual(['terms', 'privacy', 'age', 'marketing']);
-    expect(REQUIRED_CONSENT_ITEMS).toEqual(['terms', 'privacy', 'age']);
+    expect(REQUIRED_ITEMS).toEqual(['terms', 'privacy', 'age']);
     expect(CONSENT_DOCUMENTS.marketing.required).toBe(false);
   });
 
@@ -50,57 +48,25 @@ describe('consent items (#57-4·#57-5)', () => {
       expect(new Set(versions).size, item).toBe(versions.length);
       for (const version of versions) {
         expect(version.length, item).toBeLessThanOrEqual(CONSENT_VERSION_MAX_LENGTH);
-        // An effective date, or a draft of the day the text was fixed (decision 4 #58).
-        expect(version, item).toMatch(/^(draft-)?\d{4}-\d{2}-\d{2}$/);
+        expect(version, item).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       }
       expect(current(item)).toBe(versions[versions.length - 1]);
     }
   });
 
-  it("puts #137's revision of the terms and the privacy text in force, asking both again (#57-5)", () => {
-    // The revision's 시행일 is the version (decision 4 #58); the drafts never took effect.
-    for (const item of ['terms', 'privacy'] as const) {
-      const revision = CONSENT_DOCUMENTS[item].versions.find(
-        ({ version }) => version === LEGAL_FIRST_EFFECTIVE_DATE,
-      );
-      expect(revision?.requiresReconsent, item).toBe(true);
+  it('starts every item at one first version, the launch day, which everybody agrees to', () => {
+    for (const item of CONSENT_ITEMS) {
+      expect(CONSENT_DOCUMENTS[item].versions, item).toEqual([
+        { version: LEGAL_FIRST_EFFECTIVE_DATE, requiresReconsent: true },
+      ]);
       expect(consentVersionHolds(item, LEGAL_FIRST_EFFECTIVE_DATE), item).toBe(true);
-      expect(consentVersionHolds(item, 'draft-2026-10-18'), item).toBe(false);
     }
-    // #357's revision of the 이용약관 (ADR-0200) is announced only (owner answer 363-1): an
-    // agreement to #137's version still holds.
-    expect(current('terms')).toBe(LEGAL_HIDE_REQUEST_EFFECTIVE_DATE);
-    expect(CONSENT_DOCUMENTS.terms.versions.at(-1)).toEqual({
-      version: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
-      requiresReconsent: false,
-    });
-    expect(consentVersionHolds('terms', LEGAL_FIRST_EFFECTIVE_DATE)).toBe(true);
-    // #339's revision of the 개인정보처리방침 (ADR-0181), #137's mail service revision (ADR-0182)
-    // and #357's (ADR-0200) are announced only (owner answers 339-3, 137-12 and 363-1): an
-    // agreement to #137's version, or to a later one, still holds.
-    expect(current('privacy')).toBe(LEGAL_HIDE_REQUEST_EFFECTIVE_DATE);
-    expect(CONSENT_DOCUMENTS.privacy.versions.slice(-3)).toEqual([
-      { version: PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE, requiresReconsent: false },
-      { version: PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE, requiresReconsent: false },
-      { version: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE, requiresReconsent: false },
-    ]);
-    expect(consentVersionHolds('privacy', PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE)).toBe(true);
-    expect(consentVersionHolds('privacy', PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE)).toBe(true);
-    expect(PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE > LEGAL_FIRST_EFFECTIVE_DATE).toBe(true);
-    expect(PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE > PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE).toBe(
-      true,
-    );
-    expect(LEGAL_HIDE_REQUEST_EFFECTIVE_DATE > PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE).toBe(true);
-    // The other two are unchanged, so their answers stand (only the changed items are asked).
-    expect(current('age')).toBe('draft-2026-10-18');
-    expect(current('marketing')).toBe('draft-2026-10-18');
-    expect(LEGAL_FIRST_EFFECTIVE_DATE).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 });
 
 describe('missingConsents', () => {
   it('is empty once every required item is agreed at a version that holds', () => {
-    const answers = REQUIRED_CONSENT_ITEMS.map((item) => ({
+    const answers = REQUIRED_ITEMS.map((item) => ({
       item,
       version: current(item),
       agreed: true,
@@ -144,12 +110,12 @@ describe('re-consent after a revision (#57-5)', () => {
     const before = current('terms');
     const documents = revised([
       { version: before, requiresReconsent: true },
-      { version: '2027-01-01', requiresReconsent: true },
+      { version: '2099-01-01', requiresReconsent: true },
     ]);
-    expect(currentConsentVersion('terms', documents)).toBe('2027-01-01');
+    expect(currentConsentVersion('terms', documents)).toBe('2099-01-01');
     expect(consentVersionHolds('terms', before, documents)).toBe(false);
-    expect(consentVersionHolds('terms', '2027-01-01', documents)).toBe(true);
-    const agreedBefore = REQUIRED_CONSENT_ITEMS.map((item) => ({
+    expect(consentVersionHolds('terms', '2099-01-01', documents)).toBe(true);
+    const agreedBefore = REQUIRED_ITEMS.map((item) => ({
       item,
       version: current(item),
       agreed: true,
@@ -157,7 +123,7 @@ describe('re-consent after a revision (#57-5)', () => {
     expect(missingConsents(agreedBefore, documents)).toEqual(['terms']);
     expect(
       missingConsents(
-        [...agreedBefore, { item: 'terms', version: '2027-01-01', agreed: true }],
+        [...agreedBefore, { item: 'terms', version: '2099-01-01', agreed: true }],
         documents,
       ),
     ).toEqual([]);
@@ -171,7 +137,7 @@ describe('re-consent after a revision (#57-5)', () => {
         before,
         revised([
           { version: before, requiresReconsent: true },
-          { version: '2027-01-01', requiresReconsent: false },
+          { version: '2099-01-01', requiresReconsent: false },
         ]),
       ),
     ).toBe(true);
@@ -179,11 +145,11 @@ describe('re-consent after a revision (#57-5)', () => {
     const documents = revised([
       { version: 'draft-2026-01-01', requiresReconsent: true },
       { version: before, requiresReconsent: true },
-      { version: '2027-01-01', requiresReconsent: false },
+      { version: '2099-01-01', requiresReconsent: false },
     ]);
     expect(consentVersionHolds('terms', 'draft-2026-01-01', documents)).toBe(false);
     expect(consentVersionHolds('terms', before, documents)).toBe(true);
-    expect(consentVersionHolds('terms', '2027-01-01', documents)).toBe(true);
+    expect(consentVersionHolds('terms', '2099-01-01', documents)).toBe(true);
   });
 
   it('needs everybody’s agreement to an item’s first version whatever its flag says', () => {
@@ -199,11 +165,11 @@ describe('re-consent after a revision (#57-5)', () => {
         required: false,
         versions: [
           { version: current('marketing'), requiresReconsent: true },
-          { version: '2027-01-01', requiresReconsent: true },
+          { version: '2099-01-01', requiresReconsent: true },
         ],
       },
     };
-    const agreed = REQUIRED_CONSENT_ITEMS.map((item) => ({
+    const agreed = REQUIRED_ITEMS.map((item) => ({
       item,
       version: current(item),
       agreed: true,
@@ -226,7 +192,7 @@ describe('consentItemsToAsk (오너 결정 2026-10-19 (2차) 1)', () => {
       required: CONSENT_DOCUMENTS[item].required,
       versions: [
         { version: current(item), requiresReconsent: true },
-        { version: '2027-01-01', requiresReconsent: true },
+        { version: '2099-01-01', requiresReconsent: true },
       ],
     },
   });
@@ -260,7 +226,7 @@ describe('consentItemsToAsk (오너 결정 2026-10-19 (2차) 1)', () => {
         required: true,
         versions: [
           { version: current('privacy'), requiresReconsent: true },
-          { version: '2027-01-01', requiresReconsent: false },
+          { version: '2099-01-01', requiresReconsent: false },
         ],
       },
     };
@@ -302,7 +268,7 @@ describe('recordConsentsBodySchema', () => {
   });
 
   it('refuses a required item unchecked: the step cannot go on (#57-5)', () => {
-    for (const item of REQUIRED_CONSENT_ITEMS) {
+    for (const item of REQUIRED_ITEMS) {
       const result = recordConsentsBodySchema.safeParse(
         body(true, { [item]: { version: current(item), agreed: false } }),
       );

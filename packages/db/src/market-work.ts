@@ -47,10 +47,10 @@ import {
  * - (B) the other end of a 관련 시장 link: `market_link`/`market_unlink` naming it in
  *   `payload.relatedMarketId` (the link is one row for the pair, ADR-0068);
  * - (C) its manual 대사 실행: `reconciliation_run` on `target_id = 'market:' || $id`;
- * - (D) its 대사 보류 복구: `reconciliation_recovery_*` on a hold (`target_type =
+ * - (D) its 대사 보류 복구: `reconciliation_recovery` on a hold (`target_type =
  *   'reconciliation_hold'`) whose `market_id` is it — driven from the type index and joined to
  *   the hold by its primary key, since `reconciliation_holds.market_id` has no index;
- * - (E) 비정상 체결 분류 of its fills: `fill_classification_*` on a fill (`target_id` its bigserial
+ * - (E) 비정상 체결 분류 of its fills: `fill_classification` on a fill (`target_id` its bigserial
  *   id as text) of the market, joined to `fills` by its primary key;
  * - (F) the linked 시장 제안: `proposal_adopt`/`proposal_link` whose `payload.marketId` is it;
  * - (G) its market events with no actor (145-6 '시스템'), the automation account's `created`,
@@ -101,10 +101,7 @@ const ACTION_BINDING: Readonly<Record<MarketWorkActionType, ActionBinding>> = {
   market_price_protection_change: 'market',
   market_pause: 'market',
   market_pause_notice: 'market',
-  market_pause_decision_request: 'market',
-  market_pause_decision_approve: 'market',
-  market_pause_decision_reject: 'market',
-  market_pause_decision_retract: 'market',
+  market_pause_decision: 'market',
   market_judgement_request: 'market',
   market_judgement_approve: 'market',
   market_judgement_reject: 'market',
@@ -113,7 +110,6 @@ const ACTION_BINDING: Readonly<Record<MarketWorkActionType, ActionBinding>> = {
   market_dispute_accept: 'market',
   market_delay_record: 'market',
   market_conflict_declare: 'market',
-  market_resolve: 'market',
   market_judgement_incident_register: 'market',
   market_judgement_incident_confirm: 'market',
   market_judgement_incident_dismiss: 'market',
@@ -123,10 +119,7 @@ const ACTION_BINDING: Readonly<Record<MarketWorkActionType, ActionBinding>> = {
   market_judgement_compensation_approve: 'market',
   market_judgement_compensation_reject: 'market',
   market_judgement_compensation_retract: 'market',
-  reconciliation_recovery_request: 'reconciliation_hold',
-  reconciliation_recovery_approve: 'reconciliation_hold',
-  reconciliation_recovery_reject: 'reconciliation_hold',
-  reconciliation_recovery_retract: 'reconciliation_hold',
+  reconciliation_recovery: 'reconciliation_hold',
   market_submit: 'market',
   market_approve: 'market',
   market_semantic_review: 'market',
@@ -138,10 +131,7 @@ const ACTION_BINDING: Readonly<Record<MarketWorkActionType, ActionBinding>> = {
   market_assigned_admin_change: 'market',
   market_known_result_hold_set: 'market',
   market_known_result_hold_release: 'market',
-  market_cancel_request: 'market',
-  market_cancel_approve: 'market',
-  market_cancel_reject: 'market',
-  market_cancel_retract: 'market',
+  market_cancel: 'market',
   market_link: 'link',
   market_unlink: 'link',
   market_recommendation_change: 'market',
@@ -150,14 +140,9 @@ const ACTION_BINDING: Readonly<Record<MarketWorkActionType, ActionBinding>> = {
   market_news_update: 'market',
   market_news_delete: 'market',
   reconciliation_run: 'reconciliation_run',
-  fill_classification_request: 'fill',
-  fill_classification_approve: 'fill',
-  fill_classification_reject: 'fill',
-  fill_classification_retract: 'fill',
+  fill_classification: 'fill',
   proposal_adopt: 'market_proposal',
   proposal_link: 'market_proposal',
-  market_open: 'market',
-  market_close: 'market',
 };
 
 interface WorkRow {

@@ -14,10 +14,9 @@ import { asMember, expectNoExcludedText, openSettlementRecords } from './accepta
 import {
   accountIdOf,
   adminAccount,
-  approveJudgementAsReviewer,
+  approveJudgement,
   closeMarket,
   createOpenMarket,
-  detailCopyTestId,
   expect,
   expectNoSideScroll,
   helperTraders,
@@ -33,6 +32,7 @@ import {
   registerJudgement,
   signIn,
   skipUnlessResolvable,
+  soonAt,
   test,
   toastsOf,
   tradeOnce,
@@ -44,9 +44,9 @@ import {
 import { selectDetailTab } from './detail-tabs';
 
 /**
- * 운영 대기열 (#145 part 1, ADR-0163; N03 §8): `/admin/operations`, after 이의 접수 in the admin menu,
- * with its three lists — 마감 예정 by window (24시간·3일·7일, 145-1), 판정 대기·지연 with its stage and
- * the current delay record (145-2, 145-11), 정산 실패 with 처리 멈춤 and failed recalls (145-4,
+ * 운영 대기열 (#145 part 1, ADR-0163; N03 §8): `/admin/operations`, after 이의 접수 in the admin menu.
+ * This spec walks three of its lists — 마감 예정 by window (24시간·3일·7일, 145-1), 판정 대기·지연 with its
+ * stage and the current delay record (145-2, 145-11), 정산 실패 with 처리 멈춤 and failed recalls (145-4,
  * 145-8) — and the one operator action, 정산 다시 시도 (145-7, 145-14). A: the windows on two fresh
  * markets, the links to the lists #145 does not build, an empty list. B: a 출처 지연 — a closed
  * market past its scheduled judgement is listed under 지연만 with no record and its status untouched
@@ -68,7 +68,7 @@ import { selectDetailTab } from './detail-tabs';
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
-/** B's close and scheduled judgement, seconds ahead of its making (delay.spec.ts's). */
+/** B's close and scheduled judgement, at least this far ahead (`soonAt`, delay.spec.ts's). */
 const DUE_IN_MS = 25_000;
 /** C's close: the trade and the pause first, then the worker's close on schedule. */
 const CLOSE_IN_MS = 2 * MINUTE_MS;
@@ -295,7 +295,7 @@ async function checkWorkHistory(
           (entry) => entry.reason === expected.settledReason,
         );
   if (settledRetry !== null) expect(settledRetry.retryOutcome).toBe('settled');
-  expect(onlyEntry(entries, 'reconciliation_recovery_approve').kind).toBe('settlement');
+  expect(onlyEntry(entries, 'reconciliation_recovery').kind).toBe('settlement');
   for (const step of ['settling', 'finalized'] as const) {
     expect(onlyEntry(entries, step)).toMatchObject({ kind: 'settlement', actor: null });
   }
@@ -401,7 +401,7 @@ test.describe('운영 대기열 (#145)', () => {
     await expect(urgent).toHaveAttribute('href', `/admin/alerts?group=urgent&day=${snapshot.day}`);
     await expect(summary.getByTestId('admin-daily-unreviewedDrafts')).toHaveAttribute(
       'href',
-      '/admin/markets?status=draft#admin-market-list',
+      '/admin/markets/reviews',
     );
     if (!snapshot.check) {
       await summary.getByTestId('admin-daily-check').click();
@@ -505,7 +505,7 @@ test.describe('운영 대기열 (#145)', () => {
     );
     await page.getByTestId('admin-operations-to-reviews').click();
     await expect(page).toHaveURL('/admin/markets/reviews');
-    await expect(page.getByTestId('admin-market-judgements')).toBeVisible();
+    await expect(page.getByTestId('admin-market-reviews')).toBeVisible();
     await page.goto('/admin/operations?list=judgements');
     await page.getByTestId('admin-operations-to-disputes').click();
     await expect(page).toHaveURL('/admin/disputes');
@@ -539,7 +539,7 @@ test.describe('운영 대기열 (#145)', () => {
     // The helper's members before the clock: `closeMarket` trades one pair first (#20).
     await helperTraders(admin);
     await signIn(page, adminAccount.email, adminAccount.password);
-    const dueAt = new Date(Date.now() + DUE_IN_MS).toISOString();
+    const dueAt = soonAt(DUE_IN_MS);
     const market = await createOpenMarket(admin, {
       closeAt: dueAt,
       ruleItems: { eventDeadline: dueAt },
@@ -598,23 +598,20 @@ test.describe('운영 대기열 (#145)', () => {
         page.getByTestId(`admin-operations-judgement-next-review-${market.id}`),
       ).toContainText(copy.adminOperationsNextReview);
 
-      // --- a registration: 판정 승인 대기, with the way to where it is approved (145-2).
+      // --- a registration: 판정 승인 대기, with the way to the panel it is approved on.
       const registered = await registerJudgement(admin, market.id);
       await page.reload();
       expect(await showIn(page, 'judgements', row)).toBe(true);
       await expect(row).toHaveAttribute('data-stage', 'awaiting_approval');
       const toApprovals = page.getByTestId(`admin-operations-judgement-to-approvals-${market.id}`);
-      await expect(toApprovals).toHaveAttribute('href', '/admin/markets/reviews#market-judgements');
+      const panelPath = `/admin/markets/${market.id}#market-judgement`;
+      await expect(toApprovals).toHaveAttribute('href', panelPath);
       await toApprovals.click();
-      await expect(page).toHaveURL('/admin/markets/reviews#market-judgements');
-      await expect(page.locator('#market-judgements')).toBeVisible();
-      await expect(page.locator('#market-judgements')).toHaveAttribute(
-        'data-testid',
-        'admin-market-judgements',
-      );
+      await expect(page).toHaveURL(panelPath);
+      await expect(page.getByTestId('market-judgement-approve')).toBeEnabled();
 
-      // --- approved by another admin: PROVISIONAL with nothing holding it — out of the list.
-      const judged = await approveJudgementAsReviewer(
+      // --- approved: PROVISIONAL with nothing holding it — out of the list.
+      const judged = await approveJudgement(
         admin,
         market.id,
         registered.judgement.pending?.requestId,
@@ -630,7 +627,6 @@ test.describe('운영 대기열 (#145)', () => {
 
   test('정산 중단과 재시도: 원장 장애로 묶인 시장의 지급이 실패하면 정산 실패에 대사 보류와 시도 횟수로 보이고 보유자의 화면은 지급 중·지급 지연이며, 보류가 남은 동안의 정산 다시 시도는 실패를 보이고, 복구 뒤에는 지급을 마치고 목록에서 빠지며 보유자의 정산 기록과 지급 알림은 하나다 — 그 시장의 작업 이력에는 수정·중단·판정·지급이 담당자·시각·사유와 함께 남고 다른 시장의 것은 없다 @ac189-6 @ac189-11', async ({
     admin,
-    secondAdmin,
     browser,
     page,
   }) => {
@@ -688,7 +684,7 @@ test.describe('운영 대기열 (#145)', () => {
         copy.marketStatusSettling,
       );
       await selectDetailTab(holderPage, 'timeline');
-      const holderRecord = detailCopyTestId(holderPage, 'market-judging-record');
+      const holderRecord = 'market-judging-record';
       await expect(holderPage.getByTestId(`${holderRecord}-payout-delay`)).toContainText(
         copy.judgingPayoutDelayed,
       );
@@ -746,9 +742,9 @@ test.describe('운영 대기열 (#145)', () => {
       await expect(dialog).toHaveCount(0);
       expect((await marketOf(admin, market.id)).status).toBe('settling');
 
-      // --- the hold recovered (two admins, #93): the next attempt settles — this operator's or
+      // --- the hold recovered (#93): the next attempt settles — this operator's or
       // the worker's per-minute scan, whichever comes first; the end state is what is asserted.
-      await recoverMarketHold(admin, secondAdmin, market.id);
+      await recoverMarketHold(admin, market.id);
       await page.reload();
       if (await showIn(page, 'failures', row)) {
         await letToastsGo(page);

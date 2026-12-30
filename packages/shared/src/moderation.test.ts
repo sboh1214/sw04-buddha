@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   ACCOUNT_RESTRICTION_REASONS,
   ADMIN_ACTION_TYPES,
-  APPROVAL_STATUSES,
   MODERATION_ACTION_TYPES,
   MODERATION_REASONS,
   REPORT_REASONS,
@@ -11,15 +10,10 @@ import {
   RESTRICTION_END_CHANGE_KINDS,
 } from './enums.js';
 import { ERROR_CODES } from './api/errors.js';
-import { APPROVAL_REFUSALS } from './approvals.js';
 import { findExcludedIdentifier } from './guards/excluded.js';
 import { findPrivateField } from './guards/private-data.js';
 import {
-  ACCOUNT_RESTRICTION_APPROVAL_KINDS,
-  ACCOUNT_RESTRICTION_CHANGES,
   ACCOUNT_RESTRICTION_DAYS,
-  ACCOUNT_RESTRICTION_MOOTS,
-  ACCOUNT_RESTRICTION_REQUEST_QUEUES,
   APPEAL_WINDOW_DAYS,
   DISMISS_REPORTS_MAX,
   MODERATION_NOTE_MAX_LENGTH,
@@ -32,19 +26,13 @@ import {
   RESTRICTION_KINDS,
   WRITING_RESTRICTION_DAYS,
   accountRestrictionBodySchema,
-  accountRestrictionChangeOf,
   accountRestrictionEndOf,
-  accountRestrictionRequestQuerySchema,
-  accountRestrictionRequestSchema,
-  accountRestrictionTargetSchema,
   adminMediaPath,
   adminModerationActionSchema,
   adminReportGroupSchema,
   adminReportQuerySchema,
   appealDeadlineOf,
   appealWindowEndOf,
-  approvalDecisionBodySchema,
-  approvalRetractionBodySchema,
   cancelModerationBodySchema,
   createReportBodySchema,
   dismissReportsBodySchema,
@@ -333,7 +321,7 @@ describe('the account restriction (#139)', () => {
     ).toBe(false);
   });
 
-  it('takes a term or 무기한, ending a day per 24 hours from its approval', () => {
+  it('takes a term or 무기한, ending a day per 24 hours', () => {
     expect(ACCOUNT_RESTRICTION_DAYS).toEqual([1, 3, 7, 30]);
     expect(accountRestrictionEndOf(AT, 7)?.toISOString()).toBe('2026-10-27T01:02:03.000Z');
     expect(accountRestrictionEndOf(new Date(AT), 30)?.toISOString()).toBe(
@@ -342,7 +330,7 @@ describe('the account restriction (#139)', () => {
     expect(accountRestrictionEndOf(AT, null)).toBeNull();
   });
 
-  it('asks with a reason of its list and the explanation always, a term always said and an optional subject', () => {
+  it('takes a reason of its list and the explanation always, a term always said and an optional subject', () => {
     const body = {
       reason: 'abnormal_trading',
       note: ' 같은 시장의 반대 거래 ',
@@ -372,8 +360,6 @@ describe('the account restriction (#139)', () => {
       { note: undefined },
       { note: '   ' },
       { note: 'x'.repeat(MODERATION_NOTE_MAX_LENGTH + 1) },
-      // The note is the request's reason too: at most 500 UTF-16 units, as the request keeps it.
-      { note: '😀'.repeat(300) },
       { memo: 'x'.repeat(MODERATION_REASON_MAX_LENGTH + 1) },
     ]) {
       expect(
@@ -387,147 +373,34 @@ describe('the account restriction (#139)', () => {
         subject: { type: 'post', postId: ID.toUpperCase() },
       }).subject,
     ).toEqual({ type: 'post', postId: ID });
-    expect(
-      approvalDecisionBodySchema.parse({ reason: ' 확인 ', expectedAccountId: ACCOUNT }),
-    ).toEqual({
-      reason: '확인',
-      expectedAccountId: ACCOUNT,
-    });
-    expect(
-      approvalDecisionBodySchema.safeParse({ reason: ' ', expectedAccountId: ACCOUNT }).success,
-    ).toBe(false);
   });
 
-  it('names each step’s two-person kind, and reads a kind back to its step', () => {
-    expect(ACCOUNT_RESTRICTION_CHANGES).toEqual(['apply', 'shorten', 'lift', 'cancel']);
-    expect(ACCOUNT_RESTRICTION_APPROVAL_KINDS).toEqual({
-      apply: 'account_restriction',
-      shorten: 'account_restriction_shorten',
-      lift: 'account_restriction_lift',
-      cancel: 'account_restriction_cancel',
-    });
-    for (const change of ACCOUNT_RESTRICTION_CHANGES) {
-      const kind = ACCOUNT_RESTRICTION_APPROVAL_KINDS[change];
-      expect(kind).toMatch(/^[a-z][a-z0-9_]*$/);
-      expect(kind.length).toBeLessThanOrEqual(40);
-      expect(accountRestrictionChangeOf(kind)).toBe(change);
-    }
-    expect(accountRestrictionChangeOf('bot_pause')).toBeNull();
-    expect(ACCOUNT_RESTRICTION_MOOTS).toEqual(['cancelled', 'ended', 'not_earlier', 'end_passed']);
-    expect(ADMIN_ACTION_TYPES).toEqual(
-      expect.arrayContaining([
-        'account_restriction_request',
-        'account_restriction_shorten_request',
-        'account_restriction_lift_request',
-        'account_restriction_cancel_request',
-        'account_restriction_approve',
-        'account_restriction_reject',
-        'account_restriction_retract',
-      ]),
-    );
-  });
-
-  it('closes a request by a decision or by its retraction, lists each apart, and refuses a request no admin could decide (owner decision 2026-10-23)', () => {
-    expect(APPROVAL_STATUSES).toEqual(['pending', 'approved', 'rejected', 'retracted']);
-    expect(APPROVAL_REFUSALS).toEqual(
-      expect.arrayContaining(['requester', 'decided', 'retracted', 'not_requester']),
-    );
-    expect(ACCOUNT_RESTRICTION_REQUEST_QUEUES).toEqual(['pending', 'decided', 'retracted']);
-    expect(accountRestrictionRequestQuerySchema.parse({}).status).toBe('pending');
-    expect(accountRestrictionRequestQuerySchema.parse({ status: 'retracted' }).status).toBe(
-      'retracted',
-    );
-    expect(MODERATION_REFUSALS).toContain('no_decider');
+  it('is audited as its own action, its changes and cancellation as any restriction’s', () => {
+    expect(ADMIN_ACTION_TYPES).toContain('moderation_account_restriction');
+    expect(MODERATION_REFUSALS).toEqual([
+      'own',
+      'hidden',
+      'deleted',
+      'nothing_to_remove',
+      'cancelled',
+      'resolved',
+      'not_theirs',
+      'not_restriction',
+      'ended',
+      'not_earlier',
+      'end_passed',
+      'closed',
+    ]);
     // A new action against a closed account (#140, owner decision 2026-10-23 (2차) 1).
-    expect(MODERATION_REFUSALS).toContain('closed');
     expect(moderationNotAllowedDetailsSchema.parse({ reason: 'closed' })).toEqual({
       reason: 'closed',
     });
-    // A retraction takes the screen's admin alone: no reason.
-    expect(approvalRetractionBodySchema.parse({ expectedAccountId: ACCOUNT })).toEqual({
-      expectedAccountId: ACCOUNT,
-    });
-    expect(approvalRetractionBodySchema.safeParse({}).success).toBe(false);
   });
 
-  it('shows operators a request with who asked and decided, withheld for the admin it is about', () => {
-    const request = accountRestrictionRequestSchema.parse({
-      id: ID,
-      change: 'apply',
-      user: { id: 'member-1', publicId: 'abcdefghjk', nickname: '회원', role: 'user' },
-      actionId: null,
-      target: null,
-      apply: {
-        reason: { code: 'multi_account', note: '설명' },
-        days: 7,
-        subject: null,
-        memo: null,
-      },
-      endsAt: null,
-      requestReason: '설명',
-      requestedBy: null,
-      requestedAt: AT,
-      status: 'pending',
-      decidedBy: null,
-      decisionReason: null,
-      decidedAt: null,
-      closedByAccountClosure: false,
-      retractedAt: null,
-      moot: null,
-      aboutViewer: true,
-    });
-    expect(request.apply?.reason.code).toBe('multi_account');
-    // Closed by the member's closure (#140): rejected by no admin, '탈퇴', and said so.
-    expect(
-      accountRestrictionRequestSchema.parse({
-        ...request,
-        status: 'rejected',
-        decisionReason: '탈퇴',
-        decidedAt: AT,
-        closedByAccountClosure: true,
-      }),
-    ).toMatchObject({ decidedBy: null, closedByAccountClosure: true });
-    expect(
-      accountRestrictionRequestSchema.safeParse({ ...request, closedByAccountClosure: undefined })
-        .success,
-    ).toBe(false);
-    // Retracted: when, with no decision; the memo is always said (null for none, or withheld).
-    expect(
-      accountRestrictionRequestSchema.parse({ ...request, status: 'retracted', retractedAt: AT })
-        .retractedAt,
-    ).toBe(AT);
-    expect(
-      accountRestrictionRequestSchema.safeParse({ ...request, retractedAt: undefined }).success,
-    ).toBe(false);
-    expect(
-      accountRestrictionRequestSchema.safeParse({
-        ...request,
-        apply: { ...request.apply, memo: undefined },
-      }).success,
-    ).toBe(false);
-    // A change names the restriction it is about as it stands, for the approving admin.
-    const lift = accountRestrictionRequestSchema.parse({
-      ...request,
-      change: 'lift',
-      actionId: OTHER,
-      target: {
-        createdAt: AT,
-        endsAt: null,
-        reason: { code: 'abnormal_trading', note: '설명' },
-        cancelledAt: null,
-      },
-      apply: null,
-    });
-    expect(lift.target?.endsAt).toBeNull();
-    expect(
-      accountRestrictionRequestSchema.safeParse({ ...request, target: undefined }).success,
-    ).toBe(false);
-    expect(Object.keys(adminModerationActionSchema.shape)).toEqual(
-      expect.arrayContaining(['approval', 'cancelApproval']),
-    );
-    // The member's record names no approval, no asking nor approving admin.
+  it('keeps the operators’ memo and names out of what the member reads', () => {
+    expect(Object.keys(adminModerationActionSchema.shape)).toContain('memo');
     for (const name of Object.keys(myModerationActionSchema.shape)) {
-      expect(name).not.toMatch(/approv|request|createdBy|decided/i);
+      expect(name).not.toMatch(/memo|createdBy|cancelledBy/i);
     }
   });
 });
@@ -786,13 +659,9 @@ describe('what a member reads', () => {
       'AdminReportGroup',
       'AdminModerationAction',
       'ModerationTarget',
-      ...Object.keys(accountRestrictionRequestSchema.shape),
-      ...Object.keys(accountRestrictionTargetSchema.shape),
-      'AccountRestrictionRequest',
-      'AccountRestrictionTarget',
+      ...Object.keys(adminModerationActionSchema.shape),
       'AccountRestrictionReason',
       ...ACCOUNT_RESTRICTION_REASONS,
-      ...Object.values(ACCOUNT_RESTRICTION_APPROVAL_KINDS),
     ]) {
       expect(findExcludedIdentifier(name, 'api'), name).toEqual([]);
     }

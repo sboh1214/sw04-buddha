@@ -5,7 +5,7 @@ import { accountIdOf, adminAccount, expect, expectNoSideScroll, signIn, test } f
 
 const path = '/api/v1/admin/issues';
 
-test('긴급 수집 요청을 확인하고 기존 시장의 일치를 기각한 뒤 이슈 단계를 확인한다 (#443)', async ({
+test('긴급 수집 요청을 확인하고 기존 시장의 일치를 기각한 뒤 이슈 단계를 확인하고 실패한 초안을 다시 요청한다 (#443)', async ({
   admin,
   page,
 }) => {
@@ -48,6 +48,12 @@ test('긴급 수집 요청을 확인하고 기존 시장의 일치를 기각한 
     },
     candidates: [candidate],
     requests: [],
+    failedDraft: {
+      runId: randomUUID(),
+      failedAt: at,
+      reason: 'provider_error',
+      retryRequestedAt: null,
+    },
   };
   const { issue } = detail;
   const request: UrgentIssueRequest = {
@@ -106,6 +112,11 @@ test('긴급 수집 요청을 확인하고 기존 시장의 일치를 기각한 
     };
     return route.fulfill({ status: 204 });
   });
+  await page.route('**' + detailPath + '/draft-retry', (route) => {
+    writes.push(route.request().postDataJSON());
+    detail.failedDraft!.retryRequestedAt = at;
+    return route.fulfill({ status: 204 });
+  });
 
   await signIn(page, adminAccount.email, adminAccount.password);
   await page.goto('/admin/issues');
@@ -162,6 +173,11 @@ test('긴급 수집 요청을 확인하고 기존 시장의 일치를 기각한 
   await expect(page.getByTestId('issue-stage-' + issue.id)).toContainText(
     copy.adminIssueStageConfirmed,
   );
+  const failed = page.getByTestId('issue-failed-draft');
+  await expect(failed).toContainText(copy.adminAlertsProviderError);
+  await page.getByTestId('issue-draft-retry').click();
+  await expect(page.getByTestId('issue-draft-retry')).toHaveCount(0);
+  await expect(failed).toContainText('다시 만들기를 요청했습니다');
   expect(writes).toEqual([
     { expectedAccountId, kind: 'link', input: url },
     { expectedAccountId, marketId: candidate.id, expectedReports: 1, reason: dismissal },
@@ -173,5 +189,6 @@ test('긴급 수집 요청을 확인하고 기존 시장의 일치를 기각한 
       resultKnown: false,
       reason: stageReason,
     },
+    { expectedAccountId, runId: detail.failedDraft!.runId },
   ]);
 });

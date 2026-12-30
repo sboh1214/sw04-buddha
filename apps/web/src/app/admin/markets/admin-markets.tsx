@@ -24,6 +24,7 @@ import {
   useMutation,
   useQueryClient,
 } from '@tanstack/react-query';
+import type { Route } from 'next';
 import NextLink from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -33,14 +34,12 @@ import { OperatorFieldset } from '@/components/ui/operator-fieldset';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import { ADMIN_LIST_KEY, useAdmins } from '@/hooks/use-admin-accounts';
-import {
-  ADMIN_MARKETS_KEY,
-  refreshAfterMarketFormRefusal,
-  useCategories,
-} from '@/hooks/use-admin-markets';
+import { useCategories } from '@/hooks/use-categories';
+import { ADMIN_MARKETS_KEY, refreshAfterMarketFormRefusal } from '@/hooks/use-admin-markets';
 import { ME_QUERY_KEY, useMe } from '@/hooks/use-me';
 import { useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
+import { adminOperationsPath } from '@/lib/admin-operations';
 import { type CreateMarketBody, api, unwrap } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import {
@@ -88,7 +87,7 @@ export function AdminMarkets({ initialStatus = '' }: { initialStatus?: 'draft' |
     if (operatorId) client.setQueryData(key, true);
   };
   const signedOut = !me.isPending && !me.isLoggedIn;
-  const canRead = !refused && !signedOut && me.data?.profile?.role === 'admin';
+  const canRead = !refused && !signedOut && me.data?.profile.role === 'admin';
   // Observe the creation form’s selector for refusals without starting
   // another request or depending on the form staying mounted.
   const admins = useAdmins(false);
@@ -183,6 +182,14 @@ export function AdminMarkets({ initialStatus = '' }: { initialStatus?: 'draft' |
             {copy.adminSeedOpening}
           </NextLink>
         </ChakraLink>
+        <ChakraLink asChild>
+          <NextLink
+            href={adminOperationsPath({ list: 'supplements' }) as Route}
+            data-testid="admin-markets-supplements"
+          >
+            {copy.adminMarketSupplements}
+          </NextLink>
+        </ChakraLink>
       </HStack>
       <MarketOpenings operator={operatorId} openings={openings} />
       <CreateMarketCard key={operatorId} onAccessDenied={denyAccess} />
@@ -190,7 +197,7 @@ export function AdminMarkets({ initialStatus = '' }: { initialStatus?: 'draft' |
       {/* A Field, not a Text beside the select: only the label's `htmlFor` gives the select an
           accessible name. Horizontal and shrink-wrapped, so it reads as the one-line filter it
           was. */}
-      <Heading as="h3" size="md" id="admin-market-list" scrollMarginTop="20">
+      <Heading as="h4" size="md" id="admin-market-list" scrollMarginTop="20">
         {copy.adminOpeningsList}
       </Heading>
       <Field.Root orientation="horizontal" w="auto" gap="2">

@@ -18,11 +18,9 @@ export const UNDECIDED = '미정';
  * the same way — the service name comes from `copy`, the refund window from the constant the API's
  * refund check uses, so neither can drift from the code.
  *
- * #137 removed five keys (ADR-0176): the Coin expiry (no expiry — the 이용약관 says so in a
- * sentence, #73-16), the refund processing time and the PG's service name (the paid sections they
- * filled are gone, D9), the officer's own email (the officer is reached at the customer centre's
- * address, `email` — owner answer 133-5) and the shared 시행일 (each document has its own,
- * `LegalDocument.effectiveDate`).
+ * Not here (ADR-0176): Coin has no expiry (the 이용약관 says so in a sentence, #73-16), the policies
+ * have no paid section (D9), the privacy officer is reached at the customer centre's address
+ * (`email`, owner answer 133-5), and each document has its own 시행일 (`LegalDocument.effectiveDate`).
  *
  * Values are plain text, never markup; a value may not be empty (the unit tests pin that).
  * The prose never puts a particle whose form depends on the last syllable (이/가, 은/는, 을/를,

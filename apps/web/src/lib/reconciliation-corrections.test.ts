@@ -41,26 +41,22 @@ describe('fixed correction proposals and permissions', () => {
         sameCorrectionCandidate(correctionCandidate, { ...correctionCandidate, ...changed }),
       ).toBe(false);
   });
-  it('separates the requester, another operator, an unknown account and ended requests', () => {
+  it('lets the requester or another operator decide, and only the requester retract', () => {
     expect(correctionRequestState(correctionRequest, 'admin-a')).toMatchObject({
-      canApprove: false,
-      canReject: false,
+      canDecide: true,
       canRetract: true,
     });
     expect(correctionRequestState(correctionRequest, 'admin-b')).toMatchObject({
-      canApprove: true,
-      canReject: true,
+      canDecide: true,
       canRetract: false,
     });
     expect(correctionRequestState(correctionRequest, undefined)).toMatchObject({
-      canApprove: false,
-      canReject: false,
+      canDecide: false,
       canRetract: false,
     });
     for (const status of ['approved', 'rejected', 'retracted'] as const)
       expect(correctionRequestState({ ...correctionRequest, status }, 'admin-b')).toMatchObject({
-        canApprove: false,
-        canReject: false,
+        canDecide: false,
         canRetract: false,
       });
   });
@@ -69,6 +65,9 @@ describe('fixed correction proposals and permissions', () => {
     ['stale', copy.reconciliationCorrectionStale],
     ['unsupported', copy.reconciliationCorrectionNotEligible],
     ['pending', copy.reconciliationCorrectionPending],
+    ['decided', copy.errApprovalDecided],
+    ['retracted', copy.errApprovalRetracted],
+    ['not_requester', copy.errApprovalNotRequester],
   ])('explains %s without losing the open request', (reason, message) => {
     const error = new ApiError(400, {
       code: 'VALIDATION_ERROR',

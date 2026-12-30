@@ -12,6 +12,7 @@ import {
   expect,
   kstLocalOf,
   marketCategoryOf,
+  ruleItemsFor,
   signIn,
   test,
 } from './helpers';
@@ -87,7 +88,6 @@ test('시리즈의 같은 회차를 동시에 두 번 실행해도 승인 전 �
         name: '월간 통계 ' + tag,
         categoryId: leaf.id,
         kind: 'official',
-        method: 'rss',
         feedUrl: null,
         nightCollection: false,
         expectedIntervalMinutes: 1440,
@@ -95,6 +95,7 @@ test('시리즈의 같은 회차를 동시에 두 번 실행해도 승인 전 �
     }),
   );
   const path = '/api/v1/admin/series';
+  const { eventDeadline: _eventDeadline, ...items } = ruleItemsFor(tag);
   const { series } = await dataOf<SeriesDetail>(
     await admin.post(path, {
       data: {
@@ -104,6 +105,7 @@ test('시리즈의 같은 회차를 동시에 두 번 실행해도 승인 전 �
         themeId: theme.id,
         sourceId: source.id,
         rule: {
+          ...items,
           title: '물가 지표 ' + tag + ' {end}까지 전월보다 올랐을까?',
           yesCondition: '{end}까지 전월보다 높으면 YES',
           noCondition: '{end}까지 전월보다 같거나 낮으면 NO',
@@ -122,6 +124,7 @@ test('시리즈의 같은 회차를 동시에 두 번 실행해도 승인 전 �
         categoryId: leaf.id,
         title: '월별 물가 발표 ' + tag,
         sourceIds: [source.id],
+        respondFrom: at(0),
         startsAt: at(72),
         endsAt: at(73),
         adminIds: [expectedAccountId],

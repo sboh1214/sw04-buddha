@@ -5,7 +5,7 @@ import { chromium } from '@playwright/test';
 // CI uses the app's bundled font, not the hosted image's optional CJK font packages.
 // A successful browser download is insufficient: installation catches host validation
 // errors as warnings, while the default launch below propagates them.
-export async function verifyBrowserRuntime(baseURL) {
+async function verifyBrowserRuntime(baseURL) {
   assert.equal(
     process.env.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS,
     undefined,

@@ -12,7 +12,7 @@ import {
 } from './reconciliation';
 
 const AT = '2026-11-09T01:00:00.000Z';
-export const cleanHold: ReconciliationHoldDetail = {
+const cleanHold: ReconciliationHoldDetail = {
   hold: {
     id: '00000000-0000-4000-8000-000000000001',
     scope: 'account',
@@ -20,7 +20,7 @@ export const cleanHold: ReconciliationHoldDetail = {
     marketId: null,
     userId: 'holder',
     failureResultId: '10',
-    legacyPauseId: null,
+    pauseId: null,
     startedAt: AT,
     recoveredAt: null,
   },
@@ -38,90 +38,43 @@ export const cleanHold: ReconciliationHoldDetail = {
     findings: [],
     facts: {},
   },
-  requests: [],
+  recovery: null,
   market: null,
   user: { id: 'holder', nickname: '보유자' },
 };
-const pending: ReconciliationHoldDetail = {
-  ...cleanHold,
-  requests: [
-    {
-      id: '00000000-0000-4000-8000-000000000002',
-      holdId: cleanHold.hold.id,
-      failureResultId: '10',
-      requestedBy: { id: 'requester', nickname: '요청자' },
-      reason: '복구 원인 확인',
-      requestedAt: AT,
-      status: 'pending',
-      decidedBy: null,
-      decisionReason: null,
-      decidedAt: null,
-      retractedAt: null,
-    },
-  ],
-};
 
-describe('reconciliation recovery decisions', () => {
-  it('requires a current operator and clean audit before a new request', () => {
-    expect(reconciliationRecoveryState(cleanHold, undefined).canRequest).toBe(false);
-    expect(
-      reconciliationRecoveryState({ ...cleanHold, latestResult: null }, 'admin').canRequest,
-    ).toBe(false);
-    expect(
-      reconciliationRecoveryState(
-        { ...cleanHold, latestResult: { ...cleanHold.latestResult!, passed: false } },
-        'admin',
-      ).canRequest,
-    ).toBe(false);
-    expect(reconciliationRecoveryState(cleanHold, 'admin').canRequest).toBe(true);
+describe('reconciliation recovery state', () => {
+  it('lets any known operator recover an active hold, whatever its last audit said', () => {
+    expect(reconciliationRecoveryState(cleanHold, undefined)).toMatchObject({
+      active: true,
+      canRecover: false,
+    });
+    expect(reconciliationRecoveryState(cleanHold, 'admin')).toMatchObject({
+      passed: true,
+      canRecover: true,
+    });
+    for (const latestResult of [null, { ...cleanHold.latestResult!, passed: false }])
+      expect(reconciliationRecoveryState({ ...cleanHold, latestResult }, 'admin')).toMatchObject({
+        passed: false,
+        canRecover: true,
+      });
   });
-  it('lets only another operator approve or reject, and only the requester retract', () => {
-    expect(reconciliationRecoveryState(pending, 'requester')).toMatchObject({
-      canRequest: false,
-      canApprove: false,
-      canReject: false,
-      canRetract: true,
-    });
-    expect(reconciliationRecoveryState(pending, 'other')).toMatchObject({
-      canApprove: true,
-      canReject: true,
-      canRetract: false,
-    });
-    expect(reconciliationRecoveryState(pending, undefined)).toMatchObject({
-      canApprove: false,
-      canReject: false,
-      canRetract: false,
-    });
-  });
-  it('keeps cleanup paths when a new failure makes the pending request stale', () => {
-    const newer = { ...pending, hold: { ...pending.hold, failureResultId: '12' } };
-    expect(reconciliationRecoveryState(newer, 'other')).toMatchObject({
-      stale: true,
-      canApprove: false,
-      canReject: true,
-    });
-    expect(reconciliationRecoveryState(newer, 'requester').canRetract).toBe(true);
-  });
-  it('routes paused markets to the existing pause approval; a recovered hold is not reopened', () => {
-    const paused = {
-      ...pending,
-      market: {
-        id: '00000000-0000-4000-8000-000000000004',
-        title: '시장',
-        status: 'paused' as const,
-      },
+  it('sends a paused market to its resume or early close; a recovered hold is not reopened', () => {
+    const market = {
+      id: '00000000-0000-4000-8000-000000000004',
+      title: '시장',
+      status: 'paused' as const,
     };
-    expect(reconciliationRecoveryState(paused, 'other')).toMatchObject({
+    expect(reconciliationRecoveryState({ ...cleanHold, market }, 'admin')).toMatchObject({
       paused: true,
-      canApprove: false,
-      canReject: true,
+      canRecover: false,
     });
     expect(
       reconciliationRecoveryState(
         { ...cleanHold, hold: { ...cleanHold.hold, recoveredAt: AT } },
         'admin',
-      ).canRequest,
-    ).toBe(false);
+      ),
+    ).toMatchObject({ active: false, canRecover: false });
   });
 });
 
@@ -141,11 +94,12 @@ describe('reconciliation input and errors', () => {
       reconciliationHoldTarget({ ...cleanHold, hold: { ...cleanHold.hold, userId: null } }),
     ).toBeNull();
   });
-  it('explains a new failure, failed reaudit, and two-person refusal', () => {
+  it('explains a new failure, a failed recheck, and a paused market', () => {
     for (const [reason, message] of [
       ['stale', copy.reconciliationStale],
       ['not_passed', copy.reconciliationNotPassed],
-      ['requester', copy.reconciliationOwnRequest],
+      ['paused', copy.reconciliationPausePath],
+      ['something_else', copy.errUnknown],
     ]) {
       const error = new ApiError(400, {
         code: 'VALIDATION_ERROR',

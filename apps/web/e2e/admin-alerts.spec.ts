@@ -18,14 +18,15 @@ import { notificationFixture } from './notification-fixture';
  * API's one dispatcher with the development senders: a regular alert as one mail to each admin
  * however often its event key is written, an urgent one as a text to the named admin's verified
  * number only. The admin screen lists each with its delivery records, and no number or address.
- * The seed admins are shared by the workers and the e2e database may hold other admins, so a test
- * reads its own alert by its event key and its own admins' records only.
+ * The admins are shared by the workers and the e2e database may hold others, so a test
+ * reads its own alert by its event key and its own admins' records only. The global setup turned
+ * the sending on (`ensureAdminAlertsOn`).
  */
 
 const ALERTS = '/api/v1/admin/alerts';
-/** The seed admins' numbers, as the fixtures verify them (helpers.ts FIRST_ADMIN, SECOND_ADMIN). */
-const FIRST_ADMIN_PHONE = '01000000000';
-const SECOND_ADMIN_PHONE = '01000000001';
+/** The admins' numbers, as the fixtures verify them (helpers.ts SEED_ADMIN, OTHER_ADMIN). */
+const SEED_ADMIN_PHONE = '01000000000';
+const OTHER_ADMIN_PHONE = '01000000001';
 /** Longer than one dispatcher pass (ADMIN_ALERT_TIMING.dispatchIntervalMs, 5 s), with room. */
 const DISPATCH_MS = 30_000;
 
@@ -49,7 +50,19 @@ test.describe('관리자 알림 (#397)', () => {
   }) => {
     const me = await dataOf<{ id: string }>(await admin.get('/api/v1/me'));
     const eventKey = uniqueKey('regular');
+    /** The alerts the seed admin's records say were mailed to it. */
+    const mailedAlerts = async () =>
+      (await dataOf<AdminAlert[]>(await admin.get(`${ALERTS}?limit=50`)))
+        .filter(({ deliveries }) =>
+          deliveries.some(
+            ({ recipient, channel, status }) =>
+              recipient.id === me.id && channel === 'email' && status === 'sent',
+          ),
+        )
+        .map(({ id }) => id);
+    const mailed = await mailedAlerts();
     const seen = await mailMessageIds(adminAccount.email);
+    let alertId = '';
     const fixture = await notificationFixture();
     try {
       const first = await fixture.adminAlert({
@@ -58,25 +71,30 @@ test.describe('관리자 알림 (#397)', () => {
         urgency: 'regular',
       });
       expect(first.created).toBe(true);
-      // Every admin by default: the first seed admin among them.
+      alertId = first.alertId;
+      // Every admin by default: the seed admin among them.
       expect(first.delivered).toContain(me.id);
       const again = await fixture.adminAlert({
         type: 'e2e_admin_alert',
         eventKey,
         urgency: 'regular',
       });
-      expect(again).toMatchObject({ alertId: first.alertId, created: false, delivered: [] });
+      expect(again).toMatchObject({ alertId, created: false, delivered: [] });
       expect(again.duplicate).toContain(me.id);
     } finally {
       await fixture.close();
     }
 
-    // The dispatcher sends it within a pass: one mail to the admin, pointing at the list.
-    await expect
-      .poll(async () => fresh(await mailMessageIds(adminAccount.email), seen).length, {
-        timeout: DISPATCH_MS,
-      })
-      .toBe(1);
+    // The dispatcher sends it within a pass: one mail to the admin, pointing at the list. A mail
+    // names no alert, and the worker writes alerts of its own meanwhile, so the new mails are
+    // counted against the alerts recorded as mailed.
+    const sentSince = async () => {
+      const alerts = fresh(await mailedAlerts(), mailed);
+      const mails = fresh(await mailMessageIds(adminAccount.email), seen);
+      return { own: alerts.includes(alertId), unrecorded: mails.length - alerts.length };
+    };
+    const once = { own: true, unrecorded: 0 };
+    await expect.poll(sentSince, { timeout: DISPATCH_MS }).toEqual(once);
     const [mailId] = fresh(await mailMessageIds(adminAccount.email), seen);
     const text = await mailText(mailId!);
     expect(text).toContain('관리자 화면의 관리자 알림 목록에 새 알림이 있습니다.');
@@ -100,30 +118,30 @@ test.describe('관리자 알림 (#397)', () => {
     await expect(mine.getByTestId('admin-alert-attempts')).toHaveText('시도 1회');
     await expect(row).not.toContainText(adminAccount.email);
 
-    // A later pass sends nothing more: still the one mail (인수 조건 1).
+    // A later pass sends it no more: still the one mail (인수 조건 1).
     await page.waitForTimeout(6_000);
-    expect(fresh(await mailMessageIds(adminAccount.email), seen)).toHaveLength(1);
+    await expect.poll(sentSince, { timeout: DISPATCH_MS }).toEqual(once);
   });
 
   test('지정한 관리자 한 명에게만 긴급 알림이 확인된 번호로 문자로 가고, 전달 기록은 하나다', async ({
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
-    const second = await dataOf<{ id: string }>(await secondAdmin.get('/api/v1/me'));
+    const other = await dataOf<{ id: string }>(await otherAdmin.get('/api/v1/me'));
     const eventKey = uniqueKey('urgent');
-    const seenSecond = await smsMessageIds(SECOND_ADMIN_PHONE);
+    const seenOther = await smsMessageIds(OTHER_ADMIN_PHONE);
     const fixture = await notificationFixture();
     const written = await fixture
-      .adminAlert({ type: 'e2e_admin_alert', eventKey, urgency: 'urgent', recipients: [second.id] })
+      .adminAlert({ type: 'e2e_admin_alert', eventKey, urgency: 'urgent', recipients: [other.id] })
       .finally(() => fixture.close());
-    expect(written.delivered).toEqual([second.id]);
+    expect(written.delivered).toEqual([other.id]);
 
     await expect
-      .poll(async () => fresh(await smsMessageIds(SECOND_ADMIN_PHONE), seenSecond).length, {
+      .poll(async () => fresh(await smsMessageIds(OTHER_ADMIN_PHONE), seenOther).length, {
         timeout: DISPATCH_MS,
       })
       .toBe(1);
-    const [textId] = fresh(await smsMessageIds(SECOND_ADMIN_PHONE), seenSecond);
+    const [textId] = fresh(await smsMessageIds(OTHER_ADMIN_PHONE), seenOther);
     expect(await mailText(textId!)).toContain(
       '[buddha] 긴급 관리자 알림이 있습니다. 관리자 화면에서 확인해 주세요.',
     );
@@ -137,14 +155,14 @@ test.describe('관리자 알림 (#397)', () => {
     expect(listed).toMatchObject({ eventKey, urgency: 'urgent' });
     expect(listed!.deliveries).toHaveLength(1);
     expect(listed!.deliveries[0]).toMatchObject({
-      recipient: { id: second.id },
+      recipient: { id: other.id },
       channel: 'sms',
       status: 'sent',
       reason: null,
       attempts: 1,
     });
-    expect(body).not.toContain(SECOND_ADMIN_PHONE);
-    expect(body).not.toContain(FIRST_ADMIN_PHONE);
+    expect(body).not.toContain(OTHER_ADMIN_PHONE);
+    expect(body).not.toContain(SEED_ADMIN_PHONE);
     expect(body).not.toContain(adminAccount.email);
   });
 });

@@ -46,7 +46,7 @@ const THEME_FIELDS = ['slug', 'name', 'intro', 'startDate', 'endDate'] as const;
 /** A notice's text, the fields an edit can change. */
 const NOTICE_FIELDS = ['title', 'body'] as const;
 
-/** UNIQUE (slug) on themes (migration 0045). */
+/** UNIQUE (slug) on themes. */
 export const THEME_SLUG_UNIQUE = 'themes_slug_unique';
 
 /**
@@ -77,8 +77,8 @@ function refusal(
  * never deleted; every change records the admin and the time and nothing else. And of 2026-10-19
  * (ADR-0088): a notice is hidden and never deleted; the slug is the operator's at creation and
  * fixed once the theme has been published — through an unpublish too (second round); a theme is
- * published only with a public market in it — a draft does not count (second round), nor since
- * #174 a REVIEW one — and every market may be taken out afterwards. And of M15-D3 (#409,
+ * published only with a public market in it — a draft or a REVIEW one does not count (second
+ * round) — and every market may be taken out afterwards. And of M15-D3 (#409,
  * ADR-0230), 주제 on the admin screens: the period is optional, both dates or neither (I-1, I-2);
  * a market in several themes has one representative theme, set by one admin with no reason and
  * cleared when it is taken out of that theme (I-3, I-4); and one admin sets the recommended

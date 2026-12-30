@@ -10,7 +10,6 @@ import { ApiError, type ReleaseSetting } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import {
   intakeCloseForm,
-  releaseSettingChangePreview,
   releaseSettingFormSchema,
   toReleaseSettingChangeBody,
 } from '@/lib/release-settings';
@@ -61,12 +60,12 @@ const pending = (at: Date) =>
   openHoldOf(
     {
       status: 'scheduled',
-      scheduledOpenAt: new Date(row.scheduledOpenAt!),
+      scheduledOpenAt: new Date(row.scheduledOpenAt),
       closeAt: new Date(row.closeAt),
-      liquidityConfigured: true,
       attempt: null,
       statusEventAt: null,
       knownResultHoldActive: false,
+      settingKeys: [],
     },
     at,
   );
@@ -84,7 +83,7 @@ describe('scheduled markets (#429)', () => {
     expect(text).toContain('500 Coin');
     expect(text).toContain('9,007,199,254,740,993 Coin');
     expect(html).toContain(copy.adminOpeningsNote);
-    expect(html).toContain(formatKst(row.scheduledOpenAt!));
+    expect(html).toContain(formatKst(row.scheduledOpenAt));
     expect(html).toContain(formatKst(row.closeAt));
     expect(html).toContain(formatKst(now));
     expect(byTagName(html, 'a').find((a) => a.text === row.title)?.attributes.href).toBe(
@@ -99,6 +98,7 @@ describe('scheduled markets (#429)', () => {
           hold: {
             checkedAt: now,
             recheckVersion: 2,
+            settingKeys: [],
             requiredCoin: '100',
             availableCoin: '49',
             reasons: ['ledger_hold', 'treasury_insufficient'],
@@ -116,7 +116,6 @@ describe('scheduled markets (#429)', () => {
     expect(html).not.toContain('49 Coin');
   });
   it.each([
-    ['liquidity_missing', copy.openHoldLiquidityMissing],
     ['treasury_missing', copy.openHoldTreasuryMissing],
     ['treasury_inconsistent', copy.openHoldTreasuryInconsistent],
     ['funds_inconsistent', copy.openHoldMarketMakerFundsInconsistent],
@@ -130,12 +129,10 @@ describe('scheduled markets (#429)', () => {
       const html = draw([
         {
           ...row,
-          scheduledOpenAt: null,
-          budget: { reason, requiredCoin: null, availableCoin: null },
+          budget: { reason, requiredCoin: '501', availableCoin: null },
         },
       ]);
       expect(byTestId(html, 'admin-opening-budget')?.text).toContain(label);
-      expect(html).toContain(copy.adminOpeningNoSchedule);
       expect(html).toContain(copy.adminOpeningNoAmount);
       expect(html).not.toContain('0 Coin');
       expect(byTestId(html, 'admin-opening-hold')).toBeUndefined();
@@ -199,14 +196,15 @@ const intake: ReleaseSetting = {
   key: ORDER_ACCEPTING_SETTING.key,
   label: ORDER_ACCEPTING_SETTING.label,
   description: ORDER_ACCEPTING_SETTING.description,
-  approval: ORDER_ACCEPTING_SETTING.approval,
   valueSchema: { type: 'boolean' },
   value: true,
   unit: null,
   status: 'approved',
   updatedAt: now,
+  revision: now,
+  holdsMakerStop: false,
   updatedBy: null,
-  pendingRequest: null,
+  launchValue: null,
 };
 
 describe('market emergency controls (#429)', () => {
@@ -309,33 +307,24 @@ describe('market emergency controls (#429)', () => {
     expect(await check()).toEqual({ item: null, denied: true });
     client.clear();
   });
-  it.each([
-    ['approved', 'test'],
-    ['test', 'test'],
-    ['proposal', 'proposal'],
-  ] as const)(
-    'offers the existing one-admin false path from %s, still requiring a reason',
-    (status, next) => {
+  it.each(['approved', 'test', 'proposal'] as const)(
+    'closes an open intake at the status it has (%s), still requiring a reason',
+    (status) => {
       const item = { ...intake, status };
       const form = intakeCloseForm(item)!;
       const schema = releaseSettingFormSchema(item.valueSchema);
       expect(schema.safeParse(form).success).toBe(false);
       const values = schema.parse({ ...form, reason: ' 긴급 중단 ' });
-      expect(releaseSettingChangePreview(values, item, [item])).toMatchObject({
-        path: 'one_admin',
-        basis: 'intake_close',
-        blocked: false,
-      });
       expect(toReleaseSettingChangeBody(values, item, operator)).toEqual({
         expectedAccountId: operator,
-        expectedUpdatedAt: now,
-        status: next,
+        expectedRevision: now,
+        status,
         value: false,
         reason: '긴급 중단',
       });
     },
   );
-  it('does not close a different setting, reset a closed setting, or bypass reopening and approved-target rules', () => {
+  it('does not close a different setting, or reset a closed setting', () => {
     for (const overrides of [
       { key: 'different' },
       { status: 'undecided' as const, value: null },
@@ -344,13 +333,5 @@ describe('market emergency controls (#429)', () => {
       { valueSchema: { type: 'string' } },
     ])
       expect(intakeCloseForm({ ...intake, ...overrides })).toBeNull();
-    expect(
-      releaseSettingChangePreview({ status: 'approved', value: 'false' }, intake, [intake])?.path,
-    ).toBe('two_admin');
-    expect(
-      releaseSettingChangePreview({ status: 'test', value: 'true' }, { ...intake, value: false }, [
-        intake,
-      ])?.path,
-    ).toBe('two_admin');
   });
 });

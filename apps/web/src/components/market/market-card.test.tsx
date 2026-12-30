@@ -373,17 +373,6 @@ describe('MarketCard items (#61)', () => {
     );
     expect(text(late, 'market-countdown')).toBe(copy.marketClosed);
 
-    // A market made before #22 has no scheduled open: the countdown alone, nothing made up.
-    const undated = renderWithQueries(
-      <MarketCard market={{ ...scheduled, scheduledOpenAt: null }} now={NOW} />,
-    );
-    expect(byTestId(undated, 'market-card-opens-at')).toBeUndefined();
-    // The countdown's own '·' alone, hidden and clipped as the line's first piece.
-    expect(undated.match(/>·</g)).toHaveLength(1);
-    expect(undated.match(/aria-hidden="true"[^>]*>·</g)).toHaveLength(1);
-    expect(text(undated, 'market-countdown')).toBe(
-      `${copy.marketCloseAt} ${formatRemaining(scheduled.closeAt, NOW)}`,
-    );
     // Not in any other status, though the summary carries it in every one.
     const trading = draw({ ...TRADED, scheduledOpenAt: '2026-09-01T00:00:00.000Z' });
     expect(byTestId(trading, 'market-card-opens-at')).toBeUndefined();
@@ -403,6 +392,13 @@ describe('MarketCard items (#61)', () => {
     expect(byTestId(html, 'market-card-close-line')).toBeDefined();
     expect(byTestId(opened, 'market-card-close-line')).toBeDefined();
     expect(lead(opened)).toBe(lead(html));
+    // The countdown's own '·' alone, hidden and clipped as the line's first piece.
+    expect(byTestId(opened, 'market-card-opens-at')).toBeUndefined();
+    expect(opened.match(/>·</g)).toHaveLength(1);
+    expect(opened.match(/aria-hidden="true"[^>]*>·</g)).toHaveLength(1);
+    expect(text(opened, 'market-countdown')).toBe(
+      `${copy.marketCloseAt} ${formatRemaining(scheduled.closeAt, NOW)}`,
+    );
   });
 
   it('leaves the close line empty for a market cancelled before it opened (결과 4)', () => {

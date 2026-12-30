@@ -2,46 +2,44 @@
  * #113 at run time, against the docker `test` profile. Account A's private data is in the
  * database — email, nickname and time zone, its 본인확인 (verified phone, real name, the code's
  * hash), its start Coin (#70: the grant, its amount and the keyed hash of A's number), its
- * number's entry on the 가입 허용 목록 (#330: the same hash and the entry's id), a re-grant (#74: its id, its request id and its amount, the six re-grant settings decided), password
- * and session, a balance and a ledger memo, orders and the fill one of them got against another
- * account's resting order, a position with its PnL, a payment, two watched markets (#89), a
- * recorded search (#15), its visits of a market's detail on two Korean dates with the visit
- * collection's start (#151), its consent records with the address and browser they came with, a
- * nickname it gave up (#58), a post with an image on the market it trades (#46), comments under
- * it (#48) and A's likes of both, made with the keyed hash of A's number (#49), a pinned notice
- * whose operator — its writer, editor and pinner, and its image's uploader — is A, with an earlier
- * version kept for operators, and a notice A wrote and never pinned, which is not public (#138),
- * a 소개 and an interest category on A's public profile (#41), an operator's hiding of A's post
- * with its reason (#50), a report A filed and a report another member filed on A's post (#50), a
- * writing restriction A was given and an operator lifted, with the lift's reason (#185), an
- * account restriction A was given and lifted, each step approved by another admin, a request to
- * restrict A again that waits for its approval (#139), two market proposals (#77): one 접수,
- * one adopted into the open market every public call reads, with the operators' internal memo on
- * it, and rule supplements of that market A asked for (#80): one approved, with its 정산 영향 검토
- * and the approver's reason, one an admin rejected with a reason, and one waiting; and two pauses
- * of that market A made, each resumed at A's request by another admin (#114) — both for a basis
- * change, the second's early close reviewed 판정 불가 rejected first — each with its note, review
- * and reasons, and another market in the theme below A paused for an early result with its
- * publication instant and another admin closed early at A's request (an early result's pause is
- * not resumed since ADR-0223), with its note and reasons; and a market judged at A's registration
- * (#152):
- * one VOID registration of A's an admin rejected, then a judgement on a fallback source another
- * admin approved — its description, evidence links, collection instant, fallback reason, the
- * approved grounds and publication public in the detail since #24, the approval reasons and
- * identities still private, its version and dispute deadline public since #175 — a 판정 이의 A
- * submitted on it with a fill, which the admin dismissed with a reason, and the market confirmed
- * at its deadline; and a PROVISIONAL market in the same theme, its deadline ahead, where A has a
- * fill and a pending 판정 이의 (#175: the submitter and the body — the links and the reason — are
- * A's and the operators' alone, the decider the operators' alone, #173 item 13); and one more
- * there whose v1 a 판정 정정 A registered replaced, another admin approving it (#176: v1's grounds,
- * the 정정 사유 and grounds of both versions public in the detail since #24, both approvals
- * and their identities still private); and 판정 지연 기록 A made (#142) — two on a CLOSED market past its scheduled
- * judgement, and on a PROVISIONAL one a waiting 판정 정정 holds past its deadline one made while it was
- * CLOSED and one on its version: the detail shows the current record's reason and next review time
- * and previous reasons and review times in judgingRecord (#24), never who recorded one, when
- * or its id (#173 item 13, decision 3); and on A's settling market a failed payout an operator
- * retried with a reason (#145): its attempts, stored error and the retry's reason are the
- * operators', the public detail saying `payoutDelayed` alone (ADR-0121). Then:
+ * number's entry on the 가입 허용 목록 (#330: the same hash and the entry's id), a re-grant (#74: its id,
+ * its request id and its amount, the six re-grant settings decided), password and session, a
+ * balance and a ledger memo, orders and the fill one of them got against another account's resting
+ * order, a position with its PnL, a payment, two watched markets (#89), a recorded search (#15),
+ * its visits of a market's detail on two Korean dates with the visit collection's start (#151), its
+ * consent records with the address and browser they came with, a nickname it gave up (#58), a post
+ * with an image on the market it trades (#46), comments under it (#48) and A's likes of both, made
+ * with the keyed hash of A's number (#49), a pinned notice whose operator — its writer, editor and
+ * pinner, and its image's uploader — is A, with an earlier version kept for operators, and a notice
+ * A wrote and never pinned, which is not public (#138), a 소개 and an interest category on A's public
+ * profile (#41), an operator's hiding of A's post with its reason (#50), a report A filed and a
+ * report another member filed on A's post (#50), a writing restriction A was given and an operator
+ * lifted, with the lift's reason (#185), an account restriction A was given and lifted, with the
+ * operators' memo on it (#139), two market proposals (#77): one 접수, one adopted into the open
+ * market every public call reads, with the operators' internal memo on it, and rule supplements of
+ * that market A asked for (#80): one approved, with its 정산 영향 검토 and the approver's reason, one an
+ * admin rejected with a reason, and one waiting; and a pause of that market A made for a basis
+ * change and an admin resumed (#114), with its note, review and the reason it was resumed for, and
+ * another market in the theme below A paused for an early result with its publication instant and
+ * an admin closed early (an early result's pause is not resumed, ADR-0223), with its note and the
+ * reason it was closed for; and a market judged at A's registration (#152): one VOID registration
+ * of A's an admin rejected, then a judgement on a fallback source another admin approved — its
+ * description, evidence links, collection instant, fallback reason, the approved grounds and
+ * publication public in the detail (#24), the approval reasons and identities still private, its
+ * version and dispute deadline public (#175) — a 판정 이의 A submitted on it with a fill, which the
+ * admin dismissed with a reason, and the market confirmed at its deadline; and a PROVISIONAL market
+ * in the same theme, its deadline ahead, where A has a fill and a pending 판정 이의 (#175: the
+ * submitter and the body — the links and the reason — are A's and the operators' alone, the decider
+ * the operators' alone, #173 item 13); and one more there whose v1 a 판정 정정 A registered replaced,
+ * another admin approving it (#176: v1's grounds, the 정정 사유 and grounds of both versions public in
+ * the detail, both approvals and their identities still private); and 판정 지연 기록 A made (#142) — two
+ * on a CLOSED market past its scheduled judgement, and on a PROVISIONAL one a waiting 판정 정정 holds
+ * past its deadline one made while it was CLOSED and one on its version: the detail shows the
+ * current record's reason and next review time and previous reasons and review times in
+ * judgingRecord (#24), never who recorded one, when or its id (#173 item 13, decision 3); and on
+ * A's settling market a failed payout an operator retried with a reason (#145): its attempts,
+ * stored error and the retry's reason are the operators', the public detail saying `payoutDelayed`
+ * alone (ADR-0121). Then:
  * - every registered public route (registry.ts) is called anonymously, as another account B and
  *   as A itself, and no answer may hold one of A's values or a field PRIVATE_DATA names, nor a
  *   field naming an excluded feature or keeping a probability — except that a route registered
@@ -50,7 +48,7 @@
  *   vacuous. Only the market detail may carry the explicit JUDGING_RECORD_LABELS allowlist
  *   (#24), never an operator identity, approval reason or dispute submission. Every public route
  *   about one market is called with the early-closed market too, whose detail alone may carry
- *   its publication instant;
+ *   its publication instant and its pause's note;
  * - every registered owner-only route is called as B, aimed at A wherever it takes an id or an
  *   account — in its path, its query (a page cursor made from A's row) or its body — and no
  *   answer may hold A's values; the same request as A shows them, so the check is not blind
@@ -91,7 +89,6 @@ import {
 import {
   closeMarketEarly,
   completeOnboarding,
-  createApprovalRequest,
   createCategory,
   createConsents,
   createCorrectedMarket,
@@ -103,14 +100,12 @@ import {
   createMarketLink,
   createMarketMakerAccount,
   createMarketNews,
-  createMarketPause,
   createComment,
   createCommentLike,
   createMedia,
   createModerationAction,
   createNotice,
   createOrder,
-  createPauseDecision,
   createPhoneVerification,
   createPost,
   createPostLike,
@@ -139,7 +134,6 @@ import {
   readVisits,
   resumeMarket,
   setReleaseSetting,
-  setVisitCollectionStart,
 } from '@buddha/db/test';
 import {
   CONSENT_ITEMS,
@@ -289,10 +283,10 @@ interface Fixture {
    */
   heldMarket: MarketRow;
   /**
-   * CLOSED early at A's request (#114), in `theme` too: A paused it for an early result, with the
+   * CLOSED early by A (#114), in `theme` too: A paused it for an early result, with the
    * instant the result was published — public in its detail (#24) and in no other answer, its
-   * card, the other routes about it and its room included — and another admin approved the 조기
-   * 마감 (an early result's pause is not resumed, ADR-0223).
+   * card, the other routes about it and its room included — and then closed it early (an early
+   * result's pause is not resumed, ADR-0223).
    */
   earlyClosedMarket: MarketRow;
   /** The current records' public reason and next review time, by market. */
@@ -555,6 +549,8 @@ const PERSON_LABELS: readonly string[] = ['nickname', 'public id', 'profile imag
 /** #24 / ADR-0107: only the market detail publishes these approved, anonymous records. */
 const JUDGING_RECORD_LABELS: readonly string[] = [
   'result published at',
+  'pause note',
+  'early result pause note',
   'judgement description',
   'judgement evidence link',
   'judgement fallback reason',
@@ -639,18 +635,11 @@ const NEVER_SHOWN: readonly string[] = [
   // A reads the end as it stands, that it was lifted early or shortened and the end it was given
   // (owner decision 2026-10-23 answer 4), nothing of who changed it or why (ADR-0082).
   'lift reason',
-  // #139: who approved A's account restriction and its lift and why, why it was lifted, and a
-  // request to restrict A that no admin approved yet — the operators' record; A reads the
-  // restriction, its reason, its end and that it was lifted, never who asked or approved (#139
-  // «건 운영자는 보이지 않는다»), and nothing that is not in force (ADR-0085).
-  'approver id',
-  'approval reason',
+  // #139: why A's account restriction was lifted and the operators' memo on it (owner decision
+  // 2026-10-23: never the member's) — A reads the restriction, its reason, its end and that it was
+  // lifted, never who did it (#139 «건 운영자는 보이지 않는다», ADR-0085).
   'account lift reason',
-  'pending restriction request',
-  // The operators' memo on a request to restrict A (owner decision 2026-10-23: never the
-  // member's), and a request to restrict A its operator retracted: neither is ever A's to read.
   'account restriction memo',
-  'retracted restriction request',
   // #77: the operators' internal memo is theirs alone — the proposer's own answers included.
   'proposal internal memo',
   // #80: a rule supplement's 정산 영향 검토 is the operators' record; the public history of the
@@ -814,7 +803,7 @@ const OWNER_CASES: Readonly<Record<string, OwnerCase>> = {
     status: 200,
     own: ['traded order id'],
   },
-  // The correction controller suite also seeds real two-person corrections and checks both the
+  // The correction controller suite also seeds real corrections and checks both the
   // positive own history and the other member's empty page, including private reason sentinels.
   'GET /me/reconciliation-corrections': {
     query: { cursor: (fixture) => fixture.cursors.payments, limit: LIMIT },
@@ -1125,11 +1114,10 @@ const OWNER_CASES: Readonly<Record<string, OwnerCase>> = {
     query: { cursor: (fixture) => fixture.cursors.actions, limit: LIMIT },
     status: 200,
     // #185: a writing restriction's explanation too — never the reason an operator lifted it for.
-    // #139: an account restriction's explanation — never who approved it, nor why it was lifted.
+    // #139: an account restriction's explanation — never the operators' memo, nor why it was lifted.
     own: ['moderation note', 'restriction note', 'account restriction note'],
   },
-  // B's restrictions now (#185, #139): B has none — A's (lifted) never answer for B, nor the
-  // request to restrict A that waits for its approval.
+  // B's restrictions now (#185, #139): B has none — A's (lifted) never answer for B.
   'GET /me/moderation/restriction': {
     status: 200,
   },
@@ -1602,9 +1590,9 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     // ledger shows its own +amount and nothing of A's — no account id, no counterparty), and an
     // order's lock, available → locked within the total and no event (ADR-0107 결정 2 #73 1항).
     const paidToB = 1_234n;
-    // The fill the payment records (#119: a TRADE_FILL names its fill row, migration 0062): A's
-    // buy of 617 YES at 2 from B's resting sell, on a closed market of its own — so the public
-    // fills of `market` stay the one below.
+    // The fill the payment records (#119: a TRADE_FILL names its fill row,
+    // `ledger_entries_fill_binding`): A's buy of 617 YES at 2 from B's resting sell, on a closed
+    // market of its own — so the public fills of `market` stay the one below.
     const tradedMarket = await createMarket(t.db, { status: 'closed', createdBy: admin.id });
     const { fill: trade } = await createFillRecord(t.db, {
       marketId: tradedMarket.id,
@@ -1614,6 +1602,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       kind: 'trade',
       priceCoin: 2,
       qty: 617,
+      realization: { realizedPnlCoin: 0n },
     });
     const fillId = String(trade.id);
     // A's re-grant (#74, ADR-0155), as `applyRegrant` records it: its REGRANT mint and its row,
@@ -1696,70 +1685,36 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       reason: pendingSupplement.reason,
       settlementImpact: pendingSupplement.impact,
     });
-    // Then it was paused twice and resumed (#114), A the pausing admin and the one who asked each
-    // time — A holds no admin role; the records are written as the routes write them: both for a
-    // basis change — the first reviewed 판정 가능, the second's early close A asked for reviewed
-    // 판정 불가 and the admin rejected before a resume reviewed 판정 가능. Not an early result: its
-    // pause closes early alone since ADR-0223, and this market stays open for later tests (the
-    // early result's pause is another market's, below). These legacy pause notes were entered as
-    // admin-only and remain private. The completed review is public in #24; requests and
-    // decisions' reasons and all identities stay private.
+    // Then A paused it — A holds no admin role; the records are written as the routes write them —
+    // for a basis change, and the admin resumed it (#114), reviewed 판정 가능. Not an early result: its
+    // pause closes early alone (ADR-0223), and this market stays open for later tests (the early
+    // result's pause is another market's, below). The pause's note and its review are public in
+    // #24; the reason it was ended for and all identities stay private.
     const pauseText = {
-      note: `leak-pause-note-${tag}`,
-      secondNote: `leak-second-pause-note-${tag}`,
+      note: `작업 중단 공개 안내 ${tag}`,
       resumeReason: `leak-resume-reason-${tag}`,
-      resumeApproval: `leak-resume-approval-${tag}`,
-      rejectedReason: `leak-rejected-pause-decision-${tag}`,
-      rejection: `leak-pause-decision-rejection-${tag}`,
-      secondResumeReason: `leak-second-resume-reason-${tag}`,
-      earlyResultNote: `leak-early-result-pause-note-${tag}`,
+      earlyResultNote: `조기 결과 공개 안내 ${tag}`,
       earlyCloseReason: `leak-early-close-reason-${tag}`,
-      earlyCloseApproval: `leak-early-close-approval-${tag}`,
     };
     await resumeMarket(t.db, market.id, {
-      requestedBy: a.id,
-      approvedBy: admin.id,
+      by: admin.id,
       reviewResult: 'judgeable',
       reason: pauseText.resumeReason,
-      approvalReason: pauseText.resumeApproval,
       pause: { reason: 'basis_change', note: pauseText.note, by: a.id },
     });
-    await createMarketPause(t.db, {
-      marketId: market.id,
-      reason: 'basis_change',
-      note: pauseText.secondNote,
-      by: a.id,
-    });
-    await createPauseDecision(t.db, {
-      marketId: market.id,
-      path: 'early_close',
-      reviewResult: 'not_judgeable',
-      by: a.id,
-      reason: pauseText.rejectedReason,
-      rejected: { by: admin.id, reason: pauseText.rejection },
-    });
-    await resumeMarket(t.db, market.id, {
-      requestedBy: a.id,
-      approvedBy: admin.id,
-      reviewResult: 'judgeable',
-      reason: pauseText.secondResumeReason,
-    });
     // Another market A paused for an early result, which closes early alone (ADR-0223, the
-    // owner's answer of 2026-12-12 '코드에서 막기'): another admin approved the 조기 마감 A asked
-    // for. Its publication instant is public in its detail (#24) and nowhere else — the theme's
+    // owner's answer of 2026-12-12 '코드에서 막기'), and the admin closed early. Its publication instant and
+    // its note are public in its detail (#24) and nowhere else — the theme's
     // cards hold it (below), every other public route about one market is called with it too, and
-    // the market room publishes its status; the note, entered as admin-only, and the request's and
-    // approval's reasons stay private. Hours before the pause, at an odd millisecond no other
-    // instant of an answer holds.
+    // the market room publishes its status; the reason it was closed for stays private. Hours
+    // before the pause, at an odd millisecond no other instant of an answer holds.
     const resultPublishedAt = new Date(Date.now() - 3 * 60 * 60 * 1000 - 777);
     const { market: earlyClosed } = await closeMarketEarly(
       t.db,
       (await createMarket(t.db, { createdBy: admin.id })).id,
       {
-        requestedBy: a.id,
-        approvedBy: admin.id,
+        by: admin.id,
         reason: pauseText.earlyCloseReason,
-        approvalReason: pauseText.earlyCloseApproval,
         pause: {
           reason: 'early_result',
           note: pauseText.earlyResultNote,
@@ -1917,10 +1872,8 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       priceAlert: true,
     });
 
-    // 관련 시장 (#65): A's market linked by the admin to another open market, so `GET
-    // /markets/:id/related` answers an item rather than an empty page — its field names are then
-    // checked like every public answer's, and its values against A's. Not linked to the watched
-    // market: a closed one would be listed, and its id is A's sentinel.
+    // 관련 시장 (#65): A's market linked by the admin to another open market. The market has a
+    // public theme below, whose markets its suggestions are, so the link shows nowhere in public.
     const related = await createMarket(t.db, { createdBy: admin.id });
     await createMarketLink(t.db, {
       marketId: market.id,
@@ -2060,42 +2013,24 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       createdAt: liftedAt,
     });
     // An account restriction A was given before that (#139, ADR-0085) — 7 days, lifted early two
-    // days in — each step asked for by the admin and approved by another (ADR-0056 1-7), with the
-    // explanation A reads on MY's record of actions: A's alone, never anywhere public (#37-8). Who
-    // approved, why, and why it was lifted are the operators' record only, A's own answers
-    // included (`NEVER_SHOWN`); so is a request to restrict A again, pending — not in force — with
-    // the operators' memo on it (owner decision 2026-10-23), and one its operator retracted.
-    const { user: approver } = await createUser(t.db, { role: 'admin' });
-    const approvalReason = `leak-approval-reason-${tag}`;
+    // days in — with the explanation A reads on MY's record of actions: A's alone, never anywhere
+    // public (#37-8). Why it was lifted and the operators' memo on it are the operators' record
+    // only, A's own answers included (`NEVER_SHOWN`).
     const accountNote = `leak-account-restriction-note-${tag}`;
+    const accountMemo = `leak-account-restriction-memo-${tag}`;
     const accountAt = new Date(hiding.createdAt.getTime() - 5 * 24 * 60 * 60 * 1_000);
     const accountLiftedAt = new Date(accountAt.getTime() + 2 * 24 * 60 * 60 * 1_000);
     const accountRestriction = await createModerationAction(t.db, {
       userId: a.id,
       createdBy: admin.id,
-      approvedBy: approver.id,
       type: 'account_restriction',
       reason: 'multi_account',
       note: accountNote,
+      memo: accountMemo,
       createdAt: accountAt,
       endsAt: accountLiftedAt,
     });
     const accountLiftReason = `leak-account-lift-reason-${tag}`;
-    const accountLift = await createApprovalRequest(t.db, {
-      kind: 'account_restriction_lift',
-      targetType: 'moderation_action',
-      targetId: accountRestriction.id,
-      payload: { userId: a.id, actionId: accountRestriction.id },
-      requestedBy: admin.id,
-      reason: accountLiftReason,
-      requestedAt: new Date(accountLiftedAt.getTime() - 60_000),
-      decision: {
-        status: 'approved',
-        by: approver.id,
-        reason: approvalReason,
-        at: accountLiftedAt,
-      },
-    });
     await t.db.insert(schema.restrictionEndChanges).values({
       actionId: accountRestriction.id,
       kind: 'lift',
@@ -2104,41 +2039,6 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       reason: accountLiftReason,
       createdBy: admin.id,
       createdAt: accountLiftedAt,
-      approvalId: accountLift.id,
-    });
-    const pendingRestriction = `leak-pending-restriction-${tag}`;
-    const accountMemo = `leak-account-restriction-memo-${tag}`;
-    await createApprovalRequest(t.db, {
-      kind: 'account_restriction',
-      targetType: 'user',
-      targetId: a.id,
-      payload: {
-        userId: a.id,
-        reason: 'spam',
-        note: pendingRestriction,
-        days: 7,
-        subject: null,
-        memo: accountMemo,
-      },
-      requestedBy: admin.id,
-      reason: pendingRestriction,
-    });
-    const retractedRestriction = `leak-retracted-restriction-${tag}`;
-    await createApprovalRequest(t.db, {
-      kind: 'account_restriction',
-      targetType: 'user',
-      targetId: a.id,
-      payload: {
-        userId: a.id,
-        reason: 'spam',
-        note: retractedRestriction,
-        days: 3,
-        subject: null,
-        memo: null,
-      },
-      requestedBy: admin.id,
-      reason: retractedRestriction,
-      retracted: {},
     });
     // A report A filed on another member's profile (#50), with A's description: A's own record,
     // nobody else's. And a report the admin filed on A's post, pending: nobody but operators reads
@@ -2414,11 +2314,9 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     const search = await createSearch(t.db, { userId: a.id, query: searchTerm });
 
     // A's visits (#151, ADR-0170): a closed market's detail opened by A on two Korean dates long
-    // past, through the table owner (buddha_app writes no date), and the collection's start. A
-    // public or owner answer listing what A opened, or when, would carry the market's id or slug
-    // or a date.
+    // past, through the table owner (buddha_app writes no date). A public or owner answer listing
+    // what A opened, or when, would carry the market's id or slug or a date.
     const visited = await createMarket(t.db, { createdBy: admin.id, status: 'closed' });
-    await setVisitCollectionStart(t.asOwner, new Date('2019-03-10T15:00:00.000Z'));
     for (const date of VISIT_DATES) {
       await createVisit(t.asOwner, { userId: a.id, marketId: visited.id, date });
     }
@@ -2581,8 +2479,6 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         text('restriction note', restrictionNote),
         text('lift reason', liftReason),
         text('account restriction note', accountNote),
-        text('approver id', approver.id),
-        text('approval reason', approvalReason),
         text('supplement settlement impact', supplementImpact),
         text('supplement approval reason', supplementApproval),
         text('supplement reject reason', supplementRejection),
@@ -2593,17 +2489,10 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         text('pending supplement reason', pendingSupplement.reason),
         text('pending supplement impact', pendingSupplement.impact),
         text('pause note', pauseText.note),
-        text('second pause note', pauseText.secondNote),
-        text('resume request reason', pauseText.resumeReason),
-        text('resume approval reason', pauseText.resumeApproval),
-        text('rejected pause decision reason', pauseText.rejectedReason),
-        text('pause decision rejection', pauseText.rejection),
-        text('second resume request reason', pauseText.secondResumeReason),
+        text('resume reason', pauseText.resumeReason),
         text('result published at', resultPublishedAt.toISOString()),
         text('early result pause note', pauseText.earlyResultNote),
-        text('early close request reason', pauseText.earlyCloseReason),
-        text('early close approval reason', pauseText.earlyCloseApproval),
-        text('pause review result', 'not_judgeable'),
+        text('early close reason', pauseText.earlyCloseReason),
         text('judgement description', judgementText.description),
         text('judgement evidence link', judgementText.link),
         text('judgement fallback reason', judgementText.fallbackReason),
@@ -2641,9 +2530,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         text('rejected judgement void reason', judgementText.rejectedVoidReason),
         text('judgement rejection', judgementText.rejection),
         text('account lift reason', accountLiftReason),
-        text('pending restriction request', pendingRestriction),
         text('account restriction memo', accountMemo),
-        text('retracted restriction request', retractedRestriction),
         text('report description', reportText),
         text('report on A', reportOnA),
         text('moderator id', admin.id),
@@ -3115,7 +3002,6 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         'GET /markets/:id/fills',
         'GET /markets/:id/news',
         'GET /markets/:id/posts',
-        'GET /markets/:id/related',
         'GET /markets/:id/suggestions',
         'GET /markets/:id/themes',
         'GET /markets/:id/ticks',
@@ -3311,8 +3197,6 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       [2, ['description']],
       [1, []],
     ]);
-    const related = parse(bodies.get('GET /markets/:id/related')!) as { data: { id: string }[] };
-    expect(related.data.map((row) => row.id)).toEqual([f.relatedMarket.id]);
     const suggested = parse(bodies.get('GET /markets/:id/suggestions')!) as {
       data: { items: { id: string }[] };
     };
@@ -3411,9 +3295,8 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       });
     }
     // The early-closed market's card is a closed market's, without its pause — the check above
-    // found its publication instant in no card — while its detail carried that pause with the
-    // instant (#24), so the allowance for it is not vacuous — the note, entered as admin-only,
-    // not (null).
+    // found its publication instant and its note in no card — while its detail carried that pause
+    // with both (#24), so the allowance for them is not vacuous.
     const earlyClosedCard = themeCards.find((row) => row.id === f.earlyClosedMarket.id);
     expect(earlyClosedCard).toMatchObject({ status: 'closed' });
     expect(earlyClosedCard).not.toHaveProperty('judgingRecord');
@@ -3425,7 +3308,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
           pauses: [
             {
               reason: 'early_result',
-              note: null,
+              note: f.sentinels.find((s) => s.label === 'early result pause note')!.value,
               resultPublishedAt: f.sentinels.find((s) => s.label === 'result published at')!.value,
               reviewResult: null,
               endKind: 'early_closed',

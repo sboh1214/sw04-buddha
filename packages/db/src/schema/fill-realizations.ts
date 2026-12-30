@@ -9,10 +9,10 @@ import { fills } from './fills.js';
  * so the fill is the key (1:0..1) and names the owner; there is no `user_id` here. No row means
  * 'not recorded' — a pair mint, a buy, a 운영 마켓메이커 seller (its pair burns change cost and
  * realised P&L without a fill) — and a row never carries NULL. `fills` itself cannot take the
- * columns: `fills_keep_record` refuses UPDATE, so filling old rows would rewrite them.
- * Migration 0076 binds a row to its fill at INSERT (a `trade` fill, `proceeds_coin` =
- * `amount_coin − fee_coin`, a `member` seller) and refuses UPDATE and DELETE
- * (`fill_realizations_keep_record`); it also backfills the fills that came before it.
+ * columns: `fills_keep_record` refuses UPDATE.
+ * `fill_realizations_check` binds a row to its fill at INSERT (a `trade` fill, `proceeds_coin` =
+ * `amount_coin − fee_coin`, a `member` seller); `fill_realizations_keep_record` refuses UPDATE
+ * and DELETE.
  */
 export const fillRealizations = pgTable(
   'fill_realizations',

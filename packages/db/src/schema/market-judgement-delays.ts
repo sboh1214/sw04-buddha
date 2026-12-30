@@ -56,8 +56,8 @@ const REVIEW_MAX_SQL = sql.raw(`interval '${String(JUDGEMENT_DELAY_REVIEW_MAX_HO
  * The newest is the greatest `event_id`: a bigserial drawn under the market lock, so the commit
  * order of a market's records. No edit and no withdrawal (owner answer (4)): a change is a new
  * record, the earlier ones its history. Permanent facts (N04 §5): no retention; buddha_app may
- * INSERT and SELECT only, and a trigger refuses an UPDATE or a DELETE whoever writes (migration
- * 0058). The market, the event and the account RESTRICT.
+ * INSERT and SELECT only, and a trigger refuses an UPDATE or a DELETE whoever writes. The market,
+ * the event and the account RESTRICT.
  */
 export const marketJudgementDelays = pgTable(
   'market_judgement_delays',

@@ -93,7 +93,7 @@ function toAdminPayment(row: AdminPaymentRow): AdminPayment {
   };
 }
 
-/** Admin reads (PLAN 7.3, 12; M2). The balance adjustment went with #116 (ADR-0109). */
+/** Admin reads (PLAN 7.3, 12; M2). */
 @Injectable()
 export class AdminService {
   constructor(@Inject(DB) private readonly db: Db) {}

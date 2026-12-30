@@ -7,7 +7,6 @@ import {
   AUTH_USER_NAME,
   AUTO_NICKNAME_PATTERN,
   CATEGORY_SLUGS,
-  LEGACY_CATEGORY_SLUGS,
   AUTOMATION_ACCOUNT_EMAIL,
   MARKET_MAKER_ACCOUNT_EMAIL,
   NO_EMAIL_DOMAIN,
@@ -37,7 +36,6 @@ import {
   phoneVerifications,
   orders,
   positions,
-  priceTicks,
   profiles,
   releaseSettings,
   session,
@@ -52,19 +50,19 @@ import {
   seedScheduledOpenAt,
 } from './seed-markets.js';
 import { SEED_DISPLAY_MARKETS } from './seed-display-markets.js';
-import { SEED_DRAFT_PAYLOAD } from './seed-scheduled.js';
 import { SUGGESTED_SOURCES } from './seed-sources.js';
+import { SEED_DRAFT_PAYLOAD } from './seed-drafts.js';
 import { lockSeed } from './seed-writes.js';
 import {
   createCategory,
   createMarket,
   createMarketPause,
   createOpenedMarket,
-  createSeedScheduledMarket,
+  createScheduledMarket,
   createUser,
+  giveFixtureLiquidity,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, testDbUrls, type TestDb } from './test/harness.js';
-import { insertLegacyCategoryTree } from './test/legacy-categories.js';
 import { balanceOf, ledgerOf, mintTestPairs } from './test/ledger.js';
 import { openOrderIntake, placeTestOrder } from './test/orders.js';
 
@@ -77,20 +75,14 @@ import { openOrderIntake, placeTestOrder } from './test/orders.js';
 const packageRoot = fileURLToPath(new URL('..', import.meta.url));
 const ADMIN_EMAIL = 'seed-admin@test.local';
 const ADMIN_PASSWORD = 'seed-admin-1234';
-const SECOND_EMAIL = 'seed-admin-2@test.local';
-const SECOND_PASSWORD = 'seed-admin-5678';
 
 interface SeedOptions {
   admin?: boolean;
-  /** SEED_SECOND_ADMIN_* as well (default), like CI and the e2e runner. */
-  second?: boolean;
   /** SEED_ADMIN_* exactly as given, in place of `admin`'s. */
-  firstEnv?: { email: string; password: string };
-  /** SEED_SECOND_ADMIN_* exactly as given, in place of `second`. */
-  secondEnv?: { email: string; password: string };
+  adminEnv?: { email: string; password: string };
   clockShiftMs?: number;
   /**
-   * Run the display list step too (ADR-0210, ADR-0211; drafts since ADR-0227), as every deploy,
+   * Run the display list step too (ADR-0210, ADR-0211, ADR-0227), as every deploy,
    * reset and CI run does. Default false: every other case here pins the drafts as `seedMarkets`
    * leaves them, so the child gets SEED_TEST_SKIP_DISPLAY_MARKETS=1.
    */
@@ -112,11 +104,8 @@ function seedSpawnOptions(options: SeedOptions = {}) {
   // .env sets them, so a deleted variable would come back from the file. An empty value is
   // what a deploy without that admin configured looks like to the seed (`if (email && ...)`).
   const admin = options.admin ?? true;
-  const second = admin && (options.second ?? true);
-  env.SEED_ADMIN_EMAIL = options.firstEnv?.email ?? (admin ? ADMIN_EMAIL : '');
-  env.SEED_ADMIN_PASSWORD = options.firstEnv?.password ?? (admin ? ADMIN_PASSWORD : '');
-  env.SEED_SECOND_ADMIN_EMAIL = options.secondEnv?.email ?? (second ? SECOND_EMAIL : '');
-  env.SEED_SECOND_ADMIN_PASSWORD = options.secondEnv?.password ?? (second ? SECOND_PASSWORD : '');
+  env.SEED_ADMIN_EMAIL = options.adminEnv?.email ?? (admin ? ADMIN_EMAIL : '');
+  env.SEED_ADMIN_PASSWORD = options.adminEnv?.password ?? (admin ? ADMIN_PASSWORD : '');
   return {
     cwd: packageRoot,
     encoding: 'utf8' as const,
@@ -159,12 +148,9 @@ ${result.stderr}`);
 }
 
 /**
- * M3 design 2 / PLAN 13 M3: 12 markets, 2-3 per top-level category — plus the two the second
- * level added (주택, 일자리), so 14, all drafts since #125 — then ADR-0209's Korean markets. Keyed
- * by the category each is filed under since ADR-0231 (N07 §2.1's five, which have no
- * sub-category), each list in the legacy sub-categories' order of the comments (the legacy tree,
- * LEGACY_SUBCATEGORY_SLUGS, the deployed site's until its reset). ADR-0209's six 스포츠 markets
- * are gone (M15-D1); 날씨's nine are under 사회·교육 with the tag 날씨 (WEATHER_MARKETS).
+ * The seed's markets, all drafts, keyed by the category each is filed under (N07 §2.1's five,
+ * which have no sub-category), each list in the topics' order of the comments. The nine weather
+ * ones are under 사회·교육 with the tag 날씨 (WEATHER_MARKETS).
  */
 const EXPECTED_MARKETS: Record<string, string[]> = {
   economy: [
@@ -194,7 +180,7 @@ const EXPECTED_MARKETS: Record<string, string[]> = {
     'seoul-fine-dust-emergency-by-jan-2027',
   ],
   tech: [
-    // devices, semiconductors, ai, and 엔터테인먼트's games (N07 §2.1 '게임·기기 출시')
+    // devices, semiconductors, ai, games (N07 §2.1 '게임·기기 출시')
     'korea-telco-6g-trial-2026',
     'samsung-trifold-korea-launch-2026',
     'msit-5g-average-download-1000mbps-2026',
@@ -233,7 +219,7 @@ const EXPECTED_MARKETS: Record<string, string[]> = {
   ],
 };
 
-/** The seed markets under 사회·교육: the legacy 날씨 subtree's, each tagged 날씨 (ADR-0231). */
+/** The seed markets under 사회·교육, each tagged 날씨 (ADR-0231). */
 const WEATHER_MARKETS = new Set(EXPECTED_MARKETS.society);
 
 const SEED_MARKET_COUNT = 49;
@@ -397,43 +383,25 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
     });
   }
 
-  it('creates two verified admins with credentials and records each grant (#171)', async () => {
+  it('creates one verified admin with a credential and records the grant (#171)', async () => {
     runSeed();
-    const first = await adminState();
-    const second = await adminState(SECOND_EMAIL);
+    const admin = await adminState();
     // The trigger's auto nickname, kept: 관리자 is a reserved word the admin could not confirm at
     // its onboarding's nickname step (오너 결정 2026-10-19 (2차) 2). No name, no photo (3).
-    for (const admin of [first, second]) {
-      expect(admin).toMatchObject({
-        emailVerified: true,
-        role: 'admin',
-        name: AUTH_USER_NAME,
-        image: null,
-      });
-      expect(admin.nickname).toMatch(AUTO_NICKNAME_PATTERN);
-    }
-    expect(first.password).toBeTruthy();
-    expect(second.password).toBeTruthy();
-    // Each bootstrap admin records its own grant, the second strictly after the first.
-    const records = await roleRecords();
-    expect(records).toEqual([
+    expect(admin).toMatchObject({
+      emailVerified: true,
+      role: 'admin',
+      name: AUTH_USER_NAME,
+      image: null,
+    });
+    expect(admin.nickname).toMatch(AUTO_NICKNAME_PATTERN);
+    expect(admin.password).toBeTruthy();
+    expect(await roleRecords()).toEqual([
       expect.objectContaining({
         type: 'admin_grant',
-        adminId: first.id,
+        adminId: admin.id,
         targetType: 'user',
-        targetId: first.id,
-        payload: {
-          reason: SEED_ADMIN_GRANT_REASON,
-          tradeEffects: { filledMarketCount: 0, cancelledOrderCount: 0, heldOrderCount: 0 },
-          cancelledOrderIds: [],
-          heldOrderIds: [],
-        },
-      }),
-      expect.objectContaining({
-        type: 'admin_grant',
-        adminId: second.id,
-        targetType: 'user',
-        targetId: second.id,
+        targetId: admin.id,
         payload: {
           reason: SEED_ADMIN_GRANT_REASON,
           tradeEffects: { filledMarketCount: 0, cancelledOrderCount: 0, heldOrderCount: 0 },
@@ -442,8 +410,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         },
       }),
     ]);
-    expect(records[1]!.createdAt.getTime()).toBeGreaterThan(records[0]!.createdAt.getTime());
-    // Not verified: the bootstrap admins verify at their first sign-in like every account
+    // Not verified: the bootstrap admin verifies at the first sign-in like every account
     // (ADR-0069 decision 4, #58; ADR-0070).
     expect(await t.db.select().from(phoneVerifications)).toEqual([]);
     // The 운영 마켓메이커 account, made once (ADR-0107 결정 2 #73 11항): its type, an address no
@@ -469,14 +436,6 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
     expect(await t.db.select().from(ledgerEntries)).toEqual([]);
   });
 
-  it('creates one admin when no second is configured', async () => {
-    const output = runSeed({ second: false });
-    expect(output).toContain('one admin only');
-    expect(await adminState()).toMatchObject({ role: 'admin' });
-    expect(await t.db.select().from(user).where(eq(user.email, SECOND_EMAIL))).toEqual([]);
-    expect(await roleRecords()).toHaveLength(1);
-  });
-
   /** Nothing at all is seeded: the checks run before the first write. */
   async function expectNothingSeeded() {
     expect(await t.db.select().from(user)).toEqual([]);
@@ -486,70 +445,36 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
 
   // One case per spawn: each start of the seed CLI takes several seconds on a CI runner, and
   // the 30 s test budget (vitest.config.ts) is for up to two of them.
-  it.each([
-    { email: SECOND_EMAIL, password: '' },
-    { email: '', password: SECOND_PASSWORD },
-    { email: '  ', password: SECOND_PASSWORD },
-    { email: SECOND_EMAIL, password: ' \t ' },
-  ])(
-    'fails before seeding anything when only one of SEED_SECOND_ADMIN_* is set (#171): %j',
-    async (secondEnv) => {
-      // Someone meant a second admin: seeding one only would leave no two-person approval, and
-      // say so in a log line at best. Whitespace alone is empty, as terraform's validation has it.
-      const result = spawnSync(process.execPath, seedArgs(), seedSpawnOptions({ secondEnv }));
-      expect(result.status, JSON.stringify(secondEnv)).toBe(1);
-      expect(result.stderr).toContain(
-        'set both SEED_SECOND_ADMIN_EMAIL and SEED_SECOND_ADMIN_PASSWORD, or neither',
-      );
-      await expectNothingSeeded();
-    },
-  );
-
   it.each<[string, SeedOptions, string]>([
-    // The first pair is both or neither as well: one alone is an admin someone meant.
+    // Both or neither: one alone is an admin someone meant.
     [
       'an admin email without a password',
-      { firstEnv: { email: ADMIN_EMAIL, password: '' }, second: false },
+      { adminEnv: { email: ADMIN_EMAIL, password: '' } },
       'SEED_ADMIN_PASSWORD is empty: set both SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD, or neither',
     ],
     [
       'a blank admin email',
-      { firstEnv: { email: ' ', password: ADMIN_PASSWORD } },
+      { adminEnv: { email: ' ', password: ADMIN_PASSWORD } },
       'SEED_ADMIN_EMAIL is empty: set both SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD, or neither',
     ],
     [
       'a blank admin password',
-      { firstEnv: { email: ADMIN_EMAIL, password: '\t' } },
+      { adminEnv: { email: ADMIN_EMAIL, password: '\t' } },
       'SEED_ADMIN_PASSWORD is empty: set both SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD, or neither',
     ],
-    // A complete second with no first: no admin would be seeded, the second skipped.
     [
-      'a second admin without a first',
-      {
-        firstEnv: { email: '', password: '' },
-        secondEnv: { email: SECOND_EMAIL, password: SECOND_PASSWORD },
-      },
-      'SEED_SECOND_ADMIN_* is set but SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD are not',
-    ],
-    // The same account twice, as better-auth compares addresses.
-    [
-      'the same account twice',
-      { secondEnv: { email: ` ${ADMIN_EMAIL.toUpperCase()}`, password: SECOND_PASSWORD } },
-      'SEED_SECOND_ADMIN_EMAIL must differ from SEED_ADMIN_EMAIL',
-    ],
-    [
-      'a short second password',
-      { secondEnv: { email: SECOND_EMAIL, password: 'short' } },
-      'SEED_SECOND_ADMIN_PASSWORD must be 8-128 characters',
+      'a short password',
+      { adminEnv: { email: ADMIN_EMAIL, password: 'short' } },
+      'SEED_ADMIN_PASSWORD must be 8-128 characters',
     ],
     // An address that signs in nowhere — the 운영 마켓메이커's among them, never an admin (#115).
     [
       'the 운영 마켓메이커’s address as an admin',
-      { firstEnv: { email: MARKET_MAKER_ACCOUNT_EMAIL, password: ADMIN_PASSWORD }, second: false },
+      { adminEnv: { email: MARKET_MAKER_ACCOUNT_EMAIL, password: ADMIN_PASSWORD } },
       `SEED_ADMIN_EMAIL must be an address mail reaches, not one on ${NO_EMAIL_DOMAIN}`,
     ],
   ])(
-    'fails before seeding anything on any other admin setting it cannot seed as given (#171): %s',
+    'fails before seeding anything on any admin setting it cannot seed as given (#171): %s',
     async (_, options, message) => {
       const result = spawnSync(process.execPath, seedArgs(), seedSpawnOptions(options));
       expect({ options, status: result.status }).toEqual({ options, status: 1 });
@@ -565,23 +490,19 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
     const output = runSeed();
     expect(output).toContain('nobody created or promoted');
     expect(output).toContain('markets skipped');
-    expect(
-      await t.db
-        .select()
-        .from(user)
-        .where(inArray(user.email, [ADMIN_EMAIL, SECOND_EMAIL])),
-    ).toEqual([]);
+    expect(await t.db.select().from(user).where(eq(user.email, ADMIN_EMAIL))).toEqual([]);
     expect(await roleRecords()).toEqual([]);
     expect(await t.db.select().from(markets)).toEqual([]);
   });
 
-  it('adds no second admin to an existing one: a later SEED_SECOND_ADMIN_* creates nobody', async () => {
-    // The second is then granted on the admin screen instead.
-    expect(runSeed({ second: false })).toContain('[db:seed] market maker account: created');
+  it('adds no admin to an existing one: a later SEED_ADMIN_* of another address creates nobody', async () => {
+    // Another admin is granted on the admin screen instead.
+    const other = { email: 'seed-admin-2@test.local', password: ADMIN_PASSWORD };
+    expect(runSeed()).toContain('[db:seed] market maker account: created');
     const { row: marketMaker } = await marketMakerState();
     const authors = await t.db.select().from(user).where(eq(user.email, AUTOMATION_ACCOUNT_EMAIL));
     expect(authors).toHaveLength(1);
-    const output = runSeed();
+    const output = runSeed({ adminEnv: other });
     expect(output).toContain('nobody created or promoted');
     // The 운영 마켓메이커 account too is made once and kept (시드가 없을 때만 만든다, #115).
     expect(output).toContain('[db:seed] market maker account: exists');
@@ -589,39 +510,36 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
     expect(await t.db.select().from(user).where(eq(user.email, AUTOMATION_ACCOUNT_EMAIL))).toEqual(
       authors,
     );
-    expect(await t.db.select().from(user).where(eq(user.email, SECOND_EMAIL))).toEqual([]);
+    expect(await t.db.select().from(user).where(eq(user.email, other.email))).toEqual([]);
     expect(await roleRecords()).toHaveLength(1);
   });
 
   it('never promotes a revoked seed admin again (#171)', async () => {
     runSeed();
     const first = await adminState();
-    const second = await adminState(SECOND_EMAIL);
-    // A third admin, so the revoke below is one the admin screen allows (two remain).
-    await createUser(t.db, { role: 'admin' });
-    await revoke(first.id, second.id);
+    // Another admin, so the revoke below is one the admin screen allows (one remains).
+    const other = await createUser(t.db, { role: 'admin' });
+    await revoke(first.id, other.user.id);
     const before = await roleRecords();
 
     const output = runSeed();
     expect(output).toContain('nobody created or promoted');
     expect(await adminState()).toMatchObject({ role: 'user' });
     expect(await roleRecords()).toEqual(before);
-    // The markets name the first admin as their creator, and it no longer holds the role.
+    // The markets name the seed admin as their creator, and it no longer holds the role.
     expect(output).toContain('markets skipped');
   });
 
   it('never promotes a revoked account, even when no admin is left', async () => {
-    // Not reachable through the admin screen (a revoke leaves two admins), but the rule is the
+    // Not reachable through the admin screen (a revoke leaves an admin), but the rule is the
     // seed's own: an account that lost the role does not get it back from a deploy.
-    runSeed({ second: false });
+    runSeed();
     const first = await adminState();
     await revoke(first.id, first.id);
 
     const { stdout, stderr } = runSeedIo();
     expect(stderr).toContain('revoked once, not promoted again');
     expect(await adminState()).toMatchObject({ role: 'user' });
-    // The second still bootstraps: it never held the role.
-    expect(await adminState(SECOND_EMAIL)).toMatchObject({ role: 'admin' });
     expect(stdout).toContain('markets skipped');
   });
 
@@ -693,7 +611,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
     });
   });
 
-  it('gives the admin no Coin at sign-up, like every account (migration 0031, #70)', async () => {
+  it('gives the admin no Coin at sign-up, like every account (#70)', async () => {
     // The admin is a `user` row like any other, and creating one grants nothing: a zero balance
     // and no ledger entry. Its start Coin comes like everyone's (ADR-0069 decision 4 #70: an
     // operator account gets it under the same conditions), once it verifies its number and
@@ -728,9 +646,23 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
     for (const pack of seeded) expect(pack.isActive).toBe(false);
   });
 
-  it('writes no release setting value: every item starts undecided (#170)', async () => {
+  it('inserts the suggested sources turned off with no address, and leaves them alone afterwards', async () => {
+    const { stdout } = runSeedIo();
+    const rows = await t.db.select().from(allowedSources).orderBy(asc(allowedSources.id));
+    expect(stdout).toContain(
+      `allowed sources: ${String(SUGGESTED_SOURCES.length)} of ${String(SUGGESTED_SOURCES.length)} suggested inserted, all turned off`,
+    );
+    expect(rows.map((row) => row.domain)).toEqual(SUGGESTED_SOURCES.map((row) => row.domain));
+    for (const row of rows) {
+      expect(row, row.domain).toMatchObject({ enabled: false, suggested: true, updatedBy: null });
+    }
+    expect(runSeedIo().stdout).toContain('allowed sources: already listed, left untouched');
+    expect(await t.db.select().from(allowedSources).orderBy(asc(allowedSources.id))).toEqual(rows);
+  });
+
+  it('writes no release setting value: every item starts as its definition says (#170)', async () => {
     // Values come only from an admin's change on the admin screen (owner decision 2026-10-13~14),
-    // so after a dev setup or a reset every registered item is 미정 and nothing is recorded.
+    // so after a dev setup or a reset every item is 미정 or has its 출시 값 in force, with no record.
     runSeed();
     expect(await t.db.select().from(releaseSettings)).toEqual([]);
     const changes = await t.db
@@ -817,8 +749,8 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
     });
 
     it('leaves a category an admin renamed, reordered, hid, switched or described as the admin left it', async () => {
-      // Every deploy runs the seed (deploy/deploy.sh): before #17 it rewrote the name, the order
-      // and the parent of every seed slug, which would undo the operators' work on each deploy.
+      // Every deploy runs the seed (deploy/deploy.sh): rewriting a seed slug's name, order or
+      // parent would undo the operators' work on each one.
       runSeed({ admin: false });
       const set = (slug: string, values: Partial<typeof categories.$inferInsert>) =>
         t.db.update(categories).set(values).where(eq(categories.slug, slug));
@@ -835,8 +767,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
     });
 
     it('adds no category to a tree that has one — not a seed category it is missing, not a sub-category (ADR-0231)', async () => {
-      // Before ADR-0231 the seed put a missing seed slug back on every deploy. Now any tree is the
-      // operators': one category of theirs is enough for the seed to add none.
+      // Any tree is the operators': one category of theirs is enough for the seed to add none.
       const [lifestyle] = await t.db
         .insert(categories)
         .values({ slug: 'lifestyle', nameKo: '생활', sortOrder: 10, parentId: null })
@@ -847,72 +778,12 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       expect(await tree()).toEqual([lifestyle]);
       // And every seed market is skipped and reported: none of the five is there.
       expect(stdout).toContain(
-        `markets: 0 inserted, 0 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), ${String(SEED_MARKET_COUNT)} skipped (category not in the tree)`,
+        `markets: 0 inserted, 0 already existed, ${String(SEED_MARKET_COUNT)} skipped (category not in the tree)`,
       );
       expect(
         stderr.split(NEWLINE).filter((line) => line.includes('not seeded — its category')),
       ).toHaveLength(SEED_MARKET_COUNT);
       expect(await t.db.select().from(markets)).toEqual([]);
-    });
-
-    it("keeps the deployed site's legacy tree exactly as it is: no new top-level category, no row changed (#408 인수 조건 3, M15-Q6)", async () => {
-      // The deployed site's tree (ADR-0096, ADR-0209) as its operators may have left it: a
-      // rename, a reorder, a hidden one, 자동 생성 허용 on and a 범위 설명 (ADR-0229).
-      const legacy = await insertLegacyCategoryTree(t.db);
-      const set = (slug: string, values: Partial<typeof categories.$inferInsert>) =>
-        t.db.update(categories).set(values).where(eq(categories.slug, slug));
-      await set('economy', { autoGenerationAllowed: true, scopeDescription: '경제지표' });
-      await set('politics', { nameKo: '정치·정책', sortOrder: 5 });
-      await set('typhoons', { isActive: false });
-      await set('sports', { scopeDescription: '야구, 축구' });
-      const before = await tree();
-      expect(before).toHaveLength(legacy.size);
-
-      // A fresh deploy's seed, the display list included: the markets are the seed's to insert
-      // (none is there), but no top-level category of the tree is one without sub-categories.
-      const { stdout } = runSeedIo({ displayMarkets: true });
-      expect(stdout).toContain('categories: the database has its tree already');
-      expect(await tree()).toEqual(before);
-      expect(
-        before
-          .filter((row) => row.parentId === null)
-          .map((row) => row.slug)
-          .sort(),
-      ).toEqual([...LEGACY_CATEGORY_SLUGS].sort());
-      expect(stdout).toContain(
-        `markets: 0 inserted, 0 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), ${String(SEED_MARKET_COUNT)} skipped (category not in the tree)`,
-      );
-      expect(await t.db.select().from(markets)).toEqual([]);
-
-      // The one row this deploy writes (#434, ADR-0233 결과 4): the suggested sources, turned off,
-      // with no address and — the legacy tree has no top-level seed category without
-      // sub-categories — no category, and no admin record.
-      const sources = await t.db.select().from(allowedSources).orderBy(asc(allowedSources.id));
-      expect(stdout).toContain(
-        `allowed sources: ${String(SUGGESTED_SOURCES.length)} of ${String(SUGGESTED_SOURCES.length)} suggested inserted, all turned off`,
-      );
-      expect(sources.map((row) => row.domain)).toEqual(SUGGESTED_SOURCES.map((row) => row.domain));
-      expect(sources).toHaveLength(41);
-      for (const row of sources) {
-        expect(row, row.domain).toMatchObject({
-          enabled: false,
-          suggested: true,
-          feedUrl: null,
-          categoryId: null,
-          updatedBy: null,
-        });
-      }
-      expect(
-        await t.db.select().from(adminActions).where(eq(adminActions.targetType, 'allowed_source')),
-      ).toEqual([]);
-
-      // The next deploy's seed leaves them as they are.
-      const again = runSeedIo({ displayMarkets: true });
-      expect(again.stdout).toContain('allowed sources: already listed, left untouched');
-      expect(await t.db.select().from(allowedSources).orderBy(asc(allowedSources.id))).toEqual(
-        sources,
-      );
-      expect(await tree()).toEqual(before);
     });
 
     it('files a seed market under a top-level category with no sub-category only (ADR-0231)', async () => {
@@ -937,7 +808,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       const skipped = SEED_MARKETS.filter((seed) => seed.category !== 'politics');
       const { stdout, stderr } = runSeedIo();
       expect(stdout).toContain(
-        `markets: ${String(filed.length)} inserted, 0 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), ${String(skipped.length)} skipped (category not in the tree)`,
+        `markets: ${String(filed.length)} inserted, 0 already existed, ${String(skipped.length)} skipped (category not in the tree)`,
       );
       const errors = stderr.split(NEWLINE);
       for (const seed of skipped) {
@@ -1002,14 +873,17 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
           title: markets.title,
           // 배경 and the rule items (#23); the sources are below.
           description: markets.description,
+          yesExplanation: markets.yesExplanation,
+          noExplanation: markets.noExplanation,
           yesCondition: markets.yesCondition,
           noCondition: markets.noCondition,
           eventDeadline: markets.eventDeadline,
           fallbackCondition: markets.fallbackCondition,
+          judgementAsOf: markets.judgementAsOf,
           longDelayDays: markets.longDelayDays,
           delayHandling: markets.delayHandling,
           // The open items it is held to (#400, M15-D40): a seed draft's, as they stood.
-          legacyOpenItems: markets.legacyOpenItems,
+          seedDraftExempt: markets.seedDraftExempt,
           // #401's 근거 링크 and 담당 관리자: the seed writes neither (M15-D40).
           backgroundLinks: markets.backgroundLinks,
           assignedAdminId: markets.assignedAdminId,
@@ -1037,7 +911,6 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         .from(markets)
         .innerJoin(categories, eq(categories.id, markets.categoryId))
         .orderBy(asc(markets.slug));
-      const ticks = await t.db.select().from(priceTicks).orderBy(asc(priceTicks.id));
       const events = await t.db.select().from(marketEvents).orderBy(asc(marketEvents.id));
       // #17: each market's tags in their order, and the tags themselves.
       const linked = await t.db
@@ -1058,7 +931,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         .from(marketSources)
         .innerJoin(markets, eq(markets.id, marketSources.marketId))
         .orderBy(asc(markets.slug), asc(marketSources.priority));
-      return { rows, ticks, events, linked, tagRows, sources };
+      return { rows, events, linked, tagRows, sources };
     }
 
     /** 배경 and the rule-item columns a seed market is inserted with (#23, ADR-0097). */
@@ -1128,68 +1001,32 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       expect(opens.size).toBeLessThanOrEqual(1);
     }
 
-    /** The market ids of `slugs`. */
-    async function idsOf(slugs: readonly string[]): Promise<string[]> {
-      const rows = await t.db
-        .select({ id: markets.id })
-        .from(markets)
-        .where(inArray(markets.slug, [...slugs]));
-      return rows.map((row) => row.id);
-    }
-
-    async function updatedAts(): Promise<Map<string, number>> {
-      const rows = await t.db
-        .select({ slug: markets.slug, updatedAt: markets.updatedAt })
-        .from(markets);
-      return new Map(rows.map((row) => [row.slug, row.updatedAt.getTime()]));
-    }
-
-    /**
-     * What migration 0050 leaves of a market made before #23: `rules` and `resolution_source`
-     * dropped with their text (D4), every rule item at its column default and no source. 배경 is
-     * the `description` it already had. Done by hand after a fresh seed.
-     */
-    async function blankRuleItems(slugs: readonly string[]) {
-      const ids = await idsOf(slugs);
-      await t.db.delete(marketSources).where(inArray(marketSources.marketId, ids));
-      await t.db
-        .update(markets)
-        .set({
-          yesCondition: '',
-          noCondition: '',
-          eventDeadline: null,
-          fallbackCondition: '',
-          longDelayDays: null,
-          delayHandling: '',
-        })
-        .where(inArray(markets.id, ids));
-    }
-
-    /**
-     * What migration 0051 leaves of a market made before #22 (ADR-0098): every new column null,
-     * nothing converted (D4). Done by hand after a fresh seed.
-     */
-    async function blankTimes(slugs: readonly string[]) {
-      await t.db
-        .update(markets)
-        .set({
-          scheduledOpenAt: null,
-          scheduledAnnouncementAt: null,
-          scheduledJudgementAt: null,
-          judgementTimeZone: null,
-          leadCloseGapMinutes: null,
-        })
-        .where(inArray(markets.slug, [...slugs]));
+    /** The terms an approval sets on a seed draft: its width and its 담당 관리자. */
+    const approvedTerms = async () => ({
+      priceProtectionTicks: 5,
+      assignedAdminId: (await adminState()).id,
+    });
+    /** The columns that make a seed draft an opened market, in place of its review and open. */
+    const openTerms = async () => ({
+      ...(await approvedTerms()),
+      status: 'open' as const,
+      openAt: new Date(await dbNow()),
+      ruleVersion: 1,
+    });
+    /** The liquidity version a market past the draft has. */
+    async function liquidityBySlug(slug: string) {
+      const [row] = await t.db.select().from(markets).where(eq(markets.slug, slug));
+      await giveFixtureLiquidity(t.db, row!);
     }
 
     it('creates the seed markets as drafts with a created event, and no price or tick', async () => {
       // Drafts for a reviewer to check and approve (N03 §2, #125; #78), and no price before a fill
-      // (N02 §5): the direct AMM's initial probability and opening tick are gone.
+      // (N02 §5).
       const startedAt = await dbNow();
       runSeed();
       const readAt = await dbNow();
       const { id: adminId } = await adminState();
-      const { rows, ticks, events, sources, linked } = await marketState();
+      const { rows, events, sources, linked } = await marketState();
       const seeds = new Map(SEED_MARKETS.map((seed) => [seed.slug, seed]));
       const sourcesBySlug = Object.groupBy(sources, (source) => source.slug);
       // The times (#22): the run's scheduled open, before each close; the seed's others.
@@ -1213,7 +1050,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         expect(row).toMatchObject({
           status: 'draft',
           openAt: null,
-          // No fill, so the statistics are their defaults (#121): 0063's guard needs no more.
+          // No fill, so the statistics are their defaults (#121).
           lastPrice: null,
           lastFillAt: null,
           volumeCoin: 0n,
@@ -1233,9 +1070,9 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         // gap.
         // The seed writes no 가격 보호 폭 (#119): a draft takes the default at its submission.
         expect(row.priceProtectionTicks, row.slug).toBeNull();
-        // Seed data: held to the open items as they stood before #400 (M15-D40, ADR-0221), so
-        // its blank 쉬운 설명 and 판정 기준 시점 are no missing item.
-        expect(row.legacyOpenItems, row.slug).toBe(true);
+        // Seed data is exempt from N07 §4.1's added open items (M15-D40, ADR-0221), so its blank
+        // 쉬운 설명 and 판정 기준 시점 are no missing item.
+        expect(row.seedDraftExempt, row.slug).toBe(true);
         // Nor #401's: no 근거 링크 and no 담당 관리자 — its approval names the approving admin.
         expect(row.backgroundLinks, row.slug).toEqual([]);
         expect(row.assignedAdminId, row.slug).toBeNull();
@@ -1244,12 +1081,16 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
           missingOpenItems({
             title: row.title,
             description: row.description,
+            backgroundLinks: row.backgroundLinks,
+            yesExplanation: row.yesExplanation,
+            noExplanation: row.noExplanation,
             yesCondition: row.yesCondition,
             noCondition: row.noCondition,
             eventDeadline: iso(row.eventDeadline),
             primarySource: own.find((source) => source.priority === 0) ?? null,
             fallbackSources: own.filter((source) => source.priority > 0),
             fallbackCondition: row.fallbackCondition,
+            judgementAsOf: row.judgementAsOf,
             longDelayDays: row.longDelayDays,
             delayHandling: row.delayHandling,
             scheduledOpenAt: iso(row.scheduledOpenAt),
@@ -1257,8 +1098,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
             scheduledAnnouncementAt: iso(row.scheduledAnnouncementAt),
             scheduledJudgementAt: iso(row.scheduledJudgementAt),
             judgementTimeZone: row.judgementTimeZone,
-            // A seed draft: the open items as they stood before #400 (M15-D40, ADR-0221).
-            legacyOpenItems: row.legacyOpenItems,
+            seedDraftExempt: row.seedDraftExempt,
             // Filed under a leaf (checked above) with its tags (the tag tests below).
             categorySelectable: true,
             tagCount: linked.filter((link) => link.slug === row.slug).length,
@@ -1287,7 +1127,6 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         // The status key points at the event that put the row in `draft`.
         expect(row.statusEventId).toBe(history[0]!.id);
       }
-      expect(ticks).toEqual([]);
       expect(events).toHaveLength(SEED_MARKET_COUNT);
     });
 
@@ -1320,8 +1159,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
 
     it('reports a market whose cutoff has passed on every run, not only the one that inserts it', async () => {
       // The cutoffs are absolute, so the state arrives on its own date in an environment that
-      // was seeded long before — and the seed never rewrites an existing row. That half used
-      // to pass in silence: the warning was guarded on having just inserted the market.
+      // was seeded long before — and the seed never rewrites an existing row.
       const slug = 'cpi-september-2026-above-2pct';
       // This one opened (the trading gap allows it, #125) before its cutoff passed, and this one
       // was paused after it opened (#114): the worker closes both on schedule.
@@ -1336,13 +1174,14 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         scheduledJudgementAt: sql`clock_timestamp() + interval '1 day'`,
       };
       await t.db.update(markets).set(pastClose).where(eq(markets.slug, slug));
+      for (const trading of [opened, paused]) await liquidityBySlug(trading);
       await t.db
         .update(markets)
-        .set({ status: 'open', ...pastClose })
+        .set({ ...(await openTerms()), ...pastClose })
         .where(eq(markets.slug, opened));
       await t.db
         .update(markets)
-        .set({ status: 'paused', ...pastClose })
+        .set({ ...(await openTerms()), status: 'paused', ...pastClose })
         .where(eq(markets.slug, paused));
 
       const { stdout, stderr } = runSeedIo();
@@ -1360,7 +1199,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       expect(mine[0]).toContain('cannot be submitted for review until');
       expect(mine[0]).toContain('수정');
       // An open one is the worker's to close, and a paused one too (#114, ADR-0093 decision 1
-      // #173 item 3): no admin closes one by hand any more — an earlier end is a pause and an
+      // #173 item 3): no admin closes one by hand — an earlier end is a pause and an
       // approved 조기 마감.
       for (const trading of [opened, paused]) {
         const line = stderr.split(NEWLINE).filter((entry) => entry.includes(trading));
@@ -1401,9 +1240,10 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         .update(markets)
         .set({ status: 'review', ...pastClose })
         .where(eq(markets.slug, inReview));
+      await liquidityBySlug(scheduled);
       await t.db
         .update(markets)
-        .set({ status: 'scheduled', ...pastClose })
+        .set({ ...(await approvedTerms()), status: 'scheduled', ...pastClose })
         .where(eq(markets.slug, scheduled));
 
       const { stdout, stderr } = runSeedIo();
@@ -1533,524 +1373,44 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       ]);
     });
 
-    it("gives a seed market with no tag at all the seed's tags, and leaves a tagged one alone (#17 AC 9)", async () => {
-      // A database #174's 0048 wiped and seeded before #17 deployed has the seed's drafts and no
-      // market_tags row (deleted here by hand to stand in for that). The next seed tags them, so
-      // they can pass the open-items check — but a market an operator already tagged keeps its set.
+    it('edits no market it finds: a draft an admin emptied keeps no tag, source, rule or time', async () => {
       runSeed();
-      const telco = 'korea-telco-6g-trial-2026';
-      await t.db.delete(marketTags);
-      const [market] = await t.db
+      const [emptied, opened] = SEED_MARKETS.map((seed) => seed.slug);
+      const [row] = await t.db
         .select({ id: markets.id })
         .from(markets)
-        .where(eq(markets.slug, telco));
-      const [own] = await t.db.insert(tags).values({ name: '통신 시범' }).returning();
-      await t.db.insert(marketTags).values({ marketId: market!.id, tagId: own!.id, position: 1 });
+        .where(eq(markets.slug, emptied!));
+      await t.db.delete(marketTags).where(eq(marketTags.marketId, row!.id));
+      await t.db.delete(marketSources).where(eq(marketSources.marketId, row!.id));
+      await t.db
+        .update(markets)
+        .set({
+          title: '운영자가 고친 제목',
+          description: null,
+          yesCondition: '',
+          noCondition: '',
+          eventDeadline: null,
+          longDelayDays: null,
+          delayHandling: '',
+          scheduledOpenAt: null,
+          scheduledAnnouncementAt: null,
+          scheduledJudgementAt: null,
+          judgementTimeZone: null,
+        })
+        .where(eq(markets.id, row!.id));
+      await liquidityBySlug(opened!);
+      await t.db
+        .update(markets)
+        .set(await openTerms())
+        .where(eq(markets.slug, opened!));
       const before = await marketState();
+      const rows = await t.db.select().from(markets).orderBy(asc(markets.id));
 
-      const { stdout } = runSeedIo();
-      expect(stdout).toContain(
-        `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (${String(SEED_MARKET_COUNT - 1)} of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), 0 skipped`,
-      );
-      const tagged = stdout.split(NEWLINE).filter((line) => line.includes('(it had none)'));
-      expect(tagged).toHaveLength(SEED_MARKET_COUNT - 1);
-      expect(tagged.some((line) => line.includes(telco))).toBe(false);
-      const after = await marketState();
-      // Only the links change: the rows, their events and the tags (every one made by the first
-      // run, never deleted) stay.
-      expect(after.rows).toEqual(before.rows);
-      expect(after.events).toEqual(before.events);
-      expect(after.tagRows).toEqual(before.tagRows);
-      const bySlug = Object.groupBy(after.linked, (row) => row.slug);
-      for (const seed of SEED_MARKETS) {
-        expect(
-          bySlug[seed.slug]?.map((row) => [row.position, row.name]),
-          seed.slug,
-        ).toEqual(
-          seed.slug === telco ? [[1, '통신 시범']] : seed.tags.map((name, i) => [i + 1, name]),
-        );
-      }
-      // And once only: the next run finds every market tagged.
-      const again = await marketState();
       expect(runSeed()).toContain(
-        `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)`,
+        `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed, 0 skipped`,
       );
-      expect(await marketState()).toEqual(again);
-    });
-
-    it('gives no tags to a draft an admin cleared since #17, nor to a market past the draft', async () => {
-      // Both without a market_tags row, as in the test above: the cleared draft has an admin record
-      // whose snapshot names its (empty) tags, and the opened one changes tags on the record only.
-      runSeed();
-      await t.db.delete(marketTags);
-      const [cleared, opened] = SEED_MARKETS.map((seed) => seed.slug);
-      const [clearedRow] = await t.db
-        .select({ id: markets.id, createdBy: markets.createdBy })
-        .from(markets)
-        .where(eq(markets.slug, cleared!));
-      await t.db.insert(adminActions).values({
-        adminId: clearedRow!.createdBy,
-        type: 'market_update',
-        targetType: 'market',
-        targetId: clearedRow!.id,
-        payload: { before: { tags: ['서울'] }, after: { tags: [] } },
-      });
-      await t.db.update(markets).set({ status: 'open' }).where(eq(markets.slug, opened!));
-
-      const { stdout } = runSeedIo();
-      expect(stdout).toContain(
-        `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (${SEED_MARKET_COUNT - 2} of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)`,
-      );
-      const linked = (await marketState()).linked;
-      expect(linked.filter((row) => row.slug === cleared || row.slug === opened)).toEqual([]);
-      expect(new Set(linked.map((row) => row.slug)).size).toBe(SEED_MARKET_COUNT - 2);
-    });
-
-    describe('rule items of a draft seeded before #23 (ADR-0097, ADR-0096 7-14)', () => {
-      /** A market row apart from 배경 and the rule items: what the fill must not touch. */
-      function withoutRuleItems(row: Awaited<ReturnType<typeof marketState>>['rows'][number]) {
-        const {
-          description: _description,
-          yesCondition: _yesCondition,
-          noCondition: _noCondition,
-          eventDeadline: _eventDeadline,
-          fallbackCondition: _fallbackCondition,
-          longDelayDays: _longDelayDays,
-          delayHandling: _delayHandling,
-          ...rest
-        } = row;
-        return rest;
-      }
-
-      it('fills the items 0050 left blank, 배경 only where blank, and the tags on their own', async () => {
-        // Every draft lost its items; five lost their tags as well, as in an environment #17
-        // had not reached either. Of the 배경s, one is null, one blank and one an older seed's.
-        runSeed();
-        const slugs = SEED_MARKETS.map((seed) => seed.slug);
-        await blankRuleItems(slugs);
-        const [noBackground, blankBackground, oldBackground] = slugs;
-        const OLD_BACKGROUND = '옛 시드의 설명을 묻는 시장입니다.';
-        const setDescription = (slug: string, description: string | null) =>
-          t.db.update(markets).set({ description }).where(eq(markets.slug, slug));
-        await setDescription(noBackground!, null);
-        await setDescription(blankBackground!, '  ');
-        await setDescription(oldBackground!, OLD_BACKGROUND);
-        const untagged = slugs.slice(-5);
-        await t.db.delete(marketTags).where(inArray(marketTags.marketId, await idsOf(untagged)));
-        const before = await marketState();
-
-        // The child's clock an hour ahead: the fill's `updated_at` is the database's (ADR-0027).
-        const startedAt = await dbNow();
-        const { stdout } = runSeedIo({ clockShiftMs: 60 * 60 * 1000 });
-        const readAt = await dbNow();
-        const after = await marketState();
-        expect(stdout).toContain(
-          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (5 of them given the seed's tags, ${String(SEED_MARKET_COUNT)} the seed's rule items, 0 the seed's times), 0 skipped`,
-        );
-        const lines = stdout.split(NEWLINE);
-        const both = lines.filter((line) =>
-          line.includes("given the seed's tags (it had none) and rule items (they were blank)"),
-        );
-        expect(both).toHaveLength(untagged.length);
-        for (const slug of untagged) expect(both.some((line) => line.includes(slug))).toBe(true);
-        expect(
-          lines.filter((line) => line.includes("given the seed's rule items (they were blank)")),
-        ).toHaveLength(SEED_MARKET_COUNT - untagged.length);
-
-        const sourcesBySlug = Object.groupBy(after.sources, (source) => source.slug);
-        const linkedBySlug = Object.groupBy(after.linked, (row) => row.slug);
-        const touchedAfter = await updatedAts();
-        for (const seed of SEED_MARKETS) {
-          expect(
-            after.rows.find((row) => row.slug === seed.slug),
-            seed.slug,
-          ).toMatchObject({
-            ...storedRuleItems(seed),
-            description: seed.slug === oldBackground ? OLD_BACKGROUND : seed.description,
-          });
-          expect(sourcesBySlug[seed.slug], seed.slug).toEqual(storedSources(seed));
-          expect(
-            linkedBySlug[seed.slug]?.map((row) => [row.position, row.name]),
-            seed.slug,
-          ).toEqual(seed.tags.map((name, index) => [index + 1, name]));
-          const touched = touchedAfter.get(seed.slug)!;
-          expect(touched, seed.slug).toBeGreaterThanOrEqual(startedAt);
-          expect(touched, seed.slug).toBeLessThanOrEqual(readAt);
-        }
-        // Nothing else of the rows, the same events and tags, and no record: what is filled is
-        // what a fresh seed would have inserted (ADR-0096 7-14's way).
-        expect(after.rows.map(withoutRuleItems)).toEqual(before.rows.map(withoutRuleItems));
-        expect(after.events).toEqual(before.events);
-        expect(after.tagRows).toEqual(before.tagRows);
-        expect(
-          await t.db.select().from(adminActions).where(eq(adminActions.targetType, 'market')),
-        ).toEqual([]);
-
-        // And once only: the next run finds every item and tag in place.
-        expect(runSeed()).toContain(
-          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)`,
-        );
-        expect(await marketState()).toEqual(after);
-      }, 60_000);
-
-      it('leaves a draft an admin set the items of since #23, one with any item, and an open market', async () => {
-        runSeed();
-        const slugs = SEED_MARKETS.map((seed) => seed.slug);
-        await blankRuleItems(slugs);
-        const [emptied, written, sourced, opened] = slugs;
-        // Emptied on purpose since #23: the admin's record names the items in its snapshot.
-        const [emptiedRow] = await t.db
-          .select({ id: markets.id, createdBy: markets.createdBy })
-          .from(markets)
-          .where(eq(markets.slug, emptied!));
-        await t.db.insert(adminActions).values({
-          adminId: emptiedRow!.createdBy,
-          type: 'market_update',
-          targetType: 'market',
-          targetId: emptiedRow!.id,
-          payload: { before: { yesCondition: 'YES 조건.' }, after: { yesCondition: '' } },
-        });
-        // One item written, by whoever, and the market is no longer blank: a text, or a source.
-        await t.db
-          .update(markets)
-          .set({ delayHandling: '운영자가 적은 처리입니다.' })
-          .where(eq(markets.slug, written!));
-        const [sourcedId] = await idsOf([sourced!]);
-        await t.db
-          .insert(marketSources)
-          .values({ marketId: sourcedId!, priority: 0, name: '운영자가 적은 출처', url: '' });
-        // Past the draft, its items change on the record only.
-        await t.db.update(markets).set({ status: 'open' }).where(eq(markets.slug, opened!));
-        const before = await marketState();
-
-        const { stdout } = runSeedIo();
-        const left = [emptied!, written!, sourced!, opened!];
-        expect(stdout).toContain(
-          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, ${String(
-            SEED_MARKET_COUNT - left.length,
-          )} the seed's rule items, 0 the seed's times), 0 skipped`,
-        );
-        const after = await marketState();
-        for (const slug of left) {
-          expect(
-            after.rows.find((row) => row.slug === slug),
-            slug,
-          ).toEqual(before.rows.find((row) => row.slug === slug));
-          expect(
-            after.sources.filter((source) => source.slug === slug),
-            slug,
-          ).toEqual(before.sources.filter((source) => source.slug === slug));
-        }
-        for (const seed of SEED_MARKETS.filter((market) => !left.includes(market.slug))) {
-          expect(
-            after.rows.find((row) => row.slug === seed.slug),
-            seed.slug,
-          ).toMatchObject(storedRuleItems(seed));
-        }
-      });
-
-      it('leaves blank a draft an admin re-titled before #23, its tags to #17 as before', async () => {
-        // A PATCH before #23 recorded the old `rules` and no rule item, so the title alone tells
-        // that a draft asks another question, which the seed's items would contradict. Its tags
-        // follow #17's own test (`adminSetTags`), unchanged: kept when it has some, given when it
-        // has none and no record names them. A record from before #23 that kept the seed's title
-        // does not stop the fill.
-        runSeed();
-        const slugs = SEED_MARKETS.map((seed) => seed.slug);
-        await blankRuleItems(slugs);
-        const [retitled, retitledUntagged, recorded] = SEED_MARKETS;
-        const OLD_RULES = '운영자가 고친 옛 규칙입니다.';
-        /** An admin's `market_update` record from before #23: the old `rules`, no rule item. */
-        async function recordPre23(
-          seed: SeedMarket,
-          after: { title: string; tags?: readonly string[] },
-        ) {
-          const [row] = await t.db
-            .select({ id: markets.id, createdBy: markets.createdBy })
-            .from(markets)
-            .where(eq(markets.slug, seed.slug));
-          const tagsOf = (names?: readonly string[]) => (names ? { tags: [...names] } : {});
-          await t.db.insert(adminActions).values({
-            adminId: row!.createdBy,
-            type: 'market_update',
-            targetType: 'market',
-            targetId: row!.id,
-            payload: {
-              before: { title: seed.title, rules: '옛 시드의 규칙입니다.', ...tagsOf(after.tags) },
-              after: { title: after.title, rules: OLD_RULES, ...tagsOf(after.tags) },
-            },
-          });
-          await t.db.update(markets).set({ title: after.title }).where(eq(markets.slug, seed.slug));
-        }
-        // Re-titled after #17 (the record names its tags), tags kept.
-        await recordPre23(retitled!, {
-          title: '운영자가 고친 다른 질문일까?',
-          tags: retitled!.tags,
-        });
-        // Re-titled before #17 (no `tags` key), and no tag: a draft #17's fill would tag.
-        await recordPre23(retitledUntagged!, { title: '운영자가 고친 또 다른 질문일까?' });
-        await t.db
-          .delete(marketTags)
-          .where(inArray(marketTags.marketId, await idsOf([retitledUntagged!.slug])));
-        // Edited before #23 with the seed's title kept: still the seed's question.
-        await recordPre23(recorded!, { title: recorded!.title, tags: recorded!.tags });
-        const before = await marketState();
-        const touchedBefore = await updatedAts();
-
-        const { stdout } = runSeedIo();
-        expect(stdout).toContain(
-          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (1 of them given the seed's tags, ${String(
-            SEED_MARKET_COUNT - 2,
-          )} the seed's rule items, 0 the seed's times), 0 skipped`,
-        );
-        const lineOf = (slug: string) =>
-          stdout.split(NEWLINE).filter((line) => line.includes(slug));
-        expect(lineOf(retitled!.slug)).toEqual([expect.stringMatching(/already exists$/)]);
-        expect(lineOf(retitledUntagged!.slug)).toEqual([
-          expect.stringMatching(/given the seed's tags \(it had none\)$/),
-        ]);
-        const after = await marketState();
-        const touchedAfter = await updatedAts();
-        for (const seed of [retitled!, retitledUntagged!]) {
-          // Its row as the admin left it — blank items, their title — written by nobody.
-          expect(
-            after.rows.find((row) => row.slug === seed.slug),
-            seed.slug,
-          ).toEqual(before.rows.find((row) => row.slug === seed.slug));
-          expect(touchedAfter.get(seed.slug), seed.slug).toBe(touchedBefore.get(seed.slug));
-          expect(after.sources.filter((source) => source.slug === seed.slug)).toEqual([]);
-          // #17's fill alone: the tags it kept, or the seed's where it had none.
-          expect(
-            after.linked
-              .filter((row) => row.slug === seed.slug)
-              .map((row) => [row.position, row.name]),
-            seed.slug,
-          ).toEqual(seed.tags.map((name, index) => [index + 1, name]));
-        }
-        expect(after.rows.find((row) => row.slug === recorded!.slug)).toMatchObject({
-          title: recorded!.title,
-          ...storedRuleItems(recorded!),
-        });
-        expect(after.sources.filter((source) => source.slug === recorded!.slug)).toEqual(
-          storedSources(recorded!),
-        );
-
-        // And on every run after: the re-titled drafts stay blank for their admin.
-        expect(runSeed()).toContain(
-          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)`,
-        );
-        expect(await marketState()).toEqual(after);
-      }, 60_000);
-    });
-
-    describe('times of a draft seeded before #22 (ADR-0098)', () => {
-      /** A market row apart from its times: what the time fill must not touch. */
-      function withoutTimes(row: MarketRow) {
-        const {
-          scheduledOpenAt: _scheduledOpenAt,
-          scheduledAnnouncementAt: _scheduledAnnouncementAt,
-          scheduledJudgementAt: _scheduledJudgementAt,
-          judgementTimeZone: _judgementTimeZone,
-          ...rest
-        } = row;
-        return rest;
-      }
-
-      /** The seed's one stdout line for `slug`. */
-      const lineOf = (stdout: string, slug: string) =>
-        stdout.split(NEWLINE).filter((line) => line.includes(`market ${slug}:`));
-
-      it('fills the times 0051 left blank on a draft that has its tags and rule items', async () => {
-        // What an environment #23 reached holds once 0051 ran: each draft with its tags and its
-        // rule items, and no time. The guard that passes over a draft with both (#17, #23) must
-        // not pass over this one, or the seed's drafts could never open.
-        runSeed();
-        const slugs = SEED_MARKETS.map((seed) => seed.slug);
-        await blankTimes(slugs);
-        const before = await marketState();
-
-        // The child's clock an hour ahead: the scheduled open and `updated_at` are the
-        // database's (ADR-0027).
-        const startedAt = await dbNow();
-        const { stdout } = runSeedIo({ clockShiftMs: 60 * 60 * 1000 });
-        const readAt = await dbNow();
-        const after = await marketState();
-        expect(stdout).toContain(
-          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, 0 the seed's rule items, ${String(SEED_MARKET_COUNT)} the seed's times), 0 skipped`,
-        );
-        for (const slug of slugs) {
-          expect(lineOf(stdout, slug), slug).toEqual([
-            expect.stringMatching(/already exists, given the seed's times \(they were blank\)$/),
-          ]);
-        }
-        expectScheduledOpen(after.rows, startedAt, readAt);
-        const touchedAfter = await updatedAts();
-        for (const seed of SEED_MARKETS) {
-          expect(
-            after.rows.find((row) => row.slug === seed.slug),
-            seed.slug,
-          ).toMatchObject(storedTimes(seed));
-          const touched = touchedAfter.get(seed.slug)!;
-          expect(touched, seed.slug).toBeGreaterThanOrEqual(startedAt);
-          expect(touched, seed.slug).toBeLessThanOrEqual(readAt);
-        }
-        // Nothing else of the rows, the same events, tags and sources, and no record: what is
-        // filled is what a fresh seed would have inserted (as the #23 fill).
-        expect(after.rows.map(withoutTimes)).toEqual(before.rows.map(withoutTimes));
-        expect(after.events).toEqual(before.events);
-        expect(after.linked).toEqual(before.linked);
-        expect(after.sources).toEqual(before.sources);
-        expect(
-          await t.db.select().from(adminActions).where(eq(adminActions.targetType, 'market')),
-        ).toEqual([]);
-
-        // And once only: the next run finds every time in place.
-        expect(runSeed()).toContain(
-          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)`,
-        );
-        expect(await marketState()).toEqual(after);
-      }, 60_000);
-
-      it('leaves a draft an admin handled, re-scheduled or re-titled, one with any time, an open market and a non-seed draft', async () => {
-        runSeed();
-        await blankTimes(SEED_MARKETS.map((seed) => seed.slug));
-        const [recorded, closeMoved, deadlineMoved, retitled, opened, zoned] = SEED_MARKETS;
-        const { id: adminId } = await adminState();
-        // Handled since #22: every admin record from #22 on names the times in its snapshot, null
-        // ones too — here an admin who cleared the judgement.
-        const [recordedId] = await idsOf([recorded!.slug]);
-        await t.db.insert(adminActions).values({
-          adminId,
-          type: 'market_update',
-          targetType: 'market',
-          targetId: recordedId!,
-          payload: {
-            before: { scheduledJudgementAt: recorded!.scheduledJudgementAt },
-            after: { scheduledJudgementAt: null },
-          },
-        });
-        // Re-scheduled: a close or 사건 기한 that is not the seed's any more. Against this later
-        // deadline the seed's judgement would break the database's order and fail the seed.
-        const later = (iso: string, days: number) => new Date(Date.parse(iso) + days * 86_400_000);
-        await t.db
-          .update(markets)
-          .set({ closeAt: later(closeMoved!.closeAt, 1) })
-          .where(eq(markets.slug, closeMoved!.slug));
-        await t.db
-          .update(markets)
-          .set({ eventDeadline: later(deadlineMoved!.eventDeadline, 7) })
-          .where(eq(markets.slug, deadlineMoved!.slug));
-        expect(Date.parse(deadlineMoved!.scheduledJudgementAt)).toBeLessThan(
-          later(deadlineMoved!.eventDeadline, 7).getTime(),
-        );
-        // Another question: the seed's judgement answers the seed's.
-        await t.db
-          .update(markets)
-          .set({ title: '운영자가 고친 다른 질문일까?' })
-          .where(eq(markets.slug, retitled!.slug));
-        // Past the draft: a market opened before #22 keeps its blank times (D4).
-        await t.db.update(markets).set({ status: 'open' }).where(eq(markets.slug, opened!.slug));
-        // One time written, by whoever, and the times are not blank: the zone alone.
-        await t.db
-          .update(markets)
-          .set({ judgementTimeZone: 'Asia/Tokyo' })
-          .where(eq(markets.slug, zoned!.slug));
-        // Not the seed's at all.
-        const other = await createMarket(t.db, {
-          status: 'draft',
-          blankTimes: true,
-          createdBy: adminId,
-        });
-        const before = await marketState();
-        const touchedBefore = await updatedAts();
-
-        const { stdout } = runSeedIo();
-        const left = [recorded, closeMoved, deadlineMoved, retitled, opened, zoned].map(
-          (seed) => seed!.slug,
-        );
-        expect(stdout).toContain(
-          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, 0 the seed's rule items, ${String(
-            SEED_MARKET_COUNT - left.length,
-          )} the seed's times), 0 skipped`,
-        );
-        const after = await marketState();
-        const touchedAfter = await updatedAts();
-        for (const slug of [...left, other.slug]) {
-          expect(
-            after.rows.find((row) => row.slug === slug),
-            slug,
-          ).toEqual(before.rows.find((row) => row.slug === slug));
-          expect(touchedAfter.get(slug), slug).toBe(touchedBefore.get(slug));
-        }
-        for (const slug of left) {
-          expect(lineOf(stdout, slug), slug).toEqual([expect.stringMatching(/already exists$/)]);
-        }
-        for (const seed of SEED_MARKETS.filter((market) => !left.includes(market.slug))) {
-          expect(
-            after.rows.find((row) => row.slug === seed.slug),
-            seed.slug,
-          ).toMatchObject(storedTimes(seed));
-        }
-      }, 60_000);
-
-      it('fills a draft seeded before #17, #23 and #22 with all three, against the deadline it wrote', async () => {
-        // The times are compared with 사건 기한 as it stands after the rule fill: before it, a
-        // draft seeded before #23 has none, and the seed's judgement answers the seed's deadline.
-        runSeed();
-        const slugs = SEED_MARKETS.map((seed) => seed.slug);
-        const oldest = slugs.slice(0, 3);
-        const beforeTimes = slugs.slice(3, 5);
-        await blankRuleItems([...oldest, ...beforeTimes]);
-        await blankTimes([...oldest, ...beforeTimes]);
-        await t.db.delete(marketTags).where(inArray(marketTags.marketId, await idsOf(oldest)));
-
-        const startedAt = await dbNow();
-        const { stdout } = runSeedIo();
-        const readAt = await dbNow();
-        expect(stdout).toContain(
-          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (3 of them given the seed's tags, 5 the seed's rule items, 5 the seed's times), 0 skipped`,
-        );
-        for (const slug of oldest) {
-          expect(lineOf(stdout, slug), slug).toEqual([
-            expect.stringMatching(
-              /given the seed's tags \(it had none\), rule items \(they were blank\) and times \(they were blank\)$/,
-            ),
-          ]);
-        }
-        for (const slug of beforeTimes) {
-          expect(lineOf(stdout, slug), slug).toEqual([
-            expect.stringMatching(
-              /already exists, given the seed's rule items \(they were blank\) and times \(they were blank\)$/,
-            ),
-          ]);
-        }
-        const after = await marketState();
-        const filled = new Set([...oldest, ...beforeTimes]);
-        expectScheduledOpen(
-          after.rows.filter((row) => filled.has(row.slug)),
-          startedAt,
-          readAt,
-        );
-        const sourcesBySlug = Object.groupBy(after.sources, (source) => source.slug);
-        const linkedBySlug = Object.groupBy(after.linked, (row) => row.slug);
-        for (const seed of SEED_MARKETS) {
-          expect(
-            after.rows.find((row) => row.slug === seed.slug),
-            seed.slug,
-          ).toMatchObject({ ...storedRuleItems(seed), ...storedTimes(seed) });
-          expect(sourcesBySlug[seed.slug], seed.slug).toEqual(storedSources(seed));
-          expect(
-            linkedBySlug[seed.slug]?.map((row) => [row.position, row.name]),
-            seed.slug,
-          ).toEqual(seed.tags.map((name, index) => [index + 1, name]));
-        }
-
-        // And once only.
-        expect(runSeed()).toContain(
-          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)`,
-        );
-        expect(await marketState()).toEqual(after);
-      }, 60_000);
+      expect(await marketState()).toEqual(before);
+      expect(await t.db.select().from(markets).orderBy(asc(markets.id))).toEqual(rows);
     });
 
     it('skips a seed market whose category the operators gave a sub-category, with a warning', async () => {
@@ -2072,7 +1432,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       expect(inEconomy).toContain('bok-october-rate-cut-2026');
       const { stdout, stderr } = runSeedIo();
       expect(stdout).toContain(
-        `markets: ${String(SEED_MARKET_COUNT - inEconomy.length)} inserted, 0 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), ${String(inEconomy.length)} skipped (category not in the tree)`,
+        `markets: ${String(SEED_MARKET_COUNT - inEconomy.length)} inserted, 0 already existed, ${String(inEconomy.length)} skipped (category not in the tree)`,
       );
       for (const slug of inEconomy) {
         const skipped = stderr.split(NEWLINE).filter((line) => line.includes(`market ${slug}:`));
@@ -2136,8 +1496,8 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
     // One 운영 마켓메이커 account however many seeds ran at once (#115): both left the lock together.
     expect((await marketMakerState()).held).toEqual([]);
     expect(await adminState()).toMatchObject({ role: 'admin' });
-    // The admins too: the second seed found them and recorded no grant of its own.
-    expect(await roleRecords()).toHaveLength(2);
+    // The admin too: the second seed found it and recorded no grant of its own.
+    expect(await roleRecords()).toHaveLength(1);
     // Each market is a check-then-insert under the same lock: 14, not 28, one event each.
     expect(await t.db.select().from(markets)).toHaveLength(SEED_MARKET_COUNT);
     expect(await t.db.select().from(marketEvents)).toHaveLength(SEED_MARKET_COUNT);
@@ -2184,7 +1544,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
           closeAt: markets.closeAt,
           statusEventId: markets.statusEventId,
           contentVersion: markets.contentVersion,
-          legacyOpenItems: markets.legacyOpenItems,
+          seedDraftExempt: markets.seedDraftExempt,
           assignedAdminId: markets.assignedAdminId,
         })
         .from(markets)
@@ -2219,7 +1579,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       expect(lines.findIndex((line) => line.startsWith('[db:seed] markets:'))).toBeLessThan(
         lines.findIndex((line) => line.startsWith('[db:seed] display markets')),
       );
-      // Nothing promoted (ADR-0210's promotion is gone) and no line saying the database is in use.
+      // Nothing public and no line saying the database is in use.
       expect(output.stdout).not.toContain('개장 예정');
       expect(output.stdout).not.toContain("holds markets past the seed's drafts —");
 
@@ -2227,13 +1587,13 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       // and every public route filter on it; the API's AC2 case in
       // admin-seed-opening.controller.test.ts reads the member list and the 개장 예정 section's
       // query over the seed's own drafts and finds none), its one event the seed's insert, its
-      // content the seed's (내용 버전 1), held to the items as they stood before #400 (M15-D40)
-      // and naming no 담당 관리자 (its approval names the approving admin).
+      // content the seed's (내용 버전 1), exempt from N07 §4.1's added open items (M15-D40) and
+      // naming no 담당 관리자 (its approval names the approving admin).
       for (const row of all) {
         expect(row, row.slug).toMatchObject({
           status: 'draft',
           contentVersion: 1,
-          legacyOpenItems: true,
+          seedDraftExempt: true,
           assignedAdminId: null,
         });
         expect(isPublicMarketStatus(row.status), row.slug).toBe(false);
@@ -2256,7 +1616,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       expect(await t.db.select().from(approvalRequests)).toEqual([]);
       expect(
         (await t.db.select({ type: adminActions.type }).from(adminActions)).map((row) => row.type),
-      ).toEqual(['admin_grant', 'admin_grant']);
+      ).toEqual(['admin_grant']);
 
       // A second run inserts nothing, writes no event and changes no row; an entry left out for
       // its close is left out again.
@@ -2291,14 +1651,13 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
     }, 180_000);
 
     /**
-     * AC3 (#405 위험): the deploy's seed on data like the deployed site's (ADR-0214: the seed's
-     * markets opened by their reviews, the stale SEED_MARKETS drafts left as drafts, M15-Q6 '재초기화
-     * 뒤부터'), with seed slugs it lacks that it would insert into an empty database — every market's
-     * status, texts, 내용 버전, liquidity and 시각, every record and the number of markets stay as
-     * they were, and no seed market is inserted.
+     * AC3 (#405 위험): the deploy's seed on a database in use (ADR-0214: seed markets opened by their
+     * reviews, the stale SEED_MARKETS drafts left as drafts), with seed slugs it lacks that it
+     * would insert into an empty database — every market's status, texts, 내용 버전, liquidity and 시각,
+     * every record and the number of markets stay as they were, and no seed market is inserted.
      */
-    it("changes nothing in a database in use like the deployed site's, and inserts no seed market (AC3)", async () => {
-      // The seed's own markets as the deployed site has them: SEED_MARKETS inserted as drafts
+    it('changes nothing in a database in use, and inserts no seed market (AC3)', async () => {
+      // The seed's own markets as a site in use has them: SEED_MARKETS inserted as drafts
       // (the stale ones stay so there) …
       runSeed();
       const { id: adminId } = await adminState();
@@ -2306,12 +1665,12 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         (
           await t.db.select({ id: categories.id }).from(categories).where(eq(categories.slug, slug))
         )[0]!.id;
-      // … and display markets opened by their reviews (ADR-0214) and, as a database seeded before
-      // ADR-0227 has them, still the seed's 개장 예정 (ADR-0210, both shapes). The display list's
-      // other slugs are missing. The in-use gate comes before the one-day rule, so each counts as
-      // not inserted, none as closing within a day, on any date (the line below). The five made
-      // here keep their own close when it is later than three to seven days after the database
-      // clock and take that instead otherwise, so the case runs after the list's closes too.
+      // … and display markets opened by their reviews (ADR-0214) or approved and still 개장 예정.
+      // The display list's other slugs are missing. The in-use gate comes before the one-day rule,
+      // so each counts as not inserted, none as closing within a day, on any date (the line below).
+      // The five made here keep their own close when it is later than three to seven days after the
+      // database clock and take that instead otherwise, so the case runs after the list's closes
+      // too.
       const now = await clockMs();
       const ahead = SEED_DISPLAY_MARKETS.slice(0, 5).map((seed, index) => ({
         ...seed,
@@ -2326,14 +1685,14 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
           closeAt: seed.closeAt,
         });
       }
-      for (const [index, seed] of ahead.slice(3, 5).entries()) {
-        await createSeedScheduledMarket(t.db, {
+      for (const seed of ahead.slice(3, 5)) {
+        await createScheduledMarket(t.db, {
           slug: seed.slug,
           title: seed.title,
           categoryId: await categoryIdOf(seed.category),
           createdBy: adminId,
           closeAt: seed.closeAt,
-          shape: index === 0 ? 'created' : 'promoted',
+          scheduledOpenAt: new Date(now + DAY_MS),
         });
       }
       const snapshot = async () => ({
@@ -2364,109 +1723,11 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       expect(await snapshot()).toEqual(before);
       const lines = output.stdout.split(NEWLINE);
       expect(lines).toContain(
-        "[db:seed] markets: the database holds markets past the seed's drafts — no seed market is inserted, and none is changed but a draft's blank items (ADR-0227)",
+        "[db:seed] markets: the database holds markets past the seed's drafts — no seed market is inserted (ADR-0227)",
       );
       expect(lines).toContain(displayLine(0, 5, 0, DISPLAY_COUNT - 5));
       expect(lines.find((line) => line.startsWith('[db:seed] markets: 0 inserted'))).toContain(
         `0 inserted, ${String(SEED_MARKET_COUNT)} already existed`,
-      );
-    }, 180_000);
-
-    /**
-     * #408 인수 조건 3 (M15-Q6 '재초기화 뒤부터', ADR-0231): the deploy's seed on data like the
-     * deployed site's — the legacy tree of seven and their sub-categories as its operators may have
-     * left it, the seed's markets filed under those sub-categories and opened (sports ones among
-     * them, which the seed lists no more), a stale seed draft, and their tags — changes no
-     * category row (the count, names, slugs, order, 공개, 자동 생성 허용, 범위 설명), no tag and no
-     * market's category, and inserts no category: not 사회·교육, nor any other top-level one.
-     */
-    it("keeps the deployed site's categories, tags and every market's category, and adds no top-level category (#408 AC3)", async () => {
-      await insertLegacyCategoryTree(t.db);
-      const set = (slug: string, values: Partial<typeof categories.$inferInsert>) =>
-        t.db.update(categories).set(values).where(eq(categories.slug, slug));
-      await set('politics', { autoGenerationAllowed: true, scopeDescription: '선거, 정책 발표' });
-      await set('entertainment', { nameKo: '엔터', sortOrder: 15 });
-      await set('typhoons', { isActive: false });
-      const { user: admin } = await createUser(t.db, { role: 'admin', email: ADMIN_EMAIL });
-      const legacyId = async (slug: string) =>
-        (
-          await t.db.select({ id: categories.id }).from(categories).where(eq(categories.slug, slug))
-        )[0]!.id;
-      // Where the deployed site files each seed category's markets (one legacy sub-category each).
-      const LEGACY_LEAF: Record<string, string> = {
-        politics: 'assembly',
-        economy: 'rates',
-        society: 'temperature',
-        tech: 'ai',
-        culture: 'movies',
-      };
-      const now = await clockMs();
-      const firstOf = CATEGORY_SLUGS.map((category) =>
-        SEED_DISPLAY_MARKETS.find((seed) => seed.category === category)!,
-      );
-      for (const [index, seed] of firstOf.entries()) {
-        await createOpenedMarket(t.db, {
-          slug: seed.slug,
-          title: seed.title,
-          categoryId: await legacyId(LEGACY_LEAF[seed.category]!),
-          createdBy: admin.id,
-          closeAt: new Date(Math.max(Date.parse(seed.closeAt), now + (3 + index) * DAY_MS)),
-          tags: [...seed.tags],
-        });
-      }
-      // Two of ADR-0209's sports markets, opened under their sub-categories, and a stale draft.
-      for (const [index, [slug, leaf]] of [
-        ['kbo-2027-fa-all-22-signed-by-jan-31-2027', 'baseball'],
-        ['acl-elite-jeonbuk-round-of-16-2027', 'football'],
-      ].entries()) {
-        await createOpenedMarket(t.db, {
-          slug,
-          categoryId: await legacyId(leaf!),
-          createdBy: admin.id,
-          closeAt: new Date(now + (10 + index) * DAY_MS),
-          tags: ['스포츠'],
-        });
-      }
-      const stale = SEED_MARKETS.find((seed) => seed.category === 'society')!;
-      await createMarket(t.db, {
-        slug: stale.slug,
-        title: stale.title,
-        status: 'draft',
-        categoryId: await legacyId('rain'),
-        createdBy: admin.id,
-        tags: stale.tags.filter((name) => name !== '날씨'),
-      });
-
-      const snapshot = async () => ({
-        categories: await t.db.select().from(categories).orderBy(asc(categories.id)),
-        tags: await t.db.select().from(tags).orderBy(asc(tags.id)),
-        marketTags: await t.db
-          .select()
-          .from(marketTags)
-          .orderBy(asc(marketTags.marketId), asc(marketTags.position)),
-        markets: await t.db.select().from(markets).orderBy(asc(markets.id)),
-        events: await t.db.select().from(marketEvents).orderBy(asc(marketEvents.id)),
-        actions: await t.db.select().from(adminActions).orderBy(asc(adminActions.id)),
-      });
-      const before = await snapshot();
-      expect(before.categories).toHaveLength(37);
-      expect(before.markets).toHaveLength(8);
-
-      const lines = runSeedIo({ displayMarkets: true }).stdout.split(NEWLINE);
-
-      const after = await snapshot();
-      expect(after).toEqual(before);
-      // Spelled out: no new top-level category, 사회·교육 or other, and the seven as they were.
-      expect(
-        after.categories.filter((row) => row.parentId === null).map((row) => row.slug),
-      ).toEqual([...LEGACY_CATEGORY_SLUGS]);
-      expect(after.categories.find((row) => row.slug === 'society')).toBeUndefined();
-      expect(after.markets.map((row) => [row.slug, row.categoryId])).toEqual(
-        before.markets.map((row) => [row.slug, row.categoryId]),
-      );
-      expect(lines.join('\n')).toContain('[db:seed] categories: the database has its tree already');
-      expect(lines).toContain(
-        "[db:seed] markets: the database holds markets past the seed's drafts — no seed market is inserted, and none is changed but a draft's blank items (ADR-0227)",
       );
     }, 180_000);
 

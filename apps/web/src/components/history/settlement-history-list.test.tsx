@@ -50,6 +50,9 @@ describe('SettlementHistoryRow', () => {
     expect(cell(html, 'cost')).toBe('120 Coin');
     expect(cell(html, 'each')).toBe('100 Coin');
     expect(cell(html, 'payout')).toBe('300 Coin');
+    expect(byTestId(html, 'history-settlement-ledger')?.attributes.href).toBe(
+      `/my/wallet?kind=settlement-payout&market=${MARKET}`,
+    );
     expect(cell(html, 'pnl')).toBe('180 Coin');
     expect(cell(html, 'resolved-at')).toBe(formatKst(WON.resolvedAt ?? ''));
     expect(cell(html, 'settled-at')).toBe(formatKst(WON.settledAt));
@@ -101,6 +104,8 @@ describe('SettlementHistoryRow', () => {
     expect(cell(html, 'each')).toBe('0 Coin');
     expect(cell(html, 'payout')).toBe('0 Coin');
     expect(cell(html, 'pnl')).toBe(`${MINUS_SIGN}90 Coin`);
+    // Nothing was paid, so the wallet holds no row of it.
+    expect(byTestId(html, 'history-settlement-ledger')).toBeUndefined();
   });
 
   it('draws 무효 as 50 a contract with its own P&L, and never as money given back', () => {

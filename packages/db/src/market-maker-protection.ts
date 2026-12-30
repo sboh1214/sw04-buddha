@@ -1,10 +1,12 @@
 import {
+  MARKET_MAKER_PROTECTION_REASON_OF,
+  marketMakerSignalFactsSchema,
   matchLine,
   protectionAllowance,
-  runsM15Rules,
   supplyCapsOf,
   type BookOrder,
   type BotBook,
+  type MarketMakerProtectionSignal,
   type SupplyCaps,
 } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
@@ -25,8 +27,11 @@ import { clockTimestamp, lockMarket } from './tx-helpers.js';
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 export type MarketMakerProtectionInput = Pick<
   typeof events.$inferInsert,
-  'marketId' | 'reason' | 'liquidityVersion' | 'controlGeneration'
->;
+  'marketId' | 'liquidityVersion' | 'controlGeneration'
+> & {
+  /** The values, window and limits that caused it; they decide the recorded reason. */
+  signal: MarketMakerProtectionSignal;
+};
 export type MarketMakerProtectionResult =
   | {
       outcome: 'entered';
@@ -38,24 +43,13 @@ export type MarketMakerProtectionResult =
     }
   | {
       outcome: 'unchanged';
-      reason:
-        | 'not_trading'
-        | 'ledger_hold'
-        | 'stale'
-        | 'unmarked'
-        | 'inactive'
-        | 'protected'
-        | 'unavailable';
+      reason: 'not_trading' | 'ledger_hold' | 'stale' | 'inactive' | 'protected' | 'unavailable';
     };
 
 /** Keep whole bot remainders by effective price/time priority. A YES bid
  * and a NO ask consume the same allowance. The caller has removed elapsed
  * quotes and validated every raw lock, including those pending expiry. */
-function protectionKeep(
-  executable: readonly BookOrder[],
-  holdings: BotBook,
-  caps: SupplyCaps | null,
-) {
+function protectionKeep(executable: readonly BookOrder[], holdings: BotBook, caps: SupplyCaps) {
   const { direction, qty } = protectionAllowance(holdings, caps);
   const keep = new Set<string>();
   if (direction === null) return keep;
@@ -76,11 +70,11 @@ function protectionKeep(
 export function pendingProtection<T extends BookOrder>(
   executable: readonly T[],
   snapshot: Extract<MarketMakerRiskSnapshot, { kind: 'ready' }>,
-  timer: { deadline: number | null; supplyCaps: SupplyCaps | null } | null,
+  timer: { deadline: number | null } | null,
   at: Date | undefined,
 ) {
   if (timer?.deadline == null || !at || at.getTime() < timer.deadline) return null;
-  const keep = protectionKeep(executable, snapshot.book, timer.supplyCaps);
+  const keep = protectionKeep(executable, snapshot.book, snapshot.supplyCaps);
   const discard = new Set(
     snapshot.liveOrders.filter(({ id }) => !keep.has(id)).map(({ id }) => id),
   );
@@ -90,7 +84,7 @@ export function pendingProtection<T extends BookOrder>(
       book: snapshot.book,
       limits: snapshot.limits,
       decreaseOnly: true,
-      supplyCaps: timer.supplyCaps,
+      supplyCaps: snapshot.supplyCaps,
     },
     discard,
   };
@@ -114,9 +108,8 @@ export async function enterMarketMakerProtection(
   if (market?.status !== 'open') return { outcome: 'unchanged', reason: 'not_trading' };
   const marketId = market.id;
   const config = await readMarketMakerConfig(tx, marketId);
-  if (!config || !runsM15Rules(config)) return { outcome: 'unchanged', reason: 'unmarked' };
   const runtime = await readMarketMakerRuntime(tx, marketId);
-  if (!runtime?.desiredEnabled) return { outcome: 'unchanged', reason: 'inactive' };
+  if (!config || !runtime?.desiredEnabled) return { outcome: 'unchanged', reason: 'inactive' };
   if (
     config.version !== input.liquidityVersion ||
     runtime.controlGeneration !== input.controlGeneration
@@ -149,11 +142,14 @@ export async function enterMarketMakerProtection(
     if (result.order.status === 'expired') expiredOrderIds.push(order.id);
     else cancelledOrderIds.push(order.id);
   }
+  const { signal } = input;
+  const reason = MARKET_MAKER_PROTECTION_REASON_OF[signal.kind];
   const [event] = await tx
     .insert(events)
     .values({
       marketId,
-      reason: input.reason,
+      reason,
+      signal,
       liquidityVersion: config.version,
       controlGeneration: runtime.controlGeneration,
       state: 'protected',
@@ -172,7 +168,7 @@ export async function enterMarketMakerProtection(
       type: 'market_maker_protection',
       eventKey: `market:${marketId}:protection:${eventId}`,
       urgency: 'urgent',
-      params: { marketId, eventId, reason: input.reason },
+      params: { ...marketMakerSignalFactsSchema.parse(signal), marketId, eventId, reason },
     });
   });
   return {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { REGRANT_REFUSALS, REGRANT_SETTINGS, type RegrantStatusRead } from '@buddha/shared';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { findLedgerAccount, ledgerKeys, lockLedgerAccounts, recordLedgerEntry } from './ledger.js';
@@ -8,7 +8,6 @@ import { runAccountReconciliation } from './reconciliation-audit.js';
 import {
   applyRegrant,
   readAdminRegrantPage,
-  regrantsOf,
   regrantStatus,
   type ApplyRegrantOutcome,
 } from './regrants.js';
@@ -63,7 +62,7 @@ const DAY_MS = 86_400_000;
 /**
  * 제한적 재지급 (#74, ADR-0155; owner answers 2026-11-21): `applyRegrant` and `regrantStatus` on the
  * docker test profile — every refusal with its numbers, the grant and its ledger entry, a request
- * id's replay, two requests at once, a role grant at once (ADR-0156), and migration 0077's guards
+ * id's replay, two requests at once, a role grant at once (ADR-0156), and the database's guards
  * (keep-record, the human and open account, the row and the entry naming each other).
  */
 describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
@@ -105,6 +104,14 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
       });
     }
   }
+
+  /** The account's re-grants, newest first. */
+  const regrantsOf = (userId: string) =>
+    t.db
+      .select()
+      .from(regrants)
+      .where(eq(regrants.userId, userId))
+      .orderBy(desc(regrants.createdAt), desc(regrants.id));
 
   /** A member whose start grant was paid with `startCoin` (100: exhausted under DEFAULTS). */
   async function member(startCoin = 100n): Promise<string> {
@@ -205,7 +212,7 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
         ['START_GRANT', 100n],
         ['REGRANT', 500n],
       ]);
-      expect(await regrantsOf(t.db, userId)).toEqual([done.regrant]);
+      expect(await regrantsOf(userId)).toEqual([done.regrant]);
       // A mint: what is held is what was minted, every account's total its ledger's.
       const supply = await ledgerSupply(t.db);
       expect(supply.mintedCoin).toBe(600n);
@@ -271,7 +278,7 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
           RangeError,
         );
       }
-      expect(await regrantsOf(t.db, userId)).toEqual([]);
+      expect(await regrantsOf(userId)).toEqual([]);
     });
   });
 
@@ -363,12 +370,10 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
 
     it('refuses under an account restriction, not under a writing restriction', async () => {
       await settle();
-      const approver = (await createUser(t.db, { role: 'admin' })).user.id;
       const restricted = await member();
       await createModerationAction(t.db, {
         userId: restricted,
         createdBy: admin,
-        approvedBy: approver,
         type: 'account_restriction',
         reason: 'multi_account',
         endsAt: new Date(Date.now() + DAY_MS),
@@ -409,13 +414,13 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
         refusals: ['not_ready', 'admin'],
         ...closedNumbers,
       });
-      expect(await regrantsOf(t.db, userId)).toHaveLength(1);
+      expect(await regrantsOf(userId)).toHaveLength(1);
       // Revoked: a member again, on the members' terms.
       await settle({ thresholdCoin: 10_000 });
       await setRole(userId, 'user');
       expect(await regrantStatus(t.db, userId)).toMatchObject({ eligible: true, refusals: [] });
       expect((await apply(userId)).outcome).toBe('granted');
-      expect(await regrantsOf(t.db, userId)).toHaveLength(2);
+      expect(await regrantsOf(userId)).toHaveLength(2);
     });
 
     it('refuses an account held for a reconciliation difference (#93), as an order is', async () => {
@@ -469,7 +474,7 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
       });
       // The limit lowered to 1 since: the second-oldest has to leave too.
       await settle({ thresholdCoin: 10_000, periodLimit: 1, periodDays: 30 });
-      const [newest] = await regrantsOf(t.db, userId);
+      const [newest] = await regrantsOf(userId);
       expect(await refused(userId)).toMatchObject({
         refusals: ['period_limit'],
         periodUsed: 2,
@@ -520,7 +525,6 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
       await createModerationAction(t.db, {
         userId,
         createdBy: admin,
-        approvedBy: (await createUser(t.db, { role: 'admin' })).user.id,
         type: 'account_restriction',
         reason: 'multi_account',
         endsAt: null,
@@ -635,7 +639,7 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
       expect(outcomes.map((done) => done.outcome).sort()).toEqual(['granted', 'refused']);
       const refusal = outcomes.find((done) => done.outcome === 'refused');
       expect(refusal).toMatchObject({ status: { refusals: ['not_exhausted'], periodUsed: 1 } });
-      expect(await regrantsOf(t.db, userId)).toHaveLength(1);
+      expect(await regrantsOf(userId)).toHaveLength(1);
       expect((await balanceOf(t.db, userId))!.availableCoin).toBe(600n);
     });
 
@@ -647,7 +651,7 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
       expect(outcomes.find((done) => done.outcome === 'refused')).toMatchObject({
         status: { refusals: ['period_limit'] },
       });
-      expect(await regrantsOf(t.db, userId)).toHaveLength(1);
+      expect(await regrantsOf(userId)).toHaveLength(1);
     });
 
     it('grants one request id once: the twin that waited reads the same row', async () => {
@@ -656,7 +660,7 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
       const requestId = randomUUID();
       const outcomes = await race(userId, [requestId, requestId]);
       expect(outcomes.map((done) => done.outcome).sort()).toEqual(['granted', 'replayed']);
-      const [row] = await regrantsOf(t.db, userId);
+      const [row] = await regrantsOf(userId);
       for (const done of outcomes) {
         if (done.outcome !== 'refused') expect(done.regrant).toEqual(row);
       }
@@ -695,7 +699,7 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
       await waitForLockWaiter(grant.client, 'the re-grant waits on the profile');
       await grant.commit();
       expect(await request).toMatchObject({ outcome: 'refused', status: { refusals: ['admin'] } });
-      expect(await regrantsOf(t.db, userId)).toEqual([]);
+      expect(await regrantsOf(userId)).toEqual([]);
       expect((await balanceOf(t.db, userId))!.availableCoin).toBe(100n);
     });
 
@@ -735,11 +739,11 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
       const grant = await grantInFlight(userId);
       await grant.commit();
       expect((await refused(userId)).refusals).toEqual(['admin']);
-      expect(await regrantsOf(t.db, userId)).toHaveLength(1);
+      expect(await regrantsOf(userId)).toHaveLength(1);
     });
   });
 
-  describe('migration 0077', () => {
+  describe('the database’s guards', () => {
     it('keeps a re-grant for good: no UPDATE or DELETE, by the app or the owner', async () => {
       await settle();
       const userId = await member();
@@ -764,7 +768,7 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
       } finally {
         await owner.end();
       }
-      expect(await regrantsOf(t.db, userId)).toEqual([regrant]);
+      expect(await regrantsOf(userId)).toEqual([regrant]);
     });
 
     it('records a row only with its own REGRANT entry, and an entry only with its row', async () => {
@@ -835,7 +839,7 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
       await expect(mint('regrant', 'BONUS')).rejects.toSatisfy(
         refusedBy('ledger_entries_regrant_record'),
       );
-      expect(await regrantsOf(t.db, userId)).toEqual([regrant]);
+      expect(await regrantsOf(userId)).toEqual([regrant]);
       expect((await balanceOf(t.db, userId))!.availableCoin).toBe(600n);
     });
 
@@ -845,7 +849,7 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
       await closeAccount(t.db, userId);
       // The start grant stays paid and the balance went with the closure: only the row refuses.
       await expect(apply(userId)).rejects.toSatisfy(refusedBy('regrants_open_account'));
-      expect(await regrantsOf(t.db, userId)).toEqual([]);
+      expect(await regrantsOf(userId)).toEqual([]);
       expect((await ledgerOf(t.db, userId)).map((row) => row.type)).toEqual([
         'START_GRANT',
         'CLOSURE_FORFEIT',
@@ -866,7 +870,7 @@ describe.skipIf(!hasTestDb())('the re-grant (#74, docker test profile)', () => {
       const { rows: labels } = await t.db.execute<{ label: string }>(sql`
         SELECT e.enumlabel AS label FROM pg_enum e JOIN pg_type ty ON ty.oid = e.enumtypid
         WHERE ty.typname = 'ledger_entry_type' ORDER BY e.enumsortorder DESC LIMIT 2`);
-      // Appended after the fifteenth; #144's JUDGEMENT_COMPENSATION came after it (migration 0081).
+      // Appended after the fifteenth; #144's JUDGEMENT_COMPENSATION came after it.
       expect(labels).toEqual([{ label: 'JUDGEMENT_COMPENSATION' }, { label: 'REGRANT' }]);
       const { rows: allowed } = await t.db.execute<{ ok: boolean; other: boolean }>(sql`
         SELECT ledger_entry_direction_allowed('REGRANT', NULL, 'user') AS ok,

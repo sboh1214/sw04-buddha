@@ -183,10 +183,10 @@ describe.skipIf(!hasTestDb())('order cancel (#178, docker test profile)', () => 
   });
   const expectSound = async () => expect(await checkOrderInvariants(t.db)).toEqual([]);
   /**
-   * A CLOSED market as the worker left it before #120 (no expiry): OPEN or PAUSED → CLOSED, the
-   * pause ended, the live orders left live and locked — a pre-#120 leftover, which the operators'
-   * check (a) shows and an owner can still cancel. A close whose expiry fails rolls back whole and
-   * leaves the market OPEN, so (a) never shows it.
+   * A CLOSED market whose close expired nothing: OPEN or PAUSED → CLOSED, the pause ended, the live
+   * orders left live and locked. No flow leaves such an order (a close whose expiry fails rolls
+   * back whole and leaves the market OPEN); the operators' check (a) shows one and its owner can
+   * still cancel it.
    */
   const closeWithoutExpiry = (marketId: string) =>
     t.db.transaction(async (tx) => {
@@ -466,7 +466,7 @@ describe.skipIf(!hasTestDb())('order cancel (#178, docker test profile)', () => 
       { traded: true, status: 'closed' },
       { traded: false, status: 'cancelled' },
     ] as const)(
-      'answers an order the close expired as it is ($status), and cancels a pre-#120 leftover',
+      'answers an order the close expired as it is ($status), and cancels one it left live',
       async ({ traded, status }) => {
         // The close (#120) expired it: the owner's cancel answers its final state, nothing written
         // — CLOSED after a person's fill, CANCELLED with none (#20).
@@ -481,10 +481,10 @@ describe.skipIf(!hasTestDb())('order cancel (#178, docker test profile)', () => 
           order: { status: 'expired', cancelReason: null },
         });
         expect(await written()).toEqual(before);
-        // A CLOSED market's live order from before #120 (ADR-0113 12-9) can still be cancelled.
-        const old = await market();
-        const left = await resting(a, old, 'YES', 'buy', 40, 1);
-        await closeWithoutExpiry(old);
+        // A live order in a CLOSED market (ADR-0113 12-9) can still be cancelled.
+        const other = await market();
+        const left = await resting(a, other, 'YES', 'buy', 40, 1);
+        await closeWithoutExpiry(other);
         expect(await cancelTestOrder(t.db, { ownerId: a, orderId: left.id })).toMatchObject({
           kind: 'cancelled',
           order: { status: 'cancelled', cancelReason: 'by_owner' },
@@ -1006,7 +1006,7 @@ describe.skipIf(!hasTestDb())('order cancel (#178, docker test profile)', () => 
       const waiting = await resting(a, heldMarket, 'YES', 'buy', 20, 2);
       const closedWaiting = await resting(a, closedHeld, 'NO', 'buy', 25, 1);
       await resting(a, paused, 'YES', 'buy', 10, 1);
-      // A close that left its order live (a pre-#120 leftover): (a) shows it.
+      // A close that left its order live: (a) shows it.
       await closeWithoutExpiry(closed);
       await ledgerPause(heldMarket);
       // Closed on schedule before its recovery (end_kind closed_at_close) — CANCELLED, as nobody
@@ -1015,8 +1015,8 @@ describe.skipIf(!hasTestDb())('order cancel (#178, docker test profile)', () => 
       await ledgerPause(closedHeld);
       await closeNow(closedHeld);
       await createMarketPause(t.db, { marketId: paused, by: adminId });
-      // What (a) is for: a live order in a PAUSED market not held (one from before #178, or a
-      // pause whose cancel broke), which no flow leaves — a lock-less row only read here.
+      // What (a) is for: a live order in a PAUSED market not held, which no flow leaves — a
+      // lock-less row only read here.
       const stray = await createOrder(t.db, { marketId: paused, userId: a, limitPriceCoin: 10 });
       // As buddha_app, which the operators' role reads like.
       const run = async (query: string) =>
@@ -1074,12 +1074,10 @@ describe.skipIf(!hasTestDb())('order cancel (#178, docker test profile)', () => 
       await ledgerPause(heldMarket);
       await ledgerPause(closedHeld);
       await closeNow(closedHeld);
-      const approver = (await createUser(t.db, { role: 'admin' })).user.id;
       const restrict = (userId: string, ago?: number) =>
         createModerationAction(t.db, {
           userId,
           createdBy: adminId,
-          approvedBy: approver,
           type: 'account_restriction',
           ...(ago === undefined
             ? {}

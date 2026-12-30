@@ -18,6 +18,7 @@ vi.mock('./weekly-plan.js', () => ({ runWeeklyPlan: vi.fn() }));
 
 const daily = JOB_SCHEDULES.find((s) => s.id === 'series-scan-daily')!;
 const weekly = JOB_SCHEDULES.find((s) => s.id === 'series-weekly-plan')!;
+const retry = JOB_SCHEDULES.find((s) => s.id === 'series-weekly-retry')!;
 const db = {} as JobContext['db'];
 const generation = { fake: true };
 const processJob = createProcessor({ db, generation } as JobContext);
@@ -31,6 +32,7 @@ describe.each([
     run: runSeriesSchedule,
     other: weekly,
     failure: 'Series scan failed',
+    otherDays: [],
   },
   {
     schedule: weekly,
@@ -39,9 +41,20 @@ describe.each([
     run: runWeeklyPlan,
     other: daily,
     failure: 'Weekly plan failed',
+    otherDays: [DAY, -DAY],
   },
-])('$schedule.name dispatch', ({ schedule, slot, interval, run, other, failure }) => {
-  const isWeekly = schedule.id === weekly.id;
+  {
+    // The first morning after Monday.
+    schedule: retry,
+    slot: Date.parse('2025-01-07T09:00:00+09:00'),
+    interval: DAY,
+    run: runWeeklyPlan,
+    other: daily,
+    failure: 'Weekly plan failed',
+    otherDays: [-DAY, 6 * DAY],
+  },
+])('$schedule.id dispatch', ({ schedule, slot, interval, run, other, failure, otherDays }) => {
+  const isWeekly = schedule.name === weekly.name;
   const args = isWeekly ? [db, new Date(slot), generation] : [db, new Date(slot)];
 
   function scan(
@@ -109,7 +122,7 @@ describe.each([
       scan(slot - 1),
       scan(slot + 1),
       scan(slot + 3_600_000),
-      ...(isWeekly ? [scan(slot + DAY), scan(slot - DAY)] : []),
+      ...otherDays.map((days) => scan(slot + days)),
       scan(slot + 5_200 * 7 * DAY),
     ]) {
       await expect(processJob(job)).rejects.toThrow(`Invalid ${schedule.name} schedule or payload`);

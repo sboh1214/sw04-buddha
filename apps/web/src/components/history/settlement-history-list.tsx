@@ -28,7 +28,15 @@ import { settlementCorrectedText } from '@/lib/judgement-correction';
 import { judgingRecordPath } from '@/lib/market-detail';
 import { type HistoryListFilters, isHistoryFiltered, myHistoryPath } from '@/lib/my-history';
 import { listSection } from '@/lib/query-client';
-import { EMPTY, HistoryItem, HistoryMarketLink, OnlyMarketLink, SignedCoin } from './history-parts';
+import { payoutLedgerPath } from '@/lib/wallet';
+import {
+  EMPTY,
+  HistoryItem,
+  HistoryMarketLink,
+  OnlyMarketLink,
+  SignedCoin,
+  WalletRecordsLink,
+} from './history-parts';
 
 /**
  * 거래·정산 이력's 정산 (#124, ADR-0143 결정 6): the account's settlement records as the server
@@ -220,6 +228,13 @@ export function SettlementHistoryRow({
             {copy.historyJudgingRecord}
           </NextLink>
         </ChakraLink>
+        {/* A payout of 0 wrote no ledger row. */}
+        {parseCoinAmount(record.payoutCoin) > 0n && (
+          <WalletRecordsLink
+            href={payoutLedgerPath(record.marketId)}
+            testId="history-settlement-ledger"
+          />
+        )}
         {onlyMarketHref !== undefined && <OnlyMarketLink href={onlyMarketHref} />}
       </HStack>
     </Stack>

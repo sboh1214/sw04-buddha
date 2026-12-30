@@ -25,7 +25,7 @@ import { createdAt, timestampTz } from './columns.js';
  * 허용 출처 (#434, ADR-0233; N07 §1, M15-Q3, M15-D36): the closed list of sources the collector
  * may read — one row per address it reads (`feed_url`, unique; none until an admin writes it) on
  * a host (`domain`, as @buddha/shared `normalizeSourceDomain` leaves it) with its kind (공식
- * 기관·언론·통신사), how it is read (RSS or API), the category its items belong to (or none),
+ * 기관·언론·통신사), the category its items belong to (or none),
  * whether it is read at night (M15-D7), how often it is expected to publish (M15-D36, minutes) and
  * whether it is on. A host holds several rows — an API gateway serving several bodies, a site with
  * several feeds — and at most one with no address (`allowed_sources_domain_no_feed_key`, I-4).
@@ -35,7 +35,7 @@ import { createdAt, timestampTz } from './columns.js';
  *   `updated_at` are the last such write's (the database clock). The seed puts the suggested list
  *   in, `suggested` and turned off, into a table no admin has written (seed-sources.ts), with no
  *   admin record and `updated_by` null.
- * - Never deleted (turned off instead), so buddha_app has no DELETE on it (migration 0098), and
+ * - Never deleted (turned off instead), so buddha_app has no DELETE on it, and
  *   the domain never changes after the insert: buddha_app updates the columns an edit or a switch
  *   writes and no other (`domain`, `suggested`, `created_at` and the id stay as inserted).
  * - M15-Q3 '통신사 1곳' (ADR-0233 I-16): at most one wire source — one feed — is on at a time
@@ -56,8 +56,6 @@ export const allowedSources = pgTable(
     kind: varchar({ length: 16 }).notNull(),
     /** The host, lower-case, `www.` dropped; fixed once inserted. */
     domain: varchar({ length: ALLOWED_SOURCE_DOMAIN_MAX }).notNull(),
-    /** ALLOWED_SOURCE_METHODS: rss or api. */
-    method: varchar({ length: 8 }).notNull(),
     /**
      * The feed's or the API's address, http or https as entered (the key's place written `{key}`),
      * one source each; null for none yet.
@@ -87,7 +85,6 @@ export const allowedSources = pgTable(
       .on(t.kind)
       .where(sql`${t.kind} = 'wire' AND ${t.enabled}`),
     check('allowed_sources_kind_check', sql`${t.kind} IN ('official', 'press', 'wire')`),
-    check('allowed_sources_method_check', sql`${t.method} IN ('rss', 'api')`),
     check('allowed_sources_name_check', sql`btrim(${t.name}) <> ''`),
     // SOURCE_DOMAIN_PATTERN of @buddha/shared, in Postgres' regular expressions.
     check(

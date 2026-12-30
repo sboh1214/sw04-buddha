@@ -1,5 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { readCategorySelectability, readDraftCategories, schema, type Db } from '@buddha/db';
+import {
+  readCategorySelectability,
+  readDraftCategories,
+  schema,
+  weeklyPlanReplaced,
+  type Db,
+} from '@buddha/db';
 import { koreanDateAt } from '@buddha/shared';
 import type {
   DecideSeriesPlanInputBody,
@@ -29,7 +35,7 @@ const {
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Request = WithoutExpectedAccount<RequestSeriesPlanBody>;
 const RECENT_MANUAL = 20;
-// A request may time out after 30s. Stop fast polling an abandoned
+// A request may take four minutes. Stop fast polling an abandoned
 // reservation without releasing its possible charge or replaying it.
 const RUN_WINDOW_MS = 5 * 60_000;
 
@@ -93,7 +99,9 @@ async function readPlans(tx: Tx, viewer: string, where: SQL) {
           (status === 'running' &&
             startedAt &&
             now.getTime() - startedAt.getTime() >= RUN_WINDOW_MS) ||
-          (status === null && plan.until < minimumUntil(now))
+          (status === null &&
+            (plan.until < minimumUntil(now) ||
+              (plan.scheduledAt && weeklyPlanReplaced(plan.scheduledAt, now))))
             ? 'unavailable'
             : (status ?? (plan.themeId && !approvedTheme ? 'invalid_input' : 'queued')),
         ideas: [],

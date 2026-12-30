@@ -8,6 +8,7 @@ import {
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { payoutDelayedSql } from './ledger-held-markets.js';
+import { declareMarketConflict } from './market-conflicts.js';
 import {
   readOperationsAwaitingJudgements,
   readOperationsClosingMarkets,
@@ -15,20 +16,24 @@ import {
   type OperationsReadOptions,
 } from './operations-queues.js';
 import {
+  adminActions,
   marketEvents,
   marketMakerRecallAttempts,
   markets,
+  profiles,
   reconciliationHolds,
   reconciliationResults,
 } from './schema/index.js';
 import {
   createCorrectionRequest,
   createDispute,
+  createFill,
   createJudgementDelay,
   createJudgementRequest,
   createMarket,
   createProvisionalMarket,
   createSettlementStep,
+  createUser,
   type CreateMarketInput,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
@@ -75,9 +80,9 @@ describe.skipIf(!hasTestDb())('운영 대기열 readers (#145, ADR-0163; integra
     throw new Error('walk: too many pages');
   }
 
-  /** A CLOSED market whose scheduled judgement is `judgement` (null: none, as before #22). */
-  async function closedMarket(judgement: Date | null, input: CreateMarketInput = {}) {
-    const close = judgement === null ? at(-2 * DAY_MS) : new Date(judgement.getTime() - DAY_MS);
+  /** A CLOSED market whose scheduled judgement is `judgement`. */
+  async function closedMarket(judgement: Date, input: CreateMarketInput = {}) {
+    const close = new Date(judgement.getTime() - DAY_MS);
     return createMarket(t.db, {
       status: 'closed',
       closeAt: close,
@@ -152,8 +157,12 @@ describe.skipIf(!hasTestDb())('운영 대기열 readers (#145, ADR-0163; integra
 
   // ---- 판정 대기·지연 (145-2) ---------------------------------------------------------------
   describe('판정 대기·지연', () => {
-    const read = (filter: 'all' | 'delayed' = 'all') =>
-      readOperationsAwaitingJudgements(t.db, { filter, limit: 100 }, asOf());
+    let adminId: string;
+    beforeEach(async () => {
+      adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+    });
+    const read = (filter: 'all' | 'delayed' = 'all', reader = adminId) =>
+      readOperationsAwaitingJudgements(t.db, reader, { filter, limit: 100 }, asOf());
     const byId = (rows: AdminAwaitingJudgementMarket[], id: string) =>
       rows.find((row) => row.id === id);
 
@@ -162,7 +171,6 @@ describe.skipIf(!hasTestDb())('운영 대기열 readers (#145, ADR-0163; integra
       const awaiting = await closedMarket(at(-2 * HOUR_MS));
       const request = await createJudgementRequest(t.db, { marketId: awaiting.id });
       const notYet = await closedMarket(at(DAY_MS));
-      const noJudgementTime = await closedMarket(null);
 
       const pastDeadline = () =>
         createProvisionalMarket(t.db, { publishedAt: at(-HOUR_MS), disputeWindowMinutes: 1 });
@@ -188,15 +196,7 @@ describe.skipIf(!hasTestDb())('운영 대기열 readers (#145, ADR-0163; integra
       const { data, meta } = await read();
       expect(meta.nextCursor).toBeNull();
       expect(new Set(data.map((row) => row.id))).toEqual(
-        new Set([
-          unregistered.id,
-          awaiting.id,
-          notYet.id,
-          noJudgementTime.id,
-          disputed.id,
-          accepted.id,
-          correcting.id,
-        ]),
+        new Set([unregistered.id, awaiting.id, notYet.id, disputed.id, accepted.id, correcting.id]),
       );
       expect(byId(data, unregistered.id)).toMatchObject({
         status: 'closed',
@@ -214,12 +214,6 @@ describe.skipIf(!hasTestDb())('운영 대기열 readers (#145, ADR-0163; integra
         judgementRequestId: request.id,
       });
       expect(byId(data, notYet.id)).toMatchObject({ stage: 'unregistered', delayed: false });
-      expect(byId(data, noJudgementTime.id)).toMatchObject({
-        scheduledJudgementAt: null,
-        longDelayDeadline: null,
-        longDelayReached: false,
-        delayed: false,
-      });
       expect(byId(data, disputed.id)).toMatchObject({
         status: 'provisional',
         stage: 'dispute_or_correction',
@@ -234,11 +228,9 @@ describe.skipIf(!hasTestDb())('운영 대기열 readers (#145, ADR-0163; integra
         judgementRequestId: correction.id,
       });
 
-      // Scheduled judgement order, none last.
+      // Scheduled judgement order.
       const order = data.map((row) => row.scheduledJudgementAt);
-      const known = order.filter((value): value is string => value !== null);
-      expect(known).toEqual([...known].sort());
-      expect(order.at(-1)).toBeNull();
+      expect(order).toEqual([...order].sort());
 
       // '지연만' (145-2) keeps exactly the rows `isJudgementDelayed` reads delayed at the instant.
       for (const row of data) {
@@ -258,7 +250,6 @@ describe.skipIf(!hasTestDb())('운영 대기열 readers (#145, ADR-0163; integra
       }
       const delayed = (await read('delayed')).data.map((row) => row.id);
       expect(delayed).toEqual(data.filter((row) => row.delayed).map((row) => row.id));
-      expect(delayed).not.toContain(noJudgementTime.id);
       expect(delayed).not.toContain(notYet.id);
     });
 
@@ -267,7 +258,12 @@ describe.skipIf(!hasTestDb())('운영 대기열 readers (#145, ADR-0163; integra
       const market = await closedMarket(judgement);
       const delayedAt = async (instant: Date) =>
         (
-          await readOperationsAwaitingJudgements(t.db, { filter: 'delayed' }, { asOf: instant })
+          await readOperationsAwaitingJudgements(
+            t.db,
+            adminId,
+            { filter: 'delayed' },
+            { asOf: instant },
+          )
         ).data.map((row) => row.id);
       expect(await delayedAt(judgement)).toEqual([market.id]);
       expect(await delayedAt(new Date(judgement.getTime() - 1))).toEqual([]);
@@ -319,7 +315,6 @@ describe.skipIf(!hasTestDb())('운영 대기열 readers (#145, ADR-0163; integra
       // A scheduled judgement before a DST change in many zones: N × 24 hours of instants.
       const dst = await closedMarket(new Date('2026-03-01T12:00:00.000Z'), { longDelayDays: 14 });
       const recent = await closedMarket(at(-HOUR_MS), { longDelayDays: 1 });
-      const none = await closedMarket(at(-HOUR_MS), { longDelayDays: null });
       const provisional = (
         await createProvisionalMarket(t.db, {
           market: {
@@ -334,14 +329,11 @@ describe.skipIf(!hasTestDb())('운영 대기열 readers (#145, ADR-0163; integra
       ).market;
       await createDispute(t.db, { marketId: provisional.id, submittedAt: at(-HOUR_MS) });
       const data = (await read()).data;
-      for (const market of [dst, recent, none, provisional]) {
+      for (const market of [dst, recent, provisional]) {
         const row = byId(data, market.id)!;
         const [stored] = await t.db.select().from(markets).where(eq(markets.id, market.id));
         expect(row.longDelayDeadline, market.id).toBe(
-          longDelayDeadline(
-            stored!.scheduledJudgementAt?.toISOString() ?? null,
-            stored!.longDelayDays,
-          ),
+          longDelayDeadline(stored!.scheduledJudgementAt!.toISOString(), stored!.longDelayDays!),
         );
       }
       expect(byId(data, dst.id)).toMatchObject({
@@ -349,10 +341,6 @@ describe.skipIf(!hasTestDb())('운영 대기열 readers (#145, ADR-0163; integra
         longDelayReached: true,
       });
       expect(byId(data, recent.id)!.longDelayReached).toBe(false);
-      expect(byId(data, none.id)).toMatchObject({
-        longDelayDeadline: null,
-        longDelayReached: false,
-      });
       // Its deadline passed long ago, but a PROVISIONAL market already has a judgement.
       expect(byId(data, provisional.id)).toMatchObject({
         longDelayDeadline: '2026-02-22T12:00:00.000Z',
@@ -360,20 +348,59 @@ describe.skipIf(!hasTestDb())('운영 대기열 readers (#145, ADR-0163; integra
       });
     });
 
-    it('pages across the group with no scheduled judgement (CURSOR_NULL as infinity)', async () => {
+    it('marks the markets the reading admin has a conflict on, by a fill or a declaration', async () => {
+      const clear = await closedMarket(at(-HOUR_MS));
+      const traded = await closedMarket(at(-HOUR_MS));
+      const declared = await closedMarket(at(-HOUR_MS));
+      // Traded as a member, given the role after.
+      const trader = (await createUser(t.db)).user.id;
+      await createFill(t.db, { marketId: traded.id, userId: trader, amountCoin: 50n });
+      await t.db.update(profiles).set({ role: 'admin' }).where(eq(profiles.userId, trader));
+      const reason = '가족이 사건 당사자다.';
+      const declaredAt = new Date();
+      const [action] = await t.db
+        .insert(adminActions)
+        .values({
+          adminId: trader,
+          type: 'market_conflict_declare',
+          targetType: 'market',
+          targetId: declared.id,
+          payload: { reason },
+          createdAt: declaredAt,
+        })
+        .returning();
+      await t.db.transaction((tx) =>
+        declareMarketConflict(tx, {
+          marketId: declared.id,
+          userId: trader,
+          reason,
+          adminActionId: action!.id,
+          at: declaredAt,
+        }),
+      );
+      const flags = async (reader: string) => {
+        const { data } = await read('all', reader);
+        return [clear, traded, declared].map((m) => byId(data, m.id)?.conflicted);
+      };
+      expect(await flags(trader)).toEqual([false, true, true]);
+      expect(await flags(adminId)).toEqual([false, false, false]);
+    });
+
+    it('pages by the scheduled judgement, then the id', async () => {
       const first = await closedMarket(at(-2 * HOUR_MS));
       const second = await closedMarket(at(-HOUR_MS));
-      const nulls = [await closedMarket(null), await closedMarket(null), await closedMarket(null)];
+      const tied = at(-30 * MINUTE_MS);
+      const same = [await closedMarket(tied), await closedMarket(tied), await closedMarket(tied)];
       const rows = await walk((cursor) =>
-        readOperationsAwaitingJudgements(t.db, { cursor, limit: 2 }, asOf()),
+        readOperationsAwaitingJudgements(t.db, adminId, { cursor, limit: 2 }, asOf()),
       );
       expect(rows.map((row) => row.id)).toEqual([
         first.id,
         second.id,
-        ...nulls.map((m) => m.id).sort(),
+        ...same.map((m) => m.id).sort(),
       ]);
       const single = await walk((cursor) =>
-        readOperationsAwaitingJudgements(t.db, { cursor, limit: 1 }, asOf()),
+        readOperationsAwaitingJudgements(t.db, adminId, { cursor, limit: 1 }, asOf()),
       );
       expect(single).toEqual(rows);
     });

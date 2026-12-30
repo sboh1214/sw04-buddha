@@ -52,7 +52,7 @@ import { readFailed } from '@/lib/query-client';
  * 운영자 계정 (#171, ADR-0056): who holds the admin role, a grant to an account found by email or
  * nickname, a revoke, both with a required reason, and the record of both (who, whom, when,
  * why). One admin role and no other admin's approval for either (owner decision 2026-10-13);
- * the rules the server enforces — the grant conditions, at least two admins left, a revoked
+ * the rules the server enforces — the grant conditions, at least one admin left, a revoked
  * account signed out everywhere — are stated up front and again in a refusal.
  */
 export function AdminAccounts() {
@@ -205,7 +205,7 @@ function GrantSearch() {
 
   return (
     <Stack gap="3" data-testid="admin-grant">
-      <Heading as="h3" size="lg">
+      <Heading as="h4" size="md">
         {copy.adminAccountsGrantTitle}
       </Heading>
       <Text fontSize="sm" color="fg.muted">
@@ -339,7 +339,7 @@ function CandidateRow({
 /**
  * The grant or the revoke, with its required reason. Pinned while the request runs, as the other
  * admin dialogs are. A refused reason goes under the field; a refusal by the rules (a phone not
- * verified, fewer than two admins left, …) is explained inside the dialog, which stays; any other
+ * verified, the last admin, …) is explained inside the dialog, which stays; any other
  * answer is a toast that closes it (`adminRoleChangeRefusal`).
  *
  * Both name the admin on screen (`expectedAccountId`): the account of the `Me` the screen is drawn
@@ -548,7 +548,7 @@ function ChangeLog() {
 
   return (
     <Stack gap="3" data-testid="admin-role-changes">
-      <Heading as="h3" size="lg">
+      <Heading as="h4" size="md">
         {copy.adminAccountsChanges}
       </Heading>
       {changes.isPending ? (

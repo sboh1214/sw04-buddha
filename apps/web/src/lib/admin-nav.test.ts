@@ -48,7 +48,6 @@ const REACHED_FROM: Readonly<Record<string, string>> = {
   '/admin/markets/[id]/work-history': '/admin/markets/[id]',
   '/admin/markets/reviews/[id]': '/admin/markets/reviews',
   '/admin/markets/seed-opening': '/admin/markets',
-  '/admin/moderation/account-restriction-requests': '/admin/reports',
   '/admin/moderation/actions': '/admin/reports',
   '/admin/moderation/comments/[commentId]': '/admin/reports',
   '/admin/moderation/link-flags': '/admin/reports',
@@ -67,8 +66,8 @@ const REACHED_FROM: Readonly<Record<string, string>> = {
 /** Paid Coin's admin screens: off the menu while sales are closed, open by address (ADR-0049). */
 const PAID_PAGES = ['/admin/charge-packages', '/admin/coupons', '/admin/payments'];
 
-/** The flat menu before #395, in its order (paid Coin's three as they stood). */
-const FLAT_MENU = [
+/** The screens whose order inside their area is fixed (ADR-0216), paid Coin's three included. */
+const ORDERED_LINKS = [
   '/admin/markets',
   '/admin/markets/reviews',
   '/admin/themes',
@@ -94,8 +93,8 @@ const FLAT_MENU = [
   '/admin/observation-metrics',
 ];
 
-/** Screens added to the menu since #395, each with its ADR: not in the flat menu or D32's ten. */
-const ADDED_SINCE_395 = [
+/** The screens placed by a decision of their own: not in that order or D32's ten. */
+const OTHER_LINKS = [
   // 디자인 미리보기 (#396) and 베타 운영 지표 (#466) precede 관측 지표.
   '/admin/design',
   '/admin/beta-metrics',
@@ -155,7 +154,7 @@ describe('ADMIN_NAV', () => {
   it('holds D32’s ten in 기타 관리: 가입 허용 목록 after 운영자 계정, 관측 지표 last', () => {
     expect(PAID_COIN_SALES_ENABLED).toBe(false);
     const other = linksOf(areaOf('other'));
-    expect(other.filter((href) => !ADDED_SINCE_395.includes(href)).sort()).toEqual(
+    expect(other.filter((href) => !OTHER_LINKS.includes(href)).sort()).toEqual(
       [
         '/admin/users',
         '/admin/reports',
@@ -206,10 +205,10 @@ describe('ADMIN_NAV', () => {
     expect(ADMIN_ALERTS_PATH).toBe('/admin/alerts');
   });
 
-  it('keeps each area’s screens in the order the flat menu had them', () => {
+  it('keeps each area’s screens in their fixed order', () => {
     for (const area of ADMIN_NAV) {
-      const links = linksOf(area).filter((href) => !ADDED_SINCE_395.includes(href));
-      const positions = links.map((href) => FLAT_MENU.indexOf(href));
+      const links = linksOf(area).filter((href) => !OTHER_LINKS.includes(href));
+      const positions = links.map((href) => ORDERED_LINKS.indexOf(href));
       expect(
         positions.every((position) => position >= 0),
         area.key,
@@ -222,7 +221,7 @@ describe('ADMIN_NAV', () => {
     const links = menuLinks();
     expect(new Set(links).size).toBe(links.length);
     expect([...links].sort()).toEqual(
-      [...FLAT_MENU.filter((href) => !PAID_PAGES.includes(href)), ...ADDED_SINCE_395].sort(),
+      [...ORDERED_LINKS.filter((href) => !PAID_PAGES.includes(href)), ...OTHER_LINKS].sort(),
     );
   });
 

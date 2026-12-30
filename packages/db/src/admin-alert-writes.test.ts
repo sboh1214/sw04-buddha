@@ -5,7 +5,7 @@ const ROOT = new URL('../../../', import.meta.url);
 
 /**
  * Who writes and who sends admin alerts (#397, ADR-0218 결정 1·3, docs/GUARDS.md '관리자 알림을
- * 쓰고 보내는 곳의 고정'). Production's outbound switch (ADMIN_ALERT_OUTBOUND_IN_PRODUCTION), the
+ * 쓰고 보내는 곳의 고정'). The outbound switch (the release setting `admin_alert.outbound`), the
  * role and consent checks, the `not_sent` records and the shared SMS daily limit hold only because
  * every admin alert and delivery is written by `enqueueAdminAlert`
  * (packages/db/src/admin-alerts.ts) and every admin text and mail goes out through the API's one
@@ -14,7 +14,7 @@ const ROOT = new URL('../../../', import.meta.url);
  *
  * - `admin_alerts` and `admin_alert_deliveries` are inserted into by the write path alone, the
  *   deliveries updated by the dispatcher alone, and neither table updated otherwise, deleted from
- *   or truncated (buddha_app may not either, migration 0087). Builder calls (`.insert(…)`, bare,
+ *   or truncated (buddha_app may not either). Builder calls (`.insert(…)`, bare,
  *   through `schema.` or through a name the file binds the table to — `const deliveries =
  *   schema.adminAlertDeliveries;`) and raw SQL (`${table}` in a template or the table's name, any
  *   case) both count.

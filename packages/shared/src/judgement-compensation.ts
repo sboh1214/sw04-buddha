@@ -20,22 +20,22 @@ import { settlementPayoutPerContract } from './market-settlement.js';
  * 144-11·144-12 and 144-15·144-16·144-18; ADR-0107 결정 2 #73 1·3·7·8·9항; ADR-0120 decisions 5·6):
  *
  * - 요청 (`POST /admin/markets/:id/judgement-compensations`): once a market's 판정 오류 사건 is
- *   confirmed (SETTLED alone, 144-13), any admin without a conflict on the market — the paid
- *   version's registrant included (144-4 "보상 요청은 할 수 있다") — asks for its compensation with
- *   an internal reason and the reason the compensated members read in their wallets (144-12). The
- *   body names no account and no amount (144-1 "관리자는 금액을 고치지 않는다"): the server
- *   computes the list (`judgementCompensationOwed` per account over the market's settlement
+ *   confirmed (SETTLED alone, 144-13), any admin without a conflict on the market asks for its
+ *   compensation with an internal reason and the reason the compensated members read in their
+ *   wallets (144-12). The body names no account and no amount (144-1 "관리자는 금액을 고치지 않는다"): the
+ *   server computes the list (`judgementCompensationOwed` per account over the market's settlement
  *   records, YES and NO together, positive only, people's accounts only) and the request's payload
  *   freezes it (#171), with its count and total. One request waits at a time; none is taken once
  *   one is approved (144-2 "사건마다 한 번").
- * - 승인 (`…/:requestId/approve`): an admin who is neither the requester (#171) nor the paid
- *   version's registrant (144-4) nor conflicted (#143) approves it, and the same transaction pays
+ * - 승인 (`…/:requestId/approve`): any admin without a conflict on the market (#143), the requester
+ *   included, reads the frozen list and approves it — a step of its own after the incident's 오류
+ *   확인 — and the same transaction pays
  *   every listed account once under the ledger type JUDGEMENT_COMPENSATION (a new issue naming the
  *   market, #73 8항) — a closed account recorded '탈퇴로 지급 못 함' and paid nothing (144-7), a
  *   restricted one paid (144-7 "제한과 상관없이"). Refused whole while the market is ledger-held
  *   (#93) or any open listed account's balance record left its ledger (144-16 "승인 전체를 거절").
- * - 반려 (`…/reject`): any admin but the requester, with a reason — a 정리 목적 반려 (ADR-0120
- *   decision 5), so neither 144-4 nor #143 applies; a new request may follow it. 철회 (`…/retract`)
+ * - 반려 (`…/reject`): any admin, with a reason — a 정리 목적 반려 (ADR-0120 decision 5), so no
+ *   conflict check applies; a new request may follow it. 철회 (`…/retract`)
  *   is the requester's; a self-declared conflict retracts the declarer's own waiting request.
  *
  * Nothing is taken back from anyone (N03 §7, AC 3): an account the paid result over-paid keeps
@@ -64,7 +64,7 @@ export interface JudgementCompensationRecord {
  * account's records of the market — both outcomes netted. Negative when the paid result over-paid
  * the account (kept: nothing is taken back, N03 §7), 0 when even; the account is a target only
  * when it is positive (`isJudgementCompensationOwed`). Never mixes markets: the caller gives one
- * market's records. Migration 0081's `judgement_compensation_owed` is the same sum in SQL.
+ * market's records. The database's `judgement_compensation_owed` is the same sum in SQL.
  */
 export function judgementCompensationOwed(
   records: readonly JudgementCompensationRecord[],
@@ -109,14 +109,14 @@ export const judgementCompensationRecipientSchema = z.object({
 export type JudgementCompensationRecipient = z.infer<typeof judgementCompensationRecipientSchema>;
 
 /**
- * `approval_requests.payload` of a compensation request (frozen at the insert, migration 0021): the
- * requester's conflict confirmation (ADR-0120 decision 5, as an incident's and a judgement's
- * payloads keep theirs), the confirmed incident and its corrected result, the server-computed list
- * in bytewise account order (no account twice), its length and total — the closed accounts
- * included, whom the approval records '탈퇴로 지급 못 함' (144-7) — and the members' reason
- * (144-12). Migration 0081 holds the approval to it: one row per listed account with its amount,
- * their sum the total. Built by `judgementCompensationRequestPayload`; no `.meta`: no route answers
- * it as is.
+ * `approval_requests.payload` of a compensation request (frozen at the insert by
+ * `approval_requests_keep_record`): the requester's conflict confirmation (ADR-0120 decision 5, as
+ * an incident's and a judgement's payloads keep theirs), the confirmed incident and its corrected
+ * result, the server-computed list in bytewise account order (no account twice), its length and
+ * total — the closed accounts included, whom the approval records '탈퇴로 지급 못 함' (144-7) — and the
+ * members' reason (144-12). `approval_requests_compensation_record` holds the approval to it: one
+ * row per listed account with its amount, their sum the total. Built by
+ * `judgementCompensationRequestPayload`; no `.meta`: no route answers it as is.
  */
 export const marketJudgementCompensationRequestPayloadSchema = z
   .object({
@@ -224,10 +224,10 @@ export function sameJudgementCompensationRecipients(
  * The refusal details of a compensation's request and approval (VALIDATION_ERROR, the API's), each
  * message under the path it names. A request, after the requester's conflict check (FORBIDDEN
  * `market_conflict`), in this order: `incident` 'not confirmed', `market` 'held', `compensation`
- * 'pending', `compensation` 'paid', `recipients` 'none', then `no_decider` (approvals.ts). An
- * approval: `requestId` 'unknown', the approval engine's own (`decided`, `retracted`, `requester`),
- * `decider` 'registrant', the conflict checks, `market` 'held', `recipients` 'stale', `recipients`
- * 'blocked'. A 반려 asks only the engine's and `requestId`; a 철회 the engine's too.
+ * 'pending', `compensation` 'paid', `recipients` 'none'. An approval: `requestId` 'unknown', the
+ * approval engine's own (`decided`, `retracted`), the conflict checks, `market` 'held',
+ * `recipients` 'stale', `recipients` 'blocked'. A 반려 asks only the engine's and `requestId`; a 철회
+ * the engine's too.
  * - `incident`: the market has no confirmed 판정 오류 사건 (`missing` — none is confirmed before
  *   SETTLED, 144-13);
  * - `market`: the market is ledger-held by #93 — an unrecovered `reconciliation_holds` row or a
@@ -239,8 +239,6 @@ export function sameJudgementCompensationRecipients(
  *   balance record left its ledger, so no ledger event can be written for it (`blocked`, 144-16 —
  *   the whole approval is refused; the answer says how many, never which: the recipients list
  *   shows them to the admins);
- * - `decider`: the approver registered the paid judgement version (`registrant`, 144-4 — the same
- *   message as the incident's, from the same `judgementIncidentDecisionRefusal`);
  * - `requestId`: the path's request is no `market_judgement_compensation` request of the market
  *   (`unknown`).
  */
@@ -249,7 +247,6 @@ export const MARKET_JUDGEMENT_COMPENSATION_REFUSALS = {
   market: { held: 'held' },
   compensation: { pending: 'pending', paid: 'paid' },
   recipients: { none: 'none', stale: 'stale', blocked: 'blocked' },
-  decider: { registrant: 'registrant' },
   requestId: { unknown: 'unknown' },
 } as const;
 
@@ -279,7 +276,7 @@ export type RequestJudgementCompensationBody = z.infer<
 /**
  * `POST /admin/markets/:id/judgement-compensations/:requestId/approve` (보상 승인 — and the payout
  * in the same transaction): the approver's reason (admins only), the approver's 이해충돌 없음
- * confirmation (#143, 144-4) and the admin on screen.
+ * confirmation (#143) and the admin on screen.
  */
 export const approveJudgementCompensationBodySchema = z
   .object({
@@ -295,8 +292,7 @@ export type ApproveJudgementCompensationBody = z.infer<
 /**
  * `POST /admin/markets/:id/judgement-compensations/:requestId/reject` (보상 반려): the reason and
  * the admin on screen — no conflict confirmation: a 정리 목적 반려 (ADR-0120 decision 5 "정리 목적의
- * 반려·철회는 새 배제에 포함하지 않는다"; 144-4 bars only 보상 승인), most often to reword the
- * members' reason.
+ * 반려·철회는 새 배제에 포함하지 않는다"), most often to reword the members' reason.
  */
 export const rejectJudgementCompensationBodySchema = z
   .object({
@@ -391,10 +387,7 @@ const requestFields = {
   userReason: z.string(),
 };
 
-/**
- * The compensation request waiting on a market (`…compensation.pending`). Neither its requester
- * nor the paid version's registrant may approve it.
- */
+/** The compensation request waiting on a market (`…compensation.pending`). */
 export const marketJudgementCompensationPendingSchema = z
   .object(requestFields)
   .meta({ id: 'MarketJudgementCompensationPending' });
@@ -504,8 +497,6 @@ export const JUDGEMENT_COMPENSATION_PUBLIC_STATUSES = [
   'pending',
   'paid',
 ] as const;
-export type JudgementCompensationPublicStatus =
-  (typeof JUDGEMENT_COMPENSATION_PUBLIC_STATUSES)[number];
 
 /**
  * The public 판정 정정's compensation (#144, ADR-0166; 144-6 "보상 대상 계정 수, 지급한 Coin 총액,

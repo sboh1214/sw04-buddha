@@ -31,8 +31,9 @@ import { MarketSupplementService } from './market-supplement.service.js';
 
 /**
  * 규칙 보충 (#80, ADR-0101; ADR-0093 decision 2 #172 items 14·15): after the open an OPEN or
- * PAUSED market's title, rule items and close, announcement and zone change by a supplement one
- * admin requests and another approves — the PATCH refuses them ('supplement only while open').
+ * PAUSED market's title, rule items and close, announcement and zone change by a supplement in two
+ * steps, its request and its approval — any admin's, the one who asked included — and the PATCH
+ * refuses them ('supplement only while open').
  * The decisions name the request in the path (`:requestId`), as #139's do: a market has many
  * supplement requests over its life, one waiting at a time. Each write answers the admin detail
  * (`AdminMarket`, its `supplement` and `ruleVersions` among it). Guards run in order:
@@ -56,32 +57,29 @@ export class AdminMarketSupplementsController {
       'Request a supplement of an open or paused market’s rules (보충 요청), against its current ' +
       'rule version: the new value of each item to change (the title, a rule item, the close — ' +
       'later only and never while paused —, the announcement or the zone; the scheduled open and ' +
-      'judgement are fixed), the reason and the settlement impact review. Another admin decides ' +
-      'it; nothing changes until then, and one request waits per market at a time',
+      'judgement are fixed), the reason and the settlement impact review. Nothing changes until ' +
+      'its approval, and one request waits per market at a time',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names, from the body, `baseVersion`, `changes` ('not a supplement item: …'
   // for another key, 'at least one item is required' for none) or an item's own path
   // (`changes.closeAt`, `changes.primarySource.url`, …), `reason` or `settlementImpact`; then, in
-  // this order, `status` 'not open or paused', `ruleVersion` 'none' (opened before rule versions),
-  // `closeAt` 'closed' (its close has come, by the clock too: no supplement after the close),
-  // `baseVersion` 'stale' (the market moved past it), `supplement` 'pending' (another waits);
-  // APPROVAL_NOT_ALLOWED `{path: ['request'], message: 'no_decider'}` when no admin but the
-  // requester could decide it; then `changes` 'unchanged' (no item differs from the current
-  // version) and the item rules on the items that change, as the open market's PATCH held them
-  // until #80: `closeAt` 'fixed while paused', `fallbackCondition` 'no fallback source',
-  // RULES_REQUIRED (one detail per rule item it would leave missing that was filled, then
-  // `judgementTimeZone`, 'required while open'), `closeAt` 'must be in the future' and 'cannot
-  // move earlier while open', both ends of each broken time order rule (the close at or before
-  // the scheduled judgement, A2) and the lead close at the gap the market was last checked
-  // against, else the setting (both ends named; 'lead-close gap undecided' while it is).
+  // this order, `status` 'not open or paused', `closeAt` 'closed' (its close has come, by the clock
+  // too: no supplement after the close), `baseVersion` 'stale' (the market moved past it),
+  // `supplement` 'pending' (another waits), `changes` 'unchanged' (no item differs from the current
+  // version) and the item rules on the items that change (market-item-rules.ts): `closeAt` 'fixed
+  // while paused', `fallbackCondition` 'no fallback source', RULES_REQUIRED (one detail per rule
+  // item it would leave missing that was filled, then `judgementTimeZone`, 'required while open'),
+  // `closeAt` 'must be in the future' and 'cannot move earlier while open', both ends of each
+  // broken time order rule (the close at or before the scheduled judgement, A2) and the lead close
+  // at the gap the market was last checked against, else the setting (both ends named; 'lead-close
+  // gap undecided' while it is).
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',
     'ONBOARDING_REQUIRED',
     'NOT_FOUND',
     'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
     'RULES_REQUIRED',
   )
   adminRequestMarketSupplement(
@@ -99,7 +97,7 @@ export class AdminMarketSupplementsController {
   @ApiOperation({
     operationId: 'adminApproveMarketSupplement',
     summary:
-      'Approve a waiting supplement (승인) by an admin other than its requester, with a reason: ' +
+      'Approve a waiting supplement (승인) by any admin, its requester included, with a reason: ' +
       'everything it was checked against is checked again, then the market takes the new text ' +
       'and the next rule version — the full text, the changed items and the reason, public in ' +
       'the detail’s history — and its status is republished unchanged for viewers to refetch',
@@ -107,9 +105,9 @@ export class AdminMarketSupplementsController {
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names `reason` from the body, then `requestId` 'unknown' (no supplement
   // request of this market). APPROVAL_NOT_ALLOWED's `details[0]` is `{path: ['request'],
-  // message}`: `retracted` or `decided` for a request no longer waiting, then `requester`. Then
-  // the request's refusals again at the decision, from `status` on (`supplement` and `no_decider`
-  // aside); a paused market's close change is `closeAt` 'fixed while paused'.
+  // message}`: `retracted` or `decided` for a request no longer waiting. Then the request's
+  // refusals again at the decision, from `status` on (`supplement` aside); a paused market's close
+  // change is `closeAt` 'fixed while paused'.
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',
@@ -135,13 +133,13 @@ export class AdminMarketSupplementsController {
   @ApiOperation({
     operationId: 'adminRejectMarketSupplement',
     summary:
-      'Reject a waiting supplement (반려) by an admin other than its requester, in any status, ' +
+      'Reject a waiting supplement (반려) by any admin, its requester included, in any status, ' +
       'with a reason from the list — meaning_change when it would change the market’s meaning, ' +
       'which goes to the pause procedure — and a description; nothing changes',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names `rejectReason` or `reason` from the body, then `requestId` 'unknown'.
-  // APPROVAL_NOT_ALLOWED as on approve: `retracted` or `decided`, then `requester`.
+  // APPROVAL_NOT_ALLOWED as on approve: `retracted` or `decided`.
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',
@@ -192,7 +190,7 @@ export class AdminMarketSupplementsController {
 }
 
 /**
- * 규칙 보충 대기 (#80, ADR-0101): the supplement requests waiting for another admin's approval or
+ * 규칙 보충 승인 대기 (#80, ADR-0101): the supplement requests waiting for an approval or
  * 반려, across markets — the decisions themselves are the market's own routes
  * (AdminMarketSupplementsController). Guards as there. A read: no admin_actions row
  * (admin-audit.test).

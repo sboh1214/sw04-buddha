@@ -223,8 +223,6 @@ export function blockText(reason: OrderBlockReason): string {
       return copy.orderAdmin;
     case 'restricted':
       return copy.orderRestricted;
-    case 'no_width':
-      return copy.orderBlockNoWidth;
     case 'budget_too_small':
       return copy.orderBlockBudget;
     case 'no_quote':
@@ -260,7 +258,7 @@ export function failureText(failure: OrderFailure, endsAtText: string | null = n
     case 'VALIDATION_ERROR':
       return copy.orderInvalid;
     case 'ORDER_INTAKE_CLOSED':
-      return failure.noWidth === true ? copy.orderBlockNoWidth : copy.orderIntakeClosed;
+      return copy.orderIntakeClosed;
     case 'RATE_LIMITED':
       return failure.retryAfterSeconds === undefined
         ? `${copy.orderRateLimited}.`

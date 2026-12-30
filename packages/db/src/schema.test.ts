@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import {
-  ACCOUNT_RESTRICTION_APPROVAL_KINDS,
   ACCOUNT_RESTRICTION_REASONS,
   ACCOUNT_TYPES,
   APPROVAL_STATUSES,
@@ -13,14 +12,8 @@ import {
   NOTICE_PIN_LIMIT,
   NOTIFICATION_CATEGORIES,
   LEDGER_ENTRY_TYPES,
-  ONE_ADMIN_APPROVAL_KINDS,
   PUBLIC_ID_PATTERN,
-  MARKET_CANCEL_APPROVAL_KIND,
   MARKET_JUDGEMENT_APPROVAL_KIND,
-  MARKET_JUDGEMENT_COMPENSATION_APPROVAL_KIND,
-  MARKET_JUDGEMENT_INCIDENT_APPROVAL_KIND,
-  MARKET_MAKER_CONTROL_KIND,
-  MARKET_MAKER_OPERATION_KIND,
   MARKET_PAUSE_DECISION_APPROVAL_KIND,
   MARKET_RESULTS,
   MARKET_REVIEW_APPROVAL_KIND,
@@ -32,19 +25,13 @@ import {
   MARKET_SUPPLEMENT_APPROVAL_KIND,
   OUTCOMES,
   MODERATION_REASONS,
-  PRICE_TICK_TRIGGERS,
   PROPOSAL_REJECTION_REASONS,
   PROPOSAL_STATUSES,
-  RECONCILIATION_CORRECTION_APPROVAL_KIND,
-  RECONCILIATION_RECOVERY_APPROVAL_KIND,
-  RELEASE_SETTING_CHANGE_APPROVAL_KIND,
   RELEASE_SETTING_STATUSES,
   REPORT_REASONS,
   REPORT_STATUSES,
   REPORT_TARGET_TYPES,
   RULE_VERSION_ITEMS,
-  SIGNUP_ALLOWLIST_CLEAR_APPROVAL_KIND,
-  TREASURY_ISSUE_APPROVAL_KIND,
   DEFAULT_JUDGEMENT_TIME_ZONE,
   closedAccountEmail,
   currentConsentVersion,
@@ -60,7 +47,17 @@ import {
   type TimeOrderRule,
   type TimeRuleInput,
 } from '@buddha/shared';
-import { TransactionRollbackError, and, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
+import {
+  TransactionRollbackError,
+  and,
+  asc,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -186,6 +183,9 @@ import {
   createWatch,
   createWriteLimitEvent,
   randomPhoneHash,
+  TEST_MARKET_TAGS,
+  updateMarketRules,
+  giveFixtureLiquidity,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, testDbUrls, type TestDb } from './test/harness.js';
 import { ledgerOf } from './test/ledger.js';
@@ -228,8 +228,8 @@ function sqlConstraint(error: unknown): string | undefined {
 /**
  * The ON DELETE action (`pg_constraint.confdeltype`: 'r' restrict, 'c' cascade, 'n' set null) of
  * each named foreign key. A test of a table's RESTRICT on `user` reads it here rather than from a
- * refused `DELETE FROM "user"`: since 0060 every person has a `ledger_accounts` row that RESTRICTs
- * that delete on its own (#116, ADR-0109), so the refusal no longer says which key refused it.
+ * refused `DELETE FROM "user"`: every person has a `ledger_accounts` row that RESTRICTs
+ * that delete on its own (#116, ADR-0109), so the refusal does not say which key refused it.
  */
 async function deleteActions(
   db: TestDb['db'],
@@ -284,19 +284,15 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
 
   it('inserting a user row creates profile + balance through the trigger (PLAN 10.4)', async () => {
     await t.db.insert(user).values({ id: 'u-trigger', name: 'x', email: 'trigger@test.local' });
-    const profile = await t.db.query.profiles.findFirst({
-      where: eq(profiles.userId, 'u-trigger'),
-    });
-    const balance = await t.db.query.balances.findFirst({
-      where: eq(balances.userId, 'u-trigger'),
-    });
+    const [profile] = await t.db.select().from(profiles).where(eq(profiles.userId, 'u-trigger'));
+    const [balance] = await t.db.select().from(balances).where(eq(balances.userId, 'u-trigger'));
     // The #14 prefix (ADR-0052); the whole nickname passes the rule users are held to.
     expect(profile?.nickname).toMatch(/^user_[23456789A-HJ-NP-Z]{4}$/);
     expect(nicknameSchema.safeParse(profile?.nickname).success).toBe(true);
     expect(profile?.role).toBe('user');
-    // Migration 0031 (#70): creating an account grants nothing — a zero balance and no ledger
+    // Creating an account grants nothing (#70) — a zero balance and no ledger
     // entry, whatever the sign-up path. The start Coin comes from the start grant. The balance is
-    // the person's own user ledger account's (#116, migration 0060), born with it.
+    // the person's own user ledger account's (#116), born with it.
     expect(balance?.availableCoin).toBe(0n);
     expect(balance?.lockedCoin).toBe(0n);
     const own = await t.db
@@ -332,13 +328,13 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
   it('round-trips bigint amounts beyond 2^53 exactly', async () => {
     const big = 2n ** 53n + 1n;
     const { user: u } = await createUser(t.db, { balanceCoin: big });
-    const row = await t.db.query.balances.findFirst({ where: eq(balances.userId, u.id) });
+    const [row] = await t.db.select().from(balances).where(eq(balances.userId, u.id));
     expect(row?.availableCoin).toBe(big);
   });
 
   it('rejects negative balances via CHECK', async () => {
     const { user: u } = await createUser(t.db);
-    // A lock move (the total kept, so migration 0060's ledger guards let it through) past 0.
+    // A lock move (the total kept, so the ledger guards let it through) past 0.
     await expect(
       t.db
         .update(balances)
@@ -347,7 +343,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     ).rejects.toSatisfy((e) => sqlState(e) === '23514');
   });
 
-  it('enforces unique nicknames, ignoring case (migration 0032, #57-6)', async () => {
+  it('enforces unique nicknames, ignoring case (#57-6)', async () => {
     await createUser(t.db, { nickname: '중복닉' });
     await expect(createUser(t.db, { nickname: '중복닉' })).rejects.toSatisfy(
       (e) => sqlState(e) === '23505' && sqlConstraint(e) === 'profiles_nickname_lower_unique',
@@ -358,13 +354,9 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         (e) => sqlState(e) === '23505' && sqlConstraint(e) === 'profiles_nickname_lower_unique',
       );
     }
-    // The exact-case constraint it replaced is gone.
-    const { rows } = await t.db.execute<{ name: string }>(sql`
-      SELECT conname AS name FROM pg_constraint WHERE conname = 'profiles_nickname_unique'`);
-    expect(rows).toEqual([]);
   });
 
-  describe('the onboarding (migration 0032, #58)', () => {
+  describe('the onboarding (#58)', () => {
     /** Runs `body` in a transaction that is rolled back, so a seeded random() replays. */
     async function rolledBack<T>(
       body: (tx: Parameters<Parameters<typeof t.db.transaction>[0]>[0]) => Promise<T>,
@@ -663,56 +655,19 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  it('createMarket writes a market with no price before its first fill, and relations resolve', async () => {
+  it('createMarket writes a market with no price before its first fill', async () => {
     const category = await createCategory(t.db, { slug: 'economy', nameKo: '경제' });
     const market = await createMarket(t.db, { categoryId: category.id });
     expect(market.status).toBe('open');
-    // N02 §5: no fill, no price — the direct AMM's initial probability is gone (#125).
+    // N02 §5: no fill, no price.
     expect(market.lastPrice).toBeNull();
     expect(market.lastFillAt).toBeNull();
     expect(market.volumeCoin).toBe(0n);
     expect(market.tradeCount).toBe(0);
     expect(market.traderCount).toBe(0);
-    expect(market).not.toHaveProperty('qYes');
-    expect(market).not.toHaveProperty('mechanism');
-    const withCategory = await t.db.query.markets.findFirst({
-      where: eq(markets.id, market.id),
-      with: { category: true, creator: { with: { profile: true } } },
-    });
-    expect(withCategory?.category.slug).toBe('economy');
-    expect(withCategory?.creator.profile?.role).toBe('admin');
   });
 
-  it('a watch and its event resolve their account and market, and both resolve them back (#89)', async () => {
-    const { user: u } = await createUser(t.db);
-    const market = await createMarket(t.db);
-    await createWatch(t.db, { userId: u.id, marketId: market.id });
-    const watch = await t.db.query.marketWatches.findFirst({
-      where: eq(marketWatches.userId, u.id),
-      with: { user: true, market: true },
-    });
-    expect(watch).toMatchObject({ user: { id: u.id }, market: { id: market.id } });
-    const event = await t.db.query.marketWatchEvents.findFirst({
-      where: eq(marketWatchEvents.userId, u.id),
-      with: { user: true, market: true },
-    });
-    expect(event).toMatchObject({ action: 'watch', user: { id: u.id }, market: { id: market.id } });
-    // The alerts (#54) and the measures (#151) read them from the market and from the account.
-    const watchedMarket = await t.db.query.markets.findFirst({
-      where: eq(markets.id, market.id),
-      with: { watches: true, watchEvents: true },
-    });
-    expect(watchedMarket?.watches.map((row) => row.userId)).toEqual([u.id]);
-    expect(watchedMarket?.watchEvents.map((row) => row.action)).toEqual(['watch']);
-    const watcher = await t.db.query.user.findFirst({
-      where: eq(user.id, u.id),
-      with: { watches: true, watchEvents: true },
-    });
-    expect(watcher?.watches.map((row) => row.marketId)).toEqual([market.id]);
-    expect(watcher?.watchEvents.map((row) => row.marketId)).toEqual([market.id]);
-  });
-
-  it('keeps a link once per unordered pair, never a market with itself, and reads it from both ends (#65)', async () => {
+  it('keeps a link once per unordered pair, never a market with itself (#65)', async () => {
     const admin = (await createUser(t.db, { role: 'admin' })).user.id;
     const [a, b] = [await createMarket(t.db), await createMarket(t.db)];
     const [low, high] = a.id < b.id ? [a, b] : [b, a];
@@ -736,19 +691,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     expect(sqlConstraint(reversed)).toBe('market_links_order_check');
     const itself = await insert(a.id, a.id).catch((error: unknown) => error);
     expect(sqlConstraint(itself)).toBe('market_links_order_check');
-    // A market's links are the rows where it is either end.
-    const fromLow = await t.db.query.markets.findFirst({
-      where: eq(markets.id, low.id),
-      with: { linksAsLow: { with: { highMarket: true, creator: true } }, linksAsHigh: true },
-    });
-    expect(fromLow?.linksAsLow.map((row) => row.highMarket.id)).toEqual([high.id]);
-    expect(fromLow?.linksAsLow[0]?.creator.id).toBe(admin);
-    expect(fromLow?.linksAsHigh).toEqual([]);
-    const fromHigh = await t.db.query.markets.findFirst({
-      where: eq(markets.id, high.id),
-      with: { linksAsHigh: { with: { lowMarket: true } } },
-    });
-    expect(fromHigh?.linksAsHigh.map((row) => row.lowMarket.id)).toEqual([low.id]);
     // Unlinking deletes the row: buddha_app keeps DELETE here (the history is admin_actions).
     const deleted = await t.db
       .delete(marketLinks)
@@ -758,7 +700,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
   });
 
   it('keeps a market’s news items with their CHECKs and RESTRICTs, deleted by buddha_app (#82)', async () => {
-    // ADR-0184, migration 0086: one market per item, the four fields, the adding
+    // ADR-0184: one market per item, the four fields, the adding
     // admin and its times. The text CHECKs are a last line against blank text (the API's rule is
     // stricter), the address is http(s), and the publish time is never after the write.
     const admin = (await createUser(t.db, { role: 'admin' })).user.id;
@@ -872,7 +814,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     await createThemeMarket(t.db, { themeId: one.id, marketId: market.id, createdBy: admin });
     // The same market in a second theme: no cap and no exclusivity (ADR-0069 decision 4).
     await createThemeMarket(t.db, { themeId: two.id, marketId: market.id, createdBy: admin });
-    const notice = await createThemeNotice(t.db, { themeId: one.id, createdBy: admin });
+    await createThemeNotice(t.db, { themeId: one.id, createdBy: admin });
     // One row per (theme, market).
     const duplicate = await t.db
       .insert(themeMarkets)
@@ -880,28 +822,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       .catch((error: unknown) => error);
     expect(sqlState(duplicate)).toBe('23505');
     expect(sqlConstraint(duplicate)).toBe('theme_markets_theme_id_market_id_pk');
-    // Relations both ways: the theme's markets and notices, the market's themes, the admin's.
-    const theme = await t.db.query.themes.findFirst({
-      where: eq(themes.id, one.id),
-      with: { markets: { with: { market: true } }, notices: true, creator: true },
-    });
-    expect(theme?.markets.map((row) => row.market.id)).toEqual([market.id]);
-    expect(theme?.notices.map((row) => row.id)).toEqual([notice.id]);
-    expect(theme?.creator.id).toBe(admin);
-    const inThemes = await t.db.query.markets.findFirst({
-      where: eq(markets.id, market.id),
-      with: { themeMarkets: { with: { theme: true } } },
-    });
-    expect(inThemes?.themeMarkets.map((row) => row.theme.id).sort()).toEqual(
-      [one.id, two.id].sort(),
-    );
-    const maker = await t.db.query.user.findFirst({
-      where: eq(user.id, admin),
-      with: { themes: true, themeMarkets: true, themeNotices: true },
-    });
-    expect(maker?.themes).toHaveLength(2);
-    expect(maker?.themeMarkets).toHaveLength(2);
-    expect(maker?.themeNotices).toHaveLength(1);
   });
 
   it('refuses a theme whose period ends before it starts, keeps a one-day one, one slug per theme (#81)', async () => {
@@ -944,7 +864,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     expect(removed).toHaveLength(1);
   });
 
-  describe('tags and the category tree (migration 0049, #17)', () => {
+  describe('tags and the category tree (#17)', () => {
     it('keeps one tag per name, case ignored: name_key is lower(name), generated', async () => {
       // ADR-0093 decision 2 #172 item 2: two names that differ only in case are one tag, and the
       // tag keeps the spelling it was first made with (#17).
@@ -1016,37 +936,21 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       // The bound is per market: another market takes the same tags and positions.
       const other = await createMarket(t.db, { status: 'draft' });
       await link(ids[0]!, 1, other.id);
-      // Relations both ways: a market's tags in order, a tag's markets.
-      const withTags = await t.db.query.markets.findFirst({
-        where: eq(markets.id, market.id),
-        with: { tags: { with: { tag: true }, orderBy: (row, { asc }) => [asc(row.position)] } },
-      });
-      expect(withTags?.tags.map((row) => [row.position, row.tag.name])).toEqual([
-        [1, '하나'],
-        [2, '둘'],
-        [3, '셋'],
-        [4, '넷'],
-      ]);
-      const first = await t.db.query.tags.findFirst({
-        where: eq(tags.id, ids[0]!),
-        with: { markets: { with: { market: true } } },
-      });
-      expect(first?.markets.map((row) => row.market.id).sort()).toEqual(
-        [market.id, other.id].sort(),
-      );
     });
 
     it('never renames or deletes a tag, and keeps a tag and a market while linked (RESTRICT)', async () => {
       const market = await createMarket(t.db, { status: 'draft' });
       const [tag] = await t.db.insert(tags).values({ name: '금리' }).returning();
       await t.db.insert(marketTags).values({ marketId: market.id, tagId: tag!.id, position: 1 });
-      // buddha_app inserts and reads tags only (migration 0049): a tag keeps its first spelling.
+      // buddha_app inserts and reads tags only: a tag keeps its first spelling.
       expect(
         (await refusal(t.db.update(tags).set({ name: '기준금리' }).where(eq(tags.id, tag!.id))))
           .state,
       ).toBe('42501');
       expect((await refusal(t.db.delete(tags).where(eq(tags.id, tag!.id)))).state).toBe('42501');
-      // A linked market cannot go (markets are never deleted; this only backs that up).
+      // A linked market cannot go (markets are never deleted; this only backs that up). Its
+      // sources would refuse first.
+      await t.db.delete(marketSources).where(eq(marketSources.marketId, market.id));
       expect(await refusal(t.db.delete(markets).where(eq(markets.id, market.id)))).toEqual({
         state: '23503',
         constraint: 'market_tags_market_id_markets_id_fk',
@@ -1108,12 +1012,14 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
 
   /** A market's rule items as the API reads them (ADR-0097): its row and its sources. */
   async function ruleItemsOf(marketId: string): Promise<MarketRuleItems> {
-    const market = await t.db.query.markets.findFirst({
-      where: eq(markets.id, marketId),
-      with: { sources: { orderBy: (row, { asc }) => [asc(row.priority)] } },
-    });
+    const [market] = await t.db.select().from(markets).where(eq(markets.id, marketId));
+    const sources = await t.db
+      .select()
+      .from(marketSources)
+      .where(eq(marketSources.marketId, marketId))
+      .orderBy(asc(marketSources.priority));
     const source = ({ name, url }: { name: string; url: string }) => ({ name, url });
-    const primary = market!.sources.find((row) => row.priority === 0);
+    const primary = sources.find((row) => row.priority === 0);
     return {
       description: market!.description,
       backgroundLinks: market!.backgroundLinks,
@@ -1123,7 +1029,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       noCondition: market!.noCondition,
       eventDeadline: market!.eventDeadline?.toISOString() ?? null,
       primarySource: primary ? source(primary) : null,
-      fallbackSources: market!.sources.filter((row) => row.priority > 0).map(source),
+      fallbackSources: sources.filter((row) => row.priority > 0).map(source),
       fallbackCondition: market!.fallbackCondition,
       judgementAsOf: market!.judgementAsOf,
       longDelayDays: market!.longDelayDays,
@@ -1131,12 +1037,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     };
   }
 
-  describe('the rule items and market_sources (migration 0050, #23)', () => {
-    /**
-     * Every rule item a market made before #23 misses once 0050 ran: all but the fallbacks — #400's
-     * and #401's among them unless the market is held to the open items as they stood (`legacy`,
-     * M15-D40).
-     */
+  describe('the rule items and market_sources (#23)', () => {
+    /** Every rule item a blank draft misses: all but the fallbacks. */
     const ALL_MISSING = [
       'description',
       'backgroundLinks',
@@ -1150,12 +1052,13 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       'longDelayDays',
       'delayHandling',
     ];
-    const LEGACY_MISSING = ALL_MISSING.filter(
+    /** Those a seed draft misses: it is exempt from N07 §4.1's added items (`seed_draft_exempt`). */
+    const SEED_DRAFT_MISSING = ALL_MISSING.filter(
       (item) =>
         !['backgroundLinks', 'yesExplanation', 'noExplanation', 'judgementAsOf'].includes(item),
     );
 
-    it('replaces rules and resolution_source with the items, blank until written (D4)', async () => {
+    it('holds the items, blank until written', async () => {
       const { rows: columns } = await t.db.execute<{
         column: string;
         type: string;
@@ -1167,9 +1070,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = 'markets'
           AND column_name IN ('description', 'yes_condition', 'no_condition', 'event_deadline',
-            'fallback_condition', 'long_delay_days', 'delay_handling', 'rules', 'resolution_source')
+            'fallback_condition', 'long_delay_days', 'delay_handling')
         ORDER BY ordinal_position`);
-      // The old two are gone, text and all; 배경 stays as it was.
       expect(columns).toEqual([
         { column: 'description', type: 'text', nullable: 'YES', default: null },
         { column: 'yes_condition', type: 'text', nullable: 'NO', default: "''::text" },
@@ -1184,14 +1086,14 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         { column: 'long_delay_days', type: 'smallint', nullable: 'YES', default: null },
         { column: 'delay_handling', type: 'text', nullable: 'NO', default: "''::text" },
       ]);
-      // A row written without them — as every market before #23 is after the migration — has
-      // every item blank: missing to the open-items check, the empty fallback list aside ('없음').
+      // A row written without them has every item blank: missing to the open-items check, the empty
+      // fallback list aside ('없음').
       const { user: admin } = await createUser(t.db, { role: 'admin' });
       const category = await createCategory(t.db);
       await t.db.execute(sql`
         INSERT INTO markets (slug, title, category_id, close_at, created_by)
-        VALUES ('before-23', '#23 전의 시장', ${category.id}, now() + interval '7 days', ${admin.id})`);
-      const [bare] = await t.db.select().from(markets).where(eq(markets.slug, 'before-23'));
+        VALUES ('bare-draft', '빈 초안', ${category.id}, now() + interval '7 days', ${admin.id})`);
+      const [bare] = await t.db.select().from(markets).where(eq(markets.slug, 'bare-draft'));
       expect(bare).toMatchObject({
         description: null,
         yesCondition: '',
@@ -1201,13 +1103,11 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         longDelayDays: null,
         delayHandling: '',
       });
-      expect(bare).not.toHaveProperty('rules');
-      expect(bare).not.toHaveProperty('resolutionSource');
       expect(missingRuleItems(await ruleItemsOf(bare!.id))).toEqual(ALL_MISSING);
-      // Since 0090 (#400) such a row is held to the newer open items, as the admin's form writes
-      // one; every market 0090 found was held to the older (`legacy_open_items`, its own test).
-      expect(bare?.legacyOpenItems).toBe(false);
-      expect(missingRuleItems(await ruleItemsOf(bare!.id), true)).toEqual(LEGACY_MISSING);
+      // Such a row is held to N07 §4.1's added open items (#400), as the admin's form writes one;
+      // the seed's drafts are `seed_draft_exempt`, its own test.
+      expect(bare?.seedDraftExempt).toBe(false);
+      expect(missingRuleItems(await ruleItemsOf(bare!.id), true)).toEqual(SEED_DRAFT_MISSING);
 
       // 사건 기한 to the millisecond, like every time column (columns.ts).
       const deadline = new Date('2026-11-30T14:59:59.999Z');
@@ -1280,21 +1180,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       // The bound is per market: another takes the same priorities.
       const other = await createMarket(t.db, { status: 'draft' });
       await write(1, '대체', 'https://example.org', other.id);
-      // Relations both ways: a market's sources in priority order, a source's market.
-      const withSources = await t.db.query.markets.findFirst({
-        where: eq(markets.id, market.id),
-        with: { sources: { orderBy: (row, { asc }) => [asc(row.priority)] } },
-      });
-      expect(withSources?.sources.map((row) => [row.priority, row.name, row.url])).toEqual([
-        [0, '한국은행 보도자료', 'https://www.bok.or.kr'],
-        [1, '연합뉴스', 'http://www.yna.co.kr'],
-        [2, '이름만', ''],
-      ]);
-      const back = await t.db.query.marketSources.findFirst({
-        where: and(eq(marketSources.marketId, other.id), eq(marketSources.priority, 1)),
-        with: { market: true },
-      });
-      expect(back?.market.slug).toBe(other.slug);
       // A half source is stored, and the open-items check names it — and, with fallbacks now
       // listed, the switch condition the factory left blank when there were none.
       expect(missingRuleItems(await ruleItemsOf(market.id))).toEqual([
@@ -1364,16 +1249,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       const read = await ruleItemsOf(withFallbacks.id);
       expect(read.fallbackSources).toEqual(fallbacks);
       expect(missingRuleItems(read)).toEqual([]);
-      // A market from before #23, opened: every item blank.
-      const before = await createMarket(t.db, { status: 'open', blankRuleItems: true });
-      expect(missingRuleItems(await ruleItemsOf(before.id))).toEqual(ALL_MISSING);
-      expect(
-        missingRuleItems(
-          await ruleItemsOf(
-            (await createMarket(t.db, { blankRuleItems: true, yesCondition: 'YES 조건만' })).id,
-          ),
-        ),
-      ).toEqual(ALL_MISSING.filter((item) => item !== 'yesCondition'));
       // One item at a time, or half a source.
       const halves = await createMarket(t.db, {
         status: 'draft',
@@ -1395,7 +1270,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('the market times (migration 0051, #22)', () => {
+  describe('the market times (#22)', () => {
     /** A market's times as the API reads them (ADR-0098), with the close and 사건 기한. */
     async function timesOf(marketId: string): Promise<TimeRuleInput> {
       const [row] = await t.db.select().from(markets).where(eq(markets.id, marketId));
@@ -1419,7 +1294,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         ...times,
         closeAt: times.closeAt!,
         title: row!.title,
-        legacyOpenItems: row!.legacyOpenItems,
+        seedDraftExempt: row!.seedDraftExempt,
         categorySelectable: true,
         tagCount: 1,
         leadCloseGapMinutes,
@@ -1429,7 +1304,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       });
     }
 
-    it('adds the times blank with no default, the zone as given and a gap of 0 or more (D4)', async () => {
+    it('adds the times blank with no default, the zone as given and a gap of 0 or more', async () => {
       const { rows: columns } = await t.db.execute<{
         column: string;
         type: string;
@@ -1455,12 +1330,12 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         length: null,
         precision: 3,
       });
-      // `open_at` stays the actual open (ADR-0065); the new columns come after, null and with no
+      // `open_at` is the actual open (ADR-0065); the scheduled times are null and with no
       // default — the zone's pre-fill is the form's, for the operator to confirm (#172 item 11).
       expect(columns).toEqual([
         instant('open_at', 'YES'),
-        instant('close_at', 'NO'),
         instant('scheduled_open_at', 'YES'),
+        instant('close_at', 'NO'),
         instant('scheduled_announcement_at', 'YES'),
         instant('scheduled_judgement_at', 'YES'),
         {
@@ -1480,15 +1355,15 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           precision: null,
         },
       ]);
-      // A row written without them — as every market before #22 is after the migration — has them
-      // all null: the open-items check names the required ones, and no CHECK refuses it.
+      // A draft written without them has them all null: the open-items check names the required
+      // ones, and no CHECK refuses it.
       const { user: admin } = await createUser(t.db, { role: 'admin' });
       const category = await createCategory(t.db);
       await t.db.execute(sql`
         INSERT INTO markets (slug, title, category_id, close_at, event_deadline, created_by)
-        VALUES ('before-22', '#22 전의 시장', ${category.id}, now() + interval '7 days',
+        VALUES ('bare-times', '시각 없는 초안', ${category.id}, now() + interval '7 days',
           now() + interval '30 days', ${admin.id})`);
-      const [bare] = await t.db.select().from(markets).where(eq(markets.slug, 'before-22'));
+      const [bare] = await t.db.select().from(markets).where(eq(markets.slug, 'bare-times'));
       expect(bare).toMatchObject({
         scheduledOpenAt: null,
         scheduledAnnouncementAt: null,
@@ -1496,7 +1371,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         judgementTimeZone: null,
         leadCloseGapMinutes: null,
       });
-      // The scheduled open is no missing item since #404 (M15-D11).
+      // The scheduled open is no missing item: the approval chooses it (M15-D11).
       expect(missingTimeItems(await timesOf(bare!.id))).toEqual([
         'scheduledJudgementAt',
         'judgementTimeZone',
@@ -1543,8 +1418,10 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       // judgement), whoever writes, in whole minutes: `minuteOf`'s and the CHECKs' must agree.
       const market = await createMarket(t.db, {
         status: 'draft',
-        blankTimes: true,
         eventDeadline: null,
+        scheduledOpenAt: null,
+        scheduledJudgementAt: null,
+        judgementTimeZone: null,
       });
       /** A rule, its earlier and later end, and whether it holds between them. */
       type Case = [rule: TimeOrderRule, earlier: string, later: string, holds: boolean];
@@ -1700,6 +1577,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(timeRuleViolations(await timesOf(closed.id), 0)).toEqual([]);
       // No deadline: from the close alone; a whole minute is not raised.
       const noDeadline = await createMarket(t.db, {
+        status: 'draft',
         closeAt: new Date('2099-12-01T00:00:00.000Z'),
         eventDeadline: null,
       });
@@ -1707,6 +1585,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
 
       // As given — an announcement, a zone, the gap the submission stored — or one left blank.
       const given = await createMarket(t.db, {
+        status: 'draft',
         closeAt: new Date('2099-12-01T00:00:00.000Z'),
         scheduledAnnouncementAt: new Date('2099-12-01T01:00:00.000Z'),
         judgementTimeZone: 'America/New_York',
@@ -1724,22 +1603,32 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       // submitted.
       expect(await missingOf(given.id, null)).toEqual(['scheduledJudgementAt', 'leadClose']);
 
-      // A market from before #22: every time blank but those given.
-      const blank = await createMarket(t.db, { status: 'open', blankTimes: true });
+      // A draft with no time yet but the close.
+      const blank = await createMarket(t.db, {
+        status: 'draft',
+        scheduledOpenAt: null,
+        scheduledJudgementAt: null,
+        judgementTimeZone: null,
+      });
       expect(await timesOf(blank.id)).toMatchObject({
         scheduledOpenAt: null,
         scheduledAnnouncementAt: null,
         scheduledJudgementAt: null,
         judgementTimeZone: null,
       });
-      // The scheduled open is no missing item since #404 (M15-D11).
+      // The scheduled open is no missing item: the approval chooses it (M15-D11).
       expect(await missingOf(blank.id)).toEqual(['scheduledJudgementAt', 'judgementTimeZone']);
-      const zoneOnly = await createMarket(t.db, { blankTimes: true, judgementTimeZone: 'ROK' });
+      const zoneOnly = await createMarket(t.db, {
+        status: 'draft',
+        scheduledOpenAt: null,
+        scheduledJudgementAt: null,
+        judgementTimeZone: 'ROK',
+      });
       expect(missingTimeItems(await timesOf(zoneOnly.id))).toEqual(['scheduledJudgementAt']);
     });
   });
 
-  describe('the market review (migration 0052, #78)', () => {
+  describe('the market review (#78)', () => {
     /** A market's `market_events` rows, oldest first, as the review log reads them. */
     const eventsOf = (marketId: string) =>
       t.db
@@ -1785,7 +1674,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       await t.db.insert(adminActions).values(
         Array.from({ length: 400 }, (_, index) => ({
           adminId: admin.id,
-          type: ['market_update', 'market_open', 'theme_update', 'release_setting_change'][
+          type: ['market_update', 'market_approve', 'theme_update', 'release_setting_change'][
             index % 4
           ]!,
           targetType: index % 4 === 2 ? 'theme' : index % 4 === 3 ? 'release_setting' : 'market',
@@ -1869,12 +1758,17 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           actorId: submitter.id,
           fromStatus: 'draft',
           toStatus: 'review',
-          payload: { approvalId: request.id, leadCloseGapMinutes: null },
+          payload: {
+            approvalId: request.id,
+            leadCloseGapMinutes: null,
+            version: market.contentVersion,
+          },
           createdAt: request.requestedAt,
         },
       ]);
       expect(market.updatedAt).toEqual(request.requestedAt);
-      // The editors' records, oldest first, each before the submission: read off the new index.
+      // The editors' records, oldest first, each before the submission: the creator's of the
+      // liquidity version, then theirs.
       const edits = await t.db
         .select({ adminId: adminActions.adminId, createdAt: adminActions.createdAt })
         .from(adminActions)
@@ -1886,17 +1780,22 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           ),
         )
         .orderBy(adminActions.createdAt);
-      expect(edits.map((edit) => edit.adminId)).toEqual([editor.id, creator.id, editor.id]);
-      expect(edits.map((edit) => request.requestedAt.getTime() - edit.createdAt.getTime())).toEqual(
-        [3, 2, 1],
-      );
+      expect(edits.map((edit) => edit.adminId)).toEqual([
+        creator.id,
+        editor.id,
+        creator.id,
+        editor.id,
+      ]);
+      expect(
+        edits.slice(1).map((edit) => request.requestedAt.getTime() - edit.createdAt.getTime()),
+      ).toEqual([3, 2, 1]);
       // Complete, with a tag: the open-items check passes, as it did for the submission.
       const tagged = await t.db
         .select({ name: tags.name })
         .from(marketTags)
         .innerJoin(tags, eq(tags.id, marketTags.tagId))
         .where(eq(marketTags.marketId, market.id));
-      expect(tagged).toEqual([{ name: '검수' }]);
+      expect(tagged).toEqual(TEST_MARKET_TAGS.map((name) => ({ name })));
       const times = {
         scheduledOpenAt: market.scheduledOpenAt?.toISOString() ?? null,
         closeAt: market.closeAt.toISOString(),
@@ -1909,7 +1808,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           ...(await ruleItemsOf(market.id)),
           ...times,
           title: market.title,
-          legacyOpenItems: market.legacyOpenItems,
+          seedDraftExempt: market.seedDraftExempt,
           categorySelectable: true,
           tagCount: tagged.length,
           leadCloseGapMinutes: null,
@@ -1932,7 +1831,11 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(own.request).toMatchObject({ requestedBy: other.id, requestedAt: at });
       expect(own.market).toMatchObject({ leadCloseGapMinutes: 30, updatedAt: at });
       expect((await eventsOf(own.market.id)).map((event) => event.payload)).toEqual([
-        { approvalId: own.request.id, leadCloseGapMinutes: 30 },
+        {
+          approvalId: own.request.id,
+          leadCloseGapMinutes: 30,
+          version: own.market.contentVersion,
+        },
       ]);
       const [decidedByRequester] = await t.db
         .update(approvalRequests)
@@ -2009,9 +1912,81 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(plain.request.decidedBy).not.toBe(plain.request.requestedBy);
       expect(plain.request.decidedAt!.getTime() - plain.request.requestedAt.getTime()).toBe(1);
     });
+
+    /**
+     * What the approval requires a market to hold (`markets_approved_terms_check`), the 가격 보호 폭
+     * first: once a market has one, `markets_price_protection_fixed` lets nobody clear it.
+     */
+    const APPROVED_TERMS = [
+      'priceProtectionTicks',
+      'description',
+      'eventDeadline',
+      'longDelayDays',
+      'scheduledOpenAt',
+      'scheduledJudgementAt',
+      'judgementTimeZone',
+      'assignedAdminId',
+    ] as const satisfies readonly (keyof typeof markets.$inferInsert)[];
+
+    it('refuses a 개장 예정 market without one of the approved terms, and lets a draft be without all', async () => {
+      const { market: scheduled } = await createScheduledMarket(t.db);
+      const draft = await createMarket(t.db, { status: 'draft' });
+      await giveFixtureLiquidity(t.db, draft);
+      const write = (set: Partial<typeof markets.$inferInsert>) =>
+        t.db.update(markets).set(set).where(eq(markets.id, draft.id));
+      const terms = Object.fromEntries(APPROVED_TERMS.map((term) => [term, scheduled[term]]));
+      const none = Object.fromEntries(APPROVED_TERMS.map((term) => [term, null]));
+      await write(none);
+      const [blank] = await t.db.select().from(markets).where(eq(markets.id, draft.id));
+      expect(blank).toMatchObject({ status: 'draft', ...none });
+      for (const term of APPROVED_TERMS) {
+        expect(scheduled[term], term).not.toBeNull();
+        await write({ ...terms, [term]: null });
+        expect(await refusal(write({ status: 'scheduled' })), term).toEqual({
+          state: '23514',
+          constraint: 'markets_approved_terms_check',
+        });
+      }
+      await write(terms);
+      await write({ status: 'scheduled' });
+      // Nor does an edit take one away from there.
+      expect(await refusal(write({ scheduledOpenAt: null }))).toEqual({
+        state: '23514',
+        constraint: 'markets_approved_terms_check',
+      });
+    });
+
+    it('ties the open instant and the rule version to the status (markets_opened_check)', async () => {
+      const refused = { state: '23514', constraint: 'markets_opened_check' };
+      const write = (marketId: string, set: Partial<typeof markets.$inferInsert>) =>
+        refusal(t.db.update(markets).set(set).where(eq(markets.id, marketId)));
+      const openAt = new Date();
+      // Before the open: neither, and the open writes both.
+      const { market } = await createScheduledMarket(t.db);
+      const open = { status: 'open', openedLiquidityVersion: 1 } as const;
+      for (const set of [
+        { openAt },
+        { ruleVersion: 1 },
+        { openAt, ruleVersion: 1 },
+        open,
+        { ...open, openAt },
+        { ...open, ruleVersion: 1 },
+        // Cancelled before the open: neither, never one of them.
+        { status: 'cancelled', openAt },
+        { status: 'cancelled', ruleVersion: 1 },
+      ] as const) {
+        expect(await write(market.id, set), JSON.stringify(set)).toEqual(refused);
+      }
+      // After it: both, whatever the status.
+      const opened = await createMarket(t.db);
+      for (const status of ['open', 'paused', 'closed'] as const) {
+        expect(await write(opened.id, { status, openAt: null }), status).toEqual(refused);
+      }
+      expect(await write(opened.id, { status: 'cancelled', openAt: null })).toEqual(refused);
+    });
   });
 
-  describe('rule versions and the guard of a versioned market (migration 0053, #80)', () => {
+  describe('rule versions and the guard of a versioned market (#80)', () => {
     /** A full text with every version item, as the open records one (the content is not read). */
     const content = (title = '규칙 버전') => ({
       ...Object.fromEntries(RULE_VERSION_ITEMS.map((item) => [item, null])),
@@ -2122,18 +2097,19 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         { name: 'market_rule_versions_version_check', type: 'c', action: ' ' },
         { name: 'markets_rule_version_check', type: 'c', action: ' ' },
       ]);
-      // The current version is 1 or more, or none (D4: a market opened before #80 has none).
-      const market = await createMarket(t.db);
-      expect(market.ruleVersion).toBeNull();
+      // The current version is 1 or more, or none until the open.
+      const draft = await createMarket(t.db, { status: 'draft' });
+      expect(draft.ruleVersion).toBeNull();
+      const market = await createMarket(t.db, { status: 'open' });
       for (const ruleVersion of [0, -1]) {
-        expect(await refusal(setMarket(market.id, { ruleVersion })), String(ruleVersion)).toEqual({
-          state: '23514',
-          constraint: 'markets_rule_version_check',
-        });
+        expect(
+          await refusal(updateMarketRules(t.db, market.id, { ruleVersion })),
+          String(ruleVersion),
+        ).toEqual({ state: '23514', constraint: 'markets_rule_version_check' });
       }
     });
 
-    it('holds v1 to the open and a later version to its approved supplement, by another admin', async () => {
+    it('holds v1 to the open and a later version to its approved supplement', async () => {
       const market = await createMarket(t.db, { status: 'draft' });
       const { requester, approver, request } = await approvedSupplement(market.id);
       const insert = (values: Partial<typeof marketRuleVersions.$inferInsert>) =>
@@ -2167,7 +2143,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       ]) {
         expect(await refusal(insert(part)), JSON.stringify(part)).toEqual(supplementCheck);
       }
-      // A later one has every part, and its maker is an admin other than its requester.
+      // A later one has every part, its maker included.
       for (const part of [
         { changedItems: [] },
         { reason: null },
@@ -2175,7 +2151,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         { approvalId: null },
         { requestedBy: null },
         { createdBy: null },
-        { createdBy: requester.id },
       ]) {
         expect(await refusal(insert({ ...v2, ...part })), JSON.stringify(part)).toEqual(
           supplementCheck,
@@ -2221,6 +2196,15 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
 
       await insert({});
       await insert(v2);
+      // The admin who asked may be the one who approved it.
+      const { request: own } = await approvedSupplement(market.id);
+      await insert({
+        ...v2,
+        version: 3,
+        approvalId: own.id,
+        requestedBy: approver.id,
+        createdBy: approver.id,
+      });
       // One row per number; one version per request; a market and a request that exist.
       expect(await refusal(insert({ createdBy: approver.id }))).toEqual({
         state: '23505',
@@ -2238,22 +2222,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         state: '23503',
         constraint: 'market_rule_versions_approval_id_approval_requests_id_fk',
       });
-      // Relations: a market's versions, a version's market, request and people.
-      const read = await t.db.query.marketRuleVersions.findFirst({
-        where: and(eq(marketRuleVersions.marketId, market.id), eq(marketRuleVersions.version, 2)),
-        with: { market: true, approval: true, requester: true, creator: true },
-      });
-      expect(read).toMatchObject({
-        market: { id: market.id },
-        approval: { id: request.id, kind: MARKET_SUPPLEMENT_APPROVAL_KIND },
-        requester: { id: requester.id },
-        creator: { id: approver.id },
-      });
-      const withVersions = await t.db.query.markets.findFirst({
-        where: eq(markets.id, market.id),
-        with: { ruleVersions: { orderBy: (row, { asc }) => [asc(row.version)] } },
-      });
-      expect(withVersions?.ruleVersions.map((row) => row.version)).toEqual([1, 2]);
     });
 
     it('keeps every version as it was made: no UPDATE or DELETE, by buddha_app or the owner', async () => {
@@ -2380,20 +2348,26 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         { title: '보충한 제목', ruleVersion: 2 },
       ]);
 
-      // A market with no version is not held (a draft up to SCHEDULED, or one opened before #80),
-      // and its first version (null → 1, the open's) is no change of a held one.
-      const unversioned = await createMarket(t.db);
+      // A market with no version (a draft up to SCHEDULED) is not held, and its first version
+      // (null → 1, the open's) is no change of a held one.
+      const { market: unversioned } = await createScheduledMarket(t.db);
       await setMarket(unversioned.id, {
-        title: '#80 전의 시장',
+        title: '개장 전의 시장',
         closeAt: later(unversioned.closeAt, minute),
       });
-      await setMarket(unversioned.id, { ruleVersion: 1 });
+      await setMarket(unversioned.id, {
+        status: 'open',
+        openAt: new Date(),
+        ruleVersion: 1,
+        openedLiquidityVersion: unversioned.currentLiquidityVersion,
+      });
       expect(await guarded(setMarket(unversioned.id, { title: '이제 고정' }))).toEqual(RULES_HELD);
     });
 
     it('refuses a change of a versioned market’s sources outside a supplement', async () => {
       const { market } = await createOpenedMarket(t.db);
       const unversioned = await createMarket(t.db, {
+        status: 'draft',
         fallbackSources: [{ name: '대체', url: 'https://example.org' }],
       });
       const sourceOf = (marketId: string, priority: number) =>
@@ -2515,7 +2489,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('market pauses (migration 0054, #114)', () => {
+  describe('market pauses (#114)', () => {
     /** The note a pause row carries in these cases. */
     const NOTE = '거래를 멈추고 검토한다.';
 
@@ -2536,16 +2510,20 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       return { market, admin, event: event! };
     }
 
-    /** A `market_pause_decision` request about `marketId`, approved by another admin. */
+    /** A `market_pause_decision` request about `marketId`, asked for and approved by one admin. */
     async function approvedDecision(marketId: string) {
-      const { user: requester } = await createUser(t.db, { role: 'admin' });
       const { user: approver } = await createUser(t.db, { role: 'admin' });
       const request = await createApprovalRequest(t.db, {
         kind: MARKET_PAUSE_DECISION_APPROVAL_KIND,
         targetType: 'market',
         targetId: marketId,
-        payload: { pauseId: randomUUID(), path: 'resume', reviewResult: 'judgeable' },
-        requestedBy: requester.id,
+        payload: {
+          pauseId: randomUUID(),
+          path: 'resume',
+          reviewResult: 'judgeable',
+          recovery: null,
+        },
+        requestedBy: approver.id,
         decision: { status: 'approved', by: approver.id },
       });
       return { approver, request };
@@ -2689,8 +2667,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           { reason: 'early_result', resultPublishedAt: new Date(pausedAt.getTime() + 1) },
           'market_pauses_result_published_at_check',
         ],
-        // The end: kind, instant and event together, never before the pause; an approver and a
-        // request exactly for an approved path's end.
+        // The end: kind, instant and event together, never before the pause; an admin and a
+        // request exactly for a next path's end.
         [{ endKind: 'closed_at_close' }, 'market_pauses_end_check'],
         [{ ...atClose, endEventId: null }, 'market_pauses_end_check'],
         [{ ...atClose, endKind: null }, 'market_pauses_end_check'],
@@ -2701,7 +2679,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         [{ ...resumed, endApprovalId: null }, 'market_pauses_end_check'],
         [{ ...resumed, endKind: 'early_closed', endApprovalId: null }, 'market_pauses_end_check'],
         [{ ...atClose, endKind: 'voided' }, 'market_pauses_end_kind_check'],
-        // The review result: exactly a basis_change pause ended by an approved path's, and
+        // The review result: exactly a basis_change pause ended by a next path's, and
         // not_judgeable only with an early close.
         [{ reason: 'basis_change', ...resumed }, 'market_pauses_review_check'],
         [{ ...resumed, reviewResult: 'judgeable' }, 'market_pauses_review_check'],
@@ -2769,42 +2747,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         state: '23503',
         constraint: 'market_pauses_paused_by_user_id_fk',
       });
-
-      // Relations: a market's pauses, a pause's market, people, events and request.
-      const [ended] = await t.db
-        .select()
-        .from(marketPauses)
-        .where(eq(marketPauses.endApprovalId, request.id));
-      const read = await t.db.query.marketPauses.findFirst({
-        where: eq(marketPauses.id, ended!.id),
-        with: {
-          market: true,
-          pausedByUser: true,
-          pauseEvent: true,
-          endedByUser: true,
-          endEvent: true,
-          endApproval: true,
-        },
-      });
-      expect(read).toMatchObject({
-        market: { id: market.id },
-        pausedByUser: { id: admin.id },
-        pauseEvent: { id: event.id, type: 'paused' },
-        endedByUser: { id: approver.id },
-        endEvent: { id: event.id },
-        endApproval: { id: request.id, kind: MARKET_PAUSE_DECISION_APPROVAL_KIND },
-      });
-      const withPauses = await t.db.query.markets.findFirst({
-        where: eq(markets.id, market.id),
-        with: { pauses: true },
-      });
-      expect(withPauses?.pauses).toHaveLength(accepted.length + 1);
-      const people = await t.db.query.user.findFirst({
-        where: eq(user.id, approver.id),
-        with: { marketPauseEnds: true, marketPauses: true },
-      });
-      expect(people?.marketPauseEnds.map((row) => row.id)).toEqual([ended!.id]);
-      expect(people?.marketPauses).toEqual([]);
     });
 
     it('lets an UPDATE only end a lasting pause, once, and keeps every pause: no DELETE, whoever writes', async () => {
@@ -2868,7 +2810,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           JSON.stringify(change),
         ).toEqual(changesOnlyByItsEnd);
       }
-      // buddha_app may not DELETE one (migration 0054's REVOKE), and the owner neither.
+      // buddha_app may not DELETE one (no such privilege), and the owner neither.
       expect((await refusal(t.db.delete(marketPauses).where(where))).state).toBe('42501');
       const owner = createDb(testDbUrls()!.migrateUrl, { max: 1 });
       try {
@@ -2895,7 +2837,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('market judgements (migration 0055, #152)', () => {
+  describe('market judgements (#152)', () => {
     const MINUTE = 60_000;
     const PUBLISHED_AT = new Date('2026-11-02T03:00:00.000Z');
     const DAY_WINDOW = 1_440;
@@ -3009,18 +2951,18 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         { column: 'evidence_links', type: 'ARRAY', nullable: 'NO', default: null },
         { column: 'evidence_description', type: 'text', nullable: 'NO', default: null },
         { column: 'collected_at', type: instant, nullable: 'NO', default: null },
-        { column: 'rule_version', type: 'integer', nullable: 'YES', default: null },
+        { column: 'rule_version', type: 'integer', nullable: 'NO', default: null },
         { column: 'event_deadline_confirmed', type: 'boolean', nullable: 'NO', default: null },
         { column: 'dispute_window_minutes', type: 'integer', nullable: 'NO', default: null },
         { column: 'published_at', type: instant, nullable: 'NO', default: null },
         { column: 'dispute_deadline', type: instant, nullable: 'NO', default: null },
+        // The 정정 사유 (#176).
+        { column: 'correction_reason', type: 'text', nullable: 'YES', default: null },
         { column: 'approval_id', type: 'uuid', nullable: 'NO', default: null },
         { column: 'registered_by', type: 'text', nullable: 'NO', default: null },
         { column: 'approved_by', type: 'text', nullable: 'NO', default: null },
         { column: 'provisional_event_id', type: 'bigint', nullable: 'NO', default: null },
         { column: 'created_at', type: instant, nullable: 'NO', default: 'now()' },
-        // Migration 0057 (#176): the 정정 사유, added last.
-        { column: 'correction_reason', type: 'text', nullable: 'YES', default: null },
       ]);
       const { rows: constraints } = await t.db.execute<{
         name: string;
@@ -3039,7 +2981,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         },
         { name: 'market_judgements_approval_id_unique', type: 'u', action: ' ' },
         { name: 'market_judgements_approved_by_user_id_fk', type: 'f', action: 'r' },
-        { name: 'market_judgements_approver_check', type: 'c', action: ' ' },
         { name: 'market_judgements_correction_reason_check', type: 'c', action: ' ' },
         { name: 'market_judgements_dispute_check', type: 'c', action: ' ' },
         { name: 'market_judgements_evidence_check', type: 'c', action: ' ' },
@@ -3077,20 +3018,22 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       const { rows: checks } = await t.db.execute<{ name: string; def: string }>(sql`
         SELECT conname AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint
         WHERE conrelid = 'markets'::regclass
-          AND conname IN ('markets_judgement_version_check', 'markets_provisional_check')
+          AND conname IN ('markets_judgement_version_check', 'markets_judged_check')
         ORDER BY conname`);
       expect(checks).toEqual([
-        { name: 'markets_judgement_version_check', def: 'CHECK ((judgement_version >= 1))' },
         {
-          name: 'markets_provisional_check',
+          name: 'markets_judged_check',
           def:
-            "CHECK (((status <> 'provisional'::market_status) OR ((judgement_version IS NOT NULL)" +
-            ' AND (dispute_deadline IS NOT NULL) AND (resolved_result IS NOT NULL))))',
+            "CHECK (((status <> ALL (ARRAY['provisional'::market_status, 'resolved'::market_status," +
+            " 'settling'::market_status, 'settled'::market_status])) OR" +
+            ' ((judgement_version IS NOT NULL) AND (dispute_deadline IS NOT NULL) AND' +
+            ' (resolved_result IS NOT NULL))))',
         },
+        { name: 'markets_judgement_version_check', def: 'CHECK ((judgement_version >= 1))' },
       ]);
     });
 
-    it('holds each judgement to its source, reasons, evidence, deadline and approver', async () => {
+    it('holds each judgement to its source, reasons, evidence and deadline', async () => {
       const { market, registrant, approver, event, row } = await judgementRow();
       const refused = (constraint: string) => ({ state: '23514', constraint });
       const voidNone = {
@@ -3103,7 +3046,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       const fallback = { sourcePriority: 1, fallbackReason: '1차 출처가 발표하지 않았다.' };
       const cases: [Record<string, unknown>, string][] = [
         // Versions from 1, the market's and the rules'.
-        // (With a reason: a version other than 1 takes one since migration 0057.)
+        // (With a reason: a version other than 1 takes one.)
         [{ version: 0, correctionReason: '사유' }, 'market_judgements_version_check'],
         [{ ruleVersion: 0 }, 'market_judgements_version_check'],
         // The source: all three or none, a priority of the rules, none only for a VOID.
@@ -3155,8 +3098,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           'market_judgements_dispute_check',
         ],
         [{ disputeWindowMinutes: 60 }, 'market_judgements_dispute_check'],
-        // Never approved by its registrant.
-        [{ approvedBy: registrant.id }, 'market_judgements_approver_check'],
       ];
       for (const [values, constraint] of cases) {
         expect(
@@ -3177,7 +3118,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           evidenceLinks: Array.from({ length: 5 }, (_, i) => `https://example.com/${i}`),
           evidenceDescription: '가'.repeat(500),
           collectedAt: PUBLISHED_AT,
-          ruleVersion: null,
           eventDeadlineConfirmed: true,
           disputeWindowMinutes: 1,
           disputeDeadline: new Date(PUBLISHED_AT.getTime() + MINUTE),
@@ -3189,7 +3129,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       ];
       for (const [index, values] of accepted.entries()) {
         const request = await approvedRequest(market.id, registrant.id, approver.id);
-        // A later version is a correction's, with its reason (migration 0057).
+        // A later version is a correction's, with its reason.
         const [made] = await insertJudgement({
           ...row,
           ...values,
@@ -3207,7 +3147,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         state: '23505',
         constraint: 'market_judgements_market_id_version_pk',
       });
-      // Version 99 is a correction's: with its reason (migration 0057).
+      // Version 99 is a correction's: with its reason.
       const corrected = { ...row, version: 99, correctionReason: '1차 출처가 발표를 정정했다.' };
       expect(await refusal(insertJudgement(corrected))).toEqual({
         state: '23505',
@@ -3232,36 +3172,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         state: '23503',
         constraint: 'market_judgements_approval_id_approval_requests_id_fk',
       });
-
-      // Relations: a market's judgements, a judgement's market, request, people and event.
-      const read = await t.db.query.marketJudgements.findFirst({
-        where: and(eq(marketJudgements.marketId, market.id), eq(marketJudgements.version, 1)),
-        with: {
-          market: true,
-          approval: true,
-          registeredByUser: true,
-          approvedByUser: true,
-          provisionalEvent: true,
-        },
-      });
-      expect(read).toMatchObject({
-        market: { id: market.id },
-        approval: { id: row.approvalId, kind: MARKET_JUDGEMENT_APPROVAL_KIND },
-        registeredByUser: { id: registrant.id },
-        approvedByUser: { id: approver.id },
-        provisionalEvent: { id: event.id, type: 'provisional' },
-      });
-      const withJudgements = await t.db.query.markets.findFirst({
-        where: eq(markets.id, market.id),
-        with: { judgements: true },
-      });
-      expect(withJudgements?.judgements).toHaveLength(accepted.length + 1);
-      const people = await t.db.query.user.findFirst({
-        where: eq(user.id, approver.id),
-        with: { judgementsApproved: true, judgementsRegistered: true },
-      });
-      expect(people?.judgementsApproved).toHaveLength(accepted.length + 1);
-      expect(people?.judgementsRegistered).toEqual([]);
     });
 
     it('keeps every judgement as it was approved: no UPDATE, no DELETE, whoever writes', async () => {
@@ -3271,7 +3181,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         eq(marketJudgements.marketId, row.marketId),
         eq(marketJudgements.version, 1),
       );
-      // buddha_app may neither UPDATE nor DELETE one (migration 0055's REVOKE)…
+      // buddha_app may neither UPDATE nor DELETE one (no such privilege)…
       expect(
         (await refusal(t.db.update(marketJudgements).set({ voidReason: '고친 이유' }).where(where)))
           .state,
@@ -3310,18 +3220,20 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       ]);
     });
 
-    it('holds a PROVISIONAL market to its version, deadline and result, and no other status', async () => {
+    it('holds a market from PROVISIONAL on to its version, deadline and result, and no other status', async () => {
       const deadline = new Date(Date.now() + DAY_WINDOW * MINUTE);
       const provisional = { status: 'provisional' as const, resolvedResult: 'NO' as const };
-      for (const missing of [
-        { judgementVersion: null },
-        { disputeDeadline: null },
-        { resolvedResult: null },
-      ]) {
-        expect(
-          await refusal(createMarket(t.db, { ...provisional, ...missing })),
-          JSON.stringify(missing),
-        ).toEqual({ state: '23514', constraint: 'markets_provisional_check' });
+      for (const status of ['provisional', 'resolved', 'settling', 'settled'] as const) {
+        for (const missing of [
+          { judgementVersion: null },
+          { disputeDeadline: null, judgementVersion: 1 },
+          { resolvedResult: null, judgementVersion: 1 },
+        ]) {
+          expect(
+            await refusal(createMarket(t.db, { status, resolvedResult: 'NO', ...missing })),
+            `${status} ${JSON.stringify(missing)}`,
+          ).toEqual({ state: '23514', constraint: 'markets_judged_check' });
+        }
       }
       expect(await refusal(createMarket(t.db, { ...provisional, judgementVersion: 0 }))).toEqual({
         state: '23514',
@@ -3338,18 +3250,24 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         await refusal(
           t.db.update(markets).set({ disputeDeadline: null }).where(eq(markets.id, market.id)),
         ),
-      ).toEqual({ state: '23514', constraint: 'markets_provisional_check' });
-      // Every other status takes none of them: a market judged by the interim route before #152
-      // (D4) has neither version nor deadline; one confirmed since keeps both.
-      const interim = await createMarket(t.db, { status: 'resolved', resolvedResult: 'YES' });
-      expect(interim).toMatchObject({ judgementVersion: null, disputeDeadline: null });
-      const confirmed = await createMarket(t.db, {
-        status: 'settled',
-        resolvedResult: 'NO',
-        judgementVersion: 1,
-        disputeDeadline: new Date(Date.now() - MINUTE),
-      });
+      ).toEqual({ state: '23514', constraint: 'markets_judged_check' });
+      // A market not judged has none of them, a CANCELLED one included.
+      for (const status of ['closed', 'cancelled'] as const) {
+        expect(await createMarket(t.db, { status })).toMatchObject({
+          judgementVersion: null,
+          disputeDeadline: null,
+          resolvedResult: null,
+        });
+      }
+      // createMarket's confirmed default: version 1 with its judgement row.
+      const confirmed = await createMarket(t.db, { status: 'settled', resolvedResult: 'NO' });
       expect(confirmed.judgementVersion).toBe(1);
+      expect(
+        await t.db
+          .select({ version: marketJudgements.version, result: marketJudgements.result })
+          .from(marketJudgements)
+          .where(eq(marketJudgements.marketId, confirmed.id)),
+      ).toEqual([{ version: 1, result: 'NO' }]);
       // createMarket's PROVISIONAL default: version 1, a deadline a day ahead and a YES.
       const made = await createMarket(t.db, { status: 'provisional' });
       expect(made).toMatchObject({ judgementVersion: 1, resolvedResult: 'YES' });
@@ -3458,7 +3376,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('market disputes (migration 0056, #175)', () => {
+  describe('market disputes (#175)', () => {
     const LINK = 'https://example.com/evidence';
 
     /** The refusal the guard raises: 23000 with its message. */
@@ -3530,9 +3448,9 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         { column: 'decided_at', type: instant, nullable: 'YES', default: null },
         { column: 'decision_reason', type: 'text', nullable: 'YES', default: null },
         { column: 'retracted_at', type: instant, nullable: 'YES', default: null },
-        { column: 'purged_at', type: instant, nullable: 'YES', default: null },
-        // Migration 0057 (#176): 정정으로 종결's instant, added last.
+        // 정정으로 종결's instant (#176).
         { column: 'closed_at', type: instant, nullable: 'YES', default: null },
+        { column: 'purged_at', type: instant, nullable: 'YES', default: null },
       ]);
       const { rows: constraints } = await t.db.execute<{
         name: string;
@@ -3571,7 +3489,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         'market_disputes_user_id_submitted_at_idx',
       ]);
       const definition = (name: string) => indexes.find((index) => index.name === name)?.definition;
-      // The closure too since migration 0057 (#176).
+      // The closure too (#176).
       expect(definition('market_disputes_ended_at_idx')).toMatch(
         /\(COALESCE\(decided_at, retracted_at, closed_at\), id\) WHERE \(\(status\)::text <> 'pending'::text\)$/,
       );
@@ -3605,7 +3523,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
 
     it('holds a dispute to its CHECKs, its judgement and accounts, and one per member per version', async () => {
-      const { market, member, decider, row } = await disputeFixture();
+      const { decider, row } = await disputeFixture();
       const later = new Date(row.submittedAt.getTime() + 1_000);
       const decided = {
         status: 'dismissed',
@@ -3616,7 +3534,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       const refused = (constraint: string) => ({ state: '23514', constraint });
       const cases: [Record<string, unknown>, string][] = [
         [{ status: 'withdrawn' }, 'market_disputes_status_check'],
-        // A status of migration 0057 (#176), refused without its instant.
+        // A status of #176, refused without its instant.
         [{ status: 'closed_by_correction' }, 'market_disputes_closed_check'],
         [{ links: [] }, 'market_disputes_links_check'],
         [
@@ -3677,7 +3595,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         expect(made, JSON.stringify(values)).toMatchObject(values);
       }
       // One per member per version, whatever its status; a judgement and accounts that exist.
-      const [first] = await insertDispute(row);
+      await insertDispute(row);
       expect(
         await refusal(insertDispute({ ...row, status: 'retracted', retractedAt: later })),
       ).toEqual({
@@ -3702,30 +3620,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           insertDispute({ ...row, ...decided, userId: decider.id, decidedBy: 'nobody' }),
         ),
       ).toEqual({ state: '23503', constraint: 'market_disputes_decided_by_user_id_fk' });
-
-      // Relations: a dispute's market, judgement and two accounts, and back.
-      const read = await t.db.query.marketDisputes.findFirst({
-        where: eq(marketDisputes.id, first!.id),
-        with: { market: true, judgement: true, submitter: true, decider: true },
-      });
-      expect(read).toMatchObject({
-        market: { id: market.id },
-        judgement: { marketId: market.id, version: 1 },
-        submitter: { id: member.id },
-        decider: null,
-      });
-      const withDisputes = await t.db.query.markets.findFirst({
-        where: eq(markets.id, market.id),
-        with: { disputes: true, judgements: { with: { disputes: true } } },
-      });
-      expect(withDisputes?.disputes).toHaveLength(accepted.length + 1);
-      expect(withDisputes?.judgements[0]?.disputes).toHaveLength(accepted.length + 1);
-      const people = await t.db.query.user.findFirst({
-        where: eq(user.id, decider.id),
-        with: { disputesDecided: true, disputesSubmitted: true },
-      });
-      expect(people?.disputesDecided).toHaveLength(3);
-      expect(people?.disputesSubmitted).toEqual([]);
     });
 
     it('lets an UPDATE only decide or retract a pending dispute, or the retention empty an ended one once; no DELETE, whoever writes', async () => {
@@ -3739,7 +3633,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         decidedAt: new Date(row.submittedAt.getTime() + 1),
         decisionReason: '바꿀 것이 없다.',
       };
-      // Migration 0057's message (#176): a closure by a correction and accepted → pending too.
+      // The guard's message (#176): a closure by a correction and accepted → pending too.
       const changesOnce = {
         state: '23000',
         message: expect.stringContaining(
@@ -3838,7 +3732,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         .returning();
       expect(retracted).toEqual({ ...second, status: 'retracted', retractedAt });
 
-      // buddha_app may not DELETE one (migration 0056's REVOKE), and the owner neither; nor does
+      // buddha_app may not DELETE one (no such privilege), and the owner neither; nor does
       // the owner rewrite one.
       expect((await refusal(t.db.delete(marketDisputes).where(where))).state).toBe('42501');
       const owner = createDb(testDbUrls()!.migrateUrl, { max: 1 });
@@ -3897,7 +3791,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           t.db.update(markets).set({ status: 'resolved' }).where(eq(markets.id, provisional.id)),
         ),
       ).toEqual({ state: '23514', constraint: 'markets_dispute_hold_status_check' });
-      // The purge records take the new kind (retention_purges_kind_check, 0056).
+      // The purge records take the new kind (retention_purges_kind_check).
       const [purge] = await t.db
         .insert(retentionPurges)
         .values({ kind: 'market_disputes', count: 1, periodDays: 30, ranAt: new Date() })
@@ -3906,7 +3800,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('judgement corrections (migration 0057, #176)', () => {
+  describe('judgement corrections (#176)', () => {
     const LINK = 'https://example.com/evidence';
     const REASON = '1차 출처가 발표를 정정했다.';
 
@@ -4234,7 +4128,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('judgement delay records (migration 0058, #142)', () => {
+  describe('judgement delay records (#142)', () => {
     const REASON = '1차 출처의 발표가 늦어진다.';
     const HOUR = 60 * 60 * 1000;
     const RECORDED_AT = new Date('2026-11-02T03:00:00.000Z');
@@ -4362,7 +4256,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
 
     it('holds each record to its reason, episode and next review time, one per event', async () => {
-      const { market, admin, event, row } = await delayRow();
+      const { market, admin, row } = await delayRow();
       const after = (ms: number) => new Date(RECORDED_AT.getTime() + ms);
       const refused = (constraint: string) => ({ state: '23514', constraint });
       const cases: [Record<string, unknown>, string][] = [
@@ -4408,7 +4302,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         expect(stored, JSON.stringify(values)).toMatchObject(values);
       }
       // One record per event; a market, an event and an account that exist.
-      const [first] = await insertDelay(row);
+      await insertDelay(row);
       expect(await refusal(insertDelay(row))).toEqual({
         state: '23505',
         constraint: 'market_judgement_delays_event_id_unique',
@@ -4424,27 +4318,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           constraint,
         });
       }
-
-      // Relations: a record's market, recorder and event; a market's and an account's records.
-      const read = await t.db.query.marketJudgementDelays.findFirst({
-        where: eq(marketJudgementDelays.id, first!.id),
-        with: { market: true, recordedByUser: true, event: true },
-      });
-      expect(read).toMatchObject({
-        market: { id: market.id },
-        recordedByUser: { id: admin.id },
-        event: { id: event.id, type: 'judgement_delay_recorded' },
-      });
-      const withDelays = await t.db.query.markets.findFirst({
-        where: eq(markets.id, market.id),
-        with: { judgementDelays: true },
-      });
-      expect(withDelays?.judgementDelays).toHaveLength(accepted.length + 1);
-      const recorder = await t.db.query.user.findFirst({
-        where: eq(user.id, admin.id),
-        with: { judgementDelaysRecorded: true },
-      });
-      expect(recorder?.judgementDelaysRecorded).toHaveLength(accepted.length + 1);
     });
 
     it('bounds the next review time by 168 elapsed hours across a DST change of the session zone', async () => {
@@ -4474,7 +4347,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       const { row } = await delayRow();
       const [made] = await insertDelay(row);
       const where = eq(marketJudgementDelays.id, made!.id);
-      // buddha_app may neither UPDATE nor DELETE one (migration 0058's REVOKE)…
+      // buddha_app may neither UPDATE nor DELETE one (no such privilege)…
       expect(
         (
           await refusal(
@@ -4519,7 +4392,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('account types (migration 0059, #115)', () => {
+  describe('account types (#115)', () => {
     /** The refusal a guard raises: its SQLSTATE, the constraint it names and its message. */
     async function guarded(write: Promise<unknown>) {
       const error = await write.then(
@@ -4742,7 +4615,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           message: '',
         });
       }
-      // And an account that is not there meets its foreign key, as before.
+      // And an account that is not there meets its foreign key.
       expect(
         await refusal(
           t.db.insert(postLikes).values({
@@ -4826,8 +4699,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       await createFill(t.db, {
         marketId: market.id,
         amountCoin: 50n,
-        userId: marketMaker,
-        makerId: other.id,
+        userId: other.id,
+        makerId: marketMaker,
       });
       await createPosition(t.db, {
         userId: marketMaker,
@@ -4844,7 +4717,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         new Set([`${member.id}:true`, `${other.id}:true`, `${marketMaker}:false`]),
       );
       // A fill's two sides: the incoming order and the resting one, through each order's account
-      // and as the fill records them (#119, migration 0062: copied at the write).
+      // and as the fill records them (#119: copied at the write).
       const resting = alias(orders, 'resting');
       const sides = await t.db
         .select({
@@ -4870,12 +4743,12 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
             makerType: 'market_maker',
           },
           {
-            taker: marketMaker,
-            takerHuman: false,
-            takerType: 'market_maker',
-            maker: other.id,
-            makerHuman: true,
-            makerType: 'member',
+            taker: other.id,
+            takerHuman: true,
+            takerType: 'member',
+            maker: marketMaker,
+            makerHuman: false,
+            makerType: 'market_maker',
           },
         ]),
       );
@@ -4899,19 +4772,9 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  it('a recorded search resolves its account and back, and holds a term of 100 at most (#15)', async () => {
+  it('a recorded search holds a term of 100 at most (#15)', async () => {
     const { user: u } = await createUser(t.db);
-    const row = await createSearch(t.db, { userId: u.id, query: '금리' });
-    const search = await t.db.query.marketSearches.findFirst({
-      where: eq(marketSearches.id, row.id),
-      with: { user: true },
-    });
-    expect(search).toMatchObject({ query: '금리', user: { id: u.id } });
-    const searcher = await t.db.query.user.findFirst({
-      where: eq(user.id, u.id),
-      with: { searches: true },
-    });
-    expect(searcher?.searches.map((entry) => entry.query)).toEqual(['금리']);
+    await createSearch(t.db, { userId: u.id, query: '금리' });
     // The column is the API's bound (MARKET_SEARCH_TERM_MAX), in characters: a hundred Hangul
     // syllables fit, one more does not (22001).
     await createSearch(t.db, { userId: u.id, query: '가'.repeat(100) });
@@ -4920,7 +4783,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     );
   });
 
-  it('keeps each term of an account at its newest search, through any insert or delete (#15, migration 0026)', async () => {
+  it('keeps each term of an account at its newest search, through any insert or delete (#15)', async () => {
     const { user: u } = await createUser(t.db);
     const { user: other } = await createUser(t.db);
     const base = Date.now() - 60_000;
@@ -5001,7 +4864,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       .delete(marketSearches)
       .where(and(eq(marketSearches.userId, u.id), eq(marketSearches.query, '금리')));
     expect(await terms()).toEqual(sorted([term(fx), term(cpi), term(theirs)]));
-    // A recorded search is never changed in place (migration 0026 revoked UPDATE).
+    // A recorded search is never changed in place (no UPDATE).
     await expect(
       t.db.update(marketSearches).set({ query: '유가' }).where(eq(marketSearches.id, fx.id)),
     ).rejects.toSatisfy((e) => sqlState(e) === '42501');
@@ -5010,7 +4873,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     expect(await terms()).toEqual([term(theirs)]);
   });
 
-  describe('posts and their images (migration 0033, #46)', () => {
+  describe('posts and their images (#46)', () => {
     it('gives every profile a public id of its own, of the public shape, kept apart from the account id', async () => {
       const accounts = await Promise.all(Array.from({ length: 20 }, () => createUser(t.db)));
       const ids = accounts.map(({ profile }) => profile.publicId);
@@ -5075,18 +4938,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         )
       ).rows;
       expect(index?.indexdef).toContain('gin_trgm_ops');
-      // The relations resolve both ways.
-      const withAll = await t.db.query.posts.findFirst({
-        where: eq(posts.id, post.id),
-        with: {
-          market: true,
-          author: { with: { profile: true } },
-          images: { with: { media: true } },
-        },
-      });
-      expect(withAll?.market.id).toBe(market.id);
-      expect(withAll?.author.profile?.publicId).toMatch(PUBLIC_ID_PATTERN);
-      expect(withAll?.images.map((image) => image.media.id)).toEqual([media.id]);
     });
 
     it('refuses a blank title, a second post for one image and the removal of a post’s market or author', async () => {
@@ -5183,7 +5034,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('comments under a post (migration 0034, #48)', () => {
+  describe('comments under a post (#48)', () => {
     /** A post on an open market by a new account, and that account. */
     async function postFixture() {
       const { user: author } = await createUser(t.db);
@@ -5192,7 +5043,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       return { author, market, post };
     }
 
-    it('stores a 댓글 and a 대댓글 under it, the relations both ways', async () => {
+    it('stores a 댓글 and a 대댓글 under it', async () => {
       const { author, post } = await postFixture();
       const comment = await createComment(t.db, {
         postId: post.id,
@@ -5220,23 +5071,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         parentIsReply: false,
       });
       expect(comment.parentCreatedAt).toBeNull();
-      const withAll = await t.db.query.postComments.findFirst({
-        where: eq(postComments.id, comment.id),
-        with: { post: true, author: true, replies: true },
-      });
-      expect(withAll?.post.id).toBe(post.id);
-      expect(withAll?.author.id).toBe(author.id);
-      expect(withAll?.replies.map((row) => row.id)).toEqual([reply.id]);
-      const withParent = await t.db.query.postComments.findFirst({
-        where: eq(postComments.id, reply.id),
-        with: { parent: true },
-      });
-      expect(withParent?.parent?.id).toBe(comment.id);
-      const postWith = await t.db.query.posts.findFirst({
-        where: eq(posts.id, post.id),
-        with: { comments: true },
-      });
-      expect(postWith?.comments.map((row) => row.id).sort()).toEqual([comment.id, reply.id].sort());
     });
 
     it('holds two layers whoever writes: a 대댓글’s parent is a 댓글 of the same post (#45-2)', async () => {
@@ -5386,7 +5220,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       );
       // No index of a post's or a thread's comments holds the deleted ones besides the key of the
       // parent's foreign key (whose leading post_id serves the operators' read of every comment).
-      // #184's two (migration 0044) lead with the deletion's and the hiding's time and hold only
+      // #184's two lead with the deletion's and the hiding's time and hold only
       // what is not emptied yet: the retention's scans, not a post's or a thread's comments.
       expect(Object.keys(defs).sort()).toEqual([
         'post_comments_author_id_created_at_idx',
@@ -5648,7 +5482,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('likes on posts and comments (migration 0035, #49)', () => {
+  describe('likes on posts and comments (#49)', () => {
     /** A post with a 댓글 under it, by a new account, and two other accounts that like them. */
     async function likeFixture() {
       const { user: author } = await createUser(t.db);
@@ -5660,7 +5494,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       return { author, a, b, post, comment };
     }
 
-    it('stores a like of a post and of a comment, the relations both ways', async () => {
+    it('stores a like of a post and of a comment', async () => {
       const { author, a, post, comment } = await likeFixture();
       const postLike = await createPostLike(t.db, { postId: post.id, userId: a.id });
       const commentLike = await createCommentLike(t.db, { commentId: comment.id, userId: a.id });
@@ -5669,22 +5503,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(commentLike).toMatchObject({ commentId: comment.id, userId: a.id });
       // Liking one's own is allowed (#49): nothing here tells the author apart.
       await createPostLike(t.db, { postId: post.id, userId: author.id });
-      const withLikes = await t.db.query.posts.findFirst({
-        where: eq(posts.id, post.id),
-        with: { likes: true },
-      });
-      expect(withLikes?.likes.map((row) => row.userId).sort()).toEqual([a.id, author.id].sort());
-      const commentWith = await t.db.query.postComments.findFirst({
-        where: eq(postComments.id, comment.id),
-        with: { likes: { with: { user: true } } },
-      });
-      expect(commentWith?.likes.map((row) => row.user.id)).toEqual([a.id]);
-      const likerWith = await t.db.query.user.findFirst({
-        where: eq(user.id, a.id),
-        with: { postLikes: true, commentLikes: true },
-      });
-      expect(likerWith?.postLikes.map((row) => row.postId)).toEqual([post.id]);
-      expect(likerWith?.commentLikes.map((row) => row.commentId)).toEqual([comment.id]);
     });
 
     it('holds one like per verified number and one per account, whoever writes (decision 7)', async () => {
@@ -5775,7 +5593,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('notices (migration 0036, #138)', () => {
+  describe('notices (#138)', () => {
     it('stores a notice with its text and images derived, unpinned, and gives an image to one notice only', async () => {
       const { user: admin } = await createUser(t.db, { role: 'admin' });
       const media = await createMedia(t.db, { ownerId: admin.id });
@@ -5803,12 +5621,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       await expect(createNotice(t.db, { imageIds: [media.id] })).rejects.toSatisfy(
         (e) => sqlState(e) === '23505' && sqlConstraint(e) === 'notice_images_media_id_unique',
       );
-      // The relations resolve both ways.
-      const withAll = await t.db.query.notices.findFirst({
-        where: eq(notices.id, notice.id),
-        with: { images: { with: { media: { with: { notice: true } } } } },
-      });
-      expect(withAll?.images.map((image) => image.media.notice?.noticeId)).toEqual([notice.id]);
     });
 
     it('requires a title with text', async () => {
@@ -5895,7 +5707,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  it('keeps a profile’s 소개 absent or with text, 160 characters at most (migration 0037, #41)', async () => {
+  it('keeps a profile’s 소개 absent or with text, 160 characters at most (#41)', async () => {
     const { user: u, profile } = await createUser(t.db);
     // None until the member writes one: every new and existing profile.
     expect(profile.bio).toBeNull();
@@ -5924,7 +5736,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     expect(await bioOf()).toBeNull();
   });
 
-  describe('the profile image (migration 0038, #141)', () => {
+  describe('the profile image (#141)', () => {
     /** The image a profile names, read back. */
     const imageOf = async (userId: string) =>
       (
@@ -5943,13 +5755,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(image).toMatchObject({ kind: 'profile_image', ownerId: u.id });
       expect(image.attachedAt).not.toBeNull();
       expect(await imageOf(u.id)).toEqual({ imageId: image.id, imageKind: 'profile_image' });
-      // The relations resolve both ways.
-      const withImage = await t.db.query.profiles.findFirst({
-        where: eq(profiles.userId, u.id),
-        with: { image: { with: { profile: true } } },
-      });
-      expect(withImage?.image?.id).toBe(image.id);
-      expect(withImage?.image?.profile?.userId).toBe(u.id);
       // Cleared with null (a deletion, or an operator's removal that keeps the row, #50).
       await t.db.update(profiles).set({ imageId: null }).where(eq(profiles.userId, u.id));
       expect(await imageOf(u.id)).toEqual({ imageId: null, imageKind: null });
@@ -6028,7 +5833,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('reports and moderation actions (migration 0039, #50)', () => {
+  describe('reports and moderation actions (#50)', () => {
     async function moderationFixture() {
       const { user: author } = await createUser(t.db);
       const { user: reporter } = await createUser(t.db);
@@ -6047,7 +5852,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
                 WHERE t.typname = ${name} ORDER BY e.enumsortorder`,
           )
         ).rows.map((row) => row.label);
-      // #139 (migration 0042): the two reasons only an account restriction takes, at the end.
+      // #139: the two reasons only an account restriction takes, at the end.
       expect(await labels('report_reason')).toEqual([...MODERATION_REASONS]);
       expect(MODERATION_REASONS.slice(0, REPORT_REASONS.length)).toEqual([...REPORT_REASONS]);
       expect(await labels('report_target_type')).toEqual([...REPORT_TARGET_TYPES]);
@@ -6192,20 +5997,20 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           (e) => sqlState(e) === '23514' && sqlConstraint(e) === 'reports_resolution_check',
         );
       }
-      // The member reported never processes a report on themselves (decision 4 #50).
-      await expect(
-        t.db
-          .update(reports)
-          .set({
-            status: 'dismissed',
-            resolvedAt: new Date(),
-            resolvedBy: author.id,
-            dismissalReason: '없음',
-          })
-          .where(eq(reports.id, report.id)),
-      ).rejects.toSatisfy(
-        (e) => sqlState(e) === '23514' && sqlConstraint(e) === 'reports_not_own_check',
-      );
+      // An operator processes a report on their own item too.
+      const ownReport = await createReport(t.db, {
+        reporterId: reporter.id,
+        reportedUserId: admin.id,
+      });
+      await t.db
+        .update(reports)
+        .set({
+          status: 'dismissed',
+          resolvedAt: new Date(),
+          resolvedBy: admin.id,
+          dismissalReason: '없음',
+        })
+        .where(eq(reports.id, ownReport.id));
       await expect(
         t.db.update(reports).set({ reason: 'harassment' }).where(eq(reports.id, report.id)),
       ).rejects.toSatisfy((e) => errorMessage(e).includes('cannot change what was reported'));
@@ -6231,7 +6036,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       ).rejects.toSatisfy((e) => errorMessage(e).includes('was processed'));
       // Removed with the retention period (#184): buddha_app deletes.
       await t.db.delete(reports).where(eq(reports.id, report.id));
-      expect(await t.db.select().from(reports)).toEqual([]);
+      expect(await t.db.select({ id: reports.id }).from(reports)).toEqual([{ id: ownReport.id }]);
     });
 
     it('takes a change of the hash alone, and only from the operator’s number change (owner decision 2026-10-21)', async () => {
@@ -6338,7 +6143,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       await asNumberChange((tx) => tx.execute(moveTo(inherited.id, newHash)), withOld);
       const [moved] = await t.db.select().from(reports).where(eq(reports.id, inherited.id));
       expect(moved).toEqual({ ...inherited, reporterPhoneHash: newHash });
-      // The processing's rules hold as before around it: a processed report keeps its result.
+      // The processing's rules hold around it: a processed report keeps its result.
       await expect(
         t.db.update(reports).set({ reason: 'harassment' }).where(eq(reports.id, dismissed.id)),
       ).rejects.toSatisfy((e) => errorMessage(e).includes('was processed'));
@@ -6409,15 +6214,32 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           .set({ note: '다른 설명' })
           .where(eq(moderationActions.id, hide.id)),
       ).rejects.toSatisfy((e) => errorMessage(e).includes('cannot change what was done'));
-      // The member never cancels an action on themselves either.
+      // The member never cancels another action on themselves; a hiding of their own item is the
+      // one an operator takes and cancels.
+      const warning = await createModerationAction(t.db, {
+        userId: author.id,
+        createdBy: admin.id,
+      });
+      const byMember = {
+        cancelledAt: new Date(),
+        cancelledBy: author.id,
+        cancelReason: '이의 인정',
+      };
       await expect(
-        t.db
-          .update(moderationActions)
-          .set({ cancelledAt: new Date(), cancelledBy: author.id, cancelReason: '이의 인정' })
-          .where(eq(moderationActions.id, hide.id)),
+        t.db.update(moderationActions).set(byMember).where(eq(moderationActions.id, warning.id)),
       ).rejects.toSatisfy(
         (e) => sqlState(e) === '23514' && sqlConstraint(e) === 'moderation_actions_not_own_check',
       );
+      const ownPost = await createPost(t.db, { marketId: post.marketId, authorId: admin.id });
+      const own = await createModerationAction(t.db, {
+        userId: admin.id,
+        createdBy: admin.id,
+        postId: ownPost.id,
+      });
+      await t.db
+        .update(moderationActions)
+        .set({ ...byMember, cancelledBy: admin.id })
+        .where(eq(moderationActions.id, own.id));
       await expect(
         t.db
           .update(moderationActions)
@@ -6542,7 +6364,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('writing restrictions and the changes of their end (migration 0040, #185)', () => {
+  describe('writing restrictions and the changes of their end (#185)', () => {
     const DAY = 24 * 60 * 60 * 1_000;
 
     async function restrictionFixture() {
@@ -6747,7 +6569,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('write limits and repeated links (migration 0041, #187)', () => {
+  describe('write limits and repeated links (#187)', () => {
     /** A post with a 댓글 under it, by a new account. */
     async function linkFixture() {
       const { user: author } = await createUser(t.db);
@@ -6881,29 +6703,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           t.db.update(linkFlags).set({ reviewActionId }).where(eq(linkFlags.id, flag.id)),
         ).rejects.toSatisfy((e) => sqlState(e) === '23000');
       }
-      // The relations resolve both ways, the mark's too.
-      const withPost = await t.db.query.linkFlags.findFirst({
-        where: eq(linkFlags.id, flag.id),
-        with: { post: true, comment: true, review: true },
-      });
-      expect(withPost?.post?.id).toBe(post.id);
-      expect(withPost?.comment).toBeNull();
-      expect(withPost?.review?.id).toBe(first);
-      const markWith = await t.db.query.adminActions.findFirst({
-        where: eq(adminActions.id, first),
-        with: { linkFlags: true },
-      });
-      expect(markWith?.linkFlags.map((row) => row.id)).toEqual([flag.id]);
-      const postWith = await t.db.query.posts.findFirst({
-        where: eq(posts.id, post.id),
-        with: { linkFlags: true },
-      });
-      expect(postWith?.linkFlags).toHaveLength(3);
-      const commentWith = await t.db.query.postComments.findFirst({
-        where: eq(postComments.id, comment.id),
-        with: { linkFlags: true },
-      });
-      expect(commentWith?.linkFlags.map((row) => row.reason)).toEqual(['same_account']);
       // Deleted when its retention period ends (#184, owner decision 2026-10-22), marked or not;
       // the operator's admin_actions row stays.
       await t.db.delete(linkFlags).where(inArray(linkFlags.id, [flag.id, other.id]));
@@ -6914,78 +6713,41 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('account restrictions and their approvals (migration 0042, #139)', () => {
+  describe('account restrictions (#139)', () => {
     const DAY = 24 * 60 * 60 * 1_000;
 
     async function accountFixture() {
       const { user: member } = await createUser(t.db);
       const { user: admin } = await createUser(t.db, { role: 'admin' });
-      const { user: second } = await createUser(t.db, { role: 'admin' });
       const market = await createMarket(t.db);
       const post = await createPost(t.db, { marketId: market.id, authorId: member.id });
-      return { member, admin, second, post };
+      return { member, admin, post };
     }
-    /** A request of `kind` about `target`, asked by `by` and, unless `decidedBy` is null, approved. */
-    const approval = (
-      kind: string,
-      targetType: string,
-      targetId: string,
-      by: string,
-      decidedBy: string | null,
-      status: 'approved' | 'rejected' = 'approved',
-    ) =>
-      createApprovalRequest(t.db, {
-        kind,
-        targetType,
-        targetId,
-        requestedBy: by,
-        ...(decidedBy === null ? {} : { decision: { status, by: decidedBy } }),
-      });
     const base = (member: string, admin: string) => ({
       type: 'account_restriction' as const,
       userId: member,
       createdBy: admin,
       reason: 'abnormal_trading' as const,
       note: '이상 거래',
+      requestId: randomUUID(),
     });
-    const needsApproval = (e: unknown) =>
-      errorMessage(e).includes('needs another admin') ||
-      errorMessage(e).includes('only by an approved request') ||
-      errorMessage(e).includes('only with an approved change');
 
     it('takes the owner’s reasons for it with an explanation, and keeps reports and every other action to the report reasons', async () => {
-      const { member, admin, second, post } = await accountFixture();
+      const { member, admin, post } = await accountFixture();
       for (const reason of ACCOUNT_RESTRICTION_REASONS) {
-        await createModerationAction(t.db, {
-          ...base(member.id, admin.id),
-          reason,
-          approvedBy: second.id,
-        });
+        await createModerationAction(t.db, { ...base(member.id, admin.id), reason });
       }
-      for (const reason of ['off_topic', 'rights_infringement'] as const) {
-        const request = await approval(
-          'account_restriction',
-          'user',
-          member.id,
-          admin.id,
-          second.id,
-        );
+      for (const values of [
+        { reason: 'off_topic' as const },
+        { reason: 'rights_infringement' as const },
+        { note: null },
+      ]) {
         await expect(
-          t.db
-            .insert(moderationActions)
-            .values({ ...base(member.id, admin.id), reason, approvalId: request.id }),
+          t.db.insert(moderationActions).values({ ...base(member.id, admin.id), ...values }),
         ).rejects.toSatisfy(
           (e) => sqlState(e) === '23514' && sqlConstraint(e) === 'moderation_actions_reason_check',
         );
       }
-      const request = await approval('account_restriction', 'user', member.id, admin.id, second.id);
-      await expect(
-        t.db
-          .insert(moderationActions)
-          .values({ ...base(member.id, admin.id), note: null, approvalId: request.id }),
-      ).rejects.toSatisfy(
-        (e) => sqlState(e) === '23514' && sqlConstraint(e) === 'moderation_actions_reason_check',
-      );
       for (const reason of ['abnormal_trading', 'multi_account'] as const) {
         await expect(
           createModerationAction(t.db, { userId: member.id, createdBy: admin.id, reason }),
@@ -7013,227 +6775,118 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       ).toHaveLength(ACCOUNT_RESTRICTION_REASONS.length);
     });
 
-    it('comes into force only by another admin’s approval of a request for it, each approval once (ADR-0056 1-7)', async () => {
-      const { member, admin, second } = await accountFixture();
-      const values = base(member.id, admin.id);
-      // No approval at all: the trigger refuses it before the CHECK would.
-      await expect(t.db.insert(moderationActions).values(values)).rejects.toSatisfy(needsApproval);
-      // Pending, rejected, of another kind, asked by another admin, about another member, or
-      // approved by the member: none puts it in force.
-      const { user: other } = await createUser(t.db);
-      const { user: memberAdmin } = await createUser(t.db, { role: 'admin' });
-      const refused = [
-        await approval('account_restriction', 'user', member.id, admin.id, null),
-        await approval('account_restriction', 'user', member.id, admin.id, second.id, 'rejected'),
-        await approval('account_restriction_lift', 'user', member.id, admin.id, second.id),
-        await approval('account_restriction', 'user', member.id, second.id, admin.id),
-        await approval('account_restriction', 'user', other.id, admin.id, second.id),
-      ];
-      for (const request of refused) {
-        await expect(
-          t.db.insert(moderationActions).values({ ...values, approvalId: request.id }),
-        ).rejects.toSatisfy(needsApproval);
+    it('keeps the id of its request, one per operator, and no other action has one', async () => {
+      const { member, admin } = await accountFixture();
+      const { user: second } = await createUser(t.db, { role: 'admin' });
+      const requestId = randomUUID();
+      const given = { ...base(member.id, admin.id), requestId };
+      const [action] = await t.db.insert(moderationActions).values(given).returning();
+      await expect(t.db.insert(moderationActions).values(given)).rejects.toSatisfy(
+        (e) => sqlState(e) === '23505' && sqlConstraint(e) === 'moderation_actions_request_unique',
+      );
+      await t.db.insert(moderationActions).values({ ...given, createdBy: second.id });
+      for (const values of [
+        { ...given, requestId: null },
+        { ...given, requestId: 'short' },
+        { ...given, type: 'writing_restriction', reason: 'spam' as const },
+      ]) {
+        await expect(t.db.insert(moderationActions).values(values)).rejects.toSatisfy(
+          (e) =>
+            sqlState(e) === '23514' && sqlConstraint(e) === 'moderation_actions_request_id_check',
+        );
       }
-      const own = await approval(
-        'account_restriction',
-        'user',
-        memberAdmin.id,
-        admin.id,
-        memberAdmin.id,
-      );
-      await expect(
-        t.db
-          .insert(moderationActions)
-          .values({ ...base(memberAdmin.id, admin.id), approvalId: own.id }),
-      ).rejects.toSatisfy(needsApproval);
-      const approved = await approval(
-        'account_restriction',
-        'user',
-        member.id,
-        admin.id,
-        second.id,
-      );
-      await t.db.insert(moderationActions).values({ ...values, approvalId: approved.id });
-      await expect(
-        t.db.insert(moderationActions).values({ ...values, approvalId: approved.id }),
-      ).rejects.toSatisfy(
-        (e) =>
-          sqlState(e) === '23505' && sqlConstraint(e) === 'moderation_actions_approval_id_unique',
-      );
-      // Another type names no approval; the approval never changes once given.
-      await expect(
-        t.db.insert(moderationActions).values({
-          ...values,
-          type: 'writing_restriction',
-          reason: 'spam',
-          approvalId: (
-            await approval('account_restriction', 'user', member.id, admin.id, second.id)
-          ).id,
-        }),
-      ).rejects.toSatisfy(
-        (e) => sqlState(e) === '23514' && sqlConstraint(e) === 'moderation_actions_approval_check',
-      );
-      const [action] = await t.db
-        .select()
-        .from(moderationActions)
-        .where(eq(moderationActions.approvalId, approved.id));
-      const another = await approval('account_restriction', 'user', member.id, admin.id, second.id);
       await expect(
         t.db
           .update(moderationActions)
-          .set({ approvalId: another.id })
+          .set({ requestId: randomUUID() })
           .where(eq(moderationActions.id, action!.id)),
       ).rejects.toSatisfy((e) => errorMessage(e).includes('cannot change what was done'));
     });
 
-    it('brings its end forward only with an approved change, and is cancelled only by an approved request', async () => {
-      const { member, admin, second } = await accountFixture();
+    it('is one operator’s, never on themselves, and keeps the operators’ memo as written', async () => {
+      const { member, admin } = await accountFixture();
+      await expect(
+        t.db.insert(moderationActions).values(base(admin.id, admin.id)),
+      ).rejects.toSatisfy(
+        (e) => sqlState(e) === '23514' && sqlConstraint(e) === 'moderation_actions_not_own_check',
+      );
+      const action = await createModerationAction(t.db, {
+        ...base(member.id, admin.id),
+        memo: '같은 기기 3개',
+      });
+      expect(action.memo).toBe('같은 기기 3개');
+      await expect(
+        t.db
+          .update(moderationActions)
+          .set({ memo: '다른 메모' })
+          .where(eq(moderationActions.id, action.id)),
+      ).rejects.toSatisfy((e) => errorMessage(e).includes('cannot change what was done'));
+      // No blank memo, and none on another type.
+      for (const values of [
+        { ...base(member.id, admin.id), memo: '  ' },
+        {
+          ...base(member.id, admin.id),
+          type: 'writing_restriction',
+          reason: 'spam' as const,
+          memo: '메모',
+          requestId: null,
+        },
+      ]) {
+        await expect(t.db.insert(moderationActions).values(values)).rejects.toSatisfy(
+          (e) => sqlState(e) === '23514' && sqlConstraint(e) === 'moderation_actions_memo_check',
+        );
+      }
+    });
+
+    it('has its end brought forward and is cancelled as a writing restriction is', async () => {
+      const { member, admin } = await accountFixture();
       const createdAt = new Date(Date.now() - DAY);
       const action = await createModerationAction(t.db, {
         ...base(member.id, admin.id),
         createdAt,
         endsAt: new Date(createdAt.getTime() + 7 * DAY),
-        approvedBy: second.id,
       });
+      const setEnd = (endsAt: Date | null) =>
+        t.db.update(moderationActions).set({ endsAt }).where(eq(moderationActions.id, action.id));
+      for (const endsAt of [null, new Date(createdAt.getTime() + 8 * DAY)]) {
+        await expect(setEnd(endsAt)).rejects.toSatisfy((e) =>
+          errorMessage(e).includes('only brings a standing restriction'),
+        );
+      }
       const shortened = new Date(createdAt.getTime() + 3 * DAY);
-      // The end alone: refused at the commit, with no change row.
-      await expect(
-        t.db
-          .update(moderationActions)
-          .set({ endsAt: shortened })
-          .where(eq(moderationActions.id, action.id)),
-      ).rejects.toSatisfy(needsApproval);
-      const change = {
-        actionId: action.id,
-        kind: 'shorten',
-        previousEndsAt: action.endsAt,
-        endsAt: shortened,
-        reason: '이의 일부 인정',
-        createdBy: admin.id,
-      };
-      // A change row with no approval, a pending one, or another action's: refused.
-      await expect(t.db.insert(restrictionEndChanges).values(change)).rejects.toSatisfy(
-        needsApproval,
+      // A valid end without its change row, and a change by the member it is on.
+      await expect(setEnd(shortened)).rejects.toSatisfy((e) =>
+        errorMessage(e).includes('changes its end only with its change record'),
       );
-      const pending = await approval(
-        'account_restriction_shorten',
-        'moderation_action',
-        action.id,
-        admin.id,
-        null,
-      );
-      await expect(
-        t.db.insert(restrictionEndChanges).values({ ...change, approvalId: pending.id }),
-      ).rejects.toSatisfy(needsApproval);
-      const lift = await approval(
-        'account_restriction_lift',
-        'moderation_action',
-        action.id,
-        admin.id,
-        second.id,
-      );
-      await expect(
-        t.db.insert(restrictionEndChanges).values({ ...change, approvalId: lift.id }),
-      ).rejects.toSatisfy(needsApproval);
-      // The end and its approved change together: in force.
-      const shorten = await approval(
-        'account_restriction_shorten',
-        'moderation_action',
-        action.id,
-        admin.id,
-        second.id,
-      );
-      await t.db.transaction(async (tx) => {
-        await tx
-          .update(moderationActions)
-          .set({ endsAt: shortened })
-          .where(eq(moderationActions.id, action.id));
-        await tx.insert(restrictionEndChanges).values({ ...change, approvalId: shorten.id });
-      });
-      // Changed once, the end still moves only with a change that gives it: alone (a time the
-      // record trigger lets through — to come, and before the end now) …
-      const again = new Date(Date.now() + 60_000);
-      await expect(
-        t.db
-          .update(moderationActions)
-          .set({ endsAt: again })
-          .where(eq(moderationActions.id, action.id)),
-      ).rejects.toSatisfy(needsApproval);
-      // … or with an approved change that gives another end.
-      const another = await approval(
-        'account_restriction_shorten',
-        'moderation_action',
-        action.id,
-        admin.id,
-        second.id,
-      );
-      await expect(
+      const shorten = (createdBy: string) =>
         t.db.transaction(async (tx) => {
           await tx
             .update(moderationActions)
-            .set({ endsAt: again })
+            .set({ endsAt: shortened })
             .where(eq(moderationActions.id, action.id));
           await tx.insert(restrictionEndChanges).values({
-            ...change,
-            previousEndsAt: shortened,
-            endsAt: new Date(again.getTime() + 60_000),
-            approvalId: another.id,
+            actionId: action.id,
+            kind: 'shorten',
+            previousEndsAt: action.endsAt,
+            endsAt: shortened,
+            reason: '이의 일부 인정',
+            createdBy,
           });
-        }),
-      ).rejects.toSatisfy(needsApproval);
-      // A writing restriction's change names none.
-      const writing = await createModerationAction(t.db, {
-        userId: member.id,
-        createdBy: admin.id,
-        type: 'writing_restriction',
-        endsAt: new Date(Date.now() + DAY),
-      });
-      await expect(
-        t.db.insert(restrictionEndChanges).values({
-          ...change,
-          actionId: writing.id,
-          previousEndsAt: writing.endsAt,
-          endsAt: new Date(Date.now() + 60_000),
-          approvalId: lift.id,
-        }),
-      ).rejects.toSatisfy((e) => errorMessage(e).includes('only an account restriction'));
-      // Cancelled: only with an approved request to cancel this restriction.
-      const cancel = { cancelledAt: new Date(), cancelledBy: admin.id, cancelReason: '이의 인정' };
-      await expect(
-        t.db.update(moderationActions).set(cancel).where(eq(moderationActions.id, action.id)),
-      ).rejects.toSatisfy(needsApproval);
-      await expect(
-        t.db
-          .update(moderationActions)
-          .set({ ...cancel, cancelApprovalId: lift.id })
-          .where(eq(moderationActions.id, action.id)),
-      ).rejects.toSatisfy(needsApproval);
-      const cancelRequest = await approval(
-        'account_restriction_cancel',
-        'moderation_action',
-        action.id,
-        admin.id,
-        second.id,
+        });
+      await expect(shorten(member.id)).rejects.toSatisfy((e) =>
+        errorMessage(e).includes('is not changed by the member it is on'),
       );
-      await t.db
-        .update(moderationActions)
-        .set({ ...cancel, cancelApprovalId: cancelRequest.id })
-        .where(eq(moderationActions.id, action.id));
+      await shorten(admin.id);
       const [cancelled] = await t.db
-        .select()
-        .from(moderationActions)
-        .where(eq(moderationActions.id, action.id));
-      expect(cancelled).toMatchObject({ endsAt: shortened, cancelApprovalId: cancelRequest.id });
-      // The factory's way: a cancelled account restriction names its cancellation's approval.
-      await createModerationAction(t.db, {
-        ...base(member.id, admin.id),
-        approvedBy: second.id,
-        cancelled: { at: new Date(), by: admin.id, reason: '취소', approvedBy: second.id },
-      });
+        .update(moderationActions)
+        .set({ cancelledAt: new Date(), cancelledBy: admin.id, cancelReason: '이의 인정' })
+        .where(eq(moderationActions.id, action.id))
+        .returning();
+      expect(cancelled).toMatchObject({ endsAt: shortened, cancelledBy: admin.id });
     });
   });
 
-  describe('closed accounts (migration 0043, #140)', () => {
+  describe('closed accounts (#140)', () => {
     type Kept =
       | 'session'
       | 'account'
@@ -7247,22 +6900,16 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       | 'hold'
       | 'timeZone'
       | 'coin'
-      | 'address'
-      | 'request';
+      | 'address';
 
     /**
      * An account with every row a closure deletes or changes: a session, a sign-in method, a
      * password-reset token, a 본인확인 record, a watch (and its event), a search, a notification
-     * (its inbox, #53), an interest
-     * category, a nickname hold of its own, a time zone, Coin, its address and name — and the two
-     * kinds of account restriction request about it still waiting: one to restrict it (`request`,
-     * its target the member) and one to lift an ended restriction of its (`change`, its target that
-     * restriction).
+     * (its inbox, #53), an interest category, a nickname hold of its own, a time zone, Coin, its
+     * address and name.
      */
     async function closable() {
       const { user: member } = await createUser(t.db, { balanceCoin: 5_000n });
-      const { user: admin } = await createUser(t.db, { role: 'admin' });
-      const { user: approver } = await createUser(t.db, { role: 'admin' });
       const market = await createMarket(t.db);
       const category = await createCategory(t.db);
       await t.db.insert(session).values({
@@ -7302,33 +6949,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         .update(profiles)
         .set({ timeZone: 'America/New_York' })
         .where(eq(profiles.userId, member.id));
-      const request = await createApprovalRequest(t.db, {
-        kind: 'account_restriction',
-        targetType: 'user',
-        targetId: member.id,
-        requestedBy: admin.id,
-      });
-      const ended = await endedAccountRestriction(member.id, admin.id, approver.id);
-      const change = await createApprovalRequest(t.db, {
-        kind: 'account_restriction_lift',
-        targetType: 'moderation_action',
-        targetId: ended.id,
-        requestedBy: admin.id,
-      });
-      return { member, admin, request, ended, change, requestIds: [request.id, change.id] };
-    }
-
-    /** An account restriction of `userId` that ended yesterday: it refuses no closure. */
-    function endedAccountRestriction(userId: string, createdBy: string, approvedBy: string) {
-      return createModerationAction(t.db, {
-        userId,
-        createdBy,
-        approvedBy,
-        type: 'account_restriction',
-        reason: 'multi_account',
-        createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1_000),
-        endsAt: new Date(Date.now() - 24 * 60 * 60 * 1_000),
-      });
+      return { member };
     }
 
     /** A forfeiture entry of the wrong shape, written in place of the closure's own. */
@@ -7346,7 +6967,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
      */
     async function closeInDb(
       userId: string,
-      requestIds: string[],
       keep?: Kept,
       options: {
         forfeiture?: BadForfeiture;
@@ -7439,14 +7059,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
             .set({ email: closedAccountEmail(userId), name: '', image: null })
             .where(eq(user.id, userId));
         }
-        if (keep !== 'request') {
-          for (const id of requestIds) {
-            await tx
-              .update(approvalRequests)
-              .set({ status: 'rejected', decisionReason: '탈퇴', decidedAt: closedAt })
-              .where(eq(approvalRequests.id, id));
-          }
-        }
         if (options.hold) {
           options.hold.written();
           await options.hold.release;
@@ -7464,8 +7076,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
     it('closes an account whose closure is whole, and the closed row never changes again', async () => {
-      const { member, requestIds } = await closable();
-      const closedAt = await closeInDb(member.id, requestIds);
+      const { member } = await closable();
+      const closedAt = await closeInDb(member.id);
       const [profile] = await t.db.select().from(profiles).where(eq(profiles.userId, member.id));
       expect(profile).toMatchObject({
         closedAt,
@@ -7525,26 +7137,14 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         ['timeZone', 'its time zone'],
         ['coin', 'Coin'],
         ['address', 'its address, name or photo'],
-        ['request', 'a request about it waiting'],
       ];
       for (const [keep, what] of kept) {
-        const { member, requestIds } = await closable();
-        await expect(closeInDb(member.id, requestIds, keep), keep).rejects.toSatisfy((e) =>
+        const { member } = await closable();
+        await expect(closeInDb(member.id, keep), keep).rejects.toSatisfy((e) =>
           errorMessage(e).includes(`closed keeping ${what}`),
         );
         const [profile] = await t.db.select().from(profiles).where(eq(profiles.userId, member.id));
         expect(profile?.closedAt, keep).toBeNull();
-      }
-      // Either kind of request left waiting: the one to restrict the member, or the one to change
-      // a restriction of theirs (its target the restriction, not the member).
-      for (const left of ['request', 'change'] as const) {
-        const { member, request, change } = await closable();
-        const closing = left === 'request' ? [change.id] : [request.id];
-        await expect(closeInDb(member.id, closing), left).rejects.toSatisfy((e) =>
-          errorMessage(e).includes('closed keeping a request about it waiting'),
-        );
-        const [profile] = await t.db.select().from(profiles).where(eq(profiles.userId, member.id));
-        expect(profile?.closedAt, left).toBeNull();
       }
     });
 
@@ -7565,8 +7165,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
 
     it('refuses a session or a sign-in method for a closed account, and takes them for an open one', async () => {
-      const { member, requestIds } = await closable();
-      await closeInDb(member.id, requestIds);
+      const { member } = await closable();
+      await closeInDb(member.id);
       const { user: open } = await createUser(t.db);
       for (const userId of [member.id, open.id]) {
         const sessionInsert = t.db.insert(session).values({
@@ -7599,8 +7199,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
 
     it('ends a closed account’s ledger with its forfeiture, the closing account’s own and once', async () => {
-      const { member, requestIds } = await closable();
-      await closeInDb(member.id, requestIds);
+      const { member } = await closable();
+      await closeInDb(member.id);
       // Nothing after the closure, to it or from it (#126 relies on it) — checked at the commit.
       const record = (input: Omit<LedgerEntryInput, 'idempotencyKey'>) =>
         t.db.transaction((tx) => recordLedgerEntry(tx, { ...input, idempotencyKey: randomUUID() }));
@@ -7654,8 +7254,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
 
     it('lets no nickname hold name a closed account (#57-18)', async () => {
-      const { member, requestIds } = await closable();
-      await closeInDb(member.id, requestIds);
+      const { member } = await closable();
+      await closeInDb(member.id);
       await expect(
         t.db.insert(nicknameHolds).values({ nickname: 'someone', userId: member.id }),
       ).rejects.toSatisfy((e) => errorMessage(e).includes('no nickname hold names it'));
@@ -7668,115 +7268,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       ).rejects.toSatisfy((e) => errorMessage(e).includes('no nickname hold names it'));
     });
 
-    it('rejects a request without an admin only for the closure of the member it is about, as 탈퇴 (owner decision 2026-10-23)', async () => {
-      const { user: open } = await createUser(t.db);
-      const { user: admin } = await createUser(t.db, { role: 'admin' });
-      const aboutOpen = await createApprovalRequest(t.db, {
-        kind: 'account_restriction',
-        targetType: 'user',
-        targetId: open.id,
-        requestedBy: admin.id,
-      });
-      const undecided = {
-        status: 'rejected' as const,
-        decisionReason: '탈퇴',
-        decidedAt: new Date(),
-      };
-      await expect(
-        t.db.update(approvalRequests).set(undecided).where(eq(approvalRequests.id, aboutOpen.id)),
-      ).rejects.toSatisfy((e) => errorMessage(e).includes('only by the closure'));
-      // An approval always names its admin (the decision CHECK).
-      await expect(
-        t.db
-          .update(approvalRequests)
-          .set({ ...undecided, status: 'approved' })
-          .where(eq(approvalRequests.id, aboutOpen.id)),
-      ).rejects.toSatisfy((e) => sqlConstraint(e) === 'approval_requests_decision_check');
-
-      const { member, requestIds } = await closable();
-      const second = await createApprovalRequest(t.db, {
-        kind: 'account_restriction',
-        targetType: 'user',
-        targetId: member.id,
-        requestedBy: admin.id,
-      });
-      const closedAt = await closeInDb(member.id, requestIds).catch(() => null);
-      // The second request still waited: the closure did not commit.
-      expect(closedAt).toBeNull();
-      const at = await closeInDb(member.id, [...requestIds, second.id]);
-      // Only '탈퇴', and not before the closure.
-      const [later] = await t.db
-        .insert(approvalRequests)
-        .values({
-          kind: 'account_restriction',
-          targetType: 'user',
-          targetId: member.id,
-          requestedBy: admin.id,
-          requestReason: '요청 사유',
-          requestedAt: new Date(at.getTime() - 60_000),
-        })
-        .returning();
-      for (const set of [
-        { ...undecided, decisionReason: '다른 사유', decidedAt: new Date(at.getTime() + 1) },
-        { ...undecided, decidedAt: new Date(at.getTime() - 1) },
-      ]) {
-        await expect(
-          t.db.update(approvalRequests).set(set).where(eq(approvalRequests.id, later!.id)),
-        ).rejects.toSatisfy((e) => errorMessage(e).includes('only by the closure'));
-      }
-      const [closed] = await t.db
-        .update(approvalRequests)
-        .set({ ...undecided, decidedAt: new Date(at.getTime() + 1) })
-        .where(eq(approvalRequests.id, later!.id))
-        .returning();
-      expect(closed).toMatchObject({ status: 'rejected', decidedBy: null, decisionReason: '탈퇴' });
-    });
-
-    it('rejects a request to change a restriction without an admin only once that restriction’s member closed (owner decision 2026-10-23)', async () => {
-      const { user: open } = await createUser(t.db);
-      const { user: admin } = await createUser(t.db, { role: 'admin' });
-      const { user: approver } = await createUser(t.db, { role: 'admin' });
-      const lift = (actionId: string) =>
-        createApprovalRequest(t.db, {
-          kind: 'account_restriction_lift',
-          targetType: 'moderation_action',
-          targetId: actionId,
-          requestedBy: admin.id,
-        });
-      const byClosure = (at: Date) => ({
-        status: 'rejected' as const,
-        decisionReason: '탈퇴',
-        decidedAt: at,
-      });
-      // The restriction's member is open: no rejection without an admin.
-      const aboutOpen = await lift(
-        (await endedAccountRestriction(open.id, admin.id, approver.id)).id,
-      );
-      await expect(
-        t.db
-          .update(approvalRequests)
-          .set(byClosure(new Date()))
-          .where(eq(approvalRequests.id, aboutOpen.id)),
-      ).rejects.toSatisfy((e) => errorMessage(e).includes('only by the closure'));
-      // Its member closed: the closure's rejection of a change request (the restriction's member,
-      // not the request's target) — here one asked after the closure, as nothing stops that.
-      const { member, ended, requestIds } = await closable();
-      const at = await closeInDb(member.id, requestIds);
-      const later = await lift(ended.id);
-      const [closed] = await t.db
-        .update(approvalRequests)
-        .set(byClosure(new Date(at.getTime() + 1)))
-        .where(eq(approvalRequests.id, later.id))
-        .returning();
-      expect(closed).toMatchObject({ status: 'rejected', decidedBy: null, decisionReason: '탈퇴' });
-      // Still not another member's: the open member's request stays waiting.
-      const [still] = await t.db
-        .select({ status: approvalRequests.status })
-        .from(approvalRequests)
-        .where(eq(approvalRequests.id, aboutOpen.id));
-      expect(still).toEqual({ status: 'pending' });
-    });
-
     it('takes a forfeiture only of the closing account’s whole balance, to 0 and naming itself (#57-16)', async () => {
       const { user: elsewhere } = await createUser(t.db);
       const bad: [string, BadForfeiture][] = [
@@ -7784,11 +7275,10 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         ['another account named', { refId: elsewhere.id }],
       ];
       for (const [what, forfeiture] of bad) {
-        const { member, requestIds } = await closable();
-        await expect(
-          closeInDb(member.id, requestIds, undefined, { forfeiture }),
-          what,
-        ).rejects.toSatisfy((e) => errorMessage(e).includes('is a forfeiture only as'));
+        const { member } = await closable();
+        await expect(closeInDb(member.id, undefined, { forfeiture }), what).rejects.toSatisfy((e) =>
+          errorMessage(e).includes('is a forfeiture only as'),
+        );
         const [profile] = await t.db.select().from(profiles).where(eq(profiles.userId, member.id));
         expect(profile?.closedAt, what).toBeNull();
         expect(
@@ -7802,7 +7292,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
 
     /**
-     * One new row of each kind migration 0043 refuses for a closed account (#57-18) from the
+     * One new row of each kind the database refuses for a closed account (#57-18) from the
      * writers that take no lock the closure holds — a watch, a search, a 본인확인 record, a code
      * send, a password-reset token — for `userId`, on a market of its own.
      */
@@ -7829,7 +7319,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           value: userId,
           expiresAt: new Date(Date.now() + 60_000),
         }),
-      // #151 (migration 0082): a market-detail visit, as `recordMarketVisit` inserts it.
+      // #151: a market-detail visit, as `recordMarketVisit` inserts it.
       market_visits_open_account: async (userId: string) =>
         t.db.execute(
           sql`INSERT INTO market_visits (user_id, market_id)
@@ -7839,8 +7329,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     const lateTriggers = Object.keys(lateRows) as (keyof typeof lateRows)[];
 
     it('refuses a closed account a new watch, search, 본인확인 record, code send or password reset, and takes them for an open one', async () => {
-      const { member, requestIds } = await closable();
-      await closeInDb(member.id, requestIds);
+      const { member } = await closable();
+      await closeInDb(member.id);
       const { user: open } = await createUser(t.db);
       for (const trigger of lateTriggers) {
         await expect(lateRows[trigger](member.id), trigger).rejects.toSatisfy(
@@ -7860,10 +7350,10 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     it('orders those rows with a closure in flight: refused after it, deleted by it before (no row kept, no closure refused)', async () => {
       // Written after the closure took the profile: waits for its commit, then is refused.
       for (const trigger of lateTriggers) {
-        const { member, requestIds } = await closable();
+        const { member } = await closable();
         const written = gate();
         const release = gate();
-        const closing = closeInDb(member.id, requestIds, undefined, {
+        const closing = closeInDb(member.id, undefined, {
           hold: { written: written.open, release: release.opened },
         });
         await written.opened;
@@ -7885,7 +7375,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         'market_watches_open_account',
         'market_searches_open_account',
       ] as const) {
-        const { member, requestIds } = await closable();
+        const { member } = await closable();
         const inserted = gate();
         const end = gate();
         const early = t.db.transaction(async (tx) => {
@@ -7901,7 +7391,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         });
         await inserted.opened;
         let closedAt: number | undefined;
-        const closing = closeInDb(member.id, requestIds).finally(() => (closedAt = Date.now()));
+        const closing = closeInDb(member.id).finally(() => (closedAt = Date.now()));
         await pause(150);
         const held = closedAt === undefined;
         end.open();
@@ -7916,39 +7406,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('the retention (migration 0044, #184)', () => {
+  describe('the retention (#184)', () => {
     const EMPTY_DOCUMENT = { type: 'doc' as const, content: [] };
-
-    /** `retention_delete_approval_requests(ids)` as buddha_app calls it: how many it deleted. */
-    async function deleteRequests(ids: string[]): Promise<number> {
-      const { rows } = await t.db.execute<{ deleted: number }>(
-        sql`SELECT retention_delete_approval_requests(ARRAY[${sql.join(
-          ids.map((id) => sql`${id}`),
-          sql`, `,
-        )}]::uuid[]) AS deleted`,
-      );
-      return rows[0]!.deleted;
-    }
-
-    /**
-     * A change of `action` (#139) asked by `admin` and rejected by `approver`, written as
-     * AccountRestrictionService writes one: the restriction's member and id in the payload.
-     */
-    function rejectedChange(
-      kind: string,
-      action: { id: string; userId: string },
-      admin: { id: string },
-      approver: { id: string },
-    ) {
-      return createApprovalRequest(t.db, {
-        kind,
-        targetType: 'moderation_action',
-        targetId: action.id,
-        payload: { userId: action.userId, actionId: action.id },
-        requestedBy: admin.id,
-        decision: { status: 'rejected', by: approver.id },
-      });
-    }
 
     it('empties a deleted post in place, not one neither deleted nor hidden, and keeps it empty', async () => {
       const { user: author } = await createUser(t.db);
@@ -7987,7 +7446,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         .set({ ...purge, purgedAt })
         .where(eq(posts.id, post.id));
       // Emptied for good: the time stays and the content with it (the CHECK); the rest of the row
-      // is the API's as before (an operator may still hide it).
+      // is the API's (an operator may still hide it).
       await expect(
         t.db.update(posts).set({ purgedAt: null }).where(eq(posts.id, post.id)),
       ).rejects.toSatisfy((e) => sqlState(e) === '23000');
@@ -8191,13 +7650,13 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         .values({ kind: 'reports', count: 0, periodDays: 30, ranAt, outcome: 'failed' })
         .returning();
       expect(failure!.outcome).toBe('failed');
-      // Migration 0082 (#151): the visit records' kind, last.
+      // #151: the visit records' kind, last.
       const [visits] = await t.db
         .insert(retentionPurges)
         .values({ kind: 'market_visits', count: 2, periodDays: 90, ranAt })
         .returning();
       expect(visits).toMatchObject({ kind: 'market_visits', outcome: 'done' });
-      // Migration 0084 (#339, ADR-0181): the expired sessions' kind, last, and the index its
+      // #339, ADR-0181: the expired sessions' kind, last, and the index its
       // batches select by.
       const [sessions] = await t.db
         .insert(retentionPurges)
@@ -8229,173 +7688,10 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         ).rejects.toSatisfy((e) => sqlConstraint(e) === constraint);
       }
     });
-
-    it('deletes through retention_delete_approval_requests only the finished account restriction requests about a closed member that nothing names', async () => {
-      const { user: member } = await createUser(t.db);
-      const { user: live } = await createUser(t.db);
-      const { user: admin } = await createUser(t.db, { role: 'admin' });
-      const { user: approver } = await createUser(t.db, { role: 'admin' });
-      const rejected = (targetId: string, kind = 'account_restriction') =>
-        createApprovalRequest(t.db, {
-          kind,
-          targetType: 'user',
-          targetId,
-          requestedBy: admin.id,
-          decision: { status: 'rejected', by: approver.id },
-        });
-      const ofMember = await rejected(member.id);
-      const ofLive = await rejected(live.id);
-      const otherKind = await rejected(member.id, 'admin_grant');
-      const pending = await createApprovalRequest(t.db, {
-        kind: 'account_restriction',
-        targetType: 'user',
-        targetId: member.id,
-        requestedBy: admin.id,
-      });
-      // A restriction on the member names its approval.
-      const action = await createModerationAction(t.db, {
-        userId: member.id,
-        createdBy: admin.id,
-        type: 'account_restriction',
-        approvedBy: approver.id,
-        endsAt: new Date(Date.now() - 1_000),
-        createdAt: new Date(Date.now() - 2_000),
-      });
-      // A live member's restriction, standing.
-      const liveAction = await createModerationAction(t.db, {
-        userId: live.id,
-        createdBy: admin.id,
-        type: 'account_restriction',
-        approvedBy: approver.id,
-        endsAt: new Date(Date.now() + 86_400_000),
-      });
-      // Changes asked about each restriction and rejected, nothing naming them: the closed
-      // member's goes, the live member's stays though its restriction still stands.
-      const liftOfMember = await rejectedChange(
-        'account_restriction_lift',
-        action,
-        admin,
-        approver,
-      );
-      const shortenOfLive = await rejectedChange(
-        'account_restriction_shorten',
-        liveAction,
-        admin,
-        approver,
-      );
-      // The closure rejects the pending request ('탈퇴').
-      await closeAccount(t.db, member.id);
-      const ids = [
-        ofMember.id,
-        ofLive.id,
-        otherKind.id,
-        pending.id,
-        action.approvalId!,
-        liftOfMember.id,
-        shortenOfLive.id,
-      ];
-      // The member's three finished requests no action names: the rejected one, the closure's and
-      // the rejected lift.
-      expect(await deleteRequests(ids)).toBe(3);
-      const left = (await t.db.select({ id: approvalRequests.id }).from(approvalRequests)).map(
-        (row) => row.id,
-      );
-      expect(left.sort()).toEqual(
-        [
-          ofLive.id,
-          otherKind.id,
-          action.approvalId!,
-          liveAction.approvalId!,
-          shortenOfLive.id,
-        ].sort(),
-      );
-      // buddha_app still deletes no request itself.
-      await expect(
-        t.db.delete(approvalRequests).where(eq(approvalRequests.id, ofLive.id)),
-      ).rejects.toSatisfy((e) => sqlState(e) === '42501');
-    });
-
-    it('reads the member of a change request from its frozen payload, not from the restriction it names: a live member’s stay once that restriction is deleted', async () => {
-      const { user: member } = await createUser(t.db);
-      const { user: live } = await createUser(t.db);
-      const { user: admin } = await createUser(t.db, { role: 'admin' });
-      const { user: approver } = await createUser(t.db, { role: 'admin' });
-      // A cancelled restriction each, with its apply and cancel approvals and a rejected lift.
-      const restriction = (userId: string) =>
-        createModerationAction(t.db, {
-          userId,
-          createdBy: admin.id,
-          type: 'account_restriction',
-          approvedBy: approver.id,
-          endsAt: new Date(Date.now() + 86_400_000),
-          createdAt: new Date(Date.now() - 2_000),
-          cancelled: { at: new Date(), by: admin.id, reason: '취소', approvedBy: approver.id },
-        });
-      const closedAction = await restriction(member.id);
-      const liveAction = await restriction(live.id);
-      const closedLift = await rejectedChange(
-        'account_restriction_lift',
-        closedAction,
-        admin,
-        approver,
-      );
-      const liveLift = await rejectedChange(
-        'account_restriction_lift',
-        liveAction,
-        admin,
-        approver,
-      );
-      // A change that names no member: never deleted.
-      const anonymous = await createApprovalRequest(t.db, {
-        kind: 'account_restriction_shorten',
-        targetType: 'moderation_action',
-        targetId: closedAction.id,
-        requestedBy: admin.id,
-        decision: { status: 'rejected', by: approver.id },
-      });
-      await closeAccount(t.db, member.id);
-      // The closed member's restriction goes as the worker deletes it; the live member's is deleted
-      // straight by a buddha_app connection (it holds DELETE of the table), which #184 never does.
-      for (const id of [closedAction.id, liveAction.id]) {
-        await t.db.delete(restrictionEndChanges).where(eq(restrictionEndChanges.actionId, id));
-        await t.db.delete(moderationActions).where(eq(moderationActions.id, id));
-      }
-      const livesRequests = [liveAction.approvalId!, liveAction.cancelApprovalId!, liveLift.id];
-      const closedRequests = [
-        closedAction.approvalId!,
-        closedAction.cancelApprovalId!,
-        closedLift.id,
-      ];
-      expect(await deleteRequests([...livesRequests, ...closedRequests, anonymous.id])).toBe(3);
-      const left = (await t.db.select({ id: approvalRequests.id }).from(approvalRequests)).map(
-        (row) => row.id,
-      );
-      expect(left.sort()).toEqual([...livesRequests, anonymous.id].sort());
-      // The live member's alone, after its restriction is gone: still nothing.
-      expect(await deleteRequests(livesRequests)).toBe(0);
-    });
   });
 
-  describe('the direct AMM is gone (migration 0017, #125)', () => {
-    it('has dropped its market columns, the slippage guards and market_mechanism', async () => {
-      const { rows } = await t.db.execute<{ table: string; column: string }>(sql`
-        SELECT table_name AS "table", column_name AS "column" FROM information_schema.columns
-        WHERE table_schema = 'public'
-          AND (table_name, column_name) IN (('markets', 'liquidity_b'), ('markets', 'q_yes'),
-            ('markets', 'q_no'), ('markets', 'initial_prob_bp'), ('markets', 'reserve_p'),
-            ('markets', 'mechanism'), ('orders', 'max_cost_p'), ('orders', 'min_proceeds_p'),
-            ('orders', 'type'), ('fills', 'price_avg_bp'), ('fills', 'counterparty_type'),
-            ('fills', 'order_id'), ('fills', 'counterparty_order_id'))`);
-      expect(rows).toEqual([]);
-      // The market order type and the counterparty type went with #119's reshape (0062).
-      const types = await t.db.execute<{ n: number }>(
-        sql`SELECT count(*)::int AS n FROM pg_type
-            WHERE typname IN ('market_mechanism', 'order_type', 'counterparty_type')`,
-      );
-      expect(types.rows[0]?.n).toBe(0);
-    });
-
-    it('labels the recreated enums exactly like their shared tuples', async () => {
+  describe('the ledger and order enums (#116, #119)', () => {
+    it('labels them exactly like their shared tuples', async () => {
       async function labels(type: string): Promise<string[]> {
         const { rows } = await t.db.execute<{ label: string }>(sql`
           SELECT e.enumlabel AS label FROM pg_enum e JOIN pg_type ty ON ty.oid = e.enumtypid
@@ -8403,8 +7699,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         return rows.map((r) => r.label);
       }
       expect(await labels('ledger_entry_type')).toEqual([...LEDGER_ENTRY_TYPES]);
-      expect(await labels('price_tick_trigger')).toEqual([...PRICE_TICK_TRIGGERS]);
-      // #119 (migration 0062): the six states rebuilt in order, the reasons and the fill kinds.
+      // #119: the six states in order, the reasons and the fill kinds.
       expect(await labels('order_status')).toEqual([...ORDER_STATUSES]);
       expect(await labels('order_reject_reason')).toEqual([...ORDER_REJECT_REASONS]);
       expect(await labels('order_cancel_reason')).toEqual([...ORDER_CANCEL_REASONS]);
@@ -8422,7 +7717,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('Coin names (migration 0018, #192)', () => {
+  describe('Coin names (#192)', () => {
     /** Columns (`table.column`), constraints and indexes of schema `public`. */
     async function names(): Promise<string[]> {
       const { rows } = await t.db.execute<{ name: string }>(sql`
@@ -8434,14 +7729,11 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     }
 
     it('leaves no column, constraint or index named after P', async () => {
-      // `p_yes_bp` is a probability in basis points, not an amount, and keeps its name.
-      const pNamed = (await names()).filter((name) =>
-        /(^|[._])p(_|$)/.test(name.replaceAll('p_yes_bp', '')),
-      );
+      const pNamed = (await names()).filter((name) => /(^|[._])p(_|$)/.test(name));
       expect(pNamed).toEqual([]);
     });
 
-    it('renamed every amount column with its CHECK constraints and index', async () => {
+    it('names every amount column _coin, with its CHECK constraints and index', async () => {
       const coinNamed = (await names()).filter((name) => /_coin(_|$)/.test(name)).sort();
       expect(coinNamed).toEqual(
         [
@@ -8450,6 +7742,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           'market_maker_recalls.amount_coin',
           'market_maker_reservations.reserved_worst_loss_coin',
           'beta_risk_daily.max_held_loss_coin',
+          'beta_risk_market_daily.first_held_loss_coin',
+          'beta_risk_market_daily.max_held_loss_coin',
           'beta_risk_daily.max_reserved_loss_coin',
           'market_maker_loss_budget_events.budget_coin',
           'market_maker_loss_budget_events.realized_coin',
@@ -8469,7 +7763,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           'balances.locked_coin',
           'balances_available_coin_check',
           'balances_locked_coin_check',
-          // #116 (migration 0060): the account's total as its ledger says.
+          // #116: the account's total as its ledger says.
           'balances.ledger_coin',
           'balances_ledger_coin_check',
           'charge_packages.amount_coin',
@@ -8481,28 +7775,26 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           'fills.fee_coin',
           'fills_amount_coin_check',
           'fills_fee_coin_check',
-          // #119 (migration 0062): a fill's price in the incoming contract and its YES price.
+          // #119: a fill's price in the incoming contract and its YES price.
           'fills.price_coin',
           'fills.yes_price_coin',
           'fills_price_coin_check',
           'fills_yes_price_coin_check',
-          // #124 (migration 0076): what a member's sale realised on a trade fill.
+          // #124: what a member's sale realised on a trade fill.
           'fill_realizations.proceeds_coin',
           'fill_realizations.cost_released_coin',
           'fill_realizations.realized_pnl_coin',
           'fill_realizations_proceeds_coin_check',
           'fill_realizations_cost_released_coin_check',
           'fill_realizations_realized_pnl_coin_check',
-          // #116 (migration 0060): one positive amount per event, and each side's total after it.
+          // #116: one positive amount per event, and each side's total after it.
           'ledger_entries.amount_coin',
           'ledger_entries.from_balance_after_coin',
           'ledger_entries.to_balance_after_coin',
           'ledger_entries_amount_coin_check',
           'markets.volume_coin',
-          // `markets_status_volume_coin_id_idx` went with the volume order (migration 0024,
-          // ADR-0065); #132 brings both back.
           'markets_volume_coin_check',
-          // #119 (migration 0062): a budget order's budget, what it filled and what it gave back.
+          // #119: a budget order's budget, what it filled and what it gave back.
           'orders.budget_coin',
           'orders.filled_amount_coin',
           'orders.unspent_coin',
@@ -8524,22 +7816,22 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           'position_settlements.payout_per_contract_coin',
           'position_settlements.realized_pnl_before_coin',
           'position_settlements.settlement_pnl_coin',
-          // The start grant (migration 0031, #70): coined that way from the start.
+          // The start grant (#70): coined that way from the start.
           'start_grants.amount_coin',
           'start_grants_amount_coin_check',
-          // The re-grant (migration 0077, #74): what it gave and the available Coin it found.
+          // The re-grant (#74): what it gave and the available Coin it found.
           'regrants.amount_coin',
           'regrants.available_before_coin',
           'regrants_amount_coin_check',
           'regrants_available_before_coin_check',
-          // The 판정 오류 보상 (migration 0081, #144): what the correction owes the account.
+          // The 판정 오류 보상 (#144): what the correction owes the account.
           'judgement_compensations.amount_coin',
         ].sort(),
       );
     });
   });
 
-  describe('judgement and settlement steps (migration 0016, ADR-0046)', () => {
+  describe('judgement and settlement steps (ADR-0046)', () => {
     it('labels market_status like MARKET_STATUSES, the eleven statuses of #174, in order', async () => {
       const { rows } = await t.db.execute<{ label: string }>(sql`
         SELECT e.enumlabel AS label FROM pg_enum e JOIN pg_type ty ON ty.oid = e.enumtypid
@@ -8584,20 +7876,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       ] as const) {
         await expect(insert(from, to)).rejects.toSatisfy((e) => sqlState(e) === '23514');
       }
-    });
-
-    it('has dropped disputes, its type and markets.dispute_until (O-8)', async () => {
-      const { rows } = await t.db.execute<{
-        disputes: string | null;
-        disputeStatus: number;
-        disputeUntil: number;
-      }>(sql`
-        SELECT to_regclass('public.disputes')::text AS "disputes",
-          (SELECT count(*)::int FROM pg_type WHERE typname = 'dispute_status') AS "disputeStatus",
-          (SELECT count(*)::int FROM information_schema.columns
-            WHERE table_schema = 'public' AND table_name = 'markets'
-              AND column_name = 'dispute_until') AS "disputeUntil"`);
-      expect(rows[0]).toEqual({ disputes: null, disputeStatus: 0, disputeUntil: 0 });
     });
 
     it('createMarket writes the steps a confirmed, settling or settled market has, and no others', async () => {
@@ -8760,11 +8038,11 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       settled: false,
     });
     expect(await t.db.select().from(positions)).toHaveLength(1);
-    // No ledger entry at all: the trigger grants nothing (migration 0031), and neither does this.
+    // No ledger entry at all: the trigger grants nothing, and neither does this.
     expect(await ledgerOf(t.db, u.id)).toEqual([]);
   });
 
-  it('positions.locked_qty is 0 by default and never below 0 or above qty (migration 0061)', async () => {
+  it('positions.locked_qty is 0 by default and never below 0 or above qty', async () => {
     // #118 (ADR-0110): the contracts live sell orders hold. A trade fill takes qty and locked_qty
     // down together; settlement's qty-0 UPDATE fails on a row still locked.
     const { user: u } = await createUser(t.db);
@@ -8791,7 +8069,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     await t.db.update(positions).set({ qty: 1, lockedQty: 1 }).where(where);
   });
 
-  it('positions.version starts at 1 and every ORM update bumps it (migration 0010)', async () => {
+  it('positions.version starts at 1 and every ORM update bumps it', async () => {
     // The ordering key of a user:position event: $onUpdate puts the bump into the SET list
     // of any db.update() that does not set it, so no writer can forget it.
     const { user: u } = await createUser(t.db);
@@ -8815,7 +8093,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     expect(twice!.version).toBe(3);
   });
 
-  it('orders: an idempotency key is unique per user, not across users (migration 0009)', async () => {
+  it('orders: an idempotency key is unique per user, not across users', async () => {
     const { user: a } = await createUser(t.db);
     const { user: b } = await createUser(t.db);
     const market = await createMarket(t.db);
@@ -8837,7 +8115,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     );
   });
 
-  describe('PG payment columns and events (migrations 0014, 0015)', () => {
+  describe('PG payment columns and events', () => {
     const payment = (userId: string, overrides: Partial<typeof payments.$inferInsert> = {}) => ({
       userId,
       amountCoin: 10_000n,
@@ -8857,7 +8135,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         refundedAt: null,
         resultMessage: null,
       });
-      // 0014's values are usable once the migration run has committed.
+      // Every status past the first is stored as it is.
       for (const status of ['cancelled', 'refunding', 'refunded'] as const) {
         const [updated] = await t.db
           .update(payments)
@@ -8941,7 +8219,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         ...values,
       });
       const [row] = await t.db.insert(phoneVerificationCodes).values(code()).returning();
-      // A send is `unknown` until the provider takes it (migration 0030).
+      // A send is `unknown` until the provider takes it.
       expect(row).toMatchObject({
         attempts: 0,
         consumedAt: null,
@@ -8949,7 +8227,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         sendOutcome: 'unknown',
       });
       expect(row!.sentAt.getTime()).toBeLessThan(row!.expiresAt.getTime());
-      // The client address is an inet (migration 0029): one spelling of an address, so the
+      // The client address is an inet: one spelling of an address, so the
       // per-address limit counts `2001:DB8:0::1` and `2001:db8::1` as the address they are.
       const [addressed] = await t.db
         .insert(phoneVerificationCodes)
@@ -8991,7 +8269,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       );
     });
 
-    it('keeps a refused send’s time alone, never changed (#183, migration 0030)', async () => {
+    it('keeps a refused send’s time alone, never changed (#183)', async () => {
       const attemptedAt = new Date(Date.now() - 60_000);
       const [row] = await t.db
         .insert(phoneVerificationRefusedSends)
@@ -9025,7 +8303,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     expect(updated!.updatedAt.getTime()).toBeGreaterThan(profile.updatedAt.getTime());
   });
 
-  describe('market proposals (migration 0046, #77)', () => {
+  describe('market proposals (#77)', () => {
     it('labels its enums like PROPOSAL_STATUSES and PROPOSAL_REJECTION_REASONS', async () => {
       async function labels(type: string): Promise<string[]> {
         const { rows } = await t.db.execute<{ label: string }>(sql`
@@ -9063,12 +8341,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         decidedAt: null,
         retractedAt: null,
       });
-      const found = await t.db.query.marketProposals.findFirst({
-        where: eq(marketProposals.id, row.id),
-        with: { user: true, category: true },
-      });
-      expect(found?.user.id).toBe(u.id);
-      expect(found?.category?.id).toBe(category.id);
     });
 
     it('inserts a proposal submitted only, and never a blank or oversized field', async () => {
@@ -9335,17 +8607,12 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           })
           .where(eq(marketProposals.id, reviewing.id)),
       ).rejects.toSatisfy(check('market_proposals_adoption_check'));
-      const adopted = await createProposal(t.db, {
+      await createProposal(t.db, {
         userId: u.id,
         status: 'adopted',
         adoptionMemo: '메모',
         marketId: market.id,
       });
-      const found = await t.db.query.marketProposals.findFirst({
-        where: eq(marketProposals.id, adopted.id),
-        with: { market: true },
-      });
-      expect(found?.market?.id).toBe(market.id);
     });
 
     it('keeps a proposal through its account and its market: both RESTRICT', async () => {
@@ -9358,7 +8625,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('timestamptz precision (migration 0005)', () => {
+  describe('timestamptz precision', () => {
     it('round-trips a shared now() through a JS Date, which every keyset cursor relies on', async () => {
       // One statement, so all three rows carry a single transaction `now()`. While the columns
       // kept microseconds, the Date read back here was strictly older than the stored value,
@@ -9366,7 +8633,9 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       // empty (@buddha/shared encodeKeyset compares `created_at < cursor OR = cursor AND ...`).
       await t.db
         .insert(auditFailures)
-        .values([1, 2, 3].map((n) => ({ kind: 'ledger_balance_mismatch', payload: { n } })));
+        .values(
+          [1, 2, 3].map((n) => ({ kind: 'account_reconciliation_mismatch', payload: { n } })),
+        );
 
       const rows = await t.db.select().from(auditFailures);
       expect(rows).toHaveLength(3);
@@ -9392,7 +8661,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('release settings (migration 0020, #170)', () => {
+  describe('release settings (#170)', () => {
     const key = 'test.period_hours';
     type State = { status: 'undecided' | 'proposal' | 'test' | 'approved'; value: unknown };
 
@@ -9772,7 +9041,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('approval requests (migration 0021, #171)', () => {
+  describe('approval requests (#171)', () => {
     async function request(requestedBy: string, kind = 'test_kind') {
       const [row] = await t.db
         .insert(approvalRequests)
@@ -9814,68 +9083,10 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(decided).toMatchObject({ status: 'approved', decidedBy: decider.id });
     });
 
-    it('refuses a decision by the requester, whoever writes it', async () => {
+    it('takes a decision by the requester, approval and rejection alike', async () => {
       const { user: requester } = await createUser(t.db, { role: 'admin' });
-      const row = await request(requester.id);
       for (const status of ['approved', 'rejected'] as const) {
-        await expect(
-          t.db
-            .update(approvalRequests)
-            .set(decision(requester.id, status))
-            .where(eq(approvalRequests.id, row.id)),
-        ).rejects.toSatisfy(
-          (e) =>
-            sqlState(e) === '23514' &&
-            sqlConstraint(e) === 'approval_requests_decider_not_requester_check',
-        );
-      }
-      // Not even inserted decided (the INSERT trigger refuses any decided row first).
-      await expect(
-        t.db.insert(approvalRequests).values({
-          kind: 'test_kind',
-          requestedBy: requester.id,
-          requestReason: '요청 사유',
-          requestedAt: new Date(),
-          ...decision(requester.id),
-        }),
-      ).rejects.toSatisfy((e) => sqlState(e) === '23000');
-    });
-
-    /**
-     * The decision CHECK requires a second admin for each kind below. The only exceptions
-     * are market review (0088, ADR-0219) and immediate maker operations (0121, 0123).
-     * Keep ONE_ADMIN_APPROVAL_KINDS, the CHECK and each consumer's own guards in sync.
-     * In particular, `market_maker_control` still requires two admins for all actions.
-     * The separate `market_maker_operation` covers stop, resume and settings changes.
-     */
-    const TWO_ADMIN_KINDS = [
-      'test_kind',
-      ...Object.values(ACCOUNT_RESTRICTION_APPROVAL_KINDS),
-      MARKET_SUPPLEMENT_APPROVAL_KIND,
-      MARKET_PAUSE_DECISION_APPROVAL_KIND,
-      MARKET_JUDGEMENT_APPROVAL_KIND,
-      MARKET_CANCEL_APPROVAL_KIND,
-      MARKET_JUDGEMENT_INCIDENT_APPROVAL_KIND,
-      MARKET_JUDGEMENT_COMPENSATION_APPROVAL_KIND,
-      TREASURY_ISSUE_APPROVAL_KIND,
-      MARKET_MAKER_CONTROL_KIND,
-      RECONCILIATION_RECOVERY_APPROVAL_KIND,
-      RECONCILIATION_CORRECTION_APPROVAL_KIND,
-      'fill_classification',
-      RELEASE_SETTING_CHANGE_APPROVAL_KIND,
-      SIGNUP_ALLOWLIST_CLEAR_APPROVAL_KIND,
-    ];
-
-    it('limits requester decisions to reviews and immediate bot operations (0088, 0121)', async () => {
-      const { user: requester } = await createUser(t.db, { role: 'admin' });
-      // A review submitter may approve or reject. An immediate bot operation also needs
-      // the execution row in the same transaction, covered by the maker control tests.
-      expect(ONE_ADMIN_APPROVAL_KINDS).toEqual([
-        MARKET_REVIEW_APPROVAL_KIND,
-        MARKET_MAKER_OPERATION_KIND,
-      ]);
-      for (const status of ['approved', 'rejected'] as const) {
-        const row = await request(requester.id, MARKET_REVIEW_APPROVAL_KIND);
+        const row = await request(requester.id);
         const [decided] = await t.db
           .update(approvalRequests)
           .set(decision(requester.id, status))
@@ -9887,31 +9098,16 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           decidedBy: requester.id,
         });
       }
-      // Every listed two-person kind rejects a requester's approval or rejection.
-      expect(TWO_ADMIN_KINDS).not.toContain(MARKET_REVIEW_APPROVAL_KIND);
-      for (const kind of TWO_ADMIN_KINDS) {
-        const row = await request(requester.id, kind);
-        for (const status of ['approved', 'rejected'] as const) {
-          await expect(
-            t.db
-              .update(approvalRequests)
-              .set(decision(requester.id, status))
-              .where(eq(approvalRequests.id, row.id)),
-            kind,
-          ).rejects.toSatisfy(
-            (e) =>
-              sqlState(e) === '23514' &&
-              sqlConstraint(e) === 'approval_requests_decider_not_requester_check',
-          );
-        }
-      }
-      // The CHECK names exactly ONE_ADMIN_APPROVAL_KINDS, as the schema declares it.
-      const { rows } = await t.db.execute<{ def: string }>(sql`
-        SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
-        WHERE conname = 'approval_requests_decider_not_requester_check'`);
-      const names = [...rows[0]!.def.matchAll(/'([^']+)'/g)].map((m) => m[1]);
-      expect(names).toEqual(ONE_ADMIN_APPROVAL_KINDS);
-      expect(rows[0]!.def).toContain('decided_by IS DISTINCT FROM requested_by');
+      // Never inserted decided: the INSERT trigger refuses any decided row.
+      await expect(
+        t.db.insert(approvalRequests).values({
+          kind: 'test_kind',
+          requestedBy: requester.id,
+          requestReason: '요청 사유',
+          requestedAt: new Date(),
+          ...decision(requester.id),
+        }),
+      ).rejects.toSatisfy((e) => sqlState(e) === '23000');
     });
 
     it('inserts a request pending with no decision only, whoever writes it', async () => {
@@ -9956,6 +9152,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       for (const set of [
         { status: 'approved' as const },
         { decidedBy: decider.id },
+        { ...decision(decider.id), decidedBy: null },
+        { ...decision(decider.id, 'rejected'), decidedBy: null },
         { ...decision(decider.id), decisionReason: null },
         { ...decision(decider.id), decidedAt: null },
         { ...decision(decider.id), status: 'pending' as const },
@@ -10022,7 +9220,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       ]);
     });
 
-    it('takes a retraction: retracted at its instant with no decision, and never changed after (migration 0042, #139)', async () => {
+    it('takes a retraction: retracted at its instant with no decision, and never changed after', async () => {
       const { user: requester } = await createUser(t.db, { role: 'admin' });
       const { user: decider } = await createUser(t.db, { role: 'admin' });
       const row = await request(requester.id);
@@ -10088,7 +9286,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
 
     it('refuses a decision by an account that is not an admin as it decides, whoever writes it', async () => {
       // buddha_app keeps UPDATE: a write past ApprovalService must not make a member's (or a
-      // revoked admin's) approval look like another admin's.
+      // revoked admin's) approval look like an admin's.
       const { user: requester } = await createUser(t.db, { role: 'admin' });
       const { user: member } = await createUser(t.db);
       const { user: revoked } = await createUser(t.db, { role: 'admin' });
@@ -10189,7 +9387,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('start grants (migration 0031, #70, ADR-0071)', () => {
+  describe('start grants (#70, ADR-0071)', () => {
     const amountOf = (amount: bigint | null) => () => Promise.resolve(amount);
     const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -10462,8 +9660,9 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       // Another account's paid grant's entry: an entry id to name.
       await createUser(t.db, { balanceCoin: 100n });
       const [entry] = await t.db.select().from(ledgerEntries);
-      // Inserted with anything paid or cancelled: refused by migration 0031's insert trigger,
-      // before the CHECKs (a BEFORE ROW trigger runs first) — a payment is the checked UPDATE.
+      // Inserted with anything paid or cancelled: refused by the insert trigger
+      // `start_grants_start_pending`, before the CHECKs (a BEFORE ROW trigger runs first) — a
+      // payment is the checked UPDATE.
       const insertRefused = (e: unknown) =>
         sqlState(e) === '23000' && /must be inserted pending/.test(errorMessage(e));
       for (const values of [
@@ -11150,7 +10349,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('notifications (migration 0078, #53)', () => {
+  describe('notifications (#53)', () => {
     /** The refusal a guard raises: its SQLSTATE, the constraint it names and its message. */
     async function refusedBy(write: Promise<unknown>) {
       const error = await write.then(
@@ -11472,13 +10671,13 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       });
     });
 
-    it('holds the 수신 설정 to the categories, no null among them (#56, migration 0079)', async () => {
+    it('holds the 수신 설정 to the categories, no null among them (#56)', async () => {
       const { user: member } = await createUser(t.db);
       const where = eq(notificationInboxes.userId, member.id);
       const set = (value: SQL) =>
         t.db.update(notificationInboxes).set({ categoriesOff: value }).where(where);
-      // Every subset of the four is a setting (52-21: each can be off, none is locked; #146's
-      // 가격 변동 since migration 0085).
+      // Every subset of the four is a setting (52-21: each can be off, none is locked; #146's 가격 변동
+      // too).
       for (let mask = 0; mask < 1 << NOTIFICATION_CATEGORIES.length; mask++) {
         const off = NOTIFICATION_CATEGORIES.filter((_, bit) => (mask & (1 << bit)) !== 0);
         await t.db.update(notificationInboxes).set({ categoriesOff: off }).where(where);
@@ -11511,7 +10710,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         ORDER BY 1, 2`);
       const privs = (table: string) =>
         rows.filter((row) => row.table === table).map((row) => row.privilege);
-      // The inbox: its 수신 설정 only, since migration 0079 (#56).
+      // The inbox: its 수신 설정 only (#56).
       expect(privs('notification_inboxes')).toEqual(['DELETE', 'INSERT', 'SELECT']);
       expect(privs('notifications')).toEqual(['DELETE', 'INSERT', 'SELECT']);
       expect(privs('notification_keys')).toEqual(['DELETE', 'INSERT', 'SELECT']);
@@ -11554,7 +10753,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           )
         ).state,
       ).toBe('42501');
-      // No app write moves an inbox to another account or another creation (#56, 0079).
+      // No app write moves an inbox to another account or another creation (#56).
       const inbox = eq(notificationInboxes.userId, member.id);
       expect(
         (await refusal(t.db.update(notificationInboxes).set({ userId: 'moved' }).where(inbox)))
@@ -11584,7 +10783,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('market_judgement_incidents (migration 0080, #144)', () => {
+  describe('market_judgement_incidents (#144)', () => {
     it('adds the table with its keys, CHECKs, references and triggers', async () => {
       const { rows: columns } = await t.db.execute<{
         column: string;
@@ -11610,7 +10809,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         { column: 'evidence_collected_at', type: instant, nullable: 'NO', default: null },
         { column: 'approval_id', type: 'uuid', nullable: 'NO', default: null },
         { column: 'registered_by', type: 'text', nullable: 'NO', default: null },
-        { column: 'paid_registered_by', type: 'text', nullable: 'NO', default: null },
         { column: 'confirmed_by', type: 'text', nullable: 'NO', default: null },
         { column: 'registered_at', type: instant, nullable: 'NO', default: null },
         { column: 'confirmed_at', type: instant, nullable: 'NO', default: null },
@@ -11630,17 +10828,12 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           action: 'r',
         },
         { name: 'market_judgement_incidents_approval_id_unique', type: 'u', action: ' ' },
+        { name: 'market_judgement_incidents_confirmed_at_check', type: 'c', action: ' ' },
         { name: 'market_judgement_incidents_confirmed_by_user_id_fk', type: 'f', action: 'r' },
-        { name: 'market_judgement_incidents_confirmer_check', type: 'c', action: ' ' },
         { name: 'market_judgement_incidents_evidence_check', type: 'c', action: ' ' },
         { name: 'market_judgement_incidents_judgement_fk', type: 'f', action: 'r' },
         { name: 'market_judgement_incidents_market_id_markets_id_fk', type: 'f', action: 'r' },
         { name: 'market_judgement_incidents_market_id_unique', type: 'u', action: ' ' },
-        {
-          name: 'market_judgement_incidents_paid_registered_by_user_id_fk',
-          type: 'f',
-          action: 'r',
-        },
         { name: 'market_judgement_incidents_pkey', type: 'p', action: ' ' },
         {
           name: 'market_judgement_incidents_registered_by_user_id_fk',
@@ -11656,7 +10849,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         ORDER BY 1, 2`);
       expect(triggers).toEqual([
         { table: 'approval_requests', name: 'approval_requests_incident_record' },
-        { table: 'approval_requests', name: 'approval_requests_incident_registrant' },
         { table: 'market_judgement_incidents', name: 'automation_actor_guard' },
         { table: 'market_judgement_incidents', name: 'market_judgement_incidents_check' },
         { table: 'market_judgement_incidents', name: 'market_judgement_incidents_keep_record' },
@@ -11669,7 +10861,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('judgement_compensations (migration 0081, #144)', () => {
+  describe('judgement_compensations (#144)', () => {
     it('adds the table with its keys, CHECKs, references and triggers', async () => {
       const { rows: columns } = await t.db.execute<{
         column: string;
@@ -11714,7 +10906,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           action: 'r',
         },
         { name: 'judgement_compensations_approved_by_user_id_fk', type: 'f', action: 'r' },
-        { name: 'judgement_compensations_approver_check', type: 'c', action: ' ' },
         { name: 'judgement_compensations_incident_fk', type: 'f', action: 'r' },
         { name: 'judgement_compensations_incident_id_user_id_unique', type: 'u', action: ' ' },
         {
@@ -11759,11 +10950,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           deferred: true,
         },
         {
-          table: 'approval_requests',
-          name: 'approval_requests_compensation_registrant',
-          deferred: false,
-        },
-        {
           table: 'judgement_compensations',
           name: 'automation_actor_guard',
           deferred: false,
@@ -11802,7 +10988,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
   });
 
-  describe('market visits (migration 0082, #151)', () => {
+  describe('market visits (#151)', () => {
     it('keeps an account, a market and a Korean date, nothing else, with the date the database’s', async () => {
       const { rows: columns } = await t.db.execute<{
         column: string;
@@ -11876,17 +11062,14 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       ).toEqual({ state: '23505', constraint: 'market_visits_user_id_market_id_visit_date_pk' });
     });
 
-    it('lets buddha_app insert a visit’s account and market only, read and delete; the start read only', async () => {
+    it('lets buddha_app insert a visit’s account and market only, read and delete', async () => {
       const { rows } = await t.db.execute<{ table: string; privilege: string }>(sql`
         SELECT table_name AS "table", privilege_type AS privilege
         FROM information_schema.role_table_grants
         WHERE grantee = 'buddha_app' AND table_schema = 'public'
-          AND table_name IN ('market_visits', 'market_visit_collection')
+          AND table_name = 'market_visits'
         ORDER BY 1, 2`);
-      const privs = (table: string) =>
-        rows.filter((row) => row.table === table).map((row) => row.privilege);
-      expect(privs('market_visits')).toEqual(['DELETE', 'SELECT']);
-      expect(privs('market_visit_collection')).toEqual(['SELECT']);
+      expect(rows.map((row) => row.privilege)).toEqual(['DELETE', 'SELECT']);
       const { rows: insertable } = await t.db.execute<{ column: string }>(sql`
         SELECT column_name AS "column" FROM information_schema.column_privileges
         WHERE grantee = 'buddha_app' AND table_schema = 'public' AND table_name = 'market_visits'
@@ -11924,7 +11107,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     it('can INSERT and SELECT ledger_entries but not UPDATE or DELETE', async () => {
       await createUser(t.db, { balanceCoin: 500n });
       const rows = await t.db.select().from(ledgerEntries).orderBy(ledgerEntries.id);
-      // The factory's 500 Coin, its start grant (the trigger writes no entry since migration 0031).
+      // The factory's 500 Coin, its start grant (the trigger writes no entry).
       expect(rows.map((row) => row.type)).toEqual(['START_GRANT']);
       await expect(
         t.db.update(ledgerEntries).set({ memo: 'x' }).where(eq(ledgerEntries.id, rows[0]!.id)),
@@ -11958,62 +11141,61 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(privs('ledger_entries')).toEqual(['INSERT', 'SELECT']);
       expect(privs('market_events')).toEqual(['INSERT', 'SELECT']);
       expect(privs('admin_actions')).toEqual(['INSERT', 'SELECT']);
-      // Migration 0015: the PG exchange log is append-only too.
+      // The PG exchange log is append-only too.
       expect(privs('payment_events')).toEqual(['INSERT', 'SELECT']);
-      // Migration 0060 (#116): a ledger account is never changed or removed, and a balance row is
+      // #116: a ledger account is never changed or removed, and a balance row is
       // opened by its trigger and never removed; its amounts are updated by column only.
       expect(privs('ledger_accounts')).toEqual(['INSERT', 'SELECT']);
       expect(privs('balances')).toEqual(['SELECT']);
-      // Migration 0062 (#119): an order is updated in place while it rests and never removed; a
+      // #119: an order is updated in place while it rests and never removed; a
       // fill is a permanent fact.
       expect(privs('orders')).toEqual(['INSERT', 'SELECT', 'UPDATE']);
       expect(privs('fills')).toEqual(['INSERT', 'SELECT']);
-      // Migration 0076 (#124): what a sale realised is a permanent fact like its fill.
+      // #124: what a sale realised is a permanent fact like its fill.
       expect(privs('fill_realizations')).toEqual(['INSERT', 'SELECT']);
-      // Migration 0077 (#74): a re-grant given is a permanent fact like its REGRANT entry.
+      // #74: a re-grant given is a permanent fact like its REGRANT entry.
       expect(privs('regrants')).toEqual(['INSERT', 'SELECT']);
-      // Migration 0080 (#144): a confirmed 판정 오류 사건 is a permanent fact.
+      // #144: a confirmed 판정 오류 사건 is a permanent fact.
       expect(privs('market_judgement_incidents')).toEqual(['INSERT', 'SELECT']);
-      // Migration 0081 (#144): a 판정 오류 보상 is a permanent fact like its entry.
+      // #144: a 판정 오류 보상 is a permanent fact like its entry.
       expect(privs('judgement_compensations')).toEqual(['INSERT', 'SELECT']);
-      // Migration 0083 (#330): a 가입 허용 목록 entry is added and removed, never changed.
+      // #330: a 가입 허용 목록 entry is added and removed, never changed.
       expect(privs('signup_allowlist')).toEqual(['DELETE', 'INSERT', 'SELECT']);
       expect(privs('payments')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
-      // Migration 0028 (#183): the real name changes in place and the row goes with the account;
-      // a code's wrong entries, its use and what the provider said (0030) are written in place,
+      // #183: the real name changes in place and the row goes with the account;
+      // a code's wrong entries, its use and what the provider said are written in place,
       // and a send the provider refused is deleted (the rest are 본인확인 기록, #184's to delete).
       expect(privs('phone_verifications')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
       expect(privs('phone_verification_codes')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
-      // Migration 0030: a refused send's time is written and deleted after a week, never changed.
+      // A refused send's time is written and deleted after a week, never changed.
       expect(privs('phone_verification_refused_sends')).toEqual(['DELETE', 'INSERT', 'SELECT']);
-      // Migration 0016: the worker updates a step's row in place.
+      // The worker updates a step's row in place.
       expect(privs('market_settlement_steps')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
-      // Migration 0020: a release setting is changed, never removed.
+      // A release setting is changed, never removed.
       expect(privs('release_settings')).toEqual(['INSERT', 'SELECT', 'UPDATE']);
-      // Migration 0021: a two-person request is decided in place, never removed.
+      // A request is decided in place, never removed.
       expect(privs('approval_requests')).toEqual(['INSERT', 'SELECT', 'UPDATE']);
-      // Migration 0023 (#89): an unwatch deletes the current row; the history is append-only.
-      // Migration 0085 (#146): of a watch, only its price-alert switch is updated (a column grant).
+      // #89: an unwatch deletes the current row; the history is append-only.
+      // #146: of a watch, only its price-alert switch is updated (a column grant).
       expect(privs('market_watches')).toEqual(['DELETE', 'INSERT', 'SELECT']);
       expect(privs('market_watch_events')).toEqual(['INSERT', 'SELECT']);
-      // Migration 0025 (#15): the member deletes a recorded search, one term or all of them; and
-      // migration 0026 took UPDATE away — a recorded search is never changed in place, which is
-      // what keeps market_search_terms exact. The term rows are written by the triggers, as
-      // buddha_app, upsert included.
+      // #15: the member deletes a recorded search, one term or all of them; with no UPDATE — a
+      // recorded search is never changed in place, which is what keeps market_search_terms exact.
+      // The term rows are written by the triggers, as buddha_app, upsert included.
       expect(privs('market_searches')).toEqual(['DELETE', 'INSERT', 'SELECT']);
       expect(privs('market_search_terms')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
-      // Migration 0027 (#65): an unlink deletes the pair's row; the history is admin_actions.
+      // #65: an unlink deletes the pair's row; the history is admin_actions.
       expect(privs('market_links')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
-      // Migration 0086 (#82): a news item is edited in place and a delete removes
+      // #82: a news item is edited in place and a delete removes
       // the row; the history is admin_actions (82-6).
       expect(privs('market_news')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
-      // Migration 0114 (#455): the current placement can change or be removed.
+      // #455: the current placement can change or be removed.
       // Its history stays in the append-only admin_actions table.
       expect(privs('liquidity_preset_versions')).toEqual(['INSERT', 'SELECT']);
       expect(privs('market_recommendations')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
-      // Migration 0092 (#402): a stored validation run is a fact of the review, as its event.
+      // #402: a stored validation run is a fact of the review, as its event.
       expect(privs('market_validation_runs')).toEqual(['INSERT', 'SELECT']);
-      // Migration 0098 (#434): an allowed source or keyword is turned off, never removed, and
+      // #434: an allowed source or keyword is turned off, never removed, and
       // its domain or text never changes — UPDATE of the columns an edit or a switch writes only.
       expect(privs('allowed_sources')).toEqual(['INSERT', 'SELECT']);
       expect(privs('interest_keywords')).toEqual(['INSERT', 'SELECT']);
@@ -12030,7 +11212,6 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           'expected_interval_minutes',
           'feed_url',
           'kind',
-          'method',
           'name',
           'night_collection',
           'updated_at',
@@ -12041,7 +11222,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           column,
         })),
       ]);
-      // Migration 0032 (#58): a consent record is never rewritten, and goes only after its
+      // #58: a consent record is never rewritten, and goes only after its
       // retention period (#184); holds and interest picks are written and removed freely.
       expect(privs('consent_records')).toEqual(['DELETE', 'INSERT', 'SELECT']);
       expect(privs('nickname_holds')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
@@ -12051,10 +11232,10 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         'SELECT',
         'UPDATE',
       ]);
-      // Migration 0035 (#49): a like is inserted and an unlike deletes it, never rewritten.
+      // #49: a like is inserted and an unlike deletes it, never rewritten.
       expect(privs('post_likes')).toEqual(['DELETE', 'INSERT', 'SELECT']);
       expect(privs('comment_likes')).toEqual(['DELETE', 'INSERT', 'SELECT']);
-      // Migration 0041 (#187): a counted write and a link use are inserted and purged after a day
+      // #187: a counted write and a link use are inserted and purged after a day
       // (or moved to a new number by deleting and inserting them again), never rewritten; a
       // review-list entry is inserted, marked once — its `review_action_id` only, a column grant —
       // and deleted after its retention period (owner decision 2026-10-22).
@@ -12067,28 +11248,28 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         WHERE grantee = 'buddha_app' AND table_schema = 'public' AND table_name = 'link_flags'
           AND privilege_type = 'UPDATE'`);
       expect(columns).toEqual([{ column: 'review_action_id', privilege: 'UPDATE' }]);
-      // Migration 0044 (#184): the purge records are operational records, kept with no period.
+      // #184: the purge records are operational records, kept with no period.
       expect(privs('retention_purges')).toEqual(['INSERT', 'SELECT']);
-      // Migration 0045 (#81): a theme is unpublished and a notice hidden, in place, never
+      // #81: a theme is unpublished and a notice hidden, in place, never
       // deleted; a market taken out of a theme deletes its row (the history is admin_actions).
       expect(privs('themes')).toEqual(['INSERT', 'SELECT', 'UPDATE']);
       expect(privs('theme_notices')).toEqual(['INSERT', 'SELECT', 'UPDATE']);
       expect(privs('theme_markets')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
-      // Migration 0049 (#17): a tag is made by a market entry and never renamed or deleted; an
+      // #17: a tag is made by a market entry and never renamed or deleted; an
       // edit of a market's tags deletes and inserts its links. The API hides a category in place
       // and never deletes one, but no migration takes DELETE away: RESTRICT keeps one in use.
       expect(privs('tags')).toEqual(['INSERT', 'SELECT']);
       expect(privs('market_tags')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
       expect(privs('categories')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
-      // Migration 0050 (#23): an edit of a market's sources deletes and inserts them, as its tags.
+      // #23: an edit of a market's sources deletes and inserts them, as its tags.
       expect(privs('market_sources')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
-      // Migration 0053 (#80): a rule version is a permanent fact, written once and kept.
+      // #80: a rule version is a permanent fact, written once and kept.
       expect(privs('market_rule_versions')).toEqual(['INSERT', 'SELECT']);
-      // Migration 0058 (#142): a 판정 지연 기록 too — a change is a new record, none withdrawn.
+      // #142: a 판정 지연 기록 too — a change is a new record, none withdrawn.
       expect(privs('market_judgement_delays')).toEqual(['INSERT', 'SELECT']);
     });
 
-    it('holds a watch’s price-alert switch: NOT NULL, off by default, the one column buddha_app may update (#146, migration 0085)', async () => {
+    it('holds a watch’s price-alert switch: NOT NULL, off by default, the one column buddha_app may update (#146)', async () => {
       const { user: u } = await createUser(t.db);
       const market = await createMarket(t.db);
       const { watch } = await createWatch(t.db, { userId: u.id, marketId: market.id });

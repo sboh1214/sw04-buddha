@@ -113,6 +113,7 @@ describe.skipIf(!hasTestInfra)('admin series plans (#449)', () => {
         .insert(calendarEvents)
         .values({
           title: '기준금리 발표',
+          respondFrom: new Date(start),
           startsAt: new Date(start),
           endsAt: new Date(end),
           categoryId: fields.categoryId,
@@ -193,7 +194,6 @@ describe.skipIf(!hasTestInfra)('admin series plans (#449)', () => {
         name: '한국은행',
         domain: 'bok.or.kr',
         kind: 'official',
-        method: 'rss',
         expectedIntervalMinutes: 60,
         enabled: false,
       })
@@ -206,9 +206,18 @@ describe.skipIf(!hasTestInfra)('admin series plans (#449)', () => {
       sourceId: source!.id,
       rule: {
         title: '한국은행이 {start}부터 {end}까지 기준금리를 인하할까?',
+        description: '{start}부터 {end}까지 열리는 회의의 기준금리 결정을 다룹니다.',
+        backgroundLinks: ['https://www.bok.or.kr/portal/history'],
+        yesExplanation: '기준금리를 내립니다.',
+        noExplanation: '기준금리를 유지하거나 올립니다.',
         yesCondition: '{start}부터 {end}까지 기준금리를 내리면 YES',
         noCondition: '{start}부터 {end}까지 기준금리를 내리지 않으면 NO',
         primarySource: { name: '한국은행', url: 'https://www.bok.or.kr/portal/main/main.do' },
+        fallbackSources: [],
+        fallbackCondition: '',
+        judgementAsOf: '한국은행의 발표 시각을 기준으로 합니다.',
+        longDelayDays: 14,
+        delayHandling: '결정이 미뤄지면 무효입니다.',
         tags: ['금리'],
       },
     };
@@ -255,6 +264,21 @@ describe.skipIf(!hasTestInfra)('admin series plans (#449)', () => {
     expect((await list()).manual.map((row) => row.status)).toEqual(['unavailable', 'unavailable']);
     expect((await plan(request())).status).toBe('unavailable');
     expect(enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a weekly plan as waiting for its call only until the next one replaces it', async () => {
+    const weekly = (daysAgo: number) => {
+      const scheduledAt = new Date(Date.now() - daysAgo * 86_400_000);
+      return {
+        scheduledAt,
+        until: new Date(scheduledAt.getTime() + duration),
+        schedule: { calendar: [], occurrences: [] },
+      };
+    };
+    await t.db.insert(seriesPlans).values([weekly(6), weekly(10)]);
+    const plans = await list();
+    expect(plans.weekly?.status).toBe('queued');
+    expect(plans.previous.map((row) => row.status)).toEqual(['unavailable']);
   });
 
   it('guards every route and checks the account on screen before every write', async () => {

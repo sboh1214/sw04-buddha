@@ -26,7 +26,7 @@ import { formatContracts } from '@/lib/market-admin';
  *
  * **Colour by `currentColor` only.** The wrapper sets `color="colorPalette.fg"` and Chakra's
  * `_dark` is a class on `<html>` (next-themes `attribute="class"`), so the theme resolves at
- * paint with no JS at all — no `useColorModeValue`, no `<ClientOnly>`, and so no theme flash
+ * paint with no JS at all — no `useColorMode`, no `<ClientOnly>`, and so no theme flash
  * on a chart that was server-rendered. `fg`, not `solid`: `yes.solid` on white is 3.74:1,
  * while `yes.fg` is 7.73:1 (AC 6).
  *
@@ -63,6 +63,9 @@ const AREA_OPACITY = 0.12;
 const DOTTED_DASH = '2 4';
 const DOTTED_OPACITY = 0.5;
 
+/** Stroke width in CSS px; non-scaling, so a wide box does not thicken the line. */
+const STROKE_WIDTH = 2;
+
 export interface LineChartProps {
   /** `chartGeometry`'s answer for the series the caller lays out (`chartLayout`). */
   geometry: ChartGeometry;
@@ -75,8 +78,6 @@ export interface LineChartProps {
   describedBy?: string;
   /** Fill the area under the curve. Off by default: at a small height it is noise. */
   area?: boolean;
-  /** Stroke width in CSS px; non-scaling, so a wide box does not thicken the line. */
-  strokeWidth?: number;
   'data-testid'?: string;
   /** The solid line's and the dotted hold's own test ids. */
   lineTestId?: string;
@@ -89,7 +90,6 @@ export function LineChart({
   label,
   describedBy,
   area = false,
-  strokeWidth = 2,
   'data-testid': testId,
   lineTestId,
   dottedTestId,
@@ -107,8 +107,6 @@ export function LineChart({
       aria-label={label}
       aria-describedby={decorative ? undefined : describedBy}
       aria-hidden={decorative || undefined}
-      // Legacy IE/Edge put the svg root in the tab order; every other browser ignores this.
-      focusable="false"
       data-testid={testId}
     >
       {geometry.shade && (
@@ -131,7 +129,7 @@ export function LineChart({
           d={geometry.solid}
           fill="none"
           stroke="currentColor"
-          strokeWidth={strokeWidth}
+          strokeWidth={STROKE_WIDTH}
           strokeLinecap="round"
           strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
@@ -144,7 +142,7 @@ export function LineChart({
           fill="none"
           stroke="currentColor"
           strokeOpacity={DOTTED_OPACITY}
-          strokeWidth={strokeWidth}
+          strokeWidth={STROKE_WIDTH}
           strokeDasharray={DOTTED_DASH}
           vectorEffect="non-scaling-stroke"
           data-testid={dottedTestId}

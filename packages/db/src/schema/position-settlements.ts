@@ -22,8 +22,9 @@ import { markets } from './markets.js';
  * The permanent settlement of a positive holding (#126). Zero-payout losers have a record;
  * positions already at zero do not. Its quantity and cost survive retirement of the live row.
  * A market settles once, so the primary key also refuses a second judgement's payment of it.
- * NULL judgementVersion preserves pre-version markets; their ledger key says `legacy`.
- * Migration 0064 makes these records immutable and binds them to their position and payout.
+ * `judgementVersion` is the market's final judgement, which its payout's ledger key names.
+ * `position_settlements_keep_record` makes these records immutable and `position_settlements_check`
+ * binds them to their position and payout.
  */
 export const positionSettlements = pgTable(
   'position_settlements',
@@ -35,8 +36,8 @@ export const positionSettlements = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: 'restrict' }),
     outcome: outcomeEnum().notNull(),
-    judgementVersion: integer(),
-    ruleVersion: integer(),
+    judgementVersion: integer().notNull(),
+    ruleVersion: integer().notNull(),
     result: marketResultEnum().notNull(),
     qty: integer().notNull(),
     costBasisCoin: bigint({ mode: 'bigint' }).notNull(),

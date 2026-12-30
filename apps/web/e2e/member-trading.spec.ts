@@ -131,7 +131,8 @@ test('지정가 매수 일부 체결 후 중도 매도하고 잔량을 취소하
   await assets(1, 10n, 62n);
 
   await page.goto('/my');
-  const row = page.getByTestId(`portfolio-order-${buy!.id}`);
+  // Among the pending orders: once cancelled, the order is in the history below them.
+  const row = page.getByTestId('my-preview-orders').getByTestId(`portfolio-order-${buy!.id}`);
   await expect(row.getByTestId('order-row-status')).toHaveText(copy.orderStatusPartiallyFilled);
   await expect(row.getByTestId('order-row-filled')).toHaveText('2계약');
   await expect(row.getByTestId('order-row-remaining')).toHaveText('1계약');

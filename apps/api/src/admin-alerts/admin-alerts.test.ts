@@ -4,7 +4,7 @@
  * worker's — go out through the API's one dispatcher, urgent ones by SMS to the admin's verified
  * number and regular ones by email (M15-Q5), each admin once per event key; the delivery records
  * say what became of each — and never the number or the address — and the admins read them at
- * `GET /api/v1/admin/alerts`. With outbound off (production until the owner's answer) every
+ * `GET /api/v1/admin/alerts`. While the release setting `admin_alert.outbound` is not on, every
  * delivery says '보내지 않음' (`channel_off`) and the alert is still listed.
  */
 import { randomUUID } from 'node:crypto';
@@ -24,8 +24,10 @@ import {
   createPhoneVerification,
   createUser,
   randomPhone,
+  setReleaseSetting,
 } from '@buddha/db/test';
 import {
+  ADMIN_ALERT_OUTBOUND_SETTING,
   ADMIN_ALERT_TIMING,
   adminAlertSchema,
   DRAFT_REVIEW_TIMING,
@@ -39,6 +41,7 @@ import { AdminGuard } from '../auth/admin.guard.js';
 import * as dbClock from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
 import { lockSends } from '../phone-verification/phone-verification.service.js';
+import { ReleaseSettingsService } from '../release-settings/release-settings.service.js';
 import { type SmsSender } from '../sms/sms-sender.js';
 import { createTestApp, signUpTestUser, type TestApp } from '../test/app.js';
 import { generatedDraftFixture } from '../test/generated-draft.js';
@@ -74,12 +77,23 @@ describe.skipIf(!hasTestInfra)(
     });
     beforeEach(async () => {
       await t.reset();
+      await setOutbound(true);
     });
+
+    /** The admin's switch, or 미정 (`null`), recorded under an account that receives no alert. */
+    async function setOutbound(value: boolean | null) {
+      await setReleaseSetting(t.db, {
+        adminId: (await createUser(t.db)).user.id,
+        key: ADMIN_ALERT_OUTBOUND_SETTING.key,
+        status: value === null ? 'undecided' : 'approved',
+        value,
+      });
+    }
 
     /**
      * `consent`: `none` for an account with no consent record (a seed admin that never onboarded:
      * the role and a verified address, nothing else), `stale` for one whose agreement is to a
-     * version a later revision asked again (#137's) — the consent step stands for neither.
+     * version a later revision asked again — the consent step stands for neither.
      */
     const createAdmin = async (
       options: { phone?: boolean; consent?: 'current' | 'none' | 'stale' } = {},
@@ -89,7 +103,7 @@ describe.skipIf(!hasTestInfra)(
       if (options.consent === 'stale') {
         await createConsents(t.db, {
           userId: user.id,
-          versions: { terms: 'draft-2026-10-18', privacy: 'draft-2026-10-18' },
+          versions: { terms: '2026-01-01', privacy: '2026-01-01' },
         });
       } else if (options.consent !== 'none') {
         await createConsents(t.db, { userId: user.id });
@@ -117,10 +131,16 @@ describe.skipIf(!hasTestInfra)(
 
     /**
      * Another dispatcher on this app's database, mailer and configuration — another API process —
-     * texting through `sms`, with outbound on.
+     * texting through `sms`.
      */
     const otherDispatcher = (sms: SmsSender) =>
-      new AdminAlertDispatcher(t.app.get(DB), sms, t.mailer, true, t.app.get(ConfigService));
+      new AdminAlertDispatcher(
+        t.app.get(DB),
+        sms,
+        t.mailer,
+        t.app.get(ReleaseSettingsService),
+        t.app.get(ConfigService),
+      );
 
     /** Makes every pending delivery due now (a retry's wait passed). */
     const makeDue = () =>
@@ -166,7 +186,7 @@ describe.skipIf(!hasTestInfra)(
         const [row] = await t.db
           .select()
           .from(schema.draftReviews)
-          .where(eq(schema.draftReviews.runId, draft.runId));
+          .where(eq(schema.draftReviews.marketId, draft.id));
         return row!;
       };
       const { initialAlertId } = await review(readyAt);
@@ -180,7 +200,7 @@ describe.skipIf(!hasTestInfra)(
     }
 
     /** Observe the SQL statements, without query parameters or contact values. */
-    async function recordDispatch(outbound: boolean) {
+    async function recordDispatch() {
       const statements: string[] = [];
       const recording: Db = drizzle({
         client: t.db.$client,
@@ -192,7 +212,7 @@ describe.skipIf(!hasTestInfra)(
         recording,
         t.sms,
         t.mailer,
-        outbound,
+        t.app.get(ReleaseSettingsService),
         t.app.get(ConfigService),
       );
       const summary = await observed.dispatchDue();
@@ -302,12 +322,10 @@ describe.skipIf(!hasTestInfra)(
       expect(sent.mails().map((mail) => mail.to)).toEqual([admin.email]);
     });
 
-    it('records 보내지 않음 (channel_off) and sends nothing while outbound alerts are off, and still lists the alert', async () => {
-      await t.close();
-      t = await createTestApp({ adminAlertOutbound: false });
-      dispatcher = t.app.get(AdminAlertDispatcher);
-      try {
-        await t.reset();
+    it.each([null, false])(
+      'records 보내지 않음 (channel_off) and sends nothing while outbound alerts are %s, and still lists the alert',
+      async (outbound) => {
+        await setOutbound(outbound);
         const reader = await signUpTestUser(t);
         await t.db
           .update(schema.profiles)
@@ -367,19 +385,24 @@ describe.skipIf(!hasTestInfra)(
             'channel_off',
           ]);
         }
-      } finally {
-        await t.close();
-        t = await createTestApp();
-        dispatcher = t.app.get(AdminAlertDispatcher);
-      }
-    });
+        // Switched on, the next alert goes out; the ones already refused do not.
+        await setOutbound(true);
+        await enqueueAdminAlert(t.db, {
+          type: 'market_stale',
+          eventKey: 'market:9:stale:run-2',
+          urgency: 'regular',
+        });
+        expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 2, notSent: 0 });
+      },
+    );
 
     it('reads no number and no address while outbound alerts are off (ADR-0218 결정 7)', async () => {
       await createAdmin();
       const statementsOf = async (outbound: boolean, eventKey: string) => {
         await enqueueAdminAlert(t.db, { type: 'bot_stopped', eventKey, urgency: 'urgent' });
         await enqueueAdminAlert(t.db, { type: 'market_stale', eventKey, urgency: 'regular' });
-        return recordDispatch(outbound);
+        await setOutbound(outbound);
+        return recordDispatch();
       };
 
       const off = await statementsOf(false, 'run:quiet');
@@ -439,6 +462,7 @@ describe.skipIf(!hasTestInfra)(
           id: eventId,
           categoryId,
           title: evidence[0]!.title,
+          respondFrom: publishedAt,
           startsAt: publishedAt,
           endsAt: opening,
           updatedBy: duty.id,
@@ -525,7 +549,7 @@ describe.skipIf(!hasTestInfra)(
       async (state) => {
         const admin = await createAdmin();
         const sent = outbox();
-        const { runId, initialAlertId, reminder } = await queueReview(admin.id);
+        const { id: marketId, runId, initialAlertId, reminder } = await queueReview(admin.id);
         const reminderAlertId = await reminder();
         const clock = vi.spyOn(dbClock, 'clockTimestamp').mockResolvedValue(night);
         try {
@@ -549,17 +573,17 @@ describe.skipIf(!hasTestInfra)(
             await t.db
               .update(schema.draftReviews)
               .set({ startedAt: night, reviewerId: admin.id, revision: 1 })
-              .where(eq(schema.draftReviews.runId, runId));
+              .where(eq(schema.draftReviews.marketId, marketId));
             if (state === 'released') {
               await t.db
                 .update(schema.draftReviews)
                 .set({ reviewerId: null, revision: 2 })
-                .where(eq(schema.draftReviews.runId, runId));
+                .where(eq(schema.draftReviews.marketId, marketId));
             }
           }
           clock.mockResolvedValue(opening);
           await makeDue();
-          const { summary, contacts } = await recordDispatch(true);
+          const { summary, contacts } = await recordDispatch();
           expect(summary).toMatchObject({ notSent: 2, sent: 0, deferred: 0, retried: 0 });
           expect(contacts).toEqual([]);
           for (const id of ids) {
@@ -582,7 +606,7 @@ describe.skipIf(!hasTestInfra)(
 
     it('rechecks a review that starts while its delivery waits for the SMS lock (#444)', async () => {
       const admin = await createAdmin();
-      const { runId, initialAlertId } = await queueReview(admin.id);
+      const { id: marketId, initialAlertId } = await queueReview(admin.id);
       const sent = outbox();
       const clock = vi.spyOn(dbClock, 'clockTimestamp').mockResolvedValue(before);
       let pending!: ReturnType<AdminAlertDispatcher['dispatchDue']>;
@@ -594,7 +618,7 @@ describe.skipIf(!hasTestInfra)(
           await tx
             .update(schema.draftReviews)
             .set({ startedAt: before, reviewerId: admin.id, revision: 1, nextAlertAt: null })
-            .where(eq(schema.draftReviews.runId, runId));
+            .where(eq(schema.draftReviews.marketId, marketId));
         });
         expect(await pending).toMatchObject({ notSent: 1, sent: 0 });
         expect(await deliveriesOf(initialAlertId)).toMatchObject([
@@ -618,17 +642,17 @@ describe.skipIf(!hasTestInfra)(
         Date.now() + 7 * 86_400_000,
       );
       const ids: string[] = [];
-      for (const runId of [undefined, 'missing', randomUUID(), draft.runId]) {
+      for (const marketId of [undefined, 'missing', randomUUID(), draft.id]) {
         const { alertId } = await enqueueAdminAlert(t.db, {
           type: 'draft_review_reminder',
           eventKey: 'review:invalid:' + String(ids.length),
           urgency: 'urgent',
-          params: runId ? { runId } : {},
+          params: marketId ? { marketId } : {},
           recipients: [admin.id],
         });
         ids.push(alertId);
       }
-      const { summary, contacts } = await recordDispatch(true);
+      const { summary, contacts } = await recordDispatch();
       expect(summary).toMatchObject({ notSent: ids.length, sent: 0, deferred: 0 });
       expect(contacts).toEqual([]);
       for (const id of ids) {

@@ -33,7 +33,7 @@ import {
   MY_ORDER_DETAIL_KEY,
   MY_ORDER_HISTORY_KEY,
   type MarketFilters,
-  type MarketSearch,
+  type SearchFilters,
   ORDERS_KEY,
   POSITIONS_KEY,
   PRIVATE_QUERY_ROOTS,
@@ -70,11 +70,7 @@ import {
   watchStateKey,
   watchlistPagesKey,
 } from './market-keys';
-import {
-  DEFAULT_HISTORY_FILTERS,
-  historyFiltersFromSearchParams,
-  historyListFilters,
-} from './my-history';
+import { historyFiltersFromSearchParams, historyListFilters } from './my-history';
 
 /** The account a positions list is keyed by (#67, ADR-0142). */
 const TEST_ACCOUNT = 'a1e1c0de-0000-4000-8000-000000000001';
@@ -112,8 +108,7 @@ describe('the market key builders', () => {
 
 describe('marketsKey', () => {
   it('opens on 추천, with no status: the home lists open markets only (ADR-0065)', () => {
-    // Was `{ status: 'open', sort: 'volume' }` before this PR: the volume order is gone until #132
-    // and the status is no filter but the constant every home list asks for.
+    // The status is no filter but the constant every home list asks for.
     expect(DEFAULT_MARKET_FILTERS).toEqual({ sort: 'recommended' });
     expect(HOME_MARKET_STATUS).toBe('open');
   });
@@ -164,8 +159,8 @@ describe('publicListQuery', () => {
   });
 
   it('adds a category and a cursor only when there is one, and never a search term', () => {
-    // The API's query schema refuses a blank one, so an absent filter is no field at all. The
-    // home does not search (ADR-0066): this PR took `q` out of its query.
+    // The API's query schema refuses a blank one, so an absent filter is no field at all. The home
+    // does not search (ADR-0066).
     expect(publicListQuery({ sort: 'closing', category: 'economy' }, '1788408306789_abc')).toEqual({
       status: 'open',
       tradableOnly: '1',
@@ -230,22 +225,24 @@ describe('the home’s 개장 예정 section: key and query (ADR-0210)', () => {
 });
 
 describe('the search screen’s key and query (#15, ADR-0066)', () => {
-  const search: MarketSearch = { ...DEFAULT_SEARCH_FILTERS, q: '금리' };
+  const search: SearchFilters = { ...DEFAULT_SEARCH_FILTERS, q: '금리' };
 
   it('starts on every public status and 추천', () => {
     // ADR-0061 decision 1, items 13 and 14.
     expect(DEFAULT_SEARCH_FILTERS).toEqual({ status: 'all', sort: 'recommended' });
   });
 
-  it('sends the term, the status and the order always, every one of them', () => {
+  it('sends the status and the order always, every one of them, and the term when there is one', () => {
     // The API's default status is the home's `open`: a search that lost its status would hide
     // every ended market and still answer. Its default order is 추천: a lost order would answer
     // in the wrong one. So both are always written out.
     for (const status of MARKET_LIST_STATUSES) {
       for (const sort of MARKET_SORTS) {
         expect(searchListQuery({ ...search, status, sort })).toEqual({ status, sort, q: '금리' });
+        expect(searchListQuery({ status, sort })).toEqual({ status, sort });
       }
     }
+    expect(Object.keys(searchListQuery({ ...search, q: undefined }))).toEqual(['status', 'sort']);
   });
 
   it('adds a category and a cursor only when there is one', () => {
@@ -264,9 +261,10 @@ describe('the search screen’s key and query (#15, ADR-0066)', () => {
   });
 
   it('keys each search apart, under the home list’s root but never as one of its lists', () => {
-    const distinct: MarketSearch[] = [
+    const distinct: SearchFilters[] = [
       search,
       { ...search, q: '환율' },
+      { status: 'closed', sort: 'recommended' },
       { ...search, status: 'closed' },
       { ...search, sort: 'newest' },
       { ...search, category: 'economy' },
@@ -398,7 +396,7 @@ describe("the history's keys (#124, ADR-0143 결정 8)", () => {
     // The preview passes no filter (`NO_HISTORY_FILTERS`), the tab what its address normalised to.
     const SETTLEMENTS_TAB = historyFiltersFromSearchParams({ kind: 'settlements' });
     expect(hashKey(myOrderHistoryKey({}, A))).toBe(
-      hashKey(myOrderHistoryKey(historyListFilters(DEFAULT_HISTORY_FILTERS), A)),
+      hashKey(myOrderHistoryKey(historyListFilters(historyFiltersFromSearchParams({})), A)),
     );
     expect(hashKey(mySettlementsKey({}, A))).toBe(
       hashKey(mySettlementsKey(historyListFilters(SETTLEMENTS_TAB), A)),
@@ -473,27 +471,22 @@ describe('isPrivateQueryKey', () => {
   });
 
   it('registers exactly the roots the app still keys personal data under', () => {
-    // The account's own disputes went with the dispute stage (ADR-0046); a root nothing keys
-    // under any more is a stale entry, not a lock. 'watchlist' came with #89: nobody but the
-    // member sees a watchlist (#37, ADR-0064). 'search-history' came with #15 (ADR-0066): the
-    // recent searches are the session's own, read with the member's cookie, so they are never
-    // fetched on the server or dehydrated (who else may see them is #37 item 11) — this PR
-    // changed the list, so the expectation changed with it. 'likes' came with #49 (ADR-0076):
-    // whether the reader liked a post or a comment is theirs alone (PRIVATE_DATA `likers`), read
-    // with their cookie; the counts are public and live under the posts' root. 'my-authored' came
-    // with #51 (ADR-0080): MY '내 글' is the member's own writing with the hidden items and their
-    // reasons (#45-5: the member's alone), read with their cookie; a profile's lists are public.
-    // 'my-moderation' came with #50 (ADR-0081): the member's own reports and the actions taken on
-    // them (PRIVATE_DATA `reports`, `moderation`); the operators' reads live under 'admin'.
-    // 'proposals' came with #77 (ADR-0089): a proposal is the proposer's and the operators' alone
-    // (ADR-0069 decision 4) — that PR changed the list too. 'disputes' came back with #175
-    // (ADR-0104): a 판정 이의's links and reason are the submitter's and the operators' alone (#173
-    // item 13), read with the member's cookie — the root M5's dispute stage held, with new keys.
-    // 'sellable' came with #66 (ADR-0140): a member's holding and resting sells on one market.
-    // 'settlements' came with #124 (ADR-0143): the account's settlement records — what it held and
-    // was paid is nobody else's to see (N04 §7); this PR changed the list too. 'notifications' came
-    // with #53 (ADR-0157): the account's inbox and its unread count (PRIVATE_DATA `notifications`),
-    // read with its cookie — that PR changed the list too.
+    // A root nothing keys under is a stale entry, not a lock. 'watchlist': nobody but the member
+    // sees a watchlist (#37, ADR-0064). 'search-history' (ADR-0066): the recent searches are the
+    // session's own, read with the member's cookie, so they are never fetched on the server or
+    // dehydrated (who else may see them is #37 item 11). 'likes' (ADR-0076): whether the reader
+    // liked a post or a comment is theirs alone (PRIVATE_DATA `likers`), read with their cookie;
+    // the counts are public and live under the posts' root. 'my-authored' (ADR-0080): MY '내 글' is
+    // the member's own writing with the hidden items and their reasons (#45-5: the member's alone),
+    // read with their cookie; a profile's lists are public. 'my-moderation' (ADR-0081): the
+    // member's own reports and the actions taken on them (PRIVATE_DATA `reports`, `moderation`);
+    // the operators' reads live under 'admin'. 'proposals' (ADR-0089): a proposal is the proposer's
+    // and the operators' alone (ADR-0069 decision 4). 'disputes' (ADR-0104): a 판정 이의's links and
+    // reason are the submitter's and the operators' alone (#173 item 13), read with the member's
+    // cookie. 'sellable' (ADR-0140): a member's holding and resting sells on one market.
+    // 'settlements' (ADR-0143): the account's settlement records — what it held and was paid is
+    // nobody else's to see (N04 §7). 'notifications' (ADR-0157): the account's inbox and its unread
+    // count (PRIVATE_DATA `notifications`), read with its cookie.
     expect([...PRIVATE_QUERY_ROOTS].sort()).toEqual(
       [
         'admin',

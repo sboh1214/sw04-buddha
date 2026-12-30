@@ -107,7 +107,6 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/regrant, /api/v1/admin/regrants (inte
   let t: TestApp;
   let member: TestUser;
   let admin: TestUser;
-  let second: TestUser;
 
   beforeAll(async () => {
     t = await createTestApp();
@@ -119,7 +118,6 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/regrant, /api/v1/admin/regrants (inte
     vi.restoreAllMocks();
     await t.reset();
     admin = await anAdmin();
-    second = await anAdmin();
     member = await granted(100n);
   });
 
@@ -537,7 +535,6 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/regrant, /api/v1/admin/regrants (inte
       await createModerationAction(t.db, {
         userId: member.id,
         createdBy: admin.id,
-        approvedBy: second.id,
         type: 'account_restriction',
         reason: 'multi_account',
         endsAt,

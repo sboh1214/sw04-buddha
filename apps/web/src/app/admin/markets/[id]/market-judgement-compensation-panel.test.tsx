@@ -68,9 +68,14 @@ const market = (compensation: Partial<Compensation> | null): AdminMarket =>
     },
   }) as unknown as AdminMarket;
 
-const draw = (value: AdminMarket, operatorId: string | undefined) =>
+const draw = (value: AdminMarket, operatorId: string | undefined, blocked = false) =>
   renderWithQueries(
-    <MarketJudgementCompensationBody market={value} operatorId={operatorId} onOpen={() => {}} />,
+    <MarketJudgementCompensationBody
+      market={value}
+      operatorId={operatorId}
+      blocked={blocked}
+      onOpen={() => {}}
+    />,
   );
 
 const isOff = (html: string, testId: string) => {
@@ -135,7 +140,7 @@ describe('the 판정 오류 보상 panel (#144 part 2, ADR-0166)', () => {
     ).toBe('pending');
   });
 
-  it('lets another admin approve or reject the waiting request, and its requester only retract', () => {
+  it('lets any admin approve the waiting request; its requester retracts it, others reject it', () => {
     const value = market({ pending, log: [logEntry(REQUEST, 'pending')] });
     const html = draw(value, APPROVER.id);
     const at = 'market-judgement-compensation-pending';
@@ -147,30 +152,58 @@ describe('the 판정 오류 보상 panel (#144 part 2, ADR-0166)', () => {
     expect(isOff(html, 'market-judgement-compensation-approve')).toBe(false);
     expect(isOff(html, 'market-judgement-compensation-reject')).toBe(false);
     expect(byTestId(html, 'market-judgement-compensation-retract')).toBeUndefined();
-    // Its requester: no decision (#171), 철회 alone.
+    // Its requester: 보상 승인 too, and 철회 in place of 보상 반려.
     const own = draw(value, REQUESTER.id);
-    expect(byTestId(own, 'market-judgement-compensation-approve')).toBeUndefined();
+    expect(isOff(own, 'market-judgement-compensation-approve')).toBe(false);
     expect(byTestId(own, 'market-judgement-compensation-reject')).toBeUndefined();
     expect(isOff(own, 'market-judgement-compensation-retract')).toBe(false);
-    expect(byTestId(own, 'market-judgement-compensation-own-note')?.text).toBe(
-      copy.adminMarketJudgementCompensationOwnNote,
-    );
     // Nobody known yet: every button waits.
     const unknown = draw(value, undefined);
     expect(isOff(unknown, 'market-judgement-compensation-approve')).toBe(true);
     expect(isOff(unknown, 'market-judgement-compensation-reject')).toBe(true);
   });
 
-  it('keeps 보상 승인 from the paid registrant (144-4) but lets them reject (정리 목적의 반려)', () => {
+  it('lets the paid registrant decide as any admin', () => {
     const html = draw(market({ pending, log: [logEntry(REQUEST, 'pending')] }), PAID_REGISTRANT.id);
-    expect(isOff(html, 'market-judgement-compensation-approve')).toBe(true);
-    expect(
-      byTestId(html, 'market-judgement-compensation-approve')?.attributes['data-unavailable'],
-    ).toBe('registrant');
+    expect(isOff(html, 'market-judgement-compensation-approve')).toBe(false);
     expect(isOff(html, 'market-judgement-compensation-reject')).toBe(false);
-    expect(byTestId(html, 'market-judgement-compensation-registrant-note')?.text).toBe(
-      copy.adminMarketJudgementCompensationRegistrantNote,
+  });
+
+  it('says an admin with an interest in the market may not judge it, and where to add one (#143)', () => {
+    const open = draw(market({}), APPROVER.id, true);
+    expect(byTestId(open, 'market-judgement-compensation-blocked')?.text).toContain(
+      copy.marketConflictBlocked,
     );
+    expect(byTestId(open, 'market-judgement-compensation-blocked-link')?.attributes.href).toBe(
+      '/admin/admins',
+    );
+    expect(isOff(open, 'market-judgement-compensation-request')).toBe(true);
+    // No approval; a 반려 is a 정리 목적의 반려 and stays theirs.
+    const waiting = draw(market({ pending }), APPROVER.id, true);
+    expect(isOff(waiting, 'market-judgement-compensation-approve')).toBe(true);
+    expect(isOff(waiting, 'market-judgement-compensation-reject')).toBe(false);
+    // Nothing to judge while nobody is owed.
+    const none = draw(
+      market({ preview: { accountCount: 0, totalCoin: '0', closedCount: 0, blockedCount: 0 } }),
+      APPROVER.id,
+      true,
+    );
+    expect(byTestId(none, 'market-judgement-compensation-blocked')).toBeUndefined();
+  });
+
+  it('shows the frozen accounts and amounts in the 보상 승인 dialog, above its confirm', () => {
+    const dialogs = readFileSync(
+      new URL('./market-judgement-compensation-dialogs.tsx', import.meta.url),
+      'utf8',
+    );
+    const approve = dialogs.slice(
+      dialogs.indexOf('function ApproveCompensationDialog('),
+      dialogs.indexOf('function RejectCompensationDialog('),
+    );
+    expect(approve).toContain('<JudgementCompensationRecipients marketId={market.id} />');
+    // No confirm before they are read.
+    expect(approve).toContain('Recipients(market.id).data === undefined');
+    expect(approve.split('unread ||')).toHaveLength(3);
   });
 
   it('holds the whole approval while an account needs a ledger check (144-16), saying how many', () => {

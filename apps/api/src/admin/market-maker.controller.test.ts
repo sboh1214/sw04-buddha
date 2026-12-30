@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   lockMarket,
   openScheduledMarket,
@@ -14,11 +15,16 @@ import {
   createMarketMakerAccount,
   createOpenedMarket,
   createScheduledMarket,
+  decideMarketMakerSettings,
   setReleaseSetting,
   closeTestMarket,
   passMarketClose,
 } from '@buddha/db/test';
-import { adminMarketMakerSchema, treasuryIssueWriteSchema } from '@buddha/shared';
+import {
+  MARKET_MAKER_REQUIRED_SETTINGS,
+  OPEN_RECHECK_VERSION,
+  adminMarketMakerSchema,
+} from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -29,7 +35,6 @@ const origin = 'http://localhost:3000';
 describe.skipIf(!hasTestInfra)('private market maker observations (integration)', () => {
   let t: TestApp;
   let admin: TestUser;
-  let approver: TestUser;
   beforeAll(async () => {
     t = await createTestApp();
   });
@@ -39,7 +44,6 @@ describe.skipIf(!hasTestInfra)('private market maker observations (integration)'
   beforeEach(async () => {
     await t.reset();
     admin = await makeAdmin();
-    approver = await makeAdmin();
   });
   async function makeAdmin() {
     const who = await signUpTestUser(t);
@@ -67,12 +71,13 @@ describe.skipIf(!hasTestInfra)('private market maker observations (integration)'
       ['order.accepting', true, 'test'],
     ] as const)
       await setReleaseSetting(t.db, { adminId: admin.id, key, value, status });
+    await decideMarketMakerSettings(t.db, admin.id);
   }
   async function fundTreasury() {
     const response = await t.app.inject({
       method: 'POST',
-      url: '/api/v1/admin/treasury/issue-requests',
-      headers: { origin, cookie: admin.cookie },
+      url: '/api/v1/admin/treasury/issuances',
+      headers: { origin, cookie: admin.cookie, 'idempotency-key': randomUUID() },
       payload: {
         expectedAccountId: admin.id,
         amountCoin: 10_000n.toString(),
@@ -80,18 +85,10 @@ describe.skipIf(!hasTestInfra)('private market maker observations (integration)'
       },
     });
     expect(response.statusCode, response.body).toBe(200);
-    const request = treasuryIssueWriteSchema.parse(response.json<{ data: unknown }>().data).request;
-    const approved = await t.app.inject({
-      method: 'POST',
-      url: `/api/v1/admin/treasury/issue-requests/${request.id}/approve`,
-      headers: { origin, cookie: approver.cookie },
-      payload: { expectedAccountId: approver.id, reason: 'Independent fixture approval' },
-    });
-    expect(approved.statusCode, approved.body).toBe(200);
   }
 
-  it('reads a legacy OPEN market without backfilling money, config or runtime', async () => {
-    const market = await createMarket(t.db, { status: 'open' });
+  it('reads a draft without a liquidity version, making no money, config or runtime', async () => {
+    const market = await createMarket(t.db, { status: 'draft' });
     const accounts = await t.db.select().from(schema.ledgerAccounts);
     const response = await get(market.id);
     expect(response.statusCode, response.body).toBe(200);
@@ -102,10 +99,13 @@ describe.skipIf(!hasTestInfra)('private market maker observations (integration)'
       runtime: null,
       lastOpenAttempt: null,
       recall: { status: 'not_due' },
-      stageSettings: { status: 'undecided' },
+      settings: {
+        status: 'undecided',
+        keys: Object.values(MARKET_MAKER_REQUIRED_SETTINGS).map(({ key }) => key),
+      },
     });
     expect(detail(response).readiness.blockers).toEqual([
-      'liquidity_missing',
+      'market_not_open',
       'risk_settings_missing',
       'intake_closed',
       'not_allocated',
@@ -212,6 +212,8 @@ describe.skipIf(!hasTestInfra)('private market maker observations (integration)'
       recordMarketMakerOpenAttempt(tx, {
         marketId: market.id,
         reason: 'treasury_insufficient',
+        holdReasons: ['treasury_insufficient'],
+        recheckVersion: OPEN_RECHECK_VERSION,
         requiredCoin: 10_000n,
         availableCoin: 1n,
         liquidityVersion: 1,
@@ -225,11 +227,8 @@ describe.skipIf(!hasTestInfra)('private market maker observations (integration)'
     expect(detail(response)).toMatchObject({
       config: { version: 1, reason: 'PRIVATE_LIQUIDITY_REASON' },
       runtime: null,
-      stageSettings: {
-        status: 'ready',
-        reduceAtBp: { status: 'proposal', value: 6_000 },
-        haltAtBp: { status: 'test', value: 8_000 },
-      },
+      // Any decided value counts, whatever its status.
+      settings: { status: 'ready', keys: [] },
       readiness: { blockers: ['market_not_open', 'not_allocated'] },
       lastOpenAttempt: {
         reason: 'treasury_insufficient',
@@ -246,7 +245,7 @@ describe.skipIf(!hasTestInfra)('private market maker observations (integration)'
       'treasury_insufficient',
       'marketMaker',
       'desiredEnabled',
-      'stageSettings',
+      'settings',
       'lastOpenAttempt',
       'budgetCoin',
       'maxLossCoin',
@@ -259,10 +258,12 @@ describe.skipIf(!hasTestInfra)('private market maker observations (integration)'
     await stages(8_001, 8_000);
     const response = await get(market.id);
     expect(response.statusCode, response.body).toBe(200);
-    expect(detail(response).stageSettings).toMatchObject({
+    expect(detail(response).settings).toEqual({
       status: 'invalid',
-      reduceAtBp: { value: 8_001 },
-      haltAtBp: { value: 8_000 },
+      keys: [
+        MARKET_MAKER_REQUIRED_SETTINGS.reduceAtBp.key,
+        MARKET_MAKER_REQUIRED_SETTINGS.haltAtBp.key,
+      ],
     });
     expect(detail(response).readiness.blockers).toContain('risk_settings_invalid');
     expect(await t.db.select().from(schema.marketMakerRuntime)).toEqual([]);

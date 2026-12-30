@@ -14,11 +14,10 @@ export const auditFailures = pgTable(
   },
   (t) => [
     /**
-     * `GET /admin/audit-failures`: the global list, ordered `(created_at DESC, id DESC)`. One of
-     * the "전역 키셋 목록 넷" A-M3-10 handed to M6, and it arrives with the row-comparison cursor
-     * predicate (`keysetPredicate`, apps/api) because the two are one change — with the index but
-     * the old OR-form predicate the deep page measured 647 ms at 2M rows against 172 ms with no
-     * index at all. With both it is 0.07 ms and FOUR buffers, flat from 10k to 2M.
+     * `GET /admin/audit-failures`: the global list, ordered `(created_at DESC, id DESC)`. It
+     * serves the row-comparison cursor predicate alone (`keysetPredicate`, apps/api): an OR-form
+     * predicate on it measured 647 ms on a deep page at 2M rows against 172 ms with no index at
+     * all, and the row comparison 0.07 ms and FOUR buffers, flat from 10k to 2M.
      */
     index('audit_failures_created_at_id_idx').on(desc(t.createdAt), desc(t.id)),
   ],

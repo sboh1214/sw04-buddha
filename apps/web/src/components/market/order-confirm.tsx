@@ -6,6 +6,7 @@ import { copy } from '@/copy';
 import {
   confirmNotes,
   confirmRows,
+  confirmTotal,
   immediateFillNotice,
   partialFillNotice,
   reviewPriceLimit,
@@ -24,8 +25,10 @@ import { useOrderPanel } from './order-panel-provider';
  *
  * On taller screens the buttons stay at the bottom while the rows scroll, and D7's line
  * and 다시 견적 ride with them, above the buttons, so the line and its button's focus are never
- * under the bar (WCAG 2.4.11). In the sheet the bar carries the body's bottom padding (the
- * safe area included), so nothing scrolls by below it.
+ * under the bar (WCAG 2.4.11). The order's amount is repeated there from its rows
+ * (`confirmTotal`): the open guide can push those rows below the bar, and 주문 제출 is never
+ * pressed without the amount in sight (plan 02 §4.2). In the sheet the bar carries the body's
+ * bottom padding (the safe area included), so nothing scrolls by below it.
  */
 export function OrderConfirm({
   place,
@@ -87,6 +90,15 @@ export function OrderConfirm({
       <Heading as="h3" size="sm" tabIndex={-1} ref={headingRef} outline="none">
         {copy.orderReviewTitle}
       </Heading>
+      {/* What the order is on, whole at both widths, ahead of its terms (plan 02 §6.2). */}
+      {panel.market !== undefined && (
+        <Box data-testid="order-review-question">
+          <Text fontSize="xs" color="fg.muted">
+            {copy.orderQuestion}
+          </Text>
+          <Text fontWeight="medium">{panel.market.title}</Text>
+        </Box>
+      )}
       {/* 첫 주문 안내 (#59, ADR-0154): open until the account's first order is taken, folded after —
           under the title, ahead of the rows, so its toggle and its opened text are never under the
           sticky bar below (WCAG 2.4.11). */}
@@ -141,6 +153,15 @@ export function OrderConfirm({
             </Button>
           )}
         </HStack>
+        <Text
+          fontSize="sm"
+          fontWeight="medium"
+          fontVariantNumeric="tabular-nums"
+          mb="2"
+          data-testid="order-review-total"
+        >
+          {confirmTotal(frozen)}
+        </Text>
         <HStack gap="3">
           <Button
             flex="1"

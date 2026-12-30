@@ -25,7 +25,7 @@ export function useLiquidityPresets() {
   // The same account can lose its role while its cached list is still fresh.
   const accountDenied =
     (!me.isPending && !me.isLoggedIn) ||
-    (me.data != null && me.data.profile?.role !== 'admin') ||
+    (me.data != null && me.data.profile.role !== 'admin') ||
     isAccessRefusal(me.error) ||
     !!readRefusal(client, ME_QUERY_KEY);
   const operator = accountDenied ? undefined : me.data?.id;

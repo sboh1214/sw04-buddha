@@ -605,6 +605,10 @@ const KST_CALLERS: Readonly<Record<string, { names: readonly string[]; reason: s
     names: ['formatAdminGrant'],
     reason: 'the admin accounts list: the line under an admin saying when it was granted',
   },
+  'lib/admin-collection.ts': {
+    names: ['sourceRunText'],
+    reason: 'the admin sources list: when a source was last read, and what came of it',
+  },
   'lib/admin-observation-metrics.ts': {
     names: ['observationAsOf'],
     reason: 'the admin 관측 지표 (#96, ADR-0169): 기준 시각, the instant of the one snapshot',
@@ -624,18 +628,10 @@ const KST_CALLERS: Readonly<Record<string, { names: readonly string[]; reason: s
       'notice written and edited, and a market’s representative theme set (#409, ADR-0230)',
   },
   'lib/moderation.ts': {
-    names: [
-      'accountRequestTargetText',
-      'adminRestrictionEndText',
-      'endChangeText',
-      'operatorLineText',
-      'requestDecisionLine',
-    ],
+    names: ['adminRestrictionEndText', 'endChangeText', 'operatorLineText'],
     reason:
       'the admin moderation pages (#50, ADR-0081): who processed, acted or cancelled, and when; ' +
-      'a writing restriction’s end and each change of it (#185, ADR-0082); the account ' +
-      'restriction a change request changes (#139, ADR-0085); when a member’s closure closed a ' +
-      'request (#140, ADR-0086)',
+      'a restriction’s end and each change of it (#185, #139)',
   },
   'lib/admin-link-flags.ts': {
     names: ['labelledTime'],

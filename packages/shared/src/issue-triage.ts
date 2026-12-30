@@ -160,6 +160,12 @@ export const dismissIssueCandidateBodySchema = z
   .meta({ id: 'DismissIssueCandidateBody' });
 export type DismissIssueCandidateBody = z.infer<typeof dismissIssueCandidateBodySchema>;
 
+/** 초안 다시 만들기: one more attempt after the failed one the admin saw. */
+export const retryIssueDraftBodySchema = z
+  .strictObject({ expectedAccountId: expectedAccountIdSchema, runId: uuidSchema })
+  .meta({ id: 'RetryIssueDraftBody' });
+export type RetryIssueDraftBody = z.infer<typeof retryIssueDraftBodySchema>;
+
 // Request input is never included in a response, a job payload or a model prompt.
 // The collector checks addresses (including DNS and redirects) at fetch time.
 export const createUrgentIssueBodySchema = z
@@ -249,6 +255,16 @@ export const adminIssueDetailSchema = z
     issue: issueSummarySchema,
     candidates: z.array(z.object({ id: z.uuid(), title: z.string() })),
     requests: z.array(urgentIssueRequestSchema),
+    /** The last draft attempt while it is a failed one and the issue has no draft. */
+    failedDraft: z
+      .object({
+        runId: z.uuid(),
+        failedAt: z.iso.datetime(),
+        reason: z.enum(['provider_error', 'invalid_response']),
+        /** When an admin allowed one more attempt. */
+        retryRequestedAt: z.iso.datetime().nullable(),
+      })
+      .nullable(),
   })
   .meta({ id: 'AdminIssueDetail' });
 export type AdminIssueDetail = z.infer<typeof adminIssueDetailSchema>;

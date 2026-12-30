@@ -82,9 +82,14 @@ const market = (
     },
   }) as unknown as AdminMarket;
 
-const draw = (value: AdminMarket, operatorId: string | undefined) =>
+const draw = (value: AdminMarket, operatorId: string | undefined, blocked = false) =>
   renderWithQueries(
-    <MarketJudgementIncidentBody market={value} operatorId={operatorId} onOpen={() => {}} />,
+    <MarketJudgementIncidentBody
+      market={value}
+      operatorId={operatorId}
+      blocked={blocked}
+      onOpen={() => {}}
+    />,
   );
 
 const isOff = (html: string, testId: string) => {
@@ -144,25 +149,42 @@ describe('the 판정 오류 사건 panel (#144, ADR-0165)', () => {
     );
   });
 
-  it('gives its registrant no 오류 확인 or 기각 — another admin decides — and the 철회 (#171)', () => {
+  it('gives its registrant both decisions too, and 철회 beside them', () => {
     const html = draw(market('settled', { pending }), INCIDENT_REGISTRANT.id);
-    expect(byTestId(html, 'market-judgement-incident-confirm')).toBeUndefined();
-    expect(byTestId(html, 'market-judgement-incident-dismiss')).toBeUndefined();
+    expect(isOff(html, 'market-judgement-incident-confirm')).toBe(false);
+    expect(isOff(html, 'market-judgement-incident-dismiss')).toBe(false);
     expect(isOff(html, 'market-judgement-incident-retract')).toBe(false);
-    expect(byTestId(html, 'market-judgement-incident-own-note')?.text).toBe(
-      copy.adminMarketJudgementIncidentOwnNote,
-    );
-    expect(byTestId(html, 'market-judgement-incident-registrant-note')).toBeUndefined();
   });
 
-  it('turns both decisions off for the paid version’s registrant, saying why (144-4)', () => {
+  it('lets the paid version’s registrant decide as any admin', () => {
     const html = draw(market('settled', { pending }), PAID_REGISTRANT.id);
-    expect(isOff(html, 'market-judgement-incident-confirm')).toBe(true);
-    expect(isOff(html, 'market-judgement-incident-dismiss')).toBe(true);
-    expect(byTestId(html, 'market-judgement-incident-registrant-note')?.text).toBe(
-      copy.adminMarketJudgementIncidentRegistrantNote,
+    expect(isOff(html, 'market-judgement-incident-confirm')).toBe(false);
+    expect(isOff(html, 'market-judgement-incident-dismiss')).toBe(false);
+  });
+
+  it('says an admin with an interest in the market may not judge it, and where to add one (#143)', () => {
+    const open = draw(market('resolved', { registrable: true }), REVIEWER.id, true);
+    expect(byTestId(open, 'market-judgement-incident-blocked')?.text).toContain(
+      copy.marketConflictBlocked,
     );
-    expect(byTestId(html, 'market-judgement-incident-retract')).toBeUndefined();
+    expect(byTestId(open, 'market-judgement-incident-blocked-link')?.attributes.href).toBe(
+      '/admin/admins',
+    );
+    expect(isOff(open, 'market-judgement-incident-register')).toBe(true);
+    const waiting = draw(market('settled', { pending }), REVIEWER.id, true);
+    expect(isOff(waiting, 'market-judgement-incident-confirm')).toBe(true);
+    expect(isOff(waiting, 'market-judgement-incident-dismiss')).toBe(true);
+    const own = draw(market('settled', { pending }), INCIDENT_REGISTRANT.id, true);
+    expect(isOff(own, 'market-judgement-incident-confirm')).toBe(true);
+    expect(isOff(own, 'market-judgement-incident-dismiss')).toBe(true);
+    expect(isOff(own, 'market-judgement-incident-retract')).toBe(false);
+    // Nothing to judge once confirmed.
+    expect(
+      byTestId(
+        draw(market('settled', { confirmed }), REVIEWER.id, true),
+        'market-judgement-incident-blocked',
+      ),
+    ).toBeUndefined();
   });
 
   it('keeps 오류 확인 off until 지급 완료 with 144-13’s words; 기각 is taken before (144-13)', () => {

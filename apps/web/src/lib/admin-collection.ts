@@ -10,7 +10,7 @@ import {
   normalizeSourceDomain,
   sourceFeedUrlSchema,
   type AllowedSourceKind,
-  type AllowedSourceMethod,
+  type CollectionFailure,
   type CollectionState,
 } from '@buddha/shared';
 import * as z from 'zod';
@@ -25,11 +25,12 @@ import {
   validationField,
   validationMessage,
 } from './api';
+import { formatKst } from './datetime';
 
 /**
  * 허용 출처와 관심 키워드 (#434, ADR-0233; N07 §1·§9, M15-Q3·D36), the admin half: the words for a
- * source's kind, method and collection state, its expected update interval in the largest whole
- * unit, the forms' rules and bodies, and the words for a refusal — out of the components so the
+ * source's kind, collection state and last reading, its expected update interval in the largest
+ * whole unit, the forms' rules and bodies, and the words for a refusal — out of the components so the
  * node test runner reaches them.
  */
 
@@ -37,11 +38,6 @@ export const SOURCE_KIND_LABEL: Readonly<Record<AllowedSourceKind, string>> = {
   official: copy.adminSourceKindOfficial,
   press: copy.adminSourceKindPress,
   wire: copy.adminSourceKindWire,
-};
-
-export const SOURCE_METHOD_LABEL: Readonly<Record<AllowedSourceMethod, string>> = {
-  rss: copy.adminSourceMethodRss,
-  api: copy.adminSourceMethodApi,
 };
 
 /** Whether the collector reads it now, and why not (ADR-0233 I-7·I-8·I-16). */
@@ -53,6 +49,36 @@ export const COLLECTION_STATE_LABEL: Readonly<Record<CollectionState, string>> =
   bad_feed_url: copy.adminCollectionBadFeedUrl,
   category_unused: copy.adminCollectionCategoryUnused,
 };
+
+const COLLECTION_FAILURE_LABEL: Readonly<Record<CollectionFailure, string>> = {
+  unsafe_url: copy.adminSourceFailureUnsafeUrl,
+  unavailable: copy.adminSourceFailureUnavailable,
+  timeout: copy.adminSourceFailureTimeout,
+  too_large: copy.adminSourceFailureTooLarge,
+  invalid_content: copy.adminSourceFailureInvalidContent,
+  missing_key: copy.adminSourceFailureMissingKey,
+  persistence_error: copy.adminSourceFailurePersistence,
+};
+
+/** 마지막 수집 in words: when, and the articles read and left out or why there are none. */
+export function sourceRunText(run: AdminAllowedSource['lastRun']): string {
+  if (run === null) return copy.adminSourceNeverRead;
+  const reason = run.failure && COLLECTION_FAILURE_LABEL[run.failure];
+  const outcome =
+    run.status === 'succeeded'
+      ? [
+          `${copy.adminSourceRunItems} ${run.itemCount.toLocaleString('ko-KR')}${copy.adminSourceRunUnit}`,
+          ...(run.skippedCount > 0
+            ? [
+                `${copy.adminSourceRunSkipped} ${run.skippedCount.toLocaleString('ko-KR')}${copy.adminSourceRunUnit}`,
+              ]
+            : []),
+        ].join(' · ')
+      : run.status === 'failed'
+        ? `${copy.adminSourceRunFailed}(${reason ?? copy.adminSourceFailureUnavailable})`
+        : `${copy.adminSourceRunDisabled}(${reason ?? copy.adminSourceRunIneligible})`;
+  return `${formatKst(run.at)} · ${outcome}`;
+}
 
 /** The units the interval is entered in, each in minutes. */
 export const INTERVAL_UNITS = ['minutes', 'hours', 'days'] as const;
@@ -102,7 +128,6 @@ export interface SourceFormValues {
   name: string;
   kind: AllowedSourceKind;
   domain: string;
-  method: AllowedSourceMethod;
   feedUrl: string;
   /** '' for none. */
   categoryId: string;
@@ -111,12 +136,11 @@ export interface SourceFormValues {
   intervalUnit: IntervalUnit;
 }
 
-/** A new source's form: an official body read by RSS, by day only, every day. */
+/** A new source's form: an official body, by day only, every day. */
 export const EMPTY_SOURCE_FORM: SourceFormValues = {
   name: '',
   kind: 'official',
   domain: '',
-  method: 'rss',
   feedUrl: '',
   categoryId: '',
   nightCollection: false,
@@ -131,7 +155,6 @@ export function sourceFormValues(source: AdminAllowedSource): SourceFormValues {
     name: source.name,
     kind: source.kind,
     domain: source.domain,
-    method: source.method,
     feedUrl: source.feedUrl ?? '',
     categoryId: source.category === null ? '' : String(source.category.id),
     nightCollection: source.nightCollection,
@@ -170,7 +193,6 @@ export function sourceFormSchema(fixedDomain: string | null) {
           (v) => fixedDomain !== null || normalizeSourceDomain(v) !== undefined,
           copy.adminSourceErrDomain,
         ),
-      method: z.enum(['rss', 'api']),
       feedUrl: z.string(),
       categoryId: z.string(),
       nightCollection: z.boolean(),
@@ -212,13 +234,12 @@ function feedUrlFormError(feedUrl: string, domain: string | undefined): string |
 }
 
 /** `PUT /admin/sources/:id`'s fields (all but the domain), as the API will store them. */
-export function toSourceFields(
+function toSourceFields(
   values: SourceFormValues,
 ): Omit<UpdateAllowedSourceBody, 'expectedAccountId'> {
   return {
     name: allowedSourceNameSchema.parse(values.name),
     kind: values.kind,
-    method: values.method,
     feedUrl: sourceFeedUrlSchema.parse(values.feedUrl),
     categoryId: values.categoryId === '' ? null : Number(values.categoryId),
     nightCollection: values.nightCollection,
@@ -244,7 +265,6 @@ export function changedSourceFields(
   const same =
     fields.name === source.name &&
     fields.kind === source.kind &&
-    fields.method === source.method &&
     fields.feedUrl === source.feedUrl &&
     fields.categoryId === (source.category?.id ?? null) &&
     fields.nightCollection === source.nightCollection &&

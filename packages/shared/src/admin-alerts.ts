@@ -13,7 +13,8 @@ import {
  * (알리고 for SMS, SES for mail) and records a delivery per admin: the type, the account, the
  * channel, the result and the attempts — never the number or the address it sent to. Every alert
  * stays on the admin screen's list (`/admin/alerts`) whatever its deliveries did (M15-Q5 '모두 관리자
- * 화면 목록에도 남김'). Nothing here is a release setting: the timings are code constants (M15-D6).
+ * 화면 목록에도 남김'). One release setting decides whether anything is sent at all
+ * (`ADMIN_ALERT_OUTBOUND_SETTING`); the timings are code constants (M15-D6).
  */
 
 /** How urgent an alert is: what decides its channel (M15-Q5 '긴급 SMS·정기 이메일'). */
@@ -63,9 +64,8 @@ export const adminAlertDeliveryStatusSchema = z
 
 /**
  * Why a delivery was not sent (`not_sent` only):
- * - `channel_off`: outbound alerts are off in this deployment (ADR-0218 결정 7 — production until
- *   the owner answers the privacy question, ADMIN_ALERT_OUTBOUND_IN_PRODUCTION), or the channel's
- *   sender is not configured (알리고 without its keys).
+ * - `channel_off`: outbound alerts are switched off (`ADMIN_ALERT_OUTBOUND_SETTING` is not
+ *   `true`), or the channel's sender is not configured (알리고 without its keys).
  * - `not_admin`: the account no longer holds the admin role (or closed) when it came to sending.
  * - `no_consent`: the account's consent step does not stand when it comes to sending — a required
  *   item (the 개인정보 수집·이용 consent among them) not agreed at a version that still holds
@@ -88,22 +88,6 @@ export const adminAlertNotSentReasonSchema = z
   .enum(ADMIN_ALERT_NOT_SENT_REASONS)
   .meta({ id: 'AdminAlertNotSentReason' });
 
-/**
- * Whether a production deployment sends admin alerts by SMS and email (ADR-0218 결정 7). False
- * until the owner answers whether texting an admin's verified number through 알리고 and mailing
- * its address fit the purposes and the processing the privacy policy and the 개인정보 수집·이용
- * consent state: until then every production delivery ends `not_sent` / `channel_off` — decided
- * before any number or address is read, so none is — and the alert is on the admin list only
- * (the question: ADR-0218 결과 5).
- * On or off, a delivery is sent only to an admin whose consent step stands (`no_consent`
- * otherwise): turning this on texts and mails no admin who never agreed, or who has not agreed
- * again to a revision that asks it — so a new consent version the owner's answer brings must ask
- * again (`requiresReconsent`) for the admins' earlier agreement to stop counting (결정 7).
- * Outside production (development, the e2e stack, tests) the configured senders send — the
- * development SMS sender and Mailpit there.
- */
-export const ADMIN_ALERT_OUTBOUND_IN_PRODUCTION = false;
-
 /** The admin screen of the alerts (apps/web `/admin/alerts`): the link every alert mail carries. */
 export const ADMIN_ALERTS_PATH = '/admin/alerts';
 
@@ -111,7 +95,7 @@ export const ADMIN_ALERTS_PATH = '/admin/alerts';
 export const ADMIN_ALERT_GROUPS = ['generation', 'protection', 'fault', 'urgent'] as const;
 export type AdminAlertGroup = (typeof ADMIN_ALERT_GROUPS)[number];
 export const ADMIN_ALERT_GROUP_TYPES = {
-  generation: ['generation_failed', 'generation_refused'],
+  generation: ['generation_failed', 'generation_refused', 'claude_unavailable'],
   protection: ['market_maker_protection'],
   fault: ['market_maker_fault'],
   // The reconciliation watch uses this group even when no SMS is sent.

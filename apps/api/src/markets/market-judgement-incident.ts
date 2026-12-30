@@ -1,5 +1,6 @@
 import {
   judgementIncidentPayloadOf,
+  marketConflictSql,
   readMarketJudgementIncident,
   readMarketJudgementIncidentRequests,
   schema,
@@ -146,13 +147,13 @@ function logEntryOf(request: MarketJudgementIncidentRequestRead): MarketJudgemen
  * decider's nicknames among it) with the one waiting, the confirmed incident
  * (`readMarketJudgementIncident`, UNIQUE `market_id`) named by its request's requester and
  * decider with the reviewer's reason, and whether the market takes a registration (RESOLVED,
- * SETTLING or SETTLED, 144-8; a judgement version — not legacy, D4; no incident confirmed, 144-14,
+ * SETTLING or SETTLED, 144-8; no incident confirmed, 144-14,
  * or waiting) and a confirmation (SETTLED, 144-13) now; and the confirmed incident's 판정 오류
  * 보상 (#144 part 2, ADR-0166: `readAdminMarketJudgementCompensation`), null without one.
  */
 export async function readAdminMarketJudgementIncident(
   executor: Executor,
-  row: Pick<MarketRow, 'id' | 'status' | 'judgementVersion'>,
+  row: Pick<MarketRow, 'id' | 'status'>,
 ): Promise<AdminMarketJudgementIncident> {
   const requests = await readMarketJudgementIncidentRequests(executor, row.id);
   const confirmedRow = await readMarketJudgementIncident(executor, row.id);
@@ -163,7 +164,8 @@ export async function readAdminMarketJudgementIncident(
       ? undefined
       : requests.find((request) => request.id === confirmedRow.approvalId);
   if (confirmedRow !== null && approved === undefined) {
-    // The FK and migration 0080's trigger bind the row to its approved request of this market.
+    // The FK and `market_judgement_incidents_check` bind the row to its approved request of this
+    // market.
     throw new AppError('INTERNAL', {
       message: `Judgement incident ${confirmedRow.id} has no request of market ${row.id}`,
     });
@@ -171,7 +173,6 @@ export async function readAdminMarketJudgementIncident(
   return {
     registrable:
       judgementIncidentStatusRefusal(row.status, 'register') === null &&
-      row.judgementVersion !== null &&
       confirmedRow === null &&
       pending === undefined,
     confirmable: row.status === JUDGEMENT_INCIDENT_CONFIRMABLE_STATUS,
@@ -230,11 +231,13 @@ const QUEUE_KINDS = {
  * alone) — the paid result and the corrected one (an incident's as its registration froze them, a
  * compensation's from its confirmed incident and its payload), a compensation's list length and
  * total (never an account of it), and who asked and when, the oldest request first over
- * `(requested_at, id)` ascending (`approval_requests_pending_requested_at_idx`, migration 0042),
- * with the request's keyset as the cursor (as the 판정 승인 대기 queue).
+ * `(requested_at, id)` ascending (`approval_requests_pending_requested_at_idx`),
+ * with the request's keyset as the cursor (as the 판정 승인 대기 queue), each with whether
+ * `adminId`, who reads it, has a conflict on the market.
  */
 export async function listMarketJudgementIncidents(
   db: Db,
+  adminId: string,
   query: CursorQuery,
 ): Promise<Page<AdminMarketJudgementIncidentQueueItem>> {
   const { cursor, limit } = query;
@@ -252,6 +255,7 @@ export async function listMarketJudgementIncidents(
       title: markets.title,
       marketStatus: markets.status,
       incidentOriginalResult: marketJudgementIncidents.originalResult,
+      conflicted: marketConflictSql(sql`${markets.id}`, sql`${adminId}`),
     })
     .from(approvalRequests)
     // `target_id` is text: the market's id is cast, never the target (another kind's target need
@@ -292,6 +296,7 @@ export async function listMarketJudgementIncidents(
         status: row.marketStatus,
         requestedBy: actor(row.requestedBy, row.requesterNickname),
         requestedAt: row.requestedAt.toISOString(),
+        conflicted: row.conflicted,
       };
       if (row.kind === MARKET_JUDGEMENT_INCIDENT_APPROVAL_KIND) {
         const { originalResult, correctedResult } = incidentPayloadOf(row);

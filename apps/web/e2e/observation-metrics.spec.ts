@@ -44,12 +44,9 @@ import {
  * structure: 12 rows each, 진행 중 on the current week, the previous cohort week 진행 중 unless it
  * is 자료 없음 (a fresh database's previous week ended before the seed).
  *
- * #151's two tables read the visit records, collected from migration 0082 on: on a database
- * migrated to 0082 after its accounts existed (the local persistent one) the weeks up to the one
- * 0082 ran in are 자료 없음 — with zeros — until the next Monday (ADR-0167 결정 8의 7). Every check
- * of their counts therefore reads the answer's `noData` for the week first, and under 자료 없음
- * checks the row says so and skips the count (an annotation says why); on CI's fresh database
- * 0082's marker precedes the seed and nothing is cut.
+ * #151's two tables read the visit records: a week whose visits the retention has purged is 자료
+ * 없음 (ADR-0167 결정 8의 7). The suite enters no retention period (global-setup.ts), so the current
+ * week always has its visits; the rows are still drawn as the answer's `noData` says.
  */
 
 const PATH = '/api/v1/admin/observation-metrics';
@@ -92,21 +89,6 @@ function nextVisit(page: Page): Promise<Response> {
   );
 }
 
-/** Whether a visit table's week is 자료 없음 in `answer`; if so, says why the count is skipped. */
-function visitWeekCut(
-  week: { week: string; noData: boolean },
-  table: (typeof VISIT_TABLES)[number],
-): boolean {
-  if (!week.noData) return false;
-  test.info().annotations.push({
-    type: 'skip-reason',
-    description:
-      `${table} ${week.week} is 자료 없음 (visits collected from 0082 on, after this ` +
-      'database’s accounts existed — ADR-0167 결정 8의 7): its count is not compared',
-  });
-  return true;
-}
-
 test.describe('관측 지표 (#96)', () => {
   test('베타 운영 지표는 선택한 한국 날짜와 월요일 기준 주를 구분한다 (#466)', async ({
     page,
@@ -117,11 +99,16 @@ test.describe('관측 지표 (#96)', () => {
     await page.goto('/admin/observation-metrics');
     await page.getByTestId('observation-to-beta').click();
     await expect(page.getByTestId('beta-bot-fill')).toBeVisible();
-    await expect(page.getByTestId('beta-generation')).toContainText('데이터 없음');
     for (const field of [
+      'generation',
+      'generation-edits',
       'bot-expiry',
       'bot-protection',
       'bot-resume',
+      'bot-failed-trials',
+      'bot-false-alarms',
+      'safety',
+      'experience',
       'latency-cancel',
       'latency-screen',
       'latency-trade',
@@ -142,6 +129,7 @@ test.describe('관측 지표 (#96)', () => {
       'approval',
       'risk-held',
       'risk-reserved',
+      'risk-slow',
       'mismatch-assets',
       'mismatch-collateral',
       'mismatch-settlement',
@@ -248,15 +236,14 @@ test.describe('관측 지표 (#96)', () => {
       // --- 진행 중 and 자료 없음, as the answer the screen got says.
       const week = shown.firstFill[0]!.week;
       for (const table of OCCURRENCE_AND_FILL_TABLES) {
-        // The current week is in progress in every table — never 자료 없음 on a seeded database
-        // (and after 0064's deploy for 정산 후 재참여, 96-11).
+        // The current week is in progress in every table — never 자료 없음 on a seeded database.
         const row = page.getByTestId(`${ROOT}-${table}-${week}`);
         await expect(row).toHaveAttribute('data-in-progress', 'true');
         await expect(row).toHaveAttribute('data-no-data', 'false');
         await expect(row).toContainText(copy.adminObservationInProgress);
       }
       // #151's two: the flags the answer carries, recomputed with the one shared function from
-      // the answer's coverage (the collection start, the purge horizon), the 상태 cell as they say.
+      // the answer's coverage (the earliest account, the purge horizon), the 상태 cell as they say.
       const coverage = observationCoverageOf(shown);
       const asOf = new Date(shown.asOf);
       for (const [table, metric, rows] of [
@@ -372,7 +359,6 @@ test.describe('관측 지표 (#96)', () => {
     const empty: AdminObservationMetrics = {
       asOf: asOf.toISOString(),
       dataStart: null,
-      visitsSince: null,
       visitsPurgedThrough: null,
       firstFill: weeks.map(({ week }) => ({ week, ...flags, accounts: 0, filled: 0 })),
       afterSettlement: weeks.map(({ week }) => ({ week, ...flags, pairs: 0, returned: 0 })),
@@ -449,7 +435,7 @@ test.describe('관측 지표 (#96)', () => {
       const judged = await metricsOf(admin);
       const current = judged.resultView[0]!;
       const sameWeek = current.week === before.resultView[0]!.week;
-      if (sameWeek && !visitWeekCut(current, 'result-view')) {
+      if (sameWeek) {
         // The two members' sides, among whatever other workers added.
         expect(current.pairs).toBeGreaterThanOrEqual(before.resultView[0]!.pairs + 2);
       }
@@ -468,7 +454,7 @@ test.describe('관측 지표 (#96)', () => {
 
       const viewed = await metricsOf(admin);
       const viewedRow = viewed.resultView[0]!;
-      if (viewedRow.week === current.week && !visitWeekCut(viewedRow, 'result-view')) {
+      if (viewedRow.week === current.week) {
         expect(viewedRow.viewed).toBeGreaterThanOrEqual(current.viewed + 1);
       }
 
@@ -484,10 +470,7 @@ test.describe('관측 지표 (#96)', () => {
       expect((await watcherVisit).status()).toBe(204);
       const watched = await metricsOf(admin);
       const watchedRow = watched.revisit[0]!;
-      if (
-        watchedRow.week === beforeWatch.revisit[0]!.week &&
-        !visitWeekCut(watchedRow, 'revisit')
-      ) {
+      if (watchedRow.week === beforeWatch.revisit[0]!.week) {
         expect(watchedRow.pairs).toBeGreaterThanOrEqual(beforeWatch.revisit[0]!.pairs + 1);
       }
 

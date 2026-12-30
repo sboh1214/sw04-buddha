@@ -183,7 +183,7 @@ describe.skipIf(!hasTestInfra)('온보딩 /api/v1/me (integration, #58)', () => 
 
   /**
    * The release setting `grant.start_coin`, written with its change record (the DB factory: the
-   * API's two-admin path for it is `release-settings` suites', #331).
+   * API's path for it is `release-settings` suites', #331).
    */
   async function setAmount(value: number) {
     await setReleaseSetting(t.db, {
@@ -227,11 +227,6 @@ describe.skipIf(!hasTestInfra)('온보딩 /api/v1/me (integration, #58)', () => 
       .update(schema.profiles)
       .set({ nicknameConfirmedAt: sql`now() - ${ago}::interval` })
       .where(eq(schema.profiles.userId, userId));
-  }
-
-  /** Sets a nickname straight in the table, as an account could have before #58's rules. */
-  async function setStoredNickname(userId: string, nickname: string) {
-    await t.db.update(schema.profiles).set({ nickname }).where(eq(schema.profiles.userId, userId));
   }
 
   // ---- the consent step ---------------------------------------------------------------------
@@ -691,45 +686,9 @@ describe.skipIf(!hasTestInfra)('온보딩 /api/v1/me (integration, #58)', () => 
       expect(me.startGrant).toBeNull();
     });
 
-    it('holds every nickname kept from before #58 to the rules, an admin’s too, but the auto one', async () => {
-      // Before #58 MY 설정 held a nickname to the format only, so an account may still have one
-      // the rules now refuse. Confirmed as it is in the nickname step, it meets them (ADR-0072
-      // 7-25), and the step is not done.
+    it('takes look-alikes of the reserved words: reports take care of impersonation (2차 7)', async () => {
       await atNicknameStep();
-      for (const [kept, reason] of [
-        ['buddha_official', 'reserved_word'],
-        ['운_영_자', 'reserved_word'],
-        ['user_kim', 'auto_prefix'],
-      ] as const) {
-        await setStoredNickname(user.id, kept);
-        expect(nicknameRefusal(await setNickname(user, kept)), kept).toEqual({ reason });
-      }
-      expect((await getMe(user)).onboarding.nickname).toBe(false);
-      expect(await t.db.select().from(schema.startGrants)).toEqual([]);
-      // Another nickname of its choosing sets it.
-      expect(meOf(await setNickname(user, '새닉네임')).onboarding.nickname).toBe(true);
-      // An ordinary nickname kept from before (the older auto prefix included) is confirmed as it is.
-      const older = await signUpTestUser(t);
-      await atNicknameStep(older);
-      await setStoredNickname(older.id, '예측가_A7K2');
-      expect(meOf(await setNickname(older, '예측가_A7K2')).profile.nickname).toBe('예측가_A7K2');
-      // An admin's is held to them too — the seed's 관리자 (오너 결정 2026-10-19 (2차) 2): refused,
-      // and the admin picks another.
-      const admin = await signUpTestUser(t);
-      await atNicknameStep(admin);
-      await t.db
-        .update(schema.profiles)
-        .set({ nickname: '관리자', role: 'admin' })
-        .where(eq(schema.profiles.userId, admin.id));
-      expect(nicknameRefusal(await setNickname(admin, '관리자'))).toEqual({
-        reason: 'reserved_word',
-      });
-      expect((await getMe(admin)).onboarding.nickname).toBe(false);
-      expect(meOf(await setNickname(admin, '시장지기')).profile.nickname).toBe('시장지기');
-      // Look-alikes are not refused: reports take care of impersonation (2차 7).
-      const lookAlike = await signUpTestUser(t);
-      await atNicknameStep(lookAlike);
-      expect(meOf(await setNickname(lookAlike, 'adm1n')).profile.nickname).toBe('adm1n');
+      expect(meOf(await setNickname(user, 'adm1n')).profile.nickname).toBe('adm1n');
     });
 
     it('refuses a body naming another account, writing nothing and granting nothing', async () => {

@@ -27,12 +27,12 @@ export function remainingQty(order: Pick<Order, 'qty' | 'filledQty'>): number | 
 }
 
 /**
- * The ordering an order row can be compared by (ADR-0141 결정 8): `orders_keep_record` (0062) keeps
+ * The ordering an order row can be compared by (ADR-0141 결정 8): `orders_keep_record` keeps
  * an ended row as it is, never lowers `filled_qty` and only moves a status forward, so an ended
  * order outranks every live reading and a live one ranks by what filled. `Order` has no version
  * and `updated_at` is not kept monotone, so this is the whole key.
  */
-export function orderRank(order: Pick<Order, 'status' | 'filledQty'>): number {
+function orderRank(order: Pick<Order, 'status' | 'filledQty'>): number {
   return isLiveOrder(order) ? order.filledQty : Number.POSITIVE_INFINITY;
 }
 

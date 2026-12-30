@@ -49,7 +49,6 @@ describe.skipIf(!hasTestInfra)('market interests and decision eligibility (#143)
     first = await member(true);
     second = await member(true);
     third = await member(true);
-    // The DB factory: the API's two-admin path for it is the release-settings suites' (#331).
     await setReleaseSetting(t.db, {
       adminId: first.id,
       key: 'market.dispute_window',
@@ -202,7 +201,7 @@ describe.skipIf(!hasTestInfra)('market interests and decision eligibility (#143)
     expect((await requests(market.id))[0]?.status).toBe('pending');
   });
 
-  it('uses historical fills and declarations to exclude registrants, approvers and all alternative deciders', async () => {
+  it('uses historical fills and declarations to exclude registrants and approvers, while one admin with no interest judges alone', async () => {
     const market = await closed();
     await t.db
       .update(schema.profiles)
@@ -226,26 +225,61 @@ describe.skipIf(!hasTestInfra)('market interests and decision eligibility (#143)
     expect(forbidden.statusCode, forbidden.body).toBe(403);
     expect(forbidden.body).toContain('market_conflict');
     await declare(market.id, second);
-    const noDecider = await post(`${url(market.id)}/judgements`, first, registration());
-    expect(noDecider.statusCode, noDecider.body).toBe(409);
-    expect(noDecider.body).toContain('no_decider');
-    const pending = await createJudgementRequest(t.db, { marketId: market.id, by: first.id });
-    for (const who of [second, third]) {
-      const response = await post(`${url(market.id)}/judgements/${pending.id}/approve`, who, {
-        noConflictConfirmed: true,
-        reason: '확인',
-        eventDeadlineConfirmed: true,
+    const registered = await post(`${url(market.id)}/judgements`, first, registration());
+    expect(registered.statusCode, registered.body).toBe(200);
+    const [pending] = await requests(market.id);
+    // The queue tells each admin whether they may judge the market.
+    for (const [who, conflicted] of [
+      [first, false],
+      [second, true],
+      [third, true],
+    ] as const) {
+      const queue = await t.app.inject({
+        method: 'GET',
+        url: '/api/v1/admin/market-judgements',
+        headers: { cookie: who.cookie },
       });
+      expect(queue.json<{ data: unknown[] }>().data).toEqual([
+        expect.objectContaining({ requestId: pending!.id, conflicted }),
+      ]);
+    }
+    const approval = {
+      noConflictConfirmed: true,
+      reason: '확인',
+      eventDeadlineConfirmed: true,
+    };
+    for (const who of [second, third]) {
+      const response = await post(
+        `${url(market.id)}/judgements/${pending!.id}/approve`,
+        who,
+        approval,
+      );
       expect(response.statusCode, response.body).toBe(403);
+      expect(response.body).toContain('market_conflict');
     }
     // Rejection remains available for cleaning up a request despite a declared interest.
     expect(
       (
-        await post(`${url(market.id)}/judgements/${pending.id}/reject`, second, {
+        await post(`${url(market.id)}/judgements/${pending!.id}/reject`, second, {
           reason: '다른 등록으로 정리',
         })
       ).statusCode,
     ).toBe(200);
+    // The one admin with no interest registers again and approves it.
+    expect((await post(`${url(market.id)}/judgements`, first, registration())).statusCode).toBe(
+      200,
+    );
+    const again = (await requests(market.id)).find((row) => row.status === 'pending')!;
+    const approved = await post(
+      `${url(market.id)}/judgements/${again.id}/approve`,
+      first,
+      approval,
+    );
+    expect(approved.statusCode, approved.body).toBe(200);
+    expect(approved.json<{ data: AdminMarket }>().data).toMatchObject({
+      status: 'provisional',
+      judgement: { current: { registeredBy: { id: first.id }, approvedBy: { id: first.id } } },
+    });
   });
 
   it('retracts its own pending first judgement atomically and never reverses an approved result', async () => {

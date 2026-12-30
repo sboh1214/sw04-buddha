@@ -13,13 +13,13 @@ import { ADMIN_MARKET_KEY, MARKETS_KEY, MARKET_KEY, WATCHLIST_PAGES_KEY } from '
 import { HOME_THEMES_KEY, THEMES_KEY } from '@/lib/themes';
 
 /**
- * 주제 (#81, ADR-0088) for admins — 주제 on their screens since #409: the list, one theme with its
- * notices, its markets, and the recommended order (ADR-0230). Every key is under the private
- * `['admin']` root, so nothing here is ever dehydrated into a page.
+ * 주제 (#81, ADR-0088) for admins: the list, one theme with its notices, its markets, and the
+ * recommended order (ADR-0230). Every key is under the private `['admin']` root, so nothing here is
+ * ever dehydrated into a page.
  */
 
 export const ADMIN_THEMES_KEY = ['admin', 'themes'] as const;
-export const ADMIN_THEME_KEY = ['admin', 'theme'] as const;
+const ADMIN_THEME_KEY = ['admin', 'theme'] as const;
 export const ADMIN_THEME_MARKETS_KEY = ['admin', 'theme-markets'] as const;
 export const ADMIN_FEATURED_THEMES_KEY = ['admin', 'featured-themes'] as const;
 

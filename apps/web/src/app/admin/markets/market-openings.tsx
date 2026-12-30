@@ -85,8 +85,7 @@ function OpeningRow({ row }: { row: Row }) {
         </NextLink>
       </Link>
       <Text fontSize="sm" color="fg.muted">
-        {copy.marketScheduledOpenAt}{' '}
-        {scheduledOpenAt ? formatKst(scheduledOpenAt) : copy.adminOpeningNoSchedule}
+        {copy.marketScheduledOpenAt} {formatKst(scheduledOpenAt)}
         {' · '}
         {copy.adminMarketCloseAtShort} {formatKst(closeAt)}
       </Text>
@@ -269,7 +268,7 @@ export function MarketOpenings({
     <Card.Root data-testid="admin-market-openings">
       <Card.Body gap="3" minW="0">
         <HStack flexWrap="wrap" justify="space-between">
-          <Heading as="h3" size="md">
+          <Heading as="h4" size="md">
             {copy.adminMarketOpenings}
           </Heading>
           <Button

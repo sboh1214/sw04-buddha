@@ -24,7 +24,7 @@ export const publicMarketJudgementSchema = z
     voidReason: z.string().nullable(),
     evidence: judgementEvidenceSchema,
     description: z.string(),
-    ruleVersion: ruleVersionNumberSchema.nullable(),
+    ruleVersion: ruleVersionNumberSchema,
     publishedAt: z.iso.datetime(),
     disputeDeadline: z.iso.datetime(),
     correctionReason: z.string().nullable(),
@@ -34,11 +34,10 @@ export type PublicMarketJudgement = z.infer<typeof publicMarketJudgementSchema>;
 
 export const publicMarketPauseSchema = z
   .object({
-    notices: z.array(marketPauseNoticeSchema).optional(),
+    notices: z.array(marketPauseNoticeSchema),
     tradeCheck: z.literal(true).optional(),
     reason: marketPauseReasonSchema,
-    /** Legacy notes were collected as private and have no public acknowledgement. */
-    note: z.string().nullable(),
+    note: z.string(),
     resultPublishedAt: z.iso.datetime().nullable(),
     pausedAt: z.iso.datetime(),
     reviewResult: marketPauseReviewResultSchema.nullable(),
@@ -121,7 +120,7 @@ export type PublicMarketDisputes = z.infer<typeof publicMarketDisputesSchema>;
 
 export const marketJudgingRecordSchema = z
   .object({
-    /** Only approved versions, newest first. A legacy result has no invented version. */
+    /** Only approved versions, newest first. */
     versions: z.array(publicMarketJudgementSchema),
     pauses: z.array(publicMarketPauseSchema),
     delays: z.array(publicMarketJudgementDelaySchema),

@@ -45,9 +45,10 @@ const ready: OpenItemsInput = {
   priceProtectionTicks: 5,
   liquidityVersion: 1,
   assignedAdminId: 'admin-1',
-  legacyOpenItems: false,
+  seedDraftExempt: false,
 };
 const NOW = Date.parse('2026-11-10T00:00:00.000Z');
+const ARTICLE = 'https://news.example.org/economy/1';
 
 /** The failing checks of `input` at `now`, each with its details. */
 const failed = (input: OpenItemsInput, now = NOW) =>
@@ -70,6 +71,7 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
       'titleComparison',
       'exceptionCases',
       'backgroundSentences',
+      'sourceIsEvidence',
       'sourceUnreachable',
       'evidenceTimeMissing',
       'similarMarkets',
@@ -140,12 +142,12 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
     expect(failed({ ...ready, title: ' ', delayHandling: '', tagCount: 0 })).toEqual({
       requiredItems: ['title', 'delayHandling', 'tags'],
     });
-    // M15-D40: a market held to the older list is asked none of the items added since.
-    const legacy = { ...ready, yesExplanation: '', judgementAsOf: '', assignedAdminId: null };
-    expect(failed(legacy)).toEqual({
+    // M15-D40: a seed draft is asked none of the three items it is exempt from.
+    const without = { ...ready, yesExplanation: '', judgementAsOf: '', assignedAdminId: null };
+    expect(failed(without)).toEqual({
       requiredItems: ['yesExplanation', 'judgementAsOf', 'assignedAdmin'],
     });
-    expect(failed({ ...legacy, legacyOpenItems: true })).toEqual({});
+    expect(failed({ ...without, seedDraftExempt: true })).toEqual({});
   });
 
   it('refuses a close after the scheduled judgement as a time-order error (AC 1)', () => {
@@ -283,6 +285,25 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
     expect(failed({ ...ready, description: '' })).toEqual({ requiredItems: ['description'] });
   });
 
+  it('warns when the judgement would read an article the background rests on', () => {
+    const evidence = { ...ready, backgroundLinks: ['https://www.example.org/', ARTICLE] };
+    for (const url of [ARTICLE, `${ARTICLE}/`, ARTICLE.replace('news.', 'NEWS.') + '#top']) {
+      const read = { ...evidence, primarySource: { name: '통신사', url } };
+      expect(failed(read), url).toEqual({ sourceIsEvidence: ['primarySource'] });
+      expect(validationResult(validateMarket(read, NOW))).toBe('warnings');
+    }
+    // The body's own page beside the article is what the question should read.
+    expect(failed(evidence)).toEqual({});
+    expect(
+      failed({ ...evidence, primarySource: { name: '통신사', url: `${ARTICLE}?page=2` } }),
+    ).toEqual({});
+    // Without an address the missing source is named once, as an error.
+    expect(Object.keys(failed({ ...evidence, primarySource: null }))).toEqual([
+      'requiredItems',
+      'sourceUrl',
+    ]);
+  });
+
   it('adds server findings as warnings in check order and snapshots their details (#437)', () => {
     const extra = {
       similarMarkets: ['c7d05ffe-68d8-407a-a70a-09501cec3056'],
@@ -299,7 +320,7 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
       ['similarMarkets', extra.similarMarkets],
     ]);
     expect(warnings[0]?.details).not.toBe(extra.sourceUnreachable);
-    const partial = validateMarket({ ...ready, legacyOpenItems: true }, NOW, {
+    const partial = validateMarket({ ...ready, seedDraftExempt: true }, NOW, {
       evidenceTimeMissing: ['0'],
       similarMarkets: [],
     });

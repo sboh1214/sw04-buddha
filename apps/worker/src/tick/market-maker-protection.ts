@@ -21,7 +21,7 @@ export function marketMakerSignalCheck(
     name: `market-maker-${signal}`,
     async run({ markets, now, db }) {
       const active = markets
-        .filter((market) => market.m15Rules && market.status === 'open' && market.closeAt > now)
+        .filter((market) => market.status === 'open' && market.closeAt > now)
         .map((market) => market.id);
       if (active.length === 0) return;
       const candidates = await find(db, active, now);

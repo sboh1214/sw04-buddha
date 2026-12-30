@@ -2318,12 +2318,12 @@ test.describe('탭의 세션이 먼저 다른 회원을 말하는 글쓰기·수
   // The forward order: another window signs in as B and this tab reads its session again, so the
   // session names B first and SessionCacheGuard's reset empties `['me']` — `WriteGate` puts its
   // placeholder in place of A's form in that very render, then `GET /me` answers as B and B's own
-  // form is drawn. Before this, A's text went with the reset. Now A's form, going, hears from the
-  // guard that the session names B, and keeps what A typed in this tab as A's draft for the hour, as
-  // when `['me']` turns first (17:21 답 3): B's form reads none of it, nothing is sent as B, and A,
-  // with the session back, takes it back with the restore notice — also when `GET /me` names A
-  // again before the session does, and the session's reset then takes away the form just drawn for
-  // A with that text in it (8-36). A link's leave keeps nothing, as ever (ADR-0073).
+  // form is drawn. A's form, going, hears from the guard that the session names B, and keeps what A
+  // typed in this tab as A's draft for the hour, as when `['me']` turns first (17:21 답 3): B's form
+  // reads none of it, nothing is sent as B, and A, with the session back, takes it back with the
+  // restore notice — also when `GET /me` names A again before the session does, and the session's
+  // reset then takes away the form just drawn for A with that text in it (8-36). A link's leave
+  // keeps nothing, as ever (ADR-0073).
 
   test('글쓰기에서 앞 계정이 쓰던 글은 세션이 다른 회원으로 바뀌면 빈 양식으로 다시 그려지고 아무것도 보내지 않으며, 앞 계정의 것으로 두었다가 세션이 돌아오면 되살리고, 링크로 떠나는 것은 그대로 묻고 아무것도 두지 않는다', async ({
     admin,

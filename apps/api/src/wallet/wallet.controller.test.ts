@@ -12,6 +12,7 @@ import {
   fundMarketMakerFunds,
   ledgerOf as accountLedgerOf,
   mintTestPairs,
+  moveMarketToConfirmed,
   withLedgerGuardsOff,
 } from '@buddha/db/test';
 import {
@@ -272,15 +273,14 @@ describe.skipIf(!hasTestInfra)('wallet (integration)', () => {
   });
 
   it('refuses an account with no balance row before the provider runs (404, no field)', async () => {
-    // The "user" trigger creates the row at sign-up, and since migration 0060 buddha_app may not
-    // delete it (#116): only a broken database (an owner's hand, a restored dump) lacks it, and
-    // ledger.audit reports such an account as `balanceMissing` — the test breaks it the one way
-    // a test may (`withLedgerGuardsOff`). This 404 is not the catalogue's fault, so it must
-    // not carry the `packageId` detail that makes the web refetch the cards and call the
-    // package unavailable; the card the user clicked is still on sale. And it has to come
-    // before the reservation and the provider: found out afterwards, the account would have
-    // been charged with nothing credited, and the web — which spends its key on a 4xx — would
-    // charge it again on every click.
+    // The "user" trigger creates the row at sign-up, and buddha_app may not delete it (#116): only
+    // a broken database (an owner's hand, a restored dump) lacks it, and ledger.audit reports such
+    // an account as `balanceMissing` — the test breaks it the one way a test may
+    // (`withLedgerGuardsOff`). This 404 is not the catalogue's fault, so it must not carry the
+    // `packageId` detail that makes the web refetch the cards and call the package unavailable; the
+    // card the user clicked is still on sale. And it has to come before the reservation and the
+    // provider: found out afterwards, the account would have been charged with nothing credited,
+    // and the web — which spends its key on a 4xx — would charge it again on every click.
     await deleteBalanceRow(user.id);
     const provider = t.app.get<PaymentProvider>(PAYMENT_PROVIDER);
     const spy = vi.spyOn(provider, 'charge');
@@ -553,7 +553,7 @@ describe.skipIf(!hasTestInfra)('wallet (integration)', () => {
 
   it('answers 500 and keeps the reservation when the balance row vanishes mid-charge', async () => {
     // The row was checked before the provider ran, so losing it between the check and the
-    // credit (a broken database since migration 0060, as in the previous case) is not a client
+    // credit (a broken database, as in the previous case) is not a client
     // error. A 500 is what makes the web keep its
     // key (a 4xx would spend it and the next click would charge again), and the `pending`
     // reservation is the only record that the provider accepted. The same key then answers
@@ -620,8 +620,8 @@ describe.skipIf(!hasTestInfra)('wallet (integration)', () => {
     await charge(pack);
     const other = await signUpTestUser(t);
     const market = await createMarket(t.db);
-    // The fill it pays for (#119: a TRADE_FILL names its fill row, migration 0062): the caller's
-    // buy of 617 YES at 2 from the other's resting sell.
+    // The fill it pays for (#119: a TRADE_FILL names its fill row, `ledger_entries_fill_binding`):
+    // the caller's buy of 617 YES at 2 from the other's resting sell.
     const { fill: trade } = await createFillRecord(t.db, {
       marketId: market.id,
       incomingOwnerId: user.id,
@@ -920,10 +920,7 @@ describe.skipIf(!hasTestInfra)('wallet (integration)', () => {
           yesPriceCoin: 40,
         }),
       );
-      await t.db
-        .update(schema.markets)
-        .set({ status: 'settling', resolvedResult: 'YES' })
-        .where(eq(schema.markets.id, settled.id));
+      await moveMarketToConfirmed(t.db, settled.id);
       await t.db.transaction((tx) => settleMarketPositions(tx, settled.id));
 
       // Read with no filter: one row per ledger row, without a 500 though the references are

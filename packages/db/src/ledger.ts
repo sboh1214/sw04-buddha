@@ -20,12 +20,13 @@ import { clockTimestamp } from './tx-helpers.js';
  * event. Every writer of Coin — the start grant, the re-grant (#74), the closure, the kept payment
  * and coupon paths, the settlement payout, and #118's pair mints, #119's fills, #93's corrections,
  * #129's treasury — calls `recordLedgerEntry` in its own transaction, except #93's approved SQL
- * function (migration 0065), which alone closes a gap with an immutable approval/evidence record
- * and, unless restoring actual Coin, its precisely bound ledger transfer. Nothing else inserts a ledger entry or
- * changes a balance's total (ledger-writes.test.ts; the database checks it at every UPDATE and at
- * COMMIT, migration 0060). The order locks are here too (#118, ADR-0110): `lockCoin` and
- * `releaseCoin` move Coin between available and locked of one account, which is no event and
- * leaves the total and `ledger_coin` as they are (ADR-0107 결정 2 #73 1항 주문 잠금).
+ * function (`apply_reconciliation_correction`), which alone closes a gap with an immutable
+ * approval/evidence record and, unless restoring actual Coin, its precisely bound ledger transfer.
+ * Nothing else inserts a ledger entry or changes a balance's total (ledger-writes.test.ts; the
+ * database checks it at every UPDATE and at COMMIT, `ledger_balances_agree`). The order locks are
+ * here too (#118, ADR-0110): `lockCoin` and `releaseCoin` move Coin between available and locked of
+ * one account, which is no event and leaves the total and `ledger_coin` as they are (ADR-0107 결정 2
+ * #73 1항 주문 잠금).
  *
  * Lock order, which every caller keeps so two writers never wait on each other in a circle:
  * `lockMarket` (a market's writers) → the source's own rows (the 본인확인 record and the grant, a
@@ -102,10 +103,10 @@ export async function findLedgerAccount(
 
 /**
  * The ledger account `ref` names, made when it is the treasury, a collateral or a 마켓메이커 자금
- * that no event named yet (its balance row at 0 comes with it, migration 0060). A person's own is
- * made with the account and never here: `account_missing` when there is none. Race-safe with no
- * lock: the partial unique indexes make a second maker insert nothing and read the first's row
- * once it commits.
+ * that no event named yet (its balance row at 0 comes with it, `ledger_accounts_open_balance`). A
+ * person's own is made with the account and never here: `account_missing` when there is none.
+ * Race-safe with no lock: the partial unique indexes make a second maker insert nothing and read
+ * the first's row once it commits.
  */
 export async function ensureLedgerAccount(
   tx: Tx,
@@ -217,7 +218,8 @@ export function ledgerEntryForAccount(
 export const ledgerKeys = {
   /** START_GRANT: the grant (`start_grants.id`). */
   startGrant: (grantId: string) => grantId,
-  /** REGRANT: the re-grant (`regrants.id`, #74) — one entry per row, migration 0077 checks it. */
+  /** REGRANT: the re-grant (`regrants.id`, #74) — one entry per row, `regrants_own_entry` checks
+   * it. */
   regrant: (regrantId: string) => regrantId,
   /** CLOSURE_FORFEIT: the closed account itself — one per account. */
   closure: (userId: string) => userId,
@@ -231,14 +233,10 @@ export const ledgerKeys = {
   paymentCancelReversal: (cancelEntryId: number) => String(cancelEntryId),
   /**
    * SETTLEMENT_PAYOUT: the settlement key (market, judgement version, holder, outcome) — a
-   * final judgement's version pays once (#126); NULL uses the pre-version `legacy` key.
+   * final judgement's version pays once (#126).
    */
-  settlement: (
-    marketId: string,
-    judgementVersion: number | null,
-    holderId: string,
-    outcome: Outcome,
-  ) => `${marketId}:${judgementVersion ?? 'legacy'}:${holderId}:${outcome}`,
+  settlement: (marketId: string, judgementVersion: number, holderId: string, outcome: Outcome) =>
+    `${marketId}:${judgementVersion}:${holderId}:${outcome}`,
   /** TRADE_FILL: the fill. */
   fill: (fillId: string) => fillId,
   /** PAIR_MINT_COLLATERAL: the fill that minted the pair, by the buyer's side (two buyers). */
@@ -310,7 +308,8 @@ export type RecordLedgerEntryResult =
  *    #73 10항). One whose `ledger_coin` itself left its ledger takes none: the database refuses
  *    the event until the owner resets the copy (ADR-0109 결과 5).
  * The database re-checks the pair, the market and the chain at INSERT, the difference at every
- * UPDATE, and the ledger totals and the closed accounts at COMMIT (migration 0060). Throws
+ * UPDATE, and the ledger totals and the closed accounts at COMMIT (`ledger_entries_check`,
+ * `balances_keep_ledger_gap`, `ledger_balances_agree`, `ledger_entries_closed_account`). Throws
  * `LedgerEntryError` with the reasons above.
  */
 export async function recordLedgerEntry(
@@ -452,15 +451,14 @@ function assertLockAmount(action: string, amountCoin: bigint): void {
  * 주문 잠금 (#118, ADR-0110; ADR-0107 결정 2 #73 1항): moves `amountCoin` from available to locked
  * of one ledger account — a person's own, or a market's 마켓메이커 자금 for the 운영 마켓메이커 (#73
  * 11항) — in the caller's transaction. Any positive amount: a quantity buy's limit × qty, or a
- * Coin-amount buy's whole budget (#177 3항). No event: the total and `ledger_coin` stay, so 0060's
- * `balances_keep_ledger_gap` passes; the order row is the evidence (#93 sums
- * `orderRemainingLock`). The row is locked first (`lockLedgerAccounts`, a no-op when the caller
- * holds it), so two locks of one account from two markets wait on each other and the second sees
- * what the first left (N01 §9; the CHECK `available_coin >= 0` backs it).
- * `insufficient_coin`, nothing written, unless available holds the amount AND so does the
- * ledger's part not locked yet (`ledger_coin − locked_coin`): Coin a gap added to the buckets is
- * not the ledger's to lock, and so every later payment out of the lock can be paid. `refused` for
- * an amount below 1. `at` as `recordLedgerEntry`'s.
+ * Coin-amount buy's whole budget (#177 3항). No event: the total and `ledger_coin` stay, so
+ * `balances_keep_ledger_gap` passes; the order row is the evidence (#93 sums `orderRemainingLock`).
+ * The row is locked first (`lockLedgerAccounts`, a no-op when the caller holds it), so two locks of
+ * one account from two markets wait on each other and the second sees what the first left (N01 §9;
+ * the CHECK `available_coin >= 0` backs it). `insufficient_coin`, nothing written, unless available
+ * holds the amount AND so does the ledger's part not locked yet (`ledger_coin − locked_coin`): Coin
+ * a gap added to the buckets is not the ledger's to lock, and so every later payment out of the
+ * lock can be paid. `refused` for an amount below 1. `at` as `recordLedgerEntry`'s.
  */
 export async function lockCoin(
   tx: Tx,

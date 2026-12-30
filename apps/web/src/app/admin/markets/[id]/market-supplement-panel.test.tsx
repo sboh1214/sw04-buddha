@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
 import {
-  type AdminMarket,
   type AdminRuleVersion,
   type MarketRuleContent,
   type MarketSupplementPending,
@@ -15,6 +14,7 @@ import {
   SUPPLEMENT_FORM_UNAVAILABLE_NOTE,
   SUPPLEMENT_REJECT_REASON_LABEL,
   SUPPLEMENT_STATUS_LABEL,
+  type VersionedMarket,
 } from '@/lib/market-supplement';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
 import { SupplementRejectFields } from './market-supplement-dialogs';
@@ -35,6 +35,10 @@ const AFTER_CLOSE = Date.parse('2026-11-30T00:00:00.000Z');
 const V1: MarketRuleContent = {
   title: '첫눈이 올까?',
   description: '배경',
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
   yesCondition: '관측되면 YES',
   noCondition: '아니면 NO',
   eventDeadline: '2026-11-29T14:59:00.000Z',
@@ -63,7 +67,8 @@ const v1: AdminRuleVersion = {
 };
 
 /** An OPEN market at v1, nothing waiting. */
-const open: AdminMarket = {
+const open: VersionedMarket = {
+  disputeWindowMinutes: null,
   representativeTheme: null,
   series: null,
   id: '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
@@ -101,7 +106,7 @@ const open: AdminMarket = {
   openReadiness: { hold: null, knownResultHold: null, warnings: [] },
   review: {
     pending: null,
-    contentVersion: { version: 1, changedItems: [], by: null, at: null },
+    contentVersion: { version: 1, changedItems: [], by: null, at: '2026-10-01T00:00:00.000Z' },
     createdBy: { id: 'creator', nickname: '만든이' },
     editors: [],
     sameCondition: [],
@@ -120,8 +125,7 @@ const open: AdminMarket = {
   },
   ruleVersions: [v1],
   supplement: { pending: null, log: [] },
-  pause: { history: [], pending: null, log: [] },
-  cancel: { pending: null, log: [] },
+  pause: { history: [] },
   // Not judged (#152): no judgement, none waiting, the dispute window decided.
   judgementVersion: null,
   disputeDeadline: null,
@@ -152,7 +156,7 @@ const pending: MarketSupplementPending = {
 };
 
 /** The market with `pending` waiting, as the log lists it too. */
-const waiting: AdminMarket = {
+const waiting: VersionedMarket = {
   ...open,
   supplement: {
     pending,
@@ -172,7 +176,7 @@ const waiting: AdminMarket = {
 };
 
 const draw = (
-  market: AdminMarket,
+  market: VersionedMarket,
   operatorId: string | undefined,
   readAt = BEFORE_CLOSE,
   requestForm: ReactNode = null,
@@ -220,7 +224,6 @@ describe('SupplementPanelBody', () => {
   });
 
   it.each([
-    ['none', { ...open, ruleVersion: null, ruleVersions: [] }, BEFORE_CLOSE],
     ['closed', open, AFTER_CLOSE],
     ['status', { ...open, status: 'closed' as const }, BEFORE_CLOSE],
   ])('says why there is no 보충 요청: %s', (reason, market, readAt) => {
@@ -229,7 +232,7 @@ describe('SupplementPanelBody', () => {
     expect(byTestId(html, 'market-supplement-unavailable')?.attributes['data-reason']).toBe(reason);
   });
 
-  it('shows the waiting request whole to another admin, with 승인 and 반려', () => {
+  it('shows the waiting request whole, with 승인 and 반려', () => {
     const html = draw(waiting, THIRD);
     expect(byTestId(html, 'market-supplement-pending-by')?.text).toBe('요청한이');
     expect(byTestId(html, 'market-supplement-pending-at')?.text).toBe(formatKst(REQUESTED_AT));
@@ -245,19 +248,15 @@ describe('SupplementPanelBody', () => {
     expect(isOff(html, 'market-supplement-approve')).toBe(false);
     expect(isOff(html, 'market-supplement-reject')).toBe(false);
     expect(byTestId(html, 'market-supplement-retract')).toBeUndefined();
-    expect(byTestId(html, 'market-supplement-requester-note')).toBeUndefined();
     // One at a time: no second request while it waits, and nothing to say why.
     expect(byTestId(html, 'market-supplement-request')).toBeUndefined();
     expect(byTestId(html, 'market-supplement-unavailable')).toBeUndefined();
   });
 
-  it('turns 승인 and 반려 off for the requester with the note why, and offers 철회 alone', () => {
+  it('offers the requester the same 승인 and 반려, and 철회 besides', () => {
     const html = draw(waiting, REQUESTER.id);
-    expect(byTestId(html, 'market-supplement-requester-note')?.text).toContain(
-      copy.adminMarketSupplementExcludedRequester,
-    );
-    expect(isOff(html, 'market-supplement-approve')).toBe(true);
-    expect(isOff(html, 'market-supplement-reject')).toBe(true);
+    expect(isOff(html, 'market-supplement-approve')).toBe(false);
+    expect(isOff(html, 'market-supplement-reject')).toBe(false);
     expect(isOff(html, 'market-supplement-retract')).toBe(false);
     // Unknown admin: nothing is live, and no 철회 is offered to nobody.
     const unknown = draw(waiting, undefined);
@@ -286,7 +285,7 @@ describe('SupplementPanelBody', () => {
       items: ['closeAt' as const],
       changes: { closeAt: '2026-11-29T16:00:00.000Z' },
     };
-    const paused: AdminMarket = {
+    const paused: VersionedMarket = {
       ...waiting,
       status: 'paused',
       supplement: { ...waiting.supplement, pending: closeChange },
@@ -426,7 +425,7 @@ describe('MarketSupplementPanel', () => {
 
 describe('SupplementRequestForm', () => {
   const me = { id: THIRD } as Me;
-  const drawn = (market: AdminMarket, admin: Me | null = me, readAt = BEFORE_CLOSE) =>
+  const drawn = (market: VersionedMarket, admin: Me | null = me, readAt = BEFORE_CLOSE) =>
     renderWithQueries(
       <SupplementRequestForm market={market} readAt={readAt} onClose={() => {}} />,
       admin === null ? [] : [[ME_QUERY_KEY, admin]],

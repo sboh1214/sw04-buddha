@@ -99,7 +99,6 @@ export {
   correctMarketJudgement,
   currentMarketJudgement,
   dueProvisionalMarkets,
-  readMarketJudgements,
   resolveProvisionalMarket,
   setCorrectionPending,
   type ApproveMarketJudgementInput,
@@ -125,7 +124,6 @@ export {
   marketHasHumanFill,
   type CancelScheduledMarketInput,
   type CancelScheduledMarketResult,
-  type CancelScheduledSkipReason,
 } from './market-cancel.js';
 export {
   openScheduledMarket,
@@ -143,28 +141,17 @@ export {
 } from './market-known-result-hold.js';
 export {
   SEED_DRAFT_PAYLOAD,
-  SEED_SCHEDULED_PAYLOAD,
-  SEED_WITHDRAWN_PAYLOAD,
   isSeedDraftEvent,
   isSeedDraftMarket,
-  isSeedScheduledEvent,
-  isSeedScheduledMarket,
-  seedDraftContentEditedSql,
   seedDraftEventSql,
   seedDraftOpenMovedSql,
-  seedScheduledEventSql,
-  withdrawSeedScheduledMarket,
   type SeedDraftEventFields,
-  type SeedScheduledEventFields,
-  type SeedWithdrawSkipReason,
-  type WithdrawSeedScheduledMarketResult,
-} from './seed-scheduled.js';
+} from './seed-drafts.js';
 export {
   currentMarketPause,
   endMarketPause,
   endPauseAtClose,
   pauseMarket,
-  readMarketPauses,
   type EndMarketPauseInput,
   type EndMarketPauseResult,
   type EndPauseAtCloseInput,
@@ -285,12 +272,7 @@ export {
   type RecordFillStatsInput,
 } from './market-stats.js';
 export { readPublicBestAsks } from './public-best-asks.js';
-export {
-  readHoldings,
-  readMarketTradingFacts,
-  readPublicBook,
-  readPublicBookSnapshot,
-} from './order-book.js';
+export { readHoldings, readMarketTradingFacts, readPublicBookSnapshot } from './order-book.js';
 export {
   findOrderByRequest,
   orderLockFactsOf,
@@ -326,12 +308,12 @@ export {
 export {
   getReleaseSetting,
   getReleaseSettings,
+  lockReleaseSettings,
   storedReleaseSettingValue,
 } from './release-settings.js';
 export {
   applyRegrant,
   readAdminRegrantPage,
-  regrantsOf,
   regrantStatus,
   type ApplyRegrantInput,
   type ApplyRegrantOutcome,
@@ -491,10 +473,13 @@ export * from './category-selectability.js';
 export * from './market-candidates.js';
 export * from './draft-settlement.js';
 export { readSeriesCalendar, runSeriesSchedule } from './series-schedule.js';
+export { matchesDuty, readDutyEvents, servesDuty, type DutyEvents } from './calendar-duty.js';
+export { claimClaudeRetry, claudeCallsStopped, settleClaudeOutage } from './claude-outages.js';
 export {
   loadSeriesPlanInput,
   recordSeriesPlanInputs,
   saveSeriesIdeas,
+  weeklyPlanReplaced,
 } from './series-plan-input.js';
 export { activeMarketRecommendationSql } from './market-recommendations.js';
 export * from './beta-activity.js';

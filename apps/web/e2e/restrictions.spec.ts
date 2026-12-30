@@ -10,7 +10,7 @@ import {
   freshEmail,
   freshTag,
   meOf,
-  secondAdminAccount,
+  otherAdminAccount,
   signIn,
   signUp,
   test,
@@ -482,7 +482,8 @@ test.describe('작성 제한', () => {
 
   test('신고된 글의 운영 화면에서 그 작성자에게 무기한 작성 제한을 걸면 그 글의 신고가 조치함으로 닫히고, 회원은 무기한의 띠와 거절을 보며 소개는 비울 수 있고, 운영자가 감경하면 회원은 앞당긴 끝나는 때와 감경됨·원래 끝나는 때(무기한)를 본다', async ({
     admin,
-    secondAdmin,
+    // The post's reporter: an admin reports as anyone does (#45-10).
+    otherAdmin,
     page,
     browser,
   }) => {
@@ -496,9 +497,8 @@ test.describe('작성 제한', () => {
       data: { bio: `제한 전 소개 ${tag}`, expectedAccountId: member.id },
     });
     expect(bio.status(), await bio.text()).toBe(200);
-    // Reported by the second operator (an operator reports as anyone does, #45-10).
-    const reporter = await meOf(secondAdmin);
-    const report = await secondAdmin.post(`/api/v1/posts/${postId}/reports`, {
+    const reporter = await meOf(otherAdmin);
+    const report = await otherAdmin.post(`/api/v1/posts/${postId}/reports`, {
       data: { reason: 'harassment', description: null, expectedAccountId: reporter.id },
     });
     expect(report.status(), await report.text()).toBe(201);
@@ -635,21 +635,21 @@ test.describe('작성 제한', () => {
 
   test('작성 제한 중인 운영자도 공지 편집기에서 이미지를 공지의 것으로 올려 공지를 쓰고, 그 운영자의 글 이미지 올리기는 그대로 거절된다', async ({
     admin,
-    secondAdmin,
+    // The restricted one: an admin cannot restrict themselves.
+    otherAdmin,
     page,
   }) => {
     // Owner decision 2026-10-23 answer 13: a writing restriction does not block notices (#138),
     // the notice editor's image upload included — the editor says its images are a notice's
     // (`purpose=notice`, an admin's upload alone), and a post's image stays refused at the
-    // upload (answer 2), an operator's too (answer 5, ADR-0082 7-9). The first seed admin
-    // restricts the second for a day, and cancels it at the end: the seed admin is every spec's,
-    // and none of theirs writes a post or a comment as it (a notice, a report and a moderation
-    // action stay open under a restriction).
+    // upload (answer 2), an operator's too (answer 5, ADR-0082 7-9). The restriction
+    // is cancelled at the end: `otherAdmin` is every spec's, and none of theirs writes a post or a
+    // comment as it (a notice, a report and a moderation action stay open under a restriction).
     const tag = freshTag();
     const operator = await meOf(admin);
-    const second = await meOf(secondAdmin);
+    const restricted = await meOf(otherAdmin);
     const given = await admin.post(
-      `/api/v1/admin/moderation/users/${second.id}/writing-restriction`,
+      `/api/v1/admin/moderation/users/${restricted.id}/writing-restriction`,
       {
         data: { reason: 'spam', note: `공지 시험 ${tag}`, days: 1, expectedAccountId: operator.id },
       },
@@ -657,8 +657,8 @@ test.describe('작성 제한', () => {
     expect(given.status(), await given.text()).toBe(200);
     const restriction = ((await given.json()) as { data: Restriction }).data;
     try {
-      const postImage = await secondAdmin.post(
-        `/api/v1/media/images?expectedAccountId=${second.id}`,
+      const postImage = await otherAdmin.post(
+        `/api/v1/media/images?expectedAccountId=${restricted.id}`,
         { data: PNG, headers: { 'content-type': 'image/png' } },
       );
       expect(postImage.status(), await postImage.text()).toBe(403);
@@ -666,7 +666,7 @@ test.describe('작성 제한', () => {
         'RESTRICTED',
       );
 
-      await signIn(page, secondAdminAccount.email, secondAdminAccount.password);
+      await signIn(page, otherAdminAccount.email, otherAdminAccount.password);
       await page.goto('/admin/notices/new');
       const editor = page.getByTestId('post-editor-content');
       await editor.click();

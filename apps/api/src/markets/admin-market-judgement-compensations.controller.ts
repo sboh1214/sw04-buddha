@@ -35,8 +35,8 @@ import { MarketJudgementCompensationService } from './market-judgement-compensat
  * asks for its compensation — the server computes, per account, what the corrected result would
  * have paid minus what the settlement paid (YES and NO together, above 0, people's accounts only)
  * and freezes the list; the body names no account and no amount — with an internal reason and the
- * reason the compensated members read in their wallets. Another admin, neither the requester nor
- * the paid judgement's registrant nor conflicted, approves it and the same transaction pays every
+ * reason the compensated members read in their wallets. An admin with no conflict, who may be the
+ * requester, approves it and the same transaction pays every
  * listed account once (a closed account is recorded '탈퇴로 지급 못 함', a restricted one is paid);
  * or rejects it with a reason; the requester may retract it before. Nothing is taken back from
  * anyone. Each write answers the admin detail (`AdminMarket`, its
@@ -60,7 +60,7 @@ export class AdminMarketJudgementCompensationsController {
     operationId: 'adminRequestMarketJudgementCompensation',
     summary:
       'Request the compensation of a market’s confirmed judgement incident (보상 요청) for ' +
-      'another admin’s approval, with an internal reason and the reason the compensated members ' +
+      'an approval, with an internal reason and the reason the compensated members ' +
       'read: the server computes the accounts owed and their amounts from the settlement records ' +
       'and freezes them in the request. One request waits at a time, and none is taken once one ' +
       'is approved',
@@ -68,17 +68,8 @@ export class AdminMarketJudgementCompensationsController {
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names, from the body, `reason`, `userReason` or `noConflictConfirmed`;
   // FORBIDDEN `market_conflict` for an interested admin; then, in this order, `incident` 'not
-  // confirmed', `market` 'held', `compensation` 'pending' or 'paid', `recipients` 'none';
-  // APPROVAL_NOT_ALLOWED `{path: ['request'], message: 'no_decider'}` when no admin but the
-  // requester and the paid judgement's registrant could approve it.
-  @ApiErrors(
-    'UNAUTHENTICATED',
-    'FORBIDDEN',
-    'ONBOARDING_REQUIRED',
-    'NOT_FOUND',
-    'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
-  )
+  // confirmed', `market` 'held', `compensation` 'pending' or 'paid', `recipients` 'none'.
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
   adminRequestMarketJudgementCompensation(
     @CurrentUser() admin: SessionUser,
     @Param('id', { schema: uuidParamSchema }) id: string,
@@ -96,17 +87,17 @@ export class AdminMarketJudgementCompensationsController {
     operationId: 'adminApproveMarketJudgementCompensation',
     summary:
       'Approve a waiting judgement compensation request (보상 승인), with a reason, by an admin ' +
-      'who is neither its requester nor the registrant of the paid judgement and has no interest ' +
-      'in the market: every listed account is paid its amount once in the same transaction (a ' +
-      'closed account is recorded unpaid), each paid member is notified, and nothing is taken ' +
+      'with no interest in the market, its requester included: every listed account is paid its ' +
+      'amount once in the same transaction (a closed account is recorded unpaid), each paid ' +
+      'member is notified, and nothing is taken ' +
       'back from anyone. Refused whole while the market is held by the ledger reconciliation or ' +
       'any listed account’s balance record left its ledger',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names `reason` or `noConflictConfirmed` from the body, then `requestId`
-  // 'unknown'. APPROVAL_NOT_ALLOWED `retracted`, `decided`, then `requester`; VALIDATION_ERROR
-  // `decider` 'registrant'; FORBIDDEN `market_conflict` (the approver or the requester); then
-  // `market` 'held', `recipients` 'stale' or 'blocked' (the count in the message, never which).
+  // 'unknown'. APPROVAL_NOT_ALLOWED `retracted` or `decided`; FORBIDDEN `market_conflict` (the
+  // approver or the requester); then `market` 'held', `recipients` 'stale' or 'blocked' (the count
+  // in the message, never which).
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',
@@ -132,12 +123,12 @@ export class AdminMarketJudgementCompensationsController {
   @ApiOperation({
     operationId: 'adminRejectMarketJudgementCompensation',
     summary:
-      'Reject a waiting judgement compensation request (보상 반려), with a reason, by any admin ' +
-      'but its requester: nothing is paid, and another request may follow',
+      'Reject a waiting judgement compensation request (보상 반려), with a reason: ' +
+      'nothing is paid, and another request may follow',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names `reason` from the body, then `requestId` 'unknown'.
-  // APPROVAL_NOT_ALLOWED `retracted`, `decided`, then `requester`.
+  // APPROVAL_NOT_ALLOWED `retracted` or `decided`.
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',

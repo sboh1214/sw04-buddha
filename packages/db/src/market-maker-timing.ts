@@ -30,7 +30,7 @@ export interface MakerTimingRefresh {
   generation: bigint;
   bookChanged: boolean;
 }
-const markedTrading = and(eq(versions.m15Rules, true), inArray(markets.status, ['open', 'paused']));
+const trading = inArray(markets.status, ['open', 'paused']);
 const currentVersion = and(
   eq(versions.marketId, markets.id),
   eq(versions.version, markets.currentLiquidityVersion),
@@ -44,11 +44,7 @@ const currentVersion = and(
  */
 export async function lockMakerTimingMarkets(tx: Tx): Promise<LockedMakerTimingMarkets> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:bot_supply'), 1)`);
-  const rows = await tx
-    .select({ id: markets.id })
-    .from(markets)
-    .innerJoin(versions, currentVersion)
-    .where(markedTrading);
+  const rows = await tx.select({ id: markets.id }).from(markets).where(trading);
   const marketIds = rows.map(({ id }) => id);
   await lockMarkets(tx, marketIds, { batch: true });
   return { [timingLock]: tx, marketIds };
@@ -82,9 +78,8 @@ export async function reconcileMakerTimingMarkets(
       WHERE o.market_id=${markets.id} AND o.user_id=${owner} AND o.status IN ('open','partially_filled'))`,
     })
     .from(markets)
-    .innerJoin(versions, currentVersion)
     .leftJoin(runtime, eq(runtime.marketId, markets.id))
-    .where(and(markedTrading, inArray(markets.id, [...locked.marketIds])))
+    .where(and(trading, inArray(markets.id, [...locked.marketIds])))
     .orderBy(markets.id);
   const targets: string[] = [];
   const now = await clockTimestamp(tx);

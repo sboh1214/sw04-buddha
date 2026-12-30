@@ -15,8 +15,3 @@ function authOf(context: ExecutionContext): SessionData {
 export const CurrentUser = createParamDecorator(
   (_data: unknown, context: ExecutionContext): SessionUser => authOf(context).user,
 );
-
-/** The full `{ session, user }` pair. Requires SessionGuard on the route. */
-export const CurrentSession = createParamDecorator(
-  (_data: unknown, context: ExecutionContext): SessionData => authOf(context),
-);

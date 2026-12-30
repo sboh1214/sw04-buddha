@@ -3,11 +3,10 @@ import { quoteDirectionOf } from './risk.js';
 import { assertWhole } from './validate.js';
 
 /** #419. Sum unique fills in (at − window, at] with exactly one bot, grouped
- * by the incoming order's outcome and side and the bot's role. */
+ * by the member's incoming order. The bot's own orders only ever rest (Post-only). */
 export type MakerFlowGroup = {
   readonly outcome: Outcome;
   readonly side: OrderSide;
-  readonly makerIncoming: boolean;
   readonly qty: bigint;
 };
 
@@ -19,11 +18,15 @@ export function makerFlowTotals(groups: readonly MakerFlowGroup[]) {
     if (group.qty < 0n) throw new RangeError('fill quantity cannot be negative');
     // Both a transfer and a pair mint move the resting participant in the
     // opposite effective direction from the incoming participant.
-    const incomingYes = quoteDirectionOf(group) === 'yesBids';
-    net += incomingYes === group.makerIncoming ? group.qty : -group.qty;
+    net += quoteDirectionOf(group) === 'yesBids' ? -group.qty : group.qty;
     total += group.qty;
   }
   return { total, net, magnitude: net < 0n ? -net : net };
+}
+
+/** |net| ÷ total in basis points, rounded down. Zero without fills. */
+export function makerFlowBiasBp(totals: { total: bigint; magnitude: bigint }): number {
+  return totals.total === 0n ? 0 : Number((totals.magnitude * 10_000n) / totals.total);
 }
 
 /** Compare |net| / total in basis points without rounding. */

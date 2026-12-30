@@ -13,19 +13,15 @@ export const RATE_LIMIT_BUCKET = 'buddha:rateLimitBucket';
  * AC 2 proves the charge transaction with twenty concurrent charges by one account, and the
  * concurrency invariant has to stay provable without moving the shipped limit.
  *
- * ON TOP OF, not instead of. The first shape of this REPLACED the default, on the argument that
- * one limit per route keeps `X-RateLimit-*` unambiguous — which quietly removed the only
- * per-caller bound from `POST /auth/register`, whose own bucket is the RECIPIENT's inbox. A
- * caller could then mail five links each to unlimited addresses. The address bucket now runs
- * ahead of the guard, in a Fastify hook (address-limit.ts), and this one reports itself as
- * `X-RateLimit-*-route`.
+ * ON TOP OF, not instead of. Replacing the default would remove the only per-caller bound from
+ * `POST /auth/register`, whose own bucket is the RECIPIENT's inbox: a caller could mail five links
+ * each to unlimited addresses. The address bucket runs ahead of the guard, in a Fastify hook
+ * (address-limit.ts), and this one reports itself as `X-RateLimit-*-route`.
  *
  * There is no decorator to exempt a route from the address bucket, nor to move it to the other
  * address bucket: the hook sees the Fastify route it matched, not the Nest controller behind it,
  * so `Reflector` metadata is out of its reach — the two health routes it exempts and the image
  * read it counts in `mediaRead` are named in address-limit.ts itself.
- * (`@SkipThrottle()` would be inert — it names a throttler this guard no longer runs — which is
- * why the one this file used to export is gone.)
  */
 export const RateLimit = (
   bucket: Exclude<RateLimitBucket, AddressRateLimitBucket>,

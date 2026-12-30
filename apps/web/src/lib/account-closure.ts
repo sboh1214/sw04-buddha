@@ -55,10 +55,11 @@ export function isClosureConfirmed(typed: string): boolean {
 /**
  * Each refusal's sentence (CLOSURE_NOT_ALLOWED and the check's `refusals`): what keeps the closure
  * from going ahead now and when it can — the admin role until it is revoked (#57-17), contracts
- * until all are settled (#57-16), a payment or a refund until it ends (ADR-0069 decision 7), and
- * an order waiting for the recovery of a market whose trading stopped, until that recovery ends it
- * (#178, owner answer 2026-11-06 — the sentence does not name the ledger failure, an operator's
- * pause reason). Other waiting orders refuse nothing: the closure cancels them first (탈퇴).
+ * until all are sold or settled (#57-16), a payment or a refund until it ends (ADR-0069 decision
+ * 7), and an order waiting for the recovery of a market whose trading stopped, until that recovery
+ * ends it (#178, owner answer 2026-11-06 — the sentence does not name the ledger failure, an
+ * operator's pause reason). Other waiting orders refuse nothing: the closure cancels them first
+ * (탈퇴).
  */
 export const CLOSURE_REFUSAL_TEXT: Readonly<Record<AccountClosureRefusal, string>> = {
   admin: copy.closureRefusalAdmin,
@@ -67,24 +68,35 @@ export const CLOSURE_REFUSAL_TEXT: Readonly<Record<AccountClosureRefusal, string
   orders_awaiting_recovery: copy.closureRefusalOrdersAwaitingRecovery,
 };
 
+/** A refusal the screen lists; the contracts' has the way to MY's 보유 계약 under it. */
+export interface ClosureBlocker extends Refusal {
+  readonly positions: boolean;
+}
+
 /**
  * What keeps the closure from going ahead now, as the screen lists it before anything is typed:
- * the check's refusals in the order the closure asks them, then the restriction it would be
+ * the check's refusals in the order the closure asks them — the unsettled contracts' with the way
+ * to 보유 계약, where they are sold — then the restriction it would be
  * refused for (decision 4 #140 «제재 중 탈퇴» — the later-ending one of the two, its end in the
  * member's zone, and the way to 조치·신고 내역 under it). Empty when nothing does.
  */
 export function closureBlockers(
   check: AccountClosureCheck,
   formatDate: (iso: string) => string,
-): Refusal[] {
+): ClosureBlocker[] {
   const refusals = check.refusals.map((reason) => ({
     message: CLOSURE_REFUSAL_TEXT[reason],
     restricted: false,
+    positions: reason === 'unsettled_contracts',
   }));
   if (check.restriction === null) return refusals;
   return [
     ...refusals,
-    { message: restrictionSentence(check.restriction, 'closure', formatDate), restricted: true },
+    {
+      message: restrictionSentence(check.restriction, 'closure', formatDate),
+      restricted: true,
+      positions: false,
+    },
   ];
 }
 
@@ -96,7 +108,8 @@ export interface ClosureLine {
 
 /**
  * What the confirmation says the closure deletes and keeps, in its order (owner decision 2026-10-23
- * (3차) 7, ADR-0086): what goes at once (#57-18) and, right under it, that the 본인확인 record —
+ * (3차) 7, ADR-0086): what goes at once (#57-18) and, only while orders wait (`lockedCoin`), that
+ * the closure cancels them all; then that the 본인확인 record —
  * number and real name — is kept for the retention period and then deleted (ADR-0070 2차 답 1, the
  * exception to «곧바로»); what stays — posts, comments and likes, bylined '탈퇴한 사용자' (#37-16,
  * #37-17); only for an account with a market proposal still 접수 or 검토 (`pendingProposals`, #77's
@@ -109,14 +122,17 @@ export interface ClosureLine {
  * number is mentioned. Last, on every screen, that the records kept after the closure and how long
  * each is kept are in the privacy policy (owner answer 2026-12-02 '보강 + 안내 줄', ADR-0203 — the
  * same answer added 시간대, 관심 시장, 검색 기록 and 알림 to what goes at once). It goes after the
- * proposals' and the start Coin's lines so neither moves. The waiting orders the closure cancels
- * have no line (ADR-0113 12-10; the answer did not cover them).
+ * proposals' and the start Coin's lines so neither moves. A waiting sell needs contracts, which
+ * refuse the closure, so the Coin its buys lock says whether any order waits.
  */
 export function closureLines(
-  check: Pick<AccountClosureCheck, 'startGrantReceived' | 'pendingProposals'>,
+  check: Pick<AccountClosureCheck, 'startGrantReceived' | 'pendingProposals' | 'lockedCoin'>,
 ): readonly ClosureLine[] {
   return [
     { testId: 'closure-deleted', text: copy.closureDeleted },
+    ...(parseCoinAmount(check.lockedCoin) > 0n
+      ? [{ testId: 'closure-orders', text: copy.closureOrders }]
+      : []),
     { testId: 'closure-phone-records', text: copy.closurePhoneRecords },
     { testId: 'closure-kept', text: copy.closureKept },
     ...(check.pendingProposals
@@ -132,7 +148,7 @@ export function closureLines(
 /**
  * The Coin the closure forfeits, as the screen writes it ('12,000 Coin'): the available balance
  * now and the Coin its waiting orders lock — the closure cancels them first (탈퇴, #178), which
- * gives their locks back, and forfeits the whole. No line of its own says so (ADR-0113).
+ * gives their locks back, and forfeits the whole.
  */
 export function closureCoinText(
   check: Pick<AccountClosureCheck, 'availableCoin' | 'lockedCoin'>,

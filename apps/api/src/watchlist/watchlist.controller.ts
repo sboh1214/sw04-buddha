@@ -36,7 +36,7 @@ import { WatchlistService } from './watchlist.service.js';
  * `/api/v1/me/watchlist` (#89, ADR-0064): the caller's 관심 시장. Owner-only routes: the session
  * decides whose watchlist is read or written and nothing here takes another account (#37). The
  * server checks the session only, never the account's verification (ADR-0061 decision 3, #57);
- * the web's onboarding gate (ADR-0043, keyed on the verification since ADR-0070) is unchanged.
+ * the web's onboarding gate (ADR-0043, keyed on the verification, ADR-0070) covers the screens.
  * Counted like `PATCH /me`: the per-address bucket every route has, no named one — the 가격 변동
  * 알림 switch too (#146, ADR-0183).
  *

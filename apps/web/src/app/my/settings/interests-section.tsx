@@ -8,7 +8,7 @@ import { InterestChecklist } from '@/components/profile/interest-checklist';
 import { toaster } from '@/components/ui/toaster';
 import { useFormatDateTime } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
-import { useCategories } from '@/hooks/use-markets';
+import { useCategories } from '@/hooks/use-categories';
 import { useMe } from '@/hooks/use-me';
 import { useSetInterestCategories } from '@/hooks/use-onboarding';
 import { useProfileDraftTakenBack } from '@/hooks/use-profile-draft';

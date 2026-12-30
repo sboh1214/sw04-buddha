@@ -51,8 +51,8 @@ const LINK = 'https://www.bok.or.kr/press/1';
 const DESCRIPTION = '발표 원문의 수치를 잘못 읽었다.';
 
 /**
- * 판정 오류 사건 (#144 part 1, ADR-0165; 144-3, 144-4, 144-13, 144-14): migration 0080's table and
- * guards, and @buddha/db's writer, readers and `effectiveResultSql`, on the docker test profile.
+ * 판정 오류 사건 (#144 part 1, ADR-0165; 144-3, 144-4, 144-13, 144-14): the table and its guards, and
+ * @buddha/db's writer, readers and `effectiveResultSql`, on the docker test profile.
  */
 describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profile)', () => {
   let t: TestDb;
@@ -123,7 +123,6 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
     marketId: string,
     requestId: string,
     by: string,
-    paidRegisteredBy: string,
     overrides: Partial<typeof marketJudgementIncidents.$inferInsert> = {},
   ) =>
     t.db.transaction(async (tx) => {
@@ -140,11 +139,7 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
         .where(eq(approvalRequests.id, requestId))
         .returning();
       if (Object.keys(overrides).length === 0) {
-        return recordMarketJudgementIncident(tx, {
-          marketId,
-          request: approved!,
-          paidRegisteredBy,
-        });
+        return recordMarketJudgementIncident(tx, { marketId, request: approved! });
       }
       const [row] = await tx
         .insert(marketJudgementIncidents)
@@ -159,7 +154,6 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
           evidenceCollectedAt: new Date('2026-11-20T00:00:00.000Z'),
           approvalId: requestId,
           registeredBy: approved!.requestedBy,
-          paidRegisteredBy,
           confirmedBy: by,
           registeredAt: approved!.requestedAt,
           confirmedAt: at,
@@ -180,11 +174,11 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
 
   describe('the writer and the readers', () => {
     it('confirms a paid market’s incident at the decision’s instant, from its frozen request', async () => {
-      const { marketId, paidRegistrant } = await settledMarket('YES');
+      const { marketId } = await settledMarket('YES');
       const registrant = await admin();
       const reviewer = (await createUser(t.db, { role: 'admin', nickname: '검토자' })).user.id;
       const request = await register({ marketId, by: registrant });
-      const row = await confirm(marketId, request.id, reviewer, paidRegistrant);
+      const row = await confirm(marketId, request.id, reviewer);
       const [decided] = await t.db
         .select()
         .from(approvalRequests)
@@ -199,7 +193,6 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
         evidenceCollectedAt: new Date('2026-11-20T00:00:00.000Z'),
         approvalId: request.id,
         registeredBy: registrant,
-        paidRegisteredBy: paidRegistrant,
         confirmedBy: reviewer,
         registeredAt: decided!.requestedAt,
         confirmedAt: decided!.decidedAt,
@@ -299,7 +292,7 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
     });
 
     it('re-checks the confirmer and the registrant for a conflict on the market (#143)', async () => {
-      const { marketId, paidRegistrant } = await settledMarket('YES');
+      const { marketId } = await settledMarket('YES');
       const registrant = await admin();
       const reviewer = await admin();
       const request = await register({ marketId, by: registrant });
@@ -328,7 +321,7 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
           at,
         });
       });
-      await expect(confirm(marketId, request.id, reviewer, paidRegistrant)).rejects.toBeInstanceOf(
+      await expect(confirm(marketId, request.id, reviewer)).rejects.toBeInstanceOf(
         MarketConflictError,
       );
       // Rolled back whole: the request still waits and no incident exists.
@@ -343,7 +336,7 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
       const registrant = await admin();
       const reviewer = await admin();
       const request = await register({ marketId: corrected.marketId, by: registrant });
-      await confirm(corrected.marketId, request.id, reviewer, corrected.paidRegistrant);
+      await confirm(corrected.marketId, request.id, reviewer);
       const rows = await t.db
         .select({ id: markets.id, result: effectiveResultSql() })
         .from(markets)
@@ -368,14 +361,14 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
       const registrant = await admin();
       const reviewer = await admin();
       const a = await register({ marketId: toVoid.marketId, by: registrant, corrected: 'VOID' });
-      await confirm(toVoid.marketId, a.id, reviewer, toVoid.paidRegistrant);
+      await confirm(toVoid.marketId, a.id, reviewer);
       const b = await register({
         marketId: fromVoid.marketId,
         by: registrant,
         original: 'VOID',
         corrected: 'YES',
       });
-      await confirm(fromVoid.marketId, b.id, reviewer, fromVoid.paidRegistrant);
+      await confirm(fromVoid.marketId, b.id, reviewer);
       const shown = await t.db
         .select({ id: markets.id })
         .from(markets)
@@ -385,73 +378,41 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
     });
   });
 
-  describe('migration 0080', () => {
+  describe('the database’s guards', () => {
     it('confirms on a SETTLED market alone (144-13), never while resolved or settling', async () => {
       for (const status of ['resolved', 'settling'] as const) {
-        const { marketId, paidRegistrant } = await settledMarket('YES', status);
+        const { marketId } = await settledMarket('YES', status);
         const request = await register({ marketId, by: await admin() });
-        await expect(
-          confirm(marketId, request.id, await admin(), paidRegistrant),
-          status,
-        ).rejects.toSatisfy(refusedBy('market_judgement_incidents_check'));
+        await expect(confirm(marketId, request.id, await admin()), status).rejects.toSatisfy(
+          refusedBy('market_judgement_incidents_check'),
+        );
         expect(await statusOf(request.id)).toBe('pending');
       }
     });
 
-    it('refuses the paid version’s registrant as the decider, on 오류 확인 and 기각 (144-4)', async () => {
+    it('takes one admin for the paid version, the registration and 오류 확인, or 기각', async () => {
       const { marketId, paidRegistrant } = await settledMarket('YES');
-      const request = await register({ marketId, by: await admin() });
-      for (const status of ['approved', 'rejected'] as const) {
-        await expect(
-          t.db.transaction((tx) =>
-            tx
-              .update(approvalRequests)
-              .set({
-                status,
-                decidedBy: paidRegistrant,
-                decisionReason: '결정',
-                decidedAt: new Date(),
-              })
-              .where(eq(approvalRequests.id, request.id)),
-          ),
-          status,
-        ).rejects.toSatisfy(refusedBy('approval_requests_incident_registrant'));
-      }
-      expect(await statusOf(request.id)).toBe('pending');
-      // Another admin may dismiss it; and the paid registrant may register one (144-4).
-      const other = await admin();
+      const dismissed = await register({ marketId, by: paidRegistrant });
       await t.db
         .update(approvalRequests)
         .set({
           status: 'rejected',
-          decidedBy: other,
+          decidedBy: paidRegistrant,
           decisionReason: '기각',
           decidedAt: new Date(),
         })
-        .where(eq(approvalRequests.id, request.id));
-      expect(await statusOf(request.id)).toBe('rejected');
+        .where(eq(approvalRequests.id, dismissed.id));
+      expect(await statusOf(dismissed.id)).toBe('rejected');
       const own = await register({ marketId, by: paidRegistrant });
-      await confirm(marketId, own.id, other, paidRegistrant);
-      expect((await readMarketJudgementIncident(t.db, marketId))?.registeredBy).toBe(
-        paidRegistrant,
-      );
-    });
-
-    it('leaves every other approval kind to its own rules: the trigger fires for incidents alone', async () => {
-      const { marketId, paidRegistrant } = await settledMarket('YES');
-      const request = await createApprovalRequest(t.db, {
-        kind: 'market_cancel',
-        targetType: 'market',
-        targetId: marketId,
-        payload: { statusEventId: 1 },
-        requestedBy: await admin(),
-        decision: { status: 'rejected', by: paidRegistrant },
+      await confirm(marketId, own.id, paidRegistrant);
+      expect(await readMarketJudgementIncident(t.db, marketId)).toMatchObject({
+        registeredBy: paidRegistrant,
+        confirmedBy: paidRegistrant,
       });
-      expect(request.status).toBe('rejected');
     });
 
     it('commits an approved incident request only with its incident, written by the same transaction', async () => {
-      const { marketId, paidRegistrant } = await settledMarket('YES');
+      const { marketId } = await settledMarket('YES');
       const registrant = await admin();
       const reviewer = await admin();
       const request = await register({ marketId, by: registrant });
@@ -469,15 +430,15 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
       ).rejects.toSatisfy(refusedBy('approval_requests_incident_record'));
       expect(await statusOf(request.id)).toBe('pending');
       // A row naming another transaction is refused at its insert.
-      await expect(
-        confirm(marketId, request.id, reviewer, paidRegistrant, { appliedTxid: '1' }),
-      ).rejects.toSatisfy(refusedBy('market_judgement_incidents_check'));
+      await expect(confirm(marketId, request.id, reviewer, { appliedTxid: '1' })).rejects.toSatisfy(
+        refusedBy('market_judgement_incidents_check'),
+      );
       expect(await statusOf(request.id)).toBe('pending');
       expect(await readMarketJudgementIncident(t.db, marketId)).toBeNull();
     });
 
     it('refuses a row that is not its approved request’s or its market’s paid version', async () => {
-      const { marketId, paidRegistrant } = await settledMarket('YES');
+      const { marketId } = await settledMarket('YES');
       const registrant = await admin();
       const reviewer = await admin();
       const request = await register({ marketId, by: registrant });
@@ -486,28 +447,23 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
       const cases: [string, Partial<typeof marketJudgementIncidents.$inferInsert>][] = [
         ['original result', { originalResult: 'VOID', correctedResult: 'NO' }],
         ['corrected result', { correctedResult: 'VOID' }],
-        ['paid registrant', { paidRegisteredBy: stranger }],
         ['registrant', { registeredBy: stranger }],
         ['confirmed at', { confirmedAt: new Date('2099-01-01T00:00:00.000Z') }],
         ['registered at', { registeredAt: new Date('2026-11-21T00:00:00.000Z') }],
         ['description', { description: '다른 설명' }],
         ['links', { evidenceLinks: [`${LINK}/2`] }],
         ['collected at', { evidenceCollectedAt: new Date('2026-11-19T00:00:00.000Z') }],
-        [
-          'market',
-          { marketId: otherMarket.marketId, paidRegisteredBy: otherMarket.paidRegistrant },
-        ],
+        ['market', { marketId: otherMarket.marketId }],
       ];
       for (const [name, overrides] of cases) {
-        await expect(
-          confirm(marketId, request.id, reviewer, paidRegistrant, overrides),
-          name,
-        ).rejects.toSatisfy(refusedBy('market_judgement_incidents_check'));
+        await expect(confirm(marketId, request.id, reviewer, overrides), name).rejects.toSatisfy(
+          refusedBy('market_judgement_incidents_check'),
+        );
       }
       // A version the market is not on: no such judgement (the composite key) — refused by the
       // trigger before the key is checked.
       await expect(
-        confirm(marketId, request.id, reviewer, paidRegistrant, { judgementVersion: 2 }),
+        confirm(marketId, request.id, reviewer, { judgementVersion: 2 }),
       ).rejects.toSatisfy(refusedBy('market_judgement_incidents_check'));
       expect(await statusOf(request.id)).toBe('pending');
       // Another kind's approved request cannot back an incident.
@@ -533,7 +489,6 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
             evidenceCollectedAt: new Date('2026-11-20T00:00:00.000Z'),
             approvalId: cancel.id,
             registeredBy: registrant,
-            paidRegisteredBy: paidRegistrant,
             confirmedBy: reviewer,
             registeredAt: cancel.requestedAt,
             confirmedAt: cancel.decidedAt!,
@@ -543,30 +498,30 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
     });
 
     it('takes one confirmed incident per market (144-14)', async () => {
-      const { marketId, paidRegistrant } = await settledMarket('YES');
+      const { marketId } = await settledMarket('YES');
       const registrant = await admin();
       const reviewer = await admin();
       const first = await register({ marketId, by: registrant });
-      await confirm(marketId, first.id, reviewer, paidRegistrant);
+      await confirm(marketId, first.id, reviewer);
       const second = await register({ marketId, by: registrant, corrected: 'VOID' });
-      await expect(confirm(marketId, second.id, reviewer, paidRegistrant)).rejects.toSatisfy(
+      await expect(confirm(marketId, second.id, reviewer)).rejects.toSatisfy(
         refusedBy('market_judgement_incidents_market_id_unique'),
       );
       expect(await statusOf(second.id)).toBe('pending');
     });
 
     it('confirms with a registrant who lost the admin role since (no role check on the row)', async () => {
-      const { marketId, paidRegistrant } = await settledMarket('YES');
+      const { marketId } = await settledMarket('YES');
       const registrant = await admin();
       const reviewer = await admin();
       const request = await register({ marketId, by: registrant });
       await t.db.update(profiles).set({ role: 'user' }).where(eq(profiles.userId, registrant));
-      const row = await confirm(marketId, request.id, reviewer, paidRegistrant);
+      const row = await confirm(marketId, request.id, reviewer);
       expect(row.registeredBy).toBe(registrant);
     });
 
-    it('holds a row to its CHECKs whoever writes: results, two people and the evidence', async () => {
-      const { marketId, paidRegistrant } = await settledMarket('YES');
+    it('holds a row to its CHECKs whoever writes: results, the confirmation’s instant and the evidence', async () => {
+      const { marketId } = await settledMarket('YES');
       const registrant = await admin();
       const reviewer = await admin();
       const request = await register({ marketId, by: registrant });
@@ -590,7 +545,6 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
               evidence_collected_at: '2026-11-20T00:00:00.000Z',
               approval_id: request.id,
               registered_by: registrant,
-              paid_registered_by: paidRegistrant,
               confirmed_by: reviewer,
               registered_at: '2026-11-21T00:00:00.000Z',
               confirmed_at: '2026-11-22T00:00:00.000Z',
@@ -610,12 +564,10 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
         const cases: [string, unknown, string][] = [
           ['corrected_result', 'YES', 'market_judgement_incidents_result_check'],
           ['judgement_version', 0, 'market_judgement_incidents_result_check'],
-          ['confirmed_by', registrant, 'market_judgement_incidents_confirmer_check'],
-          ['confirmed_by', paidRegistrant, 'market_judgement_incidents_confirmer_check'],
           [
             'confirmed_at',
             '2026-11-21T00:00:00.000Z',
-            'market_judgement_incidents_confirmer_check',
+            'market_judgement_incidents_confirmed_at_check',
           ],
           ['evidence_links', [], 'market_judgement_incidents_evidence_check'],
           [
@@ -644,9 +596,9 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
     });
 
     it('keeps an incident for good: no UPDATE or DELETE, by the app or the owner', async () => {
-      const { marketId, paidRegistrant } = await settledMarket('YES');
+      const { marketId } = await settledMarket('YES');
       const request = await register({ marketId, by: await admin() });
-      const row = await confirm(marketId, request.id, await admin(), paidRegistrant);
+      const row = await confirm(marketId, request.id, await admin());
       await expect(
         t.db
           .update(marketJudgementIncidents)
@@ -676,7 +628,6 @@ describe.skipIf(!hasTestDb())('the 판정 오류 사건 (#144, docker test profi
     it('fixes the search path of its functions', async () => {
       const names = [
         'approval_requests_incident_record',
-        'approval_requests_incident_registrant',
         'market_judgement_incidents_check',
         'market_judgement_incidents_keep_record',
       ];

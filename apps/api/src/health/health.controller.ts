@@ -106,9 +106,8 @@ export class HealthController {
   /**
    * Runs one dependency probe under a hard bound and reports how long it took.
    *
-   * The reason a probe failed is LOGGED and never returned. Logged because it used to be
-   * swallowed outright — a `degraded` answer produced no output anywhere, so the one artefact
-   * that said the API was unhealthy could not say why. Never returned because this endpoint is
+   * The reason a probe failed is LOGGED and never returned. Logged because a `degraded`
+   * answer alone cannot say why the API is unhealthy. Never returned because this endpoint is
    * unauthenticated: a driver's error text names hosts, ports, roles and database names, and
    * that is a description of the deployment handed to anyone who can reach it.
    */

@@ -22,10 +22,9 @@ const DATA_START = '2026-09-19T23:00:00.000Z';
 const WEEKS = observationWeeks(new Date(AS_OF));
 const [CURRENT, PREVIOUS, THIRD] = WEEKS.map((week) => week.week) as [string, string, string];
 const OLDEST = WEEKS[OBSERVATION_WEEKS_SHOWN - 1]!.week;
-/** No collection marker and no purge: #151's two tables cut nothing (a fresh database's answer). */
+/** No purge: #151's two tables cut nothing (a fresh database's answer). */
 const COVERAGE: ObservationCoverage = {
   dataStart: new Date(DATA_START),
-  visitsSince: null,
   visitsPurgedThrough: null,
 };
 
@@ -46,7 +45,6 @@ function answer(fields: Partial<Metrics> = {}): Metrics {
   return {
     asOf: AS_OF,
     dataStart: DATA_START,
-    visitsSince: null,
     visitsPurgedThrough: null,
     firstFill: rows('firstFill', (index) =>
       index === 0 ? { accounts: 7, filled: 3 } : { accounts: 0, filled: 0 },
@@ -220,18 +218,6 @@ describe('AdminObservationMetrics', () => {
       ).toBe(true);
       expect(row?.text).not.toContain(copy.adminObservationInProgress);
     }
-    // 정산 후 재참여 before 0064's deploy (96-11): every week but the two newest.
-    const noData = WEEKS.map((week) => week.week).filter(
-      (week) =>
-        byTestId(html, `${ROOT}-after-settlement-${week}`)?.attributes['data-no-data'] === 'true',
-    );
-    expect(noData).toEqual(WEEKS.slice(2).map((week) => week.week));
-    expect(cells(html, 'after-settlement', THIRD)).toEqual([
-      '11. 9.(월) ~ 11. 15.(일)',
-      '자료 없음',
-      '자료 없음',
-      '자료 없음',
-    ]);
     // A row the server sent with both flags still reads 자료 없음 alone.
     const both = answer();
     both.discussion[0] = { ...both.discussion[0]!, inProgress: true, noData: true };
@@ -308,51 +294,17 @@ describe('AdminObservationMetrics', () => {
     expect(byTestId(html, `${ROOT}-pending-earlier`)).toBeUndefined();
   });
 
-  it('writes 자료 없음 on the visit tables’ weeks before collection began or purged (#151)', () => {
-    // Collection began on a Wednesday of the previous week, after the earliest account: that week
-    // and every one before it are 자료 없음 in both visit tables (ADR-0167 결정 8의 7) — and in
-    // neither of #96's tables.
-    const visitsSince = '2026-11-18T03:00:00.000Z';
-    const collected = observationCoverageOf({
-      dataStart: DATA_START,
-      visitsSince,
-      visitsPurgedThrough: null,
-    });
-    const since = renderWithQueries(<AdminObservationMetrics />, [
-      [
-        ADMIN_OBSERVATION_METRICS_KEY,
-        answer({
-          visitsSince,
-          revisit: rows('revisit', () => ({ pairs: 0, revisited: 0 }), collected),
-          resultView: rows('resultView', () => ({ pairs: 0, viewed: 0 }), collected),
-        }),
-      ],
-    ]);
+  it('writes 자료 없음 on the visit tables’ weeks the retention purge reached (#151)', () => {
     const flagged = (html: string, slug: string, attribute: string) =>
       WEEKS.map((week) => week.week).filter(
         (week) => byTestId(html, `${ROOT}-${slug}-${week}`)?.attributes[attribute] === 'true',
       );
-    const fromPrevious = WEEKS.slice(1).map((week) => week.week);
-    expect(flagged(since, 'revisit', 'data-no-data')).toEqual(fromPrevious);
-    expect(flagged(since, 'result-view', 'data-no-data')).toEqual(fromPrevious);
-    expect(flagged(since, 'revisit', 'data-in-progress')).toEqual([CURRENT]);
-    expect(flagged(since, 'first-fill', 'data-in-progress')).toEqual([CURRENT, PREVIOUS]);
-    expect(cells(since, 'revisit', PREVIOUS).slice(1)).toEqual([
-      copy.adminObservationNoData,
-      copy.adminObservationNoData,
-      copy.adminObservationNoData,
-    ]);
-    expect(byTestId(since, `${ROOT}-result-view-${PREVIOUS}-state`)?.text).toBe(
-      copy.adminObservationNoData,
-    );
-
     // The purge reached the Monday of the sixth week back: a cohort with any window date on or
     // before it is 자료 없음 — 결과 조회's window starts on the day itself (D~D+7), 재방문's the
     // day after (D+1~D+7), so that week is gone for 결과 조회 alone (95-12).
     const purgedThrough = WEEKS[5]!.week;
     const purged = observationCoverageOf({
       dataStart: DATA_START,
-      visitsSince: null,
       visitsPurgedThrough: purgedThrough,
     });
     const horizon = renderWithQueries(<AdminObservationMetrics />, [
@@ -376,9 +328,7 @@ describe('AdminObservationMetrics', () => {
       copy.adminObservationNoData,
     );
     // #96's four are not the visits': unchanged.
-    expect(flagged(horizon, 'first-fill', 'data-no-data')).toEqual(
-      flagged(since, 'first-fill', 'data-no-data'),
-    );
+    expect(flagged(horizon, 'first-fill', 'data-no-data')).toEqual([OLDEST]);
   });
 
   it('says how many pending targets are older than the shown weeks', () => {

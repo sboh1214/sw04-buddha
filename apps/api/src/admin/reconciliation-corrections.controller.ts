@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
-  decideReconciliationRecoveryBodySchema,
+  decideReconciliationCorrectionBodySchema,
   expectedAccountBodySchema,
   reconciliationCorrectionDetailSchema,
   reconciliationCorrectionRequestSchema,
@@ -9,7 +9,7 @@ import {
   reconciliationNumericIdSchema,
   requestReconciliationCorrectionBodySchema,
   uuidParamSchema,
-  type DecideReconciliationRecoveryBody,
+  type DecideReconciliationCorrectionBody,
   type ExpectedAccountBody,
   type ReconciliationCorrectionDetail,
   type ReconciliationCorrectionRequest,
@@ -27,7 +27,7 @@ import { OnboardedGuard } from '../onboarding/onboarded.guard.js';
 import { SESSION_SECURITY_SCHEME } from '../openapi/document.js';
 import { ReconciliationCorrectionService } from './reconciliation-corrections.service.js';
 
-/** A correction changes Coin only with fresh evidence and another administrator's approval. */
+/** A correction changes Coin only with fresh evidence and an approved request. */
 @ApiTags('admin')
 @ApiCookieAuth(SESSION_SECURITY_SCHEME)
 @Controller('admin/reconciliation')
@@ -107,8 +107,8 @@ export class ReconciliationCorrectionsController {
     @CurrentUser() admin: SessionUser,
     @Param('resultId', { schema: reconciliationNumericIdSchema }) resultId: string,
     @Param('requestId', { schema: uuidParamSchema }) requestId: string,
-    @Body({ schema: decideReconciliationRecoveryBodySchema })
-    body: DecideReconciliationRecoveryBody,
+    @Body({ schema: decideReconciliationCorrectionBodySchema })
+    body: DecideReconciliationCorrectionBody,
   ): Promise<ReconciliationCorrectionDetail> {
     assertExpectedAccount(admin.id, body.expectedAccountId);
     return this.corrections.approve(admin.id, Number(resultId), requestId, body.reason);
@@ -118,7 +118,7 @@ export class ReconciliationCorrectionsController {
   @HttpCode(200)
   @ApiOperation({
     operationId: 'adminRejectReconciliationCorrection',
-    summary: 'Reject another administrator’s pending correction without changing Coin',
+    summary: 'Reject a pending correction without changing Coin',
   })
   @ApiData(reconciliationCorrectionDetailSchema)
   @ApiErrors(
@@ -133,8 +133,8 @@ export class ReconciliationCorrectionsController {
     @CurrentUser() admin: SessionUser,
     @Param('resultId', { schema: reconciliationNumericIdSchema }) resultId: string,
     @Param('requestId', { schema: uuidParamSchema }) requestId: string,
-    @Body({ schema: decideReconciliationRecoveryBodySchema })
-    body: DecideReconciliationRecoveryBody,
+    @Body({ schema: decideReconciliationCorrectionBodySchema })
+    body: DecideReconciliationCorrectionBody,
   ): Promise<ReconciliationCorrectionDetail> {
     assertExpectedAccount(admin.id, body.expectedAccountId);
     return this.corrections.reject(admin.id, Number(resultId), requestId, body.reason);

@@ -25,9 +25,9 @@ type Executor = Db | Tx;
 
 type CategoryRow = typeof schema.categories.$inferSelect;
 
-/** UNIQUE (slug) on categories (migration 0000): unique across the whole tree. */
+/** UNIQUE (slug) on categories: unique across the whole tree. */
 export const CATEGORY_SLUG_UNIQUE = 'categories_slug_unique';
-/** UNIQUE (coalesce(parent_id, 0), name_ko) (migration 0049): siblings never share a name. */
+/** UNIQUE (coalesce(parent_id, 0), name_ko): siblings never share a name. */
 export const CATEGORY_SIBLING_NAME_UNIQUE = 'categories_parent_name_ko_unique';
 
 /** The gap between two siblings' `sort_order`, as the seed spaces them. */
@@ -64,22 +64,21 @@ function refusal(
  * new-market entry, the explore categories and the interest pick, and its markets keep it;
  * operators set the order, top-level categories among themselves and sub-categories within their
  * parent, a new one last; every add, rename, reorder and hide records the actor, the time and the
- * value before and after, with no reason and no second admin (as ADR-0068 and ADR-0088). And the
- * choices made for it (#17): the slug is chosen at creation and never changes, a rename changes the
- * name only; nothing is deleted, a hidden category is shown again the same way; a sub-category is
- * made under an active top-level category, and no category moves to another parent or level;
- * siblings never share a name (`categories_parent_name_ko_unique`) and no two categories a slug; a
- * reorder names every sibling of the group, hidden ones included. Hiding a top-level category hides
- * its sub-categories with it through the parent rule — `GET /categories` leaves them out and none
- * can be picked (`categoryUnselectableReason`) — without touching their own `is_active`. Names are
- * not held to the excluded words, and sports and politics may be added (D10). The record is read
- * back newest first on `/admin/categories` (`changes`, 145-10, ADR-0164); the themes' stays
- * write-only (ADR-0088). Since #407 (ADR-0229) the admin also turns 자동 생성 허용 on and off and
- * writes the 범위 설명 (N07 §2.1 주요 대상) — written and recorded the same way, by one admin with no
- * reason (ADR-0229 I-2), on any category, hidden ones too: whether the generator may use one is the
- * flag and the selectability together (`readAutoGenerationCategories`), so hiding never has to
- * touch the flag. Sports is never turned on (M15-D1, `isSportsCategory`). A new category starts
- * off with none.
+ * value before and after, with no reason (as ADR-0068 and ADR-0088). And the choices made for it
+ * (#17): the slug is chosen at creation and never changes, a rename changes the name only; nothing
+ * is deleted, a hidden category is shown again the same way; a sub-category is made under an active
+ * top-level category, and no category moves to another parent or level; siblings never share a name
+ * (`categories_parent_name_ko_unique`) and no two categories a slug; a reorder names every sibling
+ * of the group, hidden ones included. Hiding a top-level category hides its sub-categories with it
+ * through the parent rule — `GET /categories` leaves them out and none can be picked
+ * (`categoryUnselectableReason`) — without touching their own `is_active`. Names are not held to
+ * the excluded words, and sports and politics may be added (D10). The record is read back newest
+ * first on `/admin/categories` (`changes`, 145-10, ADR-0164); the themes' stays write-only
+ * (ADR-0088). The admin also turns 자동 생성 허용 on and off and writes the 범위 설명 (#407, ADR-0229;
+ * N07 §2.1 주요 대상) — written and recorded the same way, by one admin with no reason (ADR-0229 I-2),
+ * on any category, hidden ones too: whether the generator may use one is the flag and the
+ * selectability together (`readAutoGenerationCategories`), so hiding never has to touch the flag.
+ * Sports is never turned on (M15-D1, `isSportsCategory`). A new category starts off with none.
  *
  * Each write runs in one transaction. It locks what it changes (`WRITE_LOCK`) — a sub-category's
  * parent first, then the sub-category, the order readCategorySelectability takes them in; a new
@@ -105,9 +104,9 @@ export class CategoryAdminService {
 
   /**
    * `GET /admin/categories/changes` (카테고리 변경 기록, 145-10, ADR-0164): every `category_*`
-   * record (CATEGORY_CHANGE_TYPES, eight since #407) newest first, each with its admin, time and
-   * values before and after, the categories by their current names — one REPEATABLE READ, READ
-   * ONLY transaction (category-changes.ts).
+   * record (CATEGORY_CHANGE_TYPES) newest first, each with its admin, time and values before and
+   * after, the categories by their current names — one REPEATABLE READ, READ ONLY transaction
+   * (category-changes.ts).
    */
   changes(query: AdminCategoryChangesQuery): Promise<AdminCategoryChangePage> {
     return readCategoryChanges(this.db, query);

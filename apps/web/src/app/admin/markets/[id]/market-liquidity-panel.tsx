@@ -3,7 +3,6 @@
 import {
   Button,
   Card,
-  Checkbox,
   DataList,
   Field,
   HStack,
@@ -55,12 +54,10 @@ import {
   liquidityInitialForm,
   liquidityReleasesApproval,
   liquidityVersionChanged,
-  m15RulesText,
   supplyCapsText,
   trialCapText,
 } from '@/lib/market-liquidity';
 import { isAccessRefusal } from '@/lib/query-client';
-import { isSeedScheduled } from '@/lib/market-review';
 import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
 
 type LiquidityMarket = Pick<AdminMarket, 'status' | 'liquidity' | 'generatedDraft'>;
@@ -71,31 +68,22 @@ export function MarketLiquidityPanel({ market }: { market: AdminMarket }) {
   const [editing, setEditing] = useHeldForOperator<true>();
   return (
     <>
-      <LiquidityPanelBody
-        market={market}
-        operatorId={operatorId}
-        onEdit={() => setEditing(true)}
-        seedScheduled={isSeedScheduled(market)}
-      />
+      <LiquidityPanelBody market={market} operatorId={operatorId} onEdit={() => setEditing(true)} />
       {editing !== null && <LiquidityDialog market={market} onClose={() => setEditing(null)} />}
     </>
   );
 }
 
-export function LiquidityValues({
+function LiquidityValues({
   settings,
   prefix,
-  m15Rules,
   supplyCaps,
   trialCap,
 }: {
   settings: MarketLiquiditySettings;
   prefix: string;
-  /** The version's 'M15 운영 규칙' 표시 (#410, ADR-0232), read-only; a row when given. */
-  m15Rules?: boolean;
-  /** The version's 공급 상한 (#411, ADR-0235), read-only; a row on a marked version. */
-  supplyCaps?: MarketSupplyCaps;
-  trialCap?: number | null;
+  supplyCaps: MarketSupplyCaps;
+  trialCap: number;
 }) {
   return (
     <DataList.Root orientation={{ base: 'vertical', md: 'horizontal' }} size="sm">
@@ -105,7 +93,7 @@ export function LiquidityValues({
           flexDirection={{ base: 'column', md: 'row' }}
           data-testid={`${prefix}-${field}`}
         >
-          <DataList.ItemLabel>{LIQUIDITY_LABEL[field]}</DataList.ItemLabel>
+          <DataList.ItemLabel minW={{ md: '8.5rem' }}>{LIQUIDITY_LABEL[field]}</DataList.ItemLabel>
           <DataList.ItemValue overflowWrap="anywhere">
             {field === 'budgetCoin' || field === 'maxLossCoin'
               ? formatCoin(BigInt(settings[field]))
@@ -113,35 +101,26 @@ export function LiquidityValues({
           </DataList.ItemValue>
         </DataList.Item>
       ))}
-      {m15Rules !== undefined && (
-        <DataList.Item
-          flexDirection={{ base: 'column', md: 'row' }}
-          data-testid={`${prefix}-m15Rules`}
-        >
-          <DataList.ItemLabel>{copy.marketLiquidityM15Rules}</DataList.ItemLabel>
-          <DataList.ItemValue>{m15RulesText(m15Rules)}</DataList.ItemValue>
-        </DataList.Item>
-      )}
-      {m15Rules === true && supplyCaps !== undefined && (
-        <DataList.Item
-          flexDirection={{ base: 'column', md: 'row' }}
-          data-testid={`${prefix}-supplyCaps`}
-        >
-          <DataList.ItemLabel>{copy.marketLiquiditySupplyCaps}</DataList.ItemLabel>
-          <DataList.ItemValue overflowWrap="anywhere">
-            {supplyCapsText(supplyCaps, settings.quantity)}
-          </DataList.ItemValue>
-        </DataList.Item>
-      )}
-      {m15Rules === true && trialCap !== undefined && (
-        <DataList.Item
-          flexDirection={{ base: 'column', md: 'row' }}
-          data-testid={`${prefix}-trialCap`}
-        >
-          <DataList.ItemLabel>{copy.marketLiquidityTrialCap}</DataList.ItemLabel>
-          <DataList.ItemValue overflowWrap="anywhere">{trialCapText(trialCap)}</DataList.ItemValue>
-        </DataList.Item>
-      )}
+      <DataList.Item
+        flexDirection={{ base: 'column', md: 'row' }}
+        data-testid={`${prefix}-supplyCaps`}
+      >
+        <DataList.ItemLabel minW={{ md: '8.5rem' }}>
+          {copy.marketLiquiditySupplyCaps}
+        </DataList.ItemLabel>
+        <DataList.ItemValue overflowWrap="anywhere">
+          {supplyCapsText(supplyCaps, settings.quantity)}
+        </DataList.ItemValue>
+      </DataList.Item>
+      <DataList.Item
+        flexDirection={{ base: 'column', md: 'row' }}
+        data-testid={`${prefix}-trialCap`}
+      >
+        <DataList.ItemLabel minW={{ md: '8.5rem' }}>
+          {copy.marketLiquidityTrialCap}
+        </DataList.ItemLabel>
+        <DataList.ItemValue overflowWrap="anywhere">{trialCapText(trialCap)}</DataList.ItemValue>
+      </DataList.Item>
     </DataList.Root>
   );
 }
@@ -150,17 +129,14 @@ export function LiquidityPanelBody({
   market,
   operatorId,
   onEdit,
-  seedScheduled = false,
 }: {
   market: LiquidityMarket;
   operatorId: string | undefined;
   onEdit: () => void;
-  /** A seed's SCHEDULED market (ADR-0210), whose settings the server refuses to change. */
-  seedScheduled?: boolean;
 }) {
   const { current, openedVersion, history } = market.liquidity;
   const locked = generatedDraftLocked(market);
-  const editable = !locked && canEditLiquidity(market.status, seedScheduled);
+  const editable = !locked && canEditLiquidity(market.status);
   return (
     <Card.Root data-testid="market-liquidity">
       <Card.Body gap="4">
@@ -208,7 +184,6 @@ export function LiquidityPanelBody({
             <LiquidityValues
               settings={current}
               prefix="liquidity-current"
-              m15Rules={current.m15Rules}
               supplyCaps={current.supplyCaps}
               trialCap={current.trialCap}
             />
@@ -221,11 +196,7 @@ export function LiquidityPanelBody({
         )}
         {!editable && (
           <Text fontSize="sm" color="fg.muted" data-testid="market-liquidity-locked">
-            {locked
-              ? copy.adminGeneratedLocked
-              : market.status === 'scheduled'
-                ? copy.marketLiquidityLocked
-                : copy.marketLiquidityOpenedLocked}
+            {locked ? copy.adminGeneratedLocked : copy.marketLiquidityOpenedLocked}
           </Text>
         )}
         {/* #404 (M15-D10): a save on an approved market releases the approval. */}
@@ -263,7 +234,6 @@ export function LiquidityPanelBody({
                 <LiquidityValues
                   settings={version}
                   prefix={`liquidity-history-${version.version}`}
-                  m15Rules={version.m15Rules}
                   supplyCaps={version.supplyCaps}
                   trialCap={version.trialCap}
                 />
@@ -279,8 +249,6 @@ export function LiquidityPanelBody({
 export interface LiquidityWrite {
   preset: LiquidityPresetRef;
   settings: MarketLiquiditySettings;
-  /** The new version's 'M15 운영 규칙' 표시 (#410, ADR-0232), always sent as chosen. */
-  m15Rules: boolean;
   baseVersion: number | null;
   reason: string;
   by: string;
@@ -449,9 +417,6 @@ function LiquidityEditor({
   const labels = defaults.isSuccess ? defaults.data : undefined;
   if (form === null && selected && defaults.isSuccess) setForm(presetForm(selected, labels));
   const text = form?.text ?? liquidityTexts(null);
-  // #410 (ADR-0232): the version's 'M15 운영 규칙' 표시 — the current version's, unmarked for the
-  // first (an admin chooses it; ADR-0215 I-13).
-  const [m15Rules, setM15Rules] = useState(() => base?.m15Rules ?? false);
   const [reason, setReason] = useState('');
   const [sent, setSent] = useState<LiquidityText | null>(null);
   const [fieldError, setFieldError] = useState<{
@@ -471,27 +436,18 @@ function LiquidityEditor({
       market.liquidity.current?.version ?? null,
       baseVersion,
     );
-  const draft = liquidityDraft(
-    text,
-    reason,
-    base,
-    m15Rules,
-    selected?.settings.supplyCaps,
-    selected?.settings.trialCap,
-    selected,
-  );
+  const draft = liquidityDraft(text, reason, base, selected);
   const mutation = useMutation(
     liquidityWriteOptions({
       client: queryClient,
       marketId: market.id,
-      send: async ({ settings, preset, m15Rules, baseVersion, reason, by }) =>
+      send: async ({ settings, preset, baseVersion, reason, by }) =>
         unwrap(
           await api.POST('/api/v1/admin/markets/{id}/liquidity-settings', {
             params: { path: { id: market.id } },
             body: {
               settings,
               preset,
-              m15Rules,
               baseVersion,
               reason,
               ...(releases ? { releaseApproval: true } : {}),
@@ -523,9 +479,11 @@ function LiquidityEditor({
       refusal={
         changed
           ? copy.marketLiquidityStale
-          : draft.unchanged
-            ? copy.marketLiquidityUnchanged
-            : refusal
+          : draft.capsUndecided
+            ? copy.marketLiquidityCapsUndecided
+            : draft.unchanged
+              ? copy.marketLiquidityUnchanged
+              : refusal
       }
       onClose={onClose}
       onConfirm={() => {
@@ -542,7 +500,6 @@ function LiquidityEditor({
         mutation.mutate({
           settings: draft.settings,
           preset: presetRef(selected),
-          m15Rules,
           baseVersion,
           reason: draft.reason,
           by: operatorId,
@@ -554,7 +511,6 @@ function LiquidityEditor({
         <PresetSelector
           selection={selection}
           settings={draft.settings}
-          m15Rules={m15Rules}
           disabled={mutation.isPending || changed || operatorId === undefined}
           testId="market-liquidity-preset"
           standardDisabled={base === null && !defaults.isSuccess}
@@ -590,21 +546,7 @@ function LiquidityEditor({
               : null)
           }
         />
-        <LiquidityM15RulesField
-          checked={m15Rules}
-          onChange={setM15Rules}
-          disabled={form === null || mutation.isPending || changed || operatorId === undefined}
-        />
-        {m15Rules && (
-          <Text fontSize="sm" color="fg.muted" data-testid="market-liquidity-supply-caps-hint">
-            {copy.marketLiquiditySupplyCapsHint}
-          </Text>
-        )}
-        {m15Rules && (
-          <Text fontSize="sm" color="fg.muted" data-testid="market-liquidity-trial-cap-hint">
-            {copy.marketLiquidityTrialCapHint}
-          </Text>
-        )}
+        <LiquidityCapsHint prefix="market-liquidity" />
         <ReasonField
           testId="market-liquidity-reason"
           label={copy.marketLiquidityReason}
@@ -647,38 +589,16 @@ export function LiquidityFields({
   ));
 }
 
-/**
- * The 'M15 운영 규칙' 표시 of the version being made (#410, ADR-0232): a checkbox, unchecked unless
- * the admin checks it (ADR-0215 I-13 2) — the single dialog's and the seed bulk prepare's, which
- * gives its own hint (a prepared market takes no new version, ADR-0232 I-1).
- */
-export function LiquidityM15RulesField({
-  checked,
-  onChange,
-  disabled,
-  testId = 'market-liquidity-m15-rules',
-  hint = copy.marketLiquidityM15RulesHint,
-}: {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  disabled: boolean;
-  testId?: string;
-  hint?: string;
-}) {
+/** Where a new version's caps come from: the chosen preset, never this form. */
+export function LiquidityCapsHint({ prefix }: { prefix: string }) {
   return (
-    <Field.Root>
-      <Checkbox.Root
-        checked={checked}
-        onCheckedChange={(details) => onChange(details.checked === true)}
-        disabled={disabled}
-        data-testid={testId}
-        alignItems="start"
-      >
-        <Checkbox.HiddenInput />
-        <Checkbox.Control />
-        <Checkbox.Label>{copy.marketLiquidityM15RulesChoice}</Checkbox.Label>
-      </Checkbox.Root>
-      <Field.HelperText data-testid={`${testId}-hint`}>{hint}</Field.HelperText>
-    </Field.Root>
+    <>
+      <Text fontSize="sm" color="fg.muted" data-testid={`${prefix}-supply-caps-hint`}>
+        {copy.marketLiquiditySupplyCapsHint}
+      </Text>
+      <Text fontSize="sm" color="fg.muted" data-testid={`${prefix}-trial-cap-hint`}>
+        {copy.marketLiquidityTrialCapHint}
+      </Text>
+    </>
   );
 }

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { OPEN_RECHECK_VERSION } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { allocateMarketMakerInitial } from './market-maker-allocation.js';
@@ -18,13 +20,13 @@ import {
   balances,
   ledgerAccounts,
   ledgerEntries,
+  marketEvents,
   marketMakerAllocations,
   marketMakerRuntime,
   marketMakerRuns,
   markets,
   positions,
   profiles,
-  releaseSettings,
 } from './schema/index.js';
 import {
   createApprovalRequest,
@@ -33,10 +35,12 @@ import {
   createMarketMakerAccount,
   createScheduledMarket,
   createUser,
+  moveMarketToConfirmed,
   setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { fundMarketMakerFunds, ledgerSupply, mintTestPairs } from './test/ledger.js';
+import { ledgerSupply, mintTestPairs } from './test/ledger.js';
+import { decideMarketMakerSettings } from './test/market-maker.js';
 import { closeTestMarket, passMarketClose } from './test/orders.js';
 import { clockTimestamp } from './tx-helpers.js';
 import { waitForLockWaiter } from './test/wait.js';
@@ -51,20 +55,23 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
   });
   beforeEach(async () => {
     await t.reset();
+    const { user } = await createUser(t.db, { role: 'admin' });
+    await decideMarketMakerSettings(t.db, user.id);
   });
 
   async function treasury(amountCoin = 10_000n) {
-    const requestedBy = (await createUser(t.db, { role: 'admin' })).user.id;
-    const by = (await createUser(t.db, { role: 'admin' })).user.id;
+    const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     const approved = await createApprovalRequest(t.db, {
       kind: 'treasury_issue',
       targetType: 'treasury',
       targetId: 'treasury',
-      requestedBy,
+      requestedBy: adminId,
       payload: { amountCoin: String(amountCoin) },
-      decision: { status: 'approved', by },
+      decision: { status: 'approved', by: adminId },
     });
-    return t.db.transaction((tx) => mintTreasury(tx, { approvalId: approved.id }));
+    return t.db.transaction((tx) =>
+      mintTreasury(tx, { approvalId: approved.id, requestId: randomUUID() }),
+    );
   }
   async function prepared(amount = 10_000n) {
     const owner = await createMarketMakerAccount(t.db);
@@ -72,7 +79,7 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
     await treasury(amount);
     return { ...scheduled, owner };
   }
-  // Exercise the primitive without stage settings or worker scheduling. The production opening
+  // Exercise the primitive without the open re-check or worker scheduling. The production opening
   // path performs these same transitions; omitting any one must fail at COMMIT.
   async function allocateAndOpen(marketId: string) {
     return t.db.transaction(async (tx) => {
@@ -156,8 +163,8 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
   });
 
   it('funds a market one admin created, edited, submitted and approved alone (ADR-0219)', async () => {
-    // The market review is one admin's (migration 0088): the app check and the INSERT trigger
-    // take an approval decided by its own requester, which they refused before.
+    // The market review is one admin's: the app check and the INSERT trigger
+    // take an approval decided by its own requester.
     await createMarketMakerAccount(t.db);
     const admin = (await createUser(t.db, { role: 'admin' })).user.id;
     const { market, request } = await createScheduledMarket(t.db, {
@@ -173,6 +180,33 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
     expect((await t.db.select().from(markets).where(eq(markets.id, market.id)))[0]?.status).toBe(
       'open',
     );
+  });
+
+  it('allocates nothing to a 개장 예정 market whose status event is no approval', async () => {
+    const { market } = await prepared();
+    const before = await ledgerSupply(t.db);
+    const [event] = await t.db
+      .insert(marketEvents)
+      .values({
+        marketId: market.id,
+        type: 'submitted',
+        fromStatus: 'draft',
+        toStatus: 'review',
+        payload: {},
+      })
+      .returning({ id: marketEvents.id });
+    for (const statusEventId of [event!.id, null]) {
+      await t.db.update(markets).set({ statusEventId }).where(eq(markets.id, market.id));
+      expect(await allocateAndOpen(market.id)).toMatchObject({
+        outcome: 'unavailable',
+        reason: 'approval_missing',
+      });
+    }
+    expect(await t.db.select().from(marketMakerAllocations)).toEqual([]);
+    expect(
+      await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId: market.id }),
+    ).toBeNull();
+    expect(await ledgerSupply(t.db)).toEqual(before);
   });
 
   it('insufficient treasury leaves accounts, money, allocation and runtime untouched', async () => {
@@ -248,7 +282,10 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
       };
     }
 
-    async function blocked(marketId: string, reason: 'market_count_limit' | 'allocation_limit') {
+    async function blocked(
+      marketId: string,
+      reason: 'market_count_limit' | 'allocation_limit' | 'risk_settings_missing',
+    ) {
       const before = await state();
       expect(await allocateAndOpen(marketId)).toMatchObject({ outcome: 'unavailable', reason });
       expect(await state()).toEqual(before);
@@ -256,10 +293,9 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
 
     it('applies each limit independently, checks count first and leaves duplicates replayable', async () => {
       const { market: first, request } = await prepared(30_000n);
-      const { market: second } = await createScheduledMarket(t.db, { m15Rules: true });
+      const { market: second } = await createScheduledMarket(t.db);
       const { market: third } = await createScheduledMarket(t.db);
       const admin = request.requestedBy;
-      // No settings at initial funding. The unmarked opening still counts once either is set.
       const original = await allocateAndOpen(first.id);
       expect(original.outcome).toBe('allocated');
       await limit(admin, count, 1, 'proposal');
@@ -269,36 +305,27 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
       expect(await allocateAndOpen(first.id)).toEqual({ ...original, outcome: 'duplicate' });
       expect(await state()).toEqual(before);
 
-      await limit(admin, count, null);
+      await limit(admin, count, 2, 'approved');
       await blocked(second.id, 'allocation_limit');
       await limit(admin, amount, 20_000, 'approved');
       expect((await allocateAndOpen(second.id)).outcome).toBe('allocated');
-      await limit(admin, count, 2, 'approved');
-      await limit(admin, amount, null);
+      await limit(admin, amount, 120_000);
       await blocked(third.id, 'market_count_limit');
       await limit(admin, count, 3);
       expect((await allocateAndOpen(third.id)).outcome).toBe('allocated');
     });
 
-    it('neither infers nor backfills a limit while both settings are undecided', async () => {
-      await createMarketMakerAccount(t.db);
-      await treasury(160_000n);
-      for (let i = 0; i < 4; i++) {
-        const { market } = await createScheduledMarket(t.db, {
-          m15Rules: i % 2 === 0,
-          liquiditySettings: {
-            budgetCoin: 40_000n,
-            maxLossCoin: 10_000n,
-            b: 200,
-            levels: 3,
-            quantity: 20,
-            safetyTicks: 1,
-          },
-        });
-        expect((await allocateAndOpen(market.id)).outcome).toBe('allocated');
+    it('funds nothing while either limit is undecided', async () => {
+      const { market, request } = await prepared();
+      for (const [key, value] of [
+        [count, 1],
+        [amount, 10_000],
+      ] as const) {
+        await limit(request.requestedBy, key, null);
+        await blocked(market.id, 'risk_settings_missing');
+        await limit(request.requestedBy, key, value, 'proposal');
       }
-      expect(await t.db.select().from(marketMakerAllocations)).toHaveLength(4);
-      expect(await t.db.select().from(releaseSettings)).toEqual([]);
+      expect((await allocateAndOpen(market.id)).outcome).toBe('allocated');
     });
 
     it('counts a paused and then cancelled market until the completed recall frees both limits', async () => {
@@ -312,7 +339,7 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
       await passMarketClose(t.db, market.id);
       await closeTestMarket(t.db, market.id);
       await blocked(next.id, 'market_count_limit');
-      await limit(request.requestedBy, count, null);
+      await limit(request.requestedBy, count, 3);
       await blocked(next.id, 'allocation_limit');
       await limit(request.requestedBy, count, 1);
       expect(
@@ -326,7 +353,7 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
 
     it('counts the original capital of a settled market even at zero balance, until its zero recall', async () => {
       const { market, owner, request } = await prepared(20_000n);
-      const { market: next } = await createScheduledMarket(t.db, { m15Rules: true });
+      const { market: next } = await createScheduledMarket(t.db);
       expect((await allocateAndOpen(market.id)).outcome).toBe('allocated');
       const person = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
       await mintTestPairs(t.db, {
@@ -337,10 +364,7 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
         yesPriceCoin: 50,
       });
       // Complete the real payout and retire the losing bot position.
-      await t.db
-        .update(markets)
-        .set({ status: 'settling', resolvedResult: 'NO' })
-        .where(eq(markets.id, market.id));
+      await moveMarketToConfirmed(t.db, market.id, { result: 'NO' });
       await t.db.transaction(async (tx) => {
         await settleMarketPositions(tx, market.id);
         const at = await clockTimestamp(tx);
@@ -367,20 +391,7 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
       expect((await allocateAndOpen(next.id)).outcome).toBe('allocated');
     });
 
-    it('sums historical ledger allocations without counting the same market twice', async () => {
-      const legacy = await createMarket(t.db);
-      await fundMarketMakerFunds(t.db, legacy.id, 6_000n);
-      await fundMarketMakerFunds(t.db, legacy.id, 4_000n);
-      const { market, request } = await prepared(10_000n);
-      expect(await t.db.select().from(marketMakerAllocations)).toEqual([]);
-      await limit(request.requestedBy, count, 2);
-      await limit(request.requestedBy, amount, 19_999);
-      await blocked(market.id, 'allocation_limit');
-      await limit(request.requestedBy, amount, 20_000);
-      expect((await allocateAndOpen(market.id)).outcome).toBe('allocated');
-    });
-
-    it('honours a first limit decision committed while funding waits for the treasury', async () => {
+    it('honours a limit decision committed while funding waits for the treasury', async () => {
       const { market, request } = await prepared(20_000n);
       let pending!: ReturnType<typeof allocateAndOpen>;
       await t.db.transaction(async (tx) => {
@@ -401,7 +412,7 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
       'serializes different markets competing for %s with ample treasury',
       async (key, value, reason) => {
         const { market: first, request } = await prepared(30_000n);
-        const { market: second } = await createScheduledMarket(t.db, { m15Rules: true });
+        const { market: second } = await createScheduledMarket(t.db);
         await limit(request.requestedBy, key, value);
         // Force both transactions to reach the contended lock before either can allocate.
         let contenders!: Promise<Awaited<ReturnType<typeof allocateAndOpen>>[]>;
@@ -438,7 +449,7 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
       await t.db.transaction((tx) =>
         allocateMarketMakerInitial(tx, { marketId: market.id, liquidityVersion: 2 }),
       ),
-    ).toMatchObject({ reason: 'liquidity_missing' });
+    ).toMatchObject({ reason: 'approval_missing' });
     expect(
       await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId: market.id }),
     ).toBeNull();
@@ -543,6 +554,7 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
           generation,
           outcome,
           startedAt: await clockTimestamp(tx),
+          configVersion: 1,
           ...(outcome === 'error' ? { error: 'execution failure', reason: 'runtime_error' } : {}),
         }),
       );
@@ -574,20 +586,22 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
     await expect(t.db.delete(marketMakerRuns)).rejects.toThrow();
   });
 
-  it('observes opening waits without backfilling an operational runtime', async () => {
-    const legacy = await createMarket(t.db);
+  it('records an opening wait without creating a runtime', async () => {
+    const { id: marketId } = await createMarket(t.db);
     const wait = await t.db.transaction((tx) =>
       recordMarketMakerOpenAttempt(tx, {
-        marketId: legacy.id,
-        reason: 'settings_missing',
+        marketId,
+        reason: 'risk_settings_missing',
+        holdReasons: ['risk_settings_missing'],
+        recheckVersion: OPEN_RECHECK_VERSION,
         requiredCoin: null,
         availableCoin: null,
         liquidityVersion: null,
       }),
     );
-    expect(await readMarketMakerOpenAttempt(t.db, legacy.id)).toEqual(wait);
-    expect(await t.db.transaction((tx) => requestMarketMakerRefresh(tx, legacy.id))).toBeNull();
-    expect(await readMarketMakerRuntime(t.db, legacy.id)).toBeNull();
+    expect(await readMarketMakerOpenAttempt(t.db, marketId)).toEqual(wait);
+    expect(await t.db.transaction((tx) => requestMarketMakerRefresh(tx, marketId))).toBeNull();
+    expect(await readMarketMakerRuntime(t.db, marketId)).toBeNull();
     expect(await t.db.select().from(ledgerEntries)).toEqual([]);
   });
 });

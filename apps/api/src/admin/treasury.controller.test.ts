@@ -4,10 +4,9 @@ import { completeOnboarding, withLedgerGuardsOff } from '@buddha/db/test';
 import {
   adminTreasurySchema,
   treasuryIssuanceSchema,
-  treasuryIssueRequestSchema,
   treasuryIssueWriteSchema,
 } from '@buddha/shared';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
@@ -16,14 +15,11 @@ import { TreasuryService } from './treasury.service.js';
 
 const base = '/api/v1/admin/treasury';
 const origin = 'http://localhost:3000';
-const requestReason = 'TREASURY_PRIVATE_REQUEST_REASON';
-const approveReason = 'TREASURY_PRIVATE_APPROVAL_REASON';
+const reason = 'TREASURY_PRIVATE_REASON';
 
 describe.skipIf(!hasTestInfra)('operating treasury issuance (integration)', () => {
   let t: TestApp;
-  let asker: TestUser;
-  let decider: TestUser;
-  let third: TestUser;
+  let admin: TestUser;
   beforeAll(async () => {
     t = await createTestApp();
   });
@@ -33,11 +29,9 @@ describe.skipIf(!hasTestInfra)('operating treasury issuance (integration)', () =
   beforeEach(async () => {
     vi.restoreAllMocks();
     await t.reset();
-    asker = await admin();
-    decider = await admin();
-    third = await admin();
+    admin = await signUpAdmin();
   });
-  async function admin() {
+  async function signUpAdmin() {
     const who = await signUpTestUser(t);
     await t.db
       .update(schema.profiles)
@@ -47,27 +41,32 @@ describe.skipIf(!hasTestInfra)('operating treasury issuance (integration)', () =
     await t.app.get(AdminGuard).invalidate(who.id);
     return who;
   }
-  const post = (path: string, who = asker, body: Record<string, unknown> = {}) =>
+  const get = (path = '', who = admin) =>
+    t.app.inject({ method: 'GET', url: `${base}${path}`, headers: { cookie: who.cookie } });
+  /** `key: null` sends no Idempotency-Key at all. */
+  const issue = (
+    body: Record<string, unknown> = {},
+    { who = admin, key = randomUUID() }: { who?: TestUser; key?: string | null } = {},
+  ) =>
     t.app.inject({
       method: 'POST',
-      url: `${base}${path}`,
-      headers: { origin, cookie: who.cookie },
-      payload: { expectedAccountId: who.id, ...body },
+      url: `${base}/issuances`,
+      headers: { origin, cookie: who.cookie, ...(key === null ? {} : { 'idempotency-key': key }) },
+      payload: { expectedAccountId: who.id, amountCoin: '1000', reason, ...body },
     });
-  const get = (path = '', who = asker) =>
-    t.app.inject({ method: 'GET', url: `${base}${path}`, headers: { cookie: who.cookie } });
-  async function request(amountCoin = '1000') {
-    const response = await post('/issue-requests', asker, { amountCoin, reason: requestReason });
+  const written = (response: Awaited<ReturnType<typeof issue>>) => {
     expect(response.statusCode, response.body).toBe(200);
     return treasuryIssueWriteSchema.parse(response.json<{ data: unknown }>().data);
-  }
-  async function approve(id: string, who = decider) {
-    return post(`/issue-requests/${id}/approve`, who, { reason: approveReason });
-  }
+  };
   const mintRows = () =>
     t.db.select().from(schema.ledgerEntries).where(eq(schema.ledgerEntries.type, 'TREASURY_MINT'));
-  const result = (response: { json: <T>() => T }) =>
-    treasuryIssueWriteSchema.parse(response.json<{ data: unknown }>().data);
+  const approvals = () =>
+    t.db
+      .select()
+      .from(schema.approvalRequests)
+      .where(eq(schema.approvalRequests.kind, 'treasury_issue'));
+  const audit = () =>
+    t.db.select().from(schema.adminActions).where(eq(schema.adminActions.targetType, 'treasury'));
 
   it('reads an uninitialized treasury without creating accounts or approvals', async () => {
     const before = await t.db.select().from(schema.ledgerAccounts);
@@ -85,25 +84,8 @@ describe.skipIf(!hasTestInfra)('operating treasury issuance (integration)', () =
     expect(await mintRows()).toEqual([]);
   });
 
-  it('fixes an amount at request time, independently approves it, and records exactly one mint and history', async () => {
-    const requested = await request('1000000000000000');
-    expect(requested.request).toMatchObject({
-      status: 'pending',
-      amountCoin: '1000000000000000',
-      ledgerEntryId: null,
-      requestedBy: { id: asker.id },
-    });
-    expect(requested.treasury.status).toBe('uninitialized');
-    expect(await mintRows()).toHaveLength(0);
-    const response = await approve(requested.request.id);
-    expect(response.statusCode, response.body).toBe(200);
-    const done = result(response);
-    expect(done.request).toMatchObject({
-      status: 'approved',
-      amountCoin: '1000000000000000',
-      decidedBy: { id: decider.id },
-      decisionReason: approveReason,
-    });
+  it('issues at once for the only admin, with one mint, one approval, one audit row and its history', async () => {
+    const done = written(await issue({ amountCoin: '1000000000000000' }));
     expect(done.treasury).toMatchObject({
       status: 'ready',
       availableCoin: '1000000000000000',
@@ -111,154 +93,114 @@ describe.skipIf(!hasTestInfra)('operating treasury issuance (integration)', () =
       lockedCoin: '0',
       issuedCoin: '1000000000000000',
     });
+    expect(done.issuance).toMatchObject({
+      amountCoin: '1000000000000000',
+      issuedBy: { id: admin.id },
+      reason,
+    });
     const ledger = await mintRows();
-    expect(ledger).toHaveLength(1);
-    expect(String(ledger[0]!.id)).toBe(done.request.ledgerEntryId);
-    expect(ledger[0]).toMatchObject({
-      amountCoin: 1_000_000_000_000_000n,
-      refType: 'approval_request',
-      refId: requested.request.id,
-      fromAccountId: null,
-    });
-    const history = await get('/history');
-    const rows = history
-      .json<{ data: unknown[] }>()
-      .data.map((row) => treasuryIssuanceSchema.parse(row));
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      id: requested.request.id,
-      approvalId: requested.request.id,
-      ledgerEntryId: done.request.ledgerEntryId,
-      requestReason,
-      approvalReason: approveReason,
-      requestedBy: { id: asker.id },
-      approvedBy: { id: decider.id },
-    });
-    expect((await approve(requested.request.id, third)).statusCode).toBe(409);
-    expect(await mintRows()).toEqual(ledger);
-    const audit = await t.db
-      .select()
-      .from(schema.adminActions)
-      .where(eq(schema.adminActions.targetType, 'treasury'));
-    expect(audit.map((row) => row.type).sort()).toEqual([
-      'treasury_issue_approve',
-      'treasury_issue_request',
+    expect(ledger).toEqual([
+      expect.objectContaining({
+        amountCoin: 1_000_000_000_000_000n,
+        refType: 'approval_request',
+        refId: done.issuance.id,
+        fromAccountId: null,
+      }),
     ]);
+    expect(String(ledger[0]!.id)).toBe(done.issuance.ledgerEntryId);
+    expect(await approvals()).toEqual([
+      expect.objectContaining({
+        id: done.issuance.id,
+        status: 'approved',
+        requestedBy: admin.id,
+        decidedBy: admin.id,
+        requestReason: reason,
+        decisionReason: reason,
+      }),
+    ]);
+    expect(await audit()).toEqual([
+      expect.objectContaining({
+        type: 'treasury_issue',
+        adminId: admin.id,
+        payload: { approvalId: done.issuance.id, amountCoin: '1000000000000000', reason },
+      }),
+    ]);
+    const history = (await get('/history')).json<{ data: unknown[] }>().data;
+    expect(history.map((row) => treasuryIssuanceSchema.parse(row))).toEqual([done.issuance]);
   });
 
-  it('refuses self approval, replacement amounts, wrong identities and malformed Coin before mutation', async () => {
-    const { request: pending } = await request();
-    expect((await approve(pending.id, asker)).statusCode).toBe(409);
-    expect(
-      (
-        await post(`/issue-requests/${pending.id}/approve`, decider, {
-          reason: approveReason,
-          amountCoin: '2000',
-        })
-      ).statusCode,
-    ).toBe(400);
-    expect(
-      (
-        await post(`/issue-requests/${pending.id}/approve`, decider, {
-          reason: approveReason,
-          expectedAccountId: asker.id,
-        })
-      ).statusCode,
-    ).toBe(403);
-    for (const amountCoin of ['0', '-1', '1000000000000001', '1.2', '9'.repeat(1000), 100]) {
-      expect(
-        (await post('/issue-requests', asker, { amountCoin, reason: requestReason })).statusCode,
-      ).toBe(400);
+  it('answers a repeated request id with its issuance and never issues twice, however the sends race', async () => {
+    const key = randomUUID();
+    const both = await Promise.all([issue({}, { key }), issue({}, { key })]);
+    const [one, two] = both.map(written);
+    expect(two!.issuance).toEqual(one!.issuance);
+    expect(written(await issue({}, { key })).issuance).toEqual(one!.issuance);
+    expect(one!.treasury.issuedCoin).toBe('1000');
+    expect(await mintRows()).toHaveLength(1);
+    expect(await approvals()).toHaveLength(1);
+    expect(await audit()).toHaveLength(1);
+    // The same id for another amount or reason is a different request.
+    for (const changed of [{ amountCoin: '2000' }, { reason: 'other reason' }]) {
+      const refused = await issue(changed, { key });
+      expect(refused.statusCode, refused.body).toBe(409);
+      expect(refused.json()).toMatchObject({ error: { code: 'DUPLICATE_REQUEST' } });
     }
-    expect(await mintRows()).toHaveLength(0);
-    expect(
-      (await t.db.select().from(schema.approvalRequests)).filter(
-        (row) => row.kind === 'treasury_issue',
-      ),
-    ).toHaveLength(1);
+    expect(await mintRows()).toHaveLength(1);
+    // A request id belongs to its admin, and a new one is a new issuance.
+    const other = await signUpAdmin();
+    written(await issue({}, { who: other, key }));
+    expect(written(await issue()).treasury.issuedCoin).toBe('3000');
+    expect(await mintRows()).toHaveLength(3);
   });
 
-  it('allows only another administrator to reject and only the requester to retract, without money', async () => {
-    const first = await request();
-    expect(
-      (await post(`/issue-requests/${first.request.id}/reject`, asker, { reason: 'self' }))
-        .statusCode,
-    ).toBe(409);
-    expect((await post(`/issue-requests/${first.request.id}/retract`, decider)).statusCode).toBe(
-      409,
-    );
-    const rejected = await post(`/issue-requests/${first.request.id}/reject`, decider, {
-      reason: 'Unnecessary reserve',
-    });
-    expect(rejected.statusCode, rejected.body).toBe(200);
-    expect(result(rejected).request.status).toBe('rejected');
-    const second = await request();
-    const retracted = await post(`/issue-requests/${second.request.id}/retract`);
-    expect(retracted.statusCode, retracted.body).toBe(200);
-    expect(result(retracted).request.status).toBe('retracted');
+  it('refuses a missing request id, another account’s screen and malformed Coin before mutation', async () => {
+    const missing = await issue({}, { key: null });
+    expect(missing.statusCode, missing.body).toBe(400);
+    expect(missing.body).toContain('Idempotency-Key');
+    expect((await issue({}, { key: 'short' })).statusCode).toBe(400);
+    expect((await issue({ expectedAccountId: 'someone-else' })).statusCode).toBe(403);
+    expect((await issue({ reason: '  ' })).statusCode).toBe(400);
+    expect((await issue({ approvalId: randomUUID() })).statusCode).toBe(400);
+    for (const amountCoin of ['0', '-1', '1000000000000001', '1.2', '9'.repeat(1000), 100])
+      expect((await issue({ amountCoin })).statusCode).toBe(400);
     expect(await mintRows()).toEqual([]);
-    expect((await get('/history')).json<{ data: unknown[] }>().data).toEqual([]);
+    expect(await approvals()).toEqual([]);
   });
 
-  it('keeps damaged treasury pending on approval and permits cleanup without changing damaged assets', async () => {
-    const initial = await request();
-    expect((await approve(initial.request.id)).statusCode).toBe(200);
-    const first = await request('20');
-    const second = await request('30');
-    await withLedgerGuardsOff((client) =>
-      client.query(
-        "UPDATE balances SET available_coin=available_coin-10 WHERE account_id IN (SELECT id FROM ledger_accounts WHERE kind='treasury')",
-      ),
-    );
+  it('refuses a damaged treasury, leaves nothing behind and lets the same request id be sent again', async () => {
+    written(await issue());
+    const damage = (delta: number) =>
+      withLedgerGuardsOff((client) =>
+        client.query(
+          "UPDATE balances SET available_coin=available_coin+$1 WHERE account_id IN (SELECT id FROM ledger_accounts WHERE kind='treasury')",
+          [delta],
+        ),
+      );
+    await damage(-10);
     const before = await t.db.select().from(schema.balances);
-    const ledger = await mintRows();
-    const refused = await approve(first.request.id);
+    const key = randomUUID();
+    const refused = await issue({ amountCoin: '20' }, { key });
     expect(refused.statusCode, refused.body).toBe(400);
     expect(refused.json<{ error: { details: unknown } }>().error.details).toEqual([
       { path: ['treasuryIssue'], message: 'treasury_inconsistent' },
     ]);
-    expect(
-      treasuryIssueRequestSchema.parse(
-        (await get(`/issue-requests/${first.request.id}`)).json<{ data: unknown }>().data,
-      ).status,
-    ).toBe('pending');
-    const rejected = await post(`/issue-requests/${first.request.id}/reject`, decider, {
-      reason: 'Repair books first',
-    });
-    const retracted = await post(`/issue-requests/${second.request.id}/retract`);
-    expect(rejected.statusCode, rejected.body).toBe(200);
-    expect(retracted.statusCode, retracted.body).toBe(200);
-    expect(result(rejected).treasury.status).toBe('inconsistent');
     expect(await t.db.select().from(schema.balances)).toEqual(before);
-    expect(await mintRows()).toEqual(ledger);
-  });
-
-  it('serializes simultaneous independent approvals to one actual issuance', async () => {
-    const { request: pending } = await request();
-    const responses = await Promise.all([approve(pending.id), approve(pending.id, third)]);
-    expect(responses.map((response) => response.statusCode).sort()).toEqual([200, 409]);
     expect(await mintRows()).toHaveLength(1);
-    expect(await t.db.select().from(schema.treasuryIssuances)).toHaveLength(1);
-    expect(
-      await t.db
-        .select()
-        .from(schema.adminActions)
-        .where(eq(schema.adminActions.type, 'treasury_issue_approve')),
-    ).toHaveLength(1);
+    expect(await approvals()).toHaveLength(1);
+    await damage(10);
+    expect(written(await issue({ amountCoin: '20' }, { key })).treasury.issuedCoin).toBe('1020');
   });
 
   it('rolls approval, mint, account creation and audit back if the authoritative response fails', async () => {
-    const { request: pending } = await request();
     const service = t.app.get(TreasuryService);
-    const spy = vi
-      .spyOn(service as unknown as { writeSnapshot: () => Promise<unknown> }, 'writeSnapshot')
-      .mockRejectedValueOnce(new Error('response fixture rollback'));
-    try {
-      expect((await approve(pending.id)).statusCode).toBe(500);
-    } finally {
-      spy.mockRestore();
-    }
+    vi.spyOn(
+      service as unknown as { written: () => Promise<unknown> },
+      'written',
+    ).mockRejectedValueOnce(new Error('response fixture rollback'));
+    expect((await issue()).statusCode).toBe(500);
     expect(await mintRows()).toEqual([]);
+    expect(await approvals()).toEqual([]);
+    expect(await audit()).toEqual([]);
     expect(await t.db.select().from(schema.treasuryIssuances)).toEqual([]);
     expect(
       await t.db
@@ -266,97 +208,38 @@ describe.skipIf(!hasTestInfra)('operating treasury issuance (integration)', () =
         .from(schema.ledgerAccounts)
         .where(eq(schema.ledgerAccounts.kind, 'treasury')),
     ).toEqual([]);
-    expect(
-      treasuryIssueRequestSchema.parse(
-        (await get(`/issue-requests/${pending.id}`)).json<{ data: unknown }>().data,
-      ).status,
-    ).toBe('pending');
-    expect(
-      await t.db
-        .select()
-        .from(schema.adminActions)
-        .where(eq(schema.adminActions.type, 'treasury_issue_approve')),
-    ).toEqual([]);
   });
 
-  it('checks both roles afresh and refuses a request with no independent current approver', async () => {
-    const { request: pending } = await request();
+  it('checks the current role in the transaction even when the route cache is stale', async () => {
+    await get();
     await t.db.transaction(async (tx) => {
       await lockAdminRoles(tx, 'exclusive');
       await tx
         .update(schema.profiles)
         .set({ role: 'user' })
-        .where(eq(schema.profiles.userId, asker.id));
+        .where(eq(schema.profiles.userId, admin.id));
     });
-    // Keep the requester's AdminGuard cache stale deliberately; the transaction is authoritative.
-    expect((await post(`/issue-requests/${pending.id}/retract`)).statusCode).toBe(403);
-    expect((await approve(pending.id)).statusCode).toBe(400);
+    expect((await issue()).statusCode).toBe(403);
     expect(await mintRows()).toEqual([]);
-    await t.db
-      .update(schema.profiles)
-      .set({ role: 'user' })
-      .where(eq(schema.profiles.userId, third.id));
-    const response = await post('/issue-requests', decider, {
-      amountCoin: '10',
-      reason: requestReason,
-    });
-    expect(response.statusCode, response.body).toBe(409);
-    expect(response.json<{ error: { details: unknown } }>().error.details).toEqual([
-      { path: ['request'], message: 'no_decider' },
-    ]);
   });
 
-  it('returns only own-kind requests with stable cursor pages, and never exposes admin records to members', async () => {
-    const a = await request('10');
-    const b = await request('20');
-    const c = await request('30');
-    await post(`/issue-requests/${b.request.id}/retract`);
-    const unrelated = await t.db
-      .insert(schema.approvalRequests)
-      .values({
-        kind: 'unrelated',
-        requestedAt: new Date(),
-        requestedBy: asker.id,
-        requestReason: 'different action',
-        targetType: 'treasury',
-        targetId: 'treasury',
-        payload: { amountCoin: '999' },
-      })
-      .returning();
-    expect((await get(`/issue-requests/${unrelated[0]!.id}`)).statusCode).toBe(404);
-    expect((await approve(unrelated[0]!.id)).statusCode).toBe(404);
-    const page1 = await get('/issue-requests?status=all&limit=2');
-    const first = page1.json<{ data: { id: string }[]; meta: { nextCursor: string } }>();
-    const page2 = await get(
-      `/issue-requests?status=all&limit=2&cursor=${encodeURIComponent(first.meta.nextCursor)}`,
-    );
-    expect(
-      [...first.data, ...page2.json<{ data: { id: string }[] }>().data].map((row) => row.id).sort(),
-    ).toEqual([a.request.id, b.request.id, c.request.id].sort());
-    expect(
-      (await get('/issue-requests'))
-        .json<{ data: { id: string }[] }>()
-        .data.map((row) => row.id)
-        .sort(),
-    ).toEqual([a.request.id, c.request.id].sort());
-    expect((await get(`/issue-requests/${randomUUID()}`)).statusCode).toBe(404);
+  it('pages the history newest first and never exposes admin records to members', async () => {
+    const ids: string[] = [];
+    for (const amountCoin of ['10', '20', '30'])
+      ids.unshift(written(await issue({ amountCoin })).issuance.id);
+    type HistoryPage = { data: { id: string }[]; meta: { nextCursor: string } };
+    const first = (await get('/history?limit=2')).json<HistoryPage>();
+    const rest = (
+      await get(`/history?limit=2&cursor=${encodeURIComponent(first.meta.nextCursor)}`)
+    ).json<HistoryPage>();
+    expect([...first.data, ...rest.data].map((row) => row.id)).toEqual(ids);
     const member = await signUpTestUser(t);
-    for (const path of ['', '/issue-requests', '/history', `/issue-requests/${a.request.id}`]) {
+    for (const path of ['', '/history']) {
       expect((await get(path, member)).statusCode).toBe(403);
       const anonymous = await t.app.inject({ method: 'GET', url: `${base}${path}` });
       expect(anonymous.statusCode).toBe(401);
-      expect(anonymous.body).not.toContain(requestReason);
+      expect(anonymous.body).not.toContain(reason);
     }
-    expect(
-      await t.db
-        .select()
-        .from(schema.adminActions)
-        .where(
-          and(
-            eq(schema.adminActions.type, 'treasury_issue_request'),
-            eq(schema.adminActions.adminId, asker.id),
-          ),
-        ),
-    ).toHaveLength(3);
+    expect((await issue({}, { who: member })).statusCode).toBe(403);
   });
 });

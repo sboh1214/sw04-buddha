@@ -1,9 +1,11 @@
+import { SERIES_DRAFT_FAILURES } from '@buddha/shared';
 import { InfiniteQueryObserver, QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { ADMIN_ALERTS_KEY, adminAlertsOptions } from '@/hooks/use-admin-alerts';
 import { api, type AdminAlert } from '@/lib/api';
 import { byTestId, renderWithQueries } from '@/test/render';
+import { SERIES_DRAFT_FAILURE_TEXT } from '../series/series-copy';
 import { AdminAlerts } from './admin-alerts';
 import AdminAlertsPage from './page';
 
@@ -115,7 +117,6 @@ describe('operations alerts (#450)', () => {
       title: byTestId(html, 'admin-alert-type')?.text,
       details: byTestId(html, 'admin-alert-params')?.text,
       href: byTestId(html, 'admin-alert-operation-link')?.attributes.href,
-      drafts: byTestId(html, 'admin-alert-drafts-link')?.attributes.href,
     };
   }
 
@@ -157,6 +158,9 @@ describe('operations alerts (#450)', () => {
         reason: 'invalid_response',
       }).details,
     ).toContain(copy.adminAlertsInvalidResponse);
+    const cut = inbox('generation_failed', { kind: 'weekly', urgent: false, reason: 'max_tokens' });
+    expect(cut.details).toContain(copy.adminAlertsMaxTokens);
+    expect(cut.details).not.toContain(copy.adminAlertsInvalidResponse);
     expect(
       inbox('generation_failed', {
         kind: 'toString',
@@ -165,6 +169,37 @@ describe('operations alerts (#450)', () => {
         marketId,
       }),
     ).toEqual({ title: 'Claude 요청 실패', details: undefined, href: undefined });
+  });
+
+  it.each([
+    ['auth', copy.adminAlertsClaudeAuth],
+    ['billing', copy.adminAlertsClaudeBilling],
+    ['request', copy.adminAlertsClaudeRequest],
+    ['rate_limited', copy.adminAlertsClaudeNoAnswer],
+    ['server', copy.adminAlertsClaudeNoAnswer],
+    ['timeout', copy.adminAlertsClaudeNoAnswer],
+    ['network', copy.adminAlertsClaudeNoAnswer],
+  ])('says why Claude calls stopped (%s) and how they start again', (cause, message) => {
+    const alert = inbox('claude_unavailable', { cause, fake: false });
+    expect(alert.title).toBe('Claude 호출 중단');
+    expect(alert.details).toContain(message);
+    expect(alert.details).toContain(copy.adminAlertsClaudeResume);
+    expect(alert.details).not.toContain('모의 실행');
+    expect(alert.href).toBe('/admin/markets/reviews');
+    expect(inbox('claude_unavailable', { cause, fake: true }).details).toContain('모의 실행');
+  });
+
+  it('says why a series round has no draft and links to its series', () => {
+    const seriesId = '2b46aa85-aead-4ed3-84c1-757350d25e6d';
+    for (const reason of SERIES_DRAFT_FAILURES) {
+      const alert = inbox('generation_failed', { kind: 'series', reason, seriesId });
+      expect(alert.title).toBe('시리즈 초안 생성 실패');
+      expect(alert.details).toBe(SERIES_DRAFT_FAILURE_TEXT[reason]);
+      expect(alert.href).toBe('/admin/series/' + seriesId);
+    }
+    expect(
+      inbox('generation_failed', { kind: 'series', reason: 'private-note', seriesId: '../other' }),
+    ).toEqual({ title: '시리즈 초안 생성 실패', details: undefined, href: '/admin/series' });
   });
 
   it('distinguishes a declined reservation from an actual daily or monthly cap hit', () => {
@@ -199,7 +234,6 @@ describe('operations alerts (#450)', () => {
     ['market_maker_protection', 'directional_flow', copy.adminAlertsDirectionalFlow],
     ['market_maker_protection', 'cumulative_risk', copy.adminAlertsCumulativeRisk],
     ['market_maker_protection', 'trial_timeout', copy.adminAlertsTrialTimeout],
-    ['market_maker_protection', 'trial_exhausted', copy.adminAlertsTrialExhausted],
   ])('links %s for %s to the affected market', (type, reason, message) => {
     const fault = type === 'market_maker_fault';
     const alert = inbox(type, {
@@ -276,7 +310,6 @@ describe('operations alerts (#450)', () => {
       expect(digest.details).toContain('미검토 초안 0건');
       expect(digest.details).toContain('검수 대기 1,234건');
       expect(digest.href).toBe('/admin/markets/reviews');
-      expect(digest.drafts).toBe('/admin/markets?status=draft');
       expect(
         inbox('operations_digest', {
           slot: 'private-note',

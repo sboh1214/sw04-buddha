@@ -6,7 +6,7 @@ import { payments } from './payments.js';
  * Append-only log of every exchange with a PG about one payment (ADR-0042): the browser's
  * return, the approval and its inquiry, a stop, a 재통보, a net cancel, a refund cancel. It is
  * what reconstructs an outcome the logs deliberately leave out (no PG payload is logged).
- * buddha_app holds INSERT/SELECT only (migration 0015). `type`: PAYMENT_EVENT_TYPES in
+ * buddha_app holds INSERT/SELECT only. `type`: PAYMENT_EVENT_TYPES in
  * @buddha/shared.
  *
  * `payload` is the PG's answer with the secrets taken out (merchant keys, passwords, signatures

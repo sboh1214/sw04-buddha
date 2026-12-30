@@ -1645,7 +1645,7 @@ describe('an edit’s text held apart whose thread is read to its end without it
   });
 });
 
-describe('a byline through a read of the pages (PR #224, ADR-0078 7-31)', () => {
+describe('a byline through a read of the pages (ADR-0078 7-31)', () => {
   it('draws again only for its own author or times, and a read keeps an unchanged 댓글’s author the same object', () => {
     // A post page draws every 댓글 and 대댓글 read so far, and each write to the pages draws the
     // whole list again: the byline is skipped for props that did not change.

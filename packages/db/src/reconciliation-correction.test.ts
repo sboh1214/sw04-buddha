@@ -27,7 +27,7 @@ import {
   fundTestTreasury,
   ledgerSupply,
   mintTestPairs,
-  recordLegacyCorrectionForTest,
+  recordUnboundCorrectionForTest,
   withLedgerGuardsOff,
 } from './test/ledger.js';
 
@@ -44,8 +44,8 @@ describe.skipIf(!hasTestDb())('approved Coin correction (#93)', () => {
   });
   async function incident(delta: bigint) {
     const member = await createUser(t.db, { balanceCoin: 100n });
+    // One admin may ask and approve.
     const requester = (await createUser(t.db, { role: 'admin' })).user.id;
-    const approver = (await createUser(t.db, { role: 'admin' })).user.id;
     const account = (await findLedgerAccount(t.db, { kind: 'user', userId: member.user.id }))!;
     await damageActualCoinForTest(account.id, delta);
     const audit = await t.db.transaction((tx) =>
@@ -66,7 +66,15 @@ describe.skipIf(!hasTestDb())('approved Coin correction (#93)', () => {
         userReason: '부족한 장부를 바로잡았습니다.',
       },
     });
-    return { member, requester, approver, account, audit, candidate: candidate!, request };
+    return {
+      member,
+      requester,
+      approver: requester,
+      account,
+      audit,
+      candidate: candidate!,
+      request,
+    };
   }
   async function approve(i: Awaited<ReturnType<typeof incident>>) {
     return t.db.transaction(async (tx) => {
@@ -226,37 +234,43 @@ describe.skipIf(!hasTestDb())('approved Coin correction (#93)', () => {
       expect(await t.db.select().from(reconciliationCorrections)).toHaveLength(0);
     },
   );
-  it('requires current distinct administrators even when a request was approved earlier', async () => {
+  it('accepts the approval of another administrator than the one who asked', async () => {
     const i = await incident(-10n);
-    await t.db
-      .update(approvalRequests)
-      .set({
-        status: 'approved',
-        decidedBy: i.approver,
-        decisionReason: '검증',
-        decidedAt: new Date(),
-      })
-      .where(eq(approvalRequests.id, i.request.id));
-    await expect(
-      t.db.transaction((tx) =>
-        applyReconciliationCorrection(tx, {
-          approvalId: i.request.id,
-          requestedBy: i.requester,
-          approverId: i.requester,
-        }),
-      ),
-    ).rejects.toMatchObject({ code: 'requester' });
-    await t.db.update(profiles).set({ role: 'user' }).where(eq(profiles.userId, i.requester));
-    await expect(
-      t.db.transaction((tx) =>
-        applyReconciliationCorrection(tx, {
-          approvalId: i.request.id,
-          requestedBy: i.requester,
-          approverId: i.approver,
-        }),
-      ),
-    ).rejects.toMatchObject({ code: 'approval' });
+    const approver = (await createUser(t.db, { role: 'admin' })).user.id;
+    const result = await approve({ ...i, approver });
+    expect(result.correction).toMatchObject({ requestedBy: i.requester, approvedBy: approver });
+    expect(result.balance).toMatchObject({ availableCoin: 100n });
   });
+  it.each(['requester', 'approver'] as const)(
+    'requires a current administrator as the %s even when the request was approved earlier',
+    async (demoted) => {
+      const i = await incident(-10n);
+      const approver = (await createUser(t.db, { role: 'admin' })).user.id;
+      await t.db
+        .update(approvalRequests)
+        .set({
+          status: 'approved',
+          decidedBy: approver,
+          decisionReason: '검증',
+          decidedAt: new Date(),
+        })
+        .where(eq(approvalRequests.id, i.request.id));
+      await t.db
+        .update(profiles)
+        .set({ role: 'user' })
+        .where(eq(profiles.userId, demoted === 'requester' ? i.requester : approver));
+      await expect(
+        t.db.transaction((tx) =>
+          applyReconciliationCorrection(tx, {
+            approvalId: i.request.id,
+            requestedBy: i.requester,
+            approverId: approver,
+          }),
+        ),
+      ).rejects.toMatchObject({ code: 'approval' });
+      expect(await t.db.select().from(reconciliationCorrections)).toHaveLength(0);
+    },
+  );
   it('rejects a target changed since preview and cannot hide copy or order-lock corruption', async () => {
     const i = await incident(-10n);
     await damageActualCoinForTest(i.account.id, -1n);
@@ -368,18 +382,17 @@ describe.skipIf(!hasTestDb())('approved Coin correction (#93)', () => {
     expect(next.entry.id).toBeGreaterThan(restored.eventId);
   });
   it.each([-10n, 10n])(
-    'corrects only an existing market collateral obligation (legacy transfer %s)',
+    'corrects only an existing market collateral obligation (unbound transfer %s)',
     async (delta) => {
       const market = await createMarket(t.db);
       const yes = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
       const no = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
-      const requester = (await createUser(t.db, { role: 'admin' })).user.id;
-      const approver = (await createUser(t.db, { role: 'admin' })).user.id;
+      const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
       await mintTestPairs(t.db, { marketId: market.id, yesHolderId: yes, noHolderId: no, qty: 1 });
       await fundTestTreasury(t.db, 20n);
       const collateral = { kind: 'market_collateral', marketId: market.id } as const;
       const treasury = { kind: 'treasury' } as const;
-      await recordLegacyCorrectionForTest({
+      await recordUnboundCorrectionForTest({
         amountCoin: 10n,
         from: delta < 0 ? collateral : treasury,
         to: delta < 0 ? treasury : collateral,
@@ -411,7 +424,7 @@ describe.skipIf(!hasTestDb())('approved Coin correction (#93)', () => {
         kind: 'reconciliation_correction',
         targetType: 'ledger_account',
         targetId: candidate!.accountId,
-        requestedBy: requester,
+        requestedBy: adminId,
         payload: { failureResultId: String(audit.result.id), candidate, userReason: null },
       });
       const supply = await ledgerSupply(t.db);
@@ -420,15 +433,15 @@ describe.skipIf(!hasTestDb())('approved Coin correction (#93)', () => {
           .update(approvalRequests)
           .set({
             status: 'approved',
-            decidedBy: approver,
+            decidedBy: adminId,
             decisionReason: '검증',
             decidedAt: new Date(),
           })
           .where(eq(approvalRequests.id, request.id));
         await applyReconciliationCorrection(tx, {
           approvalId: request.id,
-          requestedBy: requester,
-          approverId: approver,
+          requestedBy: adminId,
+          approverId: adminId,
         });
       });
       expect(await ledgerSupply(t.db)).toEqual(supply);

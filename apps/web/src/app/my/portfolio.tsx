@@ -53,12 +53,12 @@ import { useSellableReadings } from '@/hooks/use-sellable-readings';
 import { type MarketSummary } from '@/lib/api';
 
 /**
- * The old `/portfolio`'s sections, moved into MY (#16): 잔고 요약 on the summary (`/my`), 보유
- * 포지션 as 보유 계약 (`/my/positions`) and the live half of 주문 이력 as 대기 주문 (`/my/orders`,
- * #123). The ended half and 정산 이력 are 거래·정산 이력's three lists since #124 (ADR-0143:
- * history/history-screen.tsx, components/history). Every one of them is personal and client-only.
- * The summary shows the first `MY_PREVIEW_ROWS` of each list through the same bodies (`limit`), so
- * a preview cannot read differently from its tab.
+ * MY's holdings and balance sections (#16): 잔고 요약 on the summary (`/my`), 보유 포지션 as 보유 계약
+ * (`/my/positions`) and the live orders as 대기 주문 (`/my/orders`, #123). The ended orders and the
+ * settlements are 거래·정산 이력's three lists (ADR-0143: history/history-screen.tsx,
+ * components/history). Every one of them is personal and client-only. The summary shows the first
+ * `MY_PREVIEW_ROWS` of each list through the same bodies (`limit`), so a preview cannot read
+ * differently from its tab.
  *
  * Not one number here is computed in this file: `markPriceCoin`, `positionValueCoin`,
  * `unrealizedPnlCoin`, `averageCostBp` and `portfolioTotals` (use-portfolio.ts) own the
@@ -66,10 +66,10 @@ import { type MarketSummary } from '@/lib/api';
  * contract is worth the COMPLEMENT of the market's YES price, and a second copy of that formula
  * is a silent error that produces a plausible number wrong by 100 − 2·price per contract. The
  * same helpers draw 내 포지션 on the detail (my-position.tsx), so the two screens cannot disagree
- * about one row — and since #67 the same row component (`HoldingRow`, holding-rows.tsx).
+ * about one row — and the same row component (`HoldingRow`, holding-rows.tsx).
  *
  * Each section holds its own query and therefore its own ladder — skeleton, error + 다시 시도,
- * empty, rows — because they fail independently: a failed 주문 이력 must not blank the holdings.
+ * empty, rows — because they fail independently: a failed list must not blank the others.
  */
 
 /** The repo's placeholder for a figure that does not exist (admin-market-detail.tsx). */
@@ -140,10 +140,13 @@ export function SessionEnded() {
  * 매도 가능 and 매도 잠금 read `GET /me/markets/:id/sellable` for the groups drawn: all of them on
  * `/my/positions`, the preview's `groupLimit` on `/my` (`useSellableReadings`), through MY's queue
  * (`SELLABLE_PACE`: 10 at once, 20 a minute), so a cold screen of many markets stays in budget.
+ *
+ * With `groupLimit` 0 (the wallet's card) only the open holdings' value is drawn: the settled list
+ * is not read either, and a settlement's own read of the open list takes its row out.
  */
 export function useHoldings(accountId: string | undefined, groupLimit?: number) {
   const open = usePositions('open', accountId);
-  const settled = usePositions('settled', accountId);
+  const settled = usePositions('settled', groupLimit === 0 ? undefined : accountId);
   const openRows = dedupeAcrossLists(open.data ?? [], settled.data);
   // Distinct: one market carries at most a YES row and a NO row, and both mark to one price.
   const held = openRows.filter((row) => row.qty >= 1);
@@ -372,9 +375,7 @@ export function BalanceSummary({ holdings }: { holdings: Holdings }) {
             </HStack>
           </Stack>
           <DataList.Root orientation="horizontal" size="sm">
-            <Total label={copy.portfolioValue} state={listState(open)} testId="portfolio-value">
-              <CoinText amount={openTotals.valueCoin} />
-            </Total>
+            <HoldingsValue holdings={holdings} testId="portfolio-value" />
             <Total
               label={copy.portfolioUnrealizedPnl}
               state={listState(open)}
@@ -401,28 +402,15 @@ export function BalanceSummary({ holdings }: { holdings: Holdings }) {
 }
 
 /**
- * 보유 계약's list (#67, ADR-0142): the markets held at 1 contract or more, each a group of its
- * held contracts (`HoldingMarketGroup`), the latest change first — `limit` groups on `/my`. A
- * sold-out contract is not here (F4): its 실현 손익 is in 총 실현 손익. So an account that has
- * traded and holds nothing says '보유한 계약이 없습니다.'.
- *
- * `stale` is the state the ladder used to fold into `ready`: a refetch that fails after the rows
- * exist keeps them and reports `isRefetchError`, and on THIS list that silence has a shape — a
+ * That a reading behind the holdings could not be refreshed, with its retry: a market's price, or
+ * the list itself. `stale` is a state of its own beside `ready`: a refetch that fails after the
+ * rows exist keeps them and reports `isRefetchError`, and on THIS list that silence has a shape — a
  * settlement asks for both lists (`applyPositionEvent` answers `refetch` when a row must MOVE), so
- * a failed refresh leaves the holding here, out of 정산 이력, and inside 총 참고 평가 where it no
- * longer belongs. The rows stay on screen and the notice says so; see `listView`.
+ * a failed refresh leaves the holding here, out of 정산 이력, and inside 총 참고 평가 where it no longer
+ * belongs. What is held stays on screen and the notice says so; see `listView`.
  */
-export function PositionsBody({
-  holdings,
-  sellAccount,
-  limit,
-}: {
-  holdings: Holdings;
-  sellAccount: SellAccount;
-  limit?: number;
-}) {
-  const { open, groups } = holdings;
-  const openView = listView(open);
+export function HoldingsStaleNotices({ holdings }: { holdings: Holdings }) {
+  const { open } = holdings;
   return (
     <>
       {holdings.marketsStale && (
@@ -440,7 +428,7 @@ export function PositionsBody({
           </Button>
         </Alert.Root>
       )}
-      {openView === 'stale' && (
+      {listView(open) === 'stale' && (
         <Alert.Root status="warning" role="status" data-testid="portfolio-positions-stale" mb="4">
           <Alert.Indicator />
           <Alert.Content>
@@ -451,6 +439,56 @@ export function PositionsBody({
           </Button>
         </Alert.Root>
       )}
+    </>
+  );
+}
+
+/**
+ * 총 참고 평가: Σ 참고 평가 over the open holdings, a `DataList` row. 잔고 요약 draws it and so does
+ * the wallet, apart from its balance (`HoldingsValueCard`), whose screen lists no holdings — there
+ * `onRetry` reads them again.
+ */
+export function HoldingsValue({
+  holdings,
+  testId,
+  onRetry,
+}: {
+  holdings: Holdings;
+  testId: string;
+  onRetry?: () => void;
+}) {
+  return (
+    <Total
+      label={copy.portfolioValue}
+      state={listState(holdings.open)}
+      testId={testId}
+      {...(onRetry === undefined ? {} : { onRetry })}
+    >
+      <CoinText amount={portfolioTotals(holdings.markedAll).valueCoin} />
+    </Total>
+  );
+}
+
+/**
+ * 보유 계약's list (#67, ADR-0142): the markets held at 1 contract or more, each a group of its
+ * held contracts (`HoldingMarketGroup`), the latest change first — `limit` groups on `/my`. A
+ * sold-out contract is not here (F4): its 실현 손익 is in 총 실현 손익. So an account that has
+ * traded and holds nothing says '보유한 계약이 없습니다.'.
+ */
+export function PositionsBody({
+  holdings,
+  sellAccount,
+  limit,
+}: {
+  holdings: Holdings;
+  sellAccount: SellAccount;
+  limit?: number;
+}) {
+  const { open, groups } = holdings;
+  const openView = listView(open);
+  return (
+    <>
+      <HoldingsStaleNotices holdings={holdings} />
       {openView === 'pending' ? (
         <Skeleton height="24" />
       ) : openView === 'failed' ? (

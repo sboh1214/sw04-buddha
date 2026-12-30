@@ -1,15 +1,32 @@
 import { createHash } from 'node:crypto';
 import {
+  ARTICLE_WAIT_HOURS,
   attachIssue,
   CLOSABLE_STATUSES,
   existingIssue,
+  readArticleReceipt,
   readCollectionSources,
   schema,
   type CollectionSource,
   type Db,
   type IssueDecision,
 } from '@buddha/db';
-import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, notExists, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  ne,
+  notExists,
+  notInArray,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { runArticleClassification } from '../jobs/claude-generation.js';
 
 const {
@@ -25,6 +42,8 @@ const {
 type Item = typeof collectedItems.$inferSelect;
 export type ClassifierConfig = Parameters<typeof runArticleClassification>[2];
 type PrivacyReview = { id: string; sourceId: number; feedUrl: string };
+/** 'stopped' when no article can be classified for now, whichever comes next. */
+export type TriageOutcome = IssueDecision['classification'] | 'stopped';
 
 // The same compact input is rechecked under the budget lock. Only titles from
 // separately approved source revisions may appear in the candidate list.
@@ -36,7 +55,7 @@ async function classify(
   options: ClassifierConfig,
   active?: () => boolean,
   urgentRequest = false,
-): Promise<IssueDecision | undefined> {
+): Promise<IssueDecision | 'stopped' | undefined> {
   const eligibleIds = (await readCollectionSources(db)).map((source) => source.id);
   const candidates = await db
     .select({
@@ -72,8 +91,6 @@ async function classify(
     .from(markets)
     .where(
       and(
-        eq(markets.visibility, 'public'),
-        isNull(markets.groupId),
         inArray(markets.status, CLOSABLE_STATUSES),
         gt(markets.closeAt, sql`statement_timestamp()`),
       ),
@@ -81,8 +98,8 @@ async function classify(
     .orderBy(desc(sql`similarity(${markets.title},${article.title})`), markets.id)
     .limit(12);
 
-  // A canonical item has one stable generation ID. Do not enqueue a body or a
-  // second call after an uncertain settlement. The provider projects its inputs.
+  // Never enqueue a body. The article's own receipts decide whether another call
+  // may follow a failed one. The provider projects its inputs.
   if (active && !active()) return;
   const result = await runArticleClassification(
     db,
@@ -102,7 +119,7 @@ async function classify(
     active,
     urgentRequest,
   );
-  if (result.status === 'deferred') return;
+  if (result.status === 'deferred') return result.scope === 'scan' ? 'stopped' : undefined;
   const receipt = { runId: result.runId, approvalId };
   switch (result.status) {
     case 'succeeded':
@@ -114,7 +131,6 @@ async function classify(
         classification: 'classified',
         issueId: result.classification.issueId,
         marketId: result.classification.marketId,
-        categoryId: result.classification.categoryIds[0] ?? null,
       };
     case 'disabled':
       return { ...receipt, classification: 'skipped_disabled' };
@@ -146,20 +162,20 @@ export async function triageItem(
     active?: () => boolean;
     urgentRequest?: true;
   },
-  report?: (classification: IssueDecision['classification']) => void,
+  report?: (outcome: TriageOutcome) => void,
 ) {
   const previous = await existingIssue(db, itemId);
   if (previous) return previous;
   const [item] = await db.select().from(collectedItems).where(eq(collectedItems.id, itemId));
   if (!item) throw new Error('missing_collected_item');
+  // Its owner attaches the article. If that worker died, recovery settles the call first and a
+  // later scan classifies the article again.
+  if ((await readArticleReceipt(db, itemId))?.status === 'running') return;
   if (input?.active && !input.active()) return;
   // A concurrent feed may report the same canonical URL and body. The feed
   // that created the record owns its metadata and any in-flight classification.
   if (input && item.sourceId !== input.source.id) return;
-  const categoryId =
-    item.titleFingerprint === null ? (input?.source.category?.id ?? null) : item.sourceCategoryId;
-  if (!input?.body.trim())
-    return attachIssue(db, item, { classification: 'skipped_no_body', categoryId });
+  if (!input?.body.trim()) return attachIssue(db, item, { classification: 'skipped_no_body' });
   const { observed, body, source, review, redirected, options } = input;
   // The same URL and body can have an older, differently titled archive record.
   // Never send that record or authorize its title for a later candidate list.
@@ -175,12 +191,10 @@ export async function triageItem(
     observed.url !== item.url ||
     observed.canonicalUrl !== item.canonicalUrl ||
     observed.publishedAt.getTime() !== item.publishedAt.getTime() ||
-    (item.titleFingerprint === null
-      ? observed.title !== item.title
-      : createHash('sha256').update(observed.title).digest('hex') !== item.titleFingerprint) ||
+    createHash('sha256').update(observed.title).digest('hex') !== item.titleFingerprint ||
     createHash('sha256').update(body).digest('hex') !== item.fingerprint
   ) {
-    return attachIssue(db, item, { classification: 'skipped_incomplete', categoryId });
+    return attachIssue(db, item, { classification: 'skipped_incomplete' });
   }
   const verified = { ...item, title: observed.title, collectedAt: observed.collectedAt };
   const authorized =
@@ -191,24 +205,24 @@ export async function triageItem(
     item.sourceKind === source.kind &&
     item.sourceName === source.name &&
     /^https:\/\//i.test(source.feedUrl);
-  const decision: IssueDecision | undefined = authorized
+  const decision = authorized
     ? await classify(db, verified, body, review.id, options, input.active, input.urgentRequest)
-    : { classification: 'skipped_unapproved' };
+    : ({ classification: 'skipped_unapproved' } as const);
+  // Without a call the article has no receipt either. It waits for a later scan.
+  if (decision === 'stopped') {
+    report?.(decision);
+    return;
+  }
   // If the first worker settled before it could attach its result, recover the
   // saved IDs under the observation lock and use this body's calendar terms.
   if (!decision) {
     if (input.active && !input.active()) return;
-    return attachIssue(db, verified, { classification: 'pending', categoryId }, body);
+    return attachIssue(db, verified, { classification: 'pending' }, body);
   }
   // Only a decision made in this pass can explain a current request's
   // provider failure. Never infer the cause from an older receipt.
   report?.(decision.classification);
-  return attachIssue(
-    db,
-    verified,
-    { ...decision, categoryId: categoryId ?? decision.categoryId ?? null },
-    body,
-  );
+  return attachIssue(db, verified, decision, body);
 }
 
 // Give an item seen overnight the chance to be collected again with a body
@@ -222,47 +236,73 @@ export async function triageArchived(
   currentRunIds: readonly string[] = [],
 ) {
   if (!active()) return;
-  // A settled or abandoned run is recoverable even if an administrator has
-  // disabled the feed or the next HTTP request failed. No external call here.
+  // A settled run is recoverable even if an administrator has disabled the feed or
+  // the next HTTP request failed. No external call here. An article that may still
+  // be classified waits, but not for ever: attachIssue knows for how long.
+  const settled = db
+    .selectDistinctOn([claudeRuns.itemId], {
+      itemId: claudeRuns.itemId,
+      status: claudeRuns.status,
+      startedAt: claudeRuns.startedAt,
+      endedAt: sql<string>`coalesce(${claudeRuns.finishedAt}, ${claudeRuns.startedAt})`.as(
+        'ended_at',
+      ),
+    })
+    .from(claudeRuns)
+    .leftJoin(issueEvidence, eq(issueEvidence.itemId, claudeRuns.itemId))
+    .where(and(eq(claudeRuns.kind, 'classification'), isNull(issueEvidence.itemId)))
+    .orderBy(claudeRuns.itemId, desc(claudeRuns.startedAt), desc(claudeRuns.id))
+    .as('settled');
   const receipts = await db
     .select({ item: collectedItems })
-    .from(claudeRuns)
-    .innerJoin(collectedItems, eq(collectedItems.id, claudeRuns.id))
-    .leftJoin(issueEvidence, eq(issueEvidence.itemId, collectedItems.id))
+    .from(settled)
+    .innerJoin(collectedItems, eq(collectedItems.id, settled.itemId))
     .where(
       and(
-        isNull(issueEvidence.itemId),
-        inArray(claudeRuns.promptVersion, ['article-v1', 'article-v2']),
-        eq(claudeRuns.kind, 'classification'),
-        sql`coalesce(${claudeRuns.finishedAt}, ${claudeRuns.startedAt}) < statement_timestamp() - interval '2 minutes'`,
+        sql`${settled.endedAt} < statement_timestamp() - interval '2 minutes'`,
+        // Recovery has yet to settle a call without an answer.
+        ne(settled.status, 'running'),
+        // Those still waiting must not crowd out the others.
+        or(
+          notInArray(settled.status, ['provider_error', 'budget_blocked']),
+          sql`${collectedItems.collectedAt} <= statement_timestamp() - ${ARTICLE_WAIT_HOURS} * interval '1 hour'`,
+        ),
       ),
     )
-    .orderBy(claudeRuns.startedAt, claudeRuns.id)
+    .orderBy(settled.startedAt, collectedItems.id)
     .limit(100);
   for (const { item } of receipts) {
     if (!active()) return;
     await attachIssue(db, item, { classification: 'pending' });
   }
   if (!sources.length || !active()) return;
-  const categories = new Map(sources.map((source) => [source.id, source.category?.id ?? null]));
   const pending = await db
     .select({ item: collectedItems })
     .from(collectedItems)
     .leftJoin(issueEvidence, eq(issueEvidence.itemId, collectedItems.id))
-    // Do not take a live worker's article between reservation and attachment.
-    // A crashed consumer is recoverable on the next 15-minute tick.
-    .leftJoin(
-      claudeRuns,
-      and(
-        eq(claudeRuns.id, collectedItems.id),
-        sql`coalesce(${claudeRuns.finishedAt}, ${claudeRuns.startedAt}) >= statement_timestamp() - interval '2 minutes'`,
-      ),
-    )
     .where(
       and(
         isNull(issueEvidence.itemId),
-        isNull(claudeRuns.id),
-        inArray(collectedItems.sourceId, [...categories.keys()]),
+        // Do not take a live worker's article between reservation and attachment.
+        // A crashed consumer is recoverable once its call is settled.
+        notExists(
+          db
+            .select({ id: claudeRuns.id })
+            .from(claudeRuns)
+            .where(
+              and(
+                eq(claudeRuns.itemId, collectedItems.id),
+                or(
+                  eq(claudeRuns.status, 'running'),
+                  sql`${claudeRuns.finishedAt} >= statement_timestamp() - interval '2 minutes'`,
+                ),
+              ),
+            ),
+        ),
+        inArray(
+          collectedItems.sourceId,
+          sources.map((source) => source.id),
+        ),
         lt(collectedItems.collectedAt, before),
         // A body observed this tick may still be waiting for classification.
         // A different publisher's copy or changed fingerprint cannot replace it.
@@ -288,9 +328,6 @@ export async function triageArchived(
     .limit(100);
   for (const { item } of pending) {
     if (!active()) return;
-    await attachIssue(db, item, {
-      classification: 'skipped_no_body',
-      categoryId: categories.get(item.sourceId!) ?? null,
-    });
+    await attachIssue(db, item, { classification: 'skipped_no_body' });
   }
 }

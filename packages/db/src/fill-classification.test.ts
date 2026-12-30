@@ -3,12 +3,12 @@ import { eq, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { placeOrder } from './orders.js';
 import type { FillClassificationAction } from '@buddha/shared';
-import { applyFillClassification } from './fill-classification.js';
+import { applyFillClassification, FILL_CLASSIFICATION_KIND } from './fill-classification.js';
 import { isFillExcludedSql } from './fill-classification-read.js';
 import { settleMarketPositions } from './market-settlement.js';
 import { transitionMarket } from './market-transitions.js';
 import { hasMarketFill } from './market-dispute.js';
-import { lockAdminRoles, lockMarket, clockTimestamp } from './tx-helpers.js';
+import { lockAdminRoles, lockMarket } from './tx-helpers.js';
 import {
   approvalRequests,
   balances,
@@ -21,14 +21,19 @@ import {
   profiles,
 } from './schema/index.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { createMarket, createMarketPause, createUser } from './test/factories.js';
-import { approveFillClassification, requestFillClassification } from './test/observation.js';
+import {
+  createApprovalRequest,
+  createMarket,
+  createMarketPause,
+  createUser,
+} from './test/factories.js';
+import { approveFillClassification, classifyFill } from './test/observation.js';
 import { checkMarketStats, openOrderIntake, placeTestOrder } from './test/orders.js';
 import { mintTestPairs, withLedgerGuardsOff } from './test/ledger.js';
 
 describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)', () => {
   let t: TestDb;
-  let asker: string, decider: string, a: string, b: string, marketId: string, fillId: number;
+  let admin: string, a: string, b: string, marketId: string, fillId: number;
   beforeAll(async () => {
     t = await connectTestDb();
   });
@@ -37,12 +42,11 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
   });
   beforeEach(async () => {
     await t.reset();
-    asker = (await createUser(t.db, { role: 'admin' })).user.id;
-    decider = (await createUser(t.db, { role: 'admin' })).user.id;
+    admin = (await createUser(t.db, { role: 'admin' })).user.id;
     a = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
     b = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
-    await openOrderIntake(t.db, { adminId: asker });
-    marketId = (await createMarket(t.db, { createdBy: asker })).id;
+    await openOrderIntake(t.db, { adminId: admin });
+    marketId = (await createMarket(t.db, { createdBy: admin })).id;
     fillId = await pair();
   });
   async function pair(other = b) {
@@ -69,11 +73,16 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
       throw new Error('expected actual pair fill');
     return second.fills[0]!.id;
   }
-  // The two-admin flow's request and approval (test/observation.ts, shared with #96's tests).
-  const request = (action: FillClassificationAction = 'mark', target = fillId) =>
-    requestFillClassification(t.db, { fillId: target, marketId, action, askerId: asker });
-  const approve = (id: string, by = decider) =>
-    approveFillClassification(t.db, { approvalId: id, marketId, deciderId: by });
+  const input = (action: FillClassificationAction = 'mark', target = fillId) => ({
+    fillId: target,
+    marketId,
+    action,
+    adminId: admin,
+  });
+  const classify = (action?: FillClassificationAction, target?: number) =>
+    classifyFill(t.db, input(action, target));
+  const approvals = () =>
+    t.db.select().from(approvalRequests).where(eq(approvalRequests.kind, FILL_CLASSIFICATION_KIND));
   const market = async () =>
     (await t.db.select().from(markets).where(eq(markets.id, marketId)))[0]!;
   const economics = async () => ({
@@ -89,7 +98,7 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
   it('marks and clears without changing raw economic history, prices or eligibility', async () => {
     const before = await economics(),
       m = await market();
-    const marked = await approve((await request()).id);
+    const marked = await classify();
     expect(marked.stats).toMatchObject({
       marketId,
       traderCount: 0,
@@ -105,7 +114,7 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
     });
     expect(await hasMarketFill(t.db, a, marketId)).toBe(true);
     expect(await checkMarketStats(t.db)).toEqual([]);
-    await approve((await request('clear')).id);
+    await classify('clear');
     expect((await market()).traderCount).toBe(2);
     expect(await economics()).toEqual(before);
     expect(await t.db.select().from(fillClassifications)).toHaveLength(2);
@@ -113,19 +122,19 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
   it('counts a participant with another normal fill and restores a previously excluded person on a new fill', async () => {
     const c = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
     const second = await pair(c);
-    await approve((await request('mark', fillId)).id);
+    await classify('mark', fillId);
     expect((await market()).traderCount).toBe(2); // a and c remain, b has no normal fill.
-    await approve((await request('mark', second)).id);
+    await classify('mark', second);
     expect((await market()).traderCount).toBe(0);
     await pair();
     expect((await market()).traderCount).toBe(2);
-    await approve((await request('clear', fillId)).id);
+    await classify('clear', fillId);
     expect((await market()).traderCount).toBe(2);
     expect(await checkMarketStats(t.db)).toEqual([]);
   });
   it('keeps a committed decision cutoff stable through a later clear', async () => {
-    const marked = await approve((await request()).id);
-    await approve((await request('clear')).id);
+    const marked = await classify();
+    await classify('clear');
     const [row] = await t.db
       .select({
         old: isFillExcludedSql(sql`${fillId}`, sql`${marked.execution.revision}`),
@@ -135,60 +144,45 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
       .limit(1);
     expect(row).toEqual({ old: true, current: false });
   });
-  it('serializes competing requests and refuses stale ones without extra decisions', async () => {
-    const first = await request(),
-      second = await request();
-    const results = await Promise.allSettled([approve(first.id), approve(second.id)]);
-    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+  it('lets one of two decisions on the same reading through and refuses the other as stale', async () => {
+    const same = { ...input(), baseRevision: '0' };
+    const results = await Promise.allSettled([classifyFill(t.db, same), classifyFill(t.db, same)]);
+    const refused = results.filter((r) => r.status === 'rejected');
+    expect(refused).toHaveLength(1);
+    expect(refused[0]!.reason).toMatchObject({ code: 'stale' });
     expect(await t.db.select().from(fillClassifications)).toHaveLength(1);
-    expect(
-      await t.db.select().from(approvalRequests).where(eq(approvalRequests.status, 'pending')),
-    ).toHaveLength(1);
+    expect(await approvals()).toHaveLength(1);
     expect(await checkMarketStats(t.db)).toEqual([]);
   });
-  it('is idempotent for the same completed approval', async () => {
-    const r = await request();
-    await approve(r.id);
-    const before = await market();
-    const again = await t.db.transaction((tx) => applyFillClassification(tx, r.id));
-    expect(again.outcome).toBe('duplicate');
-    expect(again.stats).toBeNull();
-    expect(await market()).toEqual(before);
+  it('writes the request, its approval and the record as the one admin who classified', async () => {
+    const { execution } = await classify();
+    expect(execution.performedBy).toBe(admin);
+    expect(await approvals()).toEqual([
+      expect.objectContaining({
+        id: execution.approvalId,
+        status: 'approved',
+        requestedBy: admin,
+        decidedBy: admin,
+      }),
+    ]);
   });
-  it('requires two current administrators and preserves a pending request after refusal', async () => {
-    const r = await request();
-    await expect(approve(r.id, asker)).rejects.toThrow();
+  it('refuses an account without the admin role and leaves no request', async () => {
     await t.db.transaction(async (tx) => {
       await lockAdminRoles(tx, 'exclusive');
-      await tx.update(profiles).set({ role: 'user' }).where(eq(profiles.userId, asker));
+      await tx.update(profiles).set({ role: 'user' }).where(eq(profiles.userId, admin));
     });
-    await expect(approve(r.id)).rejects.toThrow();
-    expect(
-      (await t.db.select().from(approvalRequests).where(eq(approvalRequests.id, r.id)))[0]?.status,
-    ).toBe('pending');
+    await expect(classify()).rejects.toThrow();
+    expect(await approvals()).toEqual([]);
     expect(await t.db.select().from(fillClassifications)).toEqual([]);
   });
   it('refuses approval-only commits, immutable record changes and wrong fill bindings', async () => {
-    const r = await request();
     await expect(
-      t.db.transaction(async (tx) => {
-        await lockMarket(tx, marketId);
-        await lockAdminRoles(tx, 'shared');
-        await tx
-          .update(approvalRequests)
-          .set({
-            status: 'approved',
-            decidedBy: decider,
-            decisionReason: '근거',
-            decidedAt: await clockTimestamp(tx),
-          })
-          .where(eq(approvalRequests.id, r.id));
-      }),
+      t.db.transaction((tx) => approveFillClassification(tx, input())),
     ).rejects.toHaveProperty(
       'cause.message',
       'approved classification requires immutable decision',
     );
-    const completed = await approve(r.id);
+    const completed = await classify();
     await expect(
       t.db
         .update(fillClassifications)
@@ -202,23 +196,11 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
     ).rejects.toThrow();
   });
   it('rolls back approval, record and participant projection after later failure', async () => {
-    const r = await request(),
-      before = await market(),
+    const before = await market(),
       books = await economics();
     await expect(
       t.db.transaction(async (tx) => {
-        await lockMarket(tx, marketId);
-        await lockAdminRoles(tx, 'shared');
-        await tx
-          .update(approvalRequests)
-          .set({
-            status: 'approved',
-            decidedBy: decider,
-            decisionReason: '근거',
-            decidedAt: await clockTimestamp(tx),
-          })
-          .where(eq(approvalRequests.id, r.id));
-        await applyFillClassification(tx, r.id);
+        await applyFillClassification(tx, (await approveFillClassification(tx, input())).id);
         throw new Error('later failure');
       }),
     ).rejects.toThrow('later failure');
@@ -227,23 +209,11 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
     expect(await t.db.select().from(fillClassifications)).toEqual([]);
   });
   it('rechecks a classified market after a forced constraint flush and later corrupt projection', async () => {
-    const r = await request(),
-      before = await market(),
+    const before = await market(),
       books = await economics();
     await expect(
       t.db.transaction(async (tx) => {
-        await lockMarket(tx, marketId);
-        await lockAdminRoles(tx, 'shared');
-        await tx
-          .update(approvalRequests)
-          .set({
-            status: 'approved',
-            decidedBy: decider,
-            decisionReason: '근거',
-            decidedAt: await clockTimestamp(tx),
-          })
-          .where(eq(approvalRequests.id, r.id));
-        await applyFillClassification(tx, r.id);
+        await applyFillClassification(tx, (await approveFillClassification(tx, input())).id);
         await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
         await tx
           .update(markets)
@@ -254,9 +224,7 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
     expect(await market()).toEqual(before);
     expect(await economics()).toEqual(books);
     expect(await t.db.select().from(fillClassifications)).toEqual([]);
-    expect(
-      (await t.db.select().from(approvalRequests).where(eq(approvalRequests.id, r.id)))[0]?.status,
-    ).toBe('pending');
+    expect(await approvals()).toEqual([]);
   });
   it('allows a normal fill after a classification constraint flush and preserves its newer participant revision', async () => {
     await placeTestOrder(t.db, {
@@ -268,20 +236,8 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
       qty: 1,
       timeInForce: 'gtc',
     });
-    const r = await request();
     await t.db.transaction(async (tx) => {
-      await lockMarket(tx, marketId);
-      await lockAdminRoles(tx, 'shared');
-      await tx
-        .update(approvalRequests)
-        .set({
-          status: 'approved',
-          decidedBy: decider,
-          decisionReason: '근거',
-          decidedAt: await clockTimestamp(tx),
-        })
-        .where(eq(approvalRequests.id, r.id));
-      await applyFillClassification(tx, r.id);
+      await applyFillClassification(tx, (await approveFillClassification(tx, input())).id);
       await tx.execute(
         sql`SET CONSTRAINTS fill_classifications_complete,fill_classification_market_stats_complete IMMEDIATE`,
       );
@@ -304,7 +260,6 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
     expect(await checkMarketStats(t.db)).toEqual([]);
   });
   it('does not require or repair economic assets when classifying a damaged book', async () => {
-    const r = await request();
     await withLedgerGuardsOff((client) =>
       client.query(
         'DELETE FROM balances WHERE account_id=(SELECT id FROM ledger_accounts WHERE kind=$1 AND owner_id=$2)',
@@ -312,12 +267,18 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
       ),
     );
     const before = await economics();
-    await approve(r.id);
+    await classify();
     expect((await market()).traderCount).toBe(0);
     expect(await economics()).toEqual(before);
   });
   it('does not accept temp-table approval or participant projections in place of the public records', async () => {
-    const pending = await request();
+    const pending = await createApprovalRequest(t.db, {
+      kind: FILL_CLASSIFICATION_KIND,
+      targetType: 'fill',
+      targetId: String(fillId),
+      payload: { fillId: String(fillId), marketId, action: 'mark', baseRevision: '0' },
+      requestedBy: admin,
+    });
     const before = await economics();
     const [market] = await t.db.select().from(markets).where(eq(markets.id, marketId));
     await expect(
@@ -329,7 +290,7 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
           sql`INSERT INTO pg_temp.approval_requests SELECT * FROM public.approval_requests WHERE id=${pending.id}::uuid`,
         );
         await tx.execute(
-          sql`UPDATE pg_temp.approval_requests SET status='approved',decided_by=${decider},decision_reason='forged',decided_at=clock_timestamp() WHERE id=${pending.id}::uuid`,
+          sql`UPDATE pg_temp.approval_requests SET status='approved',decided_by=${admin},decision_reason='forged',decided_at=clock_timestamp() WHERE id=${pending.id}::uuid`,
         );
         await tx.execute(
           sql`CREATE TEMP TABLE markets (LIKE public.markets INCLUDING DEFAULTS) ON COMMIT DROP`,
@@ -338,8 +299,8 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
           sql`INSERT INTO pg_temp.markets SELECT * FROM public.markets WHERE id=${marketId}::uuid`,
         );
         await tx.execute(sql`INSERT INTO public.fill_classifications
-        (revision,approval_id,fill_id,market_id,action,base_revision,before_stats_revision,after_stats_revision,requested_by,approved_by,performed_at,applied_txid)
-        VALUES(1,${pending.id}::uuid,${fillId},${marketId}::uuid,'mark',0,${market!.statsRevision},${market!.statsRevision + 1n},${asker},${decider},clock_timestamp(),pg_current_xact_id()::text)`);
+        (revision,approval_id,fill_id,market_id,action,base_revision,before_stats_revision,after_stats_revision,performed_by,performed_at,applied_txid)
+        VALUES(1,${pending.id}::uuid,${fillId},${marketId}::uuid,'mark',0,${market!.statsRevision},${market!.statsRevision + 1n},${admin},clock_timestamp(),pg_current_xact_id()::text)`);
         await tx.execute(
           sql`UPDATE pg_temp.markets SET trader_count=0,stats_revision=stats_revision+1 WHERE id=${marketId}::uuid`,
         );
@@ -353,11 +314,10 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
     ).toBe('pending');
   });
   it('keeps ledger holds, pause history and market status intact while excluding only statistics', async () => {
-    await createMarketPause(t.db, { marketId, by: asker, reason: 'ledger_failure' });
+    await createMarketPause(t.db, { marketId, by: admin, reason: 'ledger_failure' });
     const before = await market(),
       books = await economics();
-    const pending = await request();
-    await approve(pending.id);
+    await classify();
     expect(await market()).toMatchObject({
       status: before.status,
       statusEventId: before.statusEventId,
@@ -368,13 +328,12 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
     expect(await economics()).toEqual(books);
   });
   it('classifies a settled historical fill without changing payout or position settlement records', async () => {
-    const legacy = await createMarket(t.db, {
-      createdBy: asker,
+    const settling = await createMarket(t.db, {
+      createdBy: admin,
       status: 'settling',
       resolvedResult: 'YES',
-      judgementVersion: null,
     });
-    marketId = legacy.id;
+    marketId = settling.id;
     await mintTestPairs(t.db, {
       marketId,
       yesHolderId: a,
@@ -408,8 +367,7 @@ describe.skipIf(!hasTestDb())('immutable individual fill classifications (#132)'
     const records = (
       await t.db.execute(sql`SELECT * FROM position_settlements ORDER BY market_id,user_id,outcome`)
     ).rows;
-    const pending = await request();
-    await approve(pending.id);
+    await classify();
     expect(await market()).toMatchObject({
       status: 'settled',
       settledAt: before.settledAt,

@@ -121,7 +121,6 @@ const SETTINGS = {
   budgetCoin: C5.budgetCoin,
   maxLossCoin: C5.maxLossCoin,
   b: C5.b,
-  levels: C5.levels,
   quantity: C5.quantity,
   safetyTicks: C5.safetyTicks,
 };
@@ -442,11 +441,10 @@ describe.skipIf(!hasTestDb())(
     it('reads C5 from #71 inputs.json and posts an opening ladder the scenarios can trade', () => {
       expect(C5.id).toBe('C5');
       // The scenarios below buy at most 3 contracts at an even book; C5 posts `quantity` per
-      // direction over at most `levels` prices, so its first level must hold them.
+      // direction, so its first level must hold them.
       expect(OPENING.yesBids.reduce((n, level) => n + level.qty, 0)).toBeLessThanOrEqual(
         C5.quantity,
       );
-      expect(OPENING.yesBids.length).toBeLessThanOrEqual(C5.levels);
       expect(FIRST_LEVEL_QTY).toBeGreaterThanOrEqual(3);
     });
 

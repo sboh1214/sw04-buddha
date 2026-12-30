@@ -40,8 +40,8 @@ export async function signOutInOrder(steps: SignOutSteps): Promise<void> {
       // Not the sign-out's to hear: the account still signs out.
     }
   }
-  // better-auth reports every failure as `{ error }` now that `fetchOrNetworkError` covers
-  // the transport too; the catch stays as belt-and-braces. The session signal that clears
+  // better-auth reports every failure as `{ error }`, the transport's too
+  // (`fetchOrNetworkError`); the catch stays as belt-and-braces. The session signal that clears
   // `useSession` fires on success only (client/proxy.mjs), so navigating home regardless
   // would just look like a logout.
   let failed: boolean;

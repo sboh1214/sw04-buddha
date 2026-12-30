@@ -1,4 +1,4 @@
-import { type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { type APIRequestContext, type Page } from '@playwright/test';
 import type { Me } from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
@@ -14,6 +14,7 @@ import {
   nextMeRead,
   openClosure,
   openSetPassword,
+  placeOrder,
   setFirstPassword,
   signIn,
   signUp,
@@ -26,26 +27,24 @@ import {
 
 /**
  * 탈퇴 (#140, ADR-0086; owner decisions in ADR-0069 decision 1 #57-15…#57-18, decision 3
- * #37-15…#37-17, decision 4 #140 rows and of 2026-10-23 — a request waiting for approval does not
- * keep a closure from going ahead, and is closed by it), walked on the screens — the brief's «sign
+ * #37-15…#37-17, decision 4 #140 rows), walked on the screens — the brief's «sign
  * up, write a post, withdraw, author shows '탈퇴한 사용자', sign in fails, sign up again with the same
  * email works»:
  *
- * - a member with Coin, a post and a comment, about whom an operator's account restriction request
- *   waits, opens 탈퇴 from MY 설정's last card: the screen shows the Coin left and that it is
- *   forfeited, that it cannot be undone, and keeps the button off until '탈퇴' is typed; closed, the
- *   browser is home and signed out; the post and the comment are bylined '탈퇴한 사용자' with no
- *   profile link — on the post page and its community card — and the profile's address is a 404
- *   like an account that never was; the old email and password sign nobody in, and the same email
- *   and number sign up again at once — the number free again, but its start Coin already given
- *   (`number_used`, #57-1·#57-17: the closed account's was paid); the operators find the closed
- *   account named '탈퇴한 사용자' and marked '탈퇴' with no Coin (no admin adjusts a balance since
- *   #116), its page — and its post's and comment's moderation pages, which still offer hiding them
- *   — offering no warning or restriction (the API refusing one, `closed`), the admin grant's
- *   search not finding it at all, and the waiting request rejected by the closure, reason '탈퇴',
- *   no admin named (owner decisions 2026-10-23 (2차) 1 and 5) — the screen having said what goes,
- *   that the 본인확인 record is kept for the retention period, what stays, and that the same
- *   number gets no start Coin again ((3차) 7 and 9);
+ * - a member with Coin, an order waiting, a post and a comment opens 탈퇴 from MY 설정's last card: the
+ *   screen shows the Coin left and that it is forfeited, that the order waiting is cancelled, that
+ *   it cannot be undone, and keeps the button off until '탈퇴' is typed; closed, the browser is home
+ *   and signed out; the post and the comment are bylined '탈퇴한 사용자' with no profile link — on the
+ *   post page and its community card — and the profile's address is a 404 like an account that
+ *   never was; the old email and password sign nobody in, and the same email and number sign up
+ *   again at once — the number free again, but its start Coin already given (`number_used`,
+ *   #57-1·#57-17: the closed account's was paid); the operators find the closed account named '탈퇴한
+ *   사용자' and marked '탈퇴' with no Coin, its page — and its
+ *   post's and comment's moderation pages, which still offer hiding them — offering no warning or
+ *   restriction (the API refusing one, `closed`), the admin grant's search not finding it at all
+ *   (owner decision 2026-10-23 (2차) 1) — the screen having said what goes, that the 본인확인 record is
+ *   kept for the retention period, what stays, and that the same number gets no start Coin again
+ *   ((3차) 7 and 9);
  * - an account that has not finished its onboarding follows the small '탈퇴하기' link at the very
  *   bottom of its consent step to the screen — the gate leaves it alone, while MY 설정 stays gated
  *   and the screen's way back to it goes through the steps left — and closes itself (owner decisions
@@ -110,23 +109,6 @@ async function commentThroughApi(
 }
 
 /**
- * Shows `entry` on 계정 제한 요청's 결정함: requests decided by other runs and specs stand there
- * too (the latest first), so 더 보기 is followed until it shows.
- */
-async function showInDecided(page: Page, entry: Locator): Promise<void> {
-  const more = page.getByTestId('admin-account-requests-more');
-  for (let pages = 0; pages < 50; pages += 1) {
-    await expect(more.or(entry).first()).toBeVisible();
-    if (await entry.isVisible()) return;
-    await more.click();
-    await expect(
-      page.locator('[data-testid="admin-account-requests-more"][data-loading]'),
-    ).toHaveCount(0);
-  }
-  await expect(entry).toBeVisible();
-}
-
-/**
  * `GET /me` in this page answering as the server would after a revision of the terms that changed
  * members' rights, while `on` (posts.spec.ts, comments.spec.ts and profile.spec.ts draw it the same
  * way — no spec can bring about a re-consent for real).
@@ -178,7 +160,7 @@ function draftsInTab(page: Page): Promise<string[]> {
 }
 
 test.describe('탈퇴', () => {
-  test("회원이 MY 설정에서 탈퇴를 열면 남은 Coin의 소멸과 되돌릴 수 없음을 보고 '탈퇴'를 입력해 곧바로 닫히며, 글·댓글의 작성자는 프로필 링크 없이 '탈퇴한 사용자'이고 프로필 주소는 404이며, 옛 이메일로는 로그인할 수 없고 같은 이메일과 번호로 곧바로 다시 가입하며, 운영자에게는 기다리던 계정 제한 요청이 탈퇴로 닫혀 보인다 @ac189-9", async ({
+  test("회원이 MY 설정에서 탈퇴를 열면 남은 Coin의 소멸과 되돌릴 수 없음을 보고 '탈퇴'를 입력해 곧바로 닫히며, 글·댓글의 작성자는 프로필 링크 없이 '탈퇴한 사용자'이고 프로필 주소는 404이며, 옛 이메일로는 로그인할 수 없고 같은 이메일과 번호로 곧바로 다시 가입하며, 운영자에게는 '탈퇴한 사용자'로 보이고 새 조치가 없다 @ac189-9", async ({
     admin,
     page,
     browser,
@@ -190,30 +172,22 @@ test.describe('탈퇴', () => {
     const member: Me = await meOf(page.request);
     const adminMe = await meOf(admin);
 
-    // Coin to forfeit: the start Coin, paid at the nickname step (no admin adjusts a balance since
-    // #116; the global setup gives the setting its value).
+    // Coin to forfeit: the start Coin, paid at the nickname step (the global setup gives the
+    // setting its value).
     const startCoin = await startCoinValue(admin);
     const startCoinShown = await startCoinText(admin);
     expect(member.startGrant?.status).toBe('granted');
     expect(member.balance.availableCoin).toBe(String(startCoin));
     const postId = await postThroughApi(page.request, market.id, `탈퇴할 글 ${tag}`, `본문 ${tag}`);
     const commentId = await commentThroughApi(page.request, postId, `탈퇴할 댓글 ${tag}`);
-    // An operator's account restriction request about the member, waiting for another admin: it
-    // keeps nothing from the closure (owner decision 2026-10-23).
-    const asked = await admin.post(
-      `/api/v1/admin/moderation/users/${member.id}/account-restriction`,
-      {
-        data: {
-          reason: 'spam',
-          note: `같은 광고를 되풀이했습니다 ${tag}`,
-          days: 1,
-          subject: null,
-          expectedAccountId: adminMe.id,
-        },
-      },
-    );
-    expect(asked.status(), await asked.text()).toBe(200);
-    const requestId = ((await asked.json()) as { data: { id: string } }).data.id;
+    // An order waiting on the book: it keeps nothing from the closure, which cancels it.
+    await placeOrder(page.request, market.id, crypto.randomUUID(), {
+      outcome: 'YES',
+      side: 'buy',
+      timeInForce: 'gtc',
+      limitPriceCoin: 30,
+      qty: 1,
+    });
 
     // --- MY 설정's last card leads to the confirmation screen, under 설정.
     await page.goto('/my/settings');
@@ -235,6 +209,7 @@ test.describe('탈퇴', () => {
     // What goes, the 본인확인 record right under it, and what stays (owner decision 2026-10-23 (3차)
     // 7). The start Coin was paid, so the number gets none again ((3차) 9).
     await expect(page.getByTestId('closure-deleted')).toHaveText(copy.closureDeleted);
+    await expect(page.getByTestId('closure-orders')).toHaveText(copy.closureOrders);
     await expect(page.getByTestId('closure-phone-records')).toHaveText(copy.closurePhoneRecords);
     await expect(page.getByTestId('closure-kept')).toHaveText(copy.closureKept);
     await expect(page.getByTestId('closure-start-grant')).toHaveText(copy.closureStartGrant);
@@ -317,9 +292,8 @@ test.describe('탈퇴', () => {
     expect(again.balance.availableCoin).toBe('0');
 
     // --- the operators: the closed account under its placeholder address, named '탈퇴한
-    // 사용자' and marked '탈퇴', no Coin, no balance form (none since #116), no new action; left
-    // out of the admin grant's search; the waiting request closed by the closure (owner decision
-    // 2026-10-23 (2차) 1 and 5).
+    // 사용자' and marked '탈퇴', no Coin, no new action; left
+    // out of the admin grant's search (owner decision 2026-10-23 (2차) 1).
     const adminContext = await browser.newContext();
     try {
       const adminPage = await adminContext.newPage();
@@ -332,7 +306,6 @@ test.describe('탈퇴', () => {
       await expect(user.getByTestId('admin-closed-badge')).toHaveText(copy.adminClosedBadge);
       await expect(user).not.toContainText(email);
       await expect(user.getByTestId('admin-user-balance')).toHaveText('0 Coin');
-      await expect(user.getByTestId('adjust-submit')).toHaveCount(0);
       // The member's page: named and marked as on the list, no warning or restriction offered,
       // and the server refuses one all the same.
       await user.getByTestId('admin-user-moderation').click();
@@ -385,19 +358,6 @@ test.describe('탈퇴', () => {
       await grant.getByTestId('admin-grant-search-submit').click();
       await expect(grant).toContainText(copy.adminNoUsers);
       await expect(grant.getByTestId('admin-grant-candidate')).toHaveCount(0);
-
-      await adminPage.goto('/admin/moderation/account-restriction-requests?status=decided');
-      const entry = adminPage.getByTestId(`account-request-${requestId}`);
-      await showInDecided(adminPage, entry);
-      await expect(entry.getByTestId('account-request-status')).toHaveText(
-        copy.approvalStatusRejected,
-      );
-      await expect(entry.getByTestId('account-request-closed-by-closure')).toContainText(
-        copy.adminAccountRequestClosedByClosure,
-      );
-      await expect(entry.getByTestId('account-request-decided')).toHaveCount(0);
-      await expect(entry).toContainText(`${copy.adminAccountRequestDecisionReason}탈퇴`);
-      await expect(entry).toContainText(copy.postAuthorFormer);
     } finally {
       await adminContext.close();
     }

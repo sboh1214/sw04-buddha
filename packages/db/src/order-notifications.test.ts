@@ -88,6 +88,8 @@ const ended = (change: Partial<OrderRow> = {}): OrderRow => ({
   expiresAt: null,
   trialInsertTxid: null,
   makerStrategy: null,
+  makerLiquidityVersion: null,
+  makerGeneration: null,
   makerQuoteInsertTxid: null,
   makerQuoteUnposted: false,
   renewedAt: null,
@@ -129,7 +131,7 @@ describe('event keys (#134)', () => {
 
 describe('restingFillNotificationInputs (52-2, 52-6, 134-1·134-3)', () => {
   const restingFill = (change: Partial<RestingFill> = {}): RestingFill => ({
-    fill: { id: 41 },
+    fill: { idText: '41' },
     resting: {
       id: 'a1b2c3d4-0000-4000-8000-000000000001',
       owner: { id: 'member-a', human: true },
@@ -197,10 +199,10 @@ describe('restingFillNotificationInputs (52-2, 52-6, 134-1·134-3)', () => {
 
   it('leaves the 운영 마켓메이커 out, and gives nothing for no fill', () => {
     const bot = restingFill({
-      fill: { id: 42 },
+      fill: { idText: '42' },
       resting: { id: 'o-bot', owner: { id: 'mm', human: false }, outcome: 'YES', side: 'buy' },
     });
-    const person = restingFill({ fill: { id: 43 } });
+    const person = restingFill({ fill: { idText: '43' } });
     expect(
       restingFillNotificationInputs({ marketTitle: 't', at: AT, fills: [bot, person] }).map(
         (input) => input.eventKey,
@@ -401,9 +403,12 @@ const CALLERS: Record<string, CallerClass> = {
   },
   'packages/db/src/market-maker-timing.ts': {
     class: 'excluded',
-    reason: 'a timing change ends only maker orders on marked markets (#426)',
+    reason: 'a timing change ends only maker orders (#426)',
   },
-  'packages/db/src/market-maker-cycle.ts': { class: 'notifies', event: 'F2 the bot’s cycle' },
+  'packages/db/src/market-maker-cycle.ts': {
+    class: 'excluded',
+    reason: 'the bot’s orders only rest, and it cancels its own alone',
+  },
   'apps/api/src/markets/market-pause.service.ts': {
     class: 'notifies',
     event: 'B the pause, C its approved end',
@@ -414,7 +419,7 @@ const CALLERS: Record<string, CallerClass> = {
   },
   'apps/api/src/moderation/account-restrictions.service.ts': {
     class: 'notifies',
-    event: 'E the restriction’s approval',
+    event: 'E the account restriction',
   },
   'packages/db/src/market-close.ts': { class: 'notifies', event: 'G the close at close_at' },
   'apps/api/src/admin/reconciliation.service.ts': {
@@ -444,7 +449,7 @@ const CALLERS: Record<string, CallerClass> = {
   },
   'packages/db/src/seed.ts': {
     class: 'excluded',
-    reason: 'the bootstrap admins: no market has opened without an admin, so nothing is cancelled',
+    reason: 'the bootstrap admin: no market has opened without an admin, so nothing is cancelled',
   },
 };
 
@@ -950,6 +955,7 @@ describe.skipIf(!hasTestDb())('거래 알림 against the test database (#134)', 
           actorId: adminId,
           reason,
           note: '기준이 바뀌어 거래를 멈춘다.',
+          nextNoticeAt: new Date(Date.now() + 3_600_000),
           resultPublishedAt: null,
         });
         if (!result.paused) throw new Error(result.reason);

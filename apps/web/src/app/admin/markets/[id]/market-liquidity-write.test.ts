@@ -19,14 +19,12 @@ const current = { ...fresh, title: '새 운영자의 조회 결과' };
 const input: LiquidityWrite = {
   preset: { id: 'standard', version: 1 },
   by: 'admin-a',
-  m15Rules: false,
   baseVersion: 1,
   reason: '유동성 설정 변경 근거',
   settings: {
     budgetCoin: '10000',
     maxLossCoin: '5000',
     b: 100,
-    levels: 3,
     quantity: 10,
     safetyTicks: 1,
   },

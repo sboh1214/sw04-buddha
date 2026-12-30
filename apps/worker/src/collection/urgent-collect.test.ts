@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   clockTimestamp,
   ensureAutomationAccount,
@@ -19,6 +20,8 @@ import { CollectionError, fetchPublicDocument } from '@buddha/shared/public-http
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as generation from '../jobs/claude-generation.js';
+import { rssOf } from '../test/rss.js';
+import { collectSource, FEED_ARTICLES_MAX } from './collect.js';
 import { runScheduledCollection } from './scheduled.js';
 import * as triage from './triage.js';
 import { collectUrgentIssue } from './urgent-collect.js';
@@ -63,9 +66,18 @@ function feed(address: string, count = 1, includeOther = true) {
   return {
     url: address,
     redirectedFrom: [],
-    contentType: 'application/json',
-    text: JSON.stringify({ items: entries }),
+    ...rssOf(entries),
   };
+}
+
+/** A feed whose /release/0 is older than all the articles one response may add. */
+function longFeed(address: string) {
+  const long = feed(address, FEED_ARTICLES_MAX + 20);
+  let entry = 0;
+  const text = long.text.replaceAll(publishedAt, (time) =>
+    entry++ ? '2026-12-15T03:00:00Z' : time,
+  );
+  return { ...long, text };
 }
 
 describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
@@ -122,7 +134,6 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
         feedUrl,
         name: domain.split('.')[0]!,
         kind: 'official',
-        method: 'api',
         enabled: true,
         nightCollection,
         expectedIntervalMinutes: 60,
@@ -350,6 +361,59 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     ]);
   });
 
+  it.each(['got no answer', 'was abandoned'])(
+    'defers a link while the scheduled classification of its article %s',
+    async (mode) => {
+      const admin = await enable();
+      await add('first.go.kr', admin, 'feed', true);
+      plain.mockImplementation((address) => Promise.resolve(feed(address, 1, false)));
+      vi.mocked(Date.now).mockReturnValue(at('02:00'));
+      await runScheduledCollection(t.db, new Date(at('02:00')));
+      const [item] = await t.db.select().from(schema.collectedItems);
+      vi.mocked(Date.now).mockReturnValue(at('12:00'));
+      const intake = vi.spyOn(triage, 'triageItem');
+      const release = Promise.withResolvers<Response>();
+      let scheduled: Promise<unknown> | undefined;
+      if (mode === 'got no answer') {
+        vi.mocked(fetch).mockReturnValueOnce(release.promise);
+        scheduled = runScheduledCollection(t.db, new Date(at('12:00')), undefined, {
+          fake: false,
+          apiKey: 'test-only',
+        });
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce(), { timeout: 5_000 });
+      } else {
+        await t.db.insert(schema.claudeRuns).values({
+          id: randomUUID(),
+          itemId: item!.id,
+          kind: 'classification',
+          trigger: 'scheduled',
+          promptVersion: 'article-v2',
+          model: 'claude-haiku-5-5',
+          fake: true,
+          status: 'running',
+          reservedUsdE7: 1000n,
+          startedAt: sql`statement_timestamp() - interval '5 minutes'`,
+        });
+      }
+      const urgent = collect('link', item!.url);
+      try {
+        const calls = scheduled ? 2 : 1;
+        await vi.waitFor(() => expect(intake).toHaveBeenCalledTimes(calls), { timeout: 5_000 });
+        await expect(intake.mock.results[calls - 1]!.value).resolves.toBeUndefined();
+      } finally {
+        release.resolve(Response.json({ type: 'error', error: {} }, { status: 503 }));
+        await scheduled;
+      }
+      expect(await urgent).toEqual({
+        issueIds: [],
+        reason: 'archive_pending',
+        deferredItemId: item!.id,
+      });
+      expect(await t.db.select().from(schema.issueEvidence)).toEqual([]);
+      expect(await t.db.select().from(schema.claudeRuns)).toHaveLength(1);
+    },
+  );
+
   it('links an existing issue overnight when the HTML body differs from the stored feed excerpt', async () => {
     const admin = await enable();
     await add('first.go.kr', admin);
@@ -428,7 +492,7 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
       const alerts = await t.db.select().from(schema.adminAlerts);
       expect(alerts).toMatchObject([
         {
-          eventKey: 'claude:' + item!.id,
+          eventKey: 'claude:' + (await t.db.select().from(schema.claudeRuns))[0]!.id,
           urgency: 'urgent',
           type: reason === 'refusal' ? 'generation_refused' : 'generation_failed',
         },
@@ -503,8 +567,10 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
       },
     ]);
     const [approval] = await t.db.select().from(schema.sourceArticleApprovals);
+    const [receipt] = await t.db.select().from(schema.claudeRuns);
+    expect(receipt!.itemId).toBe(item!.id);
     expect(await t.db.select().from(schema.issueEvidence)).toMatchObject([
-      { itemId: item!.id, approvalId: approval!.id, runId: item!.id },
+      { itemId: item!.id, approvalId: approval!.id, runId: receipt!.id },
     ]);
     expect(await t.db.select().from(schema.urgentIssueResults)).toEqual([]);
   });
@@ -685,22 +751,89 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
 
   it.each([
     [0.01, 'classification'],
-    [1, 'draft'],
+    [0.1, 'draft'],
   ] as const)(
-    'reports the USD cap at %s for the affected issue only (%s)',
+    'reports the USD cap at %s for what it kept from being made (%s)',
     async (dailyUsd, kind) => {
       const admin = await enable(dailyUsd);
+      // 0.009 USD already spent leaves less than one classification of the smaller cap.
+      const at = new Date();
+      await t.db.insert(schema.claudeRuns).values({
+        id: randomUUID(),
+        kind: 'validation',
+        trigger: 'manual',
+        model: 'claude-opus-5-5',
+        promptVersion: 'semantic-v1',
+        fake: true,
+        status: 'invalid_response',
+        reservedUsdE7: 90_000n,
+        costUsdE7: 90_000n,
+        inputTokens: 90_000,
+        outputTokens: 0,
+        startedAt: at,
+        finishedAt: at,
+      });
       await add('first.go.kr', admin);
       await add('second.go.kr', admin);
       const result = await collect('keyword', 'HBM');
-      expect(result.issueIds).toHaveLength(1);
-      expect(result.reasons?.get(result.issueIds[0]!)).toBe('budget_blocked');
+      if (kind === 'draft') {
+        expect(result.issueIds).toHaveLength(1);
+        expect(result.reasons?.get(result.issueIds[0]!)).toBe('budget_blocked');
+      } else {
+        // The articles wait for a day with money left, so there is no issue to name.
+        expect(result).toEqual({ issueIds: [], reason: 'budget_blocked' });
+        expect(await t.db.select().from(schema.issueEvidence)).toEqual([]);
+      }
       expect(await t.db.select().from(schema.claudeRuns)).toContainEqual(
         expect.objectContaining({ kind, status: 'budget_blocked', fake: true }),
       );
       expect(await t.db.select().from(schema.markets)).toEqual([]);
     },
   );
+
+  it('names the USD cap for each issue whose draft does not fit', async () => {
+    // Enough to classify, but less than a draft of any size reserves.
+    const admin = await enable(0.3);
+    for (const domain of ['first.go.kr', 'second.go.kr']) await add(domain, admin);
+    plain.mockImplementation((address) => Promise.resolve(feed(address, 2)));
+    const result = await collect('keyword', 'HBM');
+    expect(result.issueIds).toHaveLength(2);
+    expect([...result.reasons!.values()]).toEqual(['budget_blocked', 'budget_blocked']);
+    const drafts = eq(schema.claudeRuns.kind, 'draft');
+    expect(await t.db.select().from(schema.claudeRuns).where(drafts)).toMatchObject([
+      { status: 'budget_blocked' },
+    ]);
+  });
+
+  it('asks for a stage review, not for money, where the stage is what holds the draft back', async () => {
+    const adminId = await enable(0.3);
+    for (const domain of ['first.go.kr', 'second.go.kr']) await add(domain, adminId);
+    plain.mockImplementation((address) => Promise.resolve(feed(address, 2)));
+    await collect('keyword', 'HBM');
+    const [dear, unclear] = await readIssueQueue(t.db);
+    // The last decision is older than the second report, so the stage is unclear again.
+    await t.db.insert(schema.issueStageDecisions).values({
+      issueId: unclear!.id,
+      adminId,
+      stage: 'reported',
+      resultKnown: false,
+      reason: '보도 확인',
+      reports: 1,
+    });
+    const [request] = await t.db
+      .insert(schema.urgentIssueRequests)
+      .values({ adminId, kind: 'keyword', input: 'HBM' })
+      .returning();
+    await run(request!.id);
+    const results = await t.db.select().from(schema.urgentIssueResults);
+    expect(Object.fromEntries(results.map((row) => [row.issueId, row.reason]))).toEqual({
+      [dear!.id]: 'budget_blocked',
+      [unclear!.id]: 'review_required',
+    });
+    const drafts = eq(schema.claudeRuns.kind, 'draft');
+    expect(await t.db.select().from(schema.claudeRuns).where(drafts)).toHaveLength(1);
+    expect(await t.db.select().from(schema.adminAlerts)).toHaveLength(1);
+  });
 
   it('does not claim a canonical link manually while the matching feed is down', async () => {
     const source = await add('first.go.kr', await enable());
@@ -716,6 +849,118 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     expect(recovered.issueIds).toHaveLength(1);
     expect(plain.mock.calls.map(([address]) => address)).toEqual([source.feedUrl, source.feedUrl]);
     expect(await t.db.select().from(schema.claudeRuns)).toHaveLength(1);
+  });
+
+  it.each(['its own entry', 'an entry without an address'])(
+    'does not claim a canonical link manually while the feed cannot read %s',
+    async (entry) => {
+      const source = await add('first.go.kr', await enable());
+      const link = 'https://first.go.kr/release/0';
+      const broken = feed(source.feedUrl!);
+      broken.text =
+        entry === 'its own entry'
+          ? broken.text.replace(publishedAt, 'soon')
+          : broken.text.replace(`<link>${link}</link>`, '');
+      plain.mockResolvedValueOnce(broken);
+      expect(await collect('link', link)).toEqual({ issueIds: [], reason: 'collection_failed' });
+      expect(plain).toHaveBeenCalledExactlyOnceWith(source.feedUrl, source.domain);
+      expect(await t.db.select().from(schema.collectionRuns)).toMatchObject([
+        { status: 'succeeded', itemCount: 1, skippedCount: 1 },
+      ]);
+
+      expect((await collect('link', link)).issueIds).toHaveLength(1);
+      expect(
+        await t.db
+          .select()
+          .from(schema.collectedItems)
+          .where(eq(schema.collectedItems.canonicalUrl, link)),
+      ).toMatchObject([{ sourceId: source.id }]);
+      expect(await t.db.select().from(schema.claudeRuns)).toMatchObject([
+        { kind: 'classification', status: 'succeeded' },
+      ]);
+    },
+  );
+
+  it.each([true, false])(
+    'takes a link from the feed that lists it, however many newer ones there are (approved: %s)',
+    async (approved) => {
+      const adminId = await enable();
+      const source = await add('first.go.kr', approved ? adminId : undefined);
+      const link = 'https://first.go.kr/release/0';
+      plain.mockResolvedValue(longFeed(source.feedUrl!));
+      const result = await collect('link', link);
+      expect(result.issueIds).toHaveLength(1);
+      expect(result.reasons?.get(result.issueIds[0]!)).toBe(approved ? undefined : 'not_approved');
+      expect(plain).toHaveBeenCalledExactlyOnceWith(source.feedUrl, source.domain);
+      expect(
+        await t.db
+          .select()
+          .from(schema.collectedItems)
+          .where(eq(schema.collectedItems.canonicalUrl, link)),
+      ).toMatchObject([{ sourceId: source.id, sourceKind: 'official' }]);
+    },
+  );
+
+  it.each(['outage', 'provider error'])(
+    'keeps taking a link from its feed until a scan after the %s has classified it',
+    async (cause) => {
+      const { claudeOutages, claudeRuns, collectedItems, issueEvidence } = schema;
+      const admin = await enable();
+      const source = await add('first.go.kr', admin);
+      plain.mockResolvedValue(longFeed(source.feedUrl!));
+      const noon = new Date().setUTCHours(3, 0, 0, 0) - 86_400_000;
+      vi.mocked(Date.now).mockReturnValue(noon);
+      const now = new Date();
+      if (cause === 'outage')
+        await t.db.insert(claudeOutages).values({
+          fake: true,
+          cause: 'auth',
+          startedAt: now,
+          failedAt: now,
+          waitMinutes: 60,
+          retryAt: new Date(now.getTime() + 3_600_000),
+        });
+      const [request] = await t.db
+        .insert(schema.urgentIssueRequests)
+        .values({ adminId: admin, kind: 'link', input: 'https://first.go.kr/release/0' })
+        .returning();
+      const options = cause === 'outage' ? { fake: true } : { fake: false, apiKey: 'test-only' };
+      await runUrgentIssue(t.db, request!.id, undefined, options);
+      const [deferred] = await t.db.select().from(schema.urgentIssueRequests);
+      expect(deferred).toMatchObject({ reason: 'archive_pending' });
+      const itemId = deferred!.deferredItemId!;
+
+      await t.asOwner(`UPDATE collected_items SET collected_at = collected_at - interval '2 days'`);
+      await t.db.update(claudeOutages).set({ endedAt: now });
+      // The newer articles take too long to classify here, and are not what this is about.
+      const original = triage.triageItem;
+      vi.spyOn(triage, 'triageItem').mockImplementation((...args) =>
+        args[1] === itemId ? original(...args) : Promise.resolve(undefined),
+      );
+      await runScheduledCollection(t.db, new Date(noon), undefined, { fake: true });
+      expect(
+        await t.db.select().from(issueEvidence).where(eq(issueEvidence.itemId, itemId)),
+      ).toMatchObject([{ classification: 'classified' }]);
+      expect(
+        await t.db.select().from(claudeRuns).where(eq(claudeRuns.itemId, itemId)),
+      ).toHaveLength(cause === 'outage' ? 1 : 2);
+
+      // Its place in the feed goes back to a newer article.
+      const { itemIds } = await collectSource(t.db, source.id);
+      expect(itemIds).toHaveLength(FEED_ARTICLES_MAX);
+      expect(itemIds).not.toContain(itemId);
+      expect(await t.db.$count(collectedItems)).toBe(FEED_ARTICLES_MAX + 1);
+    },
+  );
+
+  it('still fetches an absent link when the feed left out a different article', async () => {
+    const source = await add('first.go.kr', await enable());
+    const link = 'https://first.go.kr/local-report';
+    const broken = feed(source.feedUrl!);
+    broken.text = broken.text.replace(publishedAt, 'soon');
+    plain.mockResolvedValueOnce(broken);
+    expect((await collect('link', link)).reason).toBe('not_approved');
+    expect(plain).toHaveBeenLastCalledWith(link);
   });
 
   it.each(['timeout', 'success'])(
@@ -836,6 +1081,142 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     expect((await collect('link', url)).reason).toBe('not_approved');
     expect(await t.db.select().from(schema.claudeRuns)).toHaveLength(1);
   });
+
+  describe('overnight with an admin on duty for an event', () => {
+    async function setUp(keywords: string[]) {
+      const adminId = await enable();
+      await add('first.go.kr', adminId);
+      await add('second.go.kr', adminId);
+      // Not approved for Claude, so its articles wait for the morning like any other.
+      await add('third.go.kr');
+      const [category] = await t.db.select().from(schema.categories);
+      const day = 86_400_000;
+      await t.db.transaction(async (tx) => {
+        const [event] = await tx
+          .insert(schema.calendarEvents)
+          .values({
+            title: '반도체 기술 발표',
+            keywords,
+            categoryId: category!.id,
+            respondFrom: new Date(Date.parse(publishedAt) - day),
+            startsAt: new Date(at('12:00') + day),
+            endsAt: new Date(new Date().getTime() + 30 * day),
+            updatedBy: adminId,
+          })
+          .returning();
+        await tx.insert(schema.calendarEventAdmins).values({ eventId: event!.id, adminId });
+      });
+      vi.mocked(Date.now).mockReturnValue(at('02:00'));
+    }
+
+    it('collects and drafts what an admin asked for when it is about that event', async () => {
+      await setUp(['HBM']);
+      const result = await collect('keyword', '반도체');
+      const [draft] = await t.db.select().from(schema.issueDraftRuns);
+      expect(result).toMatchObject({ issueIds: [draft!.issueId], reason: null });
+      expect(await t.db.select().from(schema.markets)).toMatchObject([{ id: draft!.marketId }]);
+      expect(plain.mock.calls.map(([address]) => address).sort()).toEqual([
+        'https://first.go.kr/feed',
+        'https://second.go.kr/feed',
+      ]);
+    });
+
+    it('takes a link to an article about that event from its feed', async () => {
+      await setUp(['HBM']);
+      const link = 'https://first.go.kr/release/0';
+      const result = await collect('link', link);
+      expect(result.issueIds).toHaveLength(1);
+      expect(plain).toHaveBeenCalledExactlyOnceWith('https://first.go.kr/feed', 'first.go.kr');
+      expect(await t.db.select().from(schema.claudeRuns)).toContainEqual(
+        expect.objectContaining({ kind: 'classification', status: 'succeeded' }),
+      );
+    });
+
+    it('sends nothing about anything else', async () => {
+      await setUp(['다른 행사']);
+      expect(await collect('keyword', '반도체')).toEqual({ issueIds: [], reason: 'outside_hours' });
+      expect(await collect('link', 'https://first.go.kr/release/0')).toMatchObject({
+        issueIds: [],
+        reason: 'archive_pending',
+      });
+      expect(await t.db.select().from(schema.claudeRuns)).toEqual([]);
+      expect(await t.db.select().from(schema.issueEvidence)).toEqual([]);
+    });
+
+    it('leaves a link to its feed while that feed is down', async () => {
+      await setUp(['HBM']);
+      const link = 'https://first.go.kr/release/0';
+      plain.mockRejectedValueOnce(new CollectionError('timeout'));
+      expect(await collect('link', link)).toEqual({ issueIds: [], reason: 'collection_failed' });
+      expect(plain).toHaveBeenCalledOnce();
+      expect(await t.db.select().from(schema.collectedItems)).toEqual([]);
+      expect((await collect('link', link)).issueIds).toHaveLength(1);
+      expect(await t.db.select().from(schema.claudeRuns)).toContainEqual(
+        expect.objectContaining({ kind: 'classification', status: 'succeeded' }),
+      );
+    });
+
+    it('drafts nothing if the event is cancelled while its articles are classified', async () => {
+      await setUp(['HBM']);
+      const original = triage.triageItem;
+      vi.spyOn(triage, 'triageItem').mockImplementation(async (...args) => {
+        const id = await original(...args);
+        await t.db.update(schema.calendarEvents).set({ cancelledAt: new Date() });
+        return id;
+      });
+      expect((await collect('keyword', 'HBM')).issueIds).toHaveLength(1);
+      expect(await t.db.select().from(schema.issueDraftRuns)).toEqual([]);
+    });
+
+    it('says why an article about that event got no draft, not that it is night', async () => {
+      await setUp(['HBM']);
+      const now = new Date();
+      await t.db.insert(schema.claudeOutages).values({
+        fake: true,
+        cause: 'auth',
+        startedAt: now,
+        failedAt: now,
+        waitMinutes: 60,
+        retryAt: new Date(now.getTime() + 3_600_000),
+      });
+      expect(await collect('keyword', 'HBM')).toEqual({ issueIds: [], reason: 'unavailable' });
+    });
+  });
+
+  it.each(['provider error', 'outage'])(
+    'defers a link and names the cause for a keyword after a %s',
+    async (cause) => {
+      const admin = await enable();
+      await add('first.go.kr', admin);
+      plain.mockImplementation((address) => Promise.resolve(feed(address, 1, false)));
+      if (cause === 'outage') {
+        const now = new Date();
+        const hour = 3_600_000;
+        await t.db.insert(schema.claudeOutages).values({
+          fake: false,
+          cause: 'auth',
+          startedAt: now,
+          failedAt: now,
+          waitMinutes: 30,
+          retryAt: new Date(now.getTime() + hour),
+        });
+      }
+      const request = (kind: 'keyword' | 'link', input: string) =>
+        collectUrgentIssue(t.db, { kind, input }, () => true, { fake: false, apiKey: 'test-only' });
+      expect(await request('keyword', 'HBM')).toEqual({
+        issueIds: [],
+        reason: cause === 'outage' ? 'unavailable' : 'draft_failed',
+      });
+      const [item] = await t.db.select().from(schema.collectedItems);
+      expect(await request('link', item!.url)).toEqual({
+        issueIds: [],
+        reason: 'archive_pending',
+        deferredItemId: item!.id,
+      });
+      expect(fetch).toHaveBeenCalledTimes(cause === 'outage' ? 0 : 2);
+      expect(await t.db.select().from(schema.issueEvidence)).toEqual([]);
+    },
+  );
 
   it('stops new work when a claim expires or when a feed finishes after closing', async () => {
     await add('first.go.kr', await enable());

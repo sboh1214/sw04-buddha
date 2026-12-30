@@ -246,7 +246,6 @@ export type PostDeletion = z.infer<typeof postDeletionSchema>;
  * post cannot be edited, it can be deleted).
  */
 export const POST_NOT_EDITABLE_REASONS = ['hidden'] as const;
-export type PostNotEditableReason = (typeof POST_NOT_EDITABLE_REASONS)[number];
 export const postNotEditableDetailsSchema = z
   .object({ reason: z.enum(POST_NOT_EDITABLE_REASONS) })
   .meta({ id: 'PostNotEditableDetails' });

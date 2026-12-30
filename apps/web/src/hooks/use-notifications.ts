@@ -43,8 +43,8 @@ import { useSession } from '@/lib/use-session';
  * reconnect's resnapshot (`PRIVATE_SNAPSHOT_KEYS`), and this tab's own writes, whose answers carry
  * the count after them. So its `staleTime` is infinite: a focus or a remount reads nothing.
  *
- * And since #56 (ADR-0162) the member's 알림 수신 설정 on MY › 설정 — a read with the default stale
- * time and a write per switch (below).
+ * And the member's 알림 수신 설정 on MY › 설정 (#56, ADR-0162) — a read with the default stale time and a
+ * write per switch (below).
  *
  * The query and mutation options are exported apart from the hooks so they can be tested under
  * the node runner (use-notifications.test.ts), as use-disputes.ts does.
@@ -331,7 +331,7 @@ async function putNotificationSetting({
  * it cannot switch this row back. Only into `account`'s entry — the `expectedAccountId` the server
  * compared with the cookie.
  */
-export async function storeNotificationSetting(
+async function storeNotificationSetting(
   queryClient: QueryClient,
   answer: NotificationSettings,
   {

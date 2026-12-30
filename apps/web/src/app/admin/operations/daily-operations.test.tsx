@@ -59,7 +59,7 @@ describe('daily operations checklist', () => {
     const expected = [
       ['reconciliationHolds', '1건', '/admin/audit-failures'],
       ['settlementRetries', '2건', '/admin/operations?list=failures'],
-      ['unreviewedDrafts', '3건', '/admin/markets?status=draft#admin-market-list'],
+      ['unreviewedDrafts', '3건', '/admin/markets/reviews'],
       ['pendingReviews', '4건', '/admin/markets/reviews'],
       ['openingHolds', '5건', '/admin/markets'],
       ['reconciliationFailures', '6건', '/admin/audit-failures'],

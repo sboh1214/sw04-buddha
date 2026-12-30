@@ -306,11 +306,7 @@ function CorrectionDecisionDialog({
     pinned !== null &&
     !detail?.candidates.some((item) => sameCorrectionCandidate(item, pinned.candidate));
   const allowed =
-    action === 'approve'
-      ? state?.canApprove && !stale
-      : action === 'reject'
-        ? state?.canReject
-        : state?.canRetract;
+    action === 'retract' ? state?.canRetract : state?.canDecide && (action === 'reject' || !stale);
   const [title, body] = ACTION_COPY[action];
   const { mutation, refusal } = useCorrectionWrite(async (by) => {
     if (pinned === null) throw new Error('No correction request loaded');
@@ -387,7 +383,6 @@ function CorrectionDecisionDialog({
                 {pinned.reason}
               </Text>
             </Stack>
-            {state?.own && <Text>{copy.reconciliationOwnRequest}</Text>}
             {action !== 'retract' && (
               <ReasonField
                 testId="correction-decision-reason"

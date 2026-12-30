@@ -28,15 +28,10 @@ import { expectedAccountIdSchema } from './expected-account.js';
 
 /**
  * The version of the rules the open checks a due market against (ADR-0228 결정 6), recorded with
- * each attempt the open path writes (`market_maker_open_attempts.recheck_version`). Version 1:
- * the 승인 버전, the dates, the lead close, the '결과 선공개 의심' hold, then the checks the open
- * made before #406 (ledger hold, liquidity, the risk stages, the treasury and the market maker's
- * approval). Version 2 also checks the issue behind a generated question (#442).
- * Version 3 checks the market maker's market count and total allocation limits (#413).
- * Version 4 checks whether the cumulative loss budget has paused new funding (#415).
- * A change of those rules is the next version.
+ * each attempt the open path writes (`market_maker_open_attempts.recheck_version`). The rules are
+ * the checks of OPEN_HOLD_REASONS; a change of them is the next version.
  */
-export const OPEN_RECHECK_VERSION = 4;
+export const OPEN_RECHECK_VERSION = 1;
 
 /**
  * Why a due SCHEDULED market is not open, in the order the screens list them:
@@ -46,9 +41,9 @@ export const OPEN_RECHECK_VERSION = 4;
  *   (each minute) have not reached it (ADR-0228 I-12). Within that time it is no '공개 보류': it
  *   waits for the open, as a '즉시' approval or a released hold does for the next attempt;
  * - the open's checks (`openScheduledMarket`), each recorded on its attempt:
- *   - `ledger_hold`: reconciliation recovery waits for approval (ADR-0124);
- *   - `approved_version_mismatch`: the 내용 버전 is not the one its approval approved (ADR-0220;
- *     an approval from before #399, which names none, passes);
+ *   - `ledger_hold`: a 대사 hold lasts, until an admin recovers it (ADR-0124);
+ *   - `approved_version_mismatch`: the 내용 버전 is not the one its approval approved, or no
+ *     approval names one (ADR-0220);
  *   - `known_result_by_date`: the 사건 기한 or the 발표 예정 시각 has passed (M15-D9, ADR-0224's
  *     `knownResultDates`);
  *   - `lead_close_short`: the close is not the 선행 마감 gap before the announcement (#22,
@@ -56,9 +51,8 @@ export const OPEN_RECHECK_VERSION = 4;
  *   - `known_result_hold`: an admin's '결과 선공개 의심' hold is active (M15-D12);
  *   - `issue_review_required`: the issue behind a generated question needs another review
  *     for new evidence, a known result or a matching question already in trading (#442);
- *   - `liquidity_missing`: no liquidity setting (ADR-0122);
- *   - `risk_settings_missing` / `risk_settings_invalid`: the market maker's three risk stage
- *     settings are undecided or invalid;
+ *   - `risk_settings_missing` / `risk_settings_invalid`: a required bot setting
+ *     (`MARKET_MAKER_REQUIRED_SETTINGS`) is undecided, or two of them contradict each other;
  *   - `market_maker_approval_missing`, `missing_market_maker`, `market_maker_funds_inconsistent`:
  *     the market maker's allocation found no approval binding, no maker account or inconsistent
  *     funds;
@@ -79,7 +73,6 @@ export const OPEN_HOLD_REASONS = [
   'lead_close_short',
   'known_result_hold',
   'issue_review_required',
-  'liquidity_missing',
   'risk_settings_missing',
   'risk_settings_invalid',
   'market_maker_approval_missing',
@@ -206,8 +199,8 @@ export type AdminMarketKnownResultHold = z.infer<typeof adminMarketKnownResultHo
 /**
  * '공개 보류' (M15-D12): a SCHEDULED market whose scheduled open has come and which is not open —
  * its reasons in OPEN_HOLD_REASONS order (at least one), and the attempt they come from: when it
- * was made, the rules' version (null for an attempt from before #406) and, for a treasury reason,
- * the Coin it needed and found.
+ * was made, the rules' version (null without one), for a treasury reason the Coin it needed and
+ * found, and for a `risk_settings_*` reason the bot settings to decide or correct now.
  */
 export const adminMarketOpenHoldSchema = z
   .object({
@@ -216,6 +209,7 @@ export const adminMarketOpenHoldSchema = z
     recheckVersion: z.number().int().positive().nullable(),
     requiredCoin: coinAmountSchema.nullable(),
     availableCoin: coinAmountSchema.nullable(),
+    settingKeys: z.array(z.string()),
   })
   .meta({ id: 'AdminMarketOpenHold' });
 export type AdminMarketOpenHold = z.infer<typeof adminMarketOpenHoldSchema>;
@@ -254,20 +248,19 @@ export interface OpenHoldInput {
   status: MarketStatus;
   scheduledOpenAt: Date | null;
   closeAt: Date;
-  /** Whether it has a current liquidity version (the scan leaves one with none out, ADR-0100). */
-  liquidityConfigured: boolean;
   /** When its status event (the approval it stands on) was written. */
   statusEventAt: Date | null;
   attempt: {
     lastAttemptAt: Date;
-    reason: string | null;
-    holdReasons: readonly string[] | null;
-    recheckVersion: number | null;
+    holdReasons: readonly string[];
+    recheckVersion: number;
     requiredCoin: bigint | null;
     availableCoin: bigint | null;
     succeededAt: Date | null;
   } | null;
   knownResultHoldActive: boolean;
+  /** The required bot settings to decide or correct now (`marketMakerSettings`). */
+  settingKeys: readonly string[];
 }
 
 /**
@@ -276,10 +269,8 @@ export interface OpenHoldInput {
  * - its close has come: `close_passed` alone (it never opens);
  * - else the reasons of its last attempt, when that attempt was made since the market became due
  *   (at or after both its scheduled open and its status event — an attempt before a 되돌리기 and
- *   a new approval is not this approval's), read live where the record may be behind: the
- *   liquidity setting (the scan does not attempt a market with none, ADR-0100) and the '결과
- *   선공개 의심' hold — added while it is active, left out once released (the next scan opens the
- *   market);
+ *   a new approval is not this approval's), with the '결과 선공개 의심' hold read live — added
+ *   while it is active, left out once released (the next scan opens the market);
  * - none of them: null while it waits for the open — less than OPEN_CHECK_GRACE_MS since it
  *   became due or since that attempt (a '즉시' approval, a released hold) — and `not_checked`
  *   after (ADR-0228 I-12).
@@ -288,7 +279,13 @@ export function openHoldOf(input: OpenHoldInput, now: Date): AdminMarketOpenHold
   const { scheduledOpenAt } = input;
   if (input.status !== 'scheduled' || scheduledOpenAt === null) return null;
   if (scheduledOpenAt.getTime() > now.getTime()) return null;
-  const none = { checkedAt: null, recheckVersion: null, requiredCoin: null, availableCoin: null };
+  const none = {
+    checkedAt: null,
+    recheckVersion: null,
+    requiredCoin: null,
+    availableCoin: null,
+    settingKeys: [],
+  };
   if (input.closeAt.getTime() <= now.getTime()) return { reasons: ['close_passed'], ...none };
   const since = Math.max(scheduledOpenAt.getTime(), input.statusEventAt?.getTime() ?? 0);
   const attempt =
@@ -297,10 +294,7 @@ export function openHoldOf(input: OpenHoldInput, now: Date): AdminMarketOpenHold
     input.attempt.lastAttemptAt.getTime() >= since
       ? input.attempt
       : null;
-  const recorded = attempt === null ? [] : (attempt.holdReasons ?? [attempt.reason]);
-  const reasons = new Set(recorded.filter(isOpenHoldReason));
-  if (input.liquidityConfigured) reasons.delete('liquidity_missing');
-  else reasons.add('liquidity_missing');
+  const reasons = new Set((attempt?.holdReasons ?? []).filter(isOpenHoldReason));
   if (input.knownResultHoldActive) reasons.add('known_result_hold');
   else reasons.delete('known_result_hold');
   if (reasons.size === 0) {
@@ -310,11 +304,13 @@ export function openHoldOf(input: OpenHoldInput, now: Date): AdminMarketOpenHold
     reasons.add('not_checked');
   }
   const treasury = [...reasons].some((reason) => reason.startsWith('treasury_'));
+  const settings = [...reasons].some((reason) => reason.startsWith('risk_settings_'));
   return {
     reasons: sortOpenHoldReasons(reasons),
     checkedAt: attempt?.lastAttemptAt.toISOString() ?? null,
     recheckVersion: attempt?.recheckVersion ?? null,
     requiredCoin: treasury ? (attempt?.requiredCoin?.toString() ?? null) : null,
     availableCoin: treasury ? (attempt?.availableCoin?.toString() ?? null) : null,
+    settingKeys: settings ? [...input.settingKeys] : [],
   };
 }

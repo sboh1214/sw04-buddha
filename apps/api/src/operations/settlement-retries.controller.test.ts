@@ -10,7 +10,7 @@
  * - a still-held market answers 200 `failed` with the step's error and attempts read back, the
  *   action `{reason, outcome: 'failed', error}`, nothing paid and the market still settling —
  *   extra body keys (a skip, an amount) reaching nothing;
- * - a settling market without a result is a recorded failure, as the worker's own case;
+ * - a settling market whose judgement is missing is a recorded failure, as the worker's own case;
  * - refusals record nothing: not settling (400 `status`), unknown (404), another admin on screen
  *   (403), an admin revoked while the request waited for the market lock (403, the role re-read
  *   in the transaction), a lock wait or lost connection before the attempt (409
@@ -186,12 +186,8 @@ describe.skipIf(!hasTestInfra)('정산 다시 시도 (integration)', () => {
   const dataOf = (res: Res) => res.json<{ data: AdminSettlementRetryResult }>().data;
 
   /** A SETTLING market with two holders of three pairs, its `coin` step pending. */
-  async function settlingMarket(result: MarketResult | null = 'YES') {
-    const market = await createMarket(t.db, {
-      status: 'settling',
-      resolvedResult: result,
-      judgementVersion: null,
-    });
+  async function settlingMarket(result: MarketResult = 'YES') {
+    const market = await createMarket(t.db, { status: 'settling', resolvedResult: result });
     const yes = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
     const no = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
     await mintTestPairs(t.db, {
@@ -316,25 +312,16 @@ describe.skipIf(!hasTestInfra)('정산 다시 시도 (integration)', () => {
     expect(dataOf(failed)).toMatchObject({ outcome: 'failed', settlementAttempts: 1 });
     expect((await marketOf(market.id)).status).toBe('settling');
 
-    // The cause fixed through the real routes: a clean check, then another admin's recovery.
+    // The cause fixed through the real routes: a clean check, then the recovery.
     const run = await post('/api/v1/admin/reconciliation/run', admin, {
       target: { scope: 'market', marketId: market.id },
     });
     expect(run.statusCode).toBe(200);
-    const requested = await post(
-      `/api/v1/admin/reconciliation/holds/${holdId}/recovery-requests`,
-      admin,
-      { failureResultId: String(failureId), reason: '대사가 다시 맞아 보류를 푼다.' },
-    );
-    expect(requested.statusCode).toBe(200);
-    const requestId = requested.json<{ data: { requests: { id: string }[] } }>().data.requests[0]!
-      .id;
-    const approved = await post(
-      `/api/v1/admin/reconciliation/holds/${holdId}/recovery-requests/${requestId}/approve`,
-      other,
-      { reason: '확인했다.' },
-    );
-    expect(approved.statusCode).toBe(200);
+    const recovered = await post(`/api/v1/admin/reconciliation/holds/${holdId}/recover`, admin, {
+      failureResultId: String(failureId),
+      reason: '대사가 다시 맞아 보류를 푼다.',
+    });
+    expect(recovered.statusCode).toBe(200);
     publishMarket.mockClear();
     publishUser.mockClear();
     recall.mockClear();
@@ -425,17 +412,19 @@ describe.skipIf(!hasTestInfra)('정산 다시 시도 (integration)', () => {
     expect(await retriesOf(market.id)).toHaveLength(2);
   });
 
-  it('records a settling market without a result as a failed attempt (the worker’s own case)', async () => {
+  it('records a settling market whose judgement is missing as a failed attempt (the worker’s own case)', async () => {
     const market = await createMarket(t.db, {
       status: 'settling',
-      resolvedResult: null,
-      judgementVersion: null,
+      resolvedResult: 'YES',
+      judgementVersion: 1,
     });
     const res = await retry(market.id);
     expect(res.statusCode).toBe(200);
     expect(dataOf(res)).toEqual({
       outcome: 'failed',
-      settlementLastError: expect.stringMatching(/without a result/) as string,
+      settlementLastError: expect.stringMatching(
+        /approved judgement does not match the final result/,
+      ) as string,
       settlementAttempts: 1,
     });
     const [row] = await retriesOf(market.id);

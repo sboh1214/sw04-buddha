@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { findLedgerAccount, ledgerKeys, recordLedgerEntry } from './ledger.js';
-import { mintTreasury } from './treasury.js';
+import { findTreasuryIssuance, mintTreasury } from './treasury.js';
 import {
   approvalRequests,
   balances,
@@ -27,34 +27,29 @@ describe.skipIf(!hasTestDb())('approved treasury issuance (#129)', () => {
   });
 
   async function request(amountCoin = '1000', approved = true) {
-    const requester = (await createUser(t.db, { role: 'admin' })).user.id;
-    const approver = (await createUser(t.db, { role: 'admin' })).user.id;
+    const admin = (await createUser(t.db, { role: 'admin' })).user.id;
     return createApprovalRequest(t.db, {
       kind: 'treasury_issue',
       targetType: 'treasury',
       targetId: 'treasury',
       payload: { amountCoin },
-      requestedBy: requester,
-      ...(approved ? { decision: { status: 'approved' as const, by: approver } } : {}),
+      requestedBy: admin,
+      ...(approved ? { decision: { status: 'approved' as const, by: admin } } : {}),
     });
   }
-  const mint = (approvalId: string) => t.db.transaction((tx) => mintTreasury(tx, { approvalId }));
+  const mint = (approvalId: string, requestId: string = randomUUID()) =>
+    t.db.transaction((tx) => mintTreasury(tx, { approvalId, requestId }));
 
   it('binds the approved amount once, keeps total supply and preserves permanent evidence', async () => {
     const approved = await request();
-    const first = await mint(approved.id);
-    const again = await mint(approved.id);
-    expect(first.outcome).toBe('recorded');
-    expect(again).toMatchObject({
-      outcome: 'duplicate',
-      issuance: first.issuance,
-      entry: first.entry,
-    });
+    const requestId = randomUUID();
+    const first = await mint(approved.id, requestId);
+    await expect(mint(approved.id)).rejects.toMatchObject({ code: 'approval' });
     expect(first.issuance).toMatchObject({
       approvalId: approved.id,
       amountCoin: 1000n,
-      requestedBy: approved.requestedBy,
-      approvedBy: approved.decidedBy,
+      issuedBy: approved.requestedBy,
+      requestId,
       ledgerEntryId: first.entry.id,
     });
     expect(first.balance).toMatchObject({
@@ -73,10 +68,34 @@ describe.skipIf(!hasTestDb())('approved treasury issuance (#129)', () => {
     expect(await t.db.select().from(treasuryIssuances)).toEqual([first.issuance]);
   });
 
+  it('finds an issuance by the request id of the admin who made it alone', async () => {
+    const approved = await request();
+    const requestId = randomUUID();
+    const { issuance } = await mint(approved.id, requestId);
+    const other = await request();
+    const find = (issuedBy: string, id: string) =>
+      t.db.transaction((tx) => findTreasuryIssuance(tx, { issuedBy, requestId: id }));
+    expect(await find(issuance.issuedBy, requestId)).toEqual(issuance);
+    expect(await find(other.requestedBy, requestId)).toBeNull();
+    expect(await find(issuance.issuedBy, randomUUID())).toBeNull();
+    // Another admin's request may carry the same id; the same admin's second one may not.
+    await mint(other.id, requestId);
+    const again = await createApprovalRequest(t.db, {
+      kind: 'treasury_issue',
+      targetType: 'treasury',
+      targetId: 'treasury',
+      payload: { amountCoin: '1000' },
+      requestedBy: issuance.issuedBy,
+      decision: { status: 'approved', by: issuance.issuedBy },
+    });
+    await expect(mint(again.id, requestId)).rejects.toThrow();
+    expect(await t.db.select().from(treasuryIssuances)).toHaveLength(2);
+  });
+
   it('serializes concurrent calls into one mint', async () => {
     const approved = await request();
-    const results = await Promise.all([mint(approved.id), mint(approved.id)]);
-    expect(results.map((r) => r.outcome).sort()).toEqual(['duplicate', 'recorded']);
+    const results = await Promise.allSettled([mint(approved.id), mint(approved.id)]);
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
     expect(await t.db.select().from(ledgerEntries)).toHaveLength(1);
     expect(await t.db.select().from(treasuryIssuances)).toHaveLength(1);
   });
@@ -84,26 +103,27 @@ describe.skipIf(!hasTestDb())('approved treasury issuance (#129)', () => {
   it('accepts a real savepoint transaction without losing the ledger insertion binding', async () => {
     const approved = await request();
     await t.db.transaction((tx) =>
-      tx.transaction((inner) => mintTreasury(inner, { approvalId: approved.id })),
+      tx.transaction((inner) =>
+        mintTreasury(inner, { approvalId: approved.id, requestId: randomUUID() }),
+      ),
     );
     expect(await t.db.select().from(treasuryIssuances)).toHaveLength(1);
   });
 
   it('rolls approval and all money back when a later write fails', async () => {
     const pending = await request('400', false);
-    const by = (await createUser(t.db, { role: 'admin' })).user.id;
     await expect(
       t.db.transaction(async (tx) => {
         await tx
           .update(approvalRequests)
           .set({
             status: 'approved',
-            decidedBy: by,
+            decidedBy: pending.requestedBy,
             decisionReason: '승인',
             decidedAt: new Date(pending.requestedAt.getTime() + 1),
           })
           .where(eq(approvalRequests.id, pending.id));
-        await mintTreasury(tx, { approvalId: pending.id });
+        await mintTreasury(tx, { approvalId: pending.id, requestId: randomUUID() });
         throw new Error('later write failed');
       }),
     ).rejects.toThrow('later write failed');
@@ -125,10 +145,22 @@ describe.skipIf(!hasTestDb())('approved treasury issuance (#129)', () => {
     },
   );
 
-  it('requires approval and two currently active administrators', async () => {
+  it('requires the approval of the admin who asked, who holds the role now', async () => {
     await expect(mint(randomUUID())).rejects.toMatchObject({ code: 'not_found' });
     const pending = await request('100', false);
     await expect(mint(pending.id)).rejects.toMatchObject({ code: 'approval' });
+    const byAnother = await createApprovalRequest(t.db, {
+      kind: 'treasury_issue',
+      targetType: 'treasury',
+      targetId: 'treasury',
+      payload: { amountCoin: '100' },
+      requestedBy: pending.requestedBy,
+      decision: {
+        status: 'approved',
+        by: (await createUser(t.db, { role: 'admin' })).user.id,
+      },
+    });
+    await expect(mint(byAnother.id)).rejects.toMatchObject({ code: 'approval' });
     const approved = await request();
     await t.db
       .update(profiles)
@@ -169,11 +201,11 @@ describe.skipIf(!hasTestDb())('approved treasury issuance (#129)', () => {
     expect(await t.db.select().from(ledgerEntries)).toEqual([]);
   });
 
-  it.each(['amount', 'requester_role'] as const)(
+  it.each(['amount', 'admin_role'] as const)(
     'raw current-transaction binding refuses %s tampering',
     async (fault) => {
       const approved = await request();
-      if (fault === 'requester_role')
+      if (fault === 'admin_role')
         await t.db
           .update(profiles)
           .set({ role: 'user' })
@@ -196,8 +228,8 @@ describe.skipIf(!hasTestDb())('approved treasury issuance (#129)', () => {
             approvalId: approved.id,
             ledgerEntryId: entry.entry.id,
             amountCoin,
-            requestedBy: approved.requestedBy,
-            approvedBy: approved.decidedBy!,
+            issuedBy: approved.requestedBy,
+            requestId: randomUUID(),
             appliedTxid: sql`pg_current_xact_id()::text`,
             createdAt: entry.entry.createdAt,
           });
@@ -216,8 +248,8 @@ describe.skipIf(!hasTestDb())('approved treasury issuance (#129)', () => {
       t.db.insert(treasuryIssuances).values({
         ...first.issuance,
         approvalId: other.id,
-        requestedBy: other.requestedBy,
-        approvedBy: other.decidedBy!,
+        issuedBy: other.requestedBy,
+        requestId: randomUUID(),
         appliedTxid: sql`pg_current_xact_id()::text`,
       }),
     ).rejects.toThrow();

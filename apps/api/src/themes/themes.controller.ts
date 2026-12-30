@@ -39,8 +39,8 @@ const idOrSlugParamSchema = z
 /**
  * 테마 (#81) in public: no guard, signed out too (ADR-0069 decision 4, the #81 '들어오는 길' row).
  * Only published themes and public markets (not DRAFT or REVIEW). `cursorQuerySchema` carries a
- * component id, so the sub-lists declare its two parameters by hand (as `GET /markets/:id/related`
- * does); `themeListQuerySchema` has none and swagger expands it by itself.
+ * component id, so the sub-lists declare its two parameters by hand; `themeListQuerySchema` has
+ * none and swagger expands it by itself.
  */
 @ApiTags('themes')
 @Controller('themes')

@@ -62,11 +62,11 @@ export const categoryIdParamSchema = z
  * without a session, 403 for a foreign Origin on a mutation), AdminGuard (403 for a member), then
  * OnboardedGuard (409 for an admin that has not finished the onboarding, ADR-0072). Every write
  * records the admin, the time and the value before and after in `admin_actions` when it changes
- * something (admin-audit.test.ts's AUDITED); none asks a reason or a second admin (ADR-0093
- * decision 2 #172 item 1). There is no DELETE: a category is hidden, and shown again. Those
- * records are read back as 변경 기록 (`GET changes`, 145-10, ADR-0164), declared right after the
- * list GET and before the `:id` routes. Since #407 (ADR-0229) 자동 생성 허용 and 범위 설명 are set
- * by a PUT each, recorded the same way.
+ * something (admin-audit.test.ts's AUDITED); none asks a reason (ADR-0093 decision 2 #172
+ * item 1). There is no DELETE: a category is hidden, and shown again. Those records are read back
+ * as 변경 기록 (`GET changes`, 145-10, ADR-0164), declared right after the list GET and before the
+ * `:id` routes. 자동 생성 허용 and 범위 설명 (#407, ADR-0229) are set by a PUT each, recorded the same
+ * way.
  *
  * Every write names the admin the screen shows (`expectedAccountId` in the body;
  * assertExpectedAccount, ADR-0092): a mismatch with the cookie is refused (403 FORBIDDEN naming the

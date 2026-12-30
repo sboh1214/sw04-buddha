@@ -17,7 +17,7 @@ import {
   type MarketPausedPayload,
   type MarketResumedPayload,
 } from '@buddha/shared';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Db } from './client.js';
 import { marketHasHumanFill } from './market-cancel.js';
@@ -51,20 +51,20 @@ type Reader = Pick<NodePgDatabase<typeof schema>, 'select'>;
  * 시각'): the one place each edge into and out of PAUSED is taken, as the open is
  * `openScheduledMarket`'s (ADR-0100 결정 2), so the rule lives once — `pauseMarket` (OPEN → PAUSED,
  * one admin), `endMarketPause` (PAUSED → OPEN or CLOSED — CANCELLED with no fill a person's account
- * is on, #20 — by another admin's approval) and `endPauseAtClose` (the worker's close at `close_at`
- * of a PAUSED market). The resting orders — people's and the 운영 마켓메이커's — are cancelled here as 취소
+ * is on, #20 — one admin) and `endPauseAtClose` (the worker's close at `close_at` of a PAUSED
+ * market). The resting orders — people's and the 운영 마켓메이커's — are cancelled here as 취소
  * 완료(일시 중단), in the same transaction, through order-cancel.ts (#178, ADR-0113; #173 item 3,
  * ADR-0107 결정 5 '#119 일시 중단 때 대기 주문'): at the pause, but for `ledger_failure`, whose orders keep
- * their locks until the recovery (결정 4 #178 rows) — the approval of its 재개 or 조기 마감, which cancels
- * them before the status changes. A non-held market's 조기 마감 expires what is left after the status
+ * their locks until the recovery (결정 4 #178 rows) — its 재개 or 조기 마감, which cancels them
+ * before the status changes. A non-held market's 조기 마감 expires what is left after the status
  * changes, as the close at `close_at` does (#120, ADR-0107 결정 5 '#120 조기 마감'). The intake (#119)
- * refuses new orders '일시 중단' meanwhile. #93 may call `pauseMarket` with `ledger_failure`. Each is
- * called under `lockMarket`, with the market read `FOR UPDATE` after the lock, its orders locked
- * after that (`lockMarketOrders`, required by `pauseMarket` and `endMarketPause`) and `now` the DB
- * clock read after the last lock, in the caller's transaction; each writes no admin action (the
- * API's) and publishes nothing (the caller publishes `market:status` after COMMIT, and
- * `market:book` when it cancelled or expired any order — `cancelled` or `expired.expired`
- * non-empty, #179 and a non-held 조기 마감's expiry, #120; a lock change alone has no event).
+ * refuses new orders '일시 중단' meanwhile. Each is called under `lockMarket`, with the market read
+ * `FOR UPDATE` after the lock, its orders locked after that (`lockMarketOrders`, required by
+ * `pauseMarket` and `endMarketPause`) and `now` the DB clock read after the last lock, in the
+ * caller's transaction; each writes no admin action (the API's) and publishes nothing (the caller
+ * publishes `market:status` after COMMIT, and `market:book` when it cancelled or expired any order
+ * — `cancelled` or `expired.expired` non-empty, #179 and a non-held 조기 마감's expiry, #120; a lock
+ * change alone has no event).
  */
 
 /**
@@ -75,7 +75,7 @@ type Reader = Pick<NodePgDatabase<typeof schema>, 'select'>;
  *   the worker closes it (`closeAt` 'closed');
  * - `published_after_pause`: the publication instant is after the pause's (`resultPublishedAt`
  *   'after the pause');
- * - `notice_expired`: a public update was promised at or before the pause's instant.
+ * - `notice_expired`: the first notice promises its next one at or before the pause's instant.
  */
 export type PauseSkipReason =
   'not_open' | 'close_passed' | 'published_after_pause' | 'notice_expired';
@@ -90,12 +90,10 @@ export interface PauseMarketInput {
   /** The pausing admin (#173 item 2: one admin), the event's actor. */
   actorId: string;
   reason: MarketPauseReason;
-  /** What happened (approvalReasonSchema: trimmed, 1–500 characters). Private unless confirmed. */
+  /** What happened (approvalReasonSchema: trimmed, 1–500 characters): public. */
   note: string;
-  /** Explicit publication consent for this note; omitted by legacy/internal callers. */
-  notePublic?: true;
-  /** First notice deadline on a new manual pause. Omitted by legacy/internal callers. */
-  nextNoticeAt?: Date;
+  /** When the pause's first notice, the caller's to record, promises the next one. */
+  nextNoticeAt: Date;
   /**
    * For `early_result` alone, when the result was published (decision 3, the operator's); null
    * for any other reason. A mismatch is a caller's bug (the body refuses it first) and throws.
@@ -120,14 +118,13 @@ export type PauseMarketResult =
 /**
  * OPEN → PAUSED (#114; ADR-0093 decision 1 #173 items 2·3): 거래 일시 중단 by one admin, at once,
  * with one of the three reasons and a note, and for `early_result` the publication instant. It
- * pauses a market that is OPEN, whose close is after `now` and whose publication instant (if any)
- * is not after `now`, checked in that order (PauseSkipReason); otherwise it writes nothing and says
- * why.
+ * pauses a market that is OPEN, whose close is after `now`, whose publication instant (if any) is
+ * not after `now` and whose next notice is after it, checked in that order (PauseSkipReason);
+ * otherwise it writes nothing and says why.
  *
  * The pause is `transitionMarket`'s `paused` event — from `open`, to `paused`, the admin, payload
  * `{pauseId, reason, resultPublishedAt}` (MarketPausedPayload: the instant as ISO, null but for
- * `early_result`; `notePublic: true` only when publication was explicitly confirmed), at `now`,
- * the market's `status_event_id` — then its `market_pauses` row with
+ * `early_result`), at `now`, the market's `status_event_id` — then its `market_pauses` row with
  * that id (generated first, so the event names it), the reason, the note, the instant, `now`, the
  * admin and the event, lasting. Nothing else of the market changes: `close_at` stays, and the
  * close still comes at it, on schedule (#173 item 3). Orders: after the pause row, every resting
@@ -138,17 +135,7 @@ export type PauseMarketResult =
  */
 export async function pauseMarket(
   tx: Tx,
-  {
-    market,
-    orders,
-    now,
-    actorId,
-    reason,
-    note,
-    notePublic,
-    resultPublishedAt,
-    nextNoticeAt,
-  }: PauseMarketInput,
+  { market, orders, now, actorId, reason, note, resultPublishedAt, nextNoticeAt }: PauseMarketInput,
 ): Promise<PauseMarketResult> {
   assertMarketOrders(orders, market.id);
   if (pauseReasonNeedsPublishedAt(reason) !== (resultPublishedAt !== null)) {
@@ -163,7 +150,7 @@ export async function pauseMarket(
   if (resultPublishedAt !== null && resultPublishedAt.getTime() > now.getTime()) {
     return { paused: false, reason: 'published_after_pause' };
   }
-  if (nextNoticeAt !== undefined && nextNoticeAt.getTime() <= now.getTime()) {
+  if (nextNoticeAt.getTime() <= now.getTime()) {
     return { paused: false, reason: 'notice_expired' };
   }
 
@@ -172,7 +159,6 @@ export async function pauseMarket(
     pauseId,
     reason,
     resultPublishedAt: resultPublishedAt?.toISOString() ?? null,
-    ...(notePublic === true ? { notePublic } : {}),
   };
   const eventId = await transitionMarket(tx, {
     marketId: market.id,
@@ -221,11 +207,11 @@ function assertMarketOrders(orders: LockedOrders, marketId: string): void {
 /**
  * Why `endMarketPause` left a market as it was, in the order it is judged (the API answers each
  * with MARKET_PAUSE_REFUSALS of @buddha/shared):
- * - `not_paused`: the market is not PAUSED — closed at its close, or the other path approved
+ * - `not_paused`: the market is not PAUSED — closed at its close, or its pause decided already
  *   (`status` 'not paused');
  * - `close_passed`: its close has come, by the clock too (`closeAt` 'closed');
- * - `stale`: the request's pause is not the market's lasting one — it ended, and the market paused
- *   again since (`pause` 'stale').
+ * - `stale`: the decision's pause is not the market's lasting one — it ended, and the market
+ *   paused again since (`pause` 'stale').
  */
 export type EndPauseSkipReason = 'not_paused' | 'close_passed' | 'stale';
 
@@ -234,20 +220,19 @@ export interface EndMarketPauseInput {
   market: Pick<MarketRow, 'id' | 'status' | 'closeAt'>;
   /** The market's live orders, `lockMarketOrders(tx, market.id)` after the row, before `now`. */
   orders: LockedOrders;
-  /** The pause the request decides (its payload's `pauseId`): the row, or `{ id }` alone. */
+  /** The pause the decision ends (its payload's `pauseId`): the row, or `{ id }` alone. */
   pause: Pick<MarketPauseRow, 'id'>;
   /** The DB clock read after the locks: what is judged, the end's instant. */
   now: Date;
-  /** The approving admin — never the requester (throws) — the event's actor and `ended_by`. */
+  /** The admin who ends it, the approver of `approvalId`: the event's actor and `ended_by`. */
   approverId: string;
   path: MarketPausePath;
-  /** The request's review result: a `basis_change` pause's, null for the other reasons. */
+  /** The review result: a `basis_change` pause's, null for the other reasons. */
   reviewResult: MarketPauseReviewResult | null;
   /** The approved `market_pause_decision` request, `end_approval_id`. */
   approvalId: string;
-  /** Its requester, in the event's payload. */
-  requestedBy: string;
-  recovery?: ReconciliationRecoveryEvidence | null;
+  /** For a market held for its ledger, the hold and the failure the request pins; else null. */
+  recovery: ReconciliationRecoveryEvidence | null;
 }
 
 export type EndMarketPauseResult =
@@ -270,30 +255,29 @@ export type EndMarketPauseResult =
   | { ended: false; reason: EndPauseSkipReason };
 
 /**
- * PAUSED → OPEN (재개) or PAUSED → CLOSED or CANCELLED (조기 마감) by an approved next path (#114;
- * ADR-0093 decision 1 #173 items 2·4, owner answers Q1·Q2 of 2026-11-02), in the approval's
- * transaction. It ends a market that is PAUSED, whose close is after `now` and whose lasting pause
- * is the request's, checked in that order (EndPauseSkipReason); otherwise it writes nothing and
- * says why. A path or review result the pause's reason does not allow (`pauseDecisionRefusal` of
- * @buddha/shared: required for `basis_change`, none for the others, `not_judgeable` only with
- * `early_close`, an `early_result` pause's `early_close` alone — ADR-0223) was refused at the
- * request and is refused again at the approval before this is called (the API's re-check, which
- * refuses a request made before ADR-0223 too), so here it is a caller's bug and throws — as does
- * an approval by the requester.
+ * PAUSED → OPEN (재개) or PAUSED → CLOSED or CANCELLED (조기 마감) by one admin (#114; ADR-0093
+ * decision 1 #173 item 4, owner answers Q1·Q2 of 2026-11-02), in the transaction of its
+ * `market_pause_decision` approval request. It ends the pause of a market that is PAUSED, whose
+ * close is after `now` and whose lasting pause is the decision's, checked in that order
+ * (EndPauseSkipReason); otherwise it writes nothing and says why. A path or review result the
+ * pause's reason does not allow (`pauseDecisionRefusal` of @buddha/shared: required for
+ * `basis_change`, none for the others, `not_judgeable` only with `early_close`, an `early_result`
+ * pause's `early_close` alone — ADR-0223) is refused by the API before this is called, so here it
+ * is a caller's bug and throws.
  *
- * `transitionMarket`'s event, its actor the approver, at `now`:
- * - `resume`: `resumed`, paused → open, payload `{pauseId, approvalId, requestedBy, reviewResult}`
+ * `transitionMarket`'s event, its actor that admin, at `now`:
+ * - `resume`: `resumed`, paused → open, payload `{pauseId, approvalId, reviewResult}`
  *   (MarketResumedPayload). `open_at` stays the first open's (the 신규 order reads it);
  * - `early_close`: `closed`, paused → closed, payload `{closedAt, source: 'early_close', pauseId,
- *   approvalId, requestedBy, reviewResult}` (MarketEarlyClosedPayload): `closedAt` is `now`, the
- *   actual close, and `close_at` stays the scheduled one — a rule-version item (#80, migration
- *   0053's guard). No VOID here: the judgement chooses it after the close (#173 item 4, #152).
- *   With no fill a person's account is on (`marketHasHumanFill`, read under the market lock — #20,
- *   ADR-0107 결정 4 '#120·#20'), whatever the pause's reason or review result, 판정 불가 included:
- *   `cancelled` instead, paused → cancelled, payload `{cancelledAt, source: 'early_close', reason,
- *   pauseId, approvalId, requestedBy, reviewResult}` (MarketCancelledPayload) with the system
- *   sentence (MARKET_NO_FILL_CANCEL_REASON); the result type stays null, and no judgement, 판정 이의
- *   or payout follows.
+ *   approvalId, reviewResult}` (MarketEarlyClosedPayload): `closedAt` is `now`, the
+ *   actual close, and `close_at` stays the scheduled one — a rule-version item (#80,
+ *   `markets_keep_rule_version`). No VOID here: the judgement chooses it after the close (#173 item
+ *   4, #152). With no fill a person's account is on (`marketHasHumanFill`, read under the market
+ *   lock — #20, ADR-0107 결정 4 '#120·#20'), whatever the pause's reason or review result, 판정 불가
+ *   included: `cancelled` instead, paused → cancelled, payload `{cancelledAt, source:
+ *   'early_close', reason, pauseId, approvalId, reviewResult}`
+ *   (MarketCancelledPayload) with the system sentence (MARKET_NO_FILL_CANCEL_REASON); the result
+ *   type stays null, and no judgement, 판정 이의 or payout follows.
  *
  * For 재개, and for the 조기 마감 of a market held for a ledger failure, every live order of the market
  * is cancelled 일시 중단 at `now` before the event, its lock given back (`cancelLockedOrders` with
@@ -301,11 +285,11 @@ export type EndMarketPauseResult =
  * '조기 마감은 복구를 겸함'), and comes before any CLOSED or CANCELLED. The 조기 마감 of a market not held gets
  * the close's own processing instead (ADR-0107 결정 4 '#120·#20', 결정 5 '#120 조기 마감'): after the
  * event, every live order ends 만료 at `now` (`expireLockedOrders`, #120). After another reason's
- * pause both find nothing (the pause cancelled them), but rows from before #178. The
- * reconciliation's pass on the recovery is #93's.
+ * pause both find nothing (the pause cancelled them). A held market is released only by a fresh
+ * passing reconciliation in this transaction (`recoverPausedMarketReconciliation`, #93).
  *
  * Then the pause's end: `resumed` or `early_closed` (a cancelling early close too: the end kind
- * says how the pause ended, the event where the market went), `now`, the approver, the event, the
+ * says how the pause ended, the event where the market went), `now`, the admin, the event, the
  * request and the review result (a `basis_change` pause's alone). The caller cancels the close job
  * after COMMIT for an early close (hygiene: the worker skips a closed market anyway). A skip or a
  * throw cancels nothing.
@@ -314,11 +298,8 @@ export async function endMarketPause(
   tx: Tx,
   input: EndMarketPauseInput,
 ): Promise<EndMarketPauseResult> {
-  const { market, orders, now, approverId, path, reviewResult, approvalId, requestedBy } = input;
+  const { market, orders, now, approverId, path, reviewResult, approvalId } = input;
   assertMarketOrders(orders, market.id);
-  if (approverId === requestedBy) {
-    throw new Error('A pause decision is approved by an admin other than its requester');
-  }
   if (market.status !== 'paused') return { ended: false, reason: 'not_paused' };
   if (market.closeAt.getTime() <= now.getTime()) return { ended: false, reason: 'close_passed' };
   const current = await currentMarketPause(tx, market.id);
@@ -331,18 +312,17 @@ export async function endMarketPause(
   await recoverPausedMarketReconciliation(tx, {
     marketId: market.id,
     approvalId,
-    requestedBy,
     approverId,
     recovery: input.recovery,
   });
   const held = orders.markets[0]?.held ?? false;
-  // 재개, and the 조기 마감 of a held market (its approval is the recovery, ADR-0107 결정 4 #178):
+  // 재개, and the 조기 마감 of a held market (it is the recovery, ADR-0107 결정 4 #178):
   // 취소 완료(일시 중단) before the status changes.
   const cancelled =
     path === 'resume' || held
       ? await cancelLockedOrders(tx, orders, { reason: 'paused', at: now, endsHold: true })
       : { cancelled: [], held: [], touched: { positions: [] } };
-  const decided = { pauseId: current.id, approvalId, requestedBy, reviewResult };
+  const decided = { pauseId: current.id, approvalId, reviewResult };
   const resumed: MarketResumedPayload = decided;
   const earlyClosed: MarketEarlyClosedPayload = {
     closedAt: now.toISOString(),
@@ -402,14 +382,13 @@ export interface EndPauseAtCloseInput {
 
 /**
  * The end of a PAUSED market's lasting pause at its close (#114; ADR-0093 decision 1 #173 items
- * 1·3: the close at `close_at` takes PAUSED to CLOSED on schedule, with no review and no approval —
+ * 1·3: the close at `close_at` takes PAUSED to CLOSED on schedule, with no review and no decision —
  * or to CANCELLED with no fill a person's account is on, #20): `closed_at_close`, `now` and the
- * worker's `closed` or `cancelled` event, no approver, no request, no review result — the end kind
+ * worker's `closed` or `cancelled` event, no admin, no request, no review result — the end kind
  * says how the pause ended, so a held market cancelled at its close stays held. Called by
  * `closeMarketAtClose` (the worker's `market.close`) in the transaction of that transition, under
  * the market lock. Returns the ended pause, or null when the market had none lasting (a row written
- * outside `pauseMarket`, a test's); a next-path request still waiting is moot from then on — its
- * approval is refused, its 반려 and 철회 still end it. It cancels no order: a `ledger_failure` market's
+ * outside `pauseMarket`, a test's). It cancels no order: a `ledger_failure` market's
  * stay locked (held, ledger-held-markets.ts) until #93's recovery of the closed or cancelled market
  * expires them, and the close (`closeMarketAtClose`, #120) expires the rest after it.
  */
@@ -426,24 +405,9 @@ export async function endPauseAtClose(
 }
 
 /**
- * Every pause of a market, the newest first (`paused_at`, then `id`): the admin detail's history
- * (`AdminMarket.pause.history`), where the first is the lasting one while it has no end. #24 reads
- * the same rows for the public judging record.
- */
-export async function readMarketPauses(
-  executor: Reader,
-  marketId: string,
-): Promise<MarketPauseRow[]> {
-  return executor
-    .select()
-    .from(marketPauses)
-    .where(eq(marketPauses.marketId, marketId))
-    .orderBy(desc(marketPauses.pausedAt), desc(marketPauses.id));
-}
-
-/**
  * The market's lasting pause (no end), or null: a PAUSED market's current pause — at most one, by
- * the partial unique index of migration 0054. Read it under the market lock to act on it.
+ * the partial unique index `market_pauses_market_id_lasting_unique`. Read it under the market lock
+ * to act on it.
  */
 export async function currentMarketPause(
   executor: Reader,

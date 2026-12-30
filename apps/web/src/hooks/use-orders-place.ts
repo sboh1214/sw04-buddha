@@ -32,7 +32,7 @@ import { type OrderTerms, QUOTE_DEBOUNCE_MS, debouncer, quoteBodyOf } from '@/li
 export const quoteKey = (marketId: string, terms: OrderTerms | null) =>
   ['quote', marketId.toLowerCase(), terms] as const;
 
-export async function fetchQuote(marketId: string, terms: OrderTerms): Promise<OrderQuote> {
+async function fetchQuote(marketId: string, terms: OrderTerms): Promise<OrderQuote> {
   const id = marketId.toLowerCase();
   return unwrap(
     await api.POST('/api/v1/markets/{id}/quote', {
@@ -144,9 +144,9 @@ export function sellableQueryOptions(marketId: string, accountId: string | undef
       const { data } = unwrap(
         await api.GET('/api/v1/me/markets/{id}/sellable', { params: { path: { id } } }),
       );
-      // Reject before caching, including a paced read from MY. An old server
-      // without the owner cannot verify the figures or establish a session change.
-      if (!accountId || !data.accountId || data.marketId !== id)
+      // Reject before caching, including a paced read from MY: figures for another
+      // market or account are never kept.
+      if (!accountId || data.marketId !== id)
         throw new ApiError(403, { code: 'FORBIDDEN', message: 'Unverified holdings' });
       if (data.accountId !== accountId)
         throw new ApiError(403, {

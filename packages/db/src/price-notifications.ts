@@ -11,6 +11,7 @@ import type { Db } from './client.js';
 import { dayBefore, marketPriceAt } from './market-stats.js';
 import type { NotificationInput } from './notifications.js';
 import { fillEventKey } from './order-notifications.js';
+import type { FillRow } from './orders.js';
 import { getReleaseSettings } from './release-settings.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -21,10 +22,10 @@ type Reader = Db | Tx;
 /*
  * 관심 시장 가격 변동 알림 (#146, ADR-0183; N05 §4 가격 변동, owner answers 146-1…146-16): who is
  * told that a watched market's 시장가격 moved, and the inputs that tell them. Built inside
- * `placeOrder` (orders.ts, step 10) for both fill paths — F1 a member's intake (the API's
- * `OrderService.place`) and F2 the bot's cycle (`runMarketMakerCycle`) — and appended to the
- * intake's `notifications`, which each passes unfiltered to its ONE `createNotifications` call
- * (ADR-0157 결정 4): neither caller changes. Reads take no lock and the builders are pure, as
+ * `placeOrder` (orders.ts, step 10) for the one path that fills — a member's intake (the API's
+ * `OrderService.place`); the bot's orders only rest — and appended to the intake's
+ * `notifications`, which the caller passes unfiltered to its ONE `createNotifications` call
+ * (ADR-0157 결정 4). Reads take no lock and the builders are pure, as
  * market-notifications.ts' (ADR-0157 결정 1의 2: never a profile, an inbox or a watch locked under
  * the market lock).
  *
@@ -38,14 +39,14 @@ type Reader = Db | Tx;
  *    the badge's baseline at that instant, the opening 50% never a price);
  * 3. the change reaches the threshold either way (146-11, `priceMoveOf`);
  * 4. the audience (`priceAlertAudience`): the market's watchers with its switch on now, but the
- *    requester of THIS intake (146-7, 146-15 — the bot excludes nobody) and whoever was told of
+ *    requester of THIS intake (146-7, 146-15) and whoever was told of
  *    this market within the re-alert interval (146-10, counted from their own alert rows).
  * The write path's gate then skips the 운영 마켓메이커, a closed account and a closure in flight
  * (`no_inbox`) and a member with 가격 변동 off (`category_off`, 52-22: no row, no key, no interval
  * started), and a reprocessed fill is `duplicate` (one key per member and fill).
  *
  * Race-free because every writer of `market_price_moved` for a market holds its `lockMarket`
- * (only `placeOrder` builds them, price-notifications.test.ts pins it) and both fill paths run in
+ * (only `placeOrder` builds them, price-notifications.test.ts pins it) and the intake runs in
  * READ COMMITTED (pinned too): the previous intake's committed alerts and `last_price` are seen by
  * the statements taken after the lock, so two qualifying intakes at once tell each member once.
  */
@@ -93,8 +94,8 @@ export interface PriceAlertAudienceInput {
   /** The intake's fill instant: the interval is `(at − intervalHours, at]`. */
   readonly at: Date;
   readonly intervalHours: number;
-  /** The person whose order request made the fills (146-7, 146-15); null for the bot (F2). */
-  readonly requesterId: string | null;
+  /** The person whose order request made the fills (146-7, 146-15). */
+  readonly requesterId: string;
 }
 
 /**
@@ -123,7 +124,7 @@ export async function priceAlertAudience(
     FROM market_watches w
     WHERE w.market_id = ${input.marketId}
       AND w.price_alert
-      AND (${input.requesterId}::text IS NULL OR w.user_id <> ${input.requesterId})
+      AND w.user_id <> ${input.requesterId}
       AND NOT EXISTS (
         SELECT 1 FROM notifications n
         WHERE n.user_id = w.user_id
@@ -189,11 +190,11 @@ export interface PriceAlertIntake {
   /** `markets.last_price` read after `lockMarket`, before this intake's fills; null before any. */
   readonly priceBefore: number | null;
   /** The intake's last fill by (`created_at`, `id`) (`lastFillOf`): its id and instant. */
-  readonly lastFill: { readonly id: number; readonly idText?: string; readonly createdAt: Date };
+  readonly lastFill: Pick<FillRow, 'idText' | 'createdAt'>;
   /** The last fill's YES value: the price after the intake (`recordFillStats`' `lastPrice`). */
   readonly lastPrice: number;
-  /** The incoming order's owner when a person (146-7); null for the bot, which excludes nobody. */
-  readonly requesterId: string | null;
+  /** The incoming order's owner (146-7). */
+  readonly requesterId: string;
   /** The registry the settings are read through (`placeOrder`'s `options.registry`). */
   readonly registry: ReleaseSettingsRegistry;
 }
@@ -241,7 +242,7 @@ export async function priceAlertInputs(
       lastPrice: intake.lastPrice,
       change,
       at,
-      lastFillId: intake.lastFill.idText ?? intake.lastFill.id,
+      lastFillId: intake.lastFill.idText,
     },
   );
 }

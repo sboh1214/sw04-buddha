@@ -1,4 +1,4 @@
-import { saveCalendarEventBodySchema } from '@buddha/shared';
+import { CALENDAR_RESPOND_DAYS, saveCalendarEventBodySchema } from '@buddha/shared';
 import { copy } from '@/copy';
 import { nicknameShown } from './account-closure';
 import { type AdminCalendarEvent, isApiError, type SaveCalendarEventBody } from './api';
@@ -8,6 +8,8 @@ export interface CalendarFormValues {
   title: string;
   startsAt: string;
   endsAt: string;
+  /** 대응 시작 시각. */
+  respondFrom: string;
   categoryId: string;
   keywords: string;
   memo: string;
@@ -94,6 +96,7 @@ export function calendarFormValues(event?: AdminCalendarEvent): CalendarFormValu
     title: event?.title ?? '',
     startsAt: event ? calendarLocalTime(event.startsAt) : '',
     endsAt: event ? calendarLocalTime(event.endsAt) : '',
+    respondFrom: event ? calendarLocalTime(event.respondFrom) : '',
     categoryId: event ? String(event.category.id) : '',
     keywords: event?.keywords.join('\n') ?? '',
     memo: event?.memo ?? '',
@@ -106,6 +109,7 @@ export const CALENDAR_ERRORS = {
   title: copy.adminCalendarErrTitle,
   startsAt: copy.adminCalendarErrStart,
   endsAt: copy.adminCalendarErrEnd,
+  respondFrom: copy.adminCalendarErrRespond,
   categoryId: copy.adminCalendarErrCategory,
   keywords: copy.adminCalendarErrKeywords,
   memo: copy.adminCalendarErrMemo,
@@ -119,6 +123,16 @@ export function calendarUtc(local: string) {
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d{1,3})?)?$/.test(local)) return null;
   const iso = kstLocalToIso(local);
   return iso && isoToKstLocal(iso) === local.slice(0, 16) ? iso : null;
+}
+
+/** The 대응 시작 시각 the form suggests for a start; '' while the start is not filled in. */
+export function suggestedRespondFrom(startsAt: string) {
+  const start = calendarUtc(startsAt);
+  return start === null
+    ? ''
+    : calendarLocalTime(
+        new Date(Date.parse(start) - CALENDAR_RESPOND_DAYS * 86_400_000).toISOString(),
+      );
 }
 
 /** Use the API's validation and normalization, mapping nested issues to the form's fields. */
@@ -135,6 +149,7 @@ export function calendarSubmission(
     keywords: values.keywords.split('\n').filter((line) => line.trim()),
     startsAt: calendarUtc(values.startsAt),
     endsAt: calendarUtc(values.endsAt),
+    respondFrom: calendarUtc(values.respondFrom),
   });
   if (result.success) return { body: result.data };
   const issues = new Set(result.error.issues.map((issue) => issue.path[0]));

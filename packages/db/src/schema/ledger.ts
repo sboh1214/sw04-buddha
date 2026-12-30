@@ -18,13 +18,13 @@ import { markets } from './markets.js';
 /**
  * Append-only ledger (PLAN 5.6), one row per event (#116, ADR-0109): `amount_coin` (positive)
  * moves from `from_account_id` to `to_account_id` — a mint has no from-account, a burn no
- * to-account. Which pairs a type takes is LEDGER_ENTRY_RULES (@buddha/shared), repeated by
- * migration 0060's BEFORE INSERT trigger with the market, the chain of totals and the closed
- * accounts. Each side's `*_balance_after_coin` is that account's ledger total right after the
- * event — its balance row's `ledger_coin`, which is available + locked unless an owner-level write
- * left a gap (ADR-0109 결정 12-8) — so an account's latest entry says what its ledger holds. Written
- * only by `recordLedgerEntry` (@buddha/db); buddha_app holds INSERT/SELECT only (migration 0001),
- * and no role may UPDATE or DELETE a row (0060's trigger).
+ * to-account. Which pairs a type takes is LEDGER_ENTRY_RULES (@buddha/shared), repeated by the
+ * trigger `ledger_entries_check` with the market, the chain of totals and the closed accounts. Each
+ * side's `*_balance_after_coin` is that account's ledger total right after the event — its balance
+ * row's `ledger_coin`, which is available + locked unless an owner-level write left a gap (ADR-0109
+ * 결정 12-8) — so an account's latest entry says what its ledger holds. Written only by
+ * `recordLedgerEntry` (@buddha/db); buddha_app holds INSERT/SELECT only, and no role may UPDATE or
+ * DELETE a row (`ledger_entries_keep_record`).
  */
 export const ledgerEntries = pgTable(
   'ledger_entries',
@@ -74,9 +74,9 @@ export const ledgerEntries = pgTable(
     index('ledger_entries_from_account_created_at_idx').on(t.fromAccountId, t.createdAt, t.id),
     index('ledger_entries_to_account_created_at_idx').on(t.toAccountId, t.createdAt, t.id),
     /**
-     * An account's latest event, from either side: its chain of totals, which 0060's guards follow
-     * by id — commit order for one account, drawn under its balance lock — and never by the clock,
-     * which may step back.
+     * An account's latest event, from either side: its chain of totals, which the ledger's guards
+     * follow by id — commit order for one account, drawn under its balance lock — and never by the
+     * clock, which may step back.
      */
     index('ledger_entries_from_account_id_idx').on(t.fromAccountId, t.id),
     index('ledger_entries_to_account_id_idx').on(t.toAccountId, t.id),
@@ -95,8 +95,9 @@ export const ledgerEntries = pgTable(
     /**
      * One forfeiture per closed account (#140, '탈퇴 소멸'): its entry refers to the account itself
      * (`account_closure`), so a second closure — two requests at once — cannot forfeit twice.
-     * Migrations 0043 and 0060's triggers hold the rest: such an entry is the CLOSURE_FORFEIT of
-     * the account it names, and nothing is written for a closed account after it.
+     * The trigger `ledger_entries_closed_account` holds the rest: such an entry is the
+     * CLOSURE_FORFEIT of the account it names, and nothing is written for a closed account after
+     * it.
      */
     uniqueIndex('ledger_entries_account_closure_unique')
       .on(t.refId)

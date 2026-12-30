@@ -33,7 +33,9 @@ export class AdminDraftReviewsController {
   @Get()
   @ApiOperation({
     operationId: 'adminListDraftReviews',
-    summary: 'List the urgent or general review queue in order of entry, oldest first',
+    summary:
+      'List the urgent or general review queue of automatic drafts, of issues and of series, in ' +
+      'order of entry, oldest first',
   })
   @ApiData(draftReviewsSchema)
   @ApiErrors(...ERRORS)
@@ -46,7 +48,7 @@ export class AdminDraftReviewsController {
   @Get(':id')
   @ApiOperation({
     operationId: 'adminGetDraftReview',
-    summary: 'Read the current reviewer and target time for a queued generation run',
+    summary: 'Read the current reviewer and target time of a queued draft by its market id',
   })
   @ApiData(draftReviewSchema)
   @ApiErrors(...ERRORS, 'NOT_FOUND')

@@ -46,9 +46,8 @@ import { fills, user } from './schema/index.js';
  * The two visit-based metrics (#151) read `market_visits` — rows written only for persons not
  * admin at the open (`recordMarketVisit`, 151-3), so no account check is made on a visit — capped
  * at the Korean date of `asOf`, and their windows are Korean dates (OBSERVATION_VISIT_WINDOWS,
- * 95-12). What the visit records cover — when they began (`market_visit_collection`) and up to
- * which date the retention may have deleted them (`retention_purges`) — is read in the same
- * snapshot and decides their '자료 없음' weeks (observationWeekFlags, 결정 8의 7).
+ * 95-12). Up to which date the retention may have deleted the visit records (`retention_purges`) is
+ * read in the same snapshot and decides their '자료 없음' weeks (observationWeekFlags, 결정 8의 7).
  *
  * Plans: every statement reads one bounded range (the 12 shown weeks, plus 7 × 24 hours of fills),
  * except 재방문's first watch, which is over all of `market_watch_events` (151-1: a pair's first
@@ -260,7 +259,7 @@ function eligibleReportsCte(range: Range): SQL {
 
 /**
  * One case (96-4 "같은 대상의 신고들을 한 건으로"): the reports one closing closed on one target —
- * an action or an account-restriction approval by its `action_id` (one target each), a
+ * an action by its `action_id` (one target each), a
  * dismissal by its `report_dismiss` record's `reportIds` split by target (ADR-0167 결과 5). Ids
  * are compared as text and a `reportIds` that is no array reads as empty (the guard is inside
  * the function's argument, so no plan can apply it late), so a hand-written record never fails
@@ -453,13 +452,12 @@ function weekRows<R>(
  * `GET /admin/observation-metrics` (#96, #151): the six metrics over the latest 12 KST weeks,
  * newest first, in one REPEATABLE READ, READ ONLY snapshot of eight statements. `dataStart` is the
  * earliest account — nothing the metrics read can be older, so a week ending at or before it is
- * '자료 없음' (8의 7 reading; null on an empty database: every week). `visitsSince` is the visit
- * records' start (`market_visit_collection`, written by migration 0082; null when a wipe emptied
- * it) and `visitsPurgedThrough` the latest Korean date a `market_visits` purge run that deleted
- * something may have reached — `ran_at` minus its period, as its cutoff (`retentionCutoffOf`), in
- * KST: every visit dated on or before it may be gone (a run deletes all that is due; a run that
- * failed part-way has `done` rows for its committed batches). A `done` row of 0 lost nothing, and
- * a `failed` one deleted nothing.
+ * '자료 없음' (8의 7 reading; null on an empty database: every week).
+ * `visitsPurgedThrough` is the latest Korean date a `market_visits` purge run
+ * that deleted something may have reached — `ran_at` minus its period, as its cutoff
+ * (`retentionCutoffOf`), in KST: every visit dated on or before it may be gone (a run deletes all
+ * that is due; a run that failed part-way has `done` rows for its committed batches). A `done` row
+ * of 0 lost nothing, and a `failed` one deleted nothing.
  */
 export async function readObservationMetrics(
   db: Transactional,
@@ -472,7 +470,6 @@ async function readIn(tx: Tx, options: ObservationMetricsReadOptions) {
   const [head] = rowsOf<{
     as_of: string;
     data_start: string | null;
-    visits_since: string | null;
     visits_purged_through: string | null;
   }>(
     await tx.execute(sql`WITH h AS (SELECT ${
@@ -483,8 +480,6 @@ async function readIn(tx: Tx, options: ObservationMetricsReadOptions) {
     SELECT h.as_of_ms::text AS as_of,
       (SELECT (extract(epoch FROM min(created_at)) * 1000)::bigint::text
          FROM "user") AS data_start,
-      (SELECT (extract(epoch FROM min(c.started_at)) * 1000)::bigint::text
-         FROM market_visit_collection c) AS visits_since,
       (SELECT to_char(max(((p.ran_at - p.period_days * interval '24 hours')
                            AT TIME ZONE ${TIME_ZONE})::date), 'YYYY-MM-DD')
          FROM retention_purges p
@@ -497,7 +492,6 @@ async function readIn(tx: Tx, options: ObservationMetricsReadOptions) {
   const asOf = new Date(Number(head.as_of));
   const coverage: ObservationCoverage = {
     dataStart: head.data_start === null ? null : new Date(Number(head.data_start)),
-    visitsSince: head.visits_since === null ? null : new Date(Number(head.visits_since)),
     visitsPurgedThrough: head.visits_purged_through,
   };
   const weeks = observationWeeks(asOf);
@@ -549,7 +543,6 @@ async function readIn(tx: Tx, options: ObservationMetricsReadOptions) {
   return {
     asOf: asOf.toISOString(),
     dataStart: coverage.dataStart?.toISOString() ?? null,
-    visitsSince: coverage.visitsSince?.toISOString() ?? null,
     visitsPurgedThrough: coverage.visitsPurgedThrough,
     firstFill: weekRows(
       weeks,

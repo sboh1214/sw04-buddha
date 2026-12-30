@@ -10,7 +10,7 @@ import * as z from 'zod';
 export const TIME_ZONE_MAX_LENGTH = 64;
 
 /**
- * The shape of an IANA zone name: `Area/Location[/Sublocation]` or a legacy single word (`UTC`,
+ * The shape of an IANA zone name: `Area/Location[/Sublocation]` or a single word (`UTC`,
  * `EST5EDT`), in ASCII letters, digits, `_`, `-` and `+`, every part starting with a capital
  * letter as every tzdb name does (`Asia/Seoul`, `America/Port-au-Prince`, `Etc/GMT+9`). What it
  * keeps out is what `Intl.DateTimeFormat` would accept although it is no IANA name — an offset

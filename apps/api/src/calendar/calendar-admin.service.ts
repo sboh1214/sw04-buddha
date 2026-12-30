@@ -28,6 +28,7 @@ type Fields = WithoutExpectedAccount<SaveCalendarEventBody>;
 function canonical(fields: Fields): Fields {
   return {
     ...fields,
+    respondFrom: new Date(fields.respondFrom).toISOString(),
     startsAt: new Date(fields.startsAt).toISOString(),
     endsAt: new Date(fields.endsAt).toISOString(),
     sourceIds: [...fields.sourceIds].sort((a, b) => a - b),
@@ -39,6 +40,7 @@ function eventFields(event: AdminCalendarEvent): Fields {
   return canonical({
     title: event.title,
     categoryId: event.category.id,
+    respondFrom: event.respondFrom,
     startsAt: event.startsAt,
     endsAt: event.endsAt,
     memo: event.memo,
@@ -52,6 +54,7 @@ function columns(fields: Fields, updatedBy: string, updatedAt: Date) {
   return {
     title: fields.title,
     categoryId: fields.categoryId,
+    respondFrom: new Date(fields.respondFrom),
     startsAt: new Date(fields.startsAt),
     endsAt: new Date(fields.endsAt),
     memo: fields.memo,
@@ -165,6 +168,7 @@ async function readEvents(tx: Tx, id?: string): Promise<AdminCalendarEvent[]> {
       id: event.id,
       title: event.title,
       category: { id: event.categoryId, nameKo },
+      respondFrom: event.respondFrom.toISOString(),
       startsAt: event.startsAt.toISOString(),
       endsAt: event.endsAt.toISOString(),
       memo: event.memo,

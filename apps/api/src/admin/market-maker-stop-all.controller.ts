@@ -1,8 +1,11 @@
 import { Body, Controller, HttpCode, Post, UseGuards } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  resumeAllMarketMakersBodySchema,
+  resumeAllMarketMakersResultSchema,
   stopAllMarketMakersBodySchema,
   stopAllMarketMakersResultSchema,
+  type ResumeAllMarketMakersBody,
   type StopAllMarketMakersBody,
 } from '@buddha/shared';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -43,5 +46,29 @@ export class MarketMakerStopAllController {
   ) {
     assertExpectedAccount(admin.id, body.expectedAccountId);
     return this.service.stopAll(admin.id, body.reason);
+  }
+
+  @Post('resume-all')
+  @HttpCode(200)
+  @ApiOperation({
+    operationId: 'adminResumeAllMarketMakers',
+    summary:
+      'End a stop of all market makers: put back the halt ratio in force before it was set to undecided, or its launch value. Refused as `not_stopped` when the ratio is decided and as `stale` when it changed, or all market makers were stopped again, since `expectedRevision`',
+  })
+  @ApiData(resumeAllMarketMakersResultSchema)
+  @ApiErrors(
+    'UNAUTHENTICATED',
+    'FORBIDDEN',
+    'ONBOARDING_REQUIRED',
+    'VALIDATION_ERROR',
+    'MARKET_MAKER_CONTROL_NOT_ALLOWED',
+    'TRANSACTION_BUSY',
+  )
+  resumeAll(
+    @CurrentUser() admin: SessionUser,
+    @Body({ schema: resumeAllMarketMakersBodySchema }) body: ResumeAllMarketMakersBody,
+  ) {
+    assertExpectedAccount(admin.id, body.expectedAccountId);
+    return this.service.resumeAll(admin.id, body.reason, body.expectedRevision);
   }
 }

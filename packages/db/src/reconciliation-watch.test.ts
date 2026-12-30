@@ -49,12 +49,10 @@ describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (
   const market = async () =>
     (
       await createOpenedMarket(t.db, {
-        m15Rules: true,
         liquiditySettings: {
           budgetCoin: 10_000n,
           maxLossCoin: 5_000n,
           b: 100_000,
-          levels: 3,
           quantity: 10,
           safetyTicks: 1,
         },
@@ -421,62 +419,6 @@ describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (
     });
   });
 
-  it('retains the last watch when an older release writes an intervening audit', async () => {
-    const m = await market();
-    await late(m);
-    const run = await audit(m.id);
-    expect(run.result.passed).toBe(true);
-    await t.db.execute(sql`INSERT INTO reconciliation_results
-      (scope,target_key,market_id,source,passed,checked_at,ledger_cursor,findings,facts)
-      SELECT scope,target_key,market_id,source,passed,clock_timestamp(),ledger_cursor,findings,facts-'watch'
-      FROM reconciliation_results WHERE id=${run.result.id}`);
-    await setting(true);
-    expect((await audit(m.id)).result.passed).toBe(true);
-    expect(await alerts()).toHaveLength(1);
-    expect(await deliveries()).toEqual([]);
-    await late(m);
-    expect((await audit(m.id)).systemPause).not.toBeNull();
-  });
-
-  it.each([false, true])(
-    'recognizes recurrence after an older worker records a repair (partial %s) without replaying immutable events',
-    async (partial) => {
-      const m = await market();
-      await late(m);
-      const maker = (await findLedgerAccount(t.db, {
-        kind: 'market_maker_funds',
-        marketId: m.id,
-      }))!;
-      await damageActualCoinForTest(maker.id, -1n);
-      if (partial)
-        await createOrder(t.db, {
-          marketId: m.id,
-          userId: maker.ownerId!,
-          qty: 1,
-          limitPriceCoin: 1,
-        });
-      const first = await audit(m.id);
-      expect(await alerts()).toHaveLength(2);
-      // The old worker records a repair of the account balance only.
-      // Its immutable result has no watch cursor, even for a passing audit.
-      await damageActualCoinForTest(maker.id, 1n);
-      const remaining = first.result.findings.filter((f) => f.code !== 'account_balance');
-      expect(remaining).toHaveLength(partial ? 1 : 0);
-      await t.db.execute(sql`INSERT INTO reconciliation_results
-      (scope,target_key,market_id,source,passed,checked_at,ledger_cursor,findings,facts)
-      SELECT scope,target_key,market_id,source,${!partial},clock_timestamp(),ledger_cursor,${JSON.stringify(remaining)}::jsonb,facts-'watch'
-      FROM reconciliation_results WHERE id=${first.result.id}`);
-      await damageActualCoinForTest(maker.id, -1n);
-      await setting(true);
-      await audit(m.id);
-      await audit(m.id);
-      const found = await alerts();
-      expect(found.filter((a) => a.params.cause === 'asset_mismatch')).toHaveLength(2);
-      expect(found.filter((a) => a.params.cause === 'post_close_fill')).toHaveLength(1);
-      expect((await deliveries()).length).toBeGreaterThan(0);
-    },
-  );
-
   it('never re-alerts a remaining gap after a partial repair but catches a recurrence', async () => {
     const m = await market();
     const maker = (await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId: m.id }))!;
@@ -567,7 +509,6 @@ describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (
     const { id: marketId } = await createMarket(t.db, {
       status: 'settling',
       resolvedResult: 'YES',
-      judgementVersion: null,
     });
     const holder = await person();
     await mintTestPairs(t.db, {

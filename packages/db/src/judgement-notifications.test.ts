@@ -27,6 +27,7 @@ import {
   createProvisionalMarket,
   createUser,
   createWatch,
+  updateMarketRules,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { fundMarketMakerFunds, mintTestPairs } from './test/ledger.js';
@@ -59,7 +60,7 @@ const DAY_MS = 24 * HOUR_MS;
 
 describe('the builders (pure, #188)', () => {
   const audience = ['user-b', 'user-a'];
-  const market = (status: MarketStatus, judgementTimeZone: string | null = 'America/New_York') => ({
+  const market = (status: MarketStatus, judgementTimeZone = 'America/New_York') => ({
     slug: 'first-snow',
     title: '첫눈이 올까',
     status,
@@ -92,11 +93,11 @@ describe('the builders (pure, #188)', () => {
   it('judgementNotificationInputs: one input per member, keyed by the event, at its instant, to the market (J1, J2, J4)', () => {
     for (const [notice, statuses, type, params] of judgements) {
       for (const [status, zone] of statuses.flatMap((s) =>
-        ['America/New_York', null].map((z) => [s, z] as const),
+        ['America/New_York', 'Asia/Seoul'].map((z) => [s, z] as const),
       )) {
         expect(
           judgementNotificationInputs(audience, market(status, zone), { ...notice, ...event }),
-          `${type} ${status} ${String(zone)}`,
+          `${type} ${status} ${zone}`,
         ).toEqual(
           audience.map((userId) => ({
             userId,
@@ -104,7 +105,7 @@ describe('the builders (pure, #188)', () => {
             eventKey: 'market_event:42',
             occurredAt: EVENT_AT,
             target,
-            // The market's zone as the row holds it; null stays null (a market before #22).
+            // The market's zone as the row holds it.
             params: { marketTitle: '첫눈이 올까', ...params, judgementTimeZone: zone },
           })),
         );
@@ -229,7 +230,7 @@ describe('the builders (pure, #188)', () => {
       { userId: 'user-b', status: 'closed_by_correction' as const },
     ];
     expect(
-      disputeClosureNotificationInputs(closed, market('provisional', null), {
+      disputeClosureNotificationInputs(closed, market('provisional'), {
         disputeDeadline: DEADLINE,
         ...event,
       }),
@@ -243,7 +244,7 @@ describe('the builders (pure, #188)', () => {
         params: {
           marketTitle: '첫눈이 올까',
           disputeDeadline: DEADLINE.toISOString(),
-          judgementTimeZone: null,
+          judgementTimeZone: 'America/New_York',
         },
       })),
     );
@@ -315,12 +316,11 @@ describe.skipIf(!hasTestDb())('판정·정산 알림 against the test database (
   const marketRow = async (id: string) =>
     (await t.db.select().from(markets).where(eq(markets.id, id)))[0]!;
 
-  /** A SETTLING market with its result, no judgement version (the payout's own fixture). */
+  /** A SETTLING market with its judgement (the payout's own fixture). */
   const settling = (result: 'YES' | 'NO' | 'VOID', title?: string) =>
     createMarket(t.db, {
       status: 'settling',
       resolvedResult: result,
-      judgementVersion: null,
       ...(title === undefined ? {} : { title }),
     });
 
@@ -601,10 +601,10 @@ describe.skipIf(!hasTestDb())('판정·정산 알림 against the test database (
       });
     });
 
-    it('J1: the first judgement’s result and deadline to the audience, the zone null when the market has none', async () => {
+    it('J1: the first judgement’s result and deadline to the audience, in the market’s zone', async () => {
       const title = '𝔸'.repeat(120);
       const provisional = await createProvisionalMarket(t.db, {
-        market: { title, judgementTimeZone: null },
+        market: { title, judgementTimeZone: 'Asia/Tokyo' },
         result: 'NO',
       });
       const { market, judgement, eventId } = provisional;
@@ -631,7 +631,7 @@ describe.skipIf(!hasTestDb())('판정·정산 알림 against the test database (
             marketTitle: title,
             result: 'NO',
             disputeDeadline: judgement.disputeDeadline.toISOString(),
-            judgementTimeZone: null,
+            judgementTimeZone: 'Asia/Tokyo',
           },
         });
       }
@@ -797,11 +797,7 @@ describe.skipIf(!hasTestDb())('판정·정산 알림 against the test database (
     it('takes a zone the column may hold but the entry check would refuse: an empty and an unknown one', async () => {
       for (const judgementTimeZone of ['', 'Mars/Olympus_Mons']) {
         const provisional = await createProvisionalMarket(t.db);
-        await t.db
-          .update(markets)
-          .set({ judgementTimeZone })
-          .where(eq(markets.id, provisional.market.id));
-        const market = await marketRow(provisional.market.id);
+        const market = await updateMarketRules(t.db, provisional.market.id, { judgementTimeZone });
         const watcher = await member();
         const outcomes = await deliver(
           judgementNotificationInputs([watcher], market, {

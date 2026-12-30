@@ -1,10 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  BOT_ORDER_RENEW_SECONDS_SETTING,
-  BOT_ORDER_TTL_SECONDS_SETTING,
-  CLAUDE_DAILY_DRAFT_LIMIT,
   CLAUDE_GENERATION_SETTINGS as generation,
-  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   MARKET_MAKER_PROTECTION_SETTINGS as flow,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS as observation,
 } from '@buddha/shared';
@@ -14,7 +10,6 @@ import { ensureAutomationAccount } from './account-types.js';
 import { readBetaQuality } from './beta-quality.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { readMarketMakerMetrics } from './market-maker-metrics.js';
-import { enterMarketMakerProtection } from './market-maker-protection.js';
 import { renewMarketMakerOrders } from './market-maker-renewal.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { approveMarketMakerTrial, expandMarketMakerTrial } from './market-maker-trial.js';
@@ -41,17 +36,12 @@ import {
   setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import { enterTestProtection, setBotQuoteTiming } from './test/market-maker.js';
 import { createOrder, openOrderIntake, placeTestOrder } from './test/orders.js';
+import { clockTimestamp } from './tx-helpers.js';
 
 const midnight = Date.parse('2024-02-29T00:00:00+09:00');
 const at = (offset: number) => new Date(midnight + offset);
-const settings = [
-  [generation.enabled, true],
-  [generation.model, 'claude-haiku-5-5'],
-  [generation.dailyUsd, 4],
-  [generation.monthlyUsd, 20],
-  [CLAUDE_DAILY_DRAFT_LIMIT, 10],
-] as const;
 const empty = {
   attempts: '0',
   succeeded: '0',
@@ -60,6 +50,7 @@ const empty = {
   edits: '0',
   changedItems: '0',
 };
+const noEntries = { directional_flow: '0', cumulative_risk: '0', trial_timeout: '0' };
 
 describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
   let t: TestDb;
@@ -82,12 +73,8 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
   const set = (
     { key }: { key: string },
     value: unknown,
-    status: 'approved' | 'test' = 'approved',
+    status: 'approved' | 'test' | 'undecided' = 'approved',
   ) => setReleaseSetting(t.db, { adminId, key, status, value });
-  async function enableDrafts() {
-    for (const [definition, value] of settings) await set(definition, value);
-  }
-
   // Only committed receipts and history, no generation jobs or network.
   async function receipts() {
     const { id: createdBy } = await ensureAutomationAccount(t.db);
@@ -98,7 +85,6 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
         name: '발표처',
         domain: 'news.example',
         kind: 'official',
-        method: 'rss',
         enabled: true,
         feedUrl,
         expectedIntervalMinutes: 60,
@@ -133,6 +119,7 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
         url,
         canonicalUrl: url,
         fingerprint: 'a'.repeat(64),
+        titleFingerprint: 'b'.repeat(64),
         publishedAt: at(offset - 10),
       });
       await t.db.insert(issueGroups).values({ id: issueId, leadItemId: itemId });
@@ -144,9 +131,10 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
         kind: 'draft',
         trigger: 'scheduled',
         model: 'claude-opus-5-5',
-        promptVersion: 'draft-v1',
+        promptVersion: 'draft-v2',
         fake,
         status,
+        failure: status === 'provider_error' ? 'server' : null,
         reservedUsdE7: 1n,
         ...(billed ? { costUsdE7: 1n, inputTokens: 1, outputTokens: 1 } : {}),
         ...(draft ? { result: { categoryIds: [draft.categoryId] } } : {}),
@@ -182,32 +170,30 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
       payload,
     });
 
-  it('hides historical generation when the switch or any prerequisite is unapproved', async () => {
+  it('counts what was generated whatever the settings say now', async () => {
     expect(await read()).toEqual({
-      generation: null,
+      generation: empty,
       timedQuotes: '0',
       expiredWithoutRenewal: '0',
       botQuotes: '0',
-      protectionEntries: '0',
+      protectionEntries: noEntries,
       trialApprovals: '0',
       expandedTrials: '0',
+      failedTrials: '0',
+      falseAlarms: '0',
     });
-    await enableDrafts();
-    expect((await read()).generation).toEqual(empty);
-    const receipt = await receipts();
-    await receipt(0, 'succeeded');
-    for (const [definition, value] of settings) {
-      await set(definition, value, 'test');
-      expect((await read()).generation).toBeNull();
-      await set(definition, value);
-    }
-    expect((await read()).generation).toEqual({ ...empty, attempts: '1', succeeded: '1' });
+    await (
+      await receipts()
+    )(0, 'succeeded');
+    const counted = { ...empty, attempts: '1', succeeded: '1' };
+    expect((await read()).generation).toEqual(counted);
     await set(generation.enabled, false);
-    expect((await read()).generation).toBeNull();
+    expect((await read()).generation).toEqual(counted);
+    await set(generation.enabled, null, 'undecided');
+    expect((await read()).generation).toEqual(counted);
   });
 
   it('counts completed attempts once, exact duplicate blocks and pre-approval content edits only', async () => {
-    await enableDrafts();
     const receipt = await receipts();
     const { draft } = await receipt(0, 'succeeded');
     const { runId, issueId } = await receipt(5, 'invalid_response');
@@ -259,7 +245,6 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
   });
 
   it('counts generated tags and category corrections once per field, including unversioned edits', async () => {
-    await enableDrafts();
     const receipt = await receipts();
     const { draft: tags } = await receipt(0, 'succeeded');
     const { draft: category } = await receipt(1, 'succeeded');
@@ -304,7 +289,6 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
   });
 
   it('uses completion for attempts and generation for edits across KST midnight', async () => {
-    await enableDrafts();
     const receipt = await receipts();
     const { draft } = await receipt(-1, 'succeeded', false, 0);
     await update(draft!.id, 1, { newContentVersion: { version: 2, changedItems: ['title'] } });
@@ -320,7 +304,7 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
   });
 
   async function timedQuoteFixture() {
-    const { market } = await createOpenedMarket(t.db, { m15Rules: true });
+    const { market } = await createOpenedMarket(t.db);
     const marketId = market.id;
     const userId = await createMarketMakerAccount(t.db);
     const instant = (ms: number) => new Date(market.openAt!.getTime() + ms);
@@ -366,8 +350,6 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
     const order = { marketId, userId, createdAt: instant(0) };
     await createOrder(t.db, { ...order, status: 'expired', endedAt: instant(3000) });
     await createOrder(t.db, { ...order, status: 'rejected' });
-    await createOrder(t.db, { ...order, status: 'cancelled', cancelReason: 'self_trade' });
-    await createOrder(t.db, { ...order, status: 'filled', filledQty: 1 });
     await createOrder(t.db, { marketId, createdAt: instant(0) });
     await createOrder(t.db, { ...order, createdAt: instant(3000) });
     expect(await read(instant(0), instant(1000))).toMatchObject({
@@ -414,60 +396,54 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
     });
   });
 
-  it('only counts the timed remainder that rested before protection withdrew both orders', async () => {
+  it('counts the quotes that protection withdrew, and its entry by reason', async () => {
     await openOrderIntake(t.db, { adminId });
-    await set(BOT_ORDER_TTL_SECONDS_SETTING, 60);
+    await setBotQuoteTiming(t.db, adminId, 60);
     await set(flow.windowSeconds, 60, 'test');
     await set(flow.minQty, 3, 'test');
     await set(flow.biasBp, 8_000, 'test');
-    const { market } = await createOpenedMarket(t.db, { m15Rules: true });
+    const { market } = await createOpenedMarket(t.db);
     const marketId = market.id;
     const maker = await createMarketMakerAccount(t.db);
     const member = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
+    const post = async (limitPriceCoin: number, qty: number) => {
+      const result = await placeTestOrder(t.db, { marketId, ownerId: maker, limitPriceCoin, qty });
+      if (result.kind !== 'placed') throw new Error(result.kind);
+      expect(result.order.expiresAt).toBeInstanceOf(Date);
+      return result.order.id;
+    };
     const take = async (qty: number, limitPriceCoin: number) => {
-      await placeTestOrder(t.db, {
+      const result = await placeTestOrder(t.db, {
         marketId,
         ownerId: member,
         outcome: 'NO',
         limitPriceCoin: 100 - limitPriceCoin,
         qty,
       });
-      const result = await placeTestOrder(t.db, {
-        marketId,
-        ownerId: maker,
-        limitPriceCoin,
-        qty: qty + 1,
-      });
       if (result.kind !== 'placed') throw new Error(result.kind);
-      expect(result.order.filledQty).toBe(qty);
-      expect(result.order.expiresAt).toBeInstanceOf(Date);
+      expect(result.order.status).toBe('filled');
       return result;
     };
-    const old = await take(1, 40);
-    expect(old.order.status).toBe('partially_filled');
-    const incoming = await take(2, 50);
-    expect([...incoming.cancelledBotOrderIds].sort()).toEqual(
-      [old.order.id, incoming.order.id].sort(),
-    );
+    const first = await post(40, 2);
+    expect((await take(1, 40)).cancelledBotOrderIds).toEqual([]);
+    const second = await post(50, 3);
+    expect([...(await take(2, 50)).cancelledBotOrderIds].sort()).toEqual([first, second].sort());
     expect(await read(market.openAt!, market.closeAt)).toMatchObject({
-      botQuotes: '1',
-      timedQuotes: '1',
+      botQuotes: '2',
+      timedQuotes: '2',
       expiredWithoutRenewal: '0',
-      protectionEntries: '1',
+      protectionEntries: { ...noEntries, directional_flow: '1' },
     });
   });
 
   it('keeps a renewed quote in the original denominator without treating its eventual expiry as stale', async () => {
     await openOrderIntake(t.db, { adminId });
-    await set(BOT_ORDER_TTL_SECONDS_SETTING, 10);
-    await set(BOT_ORDER_RENEW_SECONDS_SETTING, 1);
+    await setBotQuoteTiming(t.db, adminId, 10, 1);
     const { market } = await createOpenedMarket(t.db, {
-      m15Rules: true,
       liquiditySettings: {
         budgetCoin: 10_000n,
         maxLossCoin: 5_000n,
         b: 100_000,
-        levels: 3,
         quantity: 10,
         safetyTicks: 1,
       },
@@ -485,11 +461,10 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
 
   it('attributes successful expansion only to its own approved trial within the reporting cutoff', async () => {
     await openOrderIntake(t.db, { adminId });
-    await set(MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING, 5, 'test');
     await set(observation.windowSeconds, 60, 'test');
     await set(observation.minQty, 2, 'test');
     await set(observation.biasBp, 0, 'test');
-    const { market } = await createOpenedMarket(t.db, { m15Rules: true });
+    const { market } = await createOpenedMarket(t.db);
     const marketId = market.id;
     const maker = await createMarketMakerAccount(t.db);
     const member = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
@@ -503,17 +478,9 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
       reason: '관측 결과 확인',
     });
     const approve = async () => {
-      const { baseControlGeneration } = await decision();
-      await t.db.transaction((tx) =>
-        enterMarketMakerProtection(tx, {
-          marketId,
-          liquidityVersion: 1,
-          controlGeneration: BigInt(baseControlGeneration),
-          reason: 'directional_flow',
-        }),
-      );
+      await enterTestProtection(t.db, marketId);
       const incidentKey = (await t.db.transaction((tx) => readMarketMakerMetrics(tx, marketId)))
-        ?.operation?.incidentKey;
+        ?.operation.incidentKey;
       if (!incidentKey) throw new Error('missing incident');
       const body = await decision();
       return t.db.transaction((tx) => approveMarketMakerTrial(tx, { ...body, incidentKey }));
@@ -521,9 +488,11 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
     const first = await approve();
     const totals = () => read(market.openAt!, market.closeAt);
     expect(await totals()).toMatchObject({
-      protectionEntries: '1',
+      protectionEntries: { ...noEntries, directional_flow: '1' },
       trialApprovals: '1',
       expandedTrials: '0',
+      failedTrials: '0',
+      falseAlarms: '0',
     });
     for (const outcome of ['YES', 'NO'] as const) {
       const bid = { marketId, limitPriceCoin: 50, qty: 1 };
@@ -541,13 +510,24 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
       trialApprovals: '1',
       expandedTrials: '0',
     });
-    expect(await totals()).toMatchObject({ expandedTrials: '1' });
+    // The passed trial also shows that the entry before it was no real one-sided flow.
+    expect(await totals()).toMatchObject({ expandedTrials: '1', falseAlarms: '1' });
     const second = await approve();
     expect(await totals()).toMatchObject({
-      protectionEntries: '2',
+      protectionEntries: { ...noEntries, directional_flow: '2' },
       trialApprovals: '2',
       expandedTrials: '1',
+      failedTrials: '0',
+      falseAlarms: '1',
     });
+    // Protection during a trial that was never expanded ends it as failed.
+    const cutoff = await clockTimestamp(t.db);
+    await enterTestProtection(t.db, marketId, 'trial_timeout');
+    expect(await totals()).toMatchObject({
+      protectionEntries: { ...noEntries, directional_flow: '2', trial_timeout: '1' },
+      failedTrials: '1',
+    });
+    expect(await read(market.openAt!, cutoff)).toMatchObject({ failedTrials: '0' });
     expect(await read(second.performedAt, market.closeAt)).toMatchObject({
       trialApprovals: '1',
       expandedTrials: '0',

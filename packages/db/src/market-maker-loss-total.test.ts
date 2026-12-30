@@ -5,11 +5,7 @@ import { applyTradeFill, lockForOrder, lockOrderHolders } from './contracts.js';
 import { findLedgerAccount } from './ledger.js';
 import { lossBudgetRoom } from './market-maker-loss-budget.js';
 import { recallMarketMakerFunds } from './market-maker-recall.js';
-import {
-  marketMakerLossAssessment,
-  marketMakerLossTotal,
-  otherReservedLoss,
-} from './market-maker-reservation-total.js';
+import { marketMakerLossAssessment, otherReservedLoss } from './market-maker-reservation-total.js';
 import { settleMarketPositions } from './market-settlement.js';
 import { transitionMarket } from './market-transitions.js';
 import {
@@ -25,7 +21,7 @@ import {
   fundTestTreasury,
   fundMarketMakerFunds,
   mintTestPairs,
-  recordLegacyCorrectionForTest,
+  recordUnboundCorrectionForTest,
   withLedgerGuardsOff,
 } from './test/ledger.js';
 import { createFillRecord, createOrder } from './test/orders.js';
@@ -43,11 +39,17 @@ describe.skipIf(!hasTestDb())('cumulative maker losses (#415)', () => {
     await t.reset();
   });
 
-  const total = (except?: string) => t.db.transaction((tx) => marketMakerLossTotal(tx, except));
+  // Null when a market's book is inconsistent: its amounts are only lower bounds.
+  const total = async (except?: string) => {
+    const { complete, ...losses } = await t.db.transaction((tx) =>
+      marketMakerLossAssessment(tx, except ? { marketId: except, before: 0n } : undefined),
+    );
+    return complete ? losses : null;
+  };
   const recall = (marketId: string) =>
     t.db.transaction((tx) => recallMarketMakerFunds(tx, { marketId }));
 
-  // Legacy, no configuration or M15 marker. Buys two YES for 120 in total.
+  // Funds with no cached reservation. Buys two YES for 120 in total.
   async function holding(result: 'YES' | 'NO' | 'VOID' | 'closed' | 'open', funds = 1_000n) {
     const market = await createMarket(
       t.db,
@@ -189,7 +191,7 @@ describe.skipIf(!hasTestDb())('cumulative maker losses (#415)', () => {
     const collateral = { kind: 'market_collateral', marketId } as const;
     const account = await findLedgerAccount(t.db, collateral);
     await fundTestTreasury(t.db, 1n);
-    await recordLegacyCorrectionForTest({
+    await recordUnboundCorrectionForTest({
       from: { kind: 'treasury' },
       to: collateral,
       amountCoin: 1n,
@@ -208,7 +210,7 @@ describe.skipIf(!hasTestDb())('cumulative maker losses (#415)', () => {
   it('reads recalled losses alongside live exposure without revisiting settlement claims', async () => {
     const { marketId } = await holding('VOID');
     // A prior capital return reduces the final recall, not the trading loss.
-    await recordLegacyCorrectionForTest({
+    await recordUnboundCorrectionForTest({
       from: { kind: 'market_maker_funds', marketId },
       to: { kind: 'treasury' },
       amountCoin: 100n,
@@ -328,7 +330,7 @@ describe.skipIf(!hasTestDb())('cumulative maker losses (#415)', () => {
   });
 
   it('combines exact cached reservations with live misses and fails closed for inconsistent order locks', async () => {
-    const legacy = await holding('closed');
+    const uncached = await holding('closed');
     const current = await createMarket(t.db);
     const userId = await fundMarketMakerFunds(t.db, current.id, 500n);
     const cached = 9_007_199_254_740_993n;
@@ -337,7 +339,7 @@ describe.skipIf(!hasTestDb())('cumulative maker losses (#415)', () => {
       .values({ marketId: current.id, reservedWorstLossCoin: cached });
     expect(await total()).toEqual({ realized: 0n, reserved: cached + 120n });
     expect(await total(current.id)).toEqual({ realized: 0n, reserved: 120n });
-    expect(await t.db.transaction((tx) => otherReservedLoss(tx, legacy.marketId, userId))).toBe(
+    expect(await t.db.transaction((tx) => otherReservedLoss(tx, uncached.marketId, userId))).toBe(
       cached,
     );
     // Invalidates the cached row, but the resting order has no corresponding Coin lock.

@@ -67,6 +67,8 @@ describe('card order links (#453)', () => {
 describe('card intent consumption (#453)', () => {
   const freshBook: OrderBook = {
     marketId: 'm',
+    readStartedAt: '2026-12-01T00:00:00.000Z',
+    asOf: '2026-12-01T00:00:00.000Z',
     marketRejectReason: null,
     contracts: (['YES', 'NO'] as const).map((outcome) => {
       const priceCoin = outcome === 'YES' ? 63 : 40;

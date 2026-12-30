@@ -29,6 +29,17 @@ async function dataOf<T>(response: APIResponse): Promise<T> {
   return ((await response.json()) as { data: T }).data;
 }
 
+/** Ordinary operation: none of the five special states. */
+const IDLE: AdminMarketMaker['operation'] = {
+  state: null,
+  fault: null,
+  trialRequired: false,
+  trialCapLocked: false,
+  incidentKey: null,
+  protection: null,
+  trial: null,
+};
+
 test('관리자 실행 관측은 미배정과 실제 개장을 구분하고 공개 API·SSR에는 나오지 않는다 @market-maker-quotes', async ({
   page,
   admin,
@@ -40,15 +51,16 @@ test('관리자 실행 관측은 미배정과 실제 개장을 구분하고 공�
   expect(before.runtime).toBeNull();
   expect(before.controlWindowOpen).toBe(false);
   expect(before.lastOpenAttempt).toBeNull();
-  expect(before.readiness.blockers).toEqual(
-    expect.arrayContaining(['liquidity_missing', 'not_allocated']),
-  );
+  expect(before.config).toBeNull();
+  expect(before.readiness.blockers).toContain('not_allocated');
   await signIn(page, adminAccount.email, adminAccount.password);
   await page.goto(`/admin/markets/${market.id}`);
+  // A draft has its 유동성 설정 card, and no bot cards.
   const panel = page.getByTestId('market-maker-panel');
-  await expect(panel).toContainText(copy.marketMakerNoRuntime);
-  await expect(panel).toContainText(copy.marketMakerNotAllocated);
-  await expect(panel.getByRole('button')).toHaveCount(1);
+  await expect(page.getByTestId('market-liquidity')).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByTestId('maker-controls')).toHaveCount(0);
+  await expect(page.getByTestId('market-maker-metrics-panel')).toHaveCount(0);
 
   const privateReason = `운영설정비공개근거${market.tag}`;
   await setMarketLiquidity(admin, market.id, TEST_MARKET_LIQUIDITY, privateReason);
@@ -63,7 +75,8 @@ test('관리자 실행 관측은 미배정과 실제 개장을 구분하고 공�
   const opened = await dataOf<AdminMarketMaker>(await admin.get(path));
   expect(opened.runtime).not.toBeNull();
   expect(opened.controlWindowOpen).toBe(true);
-  expect(opened).not.toHaveProperty('operation');
+  expect(opened.operation).toEqual(IDLE);
+  expect(opened.settings).toEqual({ status: 'ready', keys: [] });
   expect(opened.openedVersion).toBe(opened.config?.version);
   expect(opened.lastOpenAttempt?.succeededAt ?? null).not.toBeNull();
   expect(opened.readiness.blockers).not.toContain('not_allocated');
@@ -92,7 +105,7 @@ test('관리자 실행 관측은 미배정과 실제 개장을 구분하고 공�
       body: JSON.stringify({ error: { code: 'INTERNAL', message: 'unavailable' } }),
     }),
   );
-  await panel.getByRole('button', { name: copy.retry, exact: true }).click();
+  await panel.getByRole('button', { name: copy.refresh, exact: true }).click();
   await expect(panel).toContainText(copy.adminMarketRefreshFailed);
   await expect(panel.getByTestId('market-maker-last-open')).toContainText(
     copy.marketMakerOpenSucceeded,
@@ -107,7 +120,8 @@ test('관리자 실행 관측은 미배정과 실제 개장을 구분하고 공�
     'controlWindowOpen',
     'liquidity',
     'runtime',
-    'stageSettings',
+    'settings',
+    'operation',
     'readiness',
     'lastOpenAttempt',
   ])
@@ -119,22 +133,10 @@ test('관리자 실행 관측은 미배정과 실제 개장을 구분하고 공�
   expect(html).not.toContain('market-maker-panel');
 });
 
-async function openMarkedMarket(admin: APIRequestContext) {
-  const market = await createDraftMarket(admin, { liquidity: false });
-  const path = `/api/v1/admin/markets/${market.id}`;
-  const root = `${path}/market-maker`;
+async function openBotMarket(admin: APIRequestContext) {
+  const market = await createDraftMarket(admin);
+  const root = `/api/v1/admin/markets/${market.id}/market-maker`;
   const expectedAccountId = await accountIdOf(admin);
-  await dataOf(
-    await admin.post(`${path}/liquidity-settings`, {
-      data: {
-        settings: TEST_MARKET_LIQUIDITY,
-        m15Rules: true,
-        baseVersion: null,
-        expectedAccountId,
-        reason: 'M15 운영 규칙이 적용된 시장의 봇 상태 확인',
-      },
-    }),
-  );
   await openThroughReview(admin, market.id);
   const opened = await dataOf<AdminMarketMaker>(await admin.get(root));
   expect(opened.controlWindowOpen).toBe(true);
@@ -147,7 +149,7 @@ test('체결 없이 봇 호가만 사라졌다 돌아와도 차트·거래량·�
   request,
 }, testInfo) => {
   expect(testInfo.config.metadata.marketMakerProfile).toBe('quotes');
-  const { market, root, expectedAccountId, opened } = await openMarkedMarket(admin);
+  const { market, root, expectedAccountId, opened } = await openBotMarket(admin);
   const path = `/api/v1/markets/${market.id}`;
   const change = async (action: 'stop' | 'resume', current: AdminMarketMaker) => {
     const result = await dataOf<MarketMakerControlWrite>(
@@ -227,7 +229,7 @@ test('체결 없이 봇 호가만 사라졌다 돌아와도 차트·거래량·�
     await check(false);
   } finally {
     const current = await dataOf<AdminMarketMaker>(await admin.get(root));
-    if (current.operation?.state === 'manual_stop') await change('resume', current);
+    if (current.operation.state === 'manual_stop') await change('resume', current);
   }
   await check(true);
 });
@@ -236,7 +238,7 @@ test('봇 운영 목록에서 합계·위험과 선택한 시장의 정지·재�
   page,
   admin,
 }) => {
-  const { market, root, expectedAccountId, opened } = await openMarkedMarket(admin);
+  const { market, root, expectedAccountId, opened } = await openBotMarket(admin);
   await signIn(page, adminAccount.email, adminAccount.password);
   const reads: string[] = [];
   page.on('request', (req) => {
@@ -251,7 +253,7 @@ test('봇 운영 목록에서 합계·위험과 선택한 시장의 정지·재�
   const row = page.getByTestId(`maker-metrics-market-${market.id}`);
   const meter = row.getByTestId('maker-console-meter');
   await expect(meter.getByRole('meter')).toBeVisible();
-  for (const tick of ['70%', '90%']) await expect(meter).toContainText(tick);
+  for (const tick of ['70.00%', '90.00%']) await expect(meter).toContainText(tick);
   await expect(row.getByTestId('maker-console-orders')).toBeVisible();
   await expect(row.getByTestId('maker-console-inventory')).toBeVisible();
   expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth + 1)).toBe(true);
@@ -260,7 +262,7 @@ test('봇 운영 목록에서 합계·위험과 선택한 시장의 정지·재�
   for (const action of ['stop', 'resume']) {
     await row.getByTestId(`maker-console-${action}`).click();
     await expect(page.getByTestId('maker-console-target')).toContainText(market.title);
-    const confirm = page.getByTestId('maker-control-request-dialog-confirm');
+    const confirm = page.getByTestId('maker-control-dialog-confirm');
     await expect(confirm).toBeDisabled();
     const reason = `목록에서 선택한 봇의 상태 확인 ${action}`;
     await page.getByTestId('maker-control-reason').fill(reason);
@@ -278,7 +280,7 @@ test('봇 운영 목록에서 합계·위험과 선택한 시장의 정지·재�
       reason,
     });
     generation = String(BigInt(generation) + 1n);
-    await expect(page.getByTestId('maker-control-request-dialog')).toBeHidden();
+    await expect(page.getByTestId('maker-control-dialog')).toBeHidden();
     if (action === 'stop')
       await expect(row.getByTestId('market-maker-state')).toHaveText('수동 중지');
   }
@@ -295,7 +297,6 @@ test('앞선 정지 응답이 늦어도 새 재개 사유를 유지하고 권한
   await openThroughReview(admin, market.id);
   const root = `/api/v1/admin/markets/${market.id}/market-maker`;
   const opened = await dataOf<AdminMarketMaker>(await admin.get(root));
-  expect(opened.operation).toBeUndefined();
   expect(opened.controlWindowOpen).toBe(true);
   await signIn(page, adminAccount.email, adminAccount.password);
   let release = () => {};
@@ -319,7 +320,7 @@ test('앞선 정지 응답이 늦어도 새 재개 사유를 유지하고 권한
   );
   await page.goto('/admin/market-makers');
   const row = page.getByTestId(`maker-metrics-market-${market.id}`);
-  const confirm = page.getByTestId('maker-control-request-dialog-confirm');
+  const confirm = page.getByTestId('maker-control-dialog-confirm');
   const reason = page.getByTestId('maker-control-reason');
   const resume = row.getByTestId('maker-console-resume');
   try {
@@ -355,10 +356,10 @@ test('앞선 정지 응답이 늦어도 새 재개 사유를 유지하고 권한
     await resume.click();
     await expect(reason).toHaveValue('');
     await expect(confirm).toBeDisabled();
-    await page.getByTestId('maker-control-request-dialog-cancel').click();
+    await page.getByTestId('maker-control-dialog-cancel').click();
 
-    // The row still says OPEN at the instant a legacy bot's control
-    // deadline passes. Only the private detail sees the new DB time.
+    // The row still says OPEN at the instant the market's close
+    // passes. Only the private detail sees the new DB time.
     await page.route(
       (url) => url.pathname === root,
       async (route) => {
@@ -381,16 +382,16 @@ test('보호 중인 시장에서 시험을 승인하고 통과한 뒤 확대한�
   page,
   admin,
 }) => {
-  const { market, root, expectedAccountId, opened } = await openMarkedMarket(admin);
+  const { market, root, expectedAccountId, opened } = await openBotMarket(admin);
   const { config, runtime } = opened;
-  if (!config || !runtime) throw new Error('Expected an allocated M15 market');
+  if (!config || !runtime) throw new Error('Expected an allocated market');
   const incidentKey = 'd'.repeat(64);
   const now = Date.now();
   const maker: AdminMarketMaker = {
     ...opened,
     config: { ...config, trialCap: 5 },
     runtime: { ...runtime },
-    operation: { state: 'protected', fault: null, trialRequired: true, incidentKey },
+    operation: { ...IDLE, state: 'protected', trialRequired: true, incidentKey },
     operationAsOf: new Date(now).toISOString(),
   };
   const posts: unknown[] = [];
@@ -424,9 +425,9 @@ test('보호 중인 시장에서 시험을 승인하고 통과한 뒤 확대한�
         maker.operation =
           action === 'trial'
             ? {
+                ...IDLE,
                 state: 'trial',
-                fault: null,
-                trialRequired: false,
+                trialCapLocked: true,
                 trial: {
                   limitQty: 5,
                   filledQty: 5,
@@ -444,7 +445,7 @@ test('보호 중인 시장에서 시험을 승인하고 통과한 뒤 확대한�
                   },
                 },
               }
-            : { state: null, fault: null, trialRequired: false };
+            : IDLE;
         return route.fulfill({ json: { data: maker } });
       },
     );
@@ -478,13 +479,13 @@ test('보호 중인 시장에서 시험을 승인하고 통과한 뒤 확대한�
   await expect(row.getByTestId('maker-console-expand')).toHaveCount(0);
 });
 
-test('M15 봇의 수동 중지와 장애, 시험 공급 필요 여부는 관리자만 확인한다 (#418) @market-maker-quotes', async ({
+test('봇의 수동 중지와 장애, 시험 공급 필요 여부는 관리자만 확인한다 (#418) @market-maker-quotes', async ({
   page,
   admin,
   request,
 }) => {
-  const { market, root, expectedAccountId, opened } = await openMarkedMarket(admin);
-  expect(opened.operation).toEqual({ state: null, trialRequired: false, fault: null });
+  const { market, root, expectedAccountId, opened } = await openBotMarket(admin);
+  expect(opened.operation).toEqual(IDLE);
   const approved = await dataOf<MarketMakerControlWrite>(
     await admin.post(`${root}/switch`, {
       data: {
@@ -496,11 +497,7 @@ test('M15 봇의 수동 중지와 장애, 시험 공급 필요 여부는 관리�
       },
     }),
   );
-  expect(approved.marketMaker.operation).toEqual({
-    state: 'manual_stop',
-    trialRequired: false,
-    fault: null,
-  });
+  expect(approved.marketMaker.operation).toEqual({ ...IDLE, state: 'manual_stop' });
 
   await signIn(page, adminAccount.email, adminAccount.password);
   await page.goto('/admin/market-makers');
@@ -527,7 +524,12 @@ test('M15 봇의 수동 중지와 장애, 시험 공급 필요 여부는 관리�
     async (route) => {
       const response = await route.fetch();
       const body = (await response.json()) as { data: AdminMarketMakerMetrics };
-      body.data.operation = { state: 'fault', fault: 'retry_exhausted', trialRequired: true };
+      body.data.operation = {
+        ...IDLE,
+        state: 'fault',
+        fault: 'retry_exhausted',
+        trialRequired: true,
+      };
       await route.fulfill({ response, json: body });
     },
   );
@@ -553,10 +555,10 @@ test('장애가 바뀌면 시험 공급을 다시 승인하고 사용량은 관�
   admin,
   request,
 }) => {
-  const { market, root, expectedAccountId, opened } = await openMarkedMarket(admin);
+  const { market, root, expectedAccountId, opened } = await openBotMarket(admin);
   const metrics = await dataOf<AdminMarketMakerMetrics>(await admin.get(`${root}/metrics`));
   const { config, runtime } = opened;
-  if (!config || !runtime) throw new Error('Expected an allocated M15 market');
+  if (!config || !runtime) throw new Error('Expected an allocated market');
   const first = 'a'.repeat(64);
   const next = 'b'.repeat(64);
   const time = Date.now();
@@ -567,6 +569,7 @@ test('장애가 바뀌면 시험 공급을 다시 승인하고 사용량은 관�
     runtime: { ...runtime, desiredEnabled: false, state: 'stopped', reason: 'retry_exhausted' },
     operationAsOf: new Date(time).toISOString(),
     operation: {
+      ...IDLE,
       state: 'fault',
       fault: 'retry_exhausted',
       trialRequired: true,
@@ -594,6 +597,7 @@ test('장애가 바뀌면 시험 공급을 다시 승인하고 사용량은 관�
       if (posts.length === 1) {
         // A newer incident, with the same control generation, supersedes the open dialog.
         maker.operation = {
+          ...IDLE,
           state: 'fault',
           fault: 'retry_exhausted',
           trialRequired: true,
@@ -618,16 +622,12 @@ test('장애가 바뀌면 시험 공급을 다시 승인하고 사용량은 관�
         state: 'waiting',
         reason: null,
       };
-      maker.operation = {
-        state: 'trial',
-        fault: null,
-        trialRequired: false,
-        trial: { limitQty: 5, filledQty: 0, liveQty: 0, remainingQty: 5 },
-      };
+      const trial = { limitQty: 5, filledQty: 0, liveQty: 0, remainingQty: 5, observation: null };
+      maker.operation = { ...IDLE, state: 'trial', trialCapLocked: true, trial };
       const committed = structuredClone(maker);
       // The next read after approval sees three fills, with the last two contracts still live.
       maker.operationAsOf = new Date(time + 3).toISOString();
-      maker.operation.trial = { limitQty: 5, filledQty: 3, liveQty: 2, remainingQty: 0 };
+      maker.operation.trial = { ...trial, filledQty: 3, liveQty: 2, remainingQty: 0 };
       return route.fulfill({ json: { data: committed } });
     },
   );
@@ -701,10 +701,10 @@ test('시험 공급 관측을 통과해도 사유를 적고 승인해야 정상 
   page,
   admin,
 }) => {
-  const { market, root, expectedAccountId, opened } = await openMarkedMarket(admin);
+  const { market, root, expectedAccountId, opened } = await openBotMarket(admin);
   const metrics = await dataOf<AdminMarketMakerMetrics>(await admin.get(`${root}/metrics`));
   const { config, runtime } = opened;
-  if (!config || !runtime) throw new Error('Expected a marked runtime');
+  if (!config || !runtime) throw new Error('Expected an allocated market');
   const posts: unknown[] = [];
   const now = Date.now();
   const observation = {
@@ -721,7 +721,7 @@ test('시험 공급 관측을 통과해도 사유를 적고 승인해야 정상 
   const maker: AdminMarketMaker = {
     ...opened,
     config: { ...config, trialCap: 5 },
-    operation: { state: 'trial', fault: null, trialRequired: false, trial },
+    operation: { ...IDLE, state: 'trial', trialCapLocked: true, trial },
     operationAsOf: new Date(now).toISOString(),
   };
   await signIn(page, adminAccount.email, adminAccount.password);
@@ -749,7 +749,7 @@ test('시험 공급 관측을 통과해도 사유를 적고 승인해야 정상 
       expect(route.request().method()).toBe('POST');
       posts.push(route.request().postDataJSON());
       maker.operationAsOf = new Date(now + 2).toISOString();
-      maker.operation = { state: null, trialRequired: false, fault: null };
+      maker.operation = IDLE;
       maker.runtime = {
         ...runtime,
         controlGeneration: String(BigInt(runtime.controlGeneration) + 1n),
@@ -765,7 +765,7 @@ test('시험 공급 관측을 통과해도 사유를 적고 승인해야 정상 
   await expect(status).toContainText(`${copy.makerTrialNet} -1${copy.unitContracts}`);
   await expect(open).toHaveCount(0);
   maker.operationAsOf = new Date(now + 1).toISOString();
-  maker.operation!.trial = {
+  maker.operation.trial = {
     ...trial,
     filledQty: 5,
     remainingQty: 0,
@@ -773,7 +773,7 @@ test('시험 공급 관측을 통과해도 사유를 적고 승인해야 정상 
   };
   await page
     .getByTestId('market-maker-panel')
-    .getByRole('button', { name: copy.retry, exact: true })
+    .getByRole('button', { name: copy.refresh, exact: true })
     .click();
   await expect(status).toContainText(copy.makerTrialPassedHint);
   await expect(page.getByTestId('market-maker-trial-usage')).toContainText(

@@ -14,13 +14,15 @@ import * as z from 'zod';
 type Document = { url: string; contentType: string; text: string };
 export type Article = { url: string; title: string; body: string; publishedAt: Date };
 
-const MAX_ENTRIES = 100;
 const MAX_DEPTH = 64;
 const MAX_NODES = 20_000;
 
 function invalid(): never {
   throw new Error('invalid_content');
 }
+
+/** The work a whole document may cost. No single entry can be left out to get past it. */
+class BudgetError extends Error {}
 
 function mediaType(value: string): string {
   return value.split(';', 1)[0]!.trim().toLowerCase();
@@ -36,10 +38,10 @@ function read<T>(document: Document, extract: (mime: string, count: Count) => T)
       invalid();
     let nodes = 0;
     return extract(mediaType(contentType), (depth = 0) => {
-      if (++nodes > MAX_NODES || depth > MAX_DEPTH) invalid();
+      if (++nodes > MAX_NODES || depth > MAX_DEPTH) throw new BudgetError('invalid_content');
     });
   } catch {
-    // URL, JSON, Zod and XML errors can quote input. Never attach the original as a cause.
+    // URL, Zod and XML errors can quote input. Never attach the original as a cause.
     return invalid();
   }
 }
@@ -203,48 +205,15 @@ function htmlFragment(html: string | undefined, count: Count, field: 'title' | '
   return text;
 }
 
-type Fields = Partial<Record<keyof Article, string>>;
+type Fields = Partial<Record<Exclude<keyof Article, 'url'>, string>>;
 
-function article(fields: Fields, base: string): Article {
+function article(url: string, fields: Fields): Article {
   return {
-    url: new URL(required(fields.url), base).href,
+    url,
     title: plain(fields.title),
     body: prose(fields.body),
     publishedAt: publication(fields.publishedAt),
   };
-}
-
-const API = z.object({ items: z.array(z.unknown()).max(MAX_ENTRIES) });
-const API_ITEM = z.object({
-  url: z.string(),
-  title: z.string(),
-  body: z.string(),
-  publishedAt: z.string(),
-});
-
-function parseApi(document: Document, count: Count): Article[] {
-  // JSON.parse without a reviver does not recurse via the JS stack. Count unknown fields
-  // too, before schema validation or any work on the individual articles.
-  const data: unknown = JSON.parse(document.text);
-  function check(value: unknown, depth: number): void {
-    count(depth);
-    if (value !== null && typeof value === 'object') {
-      for (const child of Object.values(value)) check(child, depth + 1);
-    }
-  }
-  check(data, 1);
-  const { items } = API.parse(data);
-  return items.map((item) => {
-    const fields = API_ITEM.parse(item);
-    return article(
-      {
-        ...fields,
-        title: htmlFragment(fields.title, count, 'title'),
-        body: htmlFragment(fields.body, count, 'body'),
-      },
-      document.url,
-    );
-  });
 }
 
 type Xml = { tag: SaxesTagNS; children: (Xml | string)[] };
@@ -347,7 +316,13 @@ function xmlBase(inherited: string, node?: Xml): string {
   return resolved;
 }
 
-function parseRss(document: Document, count: Count): Article[] {
+export type Feed = {
+  articles: Article[];
+  /** The address of each entry that could not be read, undefined when even that is unknown. */
+  unread: (string | undefined)[];
+};
+
+function parseEntries(document: Document, count: Count): Feed {
   const root = xml(document.text, count);
   const { local, uri, attributes } = root.tag;
   const atom = local === 'feed' && (!uri || uri === 'http://www.w3.org/2005/Atom');
@@ -360,17 +335,23 @@ function parseRss(document: Document, count: Count): Article[] {
   const rootBase = xmlBase(document.url, root);
   const containerBase = atom ? rootBase : xmlBase(rootBase, container);
   const entries = children(container, atom ? 'entry' : 'item');
-  if (entries.length > MAX_ENTRIES) invalid();
-  return entries.map((entry) => {
-    const entryBase = xmlBase(containerBase, entry);
+  // Read on its own, so that an entry left out for another reason still has its address.
+  function address(entry: Xml): string {
+    const links = children(entry, 'link');
+    const link = atom
+      ? links.find(
+          (node) =>
+            (node.tag.attributes.rel?.value ?? 'alternate') === 'alternate' &&
+            ['text/html', 'application/xhtml+xml', undefined].includes(atomType(node)),
+        )
+      : one(links);
+    const href = atom ? link?.tag.attributes.href?.value : xmlText(link);
+    return new URL(required(href), xmlBase(xmlBase(containerBase, entry), link)).href;
+  }
+  function read(entry: Xml, url: string): Article {
     const field = (name: string, ns?: string) => one(children(entry, name, ns));
     const title = field('title');
     if (atom) {
-      const link = children(entry, 'link').find(
-        (node) =>
-          (node.tag.attributes.rel?.value ?? 'alternate') === 'alternate' &&
-          ['text/html', 'application/xhtml+xml', undefined].includes(atomType(node)),
-      );
       const content = field('content');
       const inline =
         content &&
@@ -380,15 +361,11 @@ function parseRss(document: Document, count: Count): Article[] {
         );
       const body = atomText(inline ? content : field('summary'), count);
       // updated is an edit timestamp, not evidence for the publication time.
-      return article(
-        {
-          title: atomText(title, count),
-          body,
-          url: link?.tag.attributes.href?.value,
-          publishedAt: xmlText(field('published')),
-        },
-        xmlBase(entryBase, link),
-      );
+      return article(url, {
+        title: atomText(title, count),
+        body,
+        publishedAt: xmlText(field('published')),
+      });
     }
     const description =
       field('encoded', 'http://purl.org/rss/1.0/modules/content/') ?? field('description');
@@ -399,29 +376,34 @@ function parseRss(document: Document, count: Count): Article[] {
     const publishedAt = xmlText(
       field('pubDate') ?? field('date', 'http://purl.org/dc/elements/1.1/'),
     );
-    const link = field('link');
-    return article(
-      { title: xmlText(title, 'markup'), body, url: xmlText(link), publishedAt },
-      xmlBase(entryBase, link),
-    );
-  });
-}
-
-export function parseFeed(document: Document, method: 'rss' | 'api'): Article[] {
-  const items = read(document, (mime, count) => {
-    if (method === 'api' && /^application\/(?:[\w.+-]+\+)?json$/.test(mime))
-      return parseApi(document, count);
-    if (
-      method === 'rss' &&
-      ['application/rss+xml', 'application/atom+xml', 'application/xml', 'text/xml'].includes(mime)
-    )
-      return parseRss(document, count);
-    return invalid();
-  });
+    return article(url, { title: xmlText(title, 'markup'), body, publishedAt });
+  }
   // Use the same canonical identity as persistence, including after an xml:base override.
   const feed = normaliseLink(document.url) ?? invalid();
-  if (items.some((item) => normaliseLink(item.url) === feed)) invalid();
-  return items;
+  const articles: Article[] = [];
+  const unread: Feed['unread'] = [];
+  for (const entry of entries) {
+    let url: string | undefined;
+    try {
+      url = address(entry);
+      const item = read(entry, url);
+      if (normaliseLink(url) === feed) unread.push(url);
+      else articles.push(item);
+    } catch (error) {
+      if (error instanceof BudgetError) throw error;
+      unread.push(url);
+    }
+  }
+  return { articles, unread };
+}
+
+/** Every entry of an RSS or Atom document that can be read, and the addresses of the others. */
+export function parseFeed(document: Document): Feed {
+  return read(document, (mime, count) =>
+    ['application/rss+xml', 'application/atom+xml', 'application/xml', 'text/xml'].includes(mime)
+      ? parseEntries(document, count)
+      : invalid(),
+  );
 }
 
 function articleScope(node: Html.Element): boolean {

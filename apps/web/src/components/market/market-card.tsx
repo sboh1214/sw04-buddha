@@ -23,7 +23,7 @@ import { useFormatDateTime } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
 import { useCategories } from '@/hooks/use-categories';
 import { useCardClock } from '@/hooks/use-card-clock';
-import { type MarketSummary } from '@/lib/api';
+import { type MarketCardRow } from '@/lib/api';
 import { cardOrderHref } from '@/lib/card-order-intent';
 import { cardIconSlug } from '@/lib/category-tree';
 import {
@@ -73,9 +73,9 @@ import { MarketSeriesOrTheme } from './market-series-or-theme';
  * at. The socket writes the list cache, this text re-renders, and that is the whole of AC 1
  * here.
  *
- * `market` is a `MarketSummary`, the row `GET /markets` answers, so the admin's 카드 미리보기
- * (Q-M3-6) renders the REAL card from a draft that has no history at all — the preview must
- * show what a visitor will see, not a lookalike that drifts from it.
+ * `market` is the row `GET /markets` answers, so the admin's 카드 미리보기 (Q-M3-6) renders the REAL card
+ * from a draft that has no history at all — the preview must show what a visitor will see, not a
+ * lookalike that drifts from it.
  *
  * `LinkBox`/`LinkOverlay` rather than an anchor wrapped round the card: the accessible name of
  * the link is then the question alone, while the whole card stays clickable. An anchor around
@@ -154,8 +154,8 @@ const EMPTY = '—';
 
 /**
  * The box of the '·' between '예정 개장 <시각>' and the countdown on a 개장 예정 card's close line:
- * the old `columnGap` of 8px on each side of the dot, as one fixed width, because the row is
- * pulled left by exactly this much to clip the dot that starts a line.
+ * 8px on each side of the dot, as one fixed width, because the row is pulled left by exactly this
+ * much to clip the dot that starts a line.
  */
 const CLOSE_LINE_SEPARATOR = '20px';
 
@@ -195,7 +195,7 @@ const READING = {
 } satisfies BoxProps;
 
 export interface MarketCardProps {
-  market: MarketSummary;
+  market: MarketCardRow;
   /**
    * The instant the countdown measures against, from the caller's server render. Omitted, the
    * badge shows the absolute close time until it has mounted (countdown-badge.tsx).
@@ -206,12 +206,11 @@ export interface MarketCardProps {
    * draft's `/markets/[slug]` is a 404, and following it from 수정 would abandon what is typed.
    * The title is then plain text and the card is NOT a link.
    *
-   * Cancelling the click on the way up — what the preview used to do — was not enough. A
-   * default-prevented anchor still holds a tab stop and still announces as a link named after
-   * the market, so a keyboard or screen-reader admin reached a control whose activation does
-   * nothing; and `click` is not `auxclick`, so a middle-click opened the href in a new tab
-   * regardless. `aria-disabled` + `tabIndex={-1}` was rejected for the same reason: it leaves
-   * `role=link` in the reader's links list and the href live.
+   * Cancelling the click on the way up is not enough. A default-prevented anchor still holds a tab
+   * stop and still announces as a link named after the market, so a keyboard or screen-reader admin
+   * reaches a control whose activation does nothing; and `click` is not `auxclick`, so a
+   * middle-click opens the href in a new tab regardless. `aria-disabled` + `tabIndex={-1}` will not
+   * do for the same reason: it leaves `role=link` in the reader's links list and the href live.
    */
   interactive?: boolean;
   /**
@@ -236,11 +235,9 @@ export function MarketCard({ market, now, interactive = true, ...props }: Market
   /**
    * The tile at the head of the card shows the glyph of the market's TOP-LEVEL category, which
    * the leaf inherits (`cardIconSlug`): from the public category list once it has come (#61,
-   * ADR-0136; ADR-0231 결정 6) — one shared query on every screen, the header's row too — and
-   * before it from the seeded trees, so the server's HTML already has a seeded category's glyph.
-   * A slug neither holds (the preview's `''` before a category is chosen, a hidden category an
-   * admin added — under the five's tree a hidden legacy slug too, ADR-0231 I-18) answers
-   * itself: the neutral glyph.
+   * ADR-0136) — one shared query on every screen, the header's row too. Before it, and for a slug
+   * the list does not hold (the preview's `''` before a category is chosen, a hidden category),
+   * the slug answers itself: a seeded category's own glyph, or the neutral one.
    */
   const { data: categories } = useCategories();
   const iconSlug = cardIconSlug(market.category.slug, categories);

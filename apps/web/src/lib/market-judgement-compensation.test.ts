@@ -90,16 +90,14 @@ describe('the 판정 오류 보상’s pure half (#144 part 2, ADR-0166)', () =>
     ).toBe('none');
   });
 
-  it('keeps each decision from whom the server refuses it, the 반려 from the requester alone', () => {
+  it('offers each decision to any admin, the requester and the paid registrant included', () => {
     const waiting = market({ pending });
     expect(compensationReviewUnavailable(waiting, 'approve', undefined)).toBe('operator');
     expect(compensationReviewUnavailable(waiting, 'reject', undefined)).toBe('operator');
-    expect(compensationReviewUnavailable(waiting, 'approve', REQUESTER)).toBe('own');
-    expect(compensationReviewUnavailable(waiting, 'reject', REQUESTER)).toBe('own');
-    // 144-4: the paid registrant does not approve, but a 반려 is a 정리 목적의 반려.
-    expect(compensationReviewUnavailable(waiting, 'approve', PAID_REGISTRANT)).toBe('registrant');
-    expect(compensationReviewUnavailable(waiting, 'reject', PAID_REGISTRANT)).toBeNull();
-    expect(compensationReviewUnavailable(waiting, 'approve', OTHER)).toBeNull();
+    for (const admin of [REQUESTER, PAID_REGISTRANT, OTHER]) {
+      expect(compensationReviewUnavailable(waiting, 'approve', admin), admin).toBeNull();
+      expect(compensationReviewUnavailable(waiting, 'reject', admin), admin).toBeNull();
+    }
     // A ledger hold and an account needing a ledger check stop the approval only (144-16).
     expect(compensationReviewUnavailable(market({ pending, held: true }), 'approve', OTHER)).toBe(
       'held',
@@ -154,9 +152,6 @@ describe('the 판정 오류 보상’s pure half (#144 part 2, ADR-0166)', () =>
       message: copy.errMarketJudgementCompensationBlocked,
       refresh: true,
     });
-    expect(at(refusal('VALIDATION_ERROR', 400, 'decider', 'registrant'))).toMatchObject({
-      message: copy.errMarketJudgementCompensationRegistrant,
-    });
     expect(at(refusal('VALIDATION_ERROR', 400, 'requestId', 'unknown'))).toMatchObject({
       message: copy.errMarketJudgementCompensationUnknown,
     });
@@ -173,15 +168,9 @@ describe('the 판정 오류 보상’s pure half (#144 part 2, ADR-0166)', () =>
     expect(at(refusal('VALIDATION_ERROR', 400, 'noConflictConfirmed', 'x'))).toMatchObject({
       message: copy.marketConflictConfirmRequired,
     });
-    expect(at(refusal('APPROVAL_NOT_ALLOWED', 409, 'request', 'no_decider'))).toMatchObject({
-      message: copy.errMarketJudgementCompensationNoDecider,
-      refresh: true,
-    });
-    expect(at(refusal('APPROVAL_NOT_ALLOWED', 409, 'request', 'requester'))).toMatchObject({
-      message: copy.errMarketJudgementCompensationRequester,
-    });
     expect(at(refusal('APPROVAL_NOT_ALLOWED', 409, 'request', 'decided'))).toMatchObject({
       message: copy.errApprovalDecided,
+      refresh: true,
     });
     expect(at(refusal('FORBIDDEN', 403, 'market', 'market_conflict'))).toEqual({
       kind: 'alert',
@@ -197,7 +186,6 @@ describe('the 판정 오류 보상’s pure half (#144 part 2, ADR-0166)', () =>
       copy.adminMarketJudgementCompensationUserReason,
       copy.adminMarketJudgementCompensationApprove,
       copy.adminMarketJudgementCompensationReject,
-      copy.adminMarketJudgementCompensationRecipients,
       COMPENSATION_RECIPIENT_STATE_LABEL.closed,
       COMPENSATION_RECIPIENT_STATE_LABEL.blocked,
     ]).toEqual([
@@ -205,7 +193,6 @@ describe('the 판정 오류 보상’s pure half (#144 part 2, ADR-0166)', () =>
       '회원에게 보일 사유',
       '보상 승인',
       '보상 반려',
-      '대상 계정',
       '탈퇴로 지급 못 함',
       '원장 확인 필요',
     ]);

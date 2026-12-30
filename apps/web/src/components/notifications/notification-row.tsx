@@ -70,7 +70,7 @@ export function NotificationRow({
           {notificationCategoryLabel(notification.category)}
         </Text>
       </HStack>
-      {/* `keep-all`: the title (a market's stored title since #134) breaks Korean at spaces, never
+      {/* `keep-all`: the title (a market's stored title, #134) breaks Korean at spaces, never
           between two syllables ('주문'); `anywhere` still breaks a run too long for the row
           (order-panel.tsx's rule). */}
       <Text

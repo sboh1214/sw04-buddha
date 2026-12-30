@@ -4,11 +4,12 @@ import { Badge, HStack, Stack, Text } from '@chakra-ui/react';
 import { createContext } from 'react';
 import { copy } from '@/copy';
 import type { AdminMarketMaker, AdminMarketMakerMetricsListItem } from '@/lib/api';
-import { formatChartTime, SEOUL_TIME_ZONE } from '@/lib/datetime';
+import { formatChartTime, formatKst, SEOUL_TIME_ZONE } from '@/lib/datetime';
 import { MARKET_MAKER_STATE_LABEL, marketMakerReason } from '@/lib/market-maker';
 import { metricsCount, metricsPercent } from '@/lib/market-maker-metrics';
+import { PROTECTION_REASON_LABEL, protectionFacts } from './protection';
 
-type Operation = NonNullable<AdminMarketMaker['operation']>;
+type Operation = AdminMarketMaker['operation'];
 type Observation = NonNullable<Operation['trial']>['observation'];
 
 /** #421. Only the server observes a pass. A browser clock cannot lift the cap. */
@@ -36,9 +37,9 @@ export function TrialObservation({ reading }: { reading: Observation }) {
       </Text>
       <Text>
         {copy.makerTrialCriteria
-          .replace('{seconds}', metricsCount(String(reading.windowSeconds)))
-          .replace('{qty}', metricsCount(String(reading.minQty)))
-          .replace('{bias}', metricsPercent(String(reading.biasBp)))}
+          .replace('{seconds}', metricsCount(reading.windowSeconds))
+          .replace('{qty}', metricsCount(reading.minQty))
+          .replace('{bias}', metricsPercent(reading.biasBp))}
       </Text>
       {startedAt && deadline && (
         <Text>
@@ -54,7 +55,7 @@ export function TrialObservation({ reading }: { reading: Observation }) {
 /** A newer control can keep the incident key. A withdrawn risk setting can
  * also leave the generation unchanged. Keep both checks with the observation. */
 export type ObservedMakerOperation = Operation & {
-  controlGeneration?: string;
+  controlGeneration?: string | null;
   stageReady?: boolean;
 };
 export const CurrentMakerOperation = createContext<ObservedMakerOperation | undefined>(undefined);
@@ -83,9 +84,9 @@ export function MakerOperation({
   operation: Operation;
   runtime?: AdminMarketMakerMetricsListItem['runtime'];
 }) {
-  const { state, fault, trialRequired, trial } = operation;
+  const { state, fault, trialRequired, protection, trial } = operation;
   const badge = state && states[state];
-  if (!badge && !trialRequired && !fault && !runtime && !trial) return null;
+  if (!badge && !trialRequired && !fault && !runtime && !trial && !protection) return null;
   return (
     <Stack gap="1" data-testid="market-maker-operation">
       {(badge || trialRequired) && (
@@ -109,6 +110,15 @@ export function MakerOperation({
         <Text fontSize="sm" data-testid="market-maker-fault">
           {faults[fault]}
         </Text>
+      )}
+      {protection && (
+        <Stack gap="1" fontSize="sm" overflowWrap="anywhere" data-testid="market-maker-protection">
+          <Text>
+            {copy.marketMakerProtectionEntered} {formatKst(protection.enteredAt)} ·{' '}
+            {PROTECTION_REASON_LABEL[protection.reason]}
+          </Text>
+          <Text color="fg.muted">{protectionFacts(protection.signal)}</Text>
+        </Stack>
       )}
       {trial && (
         <HStack flexWrap="wrap" fontSize="sm" data-testid="market-maker-trial-usage">

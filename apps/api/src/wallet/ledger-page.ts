@@ -42,7 +42,7 @@ export function ledgerBranches(kind: LedgerFilterKind | undefined): LedgerBranch
 /**
  * One side's newest `limit` events after the cursor: `<side>_account_id = $account` and the
  * filter's predicates, ordered as the list is. One descent of that side's
- * `(account, created_at, id)` index (migration 0060), stopped by the LIMIT.
+ * `(account, created_at, id)` index, stopped by the LIMIT.
  */
 function branchSql(
   accountId: number,
@@ -104,8 +104,8 @@ export function ledgerPageIdsSql(
  * text and holds a grant's uuid, a market's, a payment's, a correction's audit id as well as a
  * fill's id, and PostgreSQL does not promise the order its predicates run in — a cast in a JOIN
  * may meet a uuid and fail (22P02, a 500). So the ids are picked here, out of the page's rows:
- * a `fill` reference shaped as a positive bigint that is a safe integer, the shape migration
- * 0062's trigger checks before its own cast.
+ * a `fill` reference shaped as a positive bigint that is a safe integer, the shape the trigger
+ * `ledger_entries_fill_binding` checks before its own cast.
  */
 const FILL_ID = /^[1-9][0-9]{0,17}$/;
 

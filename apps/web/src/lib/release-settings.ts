@@ -1,20 +1,12 @@
 import {
-  APPROVAL_REASON_MAX_LENGTH,
-  MARKET_MAKER_TIMING_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   RELEASE_SETTING_REASON_MAX_LENGTH,
-  RELEASE_SETTING_STAGE_SLOTS,
   RELEASE_SETTING_STATUS_LABELS,
   RELEASE_SETTING_UNCHANGED_MESSAGE,
-  type ApprovalStatus,
-  type ReleaseSettingApprovalRule,
-  type ReleaseSettingChangeBasis,
-  type ReleaseSettingChangePath,
+  RELEASE_SETTINGS,
   type ReleaseSettingRefusal,
-  type ReleaseSettingStageSlot,
-  type ReleaseSettingState as SharedReleaseSettingState,
   type ReleaseSettingStatus,
-  classifyReleaseSettingChange,
+  awaitsLaunchValue,
   isReleaseSettingUnchanged,
   releaseSettingNotAllowedDetailsSchema,
   releaseSettingStatusSchema,
@@ -25,8 +17,8 @@ import {
   isApiError,
   isForAnotherAccount,
   type ReleaseSetting,
+  type ApplyLaunchValuesBody,
   type ReleaseSettingChangeBody,
-  type ReleaseSettingChangeRequest,
   type ReleaseSettingState,
   validationField,
   validationMessage,
@@ -35,10 +27,15 @@ import { compactJson } from './market-admin';
 
 /**
  * Pure helpers behind 출시 설정 (`/admin/settings`, #170, ADR-0055): the status badge, how a value
- * reads and how it is typed, the change form and its refusals, and the undecided-only view. The
+ * reads and how it is typed, the change form and its refusals, what the launch values set, and the
+ * undecided-only view. The
  * screen knows no item: what an item is (name, unit, meaning, value shape) arrives with it from
  * `GET /admin/release-settings`, and the server checks every value against the item's schema.
  */
+
+/** The settings as their own screen names them. */
+export const settingLabels = (keys: readonly string[]): string =>
+  keys.map((key) => RELEASE_SETTINGS.get(key)?.label ?? key).join(' · ');
 
 /** The status names, shared with the API docs and docs/SETTINGS.md (`@buddha/shared`). */
 export function releaseSettingStatusLabel(status: ReleaseSettingStatus): string {
@@ -76,16 +73,23 @@ export const NO_VALUE = '—';
 
 /**
  * A value as the list and the change log show it: a string as written (an empty one quoted, so it
- * is not a blank), a number grouped for reading, anything else as one line of JSON. The unit is
- * shown beside it, never joined to it.
+ * is not a blank), a number grouped for reading (a Coin amount too, which is stored as a string of
+ * digits), a flag as 참 or 거짓, anything else as one line of JSON. The unit is shown beside it,
+ * never joined to it.
  */
 export function formatReleaseSettingValue(value: unknown): string {
   if (value === null || value === undefined) return NO_VALUE;
-  if (typeof value === 'string') return value === '' ? '""' : value;
+  if (typeof value === 'string') {
+    if (/^\d+$/.test(value)) return BigInt(value).toLocaleString('ko-KR');
+    return value === '' ? '""' : value;
+  }
   if (typeof value === 'number') {
     const shown = value.toLocaleString('ko-KR', { maximumFractionDigits: 20 });
     // A valid small curve coefficient must not be displayed as zero.
     return value !== 0 && Number(shown.replaceAll(',', '')) === 0 ? String(value) : shown;
+  }
+  if (typeof value === 'boolean') {
+    return value ? copy.adminReleaseSettingTrue : copy.adminReleaseSettingFalse;
   }
   return compactJson(value);
 }
@@ -102,23 +106,25 @@ export function formatReleaseSettingState(state: ReleaseSettingState): string {
 type ValueSchema = ReleaseSetting['valueSchema'];
 
 /**
- * How the value field is typed. An item whose value is a string takes the text as written —
- * no quotes to type; every other item (a number, a flag, a list, an object) takes JSON, in a
- * multi-line box when it is a list or an object, or when the schema does not say.
+ * How the value field is filled. An item whose value is a string takes the text as written —
+ * no quotes to type; a flag is picked, 참 or 거짓, never typed; every other item (a number, a list,
+ * an object) takes JSON, in a multi-line box when it is a list or an object, or when the schema
+ * does not say.
  */
 export function releaseSettingValueInput(valueSchema: ValueSchema): {
-  kind: 'text' | 'json';
+  kind: 'text' | 'flag' | 'json';
   multiline: boolean;
 } {
   const { type } = valueSchema;
   if (type === 'string') return { kind: 'text', multiline: false };
-  return {
-    kind: 'json',
-    multiline: !(type === 'number' || type === 'integer' || type === 'boolean'),
-  };
+  if (type === 'boolean') return { kind: 'flag', multiline: false };
+  return { kind: 'json', multiline: !(type === 'number' || type === 'integer') };
 }
 
-/** The value field's starting text for a stored value; blank while there is none (or it is ""). */
+/**
+ * The value field's starting text for a stored value; blank while there is none (or it is ""). A
+ * flag's is the 'true' or 'false' its two radios carry.
+ */
 export function releaseSettingValueText(value: unknown, valueSchema: ValueSchema): string {
   if (value === null || value === undefined) return '';
   const input = releaseSettingValueInput(valueSchema);
@@ -149,7 +155,7 @@ export function parseReleaseSettingValueText(
     : { ok: true, value };
 }
 
-/** The change dialog's fields: the value as typed, parsed only when the form is sent. */
+/** The change dialog's fields: the value as typed or picked, parsed only when the form is sent. */
 export interface ReleaseSettingFormValues {
   status: ReleaseSettingStatus;
   value: string;
@@ -180,22 +186,17 @@ export function releaseSettingFormSchema(valueSchema: ValueSchema) {
     });
 }
 
-/** The emergency shortcut only closes an open intake (#429). Keeping 승인됨
- * would request a second approval. The dialog must show this status change. */
+/** The emergency shortcut only closes an open intake (#429): the value turns to false and the
+ * status stays as it is. */
 export function intakeCloseForm(item: ReleaseSetting): ReleaseSettingFormValues | null {
   if (
     item.key !== ORDER_ACCEPTING_SETTING.key ||
-    item.approval.group !== 'order_intake' ||
     item.valueSchema.type !== 'boolean' ||
     item.status === 'undecided' ||
     item.value !== true
   )
     return null;
-  return {
-    status: item.status === 'approved' ? 'test' : item.status,
-    value: 'false',
-    reason: '',
-  };
+  return { status: item.status, value: 'false', reason: '' };
 }
 
 /** The dialog's starting values: the item as it stands, and no reason yet. */
@@ -209,24 +210,19 @@ export function releaseSettingFormDefaults(item: ReleaseSetting): ReleaseSetting
 
 /**
  * The request body for a form that passed `releaseSettingFormSchema`: no value while 미정. And the
- * admin on screen, who changes it (`useOperatorId`, ADR-0092: the server refuses another account's).
+ * admin on screen, who changes it (`useOperatorId`, ADR-0092: the server refuses another account's),
+ * from the revision the dialog opened on, even if the list refetches.
  */
 export function toReleaseSettingChangeBody(
   values: ReleaseSettingFormValues,
-  item: Pick<ReleaseSetting, 'key' | 'valueSchema' | 'updatedAt'>,
+  item: Pick<ReleaseSetting, 'valueSchema' | 'revision'>,
   operatorId: string,
 ): ReleaseSettingChangeBody {
-  // The dialog keeps the item it opened on, even if the list refetches.
-  const revision =
-    item.key === ORDER_ACCEPTING_SETTING.key ||
-    MARKET_MAKER_TIMING_SETTINGS.some(({ key }) => key === item.key)
-      ? { expectedUpdatedAt: item.updatedAt }
-      : {};
   const body = {
     status: values.status,
     reason: values.reason,
     expectedAccountId: operatorId,
-    ...revision,
+    expectedRevision: item.revision,
   };
   if (values.status === 'undecided') return body;
   const parsed = parseReleaseSettingValueText(values.value, item.valueSchema);
@@ -237,7 +233,7 @@ export function toReleaseSettingChangeBody(
 /**
  * Whether the dialog, as filled, would leave the item as it stands: the same status and the value
  * it would send (none while 미정) — a change the API refuses (owner decision 2026-10-13~14, #170),
- * so 저장 is off and the dialog says 바뀐 내용이 없습니다. A value that cannot be read yet is not
+ * so 다음 is off and the dialog says 바뀐 내용이 없습니다. A value that cannot be read yet is not
  * "unchanged": sending it reports why under the field. The server compares what the item's
  * schema makes of the value, against the item as it is by then, so it may still refuse a change
  * this calls one (`releaseSettingChangeRefusal`).
@@ -258,20 +254,9 @@ export function releaseSettingFormUnchanged(
 
 /** What each refusal of RELEASE_SETTING_NOT_ALLOWED says. */
 const REFUSAL_MESSAGE: Readonly<Record<ReleaseSettingRefusal, string>> = {
-  request_pending: copy.errReleaseSettingRequestPending,
   stale: copy.errReleaseSettingStale,
-  requester_ineligible: copy.errReleaseSettingRequesterIneligible,
   maker_timing_unavailable: copy.errMakerTimingUnavailable,
   loss_budget_unavailable: copy.errReleaseSettingLossBudgetUnavailable,
-};
-
-/** The two-person rule's refusals (APPROVAL_NOT_ALLOWED), as the other approval screens say them. */
-const APPROVAL_MESSAGE: Readonly<Record<string, string>> = {
-  no_decider: copy.errReleaseSettingNoDecider,
-  requester: copy.errApprovalRequester,
-  decided: copy.errApprovalDecided,
-  retracted: copy.errApprovalRetracted,
-  not_requester: copy.errApprovalNotRequester,
 };
 
 /**
@@ -281,8 +266,8 @@ const APPROVAL_MESSAGE: Readonly<Record<string, string>> = {
  * - `toast`: anything else, with its `tone` — `info` for a change the API found unchanged
  *   (another admin made it first, or the item's schema made the value the stored one: the item
  *   already is what the admin asked for), `error` otherwise. `keepDialog` only when the request
- *   never came back (nothing was decided, so the admin may send it again); an answer from the API
- *   closes it, and the list is refreshed to what the server now holds — the cookie of another
+ *   never came back or found the server busy (nothing was decided, so the admin may send it
+ *   again); another answer from the API closes it, and the list is refreshed to what the server now holds — the cookie of another
  *   account too (`copy.sessionChanged`: nothing was changed, and the session is asked again,
  *   whose reset reads everything — ADR-0092).
  */
@@ -307,29 +292,17 @@ export function releaseSettingChangeRefusal(error: unknown): ReleaseSettingChang
   if (isApiError(error, 'NOT_FOUND')) {
     return { toast: copy.errReleaseSettingNotFound, tone: 'error', keepDialog: false };
   }
-  // Pending or ineligible requests (#331) and incomplete loss assessments (#415).
+  // A stale revision, bots that could not be stopped (#426) or an incomplete loss assessment (#415).
   if (isApiError(error, 'RELEASE_SETTING_NOT_ALLOWED')) {
     const details = releaseSettingNotAllowedDetailsSchema.safeParse(errorDetails);
     return {
-      toast: !details.success
-        ? copy.errUnknown
-        : details.data.reason === 'stale'
-          ? copy.errReleaseSettingEditStale
-          : REFUSAL_MESSAGE[details.data.reason],
+      toast: details.success ? REFUSAL_MESSAGE[details.data.reason] : copy.errUnknown,
       tone: 'error',
       keepDialog: false,
     };
   }
-  if (isApiError(error, 'APPROVAL_NOT_ALLOWED')) {
-    const reason = validationMessage(error);
-    return {
-      toast:
-        reason !== undefined && Object.hasOwn(APPROVAL_MESSAGE, reason)
-          ? APPROVAL_MESSAGE[reason]!
-          : copy.errUnknown,
-      tone: 'error',
-      keepDialog: false,
-    };
+  if (isApiError(error, 'TRANSACTION_BUSY')) {
+    return { toast: copy.errTransactionBusy, tone: 'error', keepDialog: true };
   }
   if (isApiError(error, 'UNAUTHENTICATED')) {
     return { toast: copy.errUnauthenticated, tone: 'error', keepDialog: false };
@@ -386,182 +359,40 @@ export function releaseSettingSchemaHint(valueSchema: ValueSchema): string {
   return compactJson(rest);
 }
 
-// ---- 묶음별 승인 (#331, ADR-0175) -------------------------------------------------------------
-
-/**
- * An item's approval rule in one line (the list's '변경 승인'): its group and which changes one admin
- * makes at once. That 승인됨 is two admins' for every item is said once, under the legend.
- */
-export function releaseSettingApprovalSummary(rule: ReleaseSettingApprovalRule): string {
-  if (rule.group === 'observation') return copy.adminReleaseSettingRuleObservation;
-  if (rule.group === 'bot_operation') return copy.adminReleaseSettingRuleBotOperation;
-  if (rule.group === 'claude') return copy.adminReleaseSettingRuleClaude;
-  if (rule.group === 'order_intake') return copy.adminReleaseSettingRuleIntake;
-  if (rule.group === 'reconciliation') return copy.adminReleaseSettingRuleAutoPause;
-  if (rule.group === 'retention') return copy.adminReleaseSettingRuleRetention;
-  if (rule.stage !== undefined) return copy.adminReleaseSettingRuleStage;
-  if (rule.undecided === 'block') return copy.adminReleaseSettingRuleDisputeWindow;
-  if (rule.undecided === 'loosen') return copy.adminReleaseSettingRuleRateLimit;
-  if (rule.reduce === 'lower') return copy.adminReleaseSettingRuleLower;
-  if (rule.reduce === 'higher') return copy.adminReleaseSettingRuleHigher;
-  return copy.adminReleaseSettingRuleNoDirection;
-}
-
-/** Why a change takes its path, as the dialog, the requests and the change log say it. */
-export const RELEASE_SETTING_BASIS_TEXT: Readonly<Record<ReleaseSettingChangeBasis, string>> = {
-  approved_target: copy.adminReleaseSettingBasisApprovedTarget,
-  status_only: copy.adminReleaseSettingBasisStatusOnly,
-  observation: copy.adminReleaseSettingBasisObservation,
-  bot_operation: copy.adminReleaseSettingBasisBotOperation,
-  claude: copy.adminReleaseSettingBasisClaude,
-  intake_open: copy.adminReleaseSettingBasisIntakeOpen,
-  intake_close: copy.adminReleaseSettingBasisIntakeClose,
-  undecided_stop: copy.adminReleaseSettingBasisUndecidedStop,
-  undecided_loosens: copy.adminReleaseSettingBasisUndecidedLoosens,
-  undecided_blocks: copy.adminReleaseSettingBasisUndecidedBlocks,
-  enter_value: copy.adminReleaseSettingBasisEnterValue,
-  enter_tightens: copy.adminReleaseSettingBasisEnterTightens,
-  stage_stop: copy.adminReleaseSettingBasisStageStop,
-  stage_resume: copy.adminReleaseSettingBasisStageResume,
-  reduce: copy.adminReleaseSettingBasisReduce,
-  increase: copy.adminReleaseSettingBasisIncrease,
-  no_direction: copy.adminReleaseSettingBasisNoDirection,
-};
-
-/** The change log's badge of a path: 1인 즉시, 2인 승인, or none for a record before #331. */
-export function releaseSettingPathBadge(path: ReleaseSettingChangePath | null): string {
-  if (path === 'one_admin') return copy.adminReleaseSettingPathOneBadge;
-  if (path === 'two_admin') return copy.adminReleaseSettingPathTwoBadge;
-  return NO_VALUE;
-}
-
-/** A request's status as the requests list names it. */
-export const RELEASE_SETTING_REQUEST_STATUS: Readonly<Record<ApprovalStatus, string>> = {
-  pending: copy.adminReleaseSettingStatusPending,
-  approved: copy.adminReleaseSettingStatusApproved,
-  rejected: copy.adminReleaseSettingStatusRejected,
-  retracted: copy.adminReleaseSettingStatusRetracted,
-};
-
-/** The three risk stages' states as the list holds them, by slot (#129). */
-function stageStates(
-  items: readonly Pick<ReleaseSetting, 'status' | 'value' | 'approval'>[],
-): Record<ReleaseSettingStageSlot, SharedReleaseSettingState | undefined> {
-  const states = Object.fromEntries(
-    RELEASE_SETTING_STAGE_SLOTS.map((slot) => [slot, undefined]),
-  ) as Record<ReleaseSettingStageSlot, SharedReleaseSettingState | undefined>;
-  for (const item of items) {
-    const { approval } = item;
-    if ('stage' in approval && approval.stage !== undefined) {
-      states[approval.stage] = { status: item.status, value: item.value };
-    }
-  }
-  return states;
+/** A value with its unit, where the two stand in one line: `10 Coin`. */
+export function formatReleaseSettingWithUnit(value: unknown, unit: string | null): string {
+  const shown = formatReleaseSettingValue(value);
+  return unit === null || value === null ? shown : `${shown} ${unit}`;
 }
 
 /**
- * The path the dialog's change would take, as the server will judge it
- * (`classifyReleaseSettingChange` on the item and the list as the screen holds them): null while the
- * change is no change or its value cannot be read yet. `blocked`: a two-admin change of an item
- * whose request waits (`request_pending`). `approvedHint`: an item at 승인됨 asked to stay there
- * with a new value — saying how to make it one admin's (331-6). The server reads the row again
- * under its lock, so its answer is the one that counts.
+ * What `출시 값 한 번에 적용` does to the list on screen, in registry order: `applied` go from 미정 to
+ * their launch value as 승인됨, `left` have none and stay 미정. An item an admin decided, or that has
+ * its launch value in force from the start, is in neither.
  */
-export function releaseSettingChangePreview(
-  values: Pick<ReleaseSettingFormValues, 'status' | 'value'>,
-  item: Pick<ReleaseSetting, 'status' | 'value' | 'valueSchema' | 'approval' | 'pendingRequest'>,
-  items: readonly Pick<ReleaseSetting, 'status' | 'value' | 'approval'>[],
-): {
-  path: ReleaseSettingChangePath;
-  basis: ReleaseSettingChangeBasis;
-  message: string;
-  blocked: boolean;
-  approvedHint: boolean;
-} | null {
-  let after: SharedReleaseSettingState;
-  if (values.status === 'undecided') after = { status: 'undecided', value: null };
-  else {
-    const parsed = parseReleaseSettingValueText(values.value, item.valueSchema);
-    if (!parsed.ok) return null;
-    after = { status: values.status, value: parsed.value };
-  }
-  const current = { status: item.status, value: item.value };
-  const { approval } = item;
-  const stages =
-    'stage' in approval && approval.stage !== undefined ? stageStates(items) : undefined;
-  const result = classifyReleaseSettingChange(approval, current, after, stages);
-  if (result.path === 'unchanged') return null;
-  const basis = RELEASE_SETTING_BASIS_TEXT[result.basis];
-  const two = result.path === 'two_admin';
+export function launchValuePlan<T extends Pick<ReleaseSetting, 'status' | 'launchValue'>>(
+  items: readonly T[],
+): { applied: T[]; left: T[] } {
+  const undecided = items.filter((item) => item.status === 'undecided');
   return {
-    path: result.path,
-    basis: result.basis,
-    message: `${two ? copy.adminReleaseSettingPathTwo : copy.adminReleaseSettingPathOne} (${basis})`,
-    blocked: two && item.pendingRequest !== null,
-    approvedHint:
-      two &&
-      item.status === 'approved' &&
-      after.status === 'approved' &&
-      classifyReleaseSettingChange(approval, current, { ...after, status: 'test' }, stages).path ===
-        'one_admin',
+    applied: undecided.filter((item) => awaitsLaunchValue(item)),
+    left: undecided.filter((item) => !awaitsLaunchValue(item)),
   };
 }
 
-/** The reason a decision takes: 1–500 characters after trimming, as `approvalReasonSchema`. */
-export function releaseSettingDecisionReasonError(reason: string): string | undefined {
-  const trimmed = reason.trim();
-  return trimmed.length === 0 || trimmed.length > APPROVAL_REASON_MAX_LENGTH
-    ? copy.errReleaseSettingDecisionReason
-    : undefined;
-}
-
-/**
- * What the screen says of a refused decision or retraction: under the reason field, or one toast —
- * the requests are read again either way (`useDecideReleaseSettingChange`).
- */
-export function releaseSettingRequestFailure(
-  error: unknown,
-): { field: 'reason'; message: string } | { message: string } {
-  if (isApiError(error, 'VALIDATION_ERROR')) {
-    return validationField(error) === 'reason'
-      ? { field: 'reason', message: copy.errReleaseSettingDecisionReason }
-      : { message: copy.errUnknown };
-  }
-  if (isApiError(error, 'RELEASE_SETTING_NOT_ALLOWED')) {
-    const details = releaseSettingNotAllowedDetailsSchema.safeParse(error.details);
-    return { message: details.success ? REFUSAL_MESSAGE[details.data.reason] : copy.errUnknown };
-  }
-  if (isApiError(error, 'APPROVAL_NOT_ALLOWED')) {
-    const reason = validationMessage(error);
-    return {
-      message:
-        reason !== undefined && Object.hasOwn(APPROVAL_MESSAGE, reason)
-          ? APPROVAL_MESSAGE[reason]!
-          : copy.errUnknown,
-    };
-  }
-  if (isApiError(error, 'NOT_FOUND')) return { message: copy.errReleaseSettingRequestNotFound };
-  if (isApiError(error, 'UNAUTHENTICATED')) return { message: copy.errUnauthenticated };
-  if (isForAnotherAccount(error)) return { message: copy.sessionChanged };
-  if (isApiError(error, 'FORBIDDEN')) return { message: copy.adminOnly };
-  return { message: copy.errUnknown };
-}
-
-/**
- * What the admin on screen may do with a request: its requester retracts it while it waits and
- * decides nothing of it; any other admin approves (not while it is `stale`) or rejects it. Nothing
- * once it is decided or retracted, or while the admin on screen is unknown (`GET /me`).
- */
-export function changeRequestActions(
-  request: Pick<ReleaseSettingChangeRequest, 'requestedBy' | 'status' | 'stale'>,
-  operatorId: string | undefined,
-): { own: boolean; canApprove: boolean; canReject: boolean; canRetract: boolean } {
-  const own = operatorId !== undefined && request.requestedBy.id === operatorId;
-  const open = operatorId !== undefined && request.status === 'pending';
+/** The request: exactly the items the dialog lists, each at the revision and value it shows. */
+export function toApplyLaunchValuesBody(
+  applied: readonly Pick<ReleaseSetting, 'key' | 'revision' | 'launchValue'>[],
+  reason: string,
+  operatorId: string,
+): ApplyLaunchValuesBody {
   return {
-    own,
-    canApprove: open && !own && !request.stale,
-    canReject: open && !own,
-    canRetract: open && own,
+    reason: reason.trim(),
+    expectedAccountId: operatorId,
+    settings: applied.map(({ key, revision, launchValue }) => ({
+      key,
+      expectedRevision: revision,
+      expectedValue: launchValue,
+    })),
   };
 }

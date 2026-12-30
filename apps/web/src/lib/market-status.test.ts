@@ -76,9 +76,8 @@ describe('marketStatusLabel', () => {
  * Every user-facing badge that names a market's status and has the flags reads them through
  * `marketStatusLabel` — the detail header, the card (home, search, related, themes, 관심), the
  * write screen's search picker and its market, MY 보유 계약, and a post's or a comment's market
- * (`PostMarket`, which carries both flags since #175) — so none of them still says '거래 마감' or
- * '잠정 결과' for a delayed or held market. The admin screens keep the status (their detail notes
- * the delay).
+ * (`PostMarket`, which carries both flags) — so none of them says '거래 마감' or '잠정 결과' for a delayed
+ * or held market. The admin screens keep the status (their detail notes the delay).
  */
 describe("the screens that read '판정 지연' and '이의 검토 중'", () => {
   const BADGE_SCREENS = [

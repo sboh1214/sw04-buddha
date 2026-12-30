@@ -8,8 +8,7 @@ import { CATEGORIES_QUERY_KEY } from '@/lib/market-keys';
  * Active categories in display order (`GET /categories`, public), under the one key every screen
  * shares (`CATEGORIES_QUERY_KEY`). Its own module so the market card (#61, ADR-0136), which reads
  * it for its glyph (`cardIconSlug`), pulls in this query alone and not the admin hooks; a screen's
- * cards share one request, and the client's staleTime holds it. `use-admin-markets.ts` and
- * `use-markets.ts` re-export it, so no import site moved.
+ * cards share one request, and the client's staleTime holds it.
  */
 export function useCategories() {
   return useQuery({

@@ -61,9 +61,9 @@ describe('relatedSearchTerm', () => {
   });
 
   it('takes whatever the picker’s box can hold, so a pasted title past the bound still searches', () => {
-    // Review on #65: the box had no maxLength, and a pasted title (up to MARKET_TITLE_MAX) read
-    // as no term. The box now holds SEARCH_INPUT_MAX_LENGTH, which a browser counts in UTF-16
-    // units and the schema in code points: a full box of anything, padded, is a term.
+    // A pasted title runs to MARKET_TITLE_MAX, past what the API takes. The box holds
+    // SEARCH_INPUT_MAX_LENGTH, which a browser counts in UTF-16 units and the schema in code
+    // points: a full box of anything, padded, is a term.
     expect(SEARCH_INPUT_MAX_LENGTH).toBe(MARKET_SEARCH_TERM_MAX);
     expect(MARKET_TITLE_MAX).toBeGreaterThan(SEARCH_INPUT_MAX_LENGTH);
     for (const q of [
@@ -79,8 +79,8 @@ describe('relatedSearchTerm', () => {
   });
 
   it('asks again when 찾기 is pressed on the term already searched, and clears on a blank box', () => {
-    // Review on #65: the search is keyed on its term, so a failed search pressed again with the
-    // same text set an equal term and sent nothing.
+    // The search is keyed on its term: pressed again with the same text, an equal term alone would
+    // send nothing.
     expect(relatedSearchSubmit('첫눈', undefined)).toEqual({ term: '첫눈', refetch: false });
     expect(relatedSearchSubmit('  첫눈 ', '첫눈')).toEqual({ term: '첫눈', refetch: true });
     expect(relatedSearchSubmit('부산', '첫눈')).toEqual({ term: '부산', refetch: false });
@@ -115,8 +115,8 @@ describe('relatedSearchSection (the picker’s results, #65)', () => {
   });
 
   it('reads pages held from the last term as pending: no row to link, no 더 보기', () => {
-    // Codex review on #214: shown as ready, the last term's rows stood under the new one with a
-    // live 연결 while a slow search ran. Whatever is held, and however it would otherwise read.
+    // Shown as ready, the last term's rows would stand under the new one with a live 연결 while a
+    // slow search runs. Whatever is held, and however it would otherwise read.
     for (const held of [
       { ...answered, isPlaceholderData: true, hasNextPage: true },
       { ...answered, isPlaceholderData: true, isRefetchError: true },

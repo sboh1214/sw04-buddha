@@ -47,8 +47,8 @@ import {
  * the 가격 보호 that narrows an immediate order's limit, the reason a market's status refuses an
  * order with, the state and reasons an order ends in, the lock the intake gives back, a fill's
  * price as one side sees it, and whether a re-sent request is the same order. The market gate
- * and the plan (`intakeMarketGate`, `planIntakeMatch`) are the intake's steps the quote (#179,
- * order-book.ts) runs too. Pure: no clock or I/O; Coin is bigint.
+ * and the plan (`marketTradingRejectReason`, `planIntakeMatch`) are the intake's steps the quote
+ * (#179, order-book.ts) runs too. Pure: no clock or I/O; Coin is bigint.
  */
 
 /** A contract price on the tick (`CONTRACT_TERMS`): an integer 1..99. */
@@ -167,8 +167,8 @@ export interface ProtectedLimitInput {
    * side)[0]?.priceCoin`, the converted supply included); null when there is none.
    */
   referencePriceCoin: number | null;
-  /** The market's width in ticks; null only for a GTC order, which never uses it. */
-  widthTicks: number | null;
+  /** The market's width in ticks; a GTC order never uses it. */
+  widthTicks: number;
 }
 
 /**
@@ -176,7 +176,7 @@ export interface ProtectedLimitInput {
  * IOC order's is narrowed to the reference ± the width — a buy to min(limit, reference + width,
  * 99), a sell to max(limit, reference − width, 1) — never widened, so a limit of 99 sent through
  * the API is not a market order. With no reference nothing is narrowed (and nothing fills: 호가
- * 부족). RangeError when a price or the width is malformed, or an IOC order has no width.
+ * 부족). RangeError when a price or an IOC order's width is malformed.
  */
 export function protectedLimit(input: ProtectedLimitInput): number {
   const { side, timeInForce, limitPriceCoin, referencePriceCoin, widthTicks } = input;
@@ -189,7 +189,7 @@ export function protectedLimit(input: ProtectedLimitInput): number {
     );
   }
   if (timeInForce === 'gtc') return limitPriceCoin;
-  if (widthTicks === null || !priceProtectionTicksSchema.safeParse(widthTicks).success) {
+  if (!priceProtectionTicksSchema.safeParse(widthTicks).success) {
     throw new RangeError(`an immediate order needs a width in ticks, got ${String(widthTicks)}`);
   }
   if (referencePriceCoin === null) return limitPriceCoin;
@@ -241,17 +241,19 @@ export function marketRejectReason(status: MarketStatus): MarketStatusRejectReas
 
 /**
  * Why a public market takes no order now, or null when it does (#179, ADR-0114 결정 2·3): the one
- * check the intake's gate (`intakeMarketGate`, so the quote too) and the public book
- * (`orderBookOf`, and the API's read of the live book) share, so the book shows no level where
+ * check the intake (`placeOrder`), the quote (`quoteOrder`) and the public book (`orderBookOf`,
+ * and the API's read of the live book) share, so the book shows no level where
  * the intake and the quote refuse. The status first (`marketRejectReason`: a SCHEDULED or PAUSED
  * market keeps its own reason past its close), then the `close_at` refusal of an OPEN market
  * (#120, ADR-0115): 'closed' from `close_at` on by the read's DB clock (`now >= closeAt`, the
  * worker's, the burn's and the pause's boundary), before the worker's transition — so the book,
  * the quote and the intake agree in that window (ADR-0107 결정 5 '#120 개장 뒤 거래 마감 시각 변경':
  * the close_at as stored then and the server's clock only). It and its three callers
- * (`intakeMarketGate`, `orderBookOf`, `quoteOrder`) take the one `MarketTradingFacts`
- * (`readMarketTradingFacts`, `placeOrder`'s own read). RangeError for a DRAFT or REVIEW market:
- * the caller answered NOT_FOUND first.
+ * (`placeOrder`, `orderBookOf`, `quoteOrder`) take the one `MarketTradingFacts`
+ * (`readMarketTradingFacts`, `placeOrder`'s own read). It holds only refusals of the market
+ * alone: per-account ones (#143's role-revoke reason, #93's account hold) stay in `placeOrder`
+ * beside the asset lock, where a quote can differ from the fill. RangeError for a DRAFT or REVIEW
+ * market: the caller answered NOT_FOUND first.
  */
 export function marketTradingRejectReason(
   market: MarketTradingFacts,
@@ -261,32 +263,6 @@ export function marketTradingRejectReason(
   // An OPEN market from its close_at on, by the DB clock, before the worker's transition (#120).
   if (market.closeAt.getTime() <= market.now.getTime()) return 'closed';
   return market.ledgerHeld ? 'paused' : null;
-}
-
-/** What the intake's market gate answers: a rejected order with its reason, or nothing taken. */
-export type IntakeMarketRefusal =
-  { kind: 'reject'; reason: OrderRejectReason } | { kind: 'closed'; why: 'price_protection' };
-
-/**
- * The intake's market gate (ADR-0112 결정 4 steps 4–5), in its order; null = go on: a market that
- * takes no order now rejects the order with its reason (`marketTradingRejectReason`, the check the
- * public book shares), and an immediate order meets a market with no 가격 보호 폭 as `closed`
- * (nothing written; a GTC order never uses the width). It holds only refusals of the market
- * alone, so the public quote (#179, no account) follows them: the `close_at` refusal (#120) is in
- * `marketTradingRejectReason`, so the book follows too. Per-account refusals (#143's role-revoke
- * reason, #93's account hold) stay in `placeOrder` beside the asset lock, where a quote can differ
- * from the fill. RangeError for a DRAFT or REVIEW market: the caller answered NOT_FOUND first.
- */
-export function intakeMarketGate(
-  market: MarketTradingFacts,
-  timeInForce: TimeInForce,
-): IntakeMarketRefusal | null {
-  const reason = marketTradingRejectReason(market);
-  if (reason !== null) return { kind: 'reject', reason };
-  if (timeInForce === 'ioc' && market.widthTicks === null) {
-    return { kind: 'closed', why: 'price_protection' };
-  }
-  return null;
 }
 
 /** How the incoming order ends its intake (ADR-0111 결정 6). */
@@ -380,13 +356,12 @@ export type IntakeMatchPreparation = Pick<
  * unchanged book is the fill unless the owner's own group stops it. The optional internal
  * #128 policy runs over the raw line: the reference probe and the actual walk keep independent
  * projections. Existing callers without that policy keep their ordinary matching behavior.
- * RangeError for an immediate order with no width (the gate answered first) and for malformed
- * terms or a malformed book.
+ * RangeError for malformed terms, a malformed width or a malformed book.
  */
 export function planIntakeMatch(
   book: readonly BookOrder[],
   terms: OrderTerms,
-  widthTicks: number | null,
+  widthTicks: number,
   owner: OrderOwner | null,
   risk: IntakeBotRiskPolicies | undefined = undefined,
 ): IntakeMatchPlan {
@@ -402,7 +377,7 @@ export function planIntakeMatch(
     timeInForce: terms.timeInForce,
     limitPriceCoin: terms.limitPriceCoin,
     referencePriceCoin,
-    widthTicks: width,
+    widthTicks,
   });
   let incoming: IncomingOrder;
   if (terms.budgetCoin === null) {

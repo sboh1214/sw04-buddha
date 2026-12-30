@@ -14,19 +14,14 @@ import {
   setCategoryAutoGenerationBodySchema,
   setCategoryScopeDescriptionBodySchema,
 } from './categories.js';
-import { CATEGORY_SLUGS, LEGACY_CATEGORY_SLUGS, LEGACY_SUBCATEGORY_SLUGS } from './enums.js';
-
-/** Every slug of the legacy tree (the deployed site's until its reset), on either level. */
-const LEGACY_SLUGS: readonly string[] = [
-  ...LEGACY_CATEGORY_SLUGS,
-  ...Object.values(LEGACY_SUBCATEGORY_SLUGS).flat(),
-];
+import { CATEGORY_SLUGS } from './enums.js';
 
 describe('admin category bodies (#17)', () => {
   it('takes the seed’s slug shape, and an operator’s new slug too (D10)', () => {
     for (const slug of [
       ...CATEGORY_SLUGS,
-      ...LEGACY_SLUGS,
+      'sports',
+      'air-quality',
       'elections',
       'esports',
       'k-league',
@@ -145,23 +140,19 @@ describe('자동 생성 허용 and 범위 설명 (#407, ADR-0229)', () => {
     ).toMatchObject({ autoGenerationAllowed: false, scopeDescription: null });
   });
 
-  it('knows sports by slug: the legacy tree’s sports category and every sub-category under it (M15-D1)', () => {
-    // The legacy tree's (ADR-0209), the deployed site's until its reset; the seed's has none.
-    expect(LEGACY_CATEGORY_SLUGS).toContain(SPORTS_CATEGORY_SLUG);
-    expect(CATEGORY_SLUGS).not.toContain(SPORTS_CATEGORY_SLUG);
+  it('knows sports by slug: a sports category and every sub-category under it (M15-D1)', () => {
     expect(isSportsCategory(SPORTS_CATEGORY_SLUG, null)).toBe(true);
-    for (const leaf of LEGACY_SUBCATEGORY_SLUGS.sports) {
+    for (const leaf of ['baseball', 'football', 'basketball', 'volleyball']) {
       expect(isSportsCategory(leaf, SPORTS_CATEGORY_SLUG), leaf).toBe(true);
     }
-    // Every other legacy category, on either level, is not.
-    for (const top of LEGACY_CATEGORY_SLUGS.filter((slug) => slug !== SPORTS_CATEGORY_SLUG)) {
+    // Any other category, on either level, is not.
+    for (const top of ['weather', 'entertainment']) {
       expect(isSportsCategory(top, null), top).toBe(false);
       expect(isSportsCategory(top, undefined), top).toBe(false);
-      for (const leaf of LEGACY_SUBCATEGORY_SLUGS[top]) {
-        expect(isSportsCategory(leaf, top), leaf).toBe(false);
-      }
+      expect(isSportsCategory('games', top), top).toBe(false);
     }
-    // Nor is any of the seed's five (ADR-0231).
+    // Nor is any of the seed's five (ADR-0231), which hold no sports category.
+    expect(CATEGORY_SLUGS).not.toContain(SPORTS_CATEGORY_SLUG);
     for (const slug of CATEGORY_SLUGS) expect(isSportsCategory(slug, null), slug).toBe(false);
   });
 });

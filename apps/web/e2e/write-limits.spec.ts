@@ -603,7 +603,8 @@ test.describe('반복 링크 검토 목록 (#187)', () => {
 
   test('운영자가 목록을 연 뒤 다른 운영자가 그 줄을 표시하면, 그 줄을 펼칠 때 남은 항목이 없다고 말하고 목록을 다시 읽어 그 줄이 빠진다', async ({
     admin,
-    secondAdmin,
+    // Another operator marks the row this screen still shows.
+    otherAdmin,
     page,
   }) => {
     const market = await createOpenMarket(admin);
@@ -624,15 +625,14 @@ test.describe('반복 링크 검토 목록 (#187)', () => {
     }
     await expect(row).toBeVisible();
 
-    // Another operator marks the row while this screen shows it.
     const [group] = await groupsFor(admin, url, 'open');
-    const marked = await secondAdmin.post('/api/v1/admin/link-flags/reviews', {
+    const marked = await otherAdmin.post('/api/v1/admin/link-flags/reviews', {
       data: {
         url,
         reason: 'same_account',
         outcome: 'no_issue',
         through: group!.latestFlaggedAt,
-        expectedAccountId: await accountIdOf(secondAdmin),
+        expectedAccountId: await accountIdOf(otherAdmin),
       },
     });
     expect(marked.status(), await marked.text()).toBe(201);

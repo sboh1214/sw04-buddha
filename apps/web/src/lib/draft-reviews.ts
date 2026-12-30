@@ -5,14 +5,23 @@ import {
 } from '@buddha/shared';
 import { copy } from '@/copy';
 import { formatElapsed } from './admin-observation-metrics';
-import { isApiError, isForAnotherAccount } from './api';
+import { type AdminMarket, isApiError, isForAnotherAccount } from './api';
 
 export const DRAFT_REVIEWS_KEY = ['admin', 'draft-reviews'] as const;
 export function draftQueueKey(operator: string, queue: DraftReviewsQuery['queue'], offset: number) {
   return [...DRAFT_REVIEWS_KEY, operator, 'list', queue, offset] as const;
 }
-export function draftReviewerKey(operator: string, runId: string) {
-  return [...DRAFT_REVIEWS_KEY, operator, 'run', runId] as const;
+export function draftReviewerKey(operator: string, marketId: string) {
+  return [...DRAFT_REVIEWS_KEY, operator, 'market', marketId] as const;
+}
+
+/** Whether an automatic draft, of an issue or of a series, may still wait in a review queue. */
+export function inDraftReview(
+  market: Pick<AdminMarket, 'status' | 'generatedDraft' | 'seriesDraft'>,
+) {
+  if (market.status !== 'draft' && market.status !== 'review') return false;
+  const state = market.generatedDraft?.state;
+  return state === 'draft' || state === 'submitted' || market.seriesDraft !== undefined;
 }
 
 export function draftReviewElapsed(review: DraftReview) {
@@ -25,7 +34,6 @@ export type ReviewerDialog = { action: 'release' | 'transfer'; review: DraftRevi
 
 export function sameReviewer(target: DraftReview, current: DraftReview) {
   return (
-    target.runId === current.runId &&
     target.marketId === current.marketId &&
     target.revision === current.revision &&
     target.reviewer?.id === current.reviewer?.id

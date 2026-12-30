@@ -1,14 +1,12 @@
 import type { APIResponse } from '@playwright/test';
-import type { Fill, FillClassificationWrite, Market } from '@buddha/shared';
+import type { AdminClassifiableFill, Fill, Market } from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
   adminAccount,
   createOpenMarket,
   expect,
   helperTraders,
-  logOut,
   meOf,
-  secondAdminAccount,
   signIn,
   subscribed,
   test,
@@ -21,9 +19,8 @@ const dataOf = async <T>(response: APIResponse): Promise<T> => {
   return ((await response.json()) as { data: T }).data;
 };
 
-test('고정 체결 분류는 두 관리자 승인 후 참가자만 갱신하고 늦은 조회 실패에도 완료 사실과 공개 경계를 보존한다', async ({
+test('고정 체결 분류는 관리자 한 명의 확인으로 바로 참가자만 갱신하고 늦은 조회 실패에도 완료 사실과 공개 경계를 보존한다', async ({
   admin,
-  secondAdmin,
   page,
   browser,
   baseURL,
@@ -52,41 +49,12 @@ test('고정 체결 분류는 두 관리자 승인 후 참가자만 갱신하고
     await signIn(page, adminAccount.email, adminAccount.password);
     await page.goto(`/admin/fills/${fill.id}`);
     await page.getByRole('button', { name: copy.classificationsMark, exact: true }).click();
-    const proposing = page.getByTestId('classification-request-dialog');
-    await expect(proposing.getByTestId('classification-request-dialog-confirm')).toBeDisabled();
+    const dialog = page.getByTestId('classification-dialog');
+    const confirm = dialog.getByTestId('classification-dialog-confirm');
+    await expect(confirm).toBeDisabled();
     const privateReason = `분류비공개근거${market.tag}`;
-    await proposing.getByTestId('classification-reason').fill(privateReason);
-    const sent = page.waitForResponse(
-      (r) =>
-        r.request().method() === 'POST' &&
-        new URL(r.url()).pathname === `${path}/classification-requests`,
-    );
-    await proposing.getByTestId('classification-request-dialog-confirm').click();
-    const response = await sent;
-    expect(response.ok()).toBe(true);
-    const pending = ((await response.json()) as { data: FillClassificationWrite }).data;
-    expect(response.request().postDataJSON()).toEqual({
-      expectedAccountId: (await meOf(admin)).id,
-      action: 'mark',
-      baseRevision: '0',
-      reason: privateReason,
-    });
-    await expect(proposing).toHaveCount(0);
-    await expect(
-      page
-        .getByTestId(`classification-request-${pending.request.id}`)
-        .getByRole('button', { name: copy.classificationsApprove, exact: true }),
-    ).toHaveCount(0);
-    await logOut(page);
-    await signIn(page, secondAdminAccount.email, secondAdminAccount.password);
-    await page.goto(`/admin/fills/${fill.id}`);
-    await page
-      .getByTestId(`classification-request-${pending.request.id}`)
-      .getByRole('button', { name: copy.classificationsApprove, exact: true })
-      .click();
-    const approving = page.getByTestId('classification-approve-dialog');
-    await approving.getByTestId('classification-decision-reason').fill(`분류독립검토${market.tag}`);
-    await expect(approving.getByTestId('classification-approve-dialog-confirm')).toBeEnabled();
+    await dialog.getByTestId('classification-reason').fill(privateReason);
+    await expect(confirm).toBeEnabled();
     const failedRead = (url: URL) => url.pathname.startsWith(path);
     await page.route(failedRead, (route) =>
       route.request().method() === 'GET'
@@ -99,13 +67,25 @@ test('고정 체결 분류는 두 관리자 승인 후 참가자만 갱신하고
     );
     const committed = page.waitForResponse(
       (r) =>
-        r.request().method() === 'POST' &&
-        new URL(r.url()).pathname ===
-          `${path}/classification-requests/${pending.request.id}/approve`,
+        r.request().method() === 'POST' && new URL(r.url()).pathname === `${path}/classifications`,
     );
-    await approving.getByTestId('classification-approve-dialog-confirm').click();
-    expect((await committed).ok()).toBe(true);
-    await expect(approving).toHaveCount(0);
+    await confirm.click();
+    const response = await committed;
+    expect(response.ok()).toBe(true);
+    const operatorId = (await meOf(admin)).id;
+    const sent = {
+      expectedAccountId: operatorId,
+      action: 'mark',
+      baseRevision: '0',
+      reason: privateReason,
+    };
+    expect(response.request().postDataJSON()).toEqual(sent);
+    const marked = ((await response.json()) as { data: AdminClassifiableFill }).data;
+    expect(marked).toMatchObject({
+      excluded: true,
+      classification: { action: 'mark', reason: privateReason, performedBy: { id: operatorId } },
+    });
+    await expect(dialog).toHaveCount(0);
     await expect(page.getByTestId('classification-fill-facts')).toContainText(
       copy.classificationsExcluded,
     );
@@ -133,34 +113,29 @@ test('고정 체결 분류는 두 관리자 승인 후 참가자만 갱신하고
       const text = await response.text();
       for (const hidden of [
         privateReason,
-        `분류독립검토${market.tag}`,
-        pending.request.id,
+        marked.classification!.approvalId,
         'classificationRevision',
         'classificationCutoff',
         'fillClassifications',
       ])
         expect(text).not.toContain(hidden);
     }
+    // The same screen sent twice finds the mark already made.
+    expect((await admin.post(`${path}/classifications`, { data: sent })).status()).toBe(409);
     // A new normal fill restores both participants without undoing the original mark.
     await tradeOnce(admin, market.id);
     await expect(viewer.getByTestId('market-detail-traders')).toHaveText(`${copy.marketTraders} 2`);
-    const current = await dataOf<FillClassificationWrite['fill']>(await admin.get(path));
-    const clear = await dataOf<FillClassificationWrite>(
-      await admin.post(`${path}/classification-requests`, {
+    const cleared = await dataOf<AdminClassifiableFill>(
+      await admin.post(`${path}/classifications`, {
         data: {
-          expectedAccountId: (await meOf(admin)).id,
+          expectedAccountId: operatorId,
           action: 'clear',
-          baseRevision: current.classificationRevision,
+          baseRevision: marked.classificationRevision,
           reason: '분류를 해제할 새 운영 근거',
         },
       }),
     );
-    const cleared = await dataOf<FillClassificationWrite>(
-      await secondAdmin.post(`${path}/classification-requests/${clear.request.id}/approve`, {
-        data: { expectedAccountId: (await meOf(secondAdmin)).id, reason: '해제 근거 독립 확인' },
-      }),
-    );
-    expect(cleared.fill.excluded).toBe(false);
+    expect(cleared.excluded).toBe(false);
     expect(
       (await dataOf<Market>(await request.get(`/api/v1/markets/${market.id}`))).traderCount,
     ).toBe(2);

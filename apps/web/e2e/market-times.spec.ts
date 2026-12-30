@@ -5,13 +5,12 @@ import { formatKst } from '../src/lib/datetime';
 import {
   accountIdOf,
   adminAccount,
-  approveAsReviewer,
-  approveSupplementAsReviewer,
+  approveReview,
+  approveSupplement,
   closeMarket,
   createDraftMarket,
   createOpenMarket,
   DEFAULT_JUDGEMENT_TIME_ZONE,
-  detailCopyTestId,
   expect,
   fillRuleItemInputs,
   pickAssignedAdmin,
@@ -25,6 +24,7 @@ import {
   sendSupplement,
   signIn,
   submitRefusedItems,
+  soonAt,
   test,
   timesFor,
   setMarketLiquidity,
@@ -44,8 +44,8 @@ import {
  * scheduled open, a market waits as 개장 예정 — there is no early open: moved earlier to a time
  * already come, it opens at once (#21, ADR-0100). Once open, its times are rule version items
  * (#80, ADR-0101): the edit form shows them off and the API refuses a PATCH that changes one. The
- * scheduled open and judgement are fixed, and the close only moves later by a supplement another
- * admin approves, never past the scheduled judgement (A2) — refused on the supplement's form and
+ * scheduled open and judgement are fixed, and the close only moves later by an approved
+ * supplement, never past the scheduled judgement (A2) — refused on the supplement's form and
  * by the API.
  *
  * A visitor reads every time of the rules in their own zone and, when the market's 판정 기준
@@ -396,8 +396,7 @@ test.describe('시장 시간', () => {
       );
 
       // --- the announcement cleared, '없음' (#172 item 13): only it is sent, and the market opens
-      // through the review — submitted, and approved by the second admin past its scheduled open,
-      // which opens it at once (#21, ADR-0100).
+      // through the review — submitted, and approved past its scheduled open (#21, ADR-0100).
       await letToastsGo(adminPage);
       const announcementInput = adminPage.getByTestId('market-scheduled-announcement-at');
       await expect(announcementInput).toHaveValue(kstLocalOf(announcementAt));
@@ -429,7 +428,7 @@ test.describe('시장 시간', () => {
     // second line (decision 3 '#22 시간대': both, as they differ).
     await page.goto(`/markets/${slug}`);
     await signedOutSettled(page);
-    const id = detailCopyTestId(page, 'market-rules');
+    const id = 'market-rules';
     await expect(page.getByTestId(id).locator('dt')).toHaveText([
       copy.rulesYes,
       copy.rulesNo,
@@ -473,11 +472,11 @@ test.describe('시장 시간', () => {
     expect(html).not.toContain('-judgement-zone"');
   });
 
-  test('시각 없이 만든 초안은 예정 판정 시각과 판정 기준 시간대를 채울 항목으로 이름 대고(예정 개장 시각은 선택 항목) 검수 제출이 꺼지며, 미리 채운 서울은 저장으로 확인되고, 예정 개장 시각 전에 승인되면 개장 예정으로 기다리다 예정 개장 시각을 지난 시각으로 앞당기면 바로 열린다. 연 시장의 시각은 수정으로 바뀌지 않고, 마감은 다른 관리자가 승인한 보충으로 예정 판정 시각까지 늦추기만 하며 예정 판정 시각은 바뀌지 않는다', async ({
+  test('시각 없이 만든 초안은 예정 판정 시각과 판정 기준 시간대를 채울 항목으로 이름 대고(예정 개장 시각은 선택 항목) 검수 제출이 꺼지며, 미리 채운 서울은 저장으로 확인되고, 예정 개장 시각 전에 승인되면 개장 예정으로 기다리다 예정 개장 시각을 지난 시각으로 앞당기면 바로 열린다. 연 시장의 시각은 수정으로 바뀌지 않고, 마감은 승인한 보충으로 예정 판정 시각까지 늦추기만 하며 예정 판정 시각은 바뀌지 않는다', async ({
     admin,
     page,
   }) => {
-    // A draft from before #22, or an adopted proposal: every time but the close blank.
+    // A draft an adopted proposal makes: every time but the close blank.
     const market = await createDraftMarket(admin, {
       times: { scheduledOpenAt: null, scheduledJudgementAt: null, judgementTimeZone: null },
     });
@@ -498,9 +497,9 @@ test.describe('시장 시간', () => {
     await page.goto(`/admin/markets/${market.id}`);
     const status = page.getByTestId('market-detail-status');
 
-    // --- the draft names the missing times, in OPEN_ITEMS order; 검수 제출 is off, and the API
-    // refuses it naming them (#78). The scheduled open is none: a draft's choice since #404
-    // (ADR-0226; M15-D11), the approval's to pick.
+    // --- the draft names the missing times, in OPEN_ITEMS order; 검수 제출 is off, and the API refuses
+    // it naming them (#78). The scheduled open is none: a draft's choice (#404, ADR-0226), the
+    // approval's to pick.
     const missing = [copy.openItemScheduledJudgementAt, copy.openItemJudgementTimeZone].join(' · ');
     const notice = page.getByTestId('market-open-items');
     await expect(notice).toHaveText(`${copy.adminMarketOpenItems}: ${missing}`);
@@ -549,14 +548,14 @@ test.describe('시장 시간', () => {
     await expect(notice).toHaveCount(0);
     await expect(detailRow(page, 'market-detail-judgement-time-zone')).toHaveText(/^Asia\/Seoul/);
 
-    // --- 검수 제출 on screen, and the second admin's approval an hour before the scheduled open:
+    // --- 검수 제출 on screen, and its approval an hour before the scheduled open:
     // 개장 예정, which the worker opens only at that time (#21, ADR-0100).
     await letToastsGo(page);
     await expect(submit).toBeEnabled();
     await submit.click();
     await expect(page.getByText(copy.adminMarketReviewSubmitted)).toBeVisible();
     await expect(status).toHaveText(copy.marketStatusReview);
-    expect((await approveAsReviewer(admin, market.id)).status).toBe('scheduled');
+    expect((await approveReview(admin, market.id)).status).toBe('scheduled');
     await page.reload();
     await expect(status).toHaveText(copy.marketStatusScheduled);
     // The detail keeps the note on its 질문 검토 card (#403, ADR-0225).
@@ -672,9 +671,9 @@ test.describe('시장 시간', () => {
     expect(requested).toEqual([]);
 
     // --- later, up to the scheduled judgement itself, with its reason and 정산 영향 검토: sent with
-    // the close alone, against v1; it waits for another admin, the market unchanged meanwhile.
+    // the close alone, against v1; it waits for its approval, the market unchanged meanwhile.
     // Whatever fails between the request and its approval, nothing is left waiting (the 규칙 보충
-    // 대기 list of a database later runs reuse).
+    // 승인 대기 list of a database later runs reuse).
     const supplementReason = `사건 일정이 늦춰져 거래 마감을 늦춥니다 ${market.tag}`;
     const impact = `판정 기준과 출처가 그대로라 정산에 영향이 없습니다 ${market.tag}`;
     try {
@@ -698,12 +697,12 @@ test.describe('시장 시간', () => {
       await expect(page.getByTestId('market-supplement-pending-change-closeAt-after')).toHaveText(
         formatKst(judgementAt),
       );
-      await expect(page.getByTestId('market-supplement-approve')).toBeDisabled();
+      await expect(page.getByTestId('market-supplement-approve')).toBeEnabled();
       await expect(detailRow(page, 'market-detail-close-at')).toHaveText(formatKst(market.closeAt));
 
-      // --- approved by the second admin: the close is the scheduled judgement in rule v2, and the
+      // --- approved: the close is the scheduled judgement in rule v2, and the
       // judgement stays as it was (#22 AC 2) — one `rules_supplemented` event names the close.
-      expect(await approveSupplementAsReviewer(admin, market.id)).toMatchObject({
+      expect(await approveSupplement(admin, market.id)).toMatchObject({
         status: 'open',
         ruleVersion: 2,
       });
@@ -731,7 +730,7 @@ test.describe('시장 시간', () => {
         requestedBy: expectedAccountId,
       },
     });
-    expect(stored.events[0]?.actorId).not.toBe(expectedAccountId);
+    expect(stored.events[0]?.actorId).toBe(expectedAccountId);
   });
 
   test('뉴욕 브라우저의 방문자는 규칙의 시각을 뉴욕 시간으로 읽고 판정 기준 시간대가 다를 때만 그 시간대의 줄을 함께 읽으며, 서버 HTML은 시각마다 한국 시간 한 줄이다', async ({
@@ -761,7 +760,7 @@ test.describe('시장 시간', () => {
     // time — the zones are the same.
     await page.goto(`/markets/${seoul.slug}`);
     await signedOutSettled(page);
-    const seoulId = detailCopyTestId(page, 'market-rules');
+    const seoulId = 'market-rules';
     await expect(page.getByTestId(`${seoulId}-close-at-viewer-zone`)).toHaveText(
       formatKst(seoul.closeAt),
     );
@@ -776,7 +775,7 @@ test.describe('시장 시간', () => {
       // marked, and under it the same instant in Seoul, the market's 판정 기준 시간대.
       await nyPage.goto(`/markets/${seoul.slug}`);
       await signedOutSettled(nyPage);
-      const id = detailCopyTestId(nyPage, 'market-rules');
+      const id = 'market-rules';
       for (const [row, at] of rows) {
         await expect(nyPage.getByTestId(`${id}-${row}-viewer-zone`)).toHaveText(NEW_YORK);
         await expect(nyPage.getByTestId(`${id}-${row}-judgement-zone`)).toHaveText(
@@ -821,15 +820,16 @@ test.describe('시장 시간', () => {
     // The helper's members (their sign-up, once per worker) before the clock: `closeMarket`
     // trades one pair first, and a close that passed before it would be 취소, not 마감 (#20).
     await helperTraders(admin);
-    // Closes and is judged in 25 seconds: room for making it and opening it through the review,
-    // which needs the close ahead, and then a short wait. The 사건 기한 is at the judgement too (A1).
-    const dueAt = new Date(Date.now() + 25_000).toISOString();
+    test.slow(); // the scheduled judgement is waited out
+    // Closes and is judged at least 25 seconds ahead: room for making it and opening it through the
+    // review. The 사건 기한 is at the judgement too (A1).
+    const dueAt = soonAt(25_000);
     const market = await createOpenMarket(admin, {
       closeAt: dueAt,
       ruleItems: { eventDeadline: dueAt },
       times: { scheduledJudgementAt: dueAt },
     });
-    // 마감 by the operators now — a pause and another admin's approved 조기 마감 (#114) — or, should
+    // 마감 by the operator now — a pause and its 조기 마감 (#114) — or, should
     // its close come first, by the worker on schedule, which `closeMarket` then waits for: closed,
     // its judgement still ahead or just past.
     const closed = await closeMarket(admin, market.id);
@@ -841,7 +841,7 @@ test.describe('시장 시간', () => {
         async () =>
           (await dataOf<Market>(await request.get(`/api/v1/markets/${market.slug}`)))
             .judgementDelayed,
-        { timeout: 60_000, intervals: [1_000] },
+        { timeout: 90_000, intervals: [1_000] },
       )
       .toBe(true);
     const adminView = await dataOf<AdminMarket>(

@@ -1,6 +1,6 @@
 'use client';
 
-import { type AccountRestrictionRequestQueue, type AdminReportQueue } from '@buddha/shared';
+import { type AdminReportQueue } from '@buddha/shared';
 import {
   type QueryClient,
   useInfiniteQuery,
@@ -8,17 +8,14 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { useState } from 'react';
 import {
   type AccountRestrictionBody,
-  type AccountRestrictionDecision,
-  type AccountRestrictionRequest,
   type AdminCommentModeration,
   type AdminModerationAction,
   type AdminPostModeration,
   type AdminReportGroup,
   type AdminUserModeration,
-  type ApprovalDecisionBody,
-  type ApprovalRetractionBody,
   type CancelModerationBody,
   type DismissReportsBody,
   type DismissedReports,
@@ -36,21 +33,20 @@ import {
   ADMIN_ACTIONS_KEY,
   ADMIN_MODERATION_KEY,
   type ModerationPage,
-  adminAccountRequestQueueKey,
   adminCommentModerationKey,
   adminPostModerationKey,
   adminProfileModerationKey,
   adminReportQueueKey,
   adminUserModerationKey,
 } from '@/lib/moderation';
+import { IdempotencyKeys } from '@/lib/idempotency';
 import { useSession } from '@/lib/use-session';
 
 /**
  * 신고·조치 (#50, ADR-0081), the operators' side: the report queue (grouped by target, its two
  * halves), every action, the moderation pages of a post, a comment and a member, and the actions
- * themselves — the writing restriction, its lift and its 감경 among them (#185, ADR-0082) — and the
- * account restriction's requests and their decisions by another admin (#139, ADR-0085). Every
- * admin reads all of it (ADR-0056 1-2). Under the `admin` root (`PRIVATE_QUERY_ROOTS`,
+ * themselves — the writing and the account restriction (#185, #139), their lift and their 감경 among
+ * them. Every admin reads all of it (ADR-0056 1-2). Under the `admin` root (`PRIVATE_QUERY_ROOTS`,
  * `ADMIN_MODERATION_KEY`): an action answered — or refused, since another
  * operator may have acted first — re-reads the whole area, so the queue, the log and every page
  * agree with what was just done.
@@ -111,37 +107,6 @@ export function adminActionsInfiniteQueryOptions() {
 
 export function useAdminModerationActions() {
   return useInfiniteQuery(adminActionsInfiniteQueryOptions());
-}
-
-/**
- * `GET /admin/moderation/account-restriction-requests?status=` (#139): one part of the account
- * restriction requests — `pending`, the one waiting longest first, `decided`, the latest decision
- * first, or `retracted`, the latest retraction first — 20 a page with 더 보기.
- */
-export function adminAccountRequestsInfiniteQueryOptions(queue: AccountRestrictionRequestQueue) {
-  return {
-    queryKey: adminAccountRequestQueueKey(queue),
-    queryFn: async ({
-      pageParam,
-    }: {
-      pageParam: string | undefined;
-    }): Promise<ModerationPage<AccountRestrictionRequest>> => {
-      const { data, meta } = unwrap(
-        await api.GET('/api/v1/admin/moderation/account-restriction-requests', {
-          params: { query: { status: queue, ...cursorQuery(pageParam) } },
-        }),
-      );
-      return { items: data, nextCursor: meta.nextCursor };
-    },
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last: ModerationPage<AccountRestrictionRequest>) =>
-      last.nextCursor ?? undefined,
-    refetchOnMount: 'always' as const,
-  };
-}
-
-export function useAdminAccountRequests(queue: AccountRestrictionRequestQueue) {
-  return useInfiniteQuery(adminAccountRequestsInfiniteQueryOptions(queue));
 }
 
 /** `GET /admin/moderation/posts/:postId`: the post whatever its state, its reports and actions. */
@@ -224,10 +189,8 @@ export function useAdminProfileModeration(publicId: string) {
 
 /**
  * One operator action, as the dialogs send it: hiding a post or a comment, a warning, one of the
- * three profile items (#37-10), a writing restriction and its early lift or 감경 (#185, ADR-0082),
- * a cancellation, a dismissal — and the account restriction's requests (to restrict, to shorten,
- * to lift early, to cancel), the decisions on them (#139, ADR-0085) and their retraction by the
- * one who asked (owner decision 2026-10-23). Each body names the admin on screen
+ * three profile items (#37-10), a writing or an account restriction (#185, #139) and the early lift
+ * or 감경 of either, a cancellation, a dismissal. Each body names the admin on screen
  * (`expectedAccountId`).
  */
 export type ModerationVariables =
@@ -244,18 +207,12 @@ export type ModerationVariables =
     }
   | { kind: 'cancel'; actionId: string; body: CancelModerationBody }
   | { kind: 'dismiss'; body: DismissReportsBody }
-  | { kind: 'account-restrict'; userId: string; body: AccountRestrictionBody }
-  | { kind: 'account-shorten'; actionId: string; body: ShortenRestrictionBody }
-  | { kind: 'account-lift'; actionId: string; body: LiftRestrictionBody }
-  | { kind: 'account-cancel'; actionId: string; body: CancelModerationBody }
-  | { kind: 'approve' | 'reject'; requestId: string; body: ApprovalDecisionBody }
-  | { kind: 'retract'; requestId: string; body: ApprovalRetractionBody };
+  | { kind: 'account-restrict'; userId: string; body: AccountRestrictionBody };
 
 async function moderate(
   variables: ModerationVariables,
-): Promise<
-  AdminModerationAction | DismissedReports | AccountRestrictionRequest | AccountRestrictionDecision
-> {
+  sent: SentKey,
+): Promise<AdminModerationAction | DismissedReports> {
   switch (variables.kind) {
     case 'hide-post':
       return unwrap(
@@ -330,75 +287,74 @@ async function moderate(
     case 'dismiss':
       return unwrap(await api.POST('/api/v1/admin/reports/dismiss', { body: variables.body })).data;
     case 'account-restrict':
-      return unwrap(
-        await api.POST('/api/v1/admin/moderation/users/{userId}/account-restriction', {
-          params: { path: { userId: variables.userId } },
-          body: variables.body,
-        }),
-      ).data;
-    case 'account-shorten':
-      return unwrap(
-        await api.POST('/api/v1/admin/moderation/actions/{actionId}/account-restriction/shorten', {
-          params: { path: { actionId: variables.actionId.toLowerCase() } },
-          body: variables.body,
-        }),
-      ).data;
-    case 'account-lift':
-      return unwrap(
-        await api.POST('/api/v1/admin/moderation/actions/{actionId}/account-restriction/lift', {
-          params: { path: { actionId: variables.actionId.toLowerCase() } },
-          body: variables.body,
-        }),
-      ).data;
-    case 'account-cancel':
-      return unwrap(
-        await api.POST('/api/v1/admin/moderation/actions/{actionId}/account-restriction/cancel', {
-          params: { path: { actionId: variables.actionId.toLowerCase() } },
-          body: variables.body,
-        }),
-      ).data;
-    case 'approve':
-      return unwrap(
-        await api.POST(
-          '/api/v1/admin/moderation/account-restriction-requests/{requestId}/approve',
-          {
-            params: { path: { requestId: variables.requestId.toLowerCase() } },
-            body: variables.body,
-          },
-        ),
-      ).data;
-    case 'reject':
-      return unwrap(
-        await api.POST('/api/v1/admin/moderation/account-restriction-requests/{requestId}/reject', {
-          params: { path: { requestId: variables.requestId.toLowerCase() } },
-          body: variables.body,
-        }),
-      ).data;
-    case 'retract':
-      return unwrap(
-        await api.POST(
-          '/api/v1/admin/moderation/account-restriction-requests/{requestId}/retract',
-          {
-            params: { path: { requestId: variables.requestId.toLowerCase() } },
-            body: variables.body,
-          },
-        ),
-      ).data;
+      return restrictAccount(variables.userId, variables.body, undefined, sent);
+  }
+}
+
+/** One handle per admin while the page lives: where the storage throws, it holds the ids itself. */
+const restrictionKeys = new Map<string, IdempotencyKeys>();
+function restrictionKeysOf(account: string): IdempotencyKeys {
+  const keys =
+    restrictionKeys.get(account) ??
+    new IdempotencyKeys(account, undefined, 'account-restriction-key');
+  restrictionKeys.set(account, keys);
+  return keys;
+}
+
+/** The request id an open dialog sent and no answer has judged: its next press repeats it. */
+type SentKey = { key: string | null };
+
+/**
+ * An account restriction (#139) under one request id per member, kept until the server judged that
+ * request, as a 금고 발행's is (`issueTreasury`): sent again after a lost answer, by the same dialog,
+ * another one or a reloaded page, it restricts once. An answer spends the id it was sent under
+ * alone: a late one must not drop the id of a newer restriction, and another send of the id may
+ * have spent the kept one while this dialog (`sent`) still waits on it.
+ *
+ * The server judges a repeat: the restriction the first send made while that stands as asked, or
+ * DUPLICATE_REQUEST, a spent id — the next press sends a new one.
+ */
+export async function restrictAccount(
+  userId: string,
+  body: AccountRestrictionBody,
+  keys = restrictionKeysOf(body.expectedAccountId),
+  sent: SentKey = { key: null },
+): Promise<AdminModerationAction> {
+  const key = (sent.key ??= keys.take(userId));
+  const settle = (status: number) => {
+    keys.settle(userId, status, key);
+    sent.key = null;
+  };
+  const result = await api.POST('/api/v1/admin/moderation/users/{userId}/account-restriction', {
+    params: { path: { userId }, header: { 'Idempotency-Key': key } },
+    body,
+  });
+  try {
+    const { data } = unwrap(result);
+    settle(result.response.status);
+    return data;
+  } catch (error) {
+    if (isApiError(error, 'DUPLICATE_REQUEST')) settle(result.response.status);
+    throw error;
   }
 }
 
 /**
  * The mutation options of every operator action. An answer re-reads the whole moderation area
- * (`ADMIN_MODERATION_KEY`, the account restriction requests among it) — and so does a refusal the
- * API gave, since another operator may have hidden, cancelled, processed or decided it first and
- * the page should show what is so. The cookie of another account (`isForAnotherAccount`) asks for
- * the session again instead, so SessionCacheGuard empties the cache and the screen shows who is
- * really signed in. Toasts and dialogs are the caller's.
+ * (`ADMIN_MODERATION_KEY`) — and so does a refusal the API gave, since another operator may have
+ * hidden, cancelled or processed it first and the page should show what is so. The cookie of
+ * another account (`isForAnotherAccount`) asks for the session again instead, so SessionCacheGuard
+ * empties the cache and the screen shows who is really signed in. Toasts and dialogs are the
+ * caller's: one call is one dialog's, which holds `sent` while it is open.
  */
-export function moderationOptions(queryClient: QueryClient, onSessionChanged: () => void) {
+export function moderationOptions(
+  queryClient: QueryClient,
+  onSessionChanged: () => void,
+  sent: SentKey,
+) {
   const refresh = () => queryClient.invalidateQueries({ queryKey: ADMIN_MODERATION_KEY });
   return {
-    mutationFn: moderate,
+    mutationFn: (variables: ModerationVariables) => moderate(variables, sent),
     onSuccess: refresh,
     onError: async (error: Error) => {
       if (isForAnotherAccount(error)) {
@@ -413,5 +369,6 @@ export function moderationOptions(queryClient: QueryClient, onSessionChanged: ()
 export function useModerate() {
   const queryClient = useQueryClient();
   const { refetch: refetchSession } = useSession();
-  return useMutation(moderationOptions(queryClient, () => void refetchSession()));
+  const [sent] = useState<SentKey>(() => ({ key: null }));
+  return useMutation(moderationOptions(queryClient, () => void refetchSession(), sent));
 }

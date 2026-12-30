@@ -1,5 +1,6 @@
-import { Card, Heading, Skeleton, Stack, Table, Text } from '@chakra-ui/react';
+import { Card, Heading, Link as ChakraLink, Skeleton, Stack, Table, Text } from '@chakra-ui/react';
 import { formatCoin, settlementPayoutPerContract } from '@buddha/shared';
+import NextLink from 'next/link';
 import { copy } from '@/copy';
 import { SERVICE_FACTS } from '@/legal/service-facts';
 import { formatContracts } from '@/lib/market-admin';
@@ -10,6 +11,7 @@ import {
   personalPayout,
   type PayoutReading,
 } from '@/lib/market-payout';
+import { payoutLedgerPath } from '@/lib/wallet';
 
 const examplePrice = 70;
 const voidAmount = settlementPayoutPerContract('VOID', 'YES');
@@ -18,6 +20,33 @@ const voidExample = copy.marketPayoutVoidExample
   .replace('{amount}', formatCoin(voidAmount))
   .replace('{loss}', formatCoin(examplePrice - voidAmount));
 
+/** '지갑에서 보기' beside a payout: the ledger rows it wrote. None for a payout of 0. */
+export function PayoutWalletLink({
+  marketId,
+  amount,
+  testId,
+}: {
+  marketId: string;
+  amount: bigint;
+  testId: string;
+}) {
+  if (amount <= 0n) return null;
+  return (
+    <ChakraLink
+      asChild
+      alignSelf="flex-start"
+      minH={{ base: '44px', md: 'auto' }}
+      fontSize="sm"
+      colorPalette="brand"
+      color="colorPalette.fg"
+    >
+      <NextLink href={payoutLedgerPath(marketId)} prefetch={false} data-testid={testId}>
+        {copy.marketPayoutWallet}
+      </NextLink>
+    </ChakraLink>
+  );
+}
+
 /** Both admin previews render the public table alone. The market detail
  * supplies its existing account-scoped reading after hydration. */
 export function MarketPayout({
@@ -25,11 +54,13 @@ export function MarketPayout({
   headingAs = 'h2',
   viewer = 'visitor',
   reading,
+  marketId,
 }: {
   testId: string;
   headingAs?: 'h2' | 'h4';
   viewer?: PersonalAreaView;
   reading?: PayoutReading;
+  marketId?: string;
 }) {
   const info = personalPayout(viewer, reading);
   return (
@@ -97,6 +128,13 @@ export function MarketPayout({
             <Text fontSize="sm" color="fg.muted">
               {copy.marketPayoutPaidNote}
             </Text>
+            {marketId !== undefined && (
+              <PayoutWalletLink
+                marketId={marketId}
+                amount={info.amount}
+                testId={`${testId}-wallet`}
+              />
+            )}
           </Stack>
         )}
         {info.kind === 'examples' && (

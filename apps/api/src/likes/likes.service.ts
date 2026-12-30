@@ -194,7 +194,8 @@ export class LikesService {
    * a like (#45-12), and #187's frequency limits are the writers'. An operating account (the 운영
    * 마켓메이커, #115) never likes, so no count has one to leave out (ADR-0076's «막거나 수에서
    * 뺀다» is «막는다», ADR-0107 결정 2 #73 11항): it has no session and no profile, so no
-   * onboarding — refused here — and the database refuses its like rows (migration 0059).
+   * onboarding — refused here — and the database refuses its like rows
+   * (`refuse_operating_account_rows`).
    */
   private async lockLiker(tx: Tx, userId: string): Promise<Liker & { phoneHash: string }> {
     const [verified] = await tx

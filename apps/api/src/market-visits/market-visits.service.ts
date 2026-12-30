@@ -21,8 +21,8 @@ export class MarketVisitsService {
    * admin now by the records, an operating account) writes nothing and hears nothing of it: the
    * route answers 204 either way (151-3). A market that is not public (DRAFT, REVIEW) or does not
    * exist is NOT_FOUND, as every public read of it is. A visit of an account closed since the
-   * request passed SessionGuard is refused by the database (`market_visits_open_account`,
-   * migration 0082) and answered as the session that ended (`closedAccountRefusal`).
+   * request passed SessionGuard is refused by the database (`market_visits_open_account`) and
+   * answered as the session that ended (`closedAccountRefusal`).
    */
   async record(userId: string, marketId: string): Promise<void> {
     let result: Awaited<ReturnType<typeof recordMarketVisit>>;

@@ -69,7 +69,7 @@ function exampleMarket(sample: Sample): MarketSummary {
     statsRevision: empty ? '0' : String(fills.length),
     closeAt: CLOSE,
     openAt: '2027-06-27T00:00:00.000Z',
-    scheduledOpenAt: null,
+    scheduledOpenAt: '2027-06-27T00:00:00.000Z',
     resolvedResult: null,
     judgementVersion: null,
     disputeDeadline: null,
@@ -221,6 +221,8 @@ function Detail({ sample, market }: { sample: Sample; market: MarketSummary }) {
           outcome="YES"
           book={{
             marketId: market.id,
+            readStartedAt: market.createdAt,
+            asOf: market.createdAt,
             marketRejectReason: null,
             contracts: [
               { outcome: 'YES', ...empty },

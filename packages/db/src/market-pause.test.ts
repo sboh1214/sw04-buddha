@@ -6,14 +6,13 @@ import {
   type MarketPausePath,
   type MarketPauseReviewResult,
 } from '@buddha/shared';
-import { asc, eq, sql } from 'drizzle-orm';
+import { asc, desc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   currentMarketPause,
   endMarketPause,
   endPauseAtClose,
   pauseMarket,
-  readMarketPauses,
   type EndMarketPauseInput,
   type PauseMarketInput,
 } from './market-pause.js';
@@ -38,7 +37,6 @@ import {
   createMarket,
   createMarketPause,
   createOpenedMarket,
-  createPauseDecision,
   createPausedMarket,
   createUser,
   resumeMarket,
@@ -57,7 +55,9 @@ import { clockTimestamp, lockMarket } from './tx-helpers.js';
 const HOUR_MS = 60 * 60 * 1000;
 const NOTE = '조기 결과가 공개되어 거래를 멈춘다.';
 
-type Pausing = Omit<PauseMarketInput, 'market' | 'orders' | 'now'>;
+/** What a pause takes; its next notice an hour later unless given. */
+type Pausing = Omit<PauseMarketInput, 'market' | 'orders' | 'now' | 'nextNoticeAt'> &
+  Partial<Pick<PauseMarketInput, 'nextNoticeAt'>>;
 type Ending = Omit<EndMarketPauseInput, 'market' | 'orders' | 'now'>;
 
 describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () => {
@@ -91,12 +91,11 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
   const admin = async () => (await createUser(t.db, { role: 'admin' })).user.id;
 
   describe('public notices (#462)', () => {
-    it('refuses an append against a previously committed matching audit and an initial publication on an older pause', async () => {
+    it('refuses an append against a previously committed matching audit and an initial publication after the pause', async () => {
       const adminId = await admin();
       const { market, pause: active } = await createPausedMarket(t.db, {
         by: adminId,
         note: NOTE,
-        notePublic: true,
       });
       const nextNoticeAt = new Date(active.pausedAt.getTime() + HOUR_MS);
       const notice = {
@@ -134,7 +133,7 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       await t.db.insert(adminActions).values(append);
       await expect(t.db.insert(marketPauseNotices).values(notice)).rejects.toSatisfy(missing);
       expect(await t.db.select().from(marketPauseNotices)).toEqual([]);
-      // A first update on a legacy pause still works with a new matching audit.
+      // A first notice on a pause made without one (the system's) works with a new matching audit.
       await t.db.transaction(async (tx) => {
         await tx.insert(marketPauseNotices).values(notice);
         await tx.insert(adminActions).values(append);
@@ -220,11 +219,15 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
         .for('update');
       const orders = await lockMarketOrders(tx, marketId);
       const now = at ?? (await clockTimestamp(tx));
-      return { now, result: await pauseMarket(tx, { market: market!, orders, now, ...input }) };
+      const nextNoticeAt = new Date(now.getTime() + HOUR_MS);
+      return {
+        now,
+        result: await pauseMarket(tx, { market: market!, orders, now, nextNoticeAt, ...input }),
+      };
     });
   }
 
-  /** As the approval ends a pause: the same locks and clock, in one transaction. */
+  /** As the API ends a pause: the same locks and clock, in one transaction. */
   function end(marketId: string, input: Ending, at?: Date) {
     return t.db.transaction(async (tx) => {
       await lockMarket(tx, marketId);
@@ -239,19 +242,18 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
     });
   }
 
-  /** A next-path request of the market's lasting pause, approved by another admin. */
+  /** A next path of the market's lasting pause, asked for and approved by one admin. */
   async function approvedDecision(
     marketId: string,
     path: MarketPausePath,
     reviewResult: MarketPauseReviewResult | null,
     pauseId?: string,
   ) {
-    const requestedBy = await admin();
     const approverId = await admin();
     const lasting = pauseId ?? (await currentMarketPause(t.db, marketId))!.id;
     const run = (await ledgerHeldMarketIds(t.db, [marketId])).has(marketId)
       ? await t.db.transaction((tx) =>
-          runMarketReconciliation(tx, marketId, { source: 'recovery', actorId: requestedBy }),
+          runMarketReconciliation(tx, marketId, { source: 'recovery', actorId: approverId }),
         )
       : null;
     const recovery = run?.hold
@@ -273,7 +275,7 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
             }
           : null,
       },
-      requestedBy,
+      requestedBy: approverId,
       decision: { status: 'approved', by: approverId },
     });
     const ending: Ending = {
@@ -283,13 +285,12 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       reviewResult,
       approvalId: request.id,
       recovery,
-      requestedBy,
     };
-    return { requestedBy, approverId, request, ending };
+    return { approverId, request, ending };
   }
 
   describe('pauseMarket', () => {
-    it('keeps a pause note private without explicit publication confirmation and records its transition', async () => {
+    it('pauses: the admin’s paused event, the note in its pause alone, the first open kept', async () => {
       const { market } = await createOpenedMarket(t.db);
       const before = await eventsOf(market.id);
       const actorId = await admin();
@@ -342,26 +343,6 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       expect(await currentMarketPause(t.db, market.id)).toEqual(result.pause);
     });
 
-    it('records explicit note publication provenance without copying the note into the event', async () => {
-      const market = await createMarket(t.db);
-      const actorId = await admin();
-      const result = await createMarketPause(t.db, {
-        marketId: market.id,
-        by: actorId,
-        reason: 'basis_change',
-        note: NOTE,
-        notePublic: true,
-        resultPublishedAt: null,
-      });
-      expect((await eventsOf(market.id)).at(-1)?.payload).toEqual({
-        pauseId: result.pause.id,
-        reason: 'basis_change',
-        resultPublishedAt: null,
-        notePublic: true,
-      });
-      expect(result.pause.note).toBe(NOTE);
-    });
-
     it('records the publication instant of an early result, up to the pause’s own instant', async () => {
       // ADR-0093 decision 3 '#114 조기 결과의 공개 시각': UTC, its own value, not after the pause.
       const market = await createMarket(t.db);
@@ -396,6 +377,7 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       async (status) => {
         // A PAUSED one too: one pause at a time (the partial unique index holds it as well).
         const market = await createMarket(t.db, { status });
+        const events = await eventsOf(market.id);
         const { result } = await pause(market.id, {
           actorId: await admin(),
           reason: 'ledger_failure',
@@ -404,7 +386,7 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
         });
         expect(result).toEqual({ paused: false, reason: 'not_open' });
         expect(await rowOf(market.id)).toEqual(market);
-        expect(await eventsOf(market.id)).toEqual([]);
+        expect(await eventsOf(market.id)).toEqual(events);
         expect(await pausesOf(market.id)).toEqual([]);
       },
     );
@@ -493,9 +475,9 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
   });
 
   describe('endMarketPause', () => {
-    it('resumes: the approver’s resumed event, the market OPEN with its first open, the pause ended', async () => {
+    it('resumes: the admin’s resumed event, the market OPEN with its first open, the pause ended', async () => {
       const { market: paused, pause: lasting } = await createPausedMarket(t.db);
-      const { request, requestedBy, approverId, ending } = await approvedDecision(
+      const { request, approverId, ending } = await approvedDecision(
         paused.id,
         'resume',
         'judgeable',
@@ -516,7 +498,6 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
         payload: {
           pauseId: lasting.id,
           approvalId: request.id,
-          requestedBy,
           reviewResult: 'judgeable',
         },
         createdAt: now,
@@ -548,7 +529,7 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       const { market: paused, pause: lasting } = await createPausedMarket(t.db);
       // A fill a person's account is on, from before the pause: CLOSED, not CANCELLED (#20).
       await createFill(t.db, { marketId: paused.id, amountCoin: 50n, qty: 1 });
-      const { request, requestedBy, approverId, ending } = await approvedDecision(
+      const { request, approverId, ending } = await approvedDecision(
         paused.id,
         'early_close',
         'not_judgeable',
@@ -568,7 +549,6 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
           source: 'early_close',
           pauseId: lasting.id,
           approvalId: request.id,
-          requestedBy,
           reviewResult: 'not_judgeable',
         },
         createdAt: now,
@@ -592,10 +572,10 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
 
     it('cancels early with no fill a person’s account is on, whatever the review result (#20)', async () => {
       // ADR-0107 결정 4 '#120·#20': PAUSED → CANCELLED, the result type empty, no judgement — the
-      // system sentence as the reason, the approver the actor, the pause ended `early_closed`.
+      // system sentence as the reason, the admin the actor, the pause ended `early_closed`.
       for (const reviewResult of ['not_judgeable', 'judgeable'] as const) {
         const { market: paused, pause: lasting } = await createPausedMarket(t.db);
-        const { request, requestedBy, approverId, ending } = await approvedDecision(
+        const { request, approverId, ending } = await approvedDecision(
           paused.id,
           'early_close',
           reviewResult,
@@ -615,7 +595,6 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
             reason: MARKET_NO_FILL_CANCEL_REASON,
             pauseId: lasting.id,
             approvalId: request.id,
-            requestedBy,
             reviewResult,
           },
           createdAt: now,
@@ -663,20 +642,21 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       'skips a %s market as not_paused, writing nothing',
       async (status) => {
         const market = await createMarket(t.db, { status });
+        const events = await eventsOf(market.id);
         const { ending } = await approvedDecision(market.id, 'resume', null, randomUUID());
         expect((await end(market.id, ending)).result).toEqual({
           ended: false,
           reason: 'not_paused',
         });
         expect(await rowOf(market.id)).toEqual(market);
-        expect(await eventsOf(market.id)).toEqual([]);
+        expect(await eventsOf(market.id)).toEqual(events);
       },
     );
 
     it('skips at its close to the millisecond as close_passed, before it looks at the pause', async () => {
       const closeAt = new Date((await clockTimestamp(t.db)).getTime() + HOUR_MS);
       const { market: paused, pause: lasting } = await createPausedMarket(t.db, { closeAt });
-      // A request of another pause still answers close_passed: the close is judged first.
+      // A decision of another pause still answers close_passed: the close is judged first.
       const { ending: stale } = await approvedDecision(
         paused.id,
         'resume',
@@ -703,7 +683,7 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       });
     });
 
-    it('skips a request of a pause that is not the lasting one as stale', async () => {
+    it('skips a decision of a pause that is not the lasting one as stale', async () => {
       // Two pauses in a row: the first resumed, then the market paused again.
       const { market } = await createOpenedMarket(t.db);
       const first = await createMarketPause(t.db, { marketId: market.id });
@@ -722,13 +702,10 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       expect((await rowOf(market.id)).status).toBe('paused');
     });
 
-    it('throws on an approval by the requester or a review result the reason refuses', async () => {
+    it('throws on a review result or a path the reason refuses', async () => {
       const { market: paused } = await createPausedMarket(t.db);
       const { ending } = await approvedDecision(paused.id, 'resume', 'judgeable');
-      await expect(end(paused.id, { ...ending, approverId: ending.requestedBy })).rejects.toThrow(
-        'A pause decision is approved by an admin other than its requester',
-      );
-      // The request refused these (pauseDecisionRefusal of @buddha/shared): a caller's bug here.
+      // The API refuses these (pauseDecisionRefusal of @buddha/shared): a caller's bug here.
       for (const [change, message] of [
         [{ reviewResult: null }, "A basis_change pause's resume is refused: required"],
         [
@@ -743,8 +720,8 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       await expect(end(other.id, given)).rejects.toThrow(
         "A ledger_failure pause's early_close is refused: only for basis_change",
       );
-      // An early result closes early alone (ADR-0223): the API refuses its 재개 at the request and
-      // again at the approval — a request made before ADR-0223 too — so one here is a bug.
+      // An early result closes early alone (ADR-0223): the API refuses its 재개, so one here is a
+      // bug.
       const { market: early } = await createPausedMarket(t.db, { reason: 'early_result' });
       const { ending: resume } = await approvedDecision(early.id, 'resume', null);
       await expect(end(early.id, resume)).rejects.toThrow(
@@ -977,7 +954,7 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
     });
 
     it('expires what a non-held market’s 조기 마감 finds after the status changes (#120)', async () => {
-      // A live order in a PAUSED market not held, which only a row from before #178 leaves: the
+      // A live order in a PAUSED market not held, built by hand (a pause cancels every order): the
       // pause (basis_change) on an empty market, then an order rested while the status is raw OPEN.
       const market = await createMarket(t.db);
       await createMarketPause(t.db, { marketId: market.id, reason: 'basis_change' });
@@ -1001,7 +978,7 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       expect(await checkOrderInvariants(t.db)).toEqual([]);
     });
 
-    it('cancels a resumed market’s leftover 일시 중단 before the status changes, as before', async () => {
+    it('cancels a resumed market’s leftover 일시 중단 before the status changes', async () => {
       const market = await createMarket(t.db);
       await createMarketPause(t.db, { marketId: market.id, reason: 'basis_change' });
       await t.db.update(markets).set({ status: 'open' }).where(eq(markets.id, market.id));
@@ -1033,6 +1010,7 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
             actorId: await admin(),
             reason: 'basis_change',
             note: NOTE,
+            nextNoticeAt: new Date(Date.now() + HOUR_MS),
             resultPublishedAt: null,
           });
         }),
@@ -1041,9 +1019,16 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
   });
 
   describe('two pauses in a row', () => {
+    const pausesOf = (marketId: string) =>
+      t.db
+        .select()
+        .from(marketPauses)
+        .where(eq(marketPauses.marketId, marketId))
+        .orderBy(desc(marketPauses.pausedAt), desc(marketPauses.id));
+
     it('reads every pause newest first, the lasting one first, and ends only that one', async () => {
       const { market } = await createOpenedMarket(t.db);
-      expect(await readMarketPauses(t.db, market.id)).toEqual([]);
+      expect(await pausesOf(market.id)).toEqual([]);
       expect(await currentMarketPause(t.db, market.id)).toBeNull();
       const first = await createMarketPause(t.db, { marketId: market.id });
       const resumed = await resumeMarket(t.db, market.id);
@@ -1052,7 +1037,7 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
         marketId: market.id,
         reason: 'early_result',
       });
-      const history = await readMarketPauses(t.db, market.id);
+      const history = await pausesOf(market.id);
       expect(history.map((row) => [row.id, row.endKind])).toEqual([
         [second.pause.id, null],
         [first.pause.id, 'resumed'],
@@ -1060,11 +1045,11 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       expect(await currentMarketPause(t.db, market.id)).toEqual(second.pause);
       // Another market's pauses are not this one's.
       await createPausedMarket(t.db);
-      expect(await readMarketPauses(t.db, market.id)).toHaveLength(2);
+      expect(await pausesOf(market.id)).toHaveLength(2);
 
       const closed = await closeMarketEarly(t.db, market.id);
       expect(closed.pause).toMatchObject({ id: second.pause.id, endKind: 'early_closed' });
-      expect((await readMarketPauses(t.db, market.id)).map((row) => row.endKind)).toEqual([
+      expect((await pausesOf(market.id)).map((row) => row.endKind)).toEqual([
         'early_closed',
         'resumed',
       ]);
@@ -1109,45 +1094,10 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       );
     });
 
-    it('createPauseDecision opens a request of the lasting pause, the review by its reason', async () => {
-      const { market: paused, pause: lasting } = await createPausedMarket(t.db);
-      const by = await admin();
-      const request = await createPauseDecision(t.db, {
-        marketId: paused.id,
-        path: 'early_close',
-        by,
-      });
-      expect(request).toMatchObject({
-        kind: MARKET_PAUSE_DECISION_APPROVAL_KIND,
-        targetType: 'market',
-        targetId: paused.id,
-        payload: { pauseId: lasting.id, path: 'early_close', reviewResult: 'judgeable' },
-        requestedBy: by,
-        status: 'pending',
-      });
-      const { market: other } = await createPausedMarket(t.db, { reason: 'ledger_failure' });
-      const rejecter = await admin();
-      expect(
-        await createPauseDecision(t.db, {
-          marketId: other.id,
-          path: 'resume',
-          rejected: { by: rejecter },
-        }),
-      ).toMatchObject({
-        payload: { path: 'resume', reviewResult: null },
-        status: 'rejected',
-        decidedBy: rejecter,
-      });
-      // Nothing of the market changes.
-      expect(await rowOf(paused.id)).toEqual(paused);
-    });
-
-    it('closeMarketEarly pauses a bare OPEN market and closes it by another admin’s approval', async () => {
-      // The replacement of the one-admin close for a test that needs CLOSED (ADR-0102).
+    it('closeMarketEarly pauses a bare OPEN market and closes it by the same admin', async () => {
       const market = await createMarket(t.db);
-      const requestedBy = await admin();
-      const approvedBy = await admin();
-      const closed = await closeMarketEarly(t.db, market.id, { requestedBy, approvedBy });
+      const by = await admin();
+      const closed = await closeMarketEarly(t.db, market.id, { by, reason: '조기 마감한다.' });
       expect(closed.market).toMatchObject({
         status: 'closed',
         statusEventId: closed.eventId,
@@ -1155,17 +1105,25 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       });
       expect(closed.pause).toMatchObject({
         reason: 'basis_change',
-        pausedBy: requestedBy,
+        pausedBy: by,
         reviewResult: 'judgeable',
         endKind: 'early_closed',
-        endedBy: approvedBy,
+        endedBy: by,
         endApprovalId: closed.request.id,
       });
       expect(closed.request).toMatchObject({
         kind: MARKET_PAUSE_DECISION_APPROVAL_KIND,
         status: 'approved',
-        requestedBy,
-        decidedBy: approvedBy,
+        payload: {
+          pauseId: closed.pause.id,
+          path: 'early_close',
+          reviewResult: 'judgeable',
+          recovery: null,
+        },
+        requestedBy: by,
+        requestReason: '조기 마감한다.',
+        decidedBy: by,
+        decisionReason: '조기 마감한다.',
       });
       expect(closed.request.decidedAt!.getTime()).toBeGreaterThan(
         closed.request.requestedAt.getTime(),
@@ -1174,16 +1132,11 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       expect(event).toMatchObject({
         id: closed.eventId,
         type: 'closed',
-        actorId: approvedBy,
-        payload: { source: 'early_close', requestedBy, reviewResult: 'judgeable' },
+        actorId: by,
+        payload: { source: 'early_close', reviewResult: 'judgeable' },
         createdAt: closed.pause.endedAt,
       });
-      await expect(
-        closeMarketEarly(t.db, market.id, { requestedBy: approvedBy, approvedBy }),
-      ).rejects.toThrow('approvePauseDecision: the requester never approves the next path');
-      await expect(closeMarketEarly(t.db, market.id)).rejects.toThrow(
-        'approvePauseDecision: market',
-      );
+      await expect(closeMarketEarly(t.db, market.id)).rejects.toThrow('decidePause: market');
       expect(
         await t.db.select().from(approvalRequests).where(eq(approvalRequests.targetId, market.id)),
       ).toHaveLength(1);

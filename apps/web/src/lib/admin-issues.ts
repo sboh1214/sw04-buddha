@@ -3,6 +3,7 @@ import {
   type AdminIssueQueue,
   type FeedReview,
   type IssueSummary,
+  type RetryIssueDraftBody,
   type UrgentIssueRequest,
   type UrgentIssueReason,
   dismissIssueCandidateBodySchema,
@@ -237,7 +238,9 @@ export function issueRequest(
     : null;
 }
 
-export type IssueRequest = NonNullable<ReturnType<typeof issueRequest>>;
+export type IssueRequest =
+  | NonNullable<ReturnType<typeof issueRequest>>
+  | { kind: 'retry'; id: string; body: RetryIssueDraftBody };
 
 export function issueFailure(error: unknown) {
   if (isForAnotherAccount(error)) return copy.sessionChanged;

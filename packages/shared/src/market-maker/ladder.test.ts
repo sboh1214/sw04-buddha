@@ -10,14 +10,12 @@ import {
 } from './ladder.js';
 import { CONTRACT_TERMS, type ContractTerms } from '../contract.js';
 
-// New checks of the new rule (N01 §10): nothing from the direct-AMM era is reused.
 const RUNS = { numRuns: 500 };
 const T = CONTRACT_TERMS;
 
 const settings = (over: Partial<LadderSettings> = {}): LadderSettings => ({
   b: 10,
   safetyTicks: 0,
-  levels: 10,
   quantity: 10,
   ...over,
 });
@@ -32,7 +30,6 @@ const units = (levels: readonly QuoteLevel[]): number[] =>
 const settingsArb: fc.Arbitrary<LadderSettings> = fc.record({
   b: fc.double({ min: 0.5, max: 2000, noNaN: true }),
   safetyTicks: fc.integer({ min: 0, max: 3 }),
-  levels: fc.integer({ min: 1, max: 15 }),
   quantity: fc.integer({ min: 1, max: 120 }),
 });
 
@@ -82,7 +79,7 @@ const dArb = fc.integer({ min: -3000, max: 3000 });
 
 /**
  * A ladder case. Half the time d is within four b of balance, where the curve is not saturated
- * and the levels and quantity caps are what end a ladder; otherwise any d.
+ * and the quantity is what ends a ladder; otherwise any d.
  */
 const caseArb = fc
   .record({
@@ -103,7 +100,7 @@ const curveCostOfNo = (d: number, n: number, b: number, payout: number) =>
 describe('quoteLadder examples (CONTRACT_TERMS: payout 100, tick 1, prices 1–99)', () => {
   it('quotes both directions alike at the balanced opening', () => {
     // Per-contract curve costs from d = 0, b = 10: 48.75, 46.26, 43.78, … for the YES it buys.
-    const ladder = quoteLadder(0, settings({ safetyTicks: 1, levels: 3 }), T);
+    const ladder = quoteLadder(0, settings({ safetyTicks: 1, quantity: 3 }), T);
     expect(flat(ladder.yesBids)).toEqual([
       [47, 1],
       [45, 1],
@@ -113,7 +110,7 @@ describe('quoteLadder examples (CONTRACT_TERMS: payout 100, tick 1, prices 1–9
   });
 
   it('groups the contracts that round to one price', () => {
-    const ladder = quoteLadder(0, settings({ b: 100, levels: 5, quantity: 30 }), T);
+    const ladder = quoteLadder(0, settings({ b: 100, quantity: 20 }), T);
     expect(flat(ladder.yesBids)).toEqual([
       [49, 4],
       [48, 4],
@@ -125,7 +122,7 @@ describe('quoteLadder examples (CONTRACT_TERMS: payout 100, tick 1, prices 1–9
 
   it('follows the inventory: after net YES sales the YES price is higher on both sides', () => {
     // d = 5: the bot holds five more NO than YES; reference 62.2.
-    const up = quoteLadder(5, settings({ levels: 4, quantity: 12 }), T);
+    const up = quoteLadder(5, settings({ quantity: 4 }), T);
     expect(flat(up.yesBids)).toEqual([
       [61, 1],
       [58, 1],
@@ -139,7 +136,7 @@ describe('quoteLadder examples (CONTRACT_TERMS: payout 100, tick 1, prices 1–9
       [32, 1],
       [29, 1],
     ]);
-    const down = quoteLadder(-5, settings({ levels: 4, quantity: 12 }), T);
+    const down = quoteLadder(-5, settings({ quantity: 4 }), T);
     expect(down.yesBids).toEqual(up.noBids);
     expect(down.noBids).toEqual(up.yesBids);
   });
@@ -173,7 +170,7 @@ describe('quoteLadder examples (CONTRACT_TERMS: payout 100, tick 1, prices 1–9
       voidPayoutYesCoin: 5e8,
       voidPayoutNoCoin: 5e8,
     };
-    const three = settings({ levels: 3, quantity: 3 });
+    const three = settings({ quantity: 3 });
     expect(flat(quoteLadder(0, three, big).yesBids)).toEqual([
       [487505204, 1],
       [462577906, 1],
@@ -195,12 +192,11 @@ describe('quoteLadder examples (CONTRACT_TERMS: payout 100, tick 1, prices 1–9
 });
 
 describe('quoteLadder properties', () => {
-  it('has distinct falling prices on the tick grid inside the range, within levels and quantity', () => {
+  it('has distinct falling prices on the tick grid inside the range, within the quantity', () => {
     fc.assert(
       fc.property(caseArb, ({ d, s, terms }) => {
         const ladder = quoteLadder(d, s, terms);
         for (const side of [ladder.yesBids, ladder.noBids]) {
-          expect(side.length).toBeLessThanOrEqual(s.levels);
           expect(side.reduce((sum, level) => sum + level.qty, 0)).toBeLessThanOrEqual(s.quantity);
           side.forEach((level, i) => {
             expect(level.qty).toBeGreaterThanOrEqual(1);
@@ -284,7 +280,7 @@ describe('quoteLadder properties', () => {
     );
   });
 
-  it('ends a direction only at the quantity, the levels or the price range', () => {
+  it('ends a direction only at the quantity or the price range', () => {
     fc.assert(
       fc.property(caseArb, ({ d, s, terms }) => {
         const ladder = quoteLadder(d, s, terms);
@@ -296,8 +292,7 @@ describe('quoteLadder properties', () => {
           if (n === s.quantity) continue;
           const next = yesBidPriceCoin(dir, n + 1, s, terms);
           const outside = next < terms.priceMinCoin || next > terms.priceMaxCoin;
-          const newLevelPastCap = side.length === s.levels && next !== side.at(-1)?.priceCoin;
-          expect(outside || newLevelPastCap).toBe(true);
+          expect(outside).toBe(true);
         }
       }),
       RUNS,
@@ -356,8 +351,6 @@ describe('input validation', () => {
       { b: '10' as unknown as number },
       { safetyTicks: -1 },
       { safetyTicks: 0.5 },
-      { levels: 0 },
-      { levels: 2.5 },
       { quantity: 0 },
       { quantity: Number.MAX_SAFE_INTEGER + 2 },
     ];
@@ -380,7 +373,7 @@ describe('input validation', () => {
     });
     expect(sides.filter((side) => side.length > 0).length / sides.length).toBeGreaterThan(0.5);
     expect(
-      sides.filter((side, i) => side.length === cases[i >> 1]!.s.levels).length,
+      sides.filter((side, i) => units(side).length === cases[i >> 1]!.s.quantity).length,
     ).toBeGreaterThan(100);
   });
 

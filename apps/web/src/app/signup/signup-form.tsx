@@ -87,7 +87,7 @@ export function SignupForm({ next }: { next: string }) {
           <Button type="submit" size="lg" loading={isSubmitting}>
             {copy.signupWithEmail}
           </Button>
-          <Text fontSize="xs" color="fg.subtle">
+          <Text fontSize="xs" color="fg.muted">
             {copy.signupNotice}
           </Text>
         </Stack>

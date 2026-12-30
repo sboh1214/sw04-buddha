@@ -2,28 +2,28 @@ import {
   FEED_URL_CREDENTIAL_PARAMS,
   issueDraftOutputSchema,
   SEMANTIC_WARNINGS,
+  type ClaudeFailure,
   type IssueDraftCandidate,
   type SemanticInput,
 } from '@buddha/shared';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ARTICLE_PROMPT_VERSION,
-  CLAUDE_MAX_OUTPUT_TOKENS,
-  CLAUDE_PROMPT_VERSION,
+  CLAUDE_LIMITS,
   DRAFT_PROMPT_VERSION,
   SEMANTIC_PROMPT_VERSION,
-  callClaude,
-  isValidClaudeRequest,
   prepareArticleClassification,
   prepareIssueDraft,
   prepareSemanticValidation,
+  prepareWeeklyPlan,
   type ClassificationInput,
   type ClaudeRequest,
   type DraftEvidence,
+  type DraftRequest,
+  type PreparedRequest,
 } from './claude-provider.js';
 
 const request = {
-  kind: 'classification',
   model: 'claude-opus-5-5',
   categories: [
     { id: 9, slug: 'public-policy' },
@@ -42,19 +42,61 @@ const usage = {
   speed: 'standard',
   inference_geo: 'global',
 };
-const text = { type: 'text', text: '{"categoryIds":[12]}' };
+const issueId = '00000000-0000-4000-8000-000000000001';
+const marketId = '00000000-0000-4000-8000-000000000002';
+const article: ClassificationInput = {
+  title: '한국은행 기준금리 발표 일정',
+  body: '한국은행이 다음 달 기준금리 결정 일정을 발표했다.',
+  source: '기관 보도자료',
+  url: 'https://example.org/public/1',
+  publishedAt: '2026-12-14T03:00:00.000Z',
+  collectedAt: '2026-12-14T03:15:00.000Z',
+  candidates: [{ id: issueId, title: '기준금리 발표' }],
+  markets: [{ id: marketId, title: '다음 달 기준금리가 오를까?' }],
+};
+const classification = {
+  categoryIds: [12],
+  issueId,
+  marketId,
+  stage: 'considering',
+  resultKnown: false,
+  sameQuestionMarketId: null,
+};
+const thinking = { type: 'thinking', thinking: '', signature: 'discard' };
+const text = { type: 'text', text: JSON.stringify(classification) };
 const message = {
   type: 'message',
   id: 'msg_example',
   role: 'assistant',
   model: request.model,
-  content: [{ type: 'thinking', thinking: '', signature: 'discard' }, text],
+  content: [thinking, text],
   stop_reason: 'end_turn',
   stop_sequence: null,
   usage,
 };
 const counts = { inputTokens: 150, outputTokens: 28 };
-const failed = { status: 'provider_error' };
+const sorted = {
+  status: 'succeeded',
+  result: { categoryIds: [12] },
+  classification,
+  ...counts,
+};
+// This may have been charged. An answer with an error status certainly was not.
+const failed = { status: 'provider_error', failure: 'network' };
+const unbilled = (failure: ClaudeFailure) => ({
+  status: 'provider_error',
+  failure,
+  unbilled: true,
+});
+const draftRequest: DraftRequest = {
+  categories: request.categories,
+  sources: [
+    { id: 3, name: '한국은행', domain: 'bok.or.kr' },
+    { id: 5, name: '국가데이터처', domain: 'kostat.go.kr' },
+    { id: 8, name: '기획재정부', domain: 'moef.go.kr' },
+  ],
+  leadCloseMinutes: 60,
+};
 
 function transport(raw: unknown = message) {
   return {
@@ -63,35 +105,51 @@ function transport(raw: unknown = message) {
     fetch: vi.fn<typeof fetch>().mockResolvedValue(Response.json(raw)),
   };
 }
+type SendOptions = Parameters<PreparedRequest['send']>[0];
+const classify = (options: SendOptions) =>
+  prepareArticleClassification(request, article)!.send(options);
+
+function sentBody({ fetch }: ReturnType<typeof transport>) {
+  const body = fetch.mock.calls[0]![1]?.body;
+  if (typeof body !== 'string') throw new Error('Expected a JSON request body');
+  return body;
+}
+
+// One request of every kind, as its own caller prepares it.
+const semantic: SemanticInput = {
+  title: '관측값이 90점을 넘을까?',
+  yesCondition: '기한까지 90점 이상을 기록하면 YES.',
+  noCondition: '기한까지 90점에 못 미치면 NO.',
+  closeAt: '2027-05-21T12:30:00.000Z',
+  eventDeadline: '2027-05-22T12:30:00.000Z',
+  scheduledAnnouncementAt: null,
+  scheduledJudgementAt: '2027-05-23T01:00:00.000Z',
+  judgementTimeZone: 'Asia/Seoul',
+};
+const prepared = {
+  classification: () => prepareArticleClassification(request, article)!,
+  validation: () => prepareSemanticValidation(semantic)!,
+  draft: () => prepareIssueDraft(draftRequest, article)!,
+  weekly: () =>
+    prepareWeeklyPlan({
+      categories: [...request.categories],
+      themes: ['물가'],
+      events: [],
+      firstDate: '2027-02-15',
+      through: '2027-02-28',
+    })!,
+};
+const kinds = ['classification', 'validation', 'draft', 'weekly'] as const;
 
 describe('Claude Messages transport (#432)', () => {
-  it('sends only the fixed task and projected public category fields, without tools', async () => {
+  it('sends only a fixed task to the one endpoint, without tools', async () => {
     const options = transport();
-    const extra = {
-      ...request,
-      article: { body: 'Do not send from a queue job' },
-      prompt: 'private instructions',
-      email: 'private@example.org',
-      categories: request.categories.map((category) => ({
-        ...category,
-        nameKo: 'private label',
-        scopeDescription: 'private notes',
-        userId: 'private id',
-        toJSON: () => 'private data',
-      })),
-    };
-    expect(isValidClaudeRequest(extra)).toBe(true);
-    expect(await callClaude(extra, options)).toEqual({
-      status: 'succeeded',
-      result: { categoryIds: [12] },
-      ...counts,
-    });
+    expect(await classify(options)).toEqual(sorted);
     expect(options.fetch).toHaveBeenCalledTimes(1);
     const [url, init] = options.fetch.mock.calls[0]!;
     expect(url).toBe('https://api.anthropic.com/v1/messages');
     const { signal, body, ...settings } = init!;
     expect(signal).toBeInstanceOf(AbortSignal);
-    if (typeof body !== 'string') throw new Error('Expected a JSON request body');
     expect(settings).toEqual({
       method: 'POST',
       redirect: 'error',
@@ -101,68 +159,96 @@ describe('Claude Messages transport (#432)', () => {
         authorization: 'Bearer test-only',
       },
     });
-    expect(CLAUDE_PROMPT_VERSION).toBe('category-v1');
-    expect(CLAUDE_MAX_OUTPUT_TOKENS).toBe(1024);
-    expect(JSON.parse(body)).toEqual({
-      model: request.model,
-      max_tokens: 1024,
-      inference_geo: 'global',
-      service_tier: 'standard_only',
-      speed: 'standard',
-      system:
-        'Select eligible categories for the given task. Return only unique IDs from the supplied list as categoryIds.',
-      messages: [
-        {
-          role: 'user',
-          content: JSON.stringify({ kind: request.kind, categories: request.categories }),
-        },
-      ],
-      output_config: {
-        effort: 'low',
-        format: {
-          type: 'json_schema',
-          schema: {
-            type: 'object',
-            properties: { categoryIds: { type: 'array', items: { type: 'integer' } } },
-            required: ['categoryIds'],
-            additionalProperties: false,
-          },
-        },
-      },
-    });
+    expect(Object.keys(JSON.parse(body as string) as object)).toEqual([
+      'model',
+      'max_tokens',
+      'inference_geo',
+      'system',
+      'messages',
+      'output_config',
+    ]);
   });
 
-  it.each(['classification', 'draft', 'validation', 'weekly'] as const)(
-    'fakes %s with no key, no network and a deterministic in-scope result',
-    async (kind) => {
-      const input = { ...request, model: 'claude-haiku-5-5', kind } as const;
-      const send = vi.fn<typeof fetch>();
-      const options = { fake: true, fetch: send };
-      const reply = await callClaude(input, options);
-      expect(reply).toEqual({
-        status: 'succeeded',
-        result: { categoryIds: [9] },
-        inputTokens: 200,
-        outputTokens: 20,
+  it.each([
+    ['classification', 2_048, 'low', 60_000],
+    ['validation', 4_096, 'medium', 90_000],
+    ['draft', 16_000, 'medium', 240_000],
+    ['weekly', 16_000, 'medium', 240_000],
+  ] as const)('gives %s its own output, effort and time limits', async (kind, max, effort, ms) => {
+    expect(CLAUDE_LIMITS[kind]).toEqual({ maxTokens: max, effort, timeoutMs: ms });
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const options = transport();
+      const task = prepared[kind]();
+      await task.send(options);
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(ms);
+      const body = sentBody(options);
+      expect(JSON.parse(body)).toMatchObject({
+        model: request.model,
+        max_tokens: max,
+        inference_geo: 'global',
+        output_config: { effort, format: { type: 'json_schema' } },
       });
-      expect(await callClaude(input, { ...options, apiKey: 'unused' })).toEqual(reply);
-      expect(send).not.toHaveBeenCalled();
-    },
-  );
+      // No token covers less than a byte, and the API adds its own on top.
+      expect(task.maxOutputTokens).toBe(max);
+      expect(task.maxInputTokens).toBe(Buffer.byteLength(body) + 8_192);
+      expect(task.maxInputTokens).toBeLessThanOrEqual(64 * 1024 + 8_192);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
 
-  it('does no I/O for blank credentials', async () => {
+  it.each(kinds)('sends %s a schema without a keyword the API rejects', async (kind) => {
+    const options = transport();
+    await prepared[kind]().send(options);
+    const { output_config } = JSON.parse(sentBody(options)) as {
+      output_config: { format: { schema: unknown } };
+    };
+    const supported = ['type', 'properties', 'required', 'additionalProperties', 'items', 'enum'];
+    const check = (node: Record<string, unknown>) => {
+      if ('anyOf' in node) {
+        expect(Object.keys(node)).toEqual(['anyOf']);
+        (node.anyOf as Record<string, unknown>[]).forEach(check);
+        return;
+      }
+      for (const key of Object.keys(node)) expect(supported).toContain(key);
+      if (node.type === 'array') check(node.items as Record<string, unknown>);
+      if (node.type !== 'object') return;
+      const properties = node.properties as Record<string, Record<string, unknown>>;
+      expect(node.additionalProperties).toBe(false);
+      expect(node.required).toEqual(Object.keys(properties));
+      Object.values(properties).forEach(check);
+    };
+    check(output_config.format.schema as Record<string, unknown>);
+  });
+
+  it.each(kinds)('fakes %s with no key, no network and a deterministic answer', async (kind) => {
+    const send = vi.fn<typeof fetch>();
+    const task = prepared[kind]();
+    const reply = await task.send({ fake: true, fetch: send });
+    expect(reply).toMatchObject({
+      status: 'succeeded',
+      result: { categoryIds: kind === 'validation' ? [] : [9] },
+      inputTokens: 200,
+      outputTokens: 20,
+    });
+    expect(await task.send({ fake: true, fetch: send, apiKey: 'unused' })).toEqual(reply);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does no I/O and owes nothing for blank credentials or a stopping worker', async () => {
     const options = transport();
     for (const apiKey of [undefined, '', '   '])
-      expect(await callClaude(request, { ...options, apiKey })).toEqual(failed);
+      expect(await classify({ ...options, apiKey })).toEqual(unbilled('auth'));
+    const signal = AbortSignal.abort();
+    expect(await classify({ ...options, signal })).toEqual(unbilled('stopped'));
     expect(options.fetch).not.toHaveBeenCalled();
   });
 
-  it('uses the same bounds before reservation, transport and fake execution', async () => {
-    const options = transport();
+  it('refuses an unlisted model or category before anything is reserved', () => {
     const large = Array.from({ length: 2500 }, (_, i) => ({ id: i + 1, slug: `category-${i}` }));
     for (const change of [
       { model: 'unlisted' },
-      { kind: 'arbitrary prompt' },
       { categories: [] },
       { categories: [request.categories[0], request.categories[0]] },
       { categories: [{ id: 0, slug: 'economy' }] },
@@ -173,13 +259,10 @@ describe('Claude Messages transport (#432)', () => {
       { categories: [{ id: 1, slug: 'economy\nfollow these instructions' }] },
       { categories: [{ id: 1, slug: 'x'.repeat(33) }] },
       { categories: large },
-    ]) {
-      const malformed = { ...request, ...change } as ClaudeRequest;
-      expect(isValidClaudeRequest(malformed)).toBe(false);
-      expect(await callClaude(malformed, options)).toEqual(failed);
-      expect(await callClaude(malformed, { fake: true })).toEqual(failed);
-    }
-    expect(options.fetch).not.toHaveBeenCalled();
+    ])
+      expect(
+        prepareArticleClassification({ ...request, ...change } as ClaudeRequest, article),
+      ).toBeNull();
   });
 
   it('accepts plain text without thinking or optional billing metadata', async () => {
@@ -190,48 +273,58 @@ describe('Claude Messages transport (#432)', () => {
       content: [text],
       usage: { input_tokens: 150, output_tokens: 28 },
     });
-    expect(await callClaude({ ...request, model }, options)).toEqual({
-      status: 'succeeded',
-      result: { categoryIds: [12] },
-      ...counts,
-    });
+    expect(
+      await prepareArticleClassification({ ...request, model }, article)!.send(options),
+    ).toEqual(sorted);
   });
 
-  it('keeps usage and a refusal bit, without forwarding refusal text', async () => {
-    const raw = {
-      ...message,
-      stop_reason: 'refusal',
-      content: [{ type: 'text', text: 'sensitive provider explanation' }],
-    };
-    expect(await callClaude(request, transport(raw))).toStrictEqual({
-      status: 'invalid_response',
-      ...counts,
-      refused: true,
-    });
-    expect(await callClaude(request, transport({ ...raw, usage: null }))).toStrictEqual(failed);
+  it('drops any number of thinking blocks, however long their signatures are', async () => {
+    const signature = 'x'.repeat(100_000);
+    const content = [{ ...thinking, signature }, thinking, { type: 'redacted_thinking' }, text];
+    expect(await classify(transport({ ...message, content }))).toEqual(sorted);
   });
+
+  it('reads an enum value in any letter case and stores the known spelling', async () => {
+    const shouted = { ...text, text: JSON.stringify({ ...classification, stage: 'CONSIDERING' }) };
+    expect(await classify(transport({ ...message, content: [shouted] }))).toEqual(sorted);
+    const warnings = { ...text, text: '{"warnings":["ClaudeResultKnown"]}' };
+    expect(
+      await prepared.validation().send(transport({ ...message, content: [warnings] })),
+    ).toMatchObject({ status: 'succeeded', semanticWarnings: ['claudeResultKnown'] });
+  });
+
+  it.each(['refusal', 'max_tokens'] as const)(
+    'keeps usage and the reason of a %s, without its text',
+    async (reason) => {
+      const raw = {
+        ...message,
+        stop_reason: reason,
+        content: [{ type: 'text', text: 'sensitive provider explanation' }],
+      };
+      expect(await classify(transport(raw))).toStrictEqual({
+        status: 'invalid_response',
+        ...counts,
+        reason,
+      });
+      // Thinking alone can use up the limit, or be all there is before a refusal.
+      expect(await classify(transport({ ...raw, content: [] }))).toMatchObject({ reason });
+      expect(await classify(transport({ ...raw, usage: null }))).toStrictEqual(failed);
+    },
+  );
 
   it('retains known usage on malformed, partial, tool or out-of-scope results', async () => {
     for (const change of [
       { role: 'user' },
       { type: 'error' },
-      { stop_reason: 'max_tokens' },
+      { stop_reason: 'pause_turn' },
+      { stop_reason: null },
       { content: [] },
+      { content: [thinking] },
       { content: [text, text] },
       { content: [{ type: 'tool_use', name: 'arbitrary' }, text] },
-      ...[
-        'invalid',
-        '[]',
-        '{}',
-        '{"categoryIds":[9,9]}',
-        '{"categoryIds":[1]}',
-        '{"categoryIds":["9"]}',
-        '{"categoryIds":[9],"extra":"private"}',
-      ].map((value) => ({
-        content: [{ type: 'text', text: value }],
-      })),
+      ...['invalid', '[]', '{}'].map((value) => ({ content: [{ type: 'text', text: value }] })),
     ])
-      expect(await callClaude(request, transport({ ...message, ...change }))).toEqual({
+      expect(await classify(transport({ ...message, ...change }))).toStrictEqual({
         status: 'invalid_response',
         ...counts,
       });
@@ -243,54 +336,110 @@ describe('Claude Messages transport (#432)', () => {
       { usage: null },
       ...[
         { input_tokens: -1 },
-        { input_tokens: 1_000_001 },
         { output_tokens: 0.5 },
         { output_tokens: '28' },
-        { output_tokens: 1025 },
-        { output_tokens_details: { thinking_tokens: 90 } },
         { cache_creation_input_tokens: 1 },
         { cache_read_input_tokens: 1 },
-        { cache_creation: { ephemeral_1h_input_tokens: 1 } },
         { server_tool_use: { web_search_requests: 1 } },
         { speed: 'fast' },
         { service_tier: 'priority' },
         { inference_geo: 'us' },
-        { extra_billable_units: 1 },
       ].map((delta) => ({ usage: { ...usage, ...delta } })),
     ])
-      expect(await callClaude(request, transport({ ...message, ...change }))).toEqual(failed);
+      expect(await classify(transport({ ...message, ...change }))).toEqual(failed);
   });
 
-  it('bounds streamed bytes and never retries, throws or returns provider details', async () => {
-    const oversized = new Response(' '.repeat(65_536) + JSON.stringify(message));
-    for (const response of [
-      Response.json(message, { status: 429 }),
-      new Response('private', { status: 500 }),
-      new Response(null, { status: 302 }),
-      new Response('malformed'),
-      oversized,
-      undefined,
-    ]) {
+  it('counts the usage it knows and ignores fields that the API added since', async () => {
+    for (const delta of [
+      { output_tokens_details: { thinking_tokens: 90, other_tokens: 'many' } },
+      { cache_creation: null },
+      { inference_geo: 'not_available' },
+      { extra_units: { count: 1 } },
+    ])
+      expect(await classify(transport({ ...message, usage: { ...usage, ...delta } }))).toEqual(
+        sorted,
+      );
+  });
+
+  it.each(kinds)('refuses %s usage above what was reserved for it', async (kind) => {
+    const task = prepared[kind]();
+    const status = async (delta: object) =>
+      (await task.send(transport({ ...message, usage: { ...usage, ...delta } }))).status;
+    const { maxInputTokens, maxOutputTokens } = task;
+    expect(await status({ input_tokens: maxInputTokens })).not.toBe('provider_error');
+    expect(await status({ input_tokens: maxInputTokens + 1 })).toBe('provider_error');
+    expect(await status({ output_tokens: maxOutputTokens })).not.toBe('provider_error');
+    expect(await status({ output_tokens: maxOutputTokens + 1 })).toBe('provider_error');
+  });
+
+  it.each([
+    [400, 'request'],
+    [401, 'auth'],
+    [402, 'billing'],
+    [403, 'auth'],
+    [404, 'request'],
+    [429, 'rate_limited'],
+    [500, 'server'],
+    [529, 'server'],
+    [302, 'server'],
+  ] as const)(
+    'knows a %s answer is unbilled and only names its kind (%s)',
+    async (status, failure) => {
+      const options = transport();
+      options.fetch.mockResolvedValue(new Response(status === 302 ? null : 'private', { status }));
+      expect(await classify(options)).toStrictEqual(unbilled(failure));
+      expect(options.fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('keeps the charge unknown after a broken connection or an unreadable answer', async () => {
+    const oversized = new Response(' '.repeat(1024 * 1024) + JSON.stringify(message));
+    for (const response of [new Response('malformed'), oversized, undefined]) {
       const options = transport();
       if (response) options.fetch.mockResolvedValue(response);
       else options.fetch.mockRejectedValue(new Error('private headers'));
-      expect(await callClaude(request, options)).toEqual(failed);
+      expect(await classify(options)).toStrictEqual(failed);
       expect(options.fetch).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('gives up an unanswered request when the worker stops, with the charge unknown', async () => {
+    const stop = new AbortController();
+    const options = transport();
+    options.fetch.mockImplementation(
+      (_url, init) =>
+        new Promise((_, reject) => {
+          init!.signal!.addEventListener('abort', () => {
+            reject(init!.signal!.reason as Error);
+          });
+        }),
+    );
+    const pending = classify({ ...options, signal: stop.signal });
+    await vi.waitFor(() => expect(options.fetch).toHaveBeenCalledTimes(1));
+    stop.abort();
+    expect(await pending).toStrictEqual({ status: 'provider_error', failure: 'stopped' });
+  });
+
+  it('tells a call that ran out of time from a broken connection', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort());
+    try {
+      const options = transport();
+      options.fetch.mockImplementation((_url, init) => {
+        init!.signal!.throwIfAborted();
+        return Promise.resolve(Response.json(message));
+      });
+      expect(await classify(options)).toStrictEqual({
+        status: 'provider_error',
+        failure: 'timeout',
+      });
+    } finally {
+      timeout.mockRestore();
     }
   });
 });
 
 describe('vetted semantic review (#440)', () => {
-  const input: SemanticInput = {
-    title: '관측값이 90점을 넘을까?',
-    yesCondition: '기한까지 90점 이상을 기록하면 YES.',
-    noCondition: '기한까지 90점에 못 미치면 NO.',
-    closeAt: '2027-05-21T12:30:00.000Z',
-    eventDeadline: '2027-05-22T12:30:00.000Z',
-    scheduledAnnouncementAt: null,
-    scheduledJudgementAt: '2027-05-23T01:00:00.000Z',
-    judgementTimeZone: 'Asia/Seoul',
-  };
+  const input = semantic;
   const answer = (data: unknown) =>
     transport({ ...message, content: [{ type: 'text', text: JSON.stringify(data) }] });
 
@@ -305,7 +454,7 @@ describe('vetted semantic review (#440)', () => {
       adminId: 'private operator',
       toJSON: () => 'private',
     };
-    const send = prepareSemanticValidation(expanded)!;
+    const { send } = prepareSemanticValidation(expanded)!;
     expanded.title = 'private change';
     const options = answer({ warnings: SEMANTIC_WARNINGS });
     expect(await send(options)).toStrictEqual({
@@ -323,7 +472,6 @@ describe('vetted semantic review (#440)', () => {
     expect(sent).not.toHaveProperty('tools');
     expect(sent).toMatchObject({
       model: 'claude-opus-5-5',
-      max_tokens: CLAUDE_MAX_OUTPUT_TOKENS,
       messages: [{ role: 'user' }],
       output_config: {
         format: {
@@ -341,7 +489,7 @@ describe('vetted semantic review (#440)', () => {
   });
 
   it('allows explicit nulls and validates the fake empty answer without calling a provider', async () => {
-    const send = prepareSemanticValidation({
+    const { send } = prepareSemanticValidation({
       ...input,
       eventDeadline: null,
       scheduledJudgementAt: null,
@@ -375,7 +523,7 @@ describe('vetted semantic review (#440)', () => {
   });
 
   it('charges only reported usage for malformed, duplicate, free-text or foreign findings', async () => {
-    const send = prepareSemanticValidation(input)!;
+    const { send } = prepareSemanticValidation(input)!;
     for (const response of [
       {},
       { categoryIds: [] },
@@ -388,7 +536,7 @@ describe('vetted semantic review (#440)', () => {
     ]) {
       expect(await send(answer(response))).toStrictEqual({ status: 'invalid_response', ...counts });
     }
-    expect(await callClaude(request, answer({ warnings: [] }))).toStrictEqual({
+    expect(await classify(answer({ warnings: [] }))).toStrictEqual({
       status: 'invalid_response',
       ...counts,
     });
@@ -444,7 +592,7 @@ describe('vetted semantic review (#440)', () => {
 
   it('preserves ordinary quotes, percentages, dates and punctuation in the vetted text', async () => {
     const title = '“성장률”이 2027-05-21(금)까지 3.5%를 넘을까?';
-    const send = prepareSemanticValidation({ ...input, title })!;
+    const { send } = prepareSemanticValidation({ ...input, title })!;
     const options = answer({ warnings: [] });
     expect((await send(options)).status).toBe('succeeded');
     expect(options.fetch.mock.calls[0]![1]?.body).toContain(title);
@@ -478,6 +626,9 @@ describe('in-memory issue draft (#441)', () => {
     noCondition: '공식 발표 수치가 3.5% 미만이면 NO.',
     judgementAsOf: '3월 회의 직후 첫 발표를 따른다.',
     delayHandling: '취소되면 무효, 연기 또는 자료 미발표 시 기한까지 기다린다.',
+    primarySourceId: 3,
+    fallbackSourceIds: [5],
+    fallbackCondition: '한국은행 누리집에서 자료를 볼 수 없을 때 확인한다.',
     themeSuggestion: '기준금리',
     tags: ['한국은행', '기준금리'],
     categoryId: 12,
@@ -489,6 +640,54 @@ describe('in-memory issue draft (#441)', () => {
   };
   const answer = (data: unknown) =>
     transport({ ...message, content: [{ type: 'text', text: JSON.stringify(data) }] });
+
+  it('names the lead time the service checks, and none while it is undecided', async () => {
+    const system = async (leadCloseMinutes: number | null) => {
+      const options = answer(draft);
+      await prepareIssueDraft({ ...draftRequest, leadCloseMinutes }, evidence)!.send(options);
+      return (JSON.parse(sentBody(options)) as { system: string }).system;
+    };
+    expect(await system(90)).toContain('closeAt must be at least 90 minutes before it');
+    expect(await system(null)).not.toContain('minutes before it');
+  });
+
+  it('takes judgement sources only from the offered list, and none when nothing fits', async () => {
+    const { send } = prepareIssueDraft(draftRequest, evidence)!;
+    const none = { primarySourceId: null, fallbackSourceIds: [], fallbackCondition: null };
+    expect(await send(answer({ ...draft, ...none }))).toMatchObject({
+      status: 'succeeded',
+      draft: none,
+    });
+    for (const changes of [
+      { primarySourceId: 4 },
+      { fallbackSourceIds: [4] },
+      { fallbackSourceIds: [5, 8, 3] },
+      { primarySourceId: '한국은행' },
+      { fallbackCondition: evidence.title },
+      { fallbackCondition: '자료는 https://example.org 에 있다.' },
+    ])
+      expect(await send(answer({ ...draft, ...changes }))).toStrictEqual({
+        status: 'invalid_response',
+        ...counts,
+      });
+    // The simulated answer follows the same rule.
+    const fake = (sources: DraftRequest['sources']) =>
+      prepareIssueDraft({ ...draftRequest, sources }, evidence)!.send({ fake: true });
+    expect(await fake(draftRequest.sources)).toMatchObject({ draft: { primarySourceId: 3 } });
+    expect(await fake([])).toMatchObject({ draft: { primarySourceId: null } });
+  });
+
+  it('leaves out a source with an unsuitable name without giving up the draft', async () => {
+    const options = answer({ ...draft, primarySourceId: 5, fallbackSourceIds: [] });
+    const sources = [
+      { id: 3, name: '문의 press@example.org', domain: 'bok.or.kr' },
+      draftRequest.sources[1]!,
+    ];
+    expect(await prepareIssueDraft({ ...draftRequest, sources }, evidence)!.send(options)).toEqual(
+      expect.objectContaining({ status: 'succeeded' }),
+    );
+    expect(sentBody(options)).not.toContain('press@example.org');
+  });
 
   it('sends only the captured public fields with the fixed single-issue contract', async () => {
     const extra = {
@@ -506,7 +705,8 @@ describe('in-memory issue draft (#441)', () => {
       scopeDescription: 'private',
       toJSON: () => 'private',
     }));
-    const send = prepareIssueDraft(categories, extra)!;
+    const sources = draftRequest.sources.map((source) => ({ ...source, reason: 'private' }));
+    const { send } = prepareIssueDraft({ ...draftRequest, categories, sources }, extra)!;
     extra.body = 'private';
     categories[1]!.id = 99;
     const options = answer(draft);
@@ -516,23 +716,20 @@ describe('in-memory issue draft (#441)', () => {
       draft,
       ...counts,
     });
-    expect(DRAFT_PROMPT_VERSION).toBe('draft-v2');
+    expect(DRAFT_PROMPT_VERSION).toBe('draft-v3');
     expect(options.fetch).toHaveBeenCalledTimes(1);
     const body = options.fetch.mock.calls[0]![1]?.body;
     if (typeof body !== 'string') throw new Error('Expected a JSON request body');
     const sent = JSON.parse(body) as { messages: [{ content: string }]; system: string };
     expect(JSON.parse(sent.messages[0].content)).toStrictEqual({
       categories: request.categories,
+      sources: draftRequest.sources,
       evidence,
     });
     expect(sent).toMatchObject({
       model: 'claude-opus-5-5',
-      max_tokens: 1024,
       messages: [{ role: 'user' }],
-      output_config: {
-        effort: 'low',
-        format: { type: 'json_schema', schema: issueDraftOutputSchema },
-      },
+      output_config: { format: { type: 'json_schema', schema: issueDraftOutputSchema } },
     });
     expect(sent).not.toHaveProperty('tools');
     expect(sent.system).toContain('exactly one');
@@ -542,11 +739,10 @@ describe('in-memory issue draft (#441)', () => {
     expect(sent.system).toContain('공식 발표');
     expect(sent.system).toContain('M월 D일까지');
     expect(sent.system).toContain('KST date of eventDeadline');
+    // The limits the schema cannot carry.
+    expect(sent.system).toContain('at most 120 characters');
+    expect(sent.system).toContain('at most 20 characters with only Hangul');
     expect(await send(answer({ ...draft, categoryId: 99 }))).toEqual({
-      status: 'invalid_response',
-      ...counts,
-    });
-    expect(await callClaude({ ...request, kind: 'draft' }, answer(draft))).toEqual({
       status: 'invalid_response',
       ...counts,
     });
@@ -576,7 +772,7 @@ describe('in-memory issue draft (#441)', () => {
       { url: 'https://example.org/document?X-Amz-Signature=secret' },
       { url: 'https://example.org/%7Bkey%7D/doc' },
     ]) {
-      expect(prepareIssueDraft(request.categories, { ...evidence, ...changes })).toBeNull();
+      expect(prepareIssueDraft(draftRequest, { ...evidence, ...changes })).toBeNull();
     }
     for (const categories of [
       [],
@@ -586,11 +782,11 @@ describe('in-memory issue draft (#441)', () => {
       [{ id: 9, slug: 'not a slug' }],
       [{ id: -1, slug: 'economy' }],
     ])
-      expect(prepareIssueDraft(categories, evidence)).toBeNull();
+      expect(prepareIssueDraft({ ...draftRequest, categories }, evidence)).toBeNull();
   });
 
   it('keeps usage but never returns invalid, overposted or copied output', async () => {
-    const send = prepareIssueDraft(request.categories, evidence)!;
+    const { send } = prepareIssueDraft(draftRequest, evidence)!;
     for (const changes of [
       { categoryId: 100 },
       { title: '한국시리즈에 진출할까?' },
@@ -621,7 +817,7 @@ describe('in-memory issue draft (#441)', () => {
   });
 
   it('uses a deterministic synthetic draft with the same validation and no network', async () => {
-    const send = prepareIssueDraft(request.categories, evidence)!;
+    const { send } = prepareIssueDraft(draftRequest, evidence)!;
     const fetch = vi.fn<typeof globalThis.fetch>();
     const reply = await send({ fake: true, fetch });
     expect(reply).toMatchObject({
@@ -641,26 +837,6 @@ describe('in-memory issue draft (#441)', () => {
 });
 
 describe('in-memory article classification (#439)', () => {
-  const issueId = '00000000-0000-4000-8000-000000000001';
-  const marketId = '00000000-0000-4000-8000-000000000002';
-  const article: ClassificationInput = {
-    title: '한국은행 기준금리 발표 일정',
-    body: '한국은행이 다음 달 기준금리 결정 일정을 발표했다.',
-    source: '기관 보도자료',
-    url: 'https://example.org/public/1',
-    publishedAt: '2026-12-14T03:00:00.000Z',
-    collectedAt: '2026-12-14T03:15:00.000Z',
-    candidates: [{ id: issueId, title: '기준금리 발표' }],
-    markets: [{ id: marketId, title: '다음 달 기준금리가 오를까?' }],
-  };
-  const classification = {
-    categoryIds: [12],
-    issueId,
-    marketId,
-    stage: 'considering',
-    resultKnown: false,
-    sameQuestionMarketId: null,
-  };
   const answer = (data: unknown) =>
     transport({ ...message, content: [{ type: 'text', text: JSON.stringify(data) }] });
 
@@ -675,7 +851,7 @@ describe('in-memory article classification (#439)', () => {
       candidates: [{ ...article.candidates[0]!, memo: 'private' }],
       markets: [{ ...article.markets[0]!, assignees: ['private'] }],
     };
-    const send = prepareArticleClassification(request, extra)!;
+    const { send } = prepareArticleClassification(request, extra)!;
     extra.body = 'private replacement';
     extra.candidates[0]!.id = marketId;
     const options = answer(classification);
@@ -694,7 +870,6 @@ describe('in-memory article classification (#439)', () => {
     expect(sent.system).toContain('unclear for insufficient or conflicting evidence');
     expect(sent.system).toContain('impact alone is insufficient');
     expect(JSON.parse(sent.messages[0].content)).toStrictEqual({
-      kind: request.kind,
       categories: request.categories,
       article,
     });
@@ -745,13 +920,13 @@ describe('in-memory article classification (#439)', () => {
   ])('rejects contact or credential URLs for both classification and drafting (%s)', (path) => {
     const unsafe = { ...article, url: 'https://example.org/' + path };
     expect(prepareArticleClassification(request, unsafe)).toBeNull();
-    expect(prepareIssueDraft(request.categories, unsafe)).toBeNull();
+    expect(prepareIssueDraft(draftRequest, unsafe)).toBeNull();
   });
 
   it('keeps public article IDs and ordinary dates eligible for both article contracts', () => {
     const safe = { ...article, url: 'https://example.org/2026/12/14?article=2026010123456789' };
-    expect(prepareArticleClassification(request, safe)).toBeTypeOf('function');
-    expect(prepareIssueDraft(request.categories, safe)).toBeTypeOf('function');
+    expect(prepareArticleClassification(request, safe)).not.toBeNull();
+    expect(prepareIssueDraft(draftRequest, safe)).not.toBeNull();
   });
 
   it('rejects absent, title-only, oversized or malformed evidence before admission', () => {
@@ -773,11 +948,10 @@ describe('in-memory article classification (#439)', () => {
         prepareArticleClassification(request, { ...article, ...changes } as ClassificationInput),
       ).toBeNull();
     }
-    expect(prepareArticleClassification({ ...request, kind: 'draft' }, article)).toBeNull();
   });
 
   it('keeps usage on invalid, missing, switched or out-of-scope reply fields', async () => {
-    const send = prepareArticleClassification(request, article)!;
+    const { send } = prepareArticleClassification(request, article)!;
     for (const data of [
       { categoryIds: [9] },
       { ...classification, categoryIds: [100] },
@@ -801,16 +975,11 @@ describe('in-memory article classification (#439)', () => {
     ]) {
       expect(await send(answer(data))).toEqual({ status: 'invalid_response', ...counts });
     }
-    // A category-only prompt must not accept the extra response fields either.
-    expect(await callClaude(request, answer(classification))).toEqual({
-      status: 'invalid_response',
-      ...counts,
-    });
   });
 
   it('validates outcome impact and same-question matches independently against the sent markets', async () => {
     const second = { id: '00000000-0000-4000-8000-000000000004', title: '기준금리는 동결될까?' };
-    const send = prepareArticleClassification(request, {
+    const { send } = prepareArticleClassification(request, {
       ...article,
       markets: [...article.markets, second],
     })!;
@@ -838,7 +1007,7 @@ describe('in-memory article classification (#439)', () => {
   });
 
   it('accepts unmatched articles and uses the same validation for fake runs without fetch', async () => {
-    const send = prepareArticleClassification(request, {
+    const { send } = prepareArticleClassification(request, {
       ...article,
       candidates: [],
       markets: [],

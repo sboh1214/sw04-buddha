@@ -1,9 +1,11 @@
 import { MutationObserver, QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { toaster } from '@/components/ui/toaster';
-import { ADMIN_TREASURY_KEY, treasuryBalanceKey, treasuryRequestKey } from '@/hooks/use-treasury';
+import { copy } from '@/copy';
+import { ADMIN_TREASURY_KEY, treasuryBalanceKey, treasuryHistoryKey } from '@/hooks/use-treasury';
 import { ApiError, isForAnotherAccount, type TreasuryIssueWrite } from '@/lib/api';
-import { treasury, treasuryApproved } from '@/test/treasury';
+import { formatKst } from '@/lib/datetime';
+import { treasury, treasuryIssued as fresh } from '@/test/treasury';
 import { treasuryWriteOptions } from './treasury-dialogs';
 
 vi.mock('@/components/ui/toaster', () => ({ toaster: { create: vi.fn() } }));
@@ -24,14 +26,8 @@ const failures = [
   ],
   ['network', () => new Error('Offline')],
 ] as const;
-const fresh: TreasuryIssueWrite = {
-  treasury: { ...treasury, issuedCoin: '2200', availableCoin: '2000', ledgerCoin: '2000' },
-  request: {
-    ...treasuryApproved,
-    requestedBy: { id: 'requester', nickname: '다른 요청자' },
-    decidedBy: { id: 'admin-a', nickname: '승인 운영자' },
-  },
-};
+/** The history as the screen loaded it before the issuance. */
+const history = { pages: [{ items: [], nextCursor: null }], pageParams: [undefined] };
 
 function setup() {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
@@ -53,19 +49,21 @@ function setup() {
     dialog = null;
   });
   const sessionChanged = vi.fn(isForAnotherAccount),
-    setRefusal = vi.fn();
+    setRefusal = vi.fn(),
+    onUnknown = vi.fn();
   const cancel = vi.spyOn(client, 'cancelQueries'),
     invalidate = vi.spyOn(client, 'invalidateQueries');
   vi.mocked(toaster.create).mockClear();
   const observer = new MutationObserver(
     client,
-    treasuryWriteOptions(client, send, close, 'Saved', sessionChanged, setRefusal),
+    treasuryWriteOptions(client, send, close, sessionChanged, setRefusal, onUnknown),
   );
   const switchTo = (operator: string | undefined) => {
     if (operator) client.setQueryData(['me'], { id: operator });
     else client.removeQueries({ queryKey: ['me'], exact: true });
     dialog = operator ? { operator, reason: '새 계정에서 작성 중인 사유' } : null;
     client.setQueryData(treasuryBalanceKey, treasury);
+    client.setQueryData(treasuryHistoryKey, history);
   };
   return {
     client,
@@ -74,6 +72,7 @@ function setup() {
     close,
     sessionChanged,
     setRefusal,
+    onUnknown,
     cancel,
     invalidate,
     observer,
@@ -106,7 +105,7 @@ function expectNoForeignEffects(
   expect(h.invalidate).not.toHaveBeenCalled();
   expect(toaster.create).not.toHaveBeenCalled();
   expect(h.client.getQueryData(treasuryBalanceKey)).toEqual(treasury);
-  expect(h.client.getQueryData(treasuryRequestKey(treasuryApproved.id))).toBeUndefined();
+  expect(h.client.getQueryData(treasuryHistoryKey)).toEqual(history);
 }
 
 describe('treasury mutation completion belongs to its submitting operator', () => {
@@ -190,7 +189,8 @@ describe('treasury mutation completion belongs to its submitting operator', () =
   it('does not close a replacement draft after committing the old operator response but before resuming its callback', async () => {
     const h = setup();
     let changed = false;
-    const key = treasuryRequestKey(fresh.request.id);
+    const key = treasuryHistoryKey;
+    h.client.setQueryData(key, history);
     const unsubscribe = h.client.getQueryCache().subscribe((event) => {
       if (
         event.type !== 'updated' ||
@@ -208,7 +208,6 @@ describe('treasury mutation completion belongs to its submitting operator', () =
       h.done();
       await settled;
       expect(changed).toBe(true);
-      expect(h.client.getQueryData(key)).toEqual(fresh.request);
       expect(h.client.getQueryData(treasuryBalanceKey)).toEqual(treasury);
       expect(h.dialog()).toEqual({ operator: 'admin-b', reason: '새 계정에서 작성 중인 사유' });
       expect(h.close).not.toHaveBeenCalled();
@@ -224,12 +223,19 @@ describe('treasury mutation completion belongs to its submitting operator', () =
     try {
       const { settled } = await h.start();
       h.client.setQueryData(treasuryBalanceKey, treasury);
+      h.client.setQueryData(treasuryHistoryKey, history);
       h.done();
       await settled;
       expect(h.client.getQueryData(treasuryBalanceKey)).toEqual(fresh.treasury);
-      expect(h.client.getQueryData(treasuryRequestKey(fresh.request.id))).toEqual(fresh.request);
+      expect(h.client.getQueryData(treasuryHistoryKey)).toMatchObject({
+        pages: [{ items: [fresh.issuance] }],
+      });
       expect(h.close).toHaveBeenCalledTimes(1);
-      expect(toaster.create).toHaveBeenCalledTimes(1);
+      expect(toaster.create).toHaveBeenCalledExactlyOnceWith({
+        type: 'success',
+        title: copy.treasuryIssueSaved,
+        description: `1,000 Coin · ${formatKst(fresh.issuance.issuedAt)}`,
+      });
       expect(h.invalidate).toHaveBeenCalledWith({ queryKey: ADMIN_TREASURY_KEY });
       await expect(
         h.client.fetchQuery({
@@ -260,6 +266,43 @@ describe('treasury mutation completion belongs to its submitting operator', () =
         expect(h.setRefusal).toHaveBeenCalledTimes(1);
         expect(toaster.create).not.toHaveBeenCalled();
       }
+    } finally {
+      h.client.clear();
+    }
+  });
+  it.each([
+    ['a lost answer', () => new TypeError('fetch failed'), true],
+    ['a gateway 502', () => new ApiError(502, undefined), true],
+    ['a 5xx', () => new ApiError(500, { code: 'INTERNAL', message: 'failed' }), true],
+    ['a refusal', () => new ApiError(429, { code: 'RATE_LIMITED', message: 'later' }), false],
+  ] as const)('says the outcome is unknown after %s alone', async (_name, error, unknown) => {
+    const h = setup();
+    try {
+      const { settled } = await h.start();
+      h.fail(error());
+      await settled;
+      expect(h.onUnknown).toHaveBeenCalledTimes(unknown ? 1 : 0);
+      expect(h.setRefusal).toHaveBeenCalledExactlyOnceWith(
+        unknown ? copy.treasuryIssueUnknown : copy.errUnknown,
+      );
+      expect(h.close).not.toHaveBeenCalled();
+    } finally {
+      h.client.clear();
+    }
+  });
+  it('closes the ticked draft when its id already made another issuance, and reads the history again', async () => {
+    const h = setup();
+    try {
+      const { settled } = await h.start();
+      h.fail(new ApiError(409, { code: 'DUPLICATE_REQUEST', message: 'used' }));
+      await settled;
+      expect(h.close).toHaveBeenCalledTimes(1);
+      expect(toaster.create).toHaveBeenCalledExactlyOnceWith({
+        type: 'error',
+        title: copy.treasuryIssueDuplicate,
+      });
+      expect(h.setRefusal).not.toHaveBeenCalled();
+      expect(h.invalidate).toHaveBeenCalledWith({ queryKey: ADMIN_TREASURY_KEY });
     } finally {
       h.client.clear();
     }

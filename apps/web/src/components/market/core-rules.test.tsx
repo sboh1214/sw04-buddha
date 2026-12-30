@@ -12,12 +12,14 @@ const times = {
   closeAt: '2027-03-16T13:00:00Z',
   scheduledJudgementAt: '2027-03-17T02:00:00Z',
   judgementTimeZone: 'Asia/Seoul',
+  yesExplanation: '',
+  noExplanation: '',
 };
 
 describe('detail summary and core rules (#457)', () => {
-  it('omits the explanation rows on older markets and shows each supplied meaning', () => {
-    const old = renderWithQueries(<SummaryFacts market={times} />);
-    expect(old).not.toContain('market-explanation-');
+  it('omits a blank explanation and shows each supplied meaning', () => {
+    const none = renderWithQueries(<SummaryFacts market={times} />);
+    expect(none).not.toContain('market-explanation-');
     const one = renderWithQueries(
       <SummaryFacts
         market={{ ...times, yesExplanation: '   ', noExplanation: '발표되지 않습니다.' }}
@@ -47,6 +49,7 @@ describe('detail summary and core rules (#457)', () => {
             judgingRecord: {
               pauses: [
                 {
+                  notices: [],
                   reason: 'early_result',
                   note: '결과가 먼저 공개되었습니다.',
                   resultPublishedAt: '2027-03-12T09:00:00Z',
@@ -83,10 +86,6 @@ describe('detail summary and core rules (#457)', () => {
     expect(byTestId(local, 'market-summary-judgement-judgement-zone')?.text).toContain(
       formatKst(times.scheduledJudgementAt),
     );
-    const missing = renderWithQueries(
-      <SummaryFacts market={{ ...times, scheduledJudgementAt: null }} />,
-    );
-    expect(byTestId(missing, 'market-summary-judgement')?.text).toContain('—');
   });
 
   it('leaves the original schedule in the rules after cancellation, keeping the meanings', () => {
@@ -143,5 +142,20 @@ describe('detail summary and core rules (#457)', () => {
     }
     expect(payout).toContain('VOID');
     expect(html).not.toMatch(/<details|<button|aria-expanded/);
+    expect(byTestId(html, 'market-core-rules-link-rules')).toBeUndefined();
+  });
+
+  it('leads from the detail to the full rules and the VOID payout in the tabs below', () => {
+    const html = renderWithQueries(
+      <CoreRules market={{ ...times, yesCondition: '발표하면 YES', primarySource: null }} links />,
+    );
+    for (const [name, label] of [
+      ['rules', copy.marketAllRules],
+      ['payout', copy.marketVoidRules],
+    ]) {
+      const link = byTestId(html, `market-core-rules-link-${name}`);
+      expect(link?.text).toBe(label);
+      expect(link?.attributes.href).toBe(`#${name}`);
+    }
   });
 });

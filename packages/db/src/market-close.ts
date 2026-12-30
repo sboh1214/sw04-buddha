@@ -19,7 +19,7 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /**
  * The statuses the close at `close_at` ends (ADR-0093 decision 1 #173 items 1·3): OPEN, and PAUSED
- * on schedule — never later — since #114; to CLOSED, or to CANCELLED with no fill a person's
+ * on schedule — never later (#114); to CLOSED, or to CANCELLED with no fill a person's
  * account is on (#20).
  */
 export const CLOSABLE_STATUSES = ['open', 'paused'] as const satisfies readonly MarketStatus[];

@@ -1,5 +1,6 @@
 import {
-  runsM15Rules,
+  supplyCapsOf,
+  type MarketLiquidityTerms,
   type SupplyCaps,
   type BookOrder,
   type BotBook,
@@ -24,8 +25,7 @@ import { balances, ledgerAccounts, ledgerEntries, positions, markets } from './s
 /** Both a pooled reader and a read-only transaction; no write/lock capability is required. */
 type Reader = Pick<NodePgDatabase<typeof schema>, 'select'>;
 
-export type MarketMakerRiskUnavailable =
-  'missing_config' | 'missing_market_maker' | 'missing_funds';
+export type MarketMakerRiskUnavailable = 'missing_market_maker' | 'missing_funds';
 export type MarketMakerRiskInconsistency =
   | 'missing_market_maker'
   | 'missing_funds'
@@ -53,7 +53,7 @@ export type MarketMakerRiskSnapshot =
       trialRemainingQty?: number;
       trialDeadline?: number;
       trialPassed?: true;
-      supplyCaps?: SupplyCaps | null;
+      supplyCaps: SupplyCaps;
     }
   | { kind: 'unavailable'; marketId: string; reason: MarketMakerRiskUnavailable }
   | { kind: 'inconsistent'; marketId: string; reason: MarketMakerRiskInconsistency };
@@ -64,7 +64,7 @@ export type MarketMakerRiskSnapshot =
  * A supplied book must be that market's WHOLE live book from that same transaction/snapshot.
  * Cancellation intent is no release: until its transaction commits the live row still counts.
  *
- * Missing legacy configuration disables MM participation only. Concrete asset inconsistencies
+ * A market the bot was never funded in is unavailable to it. Concrete asset inconsistencies
  * are separate facts for the caller's #93 policy; this reader does not repair, cancel, hold or
  * pause anything, and does not reject unrelated human trading. These narrow lock/gap checks do
  * not replace the full reconciliation audit (contract supply, collateral and ledger history).
@@ -77,20 +77,18 @@ export async function readMarketMakerRiskSnapshot(
   return (await readMarketMakerRiskWithConfig(reader, marketId, liveBook)).snapshot;
 }
 
-/** Metrics also need this exact version's marker and quote policy, even
- * when the asset snapshot is incomplete. Keep them out of the public book. */
+/** Metrics also need this exact version's quote policy, even when the asset
+ * snapshot is incomplete. Keep them out of the public book. */
 export async function readMarketMakerRiskWithConfig(
   reader: Reader,
   marketId: string,
   liveBook?: readonly BookOrder[],
 ) {
   const config = await readMarketMakerConfig(reader, marketId);
-  const [latest] = runsM15Rules(config)
-    ? await reader
-        .select({ policy: currentTrialPolicySql(sql`${marketId}::uuid`) })
-        .from(markets)
-        .where(and(eq(markets.id, marketId), inArray(markets.status, ['open', 'paused'])))
-    : [];
+  const [latest] = await reader
+    .select({ policy: currentTrialPolicySql(sql`${marketId}::uuid`) })
+    .from(markets)
+    .where(and(eq(markets.id, marketId), inArray(markets.status, ['open', 'paused'])));
   const ownerId = await marketMakerAccountId(reader);
   const funds = await findLedgerAccount(reader, { kind: 'market_maker_funds', marketId });
   const book = liveBook ?? (await readLiveBook(reader, marketId));
@@ -123,9 +121,13 @@ type Loaded<T> = T | PromiseLike<T>;
 export async function marketMakerRiskOf(input: {
   marketId: string;
   decreaseOnly?: boolean;
-  supplyCaps?: SupplyCaps | null;
   trial?: TrialFacts;
-  config: { version: number; maxLossCoin: bigint } | null;
+  config:
+    | ({ version: number } & Pick<
+        MarketLiquidityTerms,
+        'maxLossCoin' | 'supplyIncreaseCap' | 'supplyDecreaseCap'
+      >)
+    | null;
   ownerId: string | null;
   funds: { id: number; ownerId: string | null } | null;
   book: readonly BookOrder[];
@@ -134,11 +136,10 @@ export async function marketMakerRiskOf(input: {
   capital: () => Loaded<Capital | undefined>;
 }): Promise<MarketMakerRiskSnapshot> {
   const assets = await marketMakerAssetsOf(input);
-  // Missing legacy configuration must not mask damaged Coin or locks.
-  if (assets.kind === 'inconsistent') return assets;
+  if (assets.kind !== 'ready') return assets;
+  // Funds arrive only with the open, which requires a version.
   if (input.config === null)
-    return { kind: 'unavailable', marketId: input.marketId, reason: 'missing_config' };
-  if (assets.kind === 'unavailable') return assets;
+    return { kind: 'inconsistent', marketId: input.marketId, reason: 'asset_validation' };
   const book = assets.book(await input.capital());
   const trialRemainingQty = input.trial ? trialRoom(book, input.trial) : undefined;
   if (trialRemainingQty === null)
@@ -146,7 +147,8 @@ export async function marketMakerRiskOf(input: {
   return {
     ...assets,
     configVersion: input.config.version,
-    ...(input.decreaseOnly ? { decreaseOnly: true, supplyCaps: input.supplyCaps ?? null } : {}),
+    supplyCaps: supplyCapsOf(input.config),
+    ...(input.decreaseOnly ? { decreaseOnly: true } : {}),
     limits: { maxLoss: input.config.maxLossCoin },
     book,
     // Re-entry preserves approval history for validation only. #417 sets
@@ -154,12 +156,12 @@ export async function marketMakerRiskOf(input: {
     ...(!input.decreaseOnly && trialRemainingQty !== undefined ? { trialRemainingQty } : {}),
     ...(!input.decreaseOnly && input.trial?.passed ? { trialPassed: true as const } : {}),
     ...(!input.decreaseOnly && input.trial?.deadline != null
-      ? { trialDeadline: input.trial.deadline, supplyCaps: input.supplyCaps ?? null }
+      ? { trialDeadline: input.trial.deadline }
       : {}),
   };
 }
 
-/** #414 also values legacy funds without a configuration. Check the very same
+/** #414 values every funded market, whatever its status. Check the very same
  * concrete assets, deferring capital until the caller needs a valuation. */
 export async function marketMakerAssetsOf(
   input: Omit<Parameters<typeof marketMakerRiskOf>[0], 'config' | 'capital'>,

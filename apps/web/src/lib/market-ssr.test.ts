@@ -49,25 +49,28 @@ const market: Market = {
   judgementDelay: null,
   statusEventId: '2',
   createdAt: '2026-08-31T00:00:00.000Z',
-  description: null,
+  description: '배경',
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
+  disputeWindowMinutes: null,
   yesCondition: 'yes condition text',
   noCondition: '',
-  eventDeadline: null,
+  eventDeadline: '2026-11-30T00:00:00.000Z',
   primarySource: null,
   fallbackSources: [],
   fallbackCondition: '',
-  longDelayDays: null,
+  longDelayDays: 14,
   delayHandling: '',
-  // #22's times: none, as on a market opened before them.
-  scheduledOpenAt: null,
+  scheduledOpenAt: '2026-10-01T00:00:00.000Z',
   scheduledAnnouncementAt: null,
-  scheduledJudgementAt: null,
-  judgementTimeZone: null,
+  scheduledJudgementAt: '2026-12-01T00:00:00.000Z',
+  judgementTimeZone: 'Asia/Seoul',
   resolvedAt: null,
   settledAt: null,
   tags: [],
-  // No rule version (#80): not opened yet, or opened before #80 (D4).
-  ruleVersion: null,
+  ruleVersion: 1,
   judgingRecord: {
     versions: [],
     pauses: [],
@@ -89,8 +92,8 @@ const series: PriceSeries = {
   tradeCount: 41,
   asOf: '2026-09-07T00:00:00.000Z',
   points: [
-    { fillId: '1', quantity: 2, ts: '2026-09-06T00:00:00.000Z', pYesBp: 5000, trigger: 'trade' },
-    { fillId: '41', quantity: 1, ts: '2026-09-06T12:00:00.000Z', pYesBp: 6300, trigger: 'trade' },
+    { fillId: '1', quantity: 2, ts: '2026-09-06T00:00:00.000Z', pYesBp: 5000 },
+    { fillId: '41', quantity: 1, ts: '2026-09-06T12:00:00.000Z', pYesBp: 6300 },
   ],
 };
 
@@ -182,9 +185,9 @@ describe('prefetchRelatedMarkets (#445)', () => {
   });
 
   it('tries a failing read once, so the detail never waits out the client retry rule', async () => {
-    // THE HAZARD (review on #65): the server client's default `retry` asks a 5xx or a network
-    // failure twice more, 1 s and 2 s apart, and a prefetch does not turn that off when a default
-    // names one — so a failing 관련 시장 read held the whole detail ~3 s and failed anyway.
+    // THE HAZARD: the server client's default `retry` asks a 5xx or a network failure twice more, 1
+    // s and 2 s apart, and a prefetch does not turn that off when a default names one — so a
+    // failing 관련 시장 read held the whole detail ~3 s and failed anyway.
     const queryClient = getQueryClient();
     let reads = 0;
     const started = Date.now();
@@ -298,9 +301,8 @@ describe('filtersFromSearchParams', () => {
   });
 
   it('ignores ?q= rather than redirecting: the search is its own screen (ADR-0066)', () => {
-    // ADR-0061 decision 1, item 14: an old `/?q=rain` link opens the home on its default list,
-    // not a search and not a redirect (D23's direction). This PR took `q` off the home, so the
-    // expectations that kept it here are gone; lib/market-search.test.ts holds the screen's own.
+    // ADR-0061 decision 1, item 14: a `/?q=rain` link opens the home on its default list, not a
+    // search and not a redirect; lib/market-search.test.ts holds the search screen's own.
     expect(filtersFromSearchParams({ q: 'rain' })).toEqual(DEFAULT_MARKET_FILTERS);
     expect(filtersFromSearchParams({ q: 'rain', sort: 'closing', category: 'weather' })).toEqual({
       sort: 'closing',

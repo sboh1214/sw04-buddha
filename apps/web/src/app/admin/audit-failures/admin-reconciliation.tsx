@@ -10,6 +10,7 @@ import {
   NativeSelect,
   Skeleton,
   Stack,
+  Switch,
   Text,
 } from '@chakra-ui/react';
 import NextLink from 'next/link';
@@ -26,7 +27,6 @@ import {
   RECONCILIATION_SCOPE_LABEL,
   RECONCILIATION_SOURCE_LABEL,
   reconciliationFindingLabel,
-  type RecoveryAction,
   reconciliationHoldTarget,
   reconciliationRecoveryState,
 } from '@/lib/reconciliation';
@@ -36,7 +36,7 @@ import { CorrectionDialog } from './reconciliation-correction-dialogs';
 type DialogState =
   | { kind: 'run'; target: ReconciliationTarget | null }
   | { kind: 'correction'; resultId: string }
-  | { kind: 'recovery'; holdId: string; action: RecoveryAction };
+  | { kind: 'recovery'; opened: ReconciliationHoldDetail };
 
 function ReadError({ stale = false }: { stale?: boolean }) {
   if (stale)
@@ -85,9 +85,19 @@ export function ReconciliationResultCard({
           {formatKst(result.checkedAt)}
         </Text>
       </HStack>
-      <Text fontSize="sm" wordBreak="break-all">
-        {copy.reconciliationTarget} {result.targetKey}
-      </Text>
+      {/* Coin 총량 names its one target in the heading. */}
+      {result.scope !== 'supply' && (
+        <Text fontSize="sm" wordBreak="break-all" data-testid="reconciliation-result-target">
+          {copy.reconciliationTarget}{' '}
+          {result.marketId === null ? (
+            result.targetKey
+          ) : (
+            <ChakraLink asChild>
+              <NextLink href={`/admin/markets/${result.marketId}`}>{result.marketId}</NextLink>
+            </ChakraLink>
+          )}
+        </Text>
+      )}
       <Text fontSize="sm" color="fg.muted">
         {RECONCILIATION_SOURCE_LABEL[result.source]}
       </Text>
@@ -121,14 +131,35 @@ export function ReconciliationResultCard({
   );
 }
 
+/** The results loaded so far, or what an empty list means under the filter. */
+export function ReconciliationResultRows({
+  rows,
+  failedOnly,
+  onCorrection,
+}: {
+  rows: ReconciliationResult[];
+  failedOnly: boolean;
+  onCorrection: (resultId: string) => void;
+}) {
+  if (rows.length === 0)
+    return (
+      <Text color="fg.muted" data-testid="reconciliation-results-empty">
+        {failedOnly ? copy.reconciliationNoFailures : copy.reconciliationNoResults}
+      </Text>
+    );
+  return rows.map((result) => (
+    <ReconciliationResultCard key={result.id} result={result} onCorrection={onCorrection} />
+  ));
+}
+
 function HoldCard({
   detail,
   onRun,
-  onAction,
+  onRecover,
 }: {
   detail: ReconciliationHoldDetail;
   onRun: (target: ReconciliationTarget) => void;
-  onAction: (action: RecoveryAction) => void;
+  onRecover: () => void;
 }) {
   const operatorId = useOperatorId();
   const state = reconciliationRecoveryState(detail, operatorId);
@@ -170,9 +201,22 @@ function HoldCard({
         </Text>
       )}
       {detail.hold.recoveredAt && (
-        <Text fontSize="sm">
-          {copy.reconciliationRecoveredAt} {formatKst(detail.hold.recoveredAt)}
-        </Text>
+        <Stack gap="1" fontSize="sm" data-testid={`reconciliation-recovery-${detail.hold.id}`}>
+          <Text>
+            {copy.reconciliationRecoveredAt} {formatKst(detail.hold.recoveredAt)}
+          </Text>
+          {detail.recovery && (
+            <>
+              <Text>
+                {copy.reconciliationRecoveredBy}{' '}
+                {nicknameShown(detail.recovery.recoveredBy.nickname)}
+              </Text>
+              <Text whiteSpace="pre-wrap" wordBreak="break-word">
+                {detail.recovery.reason}
+              </Text>
+            </>
+          )}
+        </Stack>
       )}
       {detail.latestResult ? (
         <ReconciliationResultCard result={detail.latestResult} />
@@ -185,7 +229,7 @@ function HoldCard({
             <Text fontSize="sm">{copy.reconciliationPausePath}</Text>
           ) : !state.passed ? (
             <Text fontSize="sm" color="fg.muted">
-              {copy.reconciliationNeedPass}
+              {copy.reconciliationRecoverNeedsPass}
             </Text>
           ) : null}
           <HStack flexWrap="wrap" gap="2">
@@ -207,110 +251,17 @@ function HoldCard({
                 </NextLink>
               </Button>
             ) : (
-              state.pending === null && (
-                <Button
-                  size="sm"
-                  disabled={!state.canRequest}
-                  onClick={() => onAction('request')}
-                  data-testid={`reconciliation-request-${detail.hold.id}`}
-                >
-                  {copy.reconciliationRequest}
-                </Button>
-              )
-            )}
-          </HStack>
-        </Stack>
-      )}
-      {state.pending && (
-        <Stack
-          gap="3"
-          borderWidth="1px"
-          borderRadius="l2"
-          p="3"
-          data-testid={`reconciliation-pending-${state.pending.id}`}
-        >
-          <Text fontWeight="semibold">{copy.reconciliationPendingRequest}</Text>
-          <Text fontSize="sm">
-            {nicknameShown(state.pending.requestedBy.nickname)} ·{' '}
-            {formatKst(state.pending.requestedAt)}
-          </Text>
-          <Text whiteSpace="pre-wrap" wordBreak="break-word">
-            {state.pending.reason}
-          </Text>
-          {state.own && (
-            <Text fontSize="sm" color="fg.muted">
-              {copy.reconciliationOwnRequest}
-            </Text>
-          )}
-          {state.stale && (
-            <Text fontSize="sm" color="fg.muted">
-              {copy.reconciliationStale}
-            </Text>
-          )}
-          <HStack flexWrap="wrap">
-            <Button
-              size="sm"
-              disabled={!state.canApprove}
-              onClick={() => onAction('approve')}
-              data-testid={`reconciliation-approve-${state.pending.id}`}
-            >
-              {copy.reconciliationApprove}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!state.canReject}
-              onClick={() => onAction('reject')}
-              data-testid={`reconciliation-reject-${state.pending.id}`}
-            >
-              {copy.reconciliationReject}
-            </Button>
-            {state.own && (
               <Button
                 size="sm"
-                variant="outline"
-                disabled={!state.canRetract}
-                onClick={() => onAction('retract')}
-                data-testid={`reconciliation-retract-${state.pending.id}`}
+                disabled={!state.canRecover}
+                onClick={onRecover}
+                data-testid={`reconciliation-recover-${detail.hold.id}`}
               >
-                {copy.reconciliationRetract}
+                {copy.reconciliationRecover}
               </Button>
             )}
           </HStack>
         </Stack>
-      )}
-      {detail.requests.some((request) => request.status !== 'pending') && (
-        <details>
-          <summary>{copy.reconciliationRequests}</summary>
-          <Stack mt="3" gap="3">
-            {detail.requests
-              .filter((request) => request.status !== 'pending')
-              .map((request) => (
-                <Stack key={request.id} gap="1" borderLeftWidth="2px" pl="3">
-                  <Text fontSize="sm">
-                    {request.status === 'approved'
-                      ? copy.reconciliationApprove
-                      : request.status === 'rejected'
-                        ? copy.reconciliationReject
-                        : copy.reconciliationRetract}{' '}
-                    · {formatKst(request.decidedAt ?? request.retractedAt ?? request.requestedAt)}
-                  </Text>
-                  <Text fontSize="sm">{nicknameShown(request.requestedBy.nickname)}</Text>
-                  <Text fontSize="sm" whiteSpace="pre-wrap" wordBreak="break-word">
-                    {request.reason}
-                  </Text>
-                  {request.decidedBy && (
-                    <Text fontSize="sm">{nicknameShown(request.decidedBy.nickname)}</Text>
-                  )}
-                  {request.decisionReason && (
-                    <Text fontSize="sm" whiteSpace="pre-wrap" wordBreak="break-word">
-                      {request.decisionReason}
-                    </Text>
-                  )}
-                </Stack>
-              ))}
-          </Stack>
-        </details>
       )}
     </Stack>
   );
@@ -318,18 +269,17 @@ function HoldCard({
 
 export function AdminReconciliation() {
   const [all, setAll] = useState(false);
+  const [failedOnly, setFailedOnly] = useState(false);
   const holds = useReconciliationHolds(all);
-  const results = useReconciliationResults();
+  const results = useReconciliationResults(failedOnly);
   const operatorId = useOperatorId();
   const [dialog, setDialog] = useHeldForOperator<DialogState>();
   const rows = holds.data?.pages.flatMap((page) => page.items) ?? [];
   const resultRows = results.data?.pages.flatMap((page) => page.items) ?? [];
-  const selected =
-    dialog?.kind === 'recovery' ? rows.find((row) => row.hold.id === dialog.holdId) : undefined;
   return (
     <Stack gap="8" data-testid="admin-reconciliation">
       <Stack gap="3">
-        <Heading as="h2" size="xl">
+        <Heading as="h4" size="md">
           {copy.reconciliationTitle}
         </Heading>
         <Text color="fg.muted">{copy.reconciliationIntro}</Text>
@@ -351,12 +301,12 @@ export function AdminReconciliation() {
               void results.refetch();
             }}
           >
-            {copy.retry}
+            {copy.refresh}
           </Button>
         </HStack>
       </Stack>
       <Stack gap="4">
-        <Heading as="h3" size="lg">
+        <Heading as="h5" size="sm">
           {copy.reconciliationHolds}
         </Heading>
         <NativeSelect.Root maxW="sm">
@@ -384,9 +334,7 @@ export function AdminReconciliation() {
                 key={detail.hold.id}
                 detail={detail}
                 onRun={(target) => setDialog({ kind: 'run', target })}
-                onAction={(action) =>
-                  setDialog({ kind: 'recovery', holdId: detail.hold.id, action })
-                }
+                onRecover={() => setDialog({ kind: 'recovery', opened: detail })}
               />
             ))}
             {holds.hasNextPage && (
@@ -412,9 +360,20 @@ export function AdminReconciliation() {
         )}
       </Stack>
       <Stack gap="4">
-        <Heading as="h3" size="lg">
+        <Heading as="h5" size="sm">
           {copy.reconciliationResults}
         </Heading>
+        <Switch.Root
+          alignSelf="start"
+          checked={failedOnly}
+          onCheckedChange={(details) => setFailedOnly(details.checked)}
+          colorPalette="brand"
+          data-testid="reconciliation-results-failed-only"
+        >
+          <Switch.HiddenInput />
+          <Switch.Control />
+          <Switch.Label>{copy.reconciliationFailedOnly}</Switch.Label>
+        </Switch.Root>
         {results.isPending ? (
           <Skeleton height="24" />
         ) : results.isLoadingError ? (
@@ -422,16 +381,11 @@ export function AdminReconciliation() {
         ) : (
           <>
             {results.isRefetchError && <ReadError stale />}
-            {resultRows.length === 0 && (
-              <Text color="fg.muted">{copy.reconciliationNoResults}</Text>
-            )}
-            {resultRows.map((result) => (
-              <ReconciliationResultCard
-                key={result.id}
-                result={result}
-                onCorrection={(resultId) => setDialog({ kind: 'correction', resultId })}
-              />
-            ))}
+            <ReconciliationResultRows
+              rows={resultRows}
+              failedOnly={failedOnly}
+              onCorrection={(resultId) => setDialog({ kind: 'correction', resultId })}
+            />
             {results.hasNextPage && (
               <>
                 <LoadMoreFailed
@@ -463,10 +417,10 @@ export function AdminReconciliation() {
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog?.kind === 'recovery' && selected && (
+      {dialog?.kind === 'recovery' && (
         <ReconciliationRecoveryDialog
-          detail={selected}
-          action={dialog.action}
+          opened={dialog.opened}
+          current={rows.find((row) => row.hold.id === dialog.opened.hold.id)}
           onClose={() => setDialog(null)}
         />
       )}

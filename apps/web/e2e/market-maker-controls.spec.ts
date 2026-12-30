@@ -4,6 +4,7 @@ import {
   type AdminMarketMaker,
   type MarketMakerControlWrite,
   type OrderBook,
+  type ReleaseSetting,
 } from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
@@ -118,8 +119,8 @@ test('봇 정지·재개는 관리자 한 명이 사유를 적고 즉시 실행�
   await signIn(page, adminAccount.email, adminAccount.password);
   await page.goto(`/admin/markets/${market.id}`);
   const privateReason = `PRIVATE_CONTROL_${market.tag}`;
-  const dialog = page.getByTestId('maker-control-request-dialog');
-  const confirm = dialog.getByTestId('maker-control-request-dialog-confirm');
+  const dialog = page.getByTestId('maker-control-dialog');
+  const confirm = dialog.getByTestId('maker-control-dialog-confirm');
   const reason = dialog.getByTestId('maker-control-reason');
   const visitorContext = await browser.newContext({
     baseURL,
@@ -159,12 +160,11 @@ test('봇 정지·재개는 관리자 한 명이 사유를 적고 즉시 실행�
       reason: privateReason,
     });
     const saved = await data<MarketMakerControlWrite>(response);
-    expect(saved.request).toMatchObject({
-      status: 'approved',
-      reason: privateReason,
-      requestedBy: { id: first },
-      decidedBy: { id: first },
-      execution: { action: 'stop' },
+    expect(saved.execution).toMatchObject({
+      marketId: market.id,
+      action: 'stop',
+      beforeDesiredEnabled: true,
+      afterDesiredEnabled: false,
     });
     expect(saved.marketMaker.runtime).toMatchObject({
       desiredEnabled: false,
@@ -206,11 +206,11 @@ test('봇 정지·재개는 관리자 한 명이 사유를 적고 즉시 실행�
       reason: '재개 조건 확인',
     });
     const resume = await data<MarketMakerControlWrite>(restart);
-    expect(resume.request).toMatchObject({
-      status: 'approved',
-      requestedBy: { id: first },
-      decidedBy: { id: first },
-      execution: { action: 'resume' },
+    expect(resume.execution).toMatchObject({
+      marketId: market.id,
+      action: 'resume',
+      beforeDesiredEnabled: false,
+      afterDesiredEnabled: true,
     });
     expect(resume.marketMaker.runtime).toMatchObject({
       desiredEnabled: true,
@@ -233,10 +233,9 @@ test('봇 정지·재개는 관리자 한 명이 사유를 적고 즉시 실행�
     const html = await (await request.get(`/markets/${market.slug}`)).text();
     for (const value of [
       privateReason,
-      saved.request.id,
-      resume.request.id,
+      saved.execution.approvalId,
+      resume.execution.approvalId,
       'controlGeneration',
-      'demandSnapshot',
     ]) {
       expect(await pub.text()).not.toContain(value);
       expect(html).not.toContain(value);
@@ -246,45 +245,33 @@ test('봇 정지·재개는 관리자 한 명이 사유를 적고 즉시 실행�
   }
 });
 
-test('설정은 바로 적용되고 증액은 다른 관리자가 승인해야 하며 낡은 요청은 철회할 수 있다 (#426) @market-maker-quotes', async ({
+test('설정과 증액은 관리자 한 명이 바로 적용하고 낡은 화면의 증액은 다시 이체하지 않는다 (#426) @market-maker-quotes', async ({
   page,
   admin,
-  secondAdmin,
+  // Another admin sends the same increase from a screen read before it.
+  otherAdmin,
 }) => {
   const market = await createDraftMarket(admin);
   await openThroughReview(admin, market.id);
   const root = `/api/v1/admin/markets/${market.id}/market-maker`;
   const first = await accountIdOf(admin);
-  const second = await accountIdOf(secondAdmin);
   await signIn(page, adminAccount.email, adminAccount.password);
   await page.goto(`/admin/markets/${market.id}`);
-  const stale = await data<MarketMakerControlWrite>(
-    await admin.post(`${root}/control-requests`, {
-      data: {
-        expectedAccountId: first,
-        baseVersion: 1,
-        baseControlGeneration: '1',
-        reason: 'stale cleanup',
-        change: { action: 'stop' },
-      },
-    }),
-  );
   await page.getByTestId('maker-control-open-settings').click();
-  let dialog = page.getByTestId('maker-control-request-dialog');
-  const confirm = dialog.getByTestId('maker-control-request-dialog-confirm');
+  const dialog = page.getByTestId('maker-control-dialog');
+  const confirm = dialog.getByTestId('maker-control-dialog-confirm');
   await expect(dialog.getByTestId('maker-control-b')).toBeDisabled();
-  await expect(dialog.getByTestId('maker-control-trialCap')).toHaveCount(0);
+  await expect(dialog.getByTestId('maker-control-trialCap')).toHaveValue('5');
   await dialog.getByTestId('maker-control-reason').fill('기존 곡선 보존 설정');
   await expect(confirm).toBeDisabled();
   await dialog.getByTestId('maker-control-maxLossCoin').fill('4000');
   let next = postResponse(page, `${root}/settings`);
   await confirm.click();
   const setting = await data<MarketMakerControlWrite>(await next);
-  expect(setting.request).toMatchObject({
-    status: 'approved',
-    requestedBy: { id: first },
-    decidedBy: { id: first },
-    execution: { action: 'settings', beforeVersion: 1, afterVersion: 2 },
+  expect(setting.execution).toMatchObject({
+    action: 'settings',
+    beforeVersion: 1,
+    afterVersion: 2,
   });
   expect(setting.marketMaker.config).toMatchObject({
     version: 2,
@@ -293,82 +280,73 @@ test('설정은 바로 적용되고 증액은 다른 관리자가 승인해야 �
     budgetCoin: '10000',
   });
   await expect(dialog).toHaveCount(0);
-  expect(
-    (
-      await secondAdmin.post(`${root}/control-requests/${stale.request.id}/approve`, {
-        data: { expectedAccountId: second, reason: 'stale' },
-      })
-    ).status(),
-  ).toBe(409);
-  await page.reload();
-  await page.getByTestId(`maker-control-retract-${stale.request.id}`).click();
-  const retract = page.getByTestId('maker-control-retract-dialog');
-  await expect(retract).toContainText(copy.makerControlsChanged);
-  next = postResponse(page, `${root}/control-requests/${stale.request.id}/retract`);
-  await retract.getByTestId('maker-control-retract-dialog-confirm').click();
-  expect((await data<MarketMakerControlWrite>(await next)).request.status).toBe('retracted');
   await clearToasts(page);
+
+  // The evidence, the reason and the confirmation are one admin's; the Coin moves with them.
   await page.getByTestId('maker-control-open-increase').click();
-  dialog = page.getByTestId('maker-control-request-dialog');
+  await expect(dialog).toContainText(copy.makerSwitchImmediate);
   await dialog.getByTestId('maker-control-additionalCoin').fill('100');
   await dialog.getByTestId('maker-control-from').fill('2020-01-01T00:00');
   await dialog.getByTestId('maker-control-to').fill('2020-01-02T00:00');
   await dialog.getByTestId('maker-control-independentParticipants').fill('독립 참여');
   await dialog.getByTestId('maker-control-bidirectionalTrading').fill('양방향 확인');
   await dialog.getByTestId('maker-control-actualDemand').fill('실제 수요');
+  await expect(confirm).toBeDisabled();
   await dialog.getByTestId('maker-control-reason').fill('고정 추가 예산');
-  next = postResponse(page, `${root}/control-requests`);
-  await dialog.getByTestId('maker-control-request-dialog-confirm').click();
-  const increase = await data<MarketMakerControlWrite>(await next);
-  expect(increase.request.status).toBe('pending');
-  expect(increase.request.payload.demandSnapshot?.fillCount).toBe('0');
-  expect(
-    (
-      await admin.post(`${root}/control-requests/${increase.request.id}/approve`, {
-        data: { expectedAccountId: first, reason: 'self denied' },
-      })
-    ).status(),
-  ).toBe(409);
-  await expect(page.getByTestId(`maker-control-approve-${increase.request.id}`)).toHaveCount(0);
-  const approved = await data<MarketMakerControlWrite>(
-    await secondAdmin.post(`${root}/control-requests/${increase.request.id}/approve`, {
-      data: { expectedAccountId: second, reason: '정량 자동판정 아닌 독립 검토' },
-    }),
-  );
-  expect(approved.marketMaker.config).toMatchObject({
+  next = postResponse(page, `${root}/increase`);
+  await confirm.click();
+  const response = await next;
+  const increase = await data<MarketMakerControlWrite>(response);
+  expect(increase.execution).toMatchObject({
+    action: 'increase',
+    beforeVersion: 2,
+    afterVersion: 3,
+    additionalCoin: '100',
+  });
+  expect(increase.execution.ledgerEntryId).not.toBeNull();
+  expect(increase.marketMaker.config).toMatchObject({
     budgetCoin: '10100',
     maxLossCoin: '4000',
     version: 3,
     b: 100,
   });
-  expect(approved.marketMaker.openedVersion).toBe(1);
-  expect(approved.request.execution).toMatchObject({ additionalCoin: '100' });
+  expect(increase.marketMaker.openedVersion).toBe(1);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId('maker-controls')).toContainText('+100 Coin');
+
+  // The same request again, and another admin's from a screen read before it: neither pays twice.
+  const sent = response.request().postDataJSON() as Record<string, unknown>;
+  for (const [context, expectedAccountId] of [
+    [admin, first],
+    [otherAdmin, await accountIdOf(otherAdmin)],
+  ] as const) {
+    const repeated = await context.post(`${root}/increase`, {
+      data: { ...sent, expectedAccountId },
+    });
+    expect(repeated.status()).toBe(409);
+    expect(await repeated.json()).toMatchObject({
+      error: { code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED', details: { reason: 'stale' } },
+    });
+  }
+  expect((await data<AdminMarketMaker>(await admin.get(root))).config).toMatchObject({
+    version: 3,
+    budgetCoin: '10100',
+  });
 });
 
-test('일시 중지한 시장의 민감도와 공급 상한을 따로 적용해도 거래가 재개되지 않는다 (#426) @market-maker-quotes', async ({
+test('일시 중단한 시장의 민감도와 공급 상한을 따로 적용해도 거래가 재개되지 않는다 (#426) @market-maker-quotes', async ({
   page,
   admin,
 }) => {
-  const market = await createDraftMarket(admin, { liquidity: false });
+  const market = await createDraftMarket(admin);
   const path = `/api/v1/admin/markets/${market.id}`;
-  await data(
-    await admin.post(`${path}/liquidity-settings`, {
-      data: {
-        expectedAccountId: await accountIdOf(admin),
-        settings: TEST_MARKET_LIQUIDITY,
-        m15Rules: true,
-        baseVersion: null,
-        reason: '공급 상한을 개별 설정할 시장',
-      },
-    }),
-  );
   await openThroughReview(admin, market.id);
   await pauseMarket(admin, market.id);
   await signIn(page, adminAccount.email, adminAccount.password);
   await page.goto(`/admin/markets/${market.id}`);
   const open = page.getByTestId('maker-control-open-settings');
-  const dialog = page.getByTestId('maker-control-request-dialog');
-  const confirm = dialog.getByTestId('maker-control-request-dialog-confirm');
+  const dialog = page.getByTestId('maker-control-dialog');
+  const confirm = dialog.getByTestId('maker-control-dialog-confirm');
   const apply = async () => {
     const next = postResponse(page, `${path}/market-maker/settings`);
     await confirm.click();
@@ -378,7 +356,7 @@ test('일시 중지한 시장의 민감도와 공급 상한을 따로 적용해�
     return result.marketMaker;
   };
   await open.click();
-  await dialog.getByTestId('maker-control-reason').fill('일시 중지 중 가격 민감도 조정');
+  await dialog.getByTestId('maker-control-reason').fill('일시 중단 중 가격 민감도 조정');
   await dialog.getByTestId('maker-control-b').fill('120');
   const quantity = dialog.getByTestId('maker-control-quantity');
   await quantity.fill('11');
@@ -395,7 +373,6 @@ test('일시 중지한 시장의 민감도와 공급 상한을 따로 적용해�
   await dialog.getByTestId('maker-control-trialCap').fill('4');
   await dialog.getByTestId('maker-control-reason').fill('방향별 공급 상한과 시험 공급 상한 조정');
   expect((await apply()).config).toMatchObject({
-    m15Rules: true,
     version: 3,
     b: 120,
     supplyCaps: { increaseQty: 21, decreaseQty: 13 },
@@ -437,9 +414,7 @@ test('전체 봇 끄기는 사유와 확인이 필요하며 원장 보류로 남
   await expect(dialog).toContainText(copy.makerStopAllEffect);
   await expect(dialog).toContainText(copy.makerStopAllPolicy);
   await expect(dialog).toContainText('이미 개장한 시장의 거래와 회원 주문은 그대로 유지됩니다');
-  await expect(dialog).toContainText(
-    '다른 관리자의 승인을 받을 때까지 예정된 시장은 개장할 수 없고',
-  );
+  await expect(dialog).toContainText(copy.makerResumeAll);
   await expect(confirm).toBeDisabled();
   await reason.fill('임시 사유');
   await dialog.getByTestId('maker-stop-all-dialog-cancel').click();
@@ -462,4 +437,60 @@ test('전체 봇 끄기는 사유와 확인이 필요하며 원장 보류로 남
   );
   await expect(dialog).toHaveCount(0);
   expect(calls).toEqual([{ expectedAccountId, reason: '전체 봇 점검' }]);
+});
+
+// Only this page sees every bot stopped, and only it is answered: the profile's risk stages stand.
+test('전체 봇이 꺼져 있으면 그 옆에서 관리자 한 명이 사유를 적어 다시 켜고 되돌린 비율과 남은 미정 항목을 본다 @market-maker-quotes', async ({
+  page,
+  admin,
+}) => {
+  const expectedAccountId = await accountIdOf(admin);
+  await signIn(page, adminAccount.email, adminAccount.password);
+  const stoppedAt = '2026-12-16T01:02:03.456Z';
+  const revision = `${stoppedAt}/2`;
+  await page.route(
+    (url) => url.pathname === '/api/v1/admin/release-settings',
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { data: ReleaseSetting[] };
+      body.data = body.data.map((item) =>
+        item.key === 'market_maker.halt_at_bp'
+          ? { ...item, status: 'undecided', value: null, updatedAt: stoppedAt, revision }
+          : item,
+      );
+      return route.fulfill({ response, json: body });
+    },
+  );
+  const calls: unknown[] = [];
+  await page.route(
+    (url) => url.pathname === '/api/v1/admin/market-makers/resume-all',
+    (route) => {
+      calls.push(route.request().postDataJSON());
+      return route.fulfill({
+        json: {
+          data: {
+            haltAtBp: 9000,
+            status: 'approved',
+            settings: { status: 'undecided', keys: ['market_maker.reduce_at_bp'] },
+          },
+        },
+      });
+    },
+  );
+  await page.goto('/admin/market-makers');
+  await expect(page.getByTestId('maker-all-stopped')).toHaveText(copy.makerAllStopped);
+  await page.getByTestId('maker-resume-all-open').click();
+  const dialog = page.getByTestId('maker-resume-all-dialog');
+  await expect(dialog).toContainText(copy.makerResumeAllEffect);
+  await expect(dialog).toContainText(copy.makerResumeAllPolicy);
+  const confirm = dialog.getByTestId('maker-resume-all-dialog-confirm');
+  await expect(confirm).toBeDisabled();
+  await dialog.getByTestId('maker-resume-all-reason').fill('  점검 완료  ');
+  expect(calls).toEqual([]);
+  await confirm.click();
+  const receipt = page.getByTestId('maker-resume-all-result');
+  await expect(receipt).toContainText('9,000bp');
+  await expect(receipt).toContainText('마켓메이커 축소 시작 비율');
+  await expect(dialog).toHaveCount(0);
+  expect(calls).toEqual([{ expectedAccountId, reason: '점검 완료', expectedRevision: revision }]);
 });

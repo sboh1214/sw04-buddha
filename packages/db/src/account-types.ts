@@ -18,10 +18,11 @@ type Reader = Pick<NodePgDatabase<typeof schema>, 'select'>;
 /*
  * 계정 유형 (#115, ADR-0108; ADR-0107 결정 4 #115, 결정 2 #73 11항): the database side of the one
  * rule that says whether an account is a person's (`isHumanAccountType` in @buddha/shared, the SQL
- * functions of migration 0059), and the one place the 운영 마켓메이커 account is made and found.
- * Whoever counts or checks people — participants and volume (#121), '사용자 체결 0건' (#20·#120), a
- * fill's or an order's owner (#119), the self-trade group (#117), a 판정 이의's eligibility — asks
- * through these and never compares the type itself (the static test in account-types.test.ts).
+ * functions `is_human_account_type` and `is_human_account`), and the one place the 운영 마켓메이커 account
+ * is made and found. Whoever counts or checks people — participants and volume (#121), '사용자 체결 0건'
+ * (#20·#120), a fill's or an order's owner (#119), the self-trade group (#117), a 판정 이의's
+ * eligibility — asks through these and never compares the type itself (the static test in
+ * account-types.test.ts).
  */
 
 /**
@@ -117,10 +118,10 @@ export async function ensureAutomationAccount(
  * 만들고) — the seed's step, and the test factory's — and returns its id, `created` when this call
  * made it. One `user` row of the type, `name` AUTH_USER_NAME as every account's, its address
  * MARKET_MAKER_ACCOUNT_EMAIL (no mail, no sign-in reaches it) unverified, and the database clock
- * for its times; the "user" trigger gives it no profile (migration 0059) and no ledger account of
- * its own (0060: its Coin is in each market's 마켓메이커 자금, `ensureLedgerAccount`). It writes
- * no sign-in method, no session, no admin action and no ledger entry, and the database
- * refuses it each of those (and a profile, a start grant and public activity) whoever asks.
+ * for its times; the "user" trigger gives it no profile and no ledger account of its own (its Coin
+ * is in each market's 마켓메이커 자금, `ensureLedgerAccount`). It writes no sign-in method, no session, no
+ * admin action and no ledger entry, and the database refuses it each of those (and a profile, a
+ * start grant and public activity) whoever asks.
  *
  * Race-safe with no lock: the address and `user_market_maker_uidx` are unique, so a second call
  * — another seed at once — inserts nothing and reads the first's row once it commits. Throws when

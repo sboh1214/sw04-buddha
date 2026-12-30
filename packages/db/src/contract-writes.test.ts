@@ -149,8 +149,7 @@ describe('one writer of contracts (#118, static)', () => {
 
   it('writes a fill’s realization record nowhere else (#124)', () => {
     // What a sale realised is recorded by the processing that realised it, for a person's
-    // seller only; the API and the worker read the records and never write one. Migration
-    // 0076's backfill is SQL outside the scanned trees and runs once (migration-0076.test.ts).
+    // seller only; the API and the worker read the records and never write one.
     const writers = sourceFiles().filter((file) => writesRealizations(read(file)));
     expect(writers.sort()).toEqual(Object.keys(REALIZATION_WRITERS).sort());
     // Written once in contracts.ts: inside `applyTradeFill`, for a seller whose Coin account is

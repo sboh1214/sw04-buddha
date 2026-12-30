@@ -16,10 +16,9 @@ export interface ProtectionAllowance {
  * average of the two. Thus no prefix through |d| can increase worst loss.
  * At neutral every direction is increasing, even on a profitable book.
  */
-export function protectionAllowance(book: BotBook, caps: SupplyCaps | null): ProtectionAllowance {
+export function protectionAllowance(book: BotBook, caps: SupplyCaps): ProtectionAllowance {
   assertBotBook(book);
-  if (caps) assertSupplyCaps(caps);
+  assertSupplyCaps(caps);
   const d = book.noQty - book.yesQty;
-  const qty = Math.abs(d);
-  return { direction: decreasingDirection(d), qty: caps ? Math.min(qty, caps.decreaseQty) : qty };
+  return { direction: decreasingDirection(d), qty: Math.min(Math.abs(d), caps.decreaseQty) };
 }

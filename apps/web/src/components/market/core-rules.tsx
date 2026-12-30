@@ -1,13 +1,24 @@
-import { Box, Card, DataList, Grid, Heading, HStack, Stack, Text } from '@chakra-ui/react';
+import {
+  Box,
+  Card,
+  DataList,
+  Grid,
+  Heading,
+  HStack,
+  Link as ChakraLink,
+  Stack,
+  Text,
+} from '@chakra-ui/react';
 import { CONTRACT_TERMS, formatCoin, isPreCloseMarketStatus } from '@buddha/shared';
+import NextLink from 'next/link';
 import { copy } from '@/copy';
 import { type Market } from '@/lib/api';
-import { ruleText } from '@/lib/market-detail';
+import { payoutFragment, ruleText, rulesFragment } from '@/lib/market-detail';
 import { RuleRow, RuleSourceLink, RuleTime, type RulesSectionMarket } from './rules-section';
 
 type ExplanationFields = Pick<Market, 'yesExplanation' | 'noExplanation'>;
 
-/** An older market can lack either explanation. The complete YES condition stays in CoreRules. */
+/** Either explanation can be blank. The complete YES condition stays in CoreRules. */
 export function MarketExplanations({
   market,
   testId = 'market-explanation',
@@ -15,8 +26,8 @@ export function MarketExplanations({
   market: ExplanationFields;
   testId?: string;
 }) {
-  const yes = ruleText(market.yesExplanation ?? '');
-  const no = ruleText(market.noExplanation ?? '');
+  const yes = ruleText(market.yesExplanation);
+  const no = ruleText(market.noExplanation);
   if (!yes && !no) return null;
   return (
     <Stack gap="1.5" fontSize="sm">
@@ -99,11 +110,15 @@ export function SummaryFacts({ market }: { market: SummaryFields }) {
   );
 }
 
-/** The same permanently expanded card in the public HTML and on the admin review screen. */
+/**
+ * The same permanently expanded card in the public HTML and on the admin review screen. The detail
+ * alone has tabs to lead to, so it alone draws the `links` to the full rules and the VOID payout.
+ */
 export function CoreRules({
   market,
   testId = 'market-core-rules',
   headingAs = 'h2',
+  links = false,
 }: {
   market: Pick<
     RulesSectionMarket,
@@ -111,6 +126,7 @@ export function CoreRules({
   >;
   testId?: string;
   headingAs?: 'h2' | 'h4' | 'h6';
+  links?: boolean;
 }) {
   return (
     <Card.Root data-testid={testId} size="sm" overflowWrap="anywhere">
@@ -139,6 +155,28 @@ export function CoreRules({
           testId={`${testId}-payout`}
           headingAs={headingAs === 'h2' ? 'h3' : headingAs === 'h4' ? 'h5' : 'p'}
         />
+        {links && (
+          <HStack columnGap="4" rowGap="0" wrap="wrap" fontSize="sm">
+            {(
+              [
+                ['rules', copy.marketAllRules, rulesFragment],
+                ['payout', copy.marketVoidRules, payoutFragment],
+              ] as const
+            ).map(([name, label, fragment]) => (
+              <ChakraLink
+                key={name}
+                asChild
+                minH={{ base: '44px', md: 'auto' }}
+                colorPalette="brand"
+                color="colorPalette.fg"
+              >
+                <NextLink {...fragment} data-testid={`${testId}-link-${name}`}>
+                  {label}
+                </NextLink>
+              </ChakraLink>
+            ))}
+          </HStack>
+        )}
       </Card.Body>
     </Card.Root>
   );

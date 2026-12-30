@@ -1,20 +1,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  BOT_ORDER_TTL_SECONDS_SETTING,
-  MARKET_MAKER_PROTECTION_SETTINGS as flow,
-  ORDER_ACCEPTING_SETTING,
-} from '@buddha/shared';
-import { and, eq, sql } from 'drizzle-orm';
+import { BOT_ORDER_TTL_SECONDS_SETTING, ORDER_ACCEPTING_SETTING } from '@buddha/shared';
+import { eq, sql } from 'drizzle-orm';
 import { marketMakerAccountId } from './account-types.js';
-import { readBetaActivity } from './beta-activity.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
 import * as runtime from './market-maker-runtime.js';
 import * as orderIntake from './orders.js';
 import { expireBotOrders, expireDueBotOrders } from './order-cancel.js';
 import { lockForOrder } from './contracts.js';
+import { findLedgerAccount } from './ledger.js';
 import {
   balances,
+  fills,
   ledgerEntries,
   marketMakerRuns,
   notifications,
@@ -31,6 +28,7 @@ import {
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { contractBook, positionOf } from './test/contracts.js';
 import { ledgerAccountBalance, ledgerSupply, mintTestPairs } from './test/ledger.js';
+import { setBotQuoteTiming } from './test/market-maker.js';
 import { createOrder, openOrderIntake, passMarketClose, placeTestOrder } from './test/orders.js';
 import { waitForLockWaiter } from './test/wait.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
@@ -39,7 +37,6 @@ const SETTINGS = {
   budgetCoin: 10_000n,
   maxLossCoin: 5_000n,
   b: 100_000,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
 };
@@ -80,15 +77,7 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
     ] as const;
   }
 
-  const marked = async () =>
-    (await createOpenedMarket(t.db, { liquiditySettings: SETTINGS, m15Rules: true })).market.id;
-  const approveTtl = (value: number) =>
-    setReleaseSetting(t.db, {
-      adminId,
-      key: BOT_ORDER_TTL_SECONDS_SETTING.key,
-      value,
-      status: 'approved',
-    });
+  const setTtl = (seconds: number) => setBotQuoteTiming(t.db, adminId, seconds);
   async function waitUntilDue(marketId: string) {
     const book = await live(marketId);
     expect(book.length).toBeGreaterThan(0);
@@ -98,14 +87,17 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
     return book;
   }
 
-  it('replaces old untimed levels at activation and re-quotes after one expiry commit (#424)', async () => {
-    const id = await marked();
+  /** A retry is an ordinary recalculation: it runs at the end of its short batch window. */
+  async function waitUntilBatched(marketId: string) {
+    const due = (await runtime.readMarketMakerRuntime(t.db, marketId))!.normalDueAt!.getTime();
+    const wait = due - (await clockTimestamp(t.db)).getTime();
+    if (wait >= 0) await new Promise((resolve) => setTimeout(resolve, wait + 5));
+  }
+
+  it('re-quotes after one expiry commit (#424)', async () => {
+    const { id } = await opened();
+    await setTtl(2);
     await run(id);
-    const first = await live(id);
-    expect(first.every((o) => o.expiresAt === undefined)).toBe(true);
-    await approveTtl(1);
-    await refresh(id);
-    expect(await run(id)).toMatchObject({ cancelledOrderIds: first.map((o) => o.id) });
     const timed = await waitUntilDue(id);
     const supply = await ledgerSupply(t.db);
     const generation = (await runtime.readMarketMakerRuntime(t.db, id))!.generation;
@@ -125,18 +117,19 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
   });
 
   it('expires before reconciling a dirty generation even after the TTL was unset (#424)', async () => {
-    const id = await marked();
-    await approveTtl(1);
+    const { id } = await opened();
+    await setTtl(2);
     await run(id);
     await setting(BOT_ORDER_TTL_SECONDS_SETTING.key, null);
     const timed = await waitUntilDue(id);
     await refresh(id);
     expect(await run(id)).toMatchObject({
-      outcome: 'ready',
+      outcome: 'waiting',
+      reason: 'risk_settings_missing',
       cancelledOrderIds: [],
       bookChanged: true,
     });
-    expect((await live(id)).every((o) => o.expiresAt === undefined)).toBe(true);
+    expect(await live(id)).toEqual([]);
     for (const o of timed) {
       const [row] = await t.db.select().from(orders).where(eq(orders.id, o.id));
       expect(row?.status).toBe('expired');
@@ -145,8 +138,8 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
   });
 
   it('records expiry when a pause beats the tick after the deadline (#424)', async () => {
-    const id = await marked();
-    await approveTtl(1);
+    const { id } = await opened();
+    await setTtl(2);
     await run(id);
     const timed = await waitUntilDue(id);
     await createMarketPause(t.db, { marketId: id, by: adminId, reason: 'basis_change' });
@@ -161,8 +154,8 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
   });
 
   it('leaves a ledger-held market and its locked Coin untouched past the deadline (#424)', async () => {
-    const id = await marked();
-    await approveTtl(1);
+    const { id } = await opened();
+    await setTtl(2);
     await run(id);
     await createMarketPause(t.db, { marketId: id, by: adminId, reason: 'ledger_failure' });
     const timed = await waitUntilDue(id);
@@ -174,8 +167,8 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
   });
 
   it('refuses tick expiry when the locked Coin covers only the due bids (#424)', async () => {
-    const marketId = await marked();
-    await approveTtl(1);
+    const { id: marketId } = await opened();
+    await setTtl(2);
     await run(marketId);
     const due = await waitUntilDue(marketId);
     // Simulate a lock mismatch before reconciliation records a hold. This additional
@@ -192,11 +185,11 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
   });
 
   it('releases only the unfilled contracts of a timed bot sell and leaves the member bid (#424)', async () => {
-    const marketId = await marked();
+    const { id: marketId } = await opened();
     const [a, b] = await people();
     const ownerId = (await marketMakerAccountId(t.db))!;
     await mintTestPairs(t.db, { marketId, yesHolderId: ownerId, noHolderId: a, qty: 3 });
-    await approveTtl(1);
+    await setTtl(2);
     const sell = await placeTestOrder(t.db, {
       marketId,
       ownerId,
@@ -248,10 +241,7 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
       cancelledOrderIds: [],
       burnedQty: 0,
       bookChanged: true,
-      // Nothing filled: no notice, and no SQL for one (#134).
-      notifiedUserIds: [],
     });
-    expect(await t.db.select().from(notifications)).toEqual([]);
     const first = await live(market.id);
     expect(
       first.map((o) => ({
@@ -276,49 +266,9 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
     expect(await run(market.id)).toMatchObject({ outcome: 'skipped', reason: 'already_completed' });
   });
 
-  it('excludes every new level withdrawn before a cycle commits, including an earlier unfilled bid', async () => {
-    await approveTtl(60);
-    await setting(flow.windowSeconds.key, 60);
-    await setting(flow.minQty.key, 3);
-    await setting(flow.biasBp.key, 8_000);
-    const marketId = await marked();
-    const [member] = await people();
-    // The maker places YES 10, then buys NO 3. The oversized YES level and
-    // the NO remainder both disappear in the protection savepoint.
-    expect(
-      await placeTestOrder(t.db, { marketId, ownerId: member, limitPriceCoin: 52, qty: 3 }),
-    ).toMatchObject({ kind: 'placed', order: { status: 'open', makerQuoteInsertTxid: null } });
-    const result = await run(marketId);
-    if (result.outcome !== 'ready') throw new Error(result.outcome);
-    expect(result.cancelledOrderIds).toHaveLength(2);
-    const maker = (await marketMakerAccountId(t.db))!;
-    const quotes = await t.db
-      .select()
-      .from(orders)
-      .where(and(eq(orders.marketId, marketId), eq(orders.userId, maker)))
-      .orderBy(orders.arrivalSeq);
-    const withdrawn = {
-      qty: 10,
-      status: 'cancelled',
-      makerQuoteUnposted: true,
-    };
-    expect(quotes).toMatchObject([
-      { ...withdrawn, outcome: 'YES', filledQty: 0 },
-      { ...withdrawn, outcome: 'NO', filledQty: 3 },
-    ]);
-    expect(quotes[0]!.makerQuoteInsertTxid).toMatch(/^\d+$/);
-    expect(quotes[1]!.makerQuoteInsertTxid).toBe(quotes[0]!.makerQuoteInsertTxid);
-    for (const row of quotes) expect(row.expiresAt).toBeInstanceOf(Date);
-    expect(await live(marketId)).toEqual([]);
-    const to = new Date(result.finishedAt.getTime() + 1);
-    expect(
-      await t.db.transaction((tx) => readBetaActivity(tx, result.startedAt, to)),
-    ).toMatchObject({ botPostedQty: '0', botFilledQty: '0' });
-  });
-
   it('excludes timed quotes expiring before the cycle commits', async () => {
-    await approveTtl(1);
-    const marketId = await marked();
+    const { id: marketId } = await opened();
+    await setTtl(2);
     await t.db.transaction(async (tx) => {
       await runMarketMakerCycle(tx, { marketId });
       await tx.execute(sql`SELECT pg_sleep_until(max(expires_at)) FROM orders`);
@@ -331,7 +281,7 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
   });
 
   it('an app writer cannot forge evidence or relabel a committed quote while cancelling it', async () => {
-    const marketId = await marked();
+    const { id: marketId } = await opened();
     await run(marketId);
     const [quote] = await live(marketId);
     const userId = (await marketMakerAccountId(t.db))!;
@@ -409,6 +359,16 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
         outcome: 'waiting',
         reason: `risk_settings_${kind}`,
         bookChanged: true,
+      });
+      const [last] = await t.db
+        .select({ detail: marketMakerRuns.detail })
+        .from(marketMakerRuns)
+        .where(eq(marketMakerRuns.outcome, 'waiting'));
+      expect(last?.detail).toMatchObject({
+        missingSettings:
+          kind === 'missing'
+            ? ['market_maker.reduce_at_bp']
+            : ['market_maker.reduce_at_bp', 'market_maker.halt_at_bp'],
       });
       expect(await live(market.id)).toEqual([]);
       expect(await runtime.readMarketMakerRuntime(t.db, market.id)).toMatchObject({
@@ -524,11 +484,11 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
     ).toHaveLength(1);
   });
 
-  it('stops the old ladder after an actual immediate fill and leaves a newer dirty generation', async () => {
+  it('skips only the levels that would match a member sell at once and fills nothing', async () => {
     const market = await opened();
     const [a, b] = await people();
     await mintTestPairs(t.db, { marketId: market.id, yesHolderId: a, noHolderId: b, qty: 1 });
-    await placeTestOrder(t.db, {
+    const sell = await placeTestOrder(t.db, {
       marketId: market.id,
       ownerId: a,
       outcome: 'YES',
@@ -536,44 +496,83 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
       limitPriceCoin: 1,
       qty: 1,
     });
-    const result = await run(market.id);
-    expect(result).toMatchObject({ outcome: 'ready', generation: 1n, nextGeneration: 2n });
-    if (result.outcome !== 'ready') throw new Error('expected cycle');
-    expect(result.orders).toHaveLength(1);
-    expect(result.orders[0]!.fills).toHaveLength(1);
-    // #134: the bot's buy filled A's resting sell — A's notice, with the same params a member's
-    // fill gives (no maker flag, AC 8), delivered in the cycle's transaction.
-    expect(result.notifiedUserIds).toEqual([a]);
-    // A's resting sell — mintTestPairs left A an IOC buy of its own, so the side picks it.
-    const [sell] = await t.db
-      .select()
-      .from(orders)
-      .where(and(eq(orders.userId, a), eq(orders.side, 'sell')));
-    expect(await t.db.select().from(notifications)).toEqual([
-      expect.objectContaining({
-        userId: a,
-        type: 'order_filled',
-        category: 'trade',
-        mergeKey: sell!.id,
-        eventCount: 1,
-        target: { kind: 'order', orderId: sell!.id },
-        params: {
-          marketTitle: market.title,
-          outcome: 'YES',
-          side: 'sell',
-          qty: '1',
-          amountCoin: '1',
-          fullyFilled: true,
-          orderQty: '1',
-          orderFilledQty: '1',
-        },
-      }),
-    ]);
-    expect((await live(market.id)).some((o) => o.outcome === 'NO')).toBe(false);
-    expect(await runtime.readMarketMakerRuntime(t.db, market.id)).toMatchObject({
-      generation: 2n,
-      completedGeneration: 1n,
+    if (sell.kind !== 'placed') throw new Error(sell.kind);
+    const fillsBefore = await t.db.select().from(fills);
+    expect(await run(market.id)).toMatchObject({
+      outcome: 'ready',
+      reason: 'post_only',
+      generation: 1n,
+      orders: [{ order: { outcome: 'NO', status: 'open' }, fills: [] }],
     });
+    expect((await live(market.id)).map((o) => o.outcome)).toEqual(['NO']);
+    expect(await t.db.select().from(fills)).toEqual(fillsBefore);
+    expect(await t.db.select().from(notifications)).toEqual([]);
+    const [row] = await t.db.select().from(orders).where(eq(orders.id, sell.order.id));
+    expect(row).toMatchObject({ status: 'open', filledQty: 0 });
+    expect(await t.db.select().from(marketMakerRuns)).toMatchObject([
+      {
+        reason: 'post_only',
+        detail: { placedOrders: 1, postOnly: [{ outcome: 'YES', priceCoin: 48, qty: 10 }] },
+      },
+    ]);
+    expect(await runtime.readMarketMakerRuntime(t.db, market.id)).toMatchObject({
+      generation: 1n,
+      completedGeneration: 1n,
+      state: 'ready',
+      reason: 'post_only',
+    });
+  });
+
+  it('skips a level a complementary bid would match, posts the deeper ones and retries once that bid is filled', async () => {
+    const { market } = await createOpenedMarket(t.db, {
+      liquiditySettings: { ...SETTINGS, b: 100 },
+    });
+    await run(market.id);
+    const ladder = (await live(market.id)).map(({ outcome, priceCoin, remainingQty }) => ({
+      outcome,
+      priceCoin,
+      qty: remainingQty,
+    }));
+    const yes = ladder.filter((o) => o.outcome === 'YES').sort((a, b) => b.priceCoin - a.priceCoin);
+    expect(yes.length).toBeGreaterThan(1);
+    // The same bot at the same price, with a member's NO bid at 100 − its best YES bid.
+    const { market: other } = await createOpenedMarket(t.db, {
+      liquiditySettings: { ...SETTINGS, b: 100 },
+    });
+    const [a, b] = await people();
+    const blocking = await placeTestOrder(t.db, {
+      marketId: other.id,
+      ownerId: a,
+      outcome: 'NO',
+      limitPriceCoin: 100 - yes[0]!.priceCoin,
+      qty: 1,
+    });
+    if (blocking.kind !== 'placed') throw new Error(blocking.kind);
+    expect(await run(other.id)).toMatchObject({ outcome: 'ready', reason: 'post_only' });
+    const posted = async () =>
+      (await live(other.id)).map(({ outcome, priceCoin, remainingQty }) => ({
+        outcome,
+        priceCoin,
+        qty: remainingQty,
+      }));
+    expect(await posted()).toEqual(ladder.filter((o) => o !== yes[0]));
+    expect(await t.db.select().from(fills)).toEqual([]);
+    // Nothing to retry while the bid stands: an unrelated quote changes no generation.
+    await placeTestOrder(t.db, { marketId: other.id, ownerId: b, limitPriceCoin: 1, qty: 1 });
+    expect(await runtime.readMarketMakerRuntime(t.db, other.id)).toMatchObject({ generation: 1n });
+    await placeTestOrder(t.db, {
+      marketId: other.id,
+      ownerId: b,
+      outcome: 'YES',
+      timeInForce: 'ioc',
+      limitPriceCoin: yes[0]!.priceCoin,
+      qty: 1,
+    });
+    expect(await runtime.readMarketMakerRuntime(t.db, other.id)).toMatchObject({ generation: 2n });
+    await waitUntilBatched(other.id);
+    expect(await run(other.id)).toMatchObject({ outcome: 'ready', reason: null });
+    expect(await posted()).toEqual(expect.arrayContaining(ladder));
+    expect(await posted()).toHaveLength(ladder.length);
   });
 
   it('the real human intake burns a newly completed MM pair before it commits', async () => {
@@ -665,44 +664,25 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
     expect(await live(market.id)).toHaveLength(2);
   });
 
-  it('prelocks shared people across markets before either cycle starts filling', async () => {
-    const m1 = await opened();
-    const m2 = await opened();
-    const [a, b] = await people();
-    for (const [market, yes, no] of [
-      [m1, a, b],
-      [m2, b, a],
-    ] as const) {
-      await mintTestPairs(t.db, { marketId: market.id, yesHolderId: yes, noHolderId: no, qty: 1 });
-      await placeTestOrder(t.db, {
-        marketId: market.id,
-        ownerId: yes,
-        outcome: 'YES',
-        side: 'sell',
-        limitPriceCoin: 1,
-        qty: 1,
-      });
-      await placeTestOrder(t.db, {
-        marketId: market.id,
-        ownerId: no,
-        outcome: 'NO',
-        side: 'sell',
-        limitPriceCoin: 1,
-        qty: 1,
-      });
-    }
-    const before = await ledgerSupply(t.db);
-    const results = await Promise.all([run(m1.id), run(m2.id)]);
-    expect(results.map((r) => r.outcome)).toEqual(['ready', 'ready']);
-    expect(await ledgerSupply(t.db)).toEqual(before);
-    for (const result of results) {
-      if (result.outcome !== 'ready') throw new Error('expected cycle');
-      expect(result.orders).toHaveLength(1);
-      expect(result.orders[0]!.fills).toHaveLength(1);
-    }
+  it('does not wait for a member whose balance another market holds', async () => {
+    const market = await opened();
+    const [a] = await people();
+    await placeTestOrder(t.db, {
+      marketId: market.id,
+      ownerId: a,
+      outcome: 'YES',
+      limitPriceCoin: 60,
+      qty: 1,
+    });
+    await t.db.transaction(async (tx) => {
+      const account = await findLedgerAccount(tx, { kind: 'user', userId: a });
+      await tx.select().from(balances).where(eq(balances.accountId, account!.id)).for('update');
+      expect(await run(market.id)).toMatchObject({ outcome: 'ready', reason: 'post_only' });
+    });
+    expect((await live(market.id)).map((o) => o.outcome)).toEqual(['YES']);
   });
 
-  it('keeps legacy OPEN markets without a runtime unchanged', async () => {
+  it('skips an open market whose bot was never funded', async () => {
     const market = await createMarket(t.db);
     expect(await run(market.id)).toEqual({
       outcome: 'skipped',

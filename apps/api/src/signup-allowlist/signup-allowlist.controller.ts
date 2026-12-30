@@ -1,22 +1,15 @@
-import { Body, Controller, Get, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, UseGuards } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
-  expectedAccountBodySchema,
   signupAllowlistAddBodySchema,
   signupAllowlistAddResultSchema,
-  signupAllowlistClearDecisionBodySchema,
-  signupAllowlistClearRequestBodySchema,
-  signupAllowlistClearWriteSchema,
+  signupAllowlistClearBodySchema,
   signupAllowlistRemoveBodySchema,
   signupAllowlistSchema,
-  uuidParamSchema,
-  type ExpectedAccountBody,
   type SignupAllowlist,
   type SignupAllowlistAddBody,
   type SignupAllowlistAddResult,
-  type SignupAllowlistClearDecisionBody,
-  type SignupAllowlistClearRequestBody,
-  type SignupAllowlistClearWrite,
+  type SignupAllowlistClearBody,
   type SignupAllowlistRemoveBody,
 } from '@buddha/shared';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -47,7 +40,7 @@ export class SignupAllowlistController {
   @ApiOperation({
     operationId: 'adminGetSignupAllowlist',
     summary:
-      'The signup allowlist: its entries (id and time added, never a number), how many open accounts verified a number off it, and the clear waiting for a decision',
+      'The signup allowlist: its entries (id and time added, never a number), and how many open accounts verified a number off it',
   })
   @ApiData(signupAllowlistSchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED')
@@ -76,7 +69,7 @@ export class SignupAllowlistController {
   @ApiOperation({
     operationId: 'adminRemoveSignupAllowlist',
     summary:
-      'Take one number off the signup allowlist with a reason (recorded); never its last entry, which only an approved clear removes',
+      'Take one number off the signup allowlist with a reason (recorded); never its last entry, which only a clear removes',
   })
   @ApiData(signupAllowlistSchema)
   // SIGNUP_ALLOWLIST_NOT_ALLOWED: `last_entry`. NOT_FOUND: the number is not on the list.
@@ -96,103 +89,27 @@ export class SignupAllowlistController {
     return this.allowlist.remove(admin.id, body);
   }
 
-  @Post('clear-requests')
+  @Post('clear')
   @HttpCode(200)
   @ApiOperation({
-    operationId: 'adminRequestSignupAllowlistClear',
+    operationId: 'adminClearSignupAllowlist',
     summary:
-      'Ask another admin to approve emptying the signup allowlist (public launch: everyone may then sign up), with a reason and the typed confirmation',
+      'Delete every entry of the signup allowlist the admin saw (public launch: everyone may then sign up), with a reason (recorded) and the typed confirmation',
   })
-  @ApiData(signupAllowlistClearWriteSchema)
-  // SIGNUP_ALLOWLIST_NOT_ALLOWED: `empty` or `clear_pending`. APPROVAL_NOT_ALLOWED: `no_decider`.
+  @ApiData(signupAllowlistSchema)
+  // SIGNUP_ALLOWLIST_NOT_ALLOWED: `empty`; `stale` when the list is not the one the body names.
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',
     'ONBOARDING_REQUIRED',
     'VALIDATION_ERROR',
     'SIGNUP_ALLOWLIST_NOT_ALLOWED',
-    'APPROVAL_NOT_ALLOWED',
   )
-  requestClear(
+  clear(
     @CurrentUser() admin: SessionUser,
-    @Body({ schema: signupAllowlistClearRequestBodySchema }) body: SignupAllowlistClearRequestBody,
-  ): Promise<SignupAllowlistClearWrite> {
+    @Body({ schema: signupAllowlistClearBodySchema }) body: SignupAllowlistClearBody,
+  ): Promise<SignupAllowlist> {
     assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.allowlist.requestClear(admin.id, body.reason);
-  }
-
-  @Post('clear-requests/:requestId/approve')
-  @HttpCode(200)
-  @ApiOperation({
-    operationId: 'adminApproveSignupAllowlistClear',
-    summary:
-      "Approve another admin's request and delete every entry of the signup allowlist in the same transaction",
-  })
-  @ApiData(signupAllowlistClearWriteSchema)
-  @ApiErrors(
-    'UNAUTHENTICATED',
-    'FORBIDDEN',
-    'ONBOARDING_REQUIRED',
-    'NOT_FOUND',
-    'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
-  )
-  approve(
-    @CurrentUser() admin: SessionUser,
-    @Param('requestId', { schema: uuidParamSchema }) requestId: string,
-    @Body({ schema: signupAllowlistClearDecisionBodySchema })
-    body: SignupAllowlistClearDecisionBody,
-  ): Promise<SignupAllowlistClearWrite> {
-    assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.allowlist.approveClear(admin.id, requestId, body.reason);
-  }
-
-  @Post('clear-requests/:requestId/reject')
-  @HttpCode(200)
-  @ApiOperation({
-    operationId: 'adminRejectSignupAllowlistClear',
-    summary: "Reject another admin's request to empty the signup allowlist, keeping every entry",
-  })
-  @ApiData(signupAllowlistClearWriteSchema)
-  @ApiErrors(
-    'UNAUTHENTICATED',
-    'FORBIDDEN',
-    'ONBOARDING_REQUIRED',
-    'NOT_FOUND',
-    'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
-  )
-  reject(
-    @CurrentUser() admin: SessionUser,
-    @Param('requestId', { schema: uuidParamSchema }) requestId: string,
-    @Body({ schema: signupAllowlistClearDecisionBodySchema })
-    body: SignupAllowlistClearDecisionBody,
-  ): Promise<SignupAllowlistClearWrite> {
-    assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.allowlist.rejectClear(admin.id, requestId, body.reason);
-  }
-
-  @Post('clear-requests/:requestId/retract')
-  @HttpCode(200)
-  @ApiOperation({
-    operationId: 'adminRetractSignupAllowlistClear',
-    summary: "Retract the acting admin's own request to empty the signup allowlist",
-  })
-  @ApiData(signupAllowlistClearWriteSchema)
-  @ApiErrors(
-    'UNAUTHENTICATED',
-    'FORBIDDEN',
-    'ONBOARDING_REQUIRED',
-    'NOT_FOUND',
-    'VALIDATION_ERROR',
-    'APPROVAL_NOT_ALLOWED',
-  )
-  retract(
-    @CurrentUser() admin: SessionUser,
-    @Param('requestId', { schema: uuidParamSchema }) requestId: string,
-    @Body({ schema: expectedAccountBodySchema }) body: ExpectedAccountBody,
-  ): Promise<SignupAllowlistClearWrite> {
-    assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.allowlist.retractClear(admin.id, requestId);
+    return this.allowlist.clear(admin.id, body);
   }
 }

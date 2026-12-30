@@ -23,11 +23,11 @@ import { SESSION_SECURITY_SCHEME } from '../openapi/document.js';
 import { MarketDisputeService } from './market-dispute.service.js';
 
 /**
- * 판정 이의의 기각·수용 (#175, ADR-0104; ADR-0093 decision 1 #173 items 2·7): one admin who did not
- * register the dispute's judgement version — its approver may — dismisses a pending dispute
- * (nothing to change) or accepts it (a correction: the market keeps waiting for one, registered
- * and approved through the judgement routes, #176), with a reason the submitter reads. One
- * admin's act, not an approval request: a dismissal is final, and an acceptance is undone only
+ * 판정 이의의 기각·수용 (#175, ADR-0104; ADR-0093 decision 1 #173 items 2·7): one admin with
+ * no conflict on the market — the version's registrant and approver may — dismisses a pending
+ * dispute (nothing to change) or accepts it (a correction: the market keeps waiting for one,
+ * registered and approved through the judgement routes, #176), with a reason the submitter reads.
+ * One admin's act, not an approval request: a dismissal is final, and an acceptance is undone only
  * when the correction registered for it is rejected or retracted (back to pending, owner answer
  * 2026-11-02).
  * A dismissal that leaves nothing holding a market past its 이의 기한 has the worker confirm it
@@ -50,16 +50,16 @@ export class AdminMarketDisputesController {
   @ApiOperation({
     operationId: 'adminDismissMarketDispute',
     summary:
-      'Dismiss a pending judgement dispute (기각) by an admin who did not register its judgement ' +
-      'version, with a reason the submitter reads; once no dispute holds the market and its ' +
+      'Dismiss a pending judgement dispute (기각) by an admin with no interest in the market, ' +
+      'with a reason the submitter reads; once no dispute holds the market and its ' +
       'dispute deadline has passed, the worker confirms the result within seconds',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names `reason` (1–500 characters) from the body. NOT_FOUND: no dispute of
   // that market by that id. FORBIDDEN also for an admin whose role was revoked while this waited
   // on the admin-roles lock. DISPUTE_NOT_ALLOWED's `details.reason`: `retracted` or `decided` for a
-  // dispute no longer pending, then `registrant` for the admin who registered its version and
-  // `own` for the admin who submitted it (given the role after disputing).
+  // dispute no longer pending, then `own` for the admin who submitted it (given the role after
+  // disputing).
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',
@@ -84,15 +84,15 @@ export class AdminMarketDisputesController {
   @ApiOperation({
     operationId: 'adminAcceptMarketDispute',
     summary:
-      'Accept a pending judgement dispute (수용) by an admin who did not register its judgement ' +
-      'version, with a reason the submitter reads: accepting is a correction, and the market ' +
+      'Accept a pending judgement dispute (수용) by an admin with no interest in the market, ' +
+      'with a reason the submitter reads: accepting is a correction, and the market ' +
       'stays provisional — the accepted dispute holding it — until a correction is registered ' +
-      'and approved; if another admin rejects that correction or its registrant retracts it, ' +
+      'and approved; if that correction is rejected or its registrant retracts it, ' +
       'the dispute goes back to pending',
   })
   @ApiData(adminMarketSchema)
   // As on dismiss: VALIDATION_ERROR `reason`; NOT_FOUND; FORBIDDEN for a revoked role;
-  // DISPUTE_NOT_ALLOWED `retracted`, `decided`, then `registrant` and `own`.
+  // DISPUTE_NOT_ALLOWED `retracted` or `decided`, then `own`.
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',

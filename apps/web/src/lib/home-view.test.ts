@@ -60,8 +60,7 @@ describe('filterQuery', () => {
 
   it('carries only what differs from the defaults, and never a status or a search term', () => {
     // The home has no status filter (ADR-0061 decision 1, item 13) and no search (item 14: the
-    // search is its own screen, ADR-0066); the old `status` and `q` keys are gone — this PR took
-    // the term off the home, so the expectation that carried it is gone with it.
+    // search is its own screen, ADR-0066).
     expect(filterQuery({ sort: 'newest' })).toEqual({ sort: 'newest' });
     expect(filterQuery({ sort: 'recommended' })).toEqual({});
     expect(filterQuery({ ...DEFAULT_MARKET_FILTERS, category: 'jobs' })).toEqual({
@@ -230,8 +229,8 @@ describe('scheduledSectionFilters (#456)', () => {
 
 describe('listEmptyMessage', () => {
   it('says nothing is open on an empty public list, and never that a search found nothing', () => {
-    // The home does not search any more (ADR-0066): 'no results' is the search screen's own
-    // (copy.marketsSearchEmpty) — the expectation for a home search is gone with the home's `q`.
+    // The home does not search (ADR-0066): 'no results' is the search screen's own
+    // (copy.marketsSearchEmpty).
     expect(listEmptyMessage(DEFAULT_MARKET_FILTERS)).toBe(copy.marketsEmpty);
     expect(listEmptyMessage({ sort: 'closing', category: 'jobs' })).toBe(copy.marketsEmpty);
     expect(listEmptyMessage({ sort: 'newest' })).not.toBe(copy.marketsSearchEmpty);
@@ -251,7 +250,7 @@ describe('listEmptyMessage', () => {
 
   it('ends the 관심 시장 view’s on MY’s own hint, word for word (owner decision 2026-10-16)', () => {
     const hint = '시장 카드의 별이나 시장 상세의 관심 등록을 누르면 여기에 모입니다.';
-    // The status is named by the 거래 중 label since #174 (ADR-0093 decision 1 item 12).
+    // The status is named by the 거래 중 label (ADR-0093 decision 1 item 12).
     expect(copy.watchlistViewEmpty).toBe(`거래 중인 관심 시장이 없습니다. ${hint}`);
     expect(copy.watchlistEmpty).toBe(`아직 관심 시장이 없습니다. ${hint}`);
   });
@@ -313,7 +312,7 @@ describe('sidebarLinks', () => {
 
   it('carries the sort into every row', () => {
     // The sidebar refines the list the visitor is already looking at; only the category changes.
-    // The home has no search term to carry any more (ADR-0066).
+    // The home has no search term to carry (ADR-0066).
     const filters: MarketFilters = { sort: 'closing', category: 'economy' };
     for (const link of sidebarLinks(TREE, filters)) {
       expect(link.query).toMatchObject({ sort: 'closing' });

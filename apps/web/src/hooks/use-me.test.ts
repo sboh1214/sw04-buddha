@@ -292,10 +292,10 @@ describe('storeMe', () => {
   });
 
   it('takes only its own field, so an older answer of the other profile write cannot undo it', async () => {
-    // THE HAZARD (Codex on #209): a nickname save and a time-zone save overlap. The time-zone
-    // answer read the profile before the nickname's UPDATE committed, so it carries the old
-    // nickname; it lands after the nickname answer. Taking its whole profile would put the old
-    // nickname back while the database holds the new one.
+    // THE HAZARD: a nickname save and a time-zone save overlap. The time-zone answer read the
+    // profile before the nickname's UPDATE committed, so it carries the old nickname; it lands
+    // after the nickname answer. Taking its whole profile would put the old nickname back while the
+    // database holds the new one.
     const queryClient = getQueryClient();
     const me = meObserver(queryClient, () => Promise.resolve(following));
     try {
@@ -538,8 +538,8 @@ describe('the profile mutations', () => {
   });
 
   it('asks for the session again when the nickname PATCH is refused for another account (#58)', async () => {
-    // PATCH /me names the account since #58 (`expectedAccountId`): its 403 is the same sign of a
-    // switch as the time zone's. A refused nickname (the rules, the interval) is not.
+    // PATCH /me names the account (`expectedAccountId`, #58): its 403 is the same sign of a switch
+    // as the time zone's. A refused nickname (the rules, the interval) is not.
     const queryClient = getQueryClient();
     const session = sessionRefetches();
     const me = meObserver(queryClient, () => Promise.resolve(following));
@@ -994,8 +994,8 @@ describe('the profile image (#141)', () => {
 
 /**
  * The faces of the member a card, a post or a comment the tab holds carries, after the member's
- * profile image changed (Codex review on PR #225, ADR-0079 7-21): every one of them shows the new
- * address — or none, once deleted — at once, the rest of each entry as it was.
+ * profile image changed (ADR-0079 7-21): every one of them shows the new address — or none, once
+ * deleted — at once, the rest of each entry as it was.
  */
 describe('the member’s faces the tab holds, after a profile image change (#141, ADR-0079 7-21)', () => {
   const OWN = following.profile.publicId;
@@ -1799,7 +1799,7 @@ describe('the member’s faces the tab holds, after a profile image change (#141
     ['‘답글 더 보기’ brings the 대댓글 placed before it into its place', 'reply'],
     ['더 보기 brings the 댓글 placed before it into its place', 'comment'],
   ] as const) {
-    it(`keeps the image noted on the one still placed when an entry placed before it leaves — ${how}, which shifts it in \`placed\` and the query client's structural sharing copies it — so a change \`['me']\` reads after it reaches it, and every read of the pages keeps it (Codex 4368092473, ADR-0079 7-23)`, async () => {
+    it(`keeps the image noted on the one still placed when an entry placed before it leaves — ${how}, which shifts it in \`placed\` and the query client's structural sharing copies it — so a change \`['me']\` reads after it reaches it, and every read of the pages keeps it (ADR-0079 7-23)`, async () => {
       const queryClient = getQueryClient();
       const meWith = (imageUrl: string | null) =>
         queryClient.setQueryData(ME_QUERY_KEY, {
@@ -1922,7 +1922,7 @@ describe('the member’s faces the tab holds, after a profile image change (#141
     });
   }
 
-  it("cancels a 더 보기 on its way as `['me']` puts its image on them — the 더 보기 brings the pages held as it left, with the image they carried then — and leaves it to press again; a read of every page on its way is let land, as it takes them from what is held (the review of Codex 4368092473, ADR-0079 7-23)", async () => {
+  it("cancels a 더 보기 on its way as `['me']` puts its image on them — the 더 보기 brings the pages held as it left, with the image they carried then — and leaves it to press again; a read of every page on its way is let land, as it takes them from what is held (ADR-0079 7-23)", async () => {
     const queryClient = getQueryClient();
     const meWith = (imageUrl: string | null) =>
       queryClient.setQueryData(ME_QUERY_KEY, {

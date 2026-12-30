@@ -1,17 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import {
-  BOT_ORDER_RENEW_SECONDS_SETTING,
-  CONTRACT_TERMS,
   MARKET_MAKER_PLAN_SETTINGS,
-  MARKET_MAKER_TIMING_SETTINGS,
-  RECALC_BATCH_MS_SETTING,
   ORDER_ACCEPTING_SETTING,
-  ORDER_FILLED_NOTIFICATION,
   RELEASE_SETTINGS,
   isOrderIntakeOpen,
   reconcileBotQuotes,
-  runsM15Rules,
-  supplyCapsOf,
   type Outcome,
   type ReleaseSettingsRegistry,
 } from '@buddha/shared';
@@ -19,7 +12,6 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { lockOrderHolders } from './contracts.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
-import { readMarketMakerConfig } from './market-liquidity.js';
 import { lossBudgetRoom } from './market-maker-loss-budget.js';
 import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
 import {
@@ -27,15 +19,14 @@ import {
   currentReservation,
   storeMarketMakerReservation,
 } from './market-maker-reservation.js';
-import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { readMarketMakerRiskSnapshot, readMarketMakerRiskWithConfig } from './market-maker-risk.js';
 import {
-  normalRecalcMs,
+  POST_ONLY_REASON,
   readMarketMakerRuntime,
   recordMarketMakerRun,
   type MarketMakerRuntimeRow,
 } from './market-maker-runtime.js';
-import { readBotOrderTtlSeconds, readQuoteStagePolicy } from './market-maker-settings.js';
-import { createNotifications, notifiedUserIds } from './notifications.js';
+import { marketMakerPlanInput, readMarketMakerSettings } from './market-maker-settings.js';
 import { cancelOrder, expireDueBotOrders } from './order-cancel.js';
 import {
   placeOrder,
@@ -50,11 +41,9 @@ import { clockTimestamp, lockMarket } from './tx-helpers.js';
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /**
- * #425. A setting's updated_at strictly advances per key (0020). #426:
- * omit unapproved timing settings, just like absent keys. Withdrawal
- * removes a previously approved entry. Comparing timestamps matters: a write can
- * commit after our read with a timestamp before this run's finished_at,
- * or even before a different key's timestamp. Keep only a digest, never
+ * #425. A setting's updated_at strictly advances per key (`release_settings_change_recorded`).
+ * Comparing timestamps matters: a write can commit after our read with a timestamp before this
+ * run's finished_at, or even before a different key's timestamp. Keep only a digest, never
  * any setting value or admin identity. No query round trip for the cycle.
  */
 const planStamp = sql<
@@ -63,30 +52,16 @@ const planStamp = sql<
   FROM release_settings WHERE key IN (${sql.join(
     MARKET_MAKER_PLAN_SETTINGS.map(({ key }) => sql`${key}`),
     sql`,`,
-  )}) AND (status='approved' OR key NOT IN (${sql.join(
-    MARKET_MAKER_TIMING_SETTINGS.map(({ key }) => sql`${key}`),
-    sql`,`,
-  )})))`;
-
-// Renewal without batching also needs to see a change hidden by a run's
-// finish timestamp. The renewal cadence itself is not an input to the plan.
-const monitoredPlanStamp = sql<string | null>`CASE WHEN EXISTS (
-  SELECT 1 FROM release_settings WHERE status='approved'
-    AND key IN (${RECALC_BATCH_MS_SETTING.key}, ${BOT_ORDER_RENEW_SECONDS_SETTING.key})
-) AND EXISTS (
-  SELECT 1 FROM market_liquidity_versions v WHERE v.market_id=markets.id
-    AND v.version=markets.current_liquidity_version AND v.m15_rules
-) THEN ${planStamp} END`;
+  )}))`;
 
 /** #425. Compare the observed settings both in the scan of markets joined
  * to market_maker_runtime and again after locking. Matching the completed
  * generation avoids a second ready run in the same millisecond masking
- * the current one. A pending batch without a reliable stamp wakes immediately.
- * Withdrawing the last timing setting also invalidates the old stamp. */
+ * the current one. A pending batch without a reliable stamp wakes immediately. */
 export function makerPlanChangedSql() {
   const r = marketMakerRuntime;
   return sql<boolean>`EXISTS (
-    SELECT 1 FROM (SELECT ${monitoredPlanStamp} AS stamp) current_plan
+    SELECT 1 FROM (SELECT ${planStamp} AS stamp) current_plan
     LEFT JOIN market_maker_runs prior ON prior.market_id=${r.marketId}
       AND prior.finished_at=${r.lastAttemptAt}
       AND prior.control_generation=${r.controlGeneration}
@@ -176,42 +151,11 @@ export type MarketMakerCycleResult =
       cancelledOrderIds: string[];
       burnedQty: number;
       bookChanged: boolean;
-      nextGeneration: bigint | null;
-      /**
-       * The members a placement's fill notified (#134, ADR-0158: a bot order filling a member's
-       * resting order, `order_filled`; #146, ADR-0183: the price alerts of a placement that changed
-       * the price, `market_price_moved` to the market's opted-in watchers): publish
-       * `user:notification` to them after COMMIT. Ids for the publisher only — a job's stored
-       * result carries counts, never ids, and its count is `fillNotified`, not this list's length.
-       */
-      notifiedUserIds: string[];
-      /**
-       * How many members its `order_filled` notices reached (#134's meaning of the worker's
-       * `notifiedMembers`): the resting owners only, once each — a count with the price alerts'
-       * watchers in it would tell how many turned the market's switch on, which no surface shows,
-       * a job result an operator reads included (ADR-0183 결정 8; ADR-0064 결과 3, ADR-0159 — as
-       * `CloseMarketAtCloseResult.expiryNotified`). Those with 거래 off are not in it (#56): nothing
-       * reached them, even when a price alert did.
-       */
-      fillNotified: number;
     });
 
 /** One bounded pass. Caller commits before enqueue/publish, or rolls back before error recording.
- * All potentially encountered people are prelocked once before the first cancellation or fill:
- * several placements must not acquire new shared balances after an earlier placement wrote one.
- * No runtime is created for old OPEN markets. Price follows actual holdings, never last trade.
- * Every exit through `finish()` delivers the placements' notices last (#134, ADR-0158: one
- * `createNotifications` after the run record; none filled, no SQL): their fill notices and the
- * price alerts of a placement that changed the price (#146, ADR-0183: `placeOrder` appends them to
- * its `notifications`, so `finish()` passes them unfiltered). It names everyone they reached, for
- * the signal, and counts only whom the fill notices reached, for the job's result (`fillNotified`,
- * ADR-0183 결정 8).
- *
- * One filling placement per transaction (#146's invariant, price-notifications.test.ts pins it):
- * the cycle returns right after the first placement that filled (`if (result.fills.length > 0)
- * return await finish(…)` below), so `placeOrder`'s per-intake price evaluation runs at most once
- * here. Were the cycle ever to keep placing after a fill, `finish()` would have to keep only the
- * last `market_price_moved` input per member, or a member could be told twice in one run.
+ * Price follows actual holdings, never last trade. The bot only rests (Post-only), so a placement
+ * fills nothing: it moves no price, notifies no one and needs no member's balance.
  */
 export async function runMarketMakerCycle(
   tx: Tx,
@@ -255,7 +199,9 @@ export async function runMarketMakerCycle(
     let burnedQty = 0;
     let checkedBudget: bigint | null = null;
     let initialReservation: bigint | null = null;
-    let configVersion = runtime.lastConfigVersion;
+    let configVersion: number | null = null;
+    let missingSettings: readonly string[] = [];
+    const skippedLevels: { outcome: Outcome; priceCoin: number; qty: number }[] = [];
     // Every exit awaits this promise inside the try: a failed run-record INSERT must retain
     // the captured context for rollback/error recording and the worker's final-attempt stop.
     const finish = async (
@@ -284,25 +230,14 @@ export async function runMarketMakerCycle(
           ...(outcome === 'waiting' && (runtime.normalDueAt || retryRunId)
             ? { normalBatch: true }
             : {}),
+          ...(missingSettings.length ? { missingSettings } : {}),
+          ...(skippedLevels.length ? { postOnly: skippedLevels } : {}),
           placedOrders: placed.length,
           cancelledOrders: cancelledOrderIds.length,
           burnedQty,
         },
       });
       if (!recorded) throw new Error('Allocated runtime disappeared');
-      // #134: the members whose resting orders the placements filled, and #146's price alerts of a
-      // placement that changed the price, last in the transaction.
-      const notified = await createNotifications(
-        tx,
-        placed.flatMap((result) => result.notifications),
-      );
-      // The outcomes answer in the inputs' order (`createNotifications`), so each one's type is the
-      // same flattening's at its index. Picked by type rather than by position: the flattening is
-      // per placement, its fill notices then its price alerts (ADR-0183 결정 8: no watchers counted).
-      const types = placed.flatMap((result) => result.notifications.map((input) => input.type));
-      const fillNotices = notified.filter(
-        (_, index) => types[index] === ORDER_FILLED_NOTIFICATION.type,
-      );
       return {
         ...context,
         runId: recorded.run.id,
@@ -313,36 +248,34 @@ export async function runMarketMakerCycle(
         cancelledOrderIds,
         burnedQty,
         bookChanged: expired || cancelledOrderIds.length > 0 || placed.some(placeOrderChangedBook),
-        nextGeneration:
-          recorded.runtime.generation > context.generation ? recorded.runtime.generation : null,
-        notifiedUserIds: notifiedUserIds(notified),
-        fillNotified: notifiedUserIds(fillNotices).length,
       };
     };
     const [locked] = await tx
-      .select({ market: markets, stamp: monitoredPlanStamp })
+      .select({ market: markets, stamp: planStamp })
       .from(markets)
       .where(eq(markets.id, marketId))
       .for('update');
     if (!locked) throw new Error('Allocated market disappeared');
     const { market } = locked;
     if (locked.stamp) context.planStamp = locked.stamp;
+    configVersion = market.currentLiquidityVersion;
     if (market.status !== 'open' && market.status !== 'paused')
       return await finish('waiting', 'not_trading');
     if ((await ledgerHeldMarketIds(tx, [marketId])).has(marketId))
       return await finish('waiting', 'ledger_hold');
     if (market.closeAt.getTime() <= context.startedAt.getTime())
       return await finish('waiting', 'close_passed');
+    const read = await readMarketMakerSettings(tx, registry);
     if (
       runtime.desiredEnabled &&
       market.status === 'open' &&
       runtime.normalDueAt &&
       runtime.normalDueAt > context.startedAt
     ) {
-      const windowMs = await normalRecalcMs(tx, marketId, registry);
+      const windowMs = read.kind === 'ready' ? read.settings.recalcBatchMs : 0;
       const now = await clockTimestamp(tx);
       const delayMs = runtime.normalDueAt.getTime() - now.getTime();
-      if (windowMs !== null && delayMs > 0 && delayMs <= windowMs && market.closeAt > now)
+      if (delayMs > 0 && delayMs <= windowMs && market.closeAt > now)
         return {
           outcome: 'skipped',
           marketId,
@@ -353,23 +286,15 @@ export async function runMarketMakerCycle(
         };
     }
     let book = await readLiveBook(tx, marketId);
-    let snapshot = await readMarketMakerRiskSnapshot(tx, marketId, book);
+    const { config, ...first } = await readMarketMakerRiskWithConfig(tx, marketId, book);
+    let { snapshot } = first;
     if (snapshot.kind === 'inconsistent')
       throw new Error(`MM assets inconsistent: ${snapshot.reason}`);
     if (snapshot.kind !== 'ready') return await finish('waiting', snapshot.reason);
+    if (!config) throw new Error('A funded market has no liquidity version');
     const ownerId = snapshot.ownerId;
-    const config = await readMarketMakerConfig(tx, marketId);
-    if (!config) return await finish('waiting', 'missing_config');
-    configVersion = config.version;
-    const m15Rules = runsM15Rules(config);
-    const supplyCaps = supplyCapsOf(config);
-    const { stage: stages, usePlannedRisk } = await readQuoteStagePolicy(
-      tx,
-      registry,
-      m15Rules && supplyCaps !== null,
-    );
     const accepting = await getReleaseSetting(tx, registry, ORDER_ACCEPTING_SETTING);
-    await lockOrderHolders(tx, marketId, [ownerId, ...book.map((o) => o.owner.id)]);
+    await lockOrderHolders(tx, marketId, [ownerId]);
     const at = await clockTimestamp(tx);
     if (market.closeAt.getTime() <= at.getTime()) return await finish('waiting', 'close_passed');
     initialReservation = currentReservation(snapshot);
@@ -390,55 +315,32 @@ export async function runMarketMakerCycle(
         else cancelledOrderIds.push(orderId);
       }
     };
-    if (!runtime.desiredEnabled || market.status === 'paused' || stages.kind !== 'ready') {
-      await cancel(snapshot.liveOrders.map((o) => o.id));
-      return await finish(
-        'waiting',
-        !runtime.desiredEnabled
-          ? 'stopped'
-          : market.status === 'paused'
-            ? 'paused'
-            : stages.kind === 'unavailable' && stages.reason === 'undecided'
-              ? 'risk_settings_missing'
-              : 'risk_settings_invalid',
+    const live = snapshot.liveOrders.map((order) => order.id);
+    const withdraw = async (reason: string) => {
+      await cancel(live);
+      return finish('waiting', reason);
+    };
+    if (!runtime.desiredEnabled) return await withdraw('stopped');
+    if (market.status === 'paused') return await withdraw('paused');
+    if (read.kind !== 'ready') {
+      missingSettings = read.keys;
+      return await withdraw(
+        read.reason === 'undecided' ? 'risk_settings_missing' : 'risk_settings_invalid',
       );
     }
+    const { settings } = read;
     // The intake switch preserves resting orders by its existing policy. It forbids new posts;
     // it is not an implicit bot-stop command or a reason to pull the old book.
     if (!isOrderIntakeOpen(accepting)) return await finish('waiting', 'intake_closed');
-    const botOrderTtlSeconds = runsM15Rules(config)
-      ? await readBotOrderTtlSeconds(tx, registry)
-      : null;
-    // On first activation, replace untimed quotes even when their price and size are unchanged.
-    // Never extend a deadline by turning the setting off.
-    if (botOrderTtlSeconds !== null) {
-      await cancel(
-        book.filter((o) => o.owner.id === ownerId && o.expiresAt === undefined).map((o) => o.id),
-      );
-    }
     snapshot = await readMarketMakerRiskSnapshot(tx, marketId);
     if (snapshot.kind !== 'ready') throw new Error('MM assets changed under its market lock');
-    // The one plan of the cycle (#410, ADR-0232): an M15 rule applies only to a market whose
-    // liquidity version carries the M15 운영 규칙 표시 — the version's supply caps (#411, ADR-0235).
+    // The one plan of the cycle (#410, ADR-0232).
     const { target, reservation, constrained, lossBudget } = await admitMarketMakerPlan(
       tx,
       registry,
       snapshot,
       initialReservation,
-      {
-        settings: config,
-        book: snapshot.book,
-        liveOrders: snapshot.liveOrders,
-        limits: { ...snapshot.limits, ...stages.settings },
-        terms: CONTRACT_TERMS,
-        m15Rules,
-        ...(snapshot.trialRemainingQty !== undefined
-          ? { trialRemainingQty: snapshot.trialRemainingQty }
-          : {}),
-        decreaseOnly: snapshot.decreaseOnly === true,
-        supplyCaps,
-        usePlannedRisk,
-      },
+      marketMakerPlanInput(config, snapshot, settings),
     );
     checkedBudget = lossBudget;
     // Another market's increase may have kept us waiting past the close
@@ -475,33 +377,41 @@ export async function runMarketMakerCycle(
           qty: order.qty,
           budgetCoin: null,
         },
-        { registry, botOrderTtlSeconds, reservation },
+        {
+          registry,
+          cycle: {
+            ttlSeconds: settings.ttlSeconds,
+            reservation,
+            generation: context.generation,
+          },
+        },
       );
       if (result.kind === 'bot_risk_rejected') {
         refused.add(order.outcome);
         continue;
       }
-      if (result.kind === 'closed')
-        return await finish(
-          'waiting',
-          result.why === 'intake' ? 'intake_closed' : 'price_protection',
-        );
+      // A member's quote stands at or past this level. The deeper ones still go on, and
+      // `retrySkippedQuotes` plans again once that quote is gone.
+      if (result.kind === 'bot_post_only_rejected') {
+        skippedLevels.push({ outcome: order.outcome, priceCoin: order.priceCoin, qty: order.qty });
+        continue;
+      }
+      if (result.kind === 'closed') return await finish('waiting', 'intake_closed');
       if (result.kind !== 'placed')
         throw new Error(`New MM order was not recorded: ${result.kind}`);
+      if (result.fills.length > 0) throw new Error('A Post-only MM order was filled at intake');
       placed.push(result);
       cancelledOrderIds.push(...result.cancelledBotOrderIds);
       if (result.order.status === 'rejected') {
         refused.add(order.outcome);
         continue;
       }
-      // One immediate fill changes d and can burn pairs. Never publish the old ladder's later
-      // levels from the pre-fill inventory. The intake marked a newer durable generation.
-      if (result.fills.length > 0) return await finish('ready', null);
     }
     if (refused.size > 0) return await finish('waiting', 'admission_refused');
     // Another market can release room without a fill on this one. Keep
     // this generation outstanding for the next regular worker scan.
     if (constrained) return await finish('waiting', constrained);
+    if (skippedLevels.length) return await finish('ready', POST_ONLY_REASON);
     return await finish(
       'ready',
       target.yesBids.length + target.noBids.length === 0 ? 'no_quotes' : null,

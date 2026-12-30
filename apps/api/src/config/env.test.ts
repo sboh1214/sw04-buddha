@@ -176,8 +176,7 @@ describe('AUTH_COOKIE_DOMAIN', () => {
   });
 
   it('takes the registrable domain two hosts of one deployment share', () => {
-    // The auth host must be UNDER it — this pairing used to be written against the defaulted
-    // `http://localhost:3000`, which is a cookie no browser would ever send back.
+    // The auth host must be UNDER it: another pairing is a cookie no browser would ever send back.
     expect(
       envSchema.parse({
         ...base,
@@ -274,18 +273,6 @@ describe('payments (ADR-0042)', () => {
         expect(result.error.issues.map((issue) => issue.path)).toEqual([['PAYMENT_PROVIDER']]);
       }
     }
-  });
-
-  it('ignores the SmartroPay keys an .env rendered before ADR-0049 still carries', () => {
-    const parsed = envSchema.parse({
-      ...base,
-      SMARTRO_MODE: 'STG',
-      SMARTRO_MID: 't_2409001m',
-      SMARTRO_MERCHANT_KEY: 'k'.repeat(64),
-      SMARTRO_CANCEL_PASSWORD: 'cancel-pw',
-    });
-    expect(parsed.PAYMENT_PROVIDER).toBe('mock');
-    expect(parsed).not.toHaveProperty('SMARTRO_MID');
   });
 });
 

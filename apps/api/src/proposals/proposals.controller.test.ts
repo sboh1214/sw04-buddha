@@ -21,6 +21,8 @@ import {
   createProposal,
   createUser,
   createWriteLimitEvent,
+  TEST_PRICE_PROTECTION_TICKS,
+  setSupplyCapStandards,
 } from '@buddha/db/test';
 import {
   PROPOSAL_BACKGROUND_MAX,
@@ -303,7 +305,6 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/proposals (integration)', () => {
     // ADR-0069 decision 4 #77 자격 «계정 제한과 작성 제한 중에는 낼 수 없다» — the real restrictions, as
     // ProposalRestrictions asks them (ADR-0085 결과 5).
     const { user: operator } = await createUser(t.db, { role: 'admin' });
-    const { user: approver } = await createUser(t.db, { role: 'admin' });
     const own = await createProposal(t.db, { userId: user.id, phoneHash });
     const ends = new Date(Date.now() + 3 * DAY_MS);
     await createModerationAction(t.db, {
@@ -324,7 +325,6 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/proposals (integration)', () => {
       type: 'account_restriction',
       userId: user.id,
       createdBy: operator.id,
-      approvedBy: approver.id,
       endsAt: null,
     });
     const underBoth = await propose(form());
@@ -345,7 +345,6 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/proposals (integration)', () => {
       type: 'account_restriction',
       userId: other.id,
       createdBy: operator.id,
-      approvedBy: approver.id,
       endsAt: accountEnds,
     });
     expect(errorOf(await propose(form({}, other), other))).toMatchObject({
@@ -673,7 +672,12 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/proposals (integration)', () => {
 
   it('shows the proposer the reason and the market once public — never an operator or the internal memo', async () => {
     const admin = (await createUser(t.db, { role: 'admin' })).user;
-    const draft = await createMarket(t.db, { createdBy: admin.id, status: 'draft' });
+    const draft = await createMarket(t.db, {
+      createdBy: admin.id,
+      status: 'draft',
+      priceProtectionTicks: TEST_PRICE_PROTECTION_TICKS,
+    });
+    await setSupplyCapStandards(t.db, { adminId: admin.id, increase: 20, decrease: 100 });
     // Explicit fixture settings, not launch defaults: the later scheduled → open move pins this
     // version while the assertions continue to exercise the proposal's publication boundary.
     const liquidity = await t.db.transaction((tx) =>
@@ -686,7 +690,6 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/proposals (integration)', () => {
           budgetCoin: 10_000n,
           maxLossCoin: 5_000n,
           b: 100,
-          levels: 3,
           quantity: 10,
           safetyTicks: 1,
         },
@@ -746,8 +749,9 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/proposals (integration)', () => {
         .update(schema.markets)
         .set({
           status,
-          openAt: status === 'open' ? new Date() : null,
-          ...(status === 'open' ? { openedLiquidityVersion: liquidity.version } : {}),
+          ...(status === 'open'
+            ? { openAt: new Date(), ruleVersion: 1, openedLiquidityVersion: liquidity.version }
+            : {}),
         })
         .where(eq(schema.markets.id, draft.id));
     // In review it is the admin's alone still, as a draft is (ADR-0093 decision 1 item 12).

@@ -5,7 +5,6 @@ import { expectNoExcludedText } from './acceptance';
 import {
   closeMarket,
   createOpenMarket,
-  detailCopyTestId,
   expect,
   freshEmail,
   freshTag,
@@ -37,8 +36,8 @@ import {
  * exclusions on the profile against MY are the API's (authored.controller.test.ts,
  * private-data.test.ts). A restricted member's items staying listed is the API's too, the lists
  * reading no sanction: restrictions.controller.test.ts for a writing restriction (#185, ADR-0082),
- * #139 for an account restriction. Withdrawn accounts are tested nowhere yet: that state does not
- * exist, and #140 adds the withdrawn account's 404 (ADR-0080 결과 5).
+ * account-restrictions.spec.ts for an account restriction (#139). A withdrawn account's profile is
+ * a 404 (#140): account-closure.spec.ts.
  */
 
 /**
@@ -248,9 +247,7 @@ test.describe('작성자별 글·댓글', () => {
       .click();
     await expect(page).toHaveURL(`/markets/${ended.slug}`);
     await expect(page.getByRole('heading', { level: 2, name: ended.title })).toBeVisible();
-    await expect(page.getByTestId(detailCopyTestId(page, 'market-rules'))).toContainText(
-      ended.yesCondition,
-    );
+    await expect(page.getByTestId('market-rules')).toContainText(ended.yesCondition);
 
     // --- the own public profile: the same items on the same two tabs, which the counts count.
     await page.goto(profileUrl);
@@ -547,10 +544,9 @@ test.describe('작성자별 글·댓글', () => {
       await commentThroughApi(page.request, olderPost, null, `댓글 3 ${tag}`),
     ];
 
-    // Nothing hides an item before #50, so MY's own answers are changed in the browser: of each
-    // list, one item hidden with a reason — a report reason and, for the post, the operator's
-    // explanation (owner decision 2026-10-22) — one hidden without (as every hiding is until #50
-    // records one), one not hidden. The rows stay published in the database, so the 삭제 below
+    // MY's own answers are changed in the browser: of each list, one item hidden with a reason — a
+    // report reason and, for the post, the operator's explanation (owner decision 2026-10-22) —
+    // one hidden without, one not hidden. The rows stay published in the database, so the 삭제 below
     // goes through the real delete routes and the lists read after it are the server's.
     const note = '같은 링크를 반복해 올렸습니다.';
     const hiding = new Map<string, HiddenNotice>([

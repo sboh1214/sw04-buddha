@@ -2,7 +2,7 @@ import type { ReconciliationFinding } from '@buddha/shared';
 import { sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 
-/** Read the same numeric variances as the pre-deployment baseline.
+/** Read the same numeric variances as `maker_watch_settlement`.
  * Before settlement the watch can block a fresh unmatched payout. During
  * settlement checkMarketSettlementBooks remains authoritative for holds. */
 export async function readSettlementWatch(

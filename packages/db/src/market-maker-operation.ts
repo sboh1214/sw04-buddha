@@ -1,4 +1,9 @@
-import { runsM15Rules, trialLiveQty, type AdminMarketMakerOperation } from '@buddha/shared';
+import {
+  marketMakerProtectionSignalSchema,
+  trialLiveQty,
+  type AdminMarketMakerOperation,
+  type MarketMakerProtectionReason,
+} from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
@@ -27,20 +32,24 @@ export async function readAdminMarketMakerOperation(
   runtime: MarketMakerRuntimeRow | null,
   asOf: Date,
   observed: {
-    marked?: boolean;
-    cap?: number | null;
+    cap?: number;
     snapshot?: MarketMakerRiskSnapshot;
     validatedRiskKind?: MarketMakerRiskSnapshot['kind'];
   } = {},
-): Promise<{ operation?: AdminMarketMakerOperation }> {
-  if (!runtime) return {};
-  const config =
-    observed.marked === undefined ? await readMarketMakerConfig(tx, market.id) : undefined;
-  const marked = observed.marked ?? runsM15Rules(config ?? null);
-  const cap = observed.cap ?? config?.trialCap ?? null;
-  if (!marked) return {};
+): Promise<AdminMarketMakerOperation> {
+  const idle: AdminMarketMakerOperation = {
+    state: null,
+    fault: null,
+    trialRequired: false,
+    trialCapLocked: false,
+    incidentKey: null,
+    protection: null,
+    trial: null,
+  };
+  if (!runtime) return idle;
   if (!['open', 'paused'].includes(market.status) || market.closeAt <= asOf)
-    return { operation: { state: 'ended', fault: null, trialRequired: false } };
+    return { ...idle, state: 'ended' };
+  const cap = observed.cap ?? (await readMarketMakerConfig(tx, market.id))?.trialCap ?? null;
 
   const key = sql`${market.id}::uuid`;
   const [evidence] = await tx
@@ -55,7 +64,13 @@ export async function readAdminMarketMakerOperation(
       paused: sql<boolean>`exists(select 1 from ${marketPauses} p
       where p.market_id=${key} and p.reason='ledger_failure' and p.ended_at is null)`,
       incidentKey: sql<string | null>`public.market_maker_trial_incident(${key})`,
-      latest: sql<string | null>`(select e.state from ${marketMakerProtectionEvents} e
+      latest: sql<{
+        state: 'protected' | 'trial';
+        reason: MarketMakerProtectionReason;
+        at: string;
+        signal: unknown;
+      } | null>`(select jsonb_build_object('state',e.state,'reason',e.reason,'signal',e.signal,
+          'at',extract(epoch from e.created_at)*1000) from ${marketMakerProtectionEvents} e
         where e.market_id=${key} order by e.id desc limit 1)`,
     })
     .from(markets)
@@ -63,7 +78,7 @@ export async function readAdminMarketMakerOperation(
   if (!evidence) throw new Error('Market disappeared from the admin snapshot');
   const risk = observed.snapshot ?? (await readMarketMakerRiskSnapshot(tx, market.id));
   const activeTrial =
-    evidence.latest === 'trial' &&
+    evidence.latest?.state === 'trial' &&
     !evidence.incidentKey &&
     risk.kind === 'ready' &&
     risk.trialRemainingQty !== undefined;
@@ -82,13 +97,24 @@ export async function readAdminMarketMakerOperation(
       ? 'fault'
       : !runtime.desiredEnabled
         ? 'manual_stop'
-        : evidence.latest === 'protected'
+        : evidence.latest?.state === 'protected'
           ? 'protected'
           : activeTrial
             ? 'trial'
             : null;
-  const operation: AdminMarketMakerOperation = { state, trialRequired, fault };
-  if (evidence.trialCapLocked) operation.trialCapLocked = true;
+  const operation: AdminMarketMakerOperation = {
+    ...idle,
+    state,
+    trialRequired,
+    fault,
+    trialCapLocked: evidence.trialCapLocked,
+  };
+  if (evidence.latest?.state === 'protected')
+    operation.protection = {
+      reason: evidence.latest.reason,
+      enteredAt: new Date(Number(evidence.latest.at)).toISOString(),
+      signal: marketMakerProtectionSignalSchema.parse(evidence.latest.signal),
+    };
   if (
     market.status === 'open' &&
     cap !== null &&
@@ -107,12 +133,12 @@ export async function readAdminMarketMakerOperation(
     const liveQty = trialLiveQty(risk.book, risk.liveOrders);
     const observation = await trialObservation(tx, market.id, asOf);
     operation.trial = {
-      ...(observation ? { observation } : {}),
+      observation,
       limitQty: cap,
       filledQty: cap - risk.trialRemainingQty,
       liveQty,
       remainingQty: Math.max(0, risk.trialRemainingQty - liveQty),
     };
   }
-  return { operation };
+  return operation;
 }

@@ -36,46 +36,39 @@ import type {
   ReconciliationHoldDetail,
   ReconciliationRun,
   ReleaseSetting,
-  ReleaseSettingChangeRequest,
-  ReleaseSettingChangeResult,
 } from '@buddha/shared';
 import { copy } from '../src/copy';
 import { E2E_CONSENT_VERSIONS } from './consent-versions';
 import { E2E_BACKGROUND_URL } from './market-evidence.mjs';
 
 /**
- * Fixtures every M4 spec shares (PLAN 14): the Mailpit sign-up flow auth.spec.ts introduced,
- * plus an admin API context that CREATES the market a spec runs against.
+ * Fixtures the specs share (PLAN 14): the Mailpit sign-up flow, plus an admin API context that
+ * CREATES the market a spec runs against.
  *
  * The market is created per run, never taken from `pnpm db:seed`. The seed's markets are drafts
  * waiting for review (#125) with absolute KST close times, so a spec pinned to them would pass
- * today and rot on a date nobody will connect to the failure. Since ADR-0227 a fresh or reset seed
- * inserts every seed market as a draft, which no member list shows. Only a database seeded before
- * it (ADR-0210) may still hold seed 개장 예정 markets (no liquidity, never opened, taken back to
- * drafts at their close): they show in 검색, tag searches, pickers and the home's 개장 예정 section
- * on 전체 and their categories, so on a database kept between runs a spec must not count public
- * SCHEDULED markets, or the 개장 예정 cards of 전체 or a category, without isolating its own (a fresh
- * tag, its own category). The two things a spec still needs from the seed are the bootstrap admins
- * (PLAN 10.5 — two since #171, as the two-person rule needs
- * distinct admins in every environment), which no route can make, and the category tree: an admin
- * route makes categories since #17, but the specs file their markets under the seed's own tree
- * (`createDraftMarket`) and leave it as it is for the other workers. Both are named in the error a
- * helper throws, so a missing seed reads as "run pnpm db:seed" rather than as a 401 or a 404 in
- * the middle of a flow. Both admins take part in every open market since #21: the first submits
- * it for review and the second approves it (`openThroughReview`). So in every rule supplement
- * since #80: the first asks for it and the second approves it (`approveSupplementAsReviewer`). And
- * in every early close since #114, the one way to close a market before its close: the first
- * pauses it and asks for the 조기 마감, the second approves it (`closeMarket`). And in every
- * judgement since #152: the first registers it and the second approves it, which publishes the
- * 잠정 결과 (`judgeMarket`); the worker confirms it once its dispute window — the release setting
- * the suite's global setup enters while it is 미정 (global-setup.ts) — has passed, no 판정 이의
- * holding it (#175: only a member with a fill submits one, and the only fill on a market a spec
- * judges is the helper's own pair before its close — `closeMarket`, two members of the worker's
- * own that never dispute, since #20 makes a market with no fill CANCELLED). And
- * in every 판정 정정 since #176: the first registers it and the second approves it — the next
- * judgement version, its result and a new deadline of the first one's length (`registerCorrection`
- * and `approveJudgementAsReviewer`) — or rejects it; while it waits, it holds the confirmation.
- * A 판정 지연 기록 since #142 is one admin's alone and at once, no approval (`recordJudgementDelay`).
+ * today and rot on a date nobody will connect to the failure; as drafts, no member list shows them.
+ * On a database kept between runs a spec must not count public SCHEDULED markets, or the 개장 예정
+ * cards of 전체 or a category, without isolating its own (a fresh tag, its own category). The two
+ * things a spec still needs from the seed are the bootstrap admin (PLAN 10.5), which no route can
+ * make, and the category tree: an admin route makes categories (#17), but the specs file their
+ * markets under the seed's own tree (`createDraftMarket`) and leave it as it is for the other
+ * workers. Both are named in the error a helper throws, so a missing seed reads as "run pnpm
+ * db:seed" rather than as a 401 or a 404 in the middle of a flow. That one admin takes every step
+ * of a market: it submits it for review and approves it (`openThroughReview`), asks for a rule
+ * supplement and approves it (`approveSupplement`), pauses it and closes it early — the one way to
+ * close a market before its close (`closeMarket`) — and registers a judgement and approves it, which
+ * publishes the 잠정 결과 (`judgeMarket`). A test about two admins at
+ * once — a conflict, a tab that changed accounts, the admin accounts — asks for `otherAdmin`, an
+ * account of the suite's own that the seed admin gives the role. The worker confirms a judgement
+ * once its dispute window — the release setting the suite's global setup enters while it is 미정
+ * (global-setup.ts) — has passed, no 판정 이의 holding it (#175: only a member with a fill submits one,
+ * and the only fill on a market a spec judges is the helper's own pair before its close —
+ * `closeMarket`, two members of the worker's own that never dispute, for a market with no fill
+ * is CANCELLED, #20). A 판정 정정 (#176) is registered and approved the same way — the next judgement
+ * version, its result and a new deadline of the first one's length (`registerCorrection` and
+ * `approveJudgement`) — or rejected; while it waits, it holds the confirmation. A 판정 지연
+ * 기록 (#142) is recorded at once (`recordJudgementDelay`).
  *
  * Everything here is re-runnable against a persistent local database: a fresh email per
  * sign-up, a random tag in every market title and slug.
@@ -84,7 +77,7 @@ import { E2E_BACKGROUND_URL } from './market-evidence.mjs';
  * and a value import would make every spec depend on that package having been built.
  */
 
-/** Every account these specs create. auth.spec.ts keeps its own copy of the same string. */
+/** The password of every account these specs create. */
 export const E2E_PASSWORD = 'passw0rd-e2e';
 
 /** Mailpit HTTP API (docker compose). Override with MAILPIT_URL. */
@@ -95,7 +88,7 @@ export const E2E_REAL_NAME = '테스트회원';
 
 /**
  * A mobile number no other account here has verified: 010 and eight random digits. Each account
- * needs its own since ADR-0070 — one account per verified number (ADR-0069 decision 1 #57-1) —
+ * needs its own — one account per verified number (ADR-0069 decision 1 #57-1, ADR-0070) —
  * and a number receives codes for at most three accounts a day, so no two accounts share one
  * even across re-runs against a persistent database (a collision is one in a hundred million).
  */
@@ -106,40 +99,39 @@ export function freshPhone(): string {
 /** `.env.example`'s defaults, so a developer who never exported them still runs the suite. */
 const ADMIN_EMAIL = process.env.SEED_ADMIN_EMAIL ?? 'admin@buddha.local';
 const ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD ?? 'admin1234!';
-const SECOND_ADMIN_EMAIL = process.env.SEED_SECOND_ADMIN_EMAIL ?? 'admin2@buddha.local';
-const SECOND_ADMIN_PASSWORD = process.env.SEED_SECOND_ADMIN_PASSWORD ?? 'admin5678!';
 
 /**
- * A bootstrap admin of `pnpm db:seed`, and the real name and number its fixture verifies it with
- * (the seed onboards nobody, #58). Fixed numbers, one per admin: verified once, they stay the
- * admin's in a persistent database. `freshPhone()` draws one of them once in fifty million.
+ * An admin the suite signs in as, and the real name and number its fixture verifies it with (the
+ * seed onboards nobody, #58). Fixed numbers, one per admin: verified once, they stay the admin's in
+ * a persistent database. `freshPhone()` draws one of them once in fifty million.
  */
-interface SeedAdmin {
+interface SuiteAdmin {
   email: string;
   password: string;
   verification: { realName: string; phone: string };
-  /** The variables that name it, for the error a missing seed raises. */
-  env: string;
 }
 
-const FIRST_ADMIN: SeedAdmin = {
+/** The bootstrap admin of `pnpm db:seed`. */
+const SEED_ADMIN: SuiteAdmin = {
   email: ADMIN_EMAIL,
   password: ADMIN_PASSWORD,
   verification: { realName: '테스트관리자', phone: '01000000000' },
-  env: 'SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD',
-};
-
-const SECOND_ADMIN: SeedAdmin = {
-  email: SECOND_ADMIN_EMAIL,
-  password: SECOND_ADMIN_PASSWORD,
-  verification: { realName: '테스트둘째관리자', phone: '01000000001' },
-  env: 'SEED_SECOND_ADMIN_EMAIL / SEED_SECOND_ADMIN_PASSWORD',
 };
 
 /**
- * How long a fixture keeps trying to onboard a seed admin. Parallel workers share the two admins,
- * so all but one of them are refused the code (the 60-second resend interval, or the per-account
- * rate limit) while the one that got the code confirms it; the rest wait and look again.
+ * The other admin (`otherAdmin`): an account of the suite's own, signed up and given the role
+ * through the API the first time a test of a database asks for it (`signInOtherAdmin`).
+ */
+const OTHER_ADMIN: SuiteAdmin = {
+  email: 'e2e-other-admin@buddha.local',
+  password: E2E_PASSWORD,
+  verification: { realName: '테스트둘째관리자', phone: '01000000001' },
+};
+
+/**
+ * How long a fixture keeps trying to onboard an admin. Parallel workers share the admins, so all
+ * but one of them are refused the code (the 60-second resend interval, or the per-account rate
+ * limit) while the one that got the code confirms it; the rest wait and look again.
  */
 const ADMIN_VERIFY_MS = 120_000;
 
@@ -202,58 +194,103 @@ export const DEFAULT_JUDGEMENT_TIME_ZONE = 'Asia/Seoul';
 
 // ---- fixtures -----------------------------------------------------------------------
 
+/** `POST /api/auth/sign-in/email` as `admin`, the answer as it came. */
+function requestSignIn(context: APIRequestContext, admin: SuiteAdmin): Promise<APIResponse> {
+  return context.post('/api/auth/sign-in/email', {
+    data: { email: admin.email, password: admin.password },
+  });
+}
+
 /**
- * Signs `context` in as a bootstrap admin and makes sure it has finished the onboarding (#58).
+ * Signs `context` in as the bootstrap admin and makes sure it has finished the onboarding (#58).
  *
- * The seed admins are accounts like any other, so the onboarding gate would send a spec's
- * browser sign-in as one (`signIn(…, adminAccount…)`) to /onboarding instead of `/` — the
+ * The seed admin is an account like any other, so the onboarding gate would send a spec's
+ * browser sign-in as it (`signIn(…, adminAccount…)`) to /onboarding instead of `/` — the
  * owner's decision for operators (ADR-0069 decision 4, #58: they onboard as every account does).
  * Every spec that signs a browser in as an admin also asks for that admin's fixture, so the admin
  * onboards here, through the API and the development SMS sender, the first time any fixture runs
  * against a database; after that `GET /me` already says so and nothing is written. Every body
- * names the account it is for (`expectedAccountId`, A-PG-24): the sign-in's own answer.
+ * names the account it is for (`expectedAccountId`, A-PG-24): the sign-in's own answer. The
+ * `admin` fixture's account, exported for the suite's global setup (global-setup.ts), which runs
+ * before any fixture does.
  */
-async function signInSeedAdmin(context: APIRequestContext, admin: SeedAdmin): Promise<void> {
-  const signedIn = await context.post('/api/auth/sign-in/email', {
-    data: { email: admin.email, password: admin.password },
-  });
+export async function signInSeedAdmin(context: APIRequestContext): Promise<void> {
+  const signedIn = await requestSignIn(context, SEED_ADMIN);
   if (!signedIn.ok()) {
     throw new Error(
-      `admin sign-in failed for ${admin.email} (${String(signedIn.status())}): ` +
-        `run \`pnpm db:seed\` with ${admin.env} set — the seed creates its admins only while ` +
-        'the database has none, so one seeded with fewer needs a reset or a grant on /admin/admins',
+      `admin sign-in failed for ${SEED_ADMIN.email} (${String(signedIn.status())}): ` +
+        'run `pnpm db:seed` with SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD set — the seed creates its ' +
+        'admin only while the database has none',
     );
   }
   const { user } = (await signedIn.json()) as { user: { id: string } };
-  await onboardSeedAdmin(context, admin, user.id);
+  await onboardAdmin(context, SEED_ADMIN, user.id);
 }
 
 /**
- * Signs `context` in as the first seed admin, onboarded (`signInSeedAdmin`): the `admin` fixture's
- * account, for the suite's global setup (global-setup.ts), which runs before any fixture does.
+ * Signs `context` in as the other admin, onboarded: the first time against a database it signs the
+ * account up — the mailed link, then its first password — and has `admin`, the seed admin, give it
+ * the role as the operators' screen does (`POST /admin/admins`, #171). Each step looks first, so a
+ * run that stopped halfway goes on from there.
  */
-export function signInFirstSeedAdmin(context: APIRequestContext): Promise<void> {
-  return signInSeedAdmin(context, FIRST_ADMIN);
+async function signInOtherAdmin(
+  context: APIRequestContext,
+  admin: APIRequestContext,
+): Promise<void> {
+  const signedIn = await requestSignIn(context, OTHER_ADMIN);
+  // The mailed link signs `context` in: a second sign-in would carry its cookie without an Origin,
+  // which better-auth refuses.
+  if (signedIn.status() === 401) await signUpOtherAdmin(context);
+  else if (!signedIn.ok()) {
+    throw new Error(
+      `the other admin's sign-in failed (${String(signedIn.status())}): ${await signedIn.text()}`,
+    );
+  }
+  const user = await meOf(context);
+  await onboardAdmin(context, OTHER_ADMIN, user.id);
+  if ((await meOf(context)).profile.role === 'admin') return;
+  const granted = await admin.post('/api/v1/admin/admins', {
+    data: {
+      userId: user.id,
+      reason: 'e2e: 두 관리자가 함께 있는 시험',
+      expectedAccountId: await accountIdOf(admin),
+    },
+  });
+  // Another run may have granted it meanwhile: the role is what counts.
+  if (!granted.ok() && (await meOf(context)).profile.role !== 'admin') {
+    throw new Error(
+      `giving the other admin the role failed (${String(granted.status())}): ${await granted.text()}`,
+    );
+  }
 }
 
-/** The independent approver for test treasury issuance during global setup (#129). */
-export function signInSecondSeedAdmin(context: APIRequestContext): Promise<void> {
-  return signInSeedAdmin(context, SECOND_ADMIN);
+/** The other admin's sign-up through the API (ADR-0024): the mailed link, then the first password. */
+async function signUpOtherAdmin(context: APIRequestContext): Promise<void> {
+  const seen = await mailMessageIds(OTHER_ADMIN.email);
+  await unwrap<unknown>(
+    await context.post('/api/v1/auth/register', { data: { email: OTHER_ADMIN.email } }),
+  );
+  // The link signs the context in and redirects to /set-password, a page this has no use for.
+  await context.get(await verificationLink(OTHER_ADMIN.email, seen), { maxRedirects: 0 });
+  await unwrap<unknown>(
+    await context.post('/api/v1/me/password', {
+      data: { newPassword: OTHER_ADMIN.password, expectedAccountId: (await meOf(context)).id },
+    }),
+  );
 }
 
 /**
- * Takes a seed admin through whatever is left of its onboarding (#58): the consent, the 본인확인 and
- * the nickname step (`chooseSeedAdminNickname`). Workers running in parallel share the two admins,
+ * Takes an admin through whatever is left of its onboarding (#58): the consent, the 본인확인 and
+ * the nickname step (`confirmAdminNickname`). Workers running in parallel share the admins,
  * and every step but the 본인확인 is safe to repeat (the same consent answers are not written again,
- * the same nickname confirms nothing new and grants once, and a second worker's other nickname is
- * `already_set`, after which `GET /me` says the step is done). The 본인확인 is not: the worker
+ * and the same nickname confirms nothing new and grants once). The 본인확인 is not: the worker
  * whose code request is answered confirms the code it reads from Mailpit, and the others — refused
  * with 429 (the resend interval, or the per-account rate limit) or with a code that a newer one
  * replaced — wait and ask `GET /me` again until it says verified.
  */
-async function onboardSeedAdmin(
+async function onboardAdmin(
   context: APIRequestContext,
-  admin: SeedAdmin,
+  admin: SuiteAdmin,
   expectedAccountId: string,
 ): Promise<void> {
   const deadline = Date.now() + ADMIN_VERIFY_MS;
@@ -266,7 +303,7 @@ async function onboardSeedAdmin(
       continue;
     }
     if (step === 'nickname') {
-      await chooseSeedAdminNickname(context, expectedAccountId, me.profile.nickname);
+      await confirmAdminNickname(context, expectedAccountId, me.profile.nickname);
       continue;
     }
     const seen = await smsMessageIds(admin.verification.phone);
@@ -303,112 +340,75 @@ async function onboardSeedAdmin(
 }
 
 /**
- * The seed admin's nickname step (오너 결정 2026-10-19 (2차) 2): the nickname it has, confirmed —
- * the auto nickname a fresh seed leaves — unless the rules refuse it, as they refuse the 관리자 an
- * earlier seed gave (a reserved word): then one of its own, as an admin does on the screen. A
+ * An admin's nickname step (오너 결정 2026-10-19 (2차) 2): the auto nickname it has, confirmed. A
  * refusal because another worker finished the step first (`already_set`) is fine: the caller reads
  * `GET /me` again.
  */
-async function chooseSeedAdminNickname(
+async function confirmAdminNickname(
   context: APIRequestContext,
   expectedAccountId: string,
-  current: string,
+  nickname: string,
 ): Promise<void> {
-  const post = (nickname: string) =>
-    context.post('/api/v1/me/onboarding/nickname', { data: { nickname, expectedAccountId } });
-  const kept = await post(current);
+  const kept = await context.post('/api/v1/me/onboarding/nickname', {
+    data: { nickname, expectedAccountId },
+  });
   if (kept.ok()) return;
   const refusal = (
     (await kept.json()) as { error: { code: string; details?: { reason?: string } } }
   ).error;
-  const reason = refusal.details?.reason;
-  if (refusal.code !== 'NICKNAME_NOT_ALLOWED') {
-    throw new Error(`the nickname step of ${current} failed: ${JSON.stringify(refusal)}`);
-  }
-  if (reason === 'already_set') return;
-  if (reason !== 'reserved_word' && reason !== 'auto_prefix') {
-    throw new Error(`the nickname step of ${current} failed: ${JSON.stringify(refusal)}`);
-  }
-  const chosen = await post(`시장지기${freshTag().slice(-8)}`);
-  if (chosen.ok()) return;
-  const second = ((await chosen.json()) as { error: { details?: { reason?: string } } }).error;
-  if (second.details?.reason !== 'already_set') {
-    throw new Error(`the seed admin's own nickname was refused: ${JSON.stringify(second)}`);
+  if (refusal.code !== 'NICKNAME_NOT_ALLOWED' || refusal.details?.reason !== 'already_set') {
+    throw new Error(`the nickname step of ${nickname} failed: ${JSON.stringify(refusal)}`);
   }
 }
-
-/**
- * The reviewer each `admin` context goes with (`test`'s fixtures), for `approveAsReviewer`,
- * `approveSupplementAsReviewer`, `approvePauseDecisionAsReviewer` and
- * `approveJudgementAsReviewer`.
- */
-const reviewers = new WeakMap<APIRequestContext, APIRequestContext>();
 
 /**
  * The two members who trade once on a market before `closeMarket` closes it (#20, ADR-0117: a
  * market reaching its close with no fill of a person's account is CANCELLED, not CLOSED), each an
  * API context with a member's cookie: made on first use, once per worker process (`test`'s
- * `traders`), and paired with each `admin` context here, as `reviewers` are.
+ * `traders`), and paired with each `admin` context here.
  */
 export type HelperTraders = readonly [APIRequestContext, APIRequestContext];
 const traderPairs = new WeakMap<APIRequestContext, () => Promise<HelperTraders>>();
 
 /**
- * `admin` is an API context signed in as the first seed admin and `secondAdmin` as the second
- * (#171), each isolated from every browser context in the test: the specs' own `request`
- * fixture stays cookie-less, which is what lets AC 2 read the detail page's HTML as an
- * anonymous visitor would.
+ * `admin` is an API context signed in as the seed admin, isolated from every browser context in
+ * the test: the specs' own `request` fixture stays cookie-less, which is what lets AC 2 read the
+ * detail page's HTML as an anonymous visitor would. It takes every step a spec needs of an admin,
+ * the approval of what it asked for included.
  *
- * `reviewer` is the second seed admin too, once per worker process: the admin who approves what
- * `admin` submits, so `createOpenMarket(admin)` can open a market without every test that wants
- * one asking for a second admin (#21 — a market opens only through the review; one admin decides
- * it since ADR-0219, its creator and submitter too, but the specs keep the reviewer apart as
- * before), what `admin` asks to supplement (#80 — its requester never decides a supplement, #172
- * item 15), the next path `admin` asks for a paused market (#114 — its requester never decides
- * it, #173 item 2) and the judgement `admin` registers
- * (#152 — its registrant neither approves nor rejects it, ADR-0093 decision 3 '역할'). `admin`
- * depends on it and is paired with it here (`reviewers`); a spec that acts as the second admin
- * itself asks for `secondAdmin`. Worker-scoped fixtures see no test-scoped `baseURL`, so it reads
- * the project's.
+ * `otherAdmin` is another admin's context, for a test about two admins at once: a conflict, a tab
+ * whose account changed, the admin accounts. The first test of a database that asks for it makes
+ * the account (`signInOtherAdmin`).
  *
  * `traders` are two fresh members, once per worker process and only once a test asks for them
- * (`closeMarket`, through `traderPairs`): since #20 (ADR-0117) a market whose close comes with no
- * fill of a person's account is CANCELLED, so the helper's 조기 마감 trades one pair first — the
- * members a spec signs up itself never trade. Signed up in a browser context of their own
- * (`signUp`), closed when the worker ends.
+ * (`closeMarket`, through `traderPairs`): a market whose close comes with no fill of a person's
+ * account is CANCELLED (#20, ADR-0117), so the helper's 조기 마감 trades one pair first — the members a
+ * spec signs up itself never trade. Signed up in a browser context of their own (`signUp`), closed
+ * when the worker ends.
  */
 export const test = base.extend<
-  { admin: APIRequestContext; secondAdmin: APIRequestContext },
-  { reviewer: APIRequestContext; traders: () => Promise<HelperTraders> }
+  {
+    admin: APIRequestContext;
+    otherAdmin: APIRequestContext;
+  },
+  { traders: () => Promise<HelperTraders> }
 >({
   // The second argument is Playwright's `use`, renamed: this package lints with
   // eslint-plugin-react-hooks, which reads a call to `use(…)` outside a component as React's
   // own `use` hook and fails `rules-of-hooks`. Playwright passes it positionally.
-  admin: async ({ playwright, baseURL, reviewer, traders }, provide) => {
+  admin: async ({ playwright, baseURL, traders }, provide) => {
     const context = await playwright.request.newContext({ baseURL });
-    await signInSeedAdmin(context, FIRST_ADMIN);
-    reviewers.set(context, reviewer);
+    await signInSeedAdmin(context);
     traderPairs.set(context, traders);
     await provide(context);
     await context.dispose();
   },
-  secondAdmin: async ({ playwright, baseURL }, provide) => {
+  otherAdmin: async ({ playwright, baseURL, admin }, provide) => {
     const context = await playwright.request.newContext({ baseURL });
-    await signInSeedAdmin(context, SECOND_ADMIN);
+    await signInOtherAdmin(context, admin);
     await provide(context);
     await context.dispose();
   },
-  reviewer: [
-    async ({ playwright }, provide, workerInfo) => {
-      const context = await playwright.request.newContext({
-        baseURL: workerInfo.project.use.baseURL,
-      });
-      await signInSeedAdmin(context, SECOND_ADMIN);
-      await provide(context);
-      await context.dispose();
-    },
-    { scope: 'worker' },
-  ],
   traders: [
     async ({ browser }, provide, workerInfo) => {
       const contexts: BrowserContext[] = [];
@@ -439,7 +439,7 @@ export function freshEmail(): string {
 }
 
 interface MailpitSearch {
-  messages: { ID: string }[];
+  messages: { ID: string; To: { Address: string }[] }[];
 }
 interface MailpitMessage {
   Text: string;
@@ -451,7 +451,10 @@ export async function mailMessageIds(email: string): Promise<string[]> {
   const search = (await (
     await fetch(`${MAILPIT_URL}/api/v1/search?query=${query}`)
   ).json()) as MailpitSearch;
-  return search.messages.map((message) => message.ID);
+  // Mailpit matches part of an address: `admin@…` would find `e2e-other-admin@…` too.
+  return search.messages
+    .filter(({ To }) => To.some(({ Address }) => Address.toLowerCase() === email.toLowerCase()))
+    .map((message) => message.ID);
 }
 
 /** The text of a Mailpit message. */
@@ -747,7 +750,7 @@ export async function verifyThroughApi(
  * The nickname step through the API: `nickname` set or — the account's own — confirmed. With it
  * the server grants the start Coin (#70), or leaves it waiting while the amount is undecided.
  */
-export async function confirmNicknameThroughApi(
+async function confirmNicknameThroughApi(
   context: APIRequestContext,
   expectedAccountId: string,
   nickname: string,
@@ -763,7 +766,7 @@ export async function confirmNicknameThroughApi(
  * The interests step through the API (`POST /me/onboarding/interests`): `categoryIds`, or none —
  * the skip.
  */
-export async function answerInterestsThroughApi(
+async function answerInterestsThroughApi(
   context: APIRequestContext,
   expectedAccountId: string,
   categoryIds: readonly number[],
@@ -834,8 +837,8 @@ export async function signUp(
 
 /**
  * Signs an existing account in through the login form; requests `/` as the destination. The account
- * must have finished its onboarding — every `signUp` account has, and the seed admins do in the
- * `admin` and `secondAdmin` fixtures — or the onboarding gate (#58) sends it to /onboarding
+ * must have finished its onboarding — every `signUp` account has, and the admins do in the
+ * `admin` and `otherAdmin` fixtures — or the onboarding gate (#58) sends it to /onboarding
  * instead.
  */
 export async function signIn(page: Page, email: string, password: string): Promise<void> {
@@ -1203,13 +1206,13 @@ export async function membersSwitchingSessions(
   }
 }
 
-/** The first seed admin, for a spec that needs a second signed-in browser without a second mailbox. */
+/** The seed admin, for a spec that needs a second signed-in browser without a second mailbox. */
 export const adminAccount = { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } as const;
 
-/** The second seed admin (#171); a spec that signs a browser in as it asks for `secondAdmin`. */
-export const secondAdminAccount = {
-  email: SECOND_ADMIN_EMAIL,
-  password: SECOND_ADMIN_PASSWORD,
+/** The other admin; a spec that signs a browser in as it asks for the `otherAdmin` fixture. */
+export const otherAdminAccount = {
+  email: OTHER_ADMIN.email,
+  password: OTHER_ADMIN.password,
 } as const;
 
 // ---- the market under test ----------------------------------------------------------
@@ -1267,16 +1270,16 @@ export interface CreateOpenMarketOptions {
    * category a market may be filed under (#17), or under it when it has none. A spec that needs
    * markets in two different categories passes 1 for the second. Throws when the seed has fewer.
    *
-   * A spec that must find its market on the HOME itself (which takes no search term since
-   * ADR-0066) opens `/?category=<slug>&sort=newest`: the market it just opened is on that first
-   * page only while fewer than a page of others are opened in the category meanwhile, which the
-   * default category cannot promise while other workers run. Such a spec takes a category no
-   * other spec uses: 2 is home.spec's (its 관심 시장 test), 3 is market.spec's AC 1. The one other
-   * market in 2 is seed-categories.spec's (#408 — the seed's weather markets are under 사회·교육,
-   * the seed's third, so its 경로 표시 check needs that category): one market a run and width,
-   * opened before or after home.spec's two, which the 신규 list's first page holds either way.
-   * The run's own tree (`E2E_TREE`, at `e2eTreePosition`) has no market but its specs' —
-   * home.spec's 개장 예정 market and seed-categories.spec's, under its sub-category.
+   * A spec that must find its market on the HOME itself (which takes no search term, ADR-0066)
+   * opens `/?category=<slug>&sort=newest`: the market it just opened is on that first page only
+   * while fewer than a page of others are opened in the category meanwhile, which the default
+   * category cannot promise while other workers run. Such a spec takes a category no other spec
+   * uses: 2 is home.spec's (its 관심 시장 test), 3 is market.spec's AC 1. The one other market in 2 is
+   * seed-categories.spec's (#408 — the seed's weather markets are under 사회·교육, the seed's third, so
+   * its 경로 표시 check needs that category): one market a run and width, opened before or after
+   * home.spec's two, which the 신규 list's first page holds either way. The run's own tree
+   * (`E2E_TREE`, at `e2eTreePosition`) has no market but its specs' — home.spec's 개장 예정 market and
+   * seed-categories.spec's, under its sub-category.
    */
   topLevelCategory?: number;
   /**
@@ -1289,7 +1292,7 @@ export interface CreateOpenMarketOptions {
   /**
    * The market's 배경 (`description`), which the detail draws as its own section before 규칙
    * (#122). The default is `ruleItemsFor`'s sentence: 배경 is a rule item opening asks for (#23),
-   * so an open market always has the section — only one opened before #23 can lack it.
+   * so an open market always has the section.
    */
   description?: string;
   /**
@@ -1414,13 +1417,24 @@ function ceilMinute(ms: number): number {
   return Math.ceil(ms / MINUTE_MS) * MINUTE_MS;
 }
 
+/** The longest a helper takes from `soonAt` to a market's approval, on a loaded machine. */
+const APPROVAL_SLACK_MS = 15_000;
+
+/**
+ * An instant at least `ms` ahead that a market opened next can close (and be judged) at: 즉시 opens
+ * it at the approval's instant, and its close must fall in a later minute than that. So at most
+ * `APPROVAL_SLACK_MS` and a minute ahead when `ms` is short.
+ */
+export function soonAt(ms: number, now: number = Date.now()): string {
+  return new Date(Math.max(now + ms, ceilMinute(now + APPROVAL_SLACK_MS))).toISOString();
+}
+
 /**
  * A complete set of times for a market that closes at `closeAt` with the 사건 기한 `eventDeadline`
  * (#22, ADR-0098), as the create body and the public `Market` carry them:
  *
- * - 예정 개장 시각: a minute before this minute, so the approval opens the market at once (#21,
- *   ADR-0100; ADR-0093 decision 2 #172 item 6 — it waits for no job), on any clock the database's
- *   is a few seconds off from.
+ * - 예정 개장 시각: a minute before this minute, so a helper approves it 즉시 (`approveReview`),
+ *   on any clock the database's is a few seconds off from.
  * - 발표 예정 시각: none ('없음'), so the lead close the open-items check holds a market to
  *   (`market.lead_close_gap`, a release setting no spec writes — docs/SETTINGS.md) never blocks
  *   one; while that setting is 미정 a market with an announcement time cannot be submitted.
@@ -1542,13 +1556,11 @@ export async function createMarketNews(
 /**
  * Creates a draft through `POST /admin/markets` and opens it through the review
  * (`openThroughReview`), so the spec owns a market that is `open` and closes a day from now
- * whatever the calendar says. Its scheduled open has passed (`timesFor`, #22), so the approval
- * opens it at once (#21, ADR-0100), and the open records its content as rule v1 (#80, ADR-0101):
- * its `ruleVersion` is 1, and its rule version items change by a supplement alone
- * (`requestSupplement`, `approveSupplementAsReviewer`). It has no fill — orders.spec.ts trades
- * through the API on its own markets (#119; the order panel is #66), and `closeMarket` trades one
- * pair just before it closes one (#20) — so its price reads 체결 없음 and its chart is empty (N02
- * §5): opening writes no price tick.
+ * whatever the calendar says. The open records its content as rule v1 (#80, ADR-0101): its
+ * `ruleVersion` is 1, and its rule version items change by a supplement alone (`requestSupplement`,
+ * `approveSupplement`). It has no fill — orders.spec.ts trades through the API on its own markets
+ * (#119; the order panel is #66), and `closeMarket` trades one pair just before it closes one (#20)
+ * — so its price reads 체결 없음 and its chart is empty (N02 §5): opening writes no price tick.
  */
 export async function createOpenMarket(
   admin: APIRequestContext,
@@ -1562,7 +1574,7 @@ export async function createOpenMarket(
 /**
  * The checklist of an approval (#172 item 4), every item confirmed, in MARKET_REVIEW_CHECKLIST
  * order — restated, as this file takes only types from @buddha/shared; the record's type makes it
- * whole. Since #402 (ADR-0224) the three items of meaning: the server checks the rest.
+ * whole. The three items of meaning (#402, ADR-0224): the server checks the rest.
  */
 const CHECKLIST_ITEMS: Readonly<Record<MarketReviewChecklistItem, true>> = {
   knownResult: true,
@@ -1576,7 +1588,6 @@ export const TEST_MARKET_LIQUIDITY: MarketLiquiditySettings = {
   budgetCoin: '10000',
   maxLossCoin: '5000',
   b: 100,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
 };
@@ -1604,15 +1615,6 @@ export async function setMarketLiquidity(
 const HELPER_APPROVAL_REASON = '자동화 테스트의 시장입니다. 체크리스트를 모두 확인했습니다.';
 /** The 경고 무시 사유 a helper approval gives a version the 자동 검증 warns on (#402). */
 const HELPER_WARNING_REASON = '자동화 테스트의 시장입니다. 경고를 확인했습니다.';
-
-/** The second seed admin `admin` was handed with (`test`'s `reviewer`). */
-function reviewerOf(admin: APIRequestContext): APIRequestContext {
-  const reviewer = reviewers.get(admin);
-  if (reviewer === undefined) {
-    throw new Error('no reviewer goes with this context: pass the `admin` fixture of `test`');
-  }
-  return reviewer;
-}
 
 /** `POST /admin/markets/:id/<write>` as the admin `context` is signed in as (ADR-0092). */
 async function marketWrite(
@@ -1642,27 +1644,27 @@ export async function submitForReview(
 }
 
 /**
- * 승인 (#78) of a market in review, as the second seed admin `admin` was handed with (`test`'s
- * `reviewer`), who neither made nor submitted it: every checklist item and a reason, naming the
+ * 승인 (#78) of a market in review, as `admin`: every checklist item and a reason, naming the
  * pending request (`requestId`, read when not given) and the 내용 버전 the detail shows (#399). The
- * answer is OPEN when the scheduled open had passed at the approval, which opens it at once (#21,
- * ADR-0100), and 개장 예정 otherwise — the worker opens it at that time.
+ * 공개 방식 (#404) follows the draft's scheduled open: 예약 for it while it is ahead, 즉시 when it has
+ * passed or there is none. The answer is 개장 예정 either way — the worker opens the market at the
+ * instant chosen (`waitForOpen`).
  */
-export async function approveAsReviewer(
+export async function approveReview(
   admin: APIRequestContext,
   marketId: string,
   requestId?: string,
 ): Promise<AdminMarket> {
-  const reviewer = reviewerOf(admin);
   // The 내용 버전 the approval names (#399, ADR-0220): the one the detail shows now.
-  const { review } = await unwrap<AdminMarket>(
-    await reviewer.get(`/api/v1/admin/markets/${marketId}`),
+  const { review, scheduledOpenAt } = await unwrap<AdminMarket>(
+    await admin.get(`/api/v1/admin/markets/${marketId}`),
   );
+  const ahead = scheduledOpenAt !== null && Date.parse(scheduledOpenAt) > Date.now();
   const pending = requestId ?? review.pending?.requestId;
   if (pending === undefined) throw new Error(`market ${marketId} is not in review`);
   // A spec's own texts may draw a 자동 검증 warning (a one-line 배경): a reason passes it (#402).
   const warns = review.validation?.result === 'warnings';
-  // A helper can acknowledge only the failures this reviewer just read (#437).
+  // A helper can acknowledge only the failures it just read (#437).
   const acknowledgedFindings =
     review.validation?.checks.flatMap(({ check, passed, details }) =>
       !passed &&
@@ -1672,11 +1674,13 @@ export async function approveAsReviewer(
         ? [{ check, details }]
         : [],
     ) ?? [];
-  return marketWrite(reviewer, marketId, 'approve', {
+  return marketWrite(admin, marketId, 'approve', {
     requestId: pending,
     version: review.contentVersion.version,
     checklist: REVIEW_CHECKLIST,
     reason: HELPER_APPROVAL_REASON,
+    ...(ahead ? { openTiming: 'scheduled', scheduledOpenAt } : { openTiming: 'immediate' }),
+    expectedScheduledOpenAt: scheduledOpenAt,
     ...(warns ? { warningReason: HELPER_WARNING_REASON, acknowledgedFindings } : {}),
   });
 }
@@ -1716,34 +1720,51 @@ export async function submitRefusedItems(
   return error.details.map((detail) => detail.path.join('.'));
 }
 
+/** How long the worker may take to open a market approved 즉시: its job at once, the scan behind. */
+const WORKER_OPEN_MS = 90_000;
+
 /**
- * Opens a complete draft the only way there is since #21 (ADR-0100): `admin` submits it for
- * review and the second seed admin approves it (`approveAsReviewer`) — its scheduled open has
- * passed, so the approval opens it at once (ADR-0093 decision 2 #172 item 6) and records the
- * content it locked as rule v1 (#80, ADR-0101). For a market a spec made on screen: the screen
- * still shows the draft until it is read again. Throws, after sending the market back to a draft,
- * when it does not open — a scheduled open still ahead, say.
+ * The market once the worker has opened it at its scheduled open, already come: its job runs at
+ * once, the per-minute scan behind it. Throws when the open is held (공개 보류) or never comes.
+ */
+export async function waitForOpen(
+  admin: APIRequestContext,
+  marketId: string,
+): Promise<AdminMarket> {
+  const deadline = Date.now() + WORKER_OPEN_MS;
+  for (;;) {
+    const market = await unwrap<AdminMarket>(await admin.get(`/api/v1/admin/markets/${marketId}`));
+    if (market.status === 'open') return market;
+    const { hold } = market.openReadiness;
+    if (market.status !== 'scheduled' || hold !== null || Date.now() >= deadline) {
+      throw new Error(
+        `market ${marketId} is ${market.status}, not opened by the worker: its scheduled open ` +
+          `(${String(market.scheduledOpenAt)}) has to have come, hold ${JSON.stringify(hold)}`,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+/**
+ * Opens a complete draft: `admin` submits it for review and approves it (`approveReview`) — its
+ * scheduled open has passed, so it is approved 즉시 — and the worker opens it (`waitForOpen`) and
+ * records the content it locked as rule v1 (#80, ADR-0101). For a market a spec made on screen: the
+ * screen still shows the draft until it is read again. A market that does not open is sent back to
+ * a draft.
  */
 export async function openThroughReview(
   admin: APIRequestContext,
   marketId: string,
 ): Promise<AdminMarket> {
   const submitted = await submitForReview(admin, marketId);
-  let approved: AdminMarket;
   try {
-    approved = await approveAsReviewer(admin, marketId, submitted.review.pending?.requestId);
+    await approveReview(admin, marketId, submitted.review.pending?.requestId);
+    return await waitForOpen(admin, marketId);
   } catch (error) {
     await sendBackToDraft(admin, marketId);
     throw error;
   }
-  if (approved.status !== 'open') {
-    await sendBackToDraft(admin, marketId);
-    throw new Error(
-      `market ${marketId} was approved as ${approved.status}, not opened: its scheduled open ` +
-        `(${String(approved.scheduledOpenAt)}) has to have passed`,
-    );
-  }
-  return approved;
 }
 
 /**
@@ -1767,9 +1788,9 @@ export async function createScheduledMarket(
     times: { scheduledOpenAt },
   });
   const submitted = await submitForReview(admin, market.id);
-  expect(
-    (await approveAsReviewer(admin, market.id, submitted.review.pending?.requestId)).status,
-  ).toBe('scheduled');
+  expect((await approveReview(admin, market.id, submitted.review.pending?.requestId)).status).toBe(
+    'scheduled',
+  );
   return market;
 }
 
@@ -1779,13 +1800,13 @@ export async function createScheduledMarket(
  * The reason every helper supplement gives (#172 item 15: 1..500 characters), public in the
  * market's rule version history once approved.
  */
-export const HELPER_SUPPLEMENT_REASON = '자동화 테스트의 보충입니다. 문구를 다듬습니다.';
+const HELPER_SUPPLEMENT_REASON = '자동화 테스트의 보충입니다. 문구를 다듬습니다.';
 
 /**
  * The 정산 영향 검토 every helper supplement gives (1..500 characters): why it moves no judgement
  * and no Coin. The operators' alone — no public answer carries it.
  */
-export const HELPER_SUPPLEMENT_IMPACT =
+const HELPER_SUPPLEMENT_IMPACT =
   '판정 기준과 출처의 의미가 그대로라 판정과 Coin 지급에 영향이 없습니다.';
 
 /** The reason every helper approval of a supplement gives (1..500 characters). */
@@ -1840,8 +1861,8 @@ export async function sendSupplement(
 /**
  * `sendSupplement` as `admin`, which must be taken: the market as the request left it — nothing of
  * its text or version changes until the approval — with the request in `supplement.pending`, what
- * `approveSupplementAsReviewer` decides. The market must be OPEN (or PAUSED), its close ahead, its
- * rule version set (opened since #80) and no other supplement waiting on it.
+ * `approveSupplement` decides. The market must be OPEN (or PAUSED), its close ahead and no other
+ * supplement waiting on it.
  */
 export async function requestSupplement(
   admin: APIRequestContext,
@@ -1884,22 +1905,20 @@ async function pendingSupplementOf(context: APIRequestContext, marketId: string)
 }
 
 /**
- * 승인 (#80, #172 item 15) of the supplement waiting on a market, as the second seed admin `admin`
- * was handed with (`test`'s `reviewer`) — any admin but its requester decides it, so one `admin`
- * asked for — with a reason, naming the waiting request (`requestId`, read when not given). The
+ * 승인 (#80, #172 item 15) of the supplement waiting on a market, as `admin`, with a reason, naming
+ * the waiting request (`requestId`, read when not given). The
  * answer is the market with its new text and its next rule version (`ruleVersion`, and the version
  * history `ruleVersions` the public detail lists); the approval republishes `market:status`, so an
  * open public detail reads it without a reload.
  */
-export async function approveSupplementAsReviewer(
+export async function approveSupplement(
   admin: APIRequestContext,
   marketId: string,
   requestId?: string,
 ): Promise<AdminMarket> {
-  const reviewer = reviewerOf(admin);
-  const pending = requestId ?? (await pendingSupplementOf(reviewer, marketId));
+  const pending = requestId ?? (await pendingSupplementOf(admin, marketId));
   return unwrap<AdminMarket>(
-    await sendSupplementDecision(reviewer, marketId, pending, 'approve', {
+    await sendSupplementDecision(admin, marketId, pending, 'approve', {
       reason: HELPER_SUPPLEMENT_APPROVAL_REASON,
     }),
   );
@@ -1907,10 +1926,10 @@ export async function approveSupplementAsReviewer(
 
 /**
  * 철회 (#80) of the supplement waiting on a market by its requester `admin`, in any status — a
- * request still waiting at the close ends so, or by another admin's 반려. The answer is the market
+ * request still waiting at the close ends so, or by a 반려. The answer is the market
  * with no supplement waiting and its text and version as they were.
  */
-export async function retractSupplement(
+async function retractSupplement(
   admin: APIRequestContext,
   marketId: string,
   requestId?: string,
@@ -1921,8 +1940,8 @@ export async function retractSupplement(
 
 /**
  * Retracts the supplement `context`'s admin left waiting on a market, so a run that failed halfway
- * leaves the 규칙 보충 대기 list of a persistent database no longer. Best effort, for a `finally`:
- * nothing when none waits, or when another admin asked for it.
+ * leaves nothing in the 규칙 보충 승인 대기 list. Best effort, for a `finally`: nothing when none waits,
+ * or when another admin asked for it.
  */
 export async function leaveNoSupplement(
   context: APIRequestContext,
@@ -1933,17 +1952,11 @@ export async function leaveNoSupplement(
 
 // ---- 거래 일시 중단·재개·조기 마감 (#114) ---------------------------------------------------
 
-/**
- * The note every helper pause gives (1..500 characters): what happened. The admins' alone — no
- * public answer carries it (#173 item 13's public record is #24's, and the note is not in it).
- */
-export const HELPER_PAUSE_NOTE = '자동화 테스트의 일시 중단입니다. 거래를 멈추고 검토합니다.';
+/** The note every helper pause gives (1..500 characters): what happened, public (#24). */
+const HELPER_PAUSE_NOTE = '자동화 테스트의 일시 중단입니다. 거래를 멈추고 검토합니다.';
 
-/** The reason every helper next-path request gives (1..500 characters), the admins' alone. */
-export const HELPER_PAUSE_DECISION_REASON = '자동화 테스트의 요청입니다. 검토를 마쳤습니다.';
-
-/** The reason every helper approval of a next path gives (1..500 characters). */
-const HELPER_PAUSE_APPROVAL_REASON = '요청한 경로와 그 사유를 확인했습니다.';
+/** The reason every helper 재개 or 조기 마감 gives (1..500 characters), the admins' alone. */
+const HELPER_PAUSE_DECISION_REASON = '자동화 테스트의 결정입니다. 검토를 마쳤습니다.';
 
 /**
  * How long `closeMarket` waits for the worker's close of a market whose close came before its
@@ -1997,7 +2010,7 @@ export async function sendPause(
  * `sendPause` as `admin`, which must be taken: the market PAUSED, its pause the first of
  * `pause.history` with no end. The market must be OPEN with its close ahead. `basis_change` (실질
  * 기준 변경) unless another reason is given: its next path carries a review result
- * (`requestPauseDecision`'s `reviewResult`).
+ * (`decidePause`'s `reviewResult`).
  */
 export async function pauseMarket(
   admin: APIRequestContext,
@@ -2012,7 +2025,7 @@ export async function pauseMarket(
 
 export interface PauseDecisionOptions {
   /**
-   * The pause the request names (`pauseId` — the one its author saw, ADR-0102 9-2): the market's
+   * The pause the decision names (`pauseId` — the one its author saw, ADR-0102 9-2): the market's
    * lasting pause as `context` reads it through the admin API unless given (`currentPauseIdOf`);
    * a spec that pins the 'stale' refusal names one that has ended, and a caller that holds the
    * market already passes its pause instead of a read.
@@ -2020,15 +2033,15 @@ export interface PauseDecisionOptions {
   pauseId?: string;
   /**
    * The review result (owner answer Q1 of 2026-11-02): null unless given — what a pause for
-   * `early_result` or `ledger_failure` takes, while a `basis_change` pause's request needs one.
+   * `early_result` or `ledger_failure` takes, while a `basis_change` pause's decision needs one.
    */
   reviewResult?: MarketPauseReviewResult | null;
-  /** The request's reason: HELPER_PAUSE_DECISION_REASON unless given. */
+  /** The decision's reason: HELPER_PAUSE_DECISION_REASON unless given. */
   reason?: string;
 }
 
 /**
- * A well-formed pause id that names no pause: what a request names on a market with no pause
+ * A well-formed pause id that names no pause: what a decision names on a market with no pause
  * lasting, which the API refuses by its status (`status` 'not paused') before it reads the pause.
  */
 const NO_PAUSE_ID = '00000000-0000-4000-8000-000000000000';
@@ -2040,7 +2053,7 @@ function lastingPauseIdOf(market: AdminMarket): string | undefined {
 
 /**
  * The id of the pause lasting on a market as `context` reads it through
- * `GET /admin/markets/:id` — the pause the admin detail's request dialog opens on and names — or
+ * `GET /admin/markets/:id` — the pause the admin detail's dialog opens on and names — or
  * NO_PAUSE_ID when none lasts.
  */
 export async function currentPauseIdOf(
@@ -2052,11 +2065,12 @@ export async function currentPauseIdOf(
 }
 
 /**
- * 재개·조기 마감 요청 (#114; #173 item 2) of a paused market through
- * `POST /admin/markets/:id/pause-decisions` as the admin `context` is signed in as (ADR-0092),
- * naming the pause it is about (`pauseId`): the answer as it came, for a spec that reads a refusal.
+ * 재개·조기 마감 (#114; #173 item 2) of a paused market through
+ * `POST /admin/markets/:id/pause-decisions` as the admin `context` is signed in as (ADR-0092), one
+ * admin and at once, naming the pause it ends (`pauseId`): the answer as it came, for a spec that
+ * reads a refusal.
  */
-export async function sendPauseDecisionRequest(
+export async function sendPauseDecision(
   context: APIRequestContext,
   marketId: string,
   path: MarketPausePath,
@@ -2079,120 +2093,36 @@ export async function sendPauseDecisionRequest(
 }
 
 /**
- * `sendPauseDecisionRequest` as `admin`, which must be taken: the market as the request left it —
- * still PAUSED until the approval — with the request in `pause.pending`, what
- * `approvePauseDecisionAsReviewer` decides. The market must be PAUSED with its close ahead and no
- * other request waiting; `not_judgeable` takes 조기 마감 alone (#173 item 4).
+ * `sendPauseDecision` as `admin`, which must be taken: the market OPEN (재개), or CLOSED — CANCELLED
+ * with no fill of a person's account (#20) — (조기 마감), with its pause ended; the write publishes
+ * `market:status`, so an open public detail follows without a reload. The market must be PAUSED
+ * with its close ahead; `not_judgeable` takes 조기 마감 alone (#173 item 4).
  */
-export async function requestPauseDecision(
+export async function decidePause(
   admin: APIRequestContext,
   marketId: string,
   path: MarketPausePath,
   options: PauseDecisionOptions = {},
 ): Promise<AdminMarket> {
-  const requested = await unwrap<AdminMarket>(
-    await sendPauseDecisionRequest(admin, marketId, path, options),
-  );
-  if (requested.pause.pending === null) {
-    throw new Error(`market ${marketId} has no waiting next path after its request`);
-  }
-  return requested;
+  return unwrap<AdminMarket>(await sendPauseDecision(admin, marketId, path, options));
 }
 
 /**
- * `POST /admin/markets/:id/pause-decisions/:requestId/<decision>` as the admin `context` is signed
- * in as (ADR-0092), the answer as it came: 승인 and 반려 take `{reason}`, 철회 nothing.
- */
-export async function sendPauseDecision(
-  context: APIRequestContext,
-  marketId: string,
-  requestId: string,
-  decision: 'approve' | 'reject' | 'retract',
-  body: Record<string, unknown> = {},
-): Promise<APIResponse> {
-  return context.post(
-    `/api/v1/admin/markets/${marketId}/pause-decisions/${requestId}/${decision}`,
-    { data: { ...body, expectedAccountId: await accountIdOf(context) } },
-  );
-}
-
-/** The id of the next path waiting on a market, as `context` reads it. Throws when none waits. */
-async function pendingPauseDecisionOf(
-  context: APIRequestContext,
-  marketId: string,
-): Promise<string> {
-  const market = await unwrap<AdminMarket>(await context.get(`/api/v1/admin/markets/${marketId}`));
-  const pending = market.pause.pending?.requestId;
-  if (pending === undefined) throw new Error(`no next path waits on market ${marketId}`);
-  return pending;
-}
-
-/**
- * 승인 (#114, #173 item 2) of the next path waiting on a market, as the second seed admin `admin`
- * was handed with (`test`'s `reviewer`) — any admin but its requester decides it, the admin who
- * paused included — with a reason, naming the waiting request (`requestId`, read when not given).
- * The answer is the market OPEN (재개) or CLOSED (조기 마감) with its pause ended; the approval
- * publishes `market:status`, so an open public detail follows without a reload.
- */
-export async function approvePauseDecisionAsReviewer(
-  admin: APIRequestContext,
-  marketId: string,
-  requestId?: string,
-): Promise<AdminMarket> {
-  const reviewer = reviewerOf(admin);
-  const pending = requestId ?? (await pendingPauseDecisionOf(reviewer, marketId));
-  return unwrap<AdminMarket>(
-    await sendPauseDecision(reviewer, marketId, pending, 'approve', {
-      reason: HELPER_PAUSE_APPROVAL_REASON,
-    }),
-  );
-}
-
-/**
- * 철회 (#114) of the next path waiting on a market by its requester `admin`, in any status — a
- * request still waiting at the close ends so, or by another admin's 반려. The answer is the market
- * with no request waiting and its status and pause as they were.
- */
-export async function retractPauseDecision(
-  admin: APIRequestContext,
-  marketId: string,
-  requestId?: string,
-): Promise<AdminMarket> {
-  const pending = requestId ?? (await pendingPauseDecisionOf(admin, marketId));
-  return unwrap<AdminMarket>(await sendPauseDecision(admin, marketId, pending, 'retract'));
-}
-
-/**
- * Retracts the next path `context`'s admin left waiting on a market, so a run that failed halfway
- * leaves the 일시 중단 결정 대기 list of a persistent database no longer (as `leaveNoSupplement`:
- * a waiting request never expires). Best effort, for a `finally`: nothing when none waits, or when
- * another admin asked for it.
- */
-export async function leaveNoPauseDecision(
-  context: APIRequestContext,
-  marketId: string,
-): Promise<void> {
-  await retractPauseDecision(context, marketId).catch(() => undefined);
-}
-
-/**
- * 마감 before the close, the one way there is since #114 (ADR-0102; ADR-0093 decision 1 #173 items
- * 2·4 — the interim one-admin `POST /admin/markets/:id/close` is gone): `admin` pauses the market
- * as 실질 기준 변경 and asks for its 조기 마감 reviewed 기존 규칙으로 판정 가능 — the owner's answer
- * Q2 of 2026-11-02 for a close that has to come earlier — and the second seed admin approves it
- * (`approvePauseDecisionAsReviewer`). Trading stops, and the market waits for its 판정. The answer
- * is the CLOSED market; its `closeAt` stays the scheduled close, and the `closed` event's
- * `closedAt` is the actual one. A reader in the market's room is sent `market:status` twice — 거래
- * 일시 중단, then 거래 마감 — and keeps the newer. The API, not the UI, because closing is a means
- * here — the settlement spec measures what comes after it; pause.spec.ts walks the screens.
- * First the helper's two members trade one pair on it (`tradeOnce`): since #20
- * (ADR-0117) a market closed — early or at its close — with no fill of a person's account is
- * CANCELLED, with no judgement; cancel.spec.ts and pause.spec.ts show that path.
+ * 마감 before the close, the one way there is (#114, ADR-0102; ADR-0093 decision 1 #173 items 2·4):
+ * `admin` pauses the market as 실질 기준 변경 and closes it early, reviewed 기존 규칙으로 판정 가능 —
+ * the owner's answer Q2 of 2026-11-02 for a close that has to come earlier. Trading stops, and the
+ * market waits for its 판정. The answer is the CLOSED market; its `closeAt` stays the scheduled
+ * close, and the `closed` event's `closedAt` is the actual one. A reader in the market's room is
+ * sent `market:status` twice — 거래 일시 중단, then 거래 마감 — and keeps the newer. The API, not the UI,
+ * because closing is a means here — the settlement spec measures what comes after it; pause.spec.ts
+ * walks the screens. First the helper's two members trade one pair on it (`tradeOnce`): a market
+ * closed — early or at its close — with no fill of a person's account is CANCELLED (#20, ADR-0117),
+ * with no judgement; cancel.spec.ts and pause.spec.ts show that path.
  *
  * A market whose close comes while these steps run (a spec that made it close in seconds) has a
  * step refused for it — `closeAt` 'closed' by the clock — and is closed by the worker on schedule
- * instead, paused or not (#173 item 1): the helper retracts the request it left waiting and waits
- * for that close (`CLOSE_ON_SCHEDULE_WAIT_MS`). Any other refusal throws with its body.
+ * instead, paused or not (#173 item 1): the helper waits for that close
+ * (`CLOSE_ON_SCHEDULE_WAIT_MS`). Any other refusal throws with its body.
  */
 export async function closeMarket(
   admin: APIRequestContext,
@@ -2204,23 +2134,12 @@ export async function closeMarket(
   // The pause's answer is the market it paused: its lasting pause is the one to close early.
   const pauseId = lastingPauseIdOf(await unwrap<AdminMarket>(paused));
   if (pauseId === undefined) throw new Error(`market ${marketId} has no lasting pause after it`);
-  const requested = await sendPauseDecisionRequest(admin, marketId, 'early_close', {
+  const ended = await sendPauseDecision(admin, marketId, 'early_close', {
     pauseId,
     reviewResult: 'judgeable',
   });
-  if (!requested.ok()) return closedOnSchedule(admin, marketId, requested);
-  const requestId = (await unwrap<AdminMarket>(requested)).pause.pending?.requestId;
-  if (requestId === undefined) {
-    throw new Error(`market ${marketId} has no waiting 조기 마감 after its request`);
-  }
-  const approved = await sendPauseDecision(reviewerOf(admin), marketId, requestId, 'approve', {
-    reason: HELPER_PAUSE_APPROVAL_REASON,
-  });
-  if (!approved.ok()) {
-    await leaveNoPauseDecision(admin, marketId);
-    return closedOnSchedule(admin, marketId, approved);
-  }
-  const closed = await unwrap<AdminMarket>(approved);
+  if (!ended.ok()) return closedOnSchedule(admin, marketId, ended);
+  const closed = await unwrap<AdminMarket>(ended);
   expect(closed.status).toBe('closed');
   return closed;
 }
@@ -2315,10 +2234,43 @@ async function closedOnSchedule(
 /**
  * The reason every automatic CANCELLED stores (#20, ADR-0117; `MARKET_NO_FILL_CANCEL_REASON`,
  * restated: these specs import only types from `@buddha/shared`) — the worker's close and an
- * approved early close that find no fill of a person's account.
+ * early close that find no fill of a person's account.
  */
 export const NO_FILL_CANCEL_REASON =
   '거래가 끝날 때까지 체결이 한 건도 없어 결과를 정하지 않고 시장을 취소했습니다.';
+
+/**
+ * 시장 취소 (#20, ADR-0117) of a 개장 예정 market through `POST /admin/markets/:id/cancel` as the
+ * admin `context` is signed in as (ADR-0092), one admin and at once, with the public reason. It
+ * names the SCHEDULED state its author saw (`statusEventId`), read here unless given: the answer as
+ * it came, for a spec that reads a refusal.
+ */
+export async function sendMarketCancel(
+  context: APIRequestContext,
+  marketId: string,
+  reason: string,
+  statusEventId?: string | null,
+): Promise<APIResponse> {
+  const seen =
+    statusEventId === undefined
+      ? (await unwrap<AdminMarket>(await context.get(`/api/v1/admin/markets/${marketId}`)))
+          .statusEventId
+      : statusEventId;
+  return context.post(`/api/v1/admin/markets/${marketId}/cancel`, {
+    data: { statusEventId: seen, reason, expectedAccountId: await accountIdOf(context) },
+  });
+}
+
+/** `sendMarketCancel` as `admin`, which must be taken: the market CANCELLED, never opened. */
+export async function cancelMarket(
+  admin: APIRequestContext,
+  marketId: string,
+  reason: string,
+): Promise<AdminMarket> {
+  const cancelled = await unwrap<AdminMarket>(await sendMarketCancel(admin, marketId, reason));
+  expect(cancelled.status).toBe('cancelled');
+  return cancelled;
+}
 
 // ---- 이의 기간 (#152, 출시 설정) ----------------------------------------------------------
 
@@ -2334,7 +2286,7 @@ export const DISPUTE_WINDOW_KEY = 'market.dispute_window';
  * The dispute window the suite enters while the setting is 미정 (`ensureDisputeWindow`): the
  * shortest the setting takes, so a spec that waits for the worker's confirmation waits a minute.
  */
-export const E2E_DISPUTE_WINDOW_MINUTES = 1;
+const E2E_DISPUTE_WINDOW_MINUTES = 1;
 
 /** Why the suite entered it, as the change record keeps it (1..500 characters). */
 const E2E_DISPUTE_WINDOW_REASON = 'e2e: 짧은 이의 기간';
@@ -2363,15 +2315,14 @@ export async function disputeWindowMinutes(context: APIRequestContext): Promise<
 
 /**
  * Makes sure the dispute window has a value, for the suite's global setup (global-setup.ts):
- * while it is 미정, `admins.requester` asks for E2E_DISPUTE_WINDOW_MINUTES as a 시험값 with its
- * reason and `admins.approver` approves it (미정 → a value is two admins', #331); a value already
- * there — a run before this one, or a developer's — is left as it is. Safe to run twice at once
+ * while it is 미정, `admin` enters E2E_DISPUTE_WINDOW_MINUTES as a 시험값 with its reason; a value
+ * already there — a run before this one, or a developer's — is left as it is. Safe to run twice at once
  * (`changeReleaseSettingAs`). Returns the minutes in force.
  */
-export async function ensureDisputeWindow(admins: ReleaseSettingAdmins): Promise<number> {
-  const before = await disputeWindowMinutes(admins.requester);
+export async function ensureDisputeWindow(admin: APIRequestContext): Promise<number> {
+  const before = await disputeWindowMinutes(admin);
   if (before !== null) return before;
-  await changeReleaseSettingAs(admins, DISPUTE_WINDOW_KEY, {
+  await changeReleaseSettingAs(admin, DISPUTE_WINDOW_KEY, {
     status: 'test',
     value: E2E_DISPUTE_WINDOW_MINUTES,
     reason: E2E_DISPUTE_WINDOW_REASON,
@@ -2396,40 +2347,26 @@ export async function skipUnlessResolvable(admin: APIRequestContext): Promise<vo
   );
 }
 
-// ---- 출시 설정의 2인 변경 (#331, ADR-0175) -----------------------------------------------------
-
-/** Why the other admin approves a suite's own change (1..500 characters). */
-const E2E_RELEASE_SETTING_APPROVAL_REASON = 'e2e: 다른 관리자가 시험값을 확인했습니다.';
-
-/** Who changes a release setting: one asks, the other approves when the item's rule wants two. */
-export interface ReleaseSettingAdmins {
-  requester: APIRequestContext;
-  approver: APIRequestContext;
-}
+// ---- 출시 설정의 변경 (ADR-0055) --------------------------------------------------------------
 
 /**
- * Both seed admins as API contexts of their own, for a spec's `beforeAll` or `afterAll` — which
- * cannot take the test-scoped `admin` and `secondAdmin` — signed in (and onboarded) as those
- * fixtures are: price-alerts.spec.ts approves its two settings for its own run and steps them down
- * after it (#146, ADR-0183 I-20). `dispose` closes both.
+ * The seed admin as an API context of its own, for a spec's `beforeAll` or `afterAll` — which
+ * cannot take the test-scoped `admin` — signed in (and onboarded) as that fixture is:
+ * price-alerts.spec.ts approves its two settings for its own run and steps them down after it
+ * (#146, ADR-0183 I-20). The caller disposes it.
  */
-export async function seedAdminContexts(
+export async function seedAdminContext(
   request: APIRequest,
   baseURL: string | undefined,
-): Promise<ReleaseSettingAdmins & { dispose: () => Promise<void> }> {
-  const requester = await request.newContext({ baseURL });
-  const approver = await request.newContext({ baseURL });
-  const dispose = async () => {
-    await Promise.all([requester.dispose(), approver.dispose()]);
-  };
+): Promise<APIRequestContext> {
+  const context = await request.newContext({ baseURL });
   try {
-    await signInSeedAdmin(requester, FIRST_ADMIN);
-    await signInSeedAdmin(approver, SECOND_ADMIN);
+    await signInSeedAdmin(context);
   } catch (error) {
-    await dispose();
+    await context.dispose();
     throw error;
   }
-  return { requester, approver, dispose };
+  return context;
 }
 
 /** The change a spec asks for: no value while 미정. */
@@ -2459,65 +2396,29 @@ function holds(item: ReleaseSetting, target: ReleaseSettingTarget): boolean {
 }
 
 /**
- * Changes a release setting as two admins do it (#331, ADR-0175): `requester` sends the change;
- * one admin's change is applied at once, and a two-admin one is a request `approver` approves.
- * Safe to run twice at once, as the global setup's `ensure*` are: when another run's request for
- * the same change waits (`request_pending`), whichever of the two did not ask approves it, and any
- * other refusal (the change found done, a decision made first) is read again — the item holding
- * the change passes. Answers the item as it then is; fails when it does not hold the change.
- * `approvalReason` is the approver's: the suite's own '시험값을 확인했습니다' unless the spec says
- * what it approves (price-alerts.spec.ts's '승인됨', #146 — ADR-0183 I-20).
+ * Changes a release setting as `admin`, applied at once, naming the version it read. Safe to run
+ * twice at once, as the global setup's `ensure*` are: a refusal because another run changed it
+ * first (`stale`) is read again — the item holding the change passes. Answers the item as it then
+ * is; fails when it does not hold the change.
  */
 export async function changeReleaseSettingAs(
-  admins: ReleaseSettingAdmins,
+  admin: APIRequestContext,
   key: string,
   target: ReleaseSettingTarget,
-  approvalReason: string = E2E_RELEASE_SETTING_APPROVAL_REASON,
 ): Promise<ReleaseSetting> {
-  const { requester, approver } = admins;
-  const [requesterId, approverId] = await Promise.all([
-    accountIdOf(requester),
-    accountIdOf(approver),
-  ]);
-  if (requesterId === approverId) throw new Error('a release setting change needs two admins');
-  const approve = (requestId: string, by: APIRequestContext, byId: string) =>
-    by.post(`${RELEASE_SETTINGS_PATH}/change-requests/${requestId}/approve`, {
-      data: { reason: approvalReason, expectedAccountId: byId },
-    });
-  const sent = await requester.patch(`${RELEASE_SETTINGS_PATH}/${key}`, {
+  const before = await releaseSettingItem(admin, key);
+  if (holds(before, target)) return before;
+  const sent = await admin.patch(`${RELEASE_SETTINGS_PATH}/${key}`, {
     data: {
       status: target.status,
       ...(target.status === 'undecided' ? {} : { value: target.value }),
       reason: target.reason,
-      expectedAccountId: requesterId,
+      expectedRevision: before.revision,
+      expectedAccountId: await accountIdOf(admin),
     },
   });
-  let failure = sent.ok() ? '' : `${String(sent.status())} ${await sent.text()}`;
-  if (sent.ok()) {
-    const result = ((await sent.json()) as { data: ReleaseSettingChangeResult }).data;
-    if (result.outcome === 'requested' && result.request !== null) {
-      const approved = await approve(result.request.id, approver, approverId);
-      if (!approved.ok()) failure = `${String(approved.status())} ${await approved.text()}`;
-    }
-  } else if (failure.includes('request_pending')) {
-    // Another run asked first: approve its request when it asks for the same change.
-    const waiting = await unwrap<ReleaseSettingChangeRequest[]>(
-      await requester.get(`${RELEASE_SETTINGS_PATH}/change-requests?status=pending&key=${key}`),
-    );
-    const request = waiting[0];
-    const same =
-      request !== undefined &&
-      request.after.status === target.status &&
-      JSON.stringify(request.after.value) ===
-        JSON.stringify(target.status === 'undecided' ? null : (target.value ?? null));
-    if (request !== undefined && same) {
-      const [by, byId] =
-        request.requestedBy.id === approverId ? [requester, requesterId] : [approver, approverId];
-      const approved = await approve(request.id, by, byId);
-      if (!approved.ok()) failure = `${String(approved.status())} ${await approved.text()}`;
-    }
-  }
-  const after = await releaseSettingItem(requester, key);
+  const failure = sent.ok() ? '' : `${String(sent.status())} ${await sent.text()}`;
+  const after = await releaseSettingItem(admin, key);
   if (holds(after, target)) return after;
   throw new Error(`changing ${key} failed: ${failure || 'the item does not hold the change'}`);
 }
@@ -2535,7 +2436,7 @@ export const START_COIN_KEY = 'grant.start_coin';
  * setting takes (`START_GRANT_MAX_COIN`), seven digits, so a header chip or a wallet is measured
  * with a long amount (coin.spec.ts).
  */
-export const E2E_START_COIN = 1_000_000;
+const E2E_START_COIN = 1_000_000;
 
 /** Why the suite entered it, as the change record keeps it (1..500 characters). */
 const E2E_START_COIN_REASON = 'e2e: 시험 DB의 시작 지급액';
@@ -2553,18 +2454,16 @@ export async function startCoinValue(context: APIRequestContext): Promise<number
 }
 
 /**
- * Makes sure the start Coin has a value, for the suite's global setup (global-setup.ts): no admin
- * adjusts a balance since #116 (ADR-0107 결정 2 #73 7항: "e2e는 시험 DB의 시작 지급 설정값으로 Coin을
- * 받는다"), so the start grant is how every account a spec makes gets its Coin. While it is 미정,
- * `admins.requester` asks for E2E_START_COIN as a 시험값 with its reason and `admins.approver`
- * approves it (#331); a value already there is left as it is. Safe to run twice at once, as
- * `ensureDisputeWindow` is. Returns the amount in force; a spec reads it (`startCoinValue`) rather
- * than assuming this one.
+ * Makes sure the start Coin has a value, for the suite's global setup (global-setup.ts; ADR-0107 결정
+ * 2 #73 7항: "e2e는 시험 DB의 시작 지급 설정값으로 Coin을 받는다"): the start grant is how every account a spec makes
+ * gets its Coin. While it is 미정, `admin` enters E2E_START_COIN as a 시험값 with its reason; a value
+ * already there is left as it is. Safe to run twice at once, as `ensureDisputeWindow` is. Returns
+ * the amount in force; a spec reads it (`startCoinValue`) rather than assuming this one.
  */
-export async function ensureStartCoin(admins: ReleaseSettingAdmins): Promise<number> {
-  const before = await startCoinValue(admins.requester);
+export async function ensureStartCoin(admin: APIRequestContext): Promise<number> {
+  const before = await startCoinValue(admin);
   if (before !== null) return before;
-  await changeReleaseSettingAs(admins, START_COIN_KEY, {
+  await changeReleaseSettingAs(admin, START_COIN_KEY, {
     status: 'test',
     value: E2E_START_COIN,
     reason: E2E_START_COIN_REASON,
@@ -2573,7 +2472,7 @@ export async function ensureStartCoin(admins: ReleaseSettingAdmins): Promise<num
 }
 
 /**
- * How long the global setup waits for the worker to pay the first seed admin's waiting start
+ * How long the global setup waits for the worker to pay the seed admin's waiting start
  * Coin (`awaitOwnStartGrant`): the every-minute `start_grant.pay` run, plus a margin.
  */
 const OWN_START_GRANT_MS = 90_000;
@@ -2583,7 +2482,7 @@ const OWN_START_GRANT_POLL_MS = 2_000;
 
 /**
  * Waits until `context`'s account has no start grant waiting, for the suite's global setup: on a
- * fresh database the first seed admin onboards (`signInFirstSeedAdmin`) before `ensureStartCoin`
+ * fresh database the seed admin onboards (`signInSeedAdmin`) before `ensureStartCoin`
  * enters the amount, so its grant waits and the worker's every-minute `start_grant.pay` pays it.
  * Without this wait that payment lands while the specs run and moves the admin's header chip under
  * a spec that holds it still (market.spec.ts AC 1). Nothing to wait for when the grant was paid at
@@ -2599,7 +2498,7 @@ export async function awaitOwnStartGrant(context: APIRequestContext): Promise<vo
     await new Promise((resolve) => setTimeout(resolve, OWN_START_GRANT_POLL_MS));
   }
   throw new Error(
-    `the start grant of the first seed admin still waits after ${String(OWN_START_GRANT_MS)} ms: ` +
+    `the start grant of the seed admin still waits after ${String(OWN_START_GRANT_MS)} ms: ` +
       'is the worker (start_grant.pay) running?',
   );
 }
@@ -2629,7 +2528,7 @@ export async function startCoinText(context: APIRequestContext): Promise<string>
  * specs import only types from `@buddha/shared`), in the registry's order — right after 시작
  * 지급액. While any one is 미정 no re-grant is given (the wallet's card says '준비 중').
  */
-export const REGRANT_SETTING_KEYS = {
+const REGRANT_SETTING_KEYS = {
   thresholdCoin: 'grant.regrant_threshold_coin',
   amountCoin: 'grant.regrant_amount_coin',
   waitHours: 'grant.regrant_wait_hours',
@@ -2645,7 +2544,7 @@ export type RegrantSettingName = keyof typeof REGRANT_SETTING_KEYS;
  * account, which holds the start Coin, is not exhausted — no spec that never asks for a re-grant
  * sees its wallet's card turn on — and regrant.spec.ts spends a little more than this to reach it.
  */
-export const E2E_REGRANT_SPEND_COIN = 10_000;
+const E2E_REGRANT_SPEND_COIN = 10_000;
 
 /**
  * The 시험값 the suite enters for each of the six while it is 미정, given the start Coin in force:
@@ -2653,7 +2552,7 @@ export const E2E_REGRANT_SPEND_COIN = 10_000;
  * 대기기간 (whole hours — a spec cannot wait out one), three a 30-day period and 500,000 Coin in all
  * (ten re-grants). Test values of the suite only, never a decided one (#133 decides them).
  */
-export function e2eRegrantValues(startCoin: number): Readonly<Record<RegrantSettingName, number>> {
+function e2eRegrantValues(startCoin: number): Readonly<Record<RegrantSettingName, number>> {
   return {
     thresholdCoin: Math.max(0, startCoin - E2E_REGRANT_SPEND_COIN),
     amountCoin: 50_000,
@@ -2692,21 +2591,20 @@ export async function regrantSettingValues(
 
 /**
  * Makes sure the six have values, for the suite's global setup (global-setup.ts; owner answer
- * 2026-11-21 12: "e2e는 시험값을 넣는다"): while one is 미정, `admins.requester` asks for
- * `e2eRegrantValues(startCoin)`'s as a 시험값 with its reason and `admins.approver` approves it
- * (#331); a value already there — a run before this one, or a developer's — is left as it is, and
- * regrant.spec.ts reads the ones in force. Safe to run twice at once, as `ensureDisputeWindow` is.
- * After `ensureStartCoin`, whose amount the threshold is set under.
+ * 2026-11-21 12: "e2e는 시험값을 넣는다"): while one is 미정, `admin` enters `e2eRegrantValues(startCoin)`'s
+ * as a 시험값 with its reason; a value already there — a run before this one, or a developer's — is
+ * left as it is, and regrant.spec.ts reads the ones in force. Safe to run twice at once, as
+ * `ensureDisputeWindow` is. After `ensureStartCoin`, whose amount the threshold is set under.
  */
 export async function ensureRegrantSettings(
-  admins: ReleaseSettingAdmins,
+  admin: APIRequestContext,
   startCoin: number,
 ): Promise<void> {
   const values = e2eRegrantValues(startCoin);
-  const before = await regrantSettingValues(admins.requester);
+  const before = await regrantSettingValues(admin);
   for (const name of Object.keys(REGRANT_SETTING_KEYS) as RegrantSettingName[]) {
     if (before[name] !== null) continue;
-    await changeReleaseSettingAs(admins, REGRANT_SETTING_KEYS[name], {
+    await changeReleaseSettingAs(admin, REGRANT_SETTING_KEYS[name], {
       status: 'test',
       value: values[name],
       reason: E2E_REGRANT_REASON,
@@ -2722,7 +2620,7 @@ export async function ensureRegrantSettings(
  * types from `@buddha/shared`), and what the suite enters while each is 미정 — the test values of
  * ADR-0107 결정 3·결과 3: intake open, 20 orders a minute per account, a width of 5 ticks.
  */
-export const ORDER_SETTINGS = {
+const ORDER_SETTINGS = {
   accepting: { key: 'order.accepting', value: true },
   rateLimit: { key: 'order.rate_limit', value: 20 },
   priceProtectionTicks: { key: 'order.price_protection_ticks', value: 5 },
@@ -2745,17 +2643,15 @@ async function releaseSettingValue(
 
 /**
  * Makes sure the order intake's settings have values, for the suite's global setup
- * (global-setup.ts) — the width before any spec submits a market for review, whose submission
- * needs one (OPEN_ITEMS_MISSING `priceProtection`) and copies it: while one is 미정,
- * `admins.requester` enters ORDER_SETTINGS' value as a 시험값 with its reason — the rate limit at
- * once (미정 → a value tightens it, one admin's), the intake's opening and the width with
- * `admins.approver`'s approval (#331); a value already there — a run before this one, or a
- * developer's — is left as it is. Safe to run twice at once, as `ensureDisputeWindow` is.
+ * (global-setup.ts) — the width before any spec submits a market for review, whose submission needs
+ * one (OPEN_ITEMS_MISSING `priceProtection`) and copies it: while one is 미정, `admin` enters
+ * ORDER_SETTINGS' value as a 시험값 with its reason; a value already there — a run before this one, or
+ * a developer's — is left as it is. Safe to run twice at once, as `ensureDisputeWindow` is.
  */
-export async function ensureOrderSettings(admins: ReleaseSettingAdmins): Promise<void> {
+export async function ensureOrderSettings(admin: APIRequestContext): Promise<void> {
   for (const { key, value } of Object.values(ORDER_SETTINGS)) {
-    if ((await releaseSettingValue(admins.requester, key)) !== null) continue;
-    await changeReleaseSettingAs(admins, key, {
+    if ((await releaseSettingValue(admin, key)) !== null) continue;
+    await changeReleaseSettingAs(admin, key, {
       status: 'test',
       value,
       reason: E2E_ORDER_SETTINGS_REASON,
@@ -2763,11 +2659,46 @@ export async function ensureOrderSettings(admins: ReleaseSettingAdmins): Promise
   }
 }
 
+// ---- Claude 생성 (#432, 출시 설정) ---------------------------------------------------------
+
+/**
+ * Turns Claude generation off for the suite's global setup (global-setup.ts) while
+ * `claude.enabled` has no stored value, which leaves it on: with `CLAUDE_FAKE_RESPONSES=true` the
+ * worker would otherwise add made-up suggestions and drafts to the lists the specs read. A value
+ * an admin entered — a run before this one, or a developer — is left as it is.
+ */
+export async function ensureGenerationOff(admin: APIRequestContext): Promise<void> {
+  const key = 'claude.enabled';
+  if ((await releaseSettingItem(admin, key)).updatedAt !== null) return;
+  await changeReleaseSettingAs(admin, key, {
+    status: 'approved',
+    value: false,
+    reason: 'e2e: 시험 DB에서는 Claude 생성을 끔',
+  });
+}
+
+// ---- 관리자 알림 (ADR-0218, 출시 설정) ------------------------------------------------------
+
+/**
+ * Turns the admins' operating alerts on for the suite's global setup (global-setup.ts) while
+ * `admin_alert.outbound` is 미정, which sends nothing: admin-alerts.spec.ts reads one from Mailpit.
+ * A value already there is left as it is.
+ */
+export async function ensureAdminAlertsOn(admin: APIRequestContext): Promise<void> {
+  const key = 'admin_alert.outbound';
+  if ((await releaseSettingValue(admin, key)) !== null) return;
+  await changeReleaseSettingAs(admin, key, {
+    status: 'test',
+    value: true,
+    reason: 'e2e: 시험 DB에서 관리자 알림을 보냄',
+  });
+}
+
 // ---- 판정 (#152) ---------------------------------------------------------------------------
 
 /**
- * What every helper registration says was confirmed (1..500 characters) — the request's reason,
- * the admins' alone until #24's public record.
+ * What every helper registration says was confirmed (1..500 characters): the request's reason,
+ * published in the judging record (#24).
  */
 export const HELPER_JUDGEMENT_DESCRIPTION =
   '자동화 테스트의 판정입니다. 1차 출처의 발표를 확인했습니다.';
@@ -2858,7 +2789,7 @@ export async function sendJudgementRegistration(
 /**
  * `sendJudgementRegistration` as `admin`, which must be taken: the market as the registration
  * left it — still CLOSED, nothing published (#173 item 1) — with the registration in
- * `judgement.pending`, what `approveJudgementAsReviewer` decides. The market must be CLOSED, the
+ * `judgement.pending`, what `approveJudgement` decides. The market must be CLOSED, the
  * dispute window decided and no other registration waiting. A 판정 정정 is `registerCorrection`'s.
  */
 export async function registerJudgement(
@@ -2905,8 +2836,7 @@ async function pendingJudgementOf(context: APIRequestContext, marketId: string):
 }
 
 /**
- * 승인 (#152; #173 item 1) of the registration waiting on a market, as the second seed admin
- * `admin` was handed with (`test`'s `reviewer`) — any admin but its registrant decides it — with a
+ * 승인 (#152; #173 item 1) of the registration waiting on a market, as `admin`, with a
  * reason and the confirmation of the NO condition's event deadline, which an approval before the
  * scheduled judgement needs (decision 3 '등록 시점') and every spec market's comes before (its
  * scheduled judgement is days out, `timesFor`), naming the waiting registration (`requestId`, read
@@ -2916,15 +2846,14 @@ async function pendingJudgementOf(context: APIRequestContext, marketId: string):
  * replaced version's length from the approval (#173 item 5). The approval publishes
  * `market:status` — a correction's under a newer event (ADR-0105).
  */
-export async function approveJudgementAsReviewer(
+export async function approveJudgement(
   admin: APIRequestContext,
   marketId: string,
   requestId?: string,
 ): Promise<AdminMarket> {
-  const reviewer = reviewerOf(admin);
-  const pending = requestId ?? (await pendingJudgementOf(reviewer, marketId));
+  const pending = requestId ?? (await pendingJudgementOf(admin, marketId));
   return unwrap<AdminMarket>(
-    await sendJudgementDecision(reviewer, marketId, pending, 'approve', {
+    await sendJudgementDecision(admin, marketId, pending, 'approve', {
       reason: HELPER_JUDGEMENT_APPROVAL_REASON,
       eventDeadlineConfirmed: true,
     }),
@@ -2948,9 +2877,9 @@ export async function retractJudgement(
 
 /**
  * Retracts the registration `context`'s admin left waiting on a market, so a run that failed
- * halfway leaves the 판정 승인 대기 list of a persistent database no longer (a waiting registration
- * never expires — and a waiting 판정 정정 holds the market's confirmation, #176). Best effort, for
- * a `finally`: nothing when none waits, or when another admin registered it.
+ * halfway leaves nothing in the 판정 승인 대기 list (a waiting registration never expires — and a waiting
+ * 판정 정정 holds the market's confirmation, #176). Best effort, for a `finally`: nothing when none
+ * waits, or when another admin registered it.
  */
 export async function leaveNoJudgement(
   context: APIRequestContext,
@@ -2960,17 +2889,15 @@ export async function leaveNoJudgement(
 }
 
 /**
- * 판정 of a CLOSED market, the one way there is since #152 (ADR-0103; ADR-0093 decision 1 #173
- * items 1·9 — the interim one-admin `POST /admin/markets/:id/resolve` is gone): `admin` registers
- * `result` on the 1차 출처 (무효 on none, with its reason) and the second seed admin approves it
- * (`approveJudgementAsReviewer`). The answer is the market PROVISIONAL — its 잠정 결과 public at once
- * — and the worker confirms it once its dispute deadline passes (`waitForResolved`), unless a 판정
- * 이의 holds it (#175, ADR-0104 — only members with a fill on it submit one, as conflicts.spec,
- * judging-record.spec and judgement-notifications.spec do) or a 판정 정정 (#176,
- * `registerCorrection`) holds it until the spec approves or rejects it. The API,
- * not the UI: judgement.spec.ts walks the screens. A confirmed 무효 pays 50 Coin per contract
- * on both outcomes (#126, ADR-0118), which settlement.spec.ts checks. Retracts what it left
- * waiting on a failure.
+ * 판정 of a CLOSED market (#152, ADR-0103; ADR-0093 decision 1 #173 items 1·9): `admin` registers
+ * `result` on the 1차 출처 (무효 on none, with its reason) and approves it (`approveJudgement`). The
+ * answer is the market PROVISIONAL — its 잠정 결과 public at once — and the worker confirms it once its
+ * dispute deadline passes (`waitForResolved`), unless a 판정 이의 holds it (#175, ADR-0104 — only
+ * members with a fill on it submit one, as conflicts.spec, judging-record.spec and
+ * judgement-notifications.spec do) or a 판정 정정 (#176, `registerCorrection`) holds it until the spec
+ * approves or rejects it. The API, not the UI: judgement.spec.ts walks the screens. A confirmed 무효
+ * pays 50 Coin per contract on both outcomes (#126, ADR-0118), which settlement.spec.ts checks.
+ * Retracts what it left waiting on a failure.
  */
 export async function judgeMarket(
   admin: APIRequestContext,
@@ -2979,11 +2906,7 @@ export async function judgeMarket(
 ): Promise<AdminMarket> {
   try {
     const registered = await registerJudgement(admin, marketId, { result });
-    const judged = await approveJudgementAsReviewer(
-      admin,
-      marketId,
-      registered.judgement.pending?.requestId,
-    );
+    const judged = await approveJudgement(admin, marketId, registered.judgement.pending?.requestId);
     expect(judged.status).toBe('provisional');
     return judged;
   } catch (error) {
@@ -2999,7 +2922,7 @@ export const HELPER_CORRECTION_REASON =
   '자동화 테스트의 판정 정정입니다. 1차 출처가 발표를 정정했습니다.';
 
 /** What every helper correction says was confirmed unless told otherwise (1..500 characters). */
-export const HELPER_CORRECTION_DESCRIPTION =
+const HELPER_CORRECTION_DESCRIPTION =
   '자동화 테스트의 정정한 판정입니다. 1차 출처의 정정 발표를 확인했습니다.';
 
 export interface CorrectionOptions extends Omit<JudgementOptions, 'correction'> {
@@ -3018,7 +2941,7 @@ export interface CorrectionOptions extends Omit<JudgementOptions, 'correction'> 
  * refused 'unchanged', #173 item 7). A 무효 base takes an explicit replacement `result`.
  * The answer is the market as the registration left it — still
  * PROVISIONAL with its version, result and deadline, the correction in `judgement.pending`, what
- * `approveJudgementAsReviewer` approves — and the confirmation is held while it waits, past the
+ * `approveJudgement` approves — and the confirmation is held while it waits, past the
  * deadline too (decision 3 '#176 정정 대기'). So it is registered within the version's dispute
  * window: at the deadline the worker confirms a market nothing holds, and a confirmed one takes no
  * correction (#173 item 8). Any admin may register it, the version's registrant and approver too.
@@ -3108,9 +3031,8 @@ export async function submitDispute(
 
 /**
  * 기각 or 수용 (#175, ADR-0104) of a pending 판정 이의 through
- * `POST /admin/markets/:id/disputes/:disputeId/<dismiss|accept>` as the second seed admin `admin`
- * was handed with (`test`'s `reviewer`) — never the version's registrant, which `judgeMarket` and
- * `registerCorrection` make `admin` — with its public reason (1..500 characters, #173 13항) and
+ * `POST /admin/markets/:id/disputes/:disputeId/<dismiss|accept>` as `admin`, with its public
+ * reason (1..500 characters, #173 13항) and
  * the conflict confirmation (#143). The answer is the admin market as the decision left it. The
  * last 기각 past the 이의 기한 lets the worker confirm the market at once.
  */
@@ -3121,13 +3043,12 @@ export async function decideDispute(
   decision: 'dismiss' | 'accept',
   reason: string,
 ): Promise<AdminMarket> {
-  const reviewer = reviewerOf(admin);
   return unwrap<AdminMarket>(
-    await reviewer.post(`/api/v1/admin/markets/${marketId}/disputes/${disputeId}/${decision}`, {
+    await admin.post(`/api/v1/admin/markets/${marketId}/disputes/${disputeId}/${decision}`, {
       data: {
         reason,
         noConflictConfirmed: true,
-        expectedAccountId: await accountIdOf(reviewer),
+        expectedAccountId: await accountIdOf(admin),
       },
     }),
   );
@@ -3241,12 +3162,12 @@ export const E2E_TREE = {
 /**
  * Makes the e2e run's own top-level category with one sub-category (E2E_TREE), through the admin
  * API as an operator would (#17), unless an earlier run made them; shown again if hidden. The
- * seed's tree has no sub-category since ADR-0231 (#408: N07 §2.1's five alone), so the specs that
+ * seed's tree has no sub-category (ADR-0231, #408: N07 §2.1's five alone), so the specs that
  * pick a category at either level — an interest (#57-7), a proposal's wish (ADR-0041) — find this
- * one (`globalSetup`), and so do the two that file a market under a sub-category, the deployed
- * site's shape until its reset (M15-Q6): home.spec's 개장 예정 section and seed-categories.spec's
- * 경로 표시 '상위 › 하위' (`e2eTreePosition`). It goes after the seed's five, behind every
- * position `topLevelCategory` reads otherwise, and no other market is filed under it.
+ * one (`globalSetup`), and so do the two that file a market under a sub-category: home.spec's
+ * 개장 예정 section and seed-categories.spec's 경로 표시 '상위 › 하위' (`e2eTreePosition`). It goes
+ * after the seed's five, behind every position `topLevelCategory` reads otherwise, and no other
+ * market is filed under it.
  */
 export async function ensureCategoryTree(admin: APIRequestContext): Promise<void> {
   type Row = Category & { isActive: boolean };
@@ -3297,8 +3218,8 @@ export async function e2eTreePosition(admin: APIRequestContext): Promise<number>
  * the title are `createOpenMarket`'s, which opens one of these: it has every rule item
  * (`ruleItemsFor`, #23), its times and 판정 기준 시간대 (`timesFor`, #22), a category a market may be
  * filed under and its tags, so the open-items check passes (#17) — unless `ruleItems`, `times` or
- * `tags` blanked some. Its address is ASCII (`e2e-<tag>`): `/markets/[slug]` does not reach a slug
- * with Hangul in it yet.
+ * `tags` blanked some. Its address is ASCII (`e2e-<tag>`), so a spec reads it in the
+ * page's URL as it wrote it.
  */
 export async function createDraftMarket(
   admin: APIRequestContext,
@@ -3383,10 +3304,21 @@ export async function watchThroughApi(page: Page, marketId: string, watched = tr
  */
 const MD_MIN_WIDTH_PX = 768;
 
-// All widths now render a single copy. Preserve the helper's page argument
-// so existing callers that compose field suffixes address the same element.
-export function detailCopyTestId(_page: Page, testId: string): string {
-  return testId;
+/**
+ * The detail's 호가 (`book`) or 체결 (`history`) on screen: a phone shows one at a time by the switch
+ * under the chart, and from md up both are stacked with no switch.
+ */
+export async function showActivity(page: Page, view: 'book' | 'history'): Promise<void> {
+  const pane = (name: 'book' | 'history') => page.getByTestId('market-activity-' + name);
+  const control = page.getByTestId('market-activity-switch');
+  const phone = (page.viewportSize()?.width ?? MD_MIN_WIDTH_PX) < MD_MIN_WIDTH_PX;
+  await expect(control).toBeVisible({ visible: phone });
+  if (phone) {
+    const label = view === 'book' ? copy.marketActivityBook : copy.marketActivityFills;
+    await control.getByText(label, { exact: true }).click();
+    await expect(pane(view === 'book' ? 'history' : 'book')).toBeHidden();
+  }
+  await expect(pane(view)).toBeVisible();
 }
 
 /**
@@ -3410,28 +3342,26 @@ export async function expectNoSideScroll(page: Page): Promise<void> {
  */
 export const SETTLEMENT_WAIT_MS = 30_000;
 
-/** The reason every helper recovery request and approval of a ledger hold gives (1..500). */
+/** The reason every helper recovery of a ledger hold gives (1..500). */
 const HELPER_RECOVERY_REASON = '자동화 테스트의 복구입니다. 최신 대사가 통과한 것을 확인했습니다.';
 
 /**
  * #93's recovery of a market's ledger hold through the API (reconciliation.spec.ts walks the same
  * steps on screen): `admin` runs the market's reconciliation — the hold comes back with the run, a
- * clean audit being evidence only — and requests its recovery, and `approver`, another admin,
- * approves it (two admins, #93). The hold is recovered once this returns: a ledger-held
- * market's orders and payout go on (operations.spec.ts — a SETTLING market's payout then runs on
- * the worker's next scan or an operator's 정산 다시 시도, #145). A request left waiting by a failed
- * approval is retracted before the error is thrown.
+ * clean audit being evidence only — and recovers it with a reason. The hold is recovered once this
+ * returns: a ledger-held market's orders and payout go on (operations.spec.ts — a SETTLING market's
+ * payout then runs on the worker's next scan or an operator's 정산 다시 시도, #145).
  */
 export async function recoverMarketHold(
   admin: APIRequestContext,
-  approver: APIRequestContext,
   marketId: string,
   reason: string = HELPER_RECOVERY_REASON,
 ): Promise<void> {
   const root = '/api/v1/admin/reconciliation';
+  const expectedAccountId = await accountIdOf(admin);
   const run = await unwrap<ReconciliationRun>(
     await admin.post(`${root}/run`, {
-      data: { expectedAccountId: await accountIdOf(admin), target: { scope: 'market', marketId } },
+      data: { expectedAccountId, target: { scope: 'market', marketId } },
     }),
   );
   const hold = run.hold;
@@ -3440,32 +3370,12 @@ export async function recoverMarketHold(
       `market ${marketId}: no clean audit with its hold to recover (${JSON.stringify(run)})`,
     );
   }
-  const requested = await unwrap<ReconciliationHoldDetail>(
-    await admin.post(`${root}/holds/${hold.id}/recovery-requests`, {
-      data: {
-        expectedAccountId: await accountIdOf(admin),
-        failureResultId: hold.failureResultId,
-        reason,
-      },
+  const recovered = await unwrap<ReconciliationHoldDetail>(
+    await admin.post(`${root}/holds/${hold.id}/recover`, {
+      data: { expectedAccountId, failureResultId: hold.failureResultId, reason },
     }),
   );
-  const pending = requested.requests.find((request) => request.status === 'pending');
-  if (pending === undefined) throw new Error(`hold ${hold.id}: no recovery request waiting`);
-  try {
-    const approved = await unwrap<ReconciliationHoldDetail>(
-      await approver.post(`${root}/holds/${hold.id}/recovery-requests/${pending.id}/approve`, {
-        data: { expectedAccountId: await accountIdOf(approver), reason },
-      }),
-    );
-    if (approved.hold.recoveredAt === null) throw new Error(`hold ${hold.id} is not recovered`);
-  } catch (error) {
-    await admin
-      .post(`${root}/holds/${hold.id}/recovery-requests/${pending.id}/retract`, {
-        data: { expectedAccountId: await accountIdOf(admin) },
-      })
-      .catch(() => undefined);
-    throw error;
-  }
+  if (recovered.hold.recoveredAt === null) throw new Error(`hold ${hold.id} is not recovered`);
 }
 
 /**
@@ -3506,7 +3416,7 @@ export function documentSurvived(page: Page): Promise<boolean> {
  * sentence (ADR-0093 decision 3 '#142 지연 사유') — no admin's name, no expected result and no
  * correction not yet approved (docs/OPERATIONS.md '판정 지연 기록').
  */
-export const HELPER_JUDGEMENT_DELAY_REASON =
+const HELPER_JUDGEMENT_DELAY_REASON =
   '1차 출처의 발표가 늦어지고 있습니다. 발표를 확인하는 대로 판정을 등록합니다.';
 
 /** How far ahead a helper record's 다음 검토 시각 is unless given: a day, well inside the bound. */
@@ -3674,9 +3584,7 @@ export async function quote(
  * Makes `page`'s reads of `GET /api/v1/me` say a re-consent alone is left while `state.on` is true
  * (the account finished once, and a revision asks for the terms again, #57-5): the profile as the
  * server answered it, its consent step not done and its terms version an old one. Agreeing on
- * screen (`POST /me/consents`) turns it off. The same shape several specs keep their own copy of
- * (onboarding's first, then posts, comments, likes, notices, profile, closure and others); this
- * one is for #123's order pages.
+ * screen (`POST /me/consents`) turns it off.
  */
 export async function asReconsent(page: Page): Promise<{ on: boolean }> {
   const state = { on: false };
@@ -3893,7 +3801,7 @@ export async function setNotificationCategory(
 }
 
 /** Each category's switch name on MY › 설정's '알림 수신' card (56-5; #146's 가격 변동, I-16). */
-export const NOTIFICATION_SETTING_LABELS: Readonly<Record<NotificationCategory, string>> = {
+const NOTIFICATION_SETTING_LABELS: Readonly<Record<NotificationCategory, string>> = {
   trade: copy.notificationSettingTrade,
   market: copy.notificationSettingMarket,
   community: copy.notificationSettingCommunity,

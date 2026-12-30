@@ -11,31 +11,16 @@ import { formatKst } from './datetime';
  */
 
 /**
- * The six tables in screen order: the answer's arrays and their test-id slugs — #96's four, then
- * #151's two visit-based cohorts after them (96-7: "#151의 두 지표도 뒤에 더한다").
- */
-export const OBSERVATION_TABLES = [
-  { metric: 'firstFill', slug: 'first-fill' },
-  { metric: 'afterSettlement', slug: 'after-settlement' },
-  { metric: 'discussion', slug: 'discussion' },
-  { metric: 'reportHandling', slug: 'report-handling' },
-  { metric: 'revisit', slug: 'revisit' },
-  { metric: 'resultView', slug: 'result-view' },
-] as const;
-
-/**
- * The flags' inputs an answer carries (`dataStart`, `visitsSince`, `visitsPurgedThrough`) as the
- * shared `observationWeekFlags` takes them, so a test or the e2e recomputes a week's state with
- * the one function the server uses (ADR-0170).
+ * The flags' inputs an answer carries (`dataStart`, `visitsPurgedThrough`) as the shared
+ * `observationWeekFlags` takes them, so a test or the e2e recomputes a week's state with the one
+ * function the server uses (ADR-0170).
  */
 export function observationCoverageOf(answer: {
   dataStart: string | null;
-  visitsSince: string | null;
   visitsPurgedThrough: string | null;
 }): ObservationCoverage {
   return {
     dataStart: answer.dataStart === null ? null : new Date(answer.dataStart),
-    visitsSince: answer.visitsSince === null ? null : new Date(answer.visitsSince),
     visitsPurgedThrough: answer.visitsPurgedThrough,
   };
 }

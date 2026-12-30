@@ -11,7 +11,7 @@ import { SERVICE_FACTS as S } from './service-facts';
  * for paid Coin — that is for when sales open, which revises this policy first (N06 '도입 전 검토',
  * #111). The page and the footer link stay (ADR-0049, e2e/payment.spec.ts).
  *
- * The rule of ADR-0042 (7 days, unused only, full cancel) is not here any more: the kept charge
+ * The rule of ADR-0042 (7 days, unused only, full cancel) is not here: the kept charge
  * screens (`copy.chargeGuide…`, shown only while sales are open) still say it, as code kept for
  * paid Coin (D9).
  */

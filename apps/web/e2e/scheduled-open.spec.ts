@@ -3,9 +3,8 @@ import type { AdminMarket } from '@buddha/shared';
 import { copy } from '../src/copy';
 import { formatKst } from '../src/lib/datetime';
 import {
-  accountIdOf,
   adminAccount,
-  approveAsReviewer,
+  approveReview,
   createDraftMarket,
   documentSurvived,
   expect,
@@ -13,7 +12,6 @@ import {
   markDocument,
   meOf,
   REVIEW_CHECKLIST,
-  secondAdminAccount,
   sendBackToDraft,
   signIn,
   submitForReview,
@@ -23,32 +21,28 @@ import {
 } from './helpers';
 
 /**
- * 예정 개장 (#21, ADR-0100; ADR-0093 decision 1 #173 item 1, decision 2 #172 item 6 and decision 3
- * '#21 앞당긴 개장'): a market opens only from 개장 예정, at its scheduled open, with nobody pressing
- * anything — the worker's `market.open` job the approval registered, and its per-minute scan behind
- * it — and the event log names 시스템 as its opener. Approved after its scheduled open, the approval
- * dialog's 공개 방식 opens on 즉시 (#404, M15-D11): the approval registers the worker's open job at
- * its own instant, and the worker opens it at once — 시스템 again. (An approval sent with no 공개
- * 방식, as the seed's bulk approval and the API's older callers send, still opens it in the approval
- * itself, as ADR-0100 did.) There is no 열기 on any status, and its route is gone. A 개장 예정
- * market whose close passes before it opens never opens: its admin detail warns, and an admin
- * sends it back to a draft to fix its times (#172 item 6). Moving the scheduled open earlier to a
- * time already come opens it at once too — market-times.spec.ts walks that through the dialog.
- * Every open records the content the review locked as rule v1 at its instant, made by its opener —
- * nobody for the worker's (#80, ADR-0101; rule-versions.spec.ts reads it on the detail).
+ * 예정 개장 (#21, ADR-0100; ADR-0093 decision 1 #173 item 1, decision 2 #172 item 6 and decision 3 '#21
+ * 앞당긴 개장'): a market opens only from 개장 예정, at its scheduled open, with nobody pressing anything —
+ * the worker's `market.open` job the approval registered, and its per-minute scan behind it — and
+ * the event log names 시스템 as its opener. Approved after its scheduled open, the approval dialog's
+ * 공개 방식 opens on 즉시 (#404, M15-D11): the approval registers the worker's open job at its own
+ * instant, and the worker opens it at once — 시스템 again. A 개장 예정 market whose close passes before it
+ * opens never opens: its admin detail warns, and an admin sends it back to a draft to fix its times
+ * (#172 item 6). Moving the scheduled open earlier to a time already come opens it at once too —
+ * market-times.spec.ts walks that through the dialog. Every open records the content the review
+ * locked as rule v1 at its instant, made by its opener — nobody for the worker's (#80, ADR-0101;
+ * rule-versions.spec.ts reads it on the detail).
  *
  * The scheduled open must come before the close (#172 item 12, whole minutes), so with the worker
  * running a market opens before its close; only a worker down from its scheduled open to its close
  * leaves it 개장 예정 past the close. That wait is the worker's integration test
  * (apps/worker/src/jobs/market-open.test.ts: the job skips it, `close_passed`, and the scan never
- * picks it); the admin detail's 질문 검토 card and the 질문 검토 화면's 검수 칸 (#403, ADR-0225: the
- * 검수 칸 is there since, and the card links to it) read their warning off the browser's clock
- * (lib/market-review.ts `scheduledCloseLapsed`), so here the browser's clock stands a minute past a
- * close two hours away.
+ * picks it); the admin detail's 질문 검토 card and the 질문 검토 화면's 검수 칸 (#403, ADR-0225, which the card
+ * links to) read their warning off the browser's clock (lib/market-review.ts
+ * `scheduledCloseLapsed`), so here the browser's clock stands a minute past a close two hours away.
  *
- * Admin 1 (`admin`) makes and submits every market; admin 2 approves it — on screen as
- * `secondAdmin`, or through the API as the reviewer `admin` is paired with (helpers.ts
- * `approveAsReviewer`). The test that waits for the worker skips when its probe is off
+ * One admin (`admin`) makes, submits and approves every market, on screen or through the API
+ * (helpers.ts `approveReview`). The tests that wait for the worker skip when its probe is off
  * (`WORKER_HEALTH_PORT=0`), as settlement.spec.ts does. The records — the `opened` event's actor
  * and source, the jobs registered and moved — are the API's and the worker's integration tests
  * (admin-markets-review.controller.test.ts, market-open.test.ts); the panel's note and warning and
@@ -130,39 +124,38 @@ function skipWithoutWorkerProbe(): void {
 }
 
 test.describe('예정 개장', () => {
-  test('예정 개장 시각이 지난 뒤에 다른 관리자가 승인하면 공개 방식이 즉시로 열리고, 승인한 뒤 워커가 곧 거래 중으로 열어 이벤트 로그의 열림은 시스템이 했다고 보이며, 방문자의 상세도 거래 중이다', async ({
+  test('예정 개장 시각이 지난 뒤에 승인하면 공개 방식이 즉시로 열리고, 승인한 뒤 워커가 곧 거래 중으로 열어 이벤트 로그의 열림은 시스템이 했다고 보이며, 방문자의 상세도 거래 중이다', async ({
     admin,
-    secondAdmin,
     browser,
     page,
   }) => {
     // #404 (M15-D11): 즉시 opens at the worker's next open (its job, at once), not in the approval.
     skipWithoutWorkerProbe();
-    const second = await meOf(secondAdmin);
-    // Its scheduled open a minute before this one (helpers.ts `timesFor`), submitted by admin 1.
+    const operator = await meOf(admin);
+    // Its scheduled open a minute before this one (helpers.ts `timesFor`), submitted.
     const market = await createDraftMarket(admin);
     const scheduledOpenAt = present(market.times.scheduledOpenAt);
     const submitted = await submitForReview(admin, market.id);
     const reason = `예정 개장 시각이 지나 승인과 함께 엽니다 ${market.tag}`;
 
-    const secondContext = await browser.newContext();
+    const adminContext = await browser.newContext();
     try {
-      // --- admin 2 on the detail of a market in review: no 연 시각 yet.
-      const secondPage = await secondContext.newPage();
-      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
-      await secondPage.goto(`/admin/markets/${market.id}`);
-      const status = secondPage.getByTestId('market-detail-status');
+      // --- the detail of a market in review: no 연 시각 yet.
+      const adminPage = await adminContext.newPage();
+      await signIn(adminPage, adminAccount.email, adminAccount.password);
+      await adminPage.goto(`/admin/markets/${market.id}`);
+      const status = adminPage.getByTestId('market-detail-status');
       await expect(status).toHaveText(copy.marketStatusReview);
-      await expect(detailRow(secondPage, 'market-detail-open-at')).toHaveText('—');
+      await expect(detailRow(adminPage, 'market-detail-open-at')).toHaveText('—');
 
       // --- 승인, as any approval, on its 질문 검토 화면 (#403): past its scheduled open, the 공개
       // 방식 opens on 즉시 (#404, M15-D11).
-      await secondPage.getByTestId('market-review-screen-link').click();
-      await expect(secondPage).toHaveURL(reviewScreen(market.id));
-      const screenStatus = secondPage.getByTestId('market-review-screen-status');
+      await adminPage.getByTestId('market-review-screen-link').click();
+      await expect(adminPage).toHaveURL(reviewScreen(market.id));
+      const screenStatus = adminPage.getByTestId('market-review-screen-status');
       await expect(screenStatus).toHaveText(copy.marketStatusReview);
-      await secondPage.getByTestId('market-review-approve').click();
-      const dialog = secondPage.getByTestId('market-review-approve-dialog');
+      await adminPage.getByTestId('market-review-approve').click();
+      const dialog = adminPage.getByTestId('market-review-approve-dialog');
       await expect(dialog).toContainText(copy.adminMarketReviewApproveBody);
       for (const item of REVIEW_CHECKLIST) {
         await dialog.getByTestId(`market-review-check-${item}`).click();
@@ -173,7 +166,7 @@ test.describe('예정 개장', () => {
         'checked',
       );
       await expect(dialog.getByTestId('market-review-open-at')).toHaveCount(0);
-      const approved = nextWrite(secondPage, market.id, 'approve');
+      const approved = nextWrite(adminPage, market.id, 'approve');
       await dialog.getByTestId('market-review-approve-dialog-confirm').click();
       expect((await approved).postDataJSON()).toEqual({
         requestId: submitted.review.pending?.requestId,
@@ -183,17 +176,17 @@ test.describe('예정 개장', () => {
         openTiming: 'immediate',
         // The stored scheduled open the dialog read (#404, ADR-0226 I-6): past, not moved since.
         expectedScheduledOpenAt: new Date(scheduledOpenAt).toISOString(),
-        expectedAccountId: second.id,
+        expectedAccountId: operator.id,
       });
       // The answer is the 개장 예정 market, its toast that it opens soon; the worker's open job
       // then opens it, and the screen follows.
-      await expect(secondPage.getByText(copy.adminMarketReviewApprovedImmediate)).toBeVisible();
+      await expect(adminPage.getByText(copy.adminMarketReviewApprovedImmediate)).toBeVisible();
       await expect(dialog).toHaveCount(0);
       await expect(screenStatus).toHaveText(copy.marketStatusOpen, { timeout: 30_000 });
 
-      // --- opened by the worker: the `opened` event after admin 2's `approved` one, no actor,
+      // --- opened by the worker: the `opened` event after the admin's `approved` one, no actor,
       // and 연 시각 that event's instant — not before the scheduled open.
-      const opened = await adminMarketOf(secondAdmin, market.id);
+      const opened = await adminMarketOf(admin, market.id);
       expect(opened.status).toBe('open');
       expect(opened.events.slice(0, 2)).toMatchObject([
         {
@@ -203,7 +196,7 @@ test.describe('예정 개장', () => {
           toStatus: 'open',
           payload: { source: 'job' },
         },
-        { type: 'approved', actorId: second.id, fromStatus: 'review', toStatus: 'scheduled' },
+        { type: 'approved', actorId: operator.id, fromStatus: 'review', toStatus: 'scheduled' },
       ]);
       const openedEvent = opened.events.find((event) => event.type === 'opened');
       if (openedEvent === undefined) throw new Error('no opened event');
@@ -230,19 +223,18 @@ test.describe('예정 개장', () => {
       // --- on screen: the 검수 기록 ends at the approval — the open is no review record — and
       // nothing is left to decide; on the detail, 연 시각 and the event log's 열림 row, the
       // system's.
-      expect(await logTypes(secondPage)).toEqual(['approved', 'submitted']);
-      await expect(secondPage.getByTestId('market-review-scheduled')).toHaveCount(0);
-      await expect(secondPage.getByTestId('market-review-actions')).toHaveCount(0);
-      await secondPage.getByTestId('market-review-screen-detail-link').click();
+      expect(await logTypes(adminPage)).toEqual(['approved', 'submitted']);
+      await expect(adminPage.getByTestId('market-review-scheduled')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-review-actions')).toHaveCount(0);
+      await adminPage.getByTestId('market-review-screen-detail-link').click();
       await expect(status).toHaveText(copy.marketStatusOpen);
-      await expect(detailRow(secondPage, 'market-detail-open-at')).toHaveText(formatKst(openAt));
-      const row = secondPage.getByTestId(`market-event-${openedEvent.id}`);
+      await expect(detailRow(adminPage, 'market-detail-open-at')).toHaveText(formatKst(openAt));
+      const row = adminPage.getByTestId(`market-event-${openedEvent.id}`);
       await expect(row).toContainText(copy.eventOpened);
       await expect(row).toContainText(copy.eventSystem);
-      await expect(secondPage.getByTestId('market-open')).toHaveCount(0);
     } finally {
       await sendBackToDraft(admin, market.id);
-      await secondContext.close();
+      await adminContext.close();
     }
 
     // --- a visitor: 거래 중 at its address, and no 개장 예정 notice.
@@ -258,8 +250,8 @@ test.describe('예정 개장', () => {
   }) => {
     skipWithoutWorkerProbe();
     test.slow(); // the scheduled open is more than a real minute away
-    // Admin 1 signs in before the clock starts: OPEN_IN_MS budgets the market's making, submission
-    // and approval and the two pages' first loads, not a sign-in as well.
+    // The admin signs in before the clock starts: OPEN_IN_MS budgets the market's making,
+    // submission and approval and the two pages' first loads, not a sign-in as well.
     const adminContext = await browser.newContext();
     try {
       const adminPage = await adminContext.newPage();
@@ -267,13 +259,8 @@ test.describe('예정 개장', () => {
       const scheduledOpenAt = new Date(Date.now() + OPEN_IN_MS).toISOString();
       const market = await createDraftMarket(admin, { times: { scheduledOpenAt } });
       const submitted = await submitForReview(admin, market.id);
-      // Approved before its scheduled open: 개장 예정, the worker's to open. (A box so slow that the
-      // approval came after it would have opened it here, and the test would say so.)
-      const approved = await approveAsReviewer(
-        admin,
-        market.id,
-        submitted.review.pending?.requestId,
-      );
+      // Approved before its scheduled open: 개장 예정, the worker's to open.
+      const approved = await approveReview(admin, market.id, submitted.review.pending?.requestId);
       expect(approved.status).toBe('scheduled');
 
       // --- a visitor on its public detail (#173 item 12: 개장 예정 is public), in its room first.
@@ -291,9 +278,8 @@ test.describe('예정 개장', () => {
       );
       await markDocument(page);
 
-      // --- admin 1 on its 질문 검토 화면 (#403): 개장 예정 and the note that it opens by itself at
-      // its scheduled open; then its detail: the same note on its 질문 검토 card, no 연 시각 yet,
-      // and no 열기.
+      // --- the admin on its 질문 검토 화면 (#403): 개장 예정 and the note that it opens by itself at its
+      // scheduled open; then its detail: the same note on its 질문 검토 card, and no 연 시각 yet.
       await adminPage.goto(reviewScreen(market.id));
       await expect(adminPage.getByTestId('market-review-screen-status')).toHaveText(
         copy.marketStatusScheduled,
@@ -311,7 +297,6 @@ test.describe('예정 개장', () => {
         formatKst(scheduledOpenAt),
       );
       await expect(detailRow(adminPage, 'market-detail-open-at')).toHaveText('—');
-      await expect(adminPage.getByTestId('market-open')).toHaveCount(0);
       await markDocument(adminPage);
 
       // --- nobody presses anything: at its scheduled open the worker opens it — the delayed job
@@ -365,47 +350,8 @@ test.describe('예정 개장', () => {
         'data-status',
         'open',
       );
-      await expect(adminPage.getByTestId('market-open')).toHaveCount(0);
     } finally {
       await adminContext.close();
-    }
-  });
-
-  test('열기는 어느 상태에도 없고 그 경로는 404이며, 초안은 검수 제출로만 초안을 벗어난다', async ({
-    admin,
-    page,
-  }) => {
-    const market = await createDraftMarket(admin);
-    const path = `/api/v1/admin/markets/${market.id}`;
-    try {
-      await signIn(page, adminAccount.email, adminAccount.password);
-      await page.goto(`/admin/markets/${market.id}`);
-      const status = page.getByTestId('market-detail-status');
-      await expect(status).toHaveText(copy.marketStatusDraft);
-      // --- the draft: 검수 제출 and no 열기 (`market-open-items`, the notice, is another id).
-      await expect(page.getByTestId('market-review-submit')).toBeEnabled();
-      await expect(page.getByTestId('market-open')).toHaveCount(0);
-
-      // --- the interim open's route is gone: the router answers 404, and the draft is untouched.
-      const gone = await admin.post(`${path}/open`, {
-        data: { expectedAccountId: await accountIdOf(admin) },
-      });
-      const body = await gone.text();
-      expect(gone.status(), body).toBe(404);
-      expect((JSON.parse(body) as { error: { code: string } }).error.code).toBe('NOT_FOUND');
-      const after = await adminMarketOf(admin, market.id);
-      expect(after.status).toBe('draft');
-      expect(after.events.map((event) => event.type)).toEqual(['created']);
-
-      // --- in review: still no 열기, and 검수 제출 has gone with the draft. (개장 예정 and 거래 중
-      // are the tests above.)
-      await page.getByTestId('market-review-submit').click();
-      await expect(page.getByText(copy.adminMarketReviewSubmitted)).toBeVisible();
-      await expect(status).toHaveText(copy.marketStatusReview);
-      await expect(page.getByTestId('market-review-submit')).toHaveCount(0);
-      await expect(page.getByTestId('market-open')).toHaveCount(0);
-    } finally {
-      await sendBackToDraft(admin, market.id);
     }
   });
 
@@ -419,9 +365,9 @@ test.describe('예정 개장', () => {
     const market = await createDraftMarket(admin, { closeAt, times: { scheduledOpenAt } });
     const submitted = await submitForReview(admin, market.id);
     expect(
-      (await approveAsReviewer(admin, market.id, submitted.review.pending?.requestId)).status,
+      (await approveReview(admin, market.id, submitted.review.pending?.requestId)).status,
     ).toBe('scheduled');
-    const first = await meOf(admin);
+    const operator = await meOf(admin);
     const reason = `열리기 전에 거래 마감 시각이 지나 시각을 고칩니다 ${market.tag}`;
 
     const adminContext = await browser.newContext();
@@ -465,7 +411,7 @@ test.describe('예정 개장', () => {
       await dialog.getByTestId('market-review-revert-reason').fill(reason);
       const reverted = nextWrite(adminPage, market.id, 'revert');
       await dialog.getByTestId('market-review-revert-dialog-confirm').click();
-      expect((await reverted).postDataJSON()).toEqual({ reason, expectedAccountId: first.id });
+      expect((await reverted).postDataJSON()).toEqual({ reason, expectedAccountId: operator.id });
       await expect(adminPage.getByText(copy.adminMarketReviewReverted)).toBeVisible();
       await expect(status).toHaveText(copy.marketStatusDraft);
       await expect(warning).toHaveCount(0);

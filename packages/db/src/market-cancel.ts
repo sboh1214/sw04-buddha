@@ -23,7 +23,7 @@ type Reader = Pick<NodePgDatabase<typeof schema>, 'select'>;
  * (`closeMarketAtClose`, market-close.ts) and the approved early close (`endMarketPause`,
  * market-pause.ts) read under the market lock to pick CLOSED or CANCELLED in their own
  * transaction, and the one writer of SCHEDULED → CANCELLED (`cancelScheduledMarket`), the
- * operator's path by another admin's approval — as the open is `openScheduledMarket`'s (ADR-0100
+ * operator's path by one admin — as the open is `openScheduledMarket`'s (ADR-0100
  * 결정 2). No path here leaves OPEN, PAUSED or CLOSED by an operator, and none moves Coin but the
  * locks `expireLockedOrders` gives back: no ledger entry, position, collateral or statistic.
  */
@@ -35,10 +35,10 @@ type Reader = Pick<NodePgDatabase<typeof schema>, 'select'>;
  * the one account-type rule (`isHumanAccountTypeSql`, #115): a person ↔ person fill, a person ↔
  * 운영 마켓메이커 fill and a pair mint (one fill) all count; orders that never filled — resting,
  * rejected, cancelled or expired — do not, nor does any bot preparation (there is none, #177 6항).
- * Every fill counts, abnormal or not (#177 14항): #132 must not narrow it. Never `trader_count`
- * (ADR-0116 결과 5 '#20'), which #132 will change — the same basis as `hasMarketFill`
- * (market-dispute.ts) per member, read from the fills here. Served by the prefix of the fills'
- * `(market_id, created_at, id)` index.
+ * Every fill counts, abnormal or not (#177 14항) — never `trader_count` (ADR-0116 결과 5 '#20'),
+ * which leaves the abnormal ones out: the same basis as `hasMarketFill` (market-dispute.ts) per
+ * member, read from the fills here. Served by the prefix of the fills' `(market_id, created_at,
+ * id)` index.
  *
  * Read it under the market's `lockMarket` to act on it: the intake writes its fills under that
  * lock and commits holding it, so a statement after the lock (READ COMMITTED) sees every fill
@@ -62,63 +62,47 @@ export async function marketHasHumanFill(reader: Reader, marketId: string): Prom
   return fill !== undefined;
 }
 
-/**
- * Why `cancelScheduledMarket` left a market as it was (the API answers each with
- * MARKET_CANCEL_REFUSALS of @buddha/shared):
- * - `not_scheduled`: the market is not SCHEDULED — opened, sent back to a draft or cancelled
- *   since the request (`status` 'not scheduled');
- * - `stale`: it is SCHEDULED again, but not the SCHEDULED state the request was asked in: its
- *   `status_event_id` moved (sent back to a draft and approved again; `cancel` 'stale').
- */
-export type CancelScheduledSkipReason = 'not_scheduled' | 'stale';
-
 export interface CancelScheduledMarketInput {
-  /** The market row the caller read `FOR UPDATE` after `lockMarket`, in the same transaction. */
-  market: Pick<MarketRow, 'id' | 'status' | 'statusEventId'>;
+  /**
+   * The SCHEDULED market's row the caller read `FOR UPDATE` after `lockMarket`, in the same
+   * transaction; the caller refuses any other status first.
+   */
+  market: Pick<MarketRow, 'id' | 'status'>;
   /** The market's live orders, `lockMarketOrders(tx, market.id)` after the row, before `now`. */
   orders: LockedOrders;
   /** The DB clock read after the locks (the approval's decision instant): the cancel's instant. */
   now: Date;
-  /** The approving admin — never the requester (throws) — the event's actor. */
+  /** The admin who cancels it, the approver of `approvalId`: the event's actor. */
   approverId: string;
   /** The approved `market_cancel` request. */
   approvalId: string;
-  /** Its requester, in the event's payload. */
-  requestedBy: string;
-  /** The request's reason: the cancel's public reason (#24), stored in the event's payload. */
+  /** Why: the cancel's public reason (#24), stored in the event's payload. */
   reason: string;
-  /** The market's `status_event_id` the request pinned (`MarketCancelRequestPayload`). */
-  statusEventId: number;
 }
 
-export type CancelScheduledMarketResult =
-  | {
-      cancelled: true;
-      /** The market row read back after the writes: `cancelled`, its event's id and instant. */
-      market: MarketRow;
-      /** The `cancelled` event's id, the market's `status_event_id`. */
-      eventId: number;
-      /** The orders it ended 만료 at `now` (none: a SCHEDULED market takes no order). */
-      expired: ExpiredOrders;
-    }
-  | { cancelled: false; reason: CancelScheduledSkipReason };
+export interface CancelScheduledMarketResult {
+  /** The market row read back after the writes: `cancelled`, its event's id and instant. */
+  market: MarketRow;
+  /** The `cancelled` event's id, the market's `status_event_id`. */
+  eventId: number;
+  /** The orders it ended 만료 at `now` (none: a SCHEDULED market takes no order). */
+  expired: ExpiredOrders;
+}
 
 /**
- * SCHEDULED → CANCELLED by an approved `market_cancel` request (#20, ADR-0117; ADR-0107 결정 5 '#20
- * 운영자의 취소 경로'; ADR-0093 decision 1 #173 items 2·10, decision 2 #172 item 6), in the
- * approval's transaction: a market approved for opening ends without opening — the operator's one
- * path to CANCELLED. It cancels a market that is SCHEDULED and still in the state the request
- * pinned, checked in that order (CancelScheduledSkipReason); otherwise it writes nothing and says
- * why. No time is checked: a SCHEDULED market whose open or close has come is cancelled as any
- * other. An approval by the requester is a caller's bug and throws.
+ * SCHEDULED → CANCELLED by one admin (#20, ADR-0117; ADR-0107 결정 5 '#20 운영자의 취소 경로';
+ * ADR-0093 decision 1 #173 item 10, decision 2 #172 item 6), in the transaction of its
+ * `market_cancel` approval request: a market approved for opening ends without opening — the
+ * operator's one path to CANCELLED. No time is checked: a SCHEDULED market whose open or close has
+ * come is cancelled as any other. A market in another status is a caller's bug and throws.
  *
  * Call it under `lockMarket`, with `market` read `FOR UPDATE` after the lock, its orders locked
  * after that (`lockMarketOrders`) and `now` the DB clock read after the last lock. The worker's
  * open takes the same lock and checks the status again (`openScheduledMarket`), so a market is
- * never both opened and cancelled: whichever comes second skips (`not_scheduled`).
+ * never both opened and cancelled: whichever comes second finds it no longer SCHEDULED.
  *
  * The cancel is `transitionMarket`'s `cancelled` event — from `scheduled`, to `cancelled`, the
- * approver, payload `{cancelledAt, source: 'operator', reason, approvalId, requestedBy}`
+ * admin, payload `{cancelledAt, source: 'operator', reason, approvalId}`
  * (MarketCancelledPayload), at `now`, the market's `status_event_id`. The result type stays null.
  * Then every live order of the market ends 만료 at `now` (`expireLockedOrders`): a SCHEDULED market
  * takes none (the intake rejects '개장 전', #177 7·8항), so this finds nothing but rows a test or a
@@ -130,7 +114,7 @@ export async function cancelScheduledMarket(
   tx: Tx,
   input: CancelScheduledMarketInput,
 ): Promise<CancelScheduledMarketResult> {
-  const { market, orders, now, approverId, approvalId, requestedBy, reason } = input;
+  const { market, orders, now, approverId, approvalId, reason } = input;
   if (
     orders.scope.kind !== 'market' ||
     orders.scope.marketId !== market.id ||
@@ -138,18 +122,15 @@ export async function cancelScheduledMarket(
   ) {
     throw new Error(`A cancel takes the orders lockMarketOrders locked of market ${market.id}`);
   }
-  if (approverId === requestedBy) {
-    throw new Error('A market cancel is approved by an admin other than its requester');
+  if (market.status !== 'scheduled') {
+    throw new Error(`Only a scheduled market is cancelled by an admin: ${market.id}`);
   }
-  if (market.status !== 'scheduled') return { cancelled: false, reason: 'not_scheduled' };
-  if (market.statusEventId !== input.statusEventId) return { cancelled: false, reason: 'stale' };
 
   const payload: MarketCancelledByOperatorPayload = {
     cancelledAt: now.toISOString(),
     source: 'operator',
     reason,
     approvalId,
-    requestedBy,
   };
   const eventId = await transitionMarket(tx, {
     marketId: market.id,
@@ -163,5 +144,5 @@ export async function cancelScheduledMarket(
   const expired = await expireLockedOrders(tx, orders, { at: now });
   const [row] = await tx.select().from(markets).where(eq(markets.id, market.id));
   if (!row) throw new Error(`Market ${market.id} was cancelled but could not be read back`);
-  return { cancelled: true, market: row, eventId, expired };
+  return { market: row, eventId, expired };
 }

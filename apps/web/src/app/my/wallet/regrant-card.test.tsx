@@ -152,6 +152,11 @@ describe('RegrantCard', () => {
     }
     // The account restriction's line has the way to 조치·신고 내역 under it, and only that one.
     expect(testIdsStartingWith(html, 'restricted-moderation-link')).toHaveLength(1);
+    // The waiting order's has the way to the orders.
+    expect(byTestId(html, 'regrant-refusal-link')).toMatchObject({
+      text: copy.regrantToOrders,
+      attributes: { href: '/my/orders' },
+    });
     expect(byTestId(html, 'regrant-period')?.text).toBe('최근 30일 3회 중 0회');
     expect(byTestId(html, 'regrant-wait')?.text).toBe(
       '마지막 재지급(처음이면 시작 Coin을 받은 때) 뒤 24시간이 지나야 받을 수 있습니다.',
@@ -310,13 +315,15 @@ describe('RegrantPressRefusal', () => {
   const format = (iso: string) => iso;
 
   /** The line as the panel draws it, over the status held under `ACCOUNT`. */
-  function Line({ failure }: { failure: RegrantPressFailure }) {
+  function Line({ failure, checking }: { failure: RegrantPressFailure; checking: boolean }) {
     const status = useRegrantStatus(ACCOUNT.id);
     return status.data === undefined ? null : (
       <RegrantPressRefusal
         failure={failure}
         status={status.data}
         statusUpdatedAt={status.dataUpdatedAt}
+        checking={checking}
+        onCheckAgain={() => undefined}
       />
     );
   }
@@ -325,8 +332,9 @@ describe('RegrantPressRefusal', () => {
     status: RegrantStatus,
     readAt: number,
     readAgainFailed = false,
+    checking = false,
   ) =>
-    renderWithQueries(<Line failure={failure} />, [], (queryClient) => {
+    renderWithQueries(<Line failure={failure} checking={checking} />, [], (queryClient) => {
       queryClient.setQueryData(regrantStatusKey(ACCOUNT.id), status, { updatedAt: readAt });
       if (readAgainFailed) {
         queryClient
@@ -378,6 +386,25 @@ describe('RegrantPressRefusal', () => {
       expect(byTestId(drawnOver(failure, eligible, READ + 1_000), 'regrant-error')).toBeDefined();
     }
   });
+
+  it('offers 다시 확인 for an unknown outcome alone, whatever the status reads', () => {
+    const unknown = regrantPressFailure(new ApiError(502, undefined), format, READ);
+    // A re-grant that did land leaves the status refused: the button is there all the same.
+    for (const status of [eligible, liveOrder]) {
+      const html = drawnOver(unknown, status, READ + 1_000);
+      expect(byTestId(html, 'regrant-error')?.text).toBe(
+        copy.regrantUnknown + copy.regrantCheckAgain,
+      );
+      expect(byTestId(html, 'regrant-check-again')?.attributes).not.toHaveProperty('disabled');
+    }
+    const checking = byTestId(
+      drawnOver(unknown, eligible, READ, false, true),
+      'regrant-check-again',
+    );
+    expect(checking?.attributes).toMatchObject({ 'aria-disabled': 'true', 'aria-busy': 'true' });
+    expect(checking?.attributes).not.toHaveProperty('disabled');
+    expect(byTestId(drawnOver(refused, liveOrder, READ), 'regrant-check-again')).toBeUndefined();
+  });
 });
 
 /**
@@ -387,7 +414,7 @@ describe('RegrantPressRefusal', () => {
  */
 describe('RegrantPanel', () => {
   const source = readFileSync(new URL('./regrant-card.tsx', import.meta.url), 'utf8');
-  const panel = source.slice(source.indexOf('export function RegrantPanel('));
+  const panel = source.slice(source.indexOf('function RegrantPanel('));
 
   it('announces every refusal of a press, REGRANT_NOT_ALLOWED’s until a newer reading', () => {
     // Read after the hook's onError, which put the details in the status's place.
@@ -399,8 +426,12 @@ describe('RegrantPanel', () => {
       /const keptFailure = regrantFailureKept\(failure, current, status\.dataUpdatedAt, format\);\s*if \(keptFailure !== failure\) setFailure\(keptFailure\);/,
     );
     expect(panel).toMatch(
-      /<RegrantPressRefusal\s+failure=\{failure\}\s+status=\{current\}\s+statusUpdatedAt=\{status\.dataUpdatedAt\}\s*\/>/,
+      /<RegrantPressRefusal\s+failure=\{failure\}\s+status=\{current\}\s+statusUpdatedAt=\{status\.dataUpdatedAt\}\s+checking=\{apply\.isPending\}\s+onCheckAgain=\{\(\) => void checkAgain\(\)\}\s*\/>/,
     );
+    // The recheck keeps the line up until its answer, and does not ask whether the status is
+    // eligible: a re-grant that landed made it not.
+    const again = panel.slice(panel.indexOf('async function checkAgain()'));
+    expect(again.slice(0, again.indexOf('\n  }'))).not.toMatch(/setFailure|canApplyRegrant/);
     expect(panel).toMatch(
       /const refusal = regrantFailureShown\(failure, status, statusUpdatedAt, format\);\s*if \(refusal === null\) return null;\s*return \(\s*<Alert\.Root status="error" role="alert" data-testid="regrant-error">/,
     );

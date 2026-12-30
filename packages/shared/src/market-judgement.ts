@@ -19,7 +19,7 @@ import { storableInstantSchema } from './market-rules.js';
 import { ruleVersionNumberSchema } from './market-supplement.js';
 
 /**
- * 판정 등록과 별도 검토자 승인 (#152, ADR-0103; ADR-0093 decision 1 #173 items 1·4·5·9·11–13·15,
+ * 판정 등록과 승인 (#152, ADR-0103; ADR-0093 decision 1 #173 items 1·4·5·9·11–13·15,
  * decision 3 the #152 rows '역할'·'판정 출처'·'증거'·'등록 시점', ADR-0056 decision 1-1):
  *
  * - 판정 등록 (`POST /admin/markets/:id/judgements`, CLOSED, any time after the close): any admin
@@ -31,19 +31,20 @@ import { ruleVersionNumberSchema } from './market-supplement.js';
  *   description of what was confirmed (#173 item 13 keeps them for #24's public record). It opens
  *   a `market_judgement` approval request (#171, approvals.ts) whose frozen payload is the
  *   registration and whose reason is the description, and changes no status (#173 item 1). One
- *   waits per market at a time; it is refused when no admin but the registrant could decide it
- *   (`no_decider`), while the release setting `market.dispute_window` is undecided, and as YES or
- *   NO on a market closed early as 판정 불가 (`judgementVoidOnly`, ADR-0102).
- * - 승인 (`…/judgements/:requestId/approve`): an admin other than the registrant ('역할'), the
- *   market still CLOSED. Before its scheduled judgement the approver confirms the NO condition's
- *   event deadline (`eventDeadlineConfirmed`, '등록 시점'). The approval publishes the result:
- *   CLOSED → PROVISIONAL (the `provisional` event), `markets.resolved_result` the result, VOID too
- *   (#173 item 9), and an append-only judgement (`market_judgements`, @buddha/db) numbered from 1 —
- *   only approved judgements are numbered — that fixes the 이의 기한: the approval's instant plus
- *   `market.dispute_window` as read then (#173 item 5), never moved by a later change of the value.
- * - 반려 (an admin other than the registrant, with a reason) and 철회 (the registrant), in any
- *   status: the market stays CLOSED and a judgement is registered again (#173 item 1) — by any
- *   admin, the rejecting one included; only a judgement's registrant may not decide that one.
+ *   waits per market at a time; it is refused while the release setting `market.dispute_window` is
+ *   undecided, and as YES or NO on a market closed early as 판정 불가 (`judgementVoidOnly`,
+ *   ADR-0102).
+ * - 승인 (`…/judgements/:requestId/approve`): any admin without a conflict on the market
+ *   (market-conflicts.ts), the registrant included — a second step in which the registration is
+ *   read again before it is published — the market still CLOSED. Before its scheduled judgement the
+ *   approver confirms the NO condition's event deadline (`eventDeadlineConfirmed`, '등록 시점'). The
+ *   approval publishes the result: CLOSED → PROVISIONAL (the `provisional` event),
+ *   `markets.resolved_result` the result, VOID too (#173 item 9), and an append-only judgement
+ *   (`market_judgements`, @buddha/db) numbered from 1 — only approved judgements are numbered —
+ *   that fixes the 이의 기한: the approval's instant plus `market.dispute_window` as read then (#173
+ *   item 5), never moved by a later change of the value.
+ * - 반려 (any admin, with a reason) and 철회 (the registrant), in any status: the market stays
+ *   CLOSED and a judgement is registered again (#173 item 1), by any admin.
  * - 판정 정정 (#176, ADR-0105; #173 items 2·5·7·8, decision 3 '#176 정정 대기', owner answer
  *   2026-11-02): while the market is PROVISIONAL — never once confirmed (#173 item 8: #144's) —
  *   any admin registers a correction by the same route and approval kind, against the current
@@ -51,8 +52,8 @@ import { ruleVersionNumberSchema } from './market-supplement.js';
  *   nor its grounds is refused (`sameJudgementGrounds`: nothing to change is a dismissal, #173
  *   item 7). The request's `correction` (null for a first judgement) tells the two apart, never
  *   the market's status, and lists the base version's accepted disputes it answers (`disputeIds`,
- *   the server's). While it waits the confirmation is held past the deadline. Approved by an
- *   admin other than its registrant, it makes the next version: the result replaced, a new 이의
+ *   the server's). While it waits the confirmation is held past the deadline. Approved, it makes
+ *   the next version: the result replaced, a new 이의
  *   기한 of the base version's length from the approval (#173 item 5), the base version's pending
  *   disputes closed as 정정으로 종결 (market-dispute.ts), the status unchanged (the
  *   `judgement_corrected` event). Rejected or retracted, the base version, its deadline and its
@@ -67,7 +68,7 @@ import { ruleVersionNumberSchema } from './market-supplement.js';
  * `judgement_corrected` one. Admins alone read the registrations and approval reasons; the
  * public judging record (#24) shows the source, the evidence, the collection instant, a VOID's
  * reason, the earlier versions and the correction reasons, never who registered or approved one
- * (#173 item 13). The public `Market` carries the status, `resolvedResult`, and since #175 the
+ * (#173 item 13). The public `Market` carries the status, `resolvedResult`, and the
  * current version and its 이의 기한 (`judgementVersion`, `disputeDeadline`; #173 items 6·13).
  */
 
@@ -142,8 +143,8 @@ export type JudgementEvidence = z.infer<typeof judgementEvidenceSchema>;
 /**
  * The refusal details of a registration and of a decision (VALIDATION_ERROR, the API's), each
  * message under the head of the path it names — a registration in this order: the body, `status`,
- * `correction` 'stale', `judgement`, `no_decider` (approvals.ts), `disputeWindow`, `correction`
- * 'unchanged', `source` 'unknown', `result`, `evidence` 'after now' (#176, ADR-0105):
+ * `correction` 'stale', `judgement`, `disputeWindow`, `correction` 'unchanged', `source` 'unknown',
+ * `result`, `evidence` 'after now' (#176, ADR-0105):
  * - `status` (`judgementStatusRefusal`): a first judgement's registration or approval on a market
  *   that is not CLOSED (`notClosed` — not closed yet, or PROVISIONAL since another approval), a
  *   correction's on one that is not PROVISIONAL (`notProvisional` — confirmed, #173 item 8); a 반려
@@ -326,13 +327,12 @@ export function judgementVoidOnly(
  * Whether `nowMs` is before the market's scheduled judgement (예정 판정 시각, #22) — decision 3
  * '등록 시점': the register and approve screens warn then, and the approval needs the reviewer's
  * confirmation of the NO condition's event deadline (`eventDeadlineConfirmed`). The complement of
- * `isJudgementDelayed`'s instant check. A market with none (opened before #22) is never before it.
+ * `isJudgementDelayed`'s instant check.
  */
 export function isBeforeScheduledJudgement(
-  scheduledJudgementAt: string | Date | null,
+  scheduledJudgementAt: string | Date,
   nowMs: number,
 ): boolean {
-  if (scheduledJudgementAt === null) return false;
   const at =
     typeof scheduledJudgementAt === 'string'
       ? Date.parse(scheduledJudgementAt)
@@ -392,7 +392,6 @@ export const judgementCorrectionBodySchema = z.object({
   baseVersion: judgementVersionSchema,
   reason: approvalReasonSchema,
 });
-export type JudgementCorrectionBody = z.infer<typeof judgementCorrectionBodySchema>;
 
 /**
  * `POST /admin/markets/:id/judgements` (판정 등록 — CLOSED, or PROVISIONAL for a correction;
@@ -442,7 +441,7 @@ export const registerJudgementBodySchema = z
 export type RegisterJudgementBody = z.infer<typeof registerJudgementBodySchema>;
 
 /**
- * `POST /admin/markets/:id/judgements/:requestId/approve` (an admin other than the registrant,
+ * `POST /admin/markets/:id/judgements/:requestId/approve` (승인, any admin without a conflict,
  * CLOSED — PROVISIONAL at the request's base version for a correction, #176): the approver's
  * reason (the decision reason, required and trimmed), whether the approver confirmed the NO
  * condition's event deadline — required true when the approval comes before the scheduled
@@ -460,8 +459,8 @@ export const approveJudgementBodySchema = z
 export type ApproveJudgementBody = z.infer<typeof approveJudgementBodySchema>;
 
 /**
- * `POST /admin/markets/:id/judgements/:requestId/reject` (반려, an admin other than the
- * registrant, in any status): the reason (the decision reason, required) and the admin on screen.
+ * `POST /admin/markets/:id/judgements/:requestId/reject` (반려, any admin, in any status): the
+ * reason (the decision reason, required) and the admin on screen.
  */
 export const rejectJudgementBodySchema = z
   .object({ reason: approvalReasonSchema, expectedAccountId: expectedAccountIdSchema })
@@ -494,25 +493,24 @@ export const marketJudgementCorrectionSchema = z
 export type MarketJudgementCorrection = z.infer<typeof marketJudgementCorrectionSchema>;
 
 /**
- * `approval_requests.payload` of a registration (frozen at the insert, migration 0021): the
- * result, the source with its name and address copied from `market_sources` (null for none), the
- * fallback and VOID reasons (null where none), the evidence, the rule version the market had
- * (`markets.rule_version`, null for a market opened before #80) and, for a 판정 정정, the
- * correction (null for a first judgement — the discriminator, #176; a row written before #176
- * has no key and reads null) — the approval copies the registration and the correction's reason
- * to the judgement. The description is the request's reason. No `.meta`: no route answers it as
- * is.
+ * `approval_requests.payload` of a registration (frozen at the insert by
+ * `approval_requests_keep_record`): the result, the source with its name and address copied from
+ * `market_sources` (null for none), the fallback and VOID reasons (null where none), the evidence,
+ * the rule version the market had (`markets.rule_version`) and, for a 판정 정정, the correction (null
+ * for a first judgement — the discriminator, #176) — the approval copies the registration and the
+ * correction's reason to the judgement. The description is the request's reason. No `.meta`: no
+ * route answers it as is.
  */
 export const marketJudgementRequestPayloadSchema = z.object({
-  /** Absent on registrations recorded before #143; never invent a past confirmation. */
-  noConflictConfirmed: z.literal(true).optional(),
+  /** The registrant's 이해충돌 없음 confirmation. */
+  noConflictConfirmed: z.literal(true),
   result: marketResultSchema,
   source: judgementSourceSchema.nullable(),
   fallbackReason: z.string().nullable(),
   voidReason: z.string().nullable(),
   evidence: judgementEvidenceSchema,
-  ruleVersion: ruleVersionNumberSchema.nullable(),
-  correction: marketJudgementCorrectionSchema.nullable().default(null),
+  ruleVersion: ruleVersionNumberSchema,
+  correction: marketJudgementCorrectionSchema.nullable(),
 });
 export type MarketJudgementRequestPayload = z.infer<typeof marketJudgementRequestPayloadSchema>;
 
@@ -548,30 +546,17 @@ export interface MarketJudgementCorrectedPayload {
 }
 
 /**
- * `resolved`'s payload since #152: the judgement version confirmed, its result and why it was
+ * `resolved`'s payload: the judgement version confirmed, its result and why it was
  * confirmed — its dispute deadline passed with nothing held (`deadline`). The confirmation after
  * the last holding 판정 이의 is dismissed past the deadline is the worker's too, so it is
  * `deadline` as well (#175, ADR-0104: the dismissal only enqueues `market.resolve`). The event's
  * actor is null, the worker.
  */
-export interface MarketResolvedByDeadlinePayload {
+export interface MarketResolvedPayload {
   version: number;
   result: MarketResult;
   source: 'deadline';
 }
-
-/**
- * `resolved`'s payload before #152: ADR-0046's interim judgement by one admin (closed → resolved,
- * the actor), YES or NO with the optional note and evidence address. Nothing writes it now.
- */
-export interface MarketInterimResolvedPayload {
-  result: 'YES' | 'NO';
-  note: string | null;
-  evidenceUrl: string | null;
-}
-
-/** `resolved`'s payload, either kind: a `version` tells the confirmation since #152 apart. */
-export type MarketResolvedPayload = MarketResolvedByDeadlinePayload | MarketInterimResolvedPayload;
 
 /**
  * `market_judgement_request`'s payload (admin_actions, target `market`): the request it opened,
@@ -599,10 +584,10 @@ export interface MarketJudgementPreviousVersion {
  * (ISO), and `market_update`'s snapshot before and after. For a correction (#176, ADR-0105) also
  * the version it replaced (`previous`), the request's `correction` and the replaced version's
  * pending disputes it closed as 정정으로 종결 (`closedDisputeIds`); null, null and empty for a
- * first judgement (rows written before #176 have none of the three).
+ * first judgement.
  */
 export interface MarketJudgementApproveActionPayload {
-  noConflictConfirmed?: true;
+  noConflictConfirmed: true;
   approvalId: string;
   version: number;
   result: MarketResult;
@@ -654,8 +639,8 @@ const registrationFields = {
   evidence: judgementEvidenceSchema,
   /** 확인한 내용의 설명: the request's reason. */
   description: z.string(),
-  /** The rule version the judgement follows (ADR-0101 결과 5); null for one opened before #80. */
-  ruleVersion: ruleVersionNumberSchema.nullable(),
+  /** The rule version the judgement follows (ADR-0101 결과 5). */
+  ruleVersion: ruleVersionNumberSchema,
 };
 
 /**
@@ -687,7 +672,7 @@ export type AdminMarketJudgement = z.infer<typeof adminMarketJudgementSchema>;
 /**
  * The registration waiting on a market (`AdminMarket.judgement.pending`): the request, what it
  * says, whether it is a 판정 정정 (`correction`, null for a first judgement; #176), who registered
- * it and when. Its registrant may not decide it (approvals.ts).
+ * it and when.
  */
 export const marketJudgementPendingSchema = z
   .object({
@@ -724,7 +709,7 @@ export type MarketJudgementLogEntry = z.infer<typeof marketJudgementLogEntrySche
  */
 export const adminMarketJudgementStateSchema = z
   .object({
-    /** The current judgement; null until one is approved (and for an interim one, before #152). */
+    /** The current judgement; null until one is approved. */
     current: adminMarketJudgementSchema.nullable(),
     /**
      * 판정 버전 이력 (#176, ADR-0105; #173 item 13): every version before the current one, the
@@ -752,7 +737,8 @@ export type AdminMarketJudgementState = z.infer<typeof adminMarketJudgementState
  * waiting registration and its market, the oldest request first, in any status — one on a market
  * that left the status it needs (`judgementStatusRefusal`) only a 반려 or a 철회 ends — and
  * whether it is a 판정 정정 (`correction`, null for a first judgement; #176). The scheduled
- * judgement (null before #22) lets the queue say an approval would come before it.
+ * judgement lets the queue say an approval would come before it. `conflicted`: the admin reading
+ * the list has a conflict on the market, so may not approve it (market-conflicts.ts).
  */
 export const adminMarketJudgementQueueItemSchema = z
   .object({
@@ -762,11 +748,12 @@ export const adminMarketJudgementQueueItemSchema = z
     title: z.string(),
     status: marketStatusSchema,
     closeAt: z.iso.datetime(),
-    scheduledJudgementAt: z.iso.datetime().nullable(),
+    scheduledJudgementAt: z.iso.datetime(),
     result: marketResultSchema,
     correction: marketJudgementCorrectionSchema.nullable(),
     requestedBy: adminAccountActorSchema,
     requestedAt: z.iso.datetime(),
+    conflicted: z.boolean(),
   })
   .meta({ id: 'AdminMarketJudgementQueueItem' });
 export type AdminMarketJudgementQueueItem = z.infer<typeof adminMarketJudgementQueueItemSchema>;

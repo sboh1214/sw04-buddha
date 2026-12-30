@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { RECONCILIATION_SYSTEM_PAUSE_NOTE, RECONCILIATION_WATCH_PAUSE_NOTE } from '@buddha/shared';
 import { HydrationBoundary, QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { LiveBackgroundSection } from '@/components/market/live-background-section';
@@ -56,16 +57,21 @@ const delayed: Market = {
   judgementDelay: null,
   statusEventId: '3',
   createdAt: '2026-10-01T00:00:00.000Z',
-  description: null,
+  description: '배경',
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
+  disputeWindowMinutes: null,
   yesCondition: '관측되면 YES',
   noCondition: '',
-  eventDeadline: null,
+  eventDeadline: '2026-11-30T00:00:00.000Z',
   primarySource: null,
   fallbackSources: [],
   fallbackCondition: '',
   longDelayDays: 14,
   delayHandling: '',
-  scheduledOpenAt: null,
+  scheduledOpenAt: '2026-10-01T00:00:00.000Z',
   scheduledAnnouncementAt: null,
   scheduledJudgementAt: SCHEDULED_JUDGEMENT_AT,
   judgementTimeZone: 'America/New_York',
@@ -233,25 +239,28 @@ describe('public pause notice (#462)', () => {
     }
   });
 
-  it('keeps a public explanation for old and system pauses without inventing a schedule', () => {
-    const cases: [Pause, string][] = [
-      [{ ...pause, notices: undefined }, first.note],
-      [
-        { ...pause, notices: [], reason: 'ledger_failure', tradeCheck: true, note: null },
-        copy.pauseReasonTradeCheck,
-      ],
-      [
-        { ...pause, notices: [], reason: 'ledger_failure', note: null },
-        copy.pauseReasonLedgerFailure,
-      ],
-    ];
-    for (const [value, explanation] of cases) {
+  it('says the note of a pause the server made, without inventing a schedule', () => {
+    for (const [note, tradeCheck] of [
+      [RECONCILIATION_WATCH_PAUSE_NOTE, { tradeCheck: true }],
+      [RECONCILIATION_SYSTEM_PAUSE_NOTE, {}],
+    ] as const) {
+      const value: Pause = { ...pause, notices: [], reason: 'ledger_failure', note, ...tradeCheck };
       const html = notice(waiting(value), due);
-      expect(byTestId(html, 'market-detail-pause-reason')?.text).toBe(explanation);
+      expect(byTestId(html, 'market-detail-pause-reason')?.text).toBe(note);
       expect(byTestId(html, 'market-detail-pause-confirmed-at')).toBeUndefined();
       expect(byTestId(html, 'market-detail-pause-next')).toBeUndefined();
       expect(html).not.toContain('갱신 대기');
     }
+  });
+
+  it('says what the pause did to resting orders, by its reason', () => {
+    const orders = (value: Pause) =>
+      byTestId(notice(waiting(value), due), 'market-detail-pause-orders')?.text;
+    // Every pause cancels them but a failed ledger check, which keeps them locked.
+    expect(orders(pause)).toBe(copy.marketPauseOrdersCancelled);
+    expect(orders({ ...pause, reason: 'ledger_failure', notices: [] })).toBe(
+      copy.marketPauseOrdersHeld,
+    );
   });
 
   it('hides historical and withdrawn details when no current public pause is confirmed', () => {
@@ -263,6 +272,7 @@ describe('public pause notice (#462)', () => {
     ]) {
       const html = notice(value, due);
       expect(byTestId(html, 'market-detail-pause-rows')).toBeUndefined();
+      expect(byTestId(html, 'market-detail-pause-orders')).toBeUndefined();
       expect(html).not.toContain(latest.note);
       expect(html).not.toContain('갱신 대기');
     }
@@ -951,6 +961,21 @@ describe('market detail information tabs (#458)', () => {
     ]) {
       expect(byTestId(html, personal), personal).toBeUndefined();
     }
+  });
+
+  it('switches between the book and the fills on a phone, both mounted, the book first', () => {
+    const html = render();
+    const control = byTestId(html, 'market-activity-switch');
+    expect(control?.attributes).toMatchObject({
+      role: 'radiogroup',
+      'aria-label': copy.marketActivity,
+    });
+    expect(control?.text).toBe(copy.marketActivityBook + copy.marketActivityFills);
+    const checked = html.match(/<input[^>]*type="radio"[^>]*checked=""[^>]*>/g) ?? [];
+    expect(checked.some((radio) => radio.includes('value="book"'))).toBe(true);
+    expect(checked.some((radio) => radio.includes('value="fills"'))).toBe(false);
+    for (const pane of ['market-activity-book', 'market-activity-history'])
+      expect(byTestId(html, pane), pane).toBeDefined();
   });
 
   it('exposes exactly four labelled tabs and only the default rules panel to assistive technology', () => {

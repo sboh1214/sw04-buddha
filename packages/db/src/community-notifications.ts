@@ -34,23 +34,22 @@ type ProposalRow = typeof marketProposals.$inferSelect;
  * - R1 a 댓글 and R2 a 대댓글 (the API's comments.service.ts `create`): `replyNotificationInput` to
  *   the author right above it (52-18) — the post's for a 댓글, the thread 댓글's for a 대댓글 (one
  *   answering a 대댓글 there included) — and nothing when that is the writer (135-3);
- * - M1–M9 an operator's action on a member, its cancellation and a writing restriction's 감경 or
- *   조기 해제 (moderation.service.ts): `moderationActionNotificationInput`,
+ * - M1–M9 an operator's action on a member, its cancellation and a restriction's 감경 or 조기 해제
+ *   (moderation.service.ts): `moderationActionNotificationInput`,
  *   `moderationCancelNotificationInput`, `restrictionEndChangeNotificationInput` to the member
  *   acted on (52-16);
- * - A1–A3 an account restriction's approved apply, cancel, 감경 or 조기 해제
- *   (account-restrictions.service.ts): the same builders, appended to #134's inputs of the same
- *   call (ADR-0158 결과 6);
+ * - A1 an account restriction (account-restrictions.service.ts): the same builder, appended to
+ *   #134's inputs of the same call (ADR-0158 결과 6);
  * - P1/P2 a proposal's 채택 or 반려 (admin-proposals.service.ts): `proposalDecisionNotificationInput`
  *   to the proposer (52-19).
  *
  * Never: a dismissal (135-1, 52-17), a reporter (52-17), a report's intake, a restriction ending by
- * itself (52-16 — no worker producer), an account restriction's request, rejection or retraction,
- * a comment's or a post's edit or deletion, a like (135-3, 135-4, D5), a proposal's review start,
- * market link, memo or retraction (52-19 "결론만") — community-notifications.test.ts pins the
- * writers. The params carry the action's kind and a restriction's own end, the reply's id and
- * time, the decision and the proposer's question: never a reason, a note, an operator, an approval,
- * a report, a reporter, a reply's body or its author (135-2, 135-4, #45 13항).
+ * itself (52-16 — no worker producer), a comment's or a post's edit or deletion, a like (135-3,
+ * 135-4, D5), a proposal's review start, market link, memo or retraction (52-19 "결론만") —
+ * community-notifications.test.ts pins the writers. The params carry the action's kind and a
+ * restriction's own end, the reply's id and time, the decision and the proposer's question: never a
+ * reason, a note, an operator, an approval, a report, a reporter, a reply's body or its author
+ * (135-2, 135-4, #45 13항).
  *
  * A throw here, or an input the definitions refuse, rolls the event back (ADR-0157 결정 4의 7,
  * 188-2): the comment, the action, the change or the decision. So the builders never produce what

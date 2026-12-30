@@ -9,7 +9,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
-import { adminMarketKey, useApplyMarket } from '@/hooks/use-admin-markets';
+import {
+  adminMarketKey,
+  useAdminJudgementCompensationRecipients,
+  useApplyMarket,
+} from '@/hooks/use-admin-markets';
 import { useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { type AdminMarket, type MarketJudgementCompensationPending, api, unwrap } from '@/lib/api';
@@ -26,6 +30,7 @@ import {
   compensationUnrequestableNote,
 } from '@/lib/market-judgement-compensation';
 import { revertDraft } from '@/lib/market-review';
+import { JudgementCompensationRecipients } from './market-judgement-compensation-recipients';
 import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
 
 /**
@@ -33,7 +38,8 @@ import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
  * 144-16; ADR-0120 decision 5): 보상 요청 (what the server computed now — no account and no amount
  * to type, 144-1 —, the internal reason, the reason the compensated members read in their wallets,
  * 144-12, and the unchecked 이해충돌 없음 confirmation), and on the waiting request 보상 승인 (the
- * decision's reason and the confirmation again — the approval pays at once, 144-2), 보상 반려 (a
+ * accounts it pays, the decision's reason and the confirmation again — the approval pays at once,
+ * 144-2), 보상 반려 (a
  * reason alone: a 정리 목적의 반려, no conflict confirmation) and its requester's 철회 (nothing to
  * fill in). Drawn in the review's frame (`ReviewDialogShell`), each confirm off until the admin on
  * screen is known (`useOperatorId`, ADR-0092) — every write names that admin — and mounted only
@@ -144,8 +150,7 @@ interface RequestVariables {
  * the one it computes again under the request's lock), the two reasons, checked as the API checks
  * them (`compensationRequestDraft`) and said once the confirm was pressed, and the confirmation.
  * Once the market read takes no request (`compensationUnrequestable`) the dialog says why and sends
- * nothing. The requester may be the paid version's registrant (144-4 "보상 요청은 할 수 있다"); the
- * server refuses a request no other admin could approve (`no_decider`).
+ * nothing.
  */
 function RequestCompensationDialog({
   market,
@@ -256,11 +261,11 @@ interface DecisionVariables {
 }
 
 /**
- * 보상 승인 (144-2, 144-4; #143): by an admin who is neither the requester nor the paid version's
- * registrant, with the decision's reason (admins only) and the 이해충돌 없음 confirmation,
- * unchecked. The approval pays every listed account at once and cannot be undone; off while the
- * market is ledger-held or an account needs a ledger check (144-16), which the server refuses
- * again.
+ * 보상 승인 (144-2; #143): by any admin, the requester included, who first reads the request's frozen
+ * accounts and amounts, with the decision's reason (admins only) and the 이해충돌 없음
+ * confirmation, unchecked. The approval pays every listed account at once and cannot be undone; off
+ * until those accounts are read, and while the market is ledger-held or an account needs a ledger
+ * check (144-16), which the server refuses again.
  */
 function ApproveCompensationDialog({
   market,
@@ -278,6 +283,7 @@ function ApproveCompensationDialog({
   const conflicts = useMarketConflicts(market.id);
   const conflictBlocked = conflicts.data?.operator.conflicted === true;
   const unavailable = compensationReviewUnavailable(market, 'approve', operatorId);
+  const unread = useAdminJudgementCompensationRecipients(market.id).data === undefined;
   const { mutation, fieldError, refusal } = useCompensationWrite(
     market,
     onClose,
@@ -299,9 +305,7 @@ function ApproveCompensationDialog({
             '{n}',
             blockedCount.toLocaleString('ko-KR'),
           )
-        : unavailable === 'registrant'
-          ? copy.errMarketJudgementCompensationRegistrant
-          : null;
+        : null;
   const testId = 'market-judgement-compensation-approve-dialog';
   return (
     <ReviewDialogShell
@@ -316,6 +320,7 @@ function ApproveCompensationDialog({
         !draft.ready ||
         operatorId === undefined ||
         pinned.changed ||
+        unread ||
         unavailable !== null
       }
       refusal={
@@ -329,6 +334,7 @@ function ApproveCompensationDialog({
           conflictBlocked ||
           operatorId === undefined ||
           requestId === undefined ||
+          unread ||
           unavailable !== null
         )
           return;
@@ -337,6 +343,7 @@ function ApproveCompensationDialog({
     >
       <Stack gap="4">
         <PinnedRequestLine request={pinned.request} testId={`${testId}-request`} />
+        <JudgementCompensationRecipients marketId={market.id} />
         <NoConflictConfirmation
           blocked={conflictBlocked}
           checked={noConflict}
@@ -359,8 +366,8 @@ function ApproveCompensationDialog({
 }
 
 /**
- * 보상 반려: any admin but the requester, with a reason alone — a 정리 목적의 반려 (ADR-0120 decision
- * 5: no conflict confirmation, the paid version's registrant included), most often to reword the
+ * 보상 반려 (its requester has 철회 instead), with a reason alone — a 정리 목적의 반려 (ADR-0120
+ * decision 5: no conflict confirmation), most often to reword the
  * members' reason. Nothing is paid, and a new request may follow.
  */
 function RejectCompensationDialog({

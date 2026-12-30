@@ -245,7 +245,7 @@ export function TradingAnomaliesScreen() {
   const query = useTradingAnomalies(marketId);
   return (
     <Stack gap="5">
-      <Heading as="h3" size="xl">
+      <Heading as="h3" size="lg">
         {copy.adminTradingAnomalies}
       </Heading>
       <Text>{copy.anomalyPurpose}</Text>

@@ -74,49 +74,42 @@ export function CorrectionRequestCard({
         </Text>
       </Stack>
       {state.pending ? (
-        <>
+        <HStack flexWrap="wrap">
+          <Button
+            size="sm"
+            disabled={!state.canDecide}
+            data-testid={`correction-approve-${request.id}`}
+            onClick={() =>
+              onAction({ action: 'approve', resultId: request.resultId, requestId: request.id })
+            }
+          >
+            {copy.reconciliationCorrectionApprove}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!state.canDecide}
+            data-testid={`correction-reject-${request.id}`}
+            onClick={() =>
+              onAction({ action: 'reject', resultId: request.resultId, requestId: request.id })
+            }
+          >
+            {copy.reconciliationCorrectionReject}
+          </Button>
           {state.own && (
-            <Text fontSize="sm" color="fg.muted">
-              {copy.reconciliationOwnRequest}
-            </Text>
-          )}
-          <HStack flexWrap="wrap">
-            <Button
-              size="sm"
-              disabled={!state.canApprove}
-              data-testid={`correction-approve-${request.id}`}
-              onClick={() =>
-                onAction({ action: 'approve', resultId: request.resultId, requestId: request.id })
-              }
-            >
-              {copy.reconciliationCorrectionApprove}
-            </Button>
             <Button
               size="sm"
               variant="outline"
-              disabled={!state.canReject}
-              data-testid={`correction-reject-${request.id}`}
+              disabled={!state.canRetract}
+              data-testid={`correction-retract-${request.id}`}
               onClick={() =>
-                onAction({ action: 'reject', resultId: request.resultId, requestId: request.id })
+                onAction({ action: 'retract', resultId: request.resultId, requestId: request.id })
               }
             >
-              {copy.reconciliationCorrectionReject}
+              {copy.reconciliationCorrectionRetract}
             </Button>
-            {state.own && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!state.canRetract}
-                data-testid={`correction-retract-${request.id}`}
-                onClick={() =>
-                  onAction({ action: 'retract', resultId: request.resultId, requestId: request.id })
-                }
-              >
-                {copy.reconciliationCorrectionRetract}
-              </Button>
-            )}
-          </HStack>
-        </>
+          )}
+        </HStack>
       ) : (
         <Stack gap="1" fontSize="sm">
           <Text>{formatKst(request.decidedAt ?? request.retractedAt ?? request.requestedAt)}</Text>
@@ -142,7 +135,7 @@ export function AdminReconciliationCorrections() {
   const items = list.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <Stack gap="4" data-testid="admin-reconciliation-corrections">
-      <Heading as="h2" size="xl">
+      <Heading as="h4" size="md">
         {copy.reconciliationCorrectionTitle}
       </Heading>
       <Text color="fg.muted">{copy.reconciliationCorrectionIntro}</Text>
@@ -165,7 +158,7 @@ export function AdminReconciliationCorrections() {
           loading={list.isRefetching}
           onClick={() => void list.refetch()}
         >
-          {copy.retry}
+          {copy.refresh}
         </Button>
       </HStack>
       {list.isPending ? (

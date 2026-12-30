@@ -14,11 +14,8 @@ import { nicknameFailure, nicknameFormSchema, type NicknameFormValues } from '@/
  * 닉네임 설정, the onboarding's third step (#58, ADR-0069 decision 1 #57-6): the input starts with
  * the nickname the account has — its auto nickname `user_XXXX` (ADR-0052) — and confirming it
  * unchanged sets it. Another one is held to the rules (`nicknameFormSchema`, the shared ones the
- * server applies) before anything is sent, and so is the one it has unless it is the auto nickname
- * (`keptNicknameViolation`: a nickname typed through MY 설정 before #58, or an admin's — the seed's
- * 관리자 — meets the rules here, and one that breaks them is refused under the input so the member
- * types another, 오너 결정 2026-10-19 (2차) 2); what only the server knows (taken, ignoring case,
- * or given up by another account less than 30 days ago) comes back under the input.
+ * server applies) before anything is sent; what only the server knows (taken, ignoring case, or
+ * given up by another account less than 30 days ago) comes back under the input.
  *
  * With this step the server grants the start Coin (#70) — the answer's `startGrant` goes into
  * `['me']` with the nickname (use-onboarding.ts), and the stepper shows the notice about it. A
@@ -35,7 +32,7 @@ export function NicknameStep({ nickname, accountId }: { nickname: string; accoun
   const save = useSetOnboardingNickname();
   const formatDate = useFormatDateTime();
   const [notice, setNotice] = useState<string | null>(null);
-  const schema = useMemo(() => nicknameFormSchema(nickname, { onboarding: true }), [nickname]);
+  const schema = useMemo(() => nicknameFormSchema(nickname), [nickname]);
   const {
     register,
     handleSubmit,

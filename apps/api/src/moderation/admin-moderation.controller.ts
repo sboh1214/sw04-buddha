@@ -122,7 +122,7 @@ export class AdminReportsController {
     summary:
       'Dismiss (기각) the reports named, each pending, with a reason (recorded): nothing is done ' +
       'to anyone and the reporters read 기각. A report on the acting admin’s own item or profile ' +
-      'is another admin’s (own); one processed already is `resolved`',
+      'too; one processed already is `resolved`',
   })
   @ApiData(dismissedReportsSchema)
   @ApiErrors(...ACTION_ERRORS)
@@ -141,12 +141,13 @@ export class AdminReportsController {
  * the reports, the actions), every action, and the actions themselves: hiding a post or a comment,
  * a warning, the three profile items (#37-10) and a cancellation — each with its reason (a report
  * reason and the explanation the member reads), operator and time recorded, taken from the queue or
- * without a report (decision 4 #50). An operator never acts on themselves (`own`), and reads the
- * records about themselves without the reporters, the report descriptions and the operators' names
- * (owner decision 2026-10-21, `aboutViewer`). A member's page is found by the account id or, from a
- * public profile's '운영' link, by the public id. The writing restriction (#185, ADR-0082) is given
- * on a member — with a subject from the report queue, as a warning — and its end brought forward
- * (감경) or lifted on the action, each with a reason.
+ * without a report (decision 4 #50). An operator hides their own post or comment, shows it again
+ * and dismisses reports on themselves, but takes no other action on themselves (`own`), and reads
+ * the records about themselves without the reporters, the report descriptions and the operators'
+ * names (owner decision 2026-10-21, `aboutViewer`). A member's page is found by the account id or,
+ * from a public profile's '운영' link, by the public id. The writing restriction (#185, ADR-0082) is
+ * given on a member — with a subject from the report queue, as a warning. A writing or an account
+ * restriction's end is brought forward (감경) or lifted on the action, each with a reason.
  */
 @ApiTags('admin')
 @ApiCookieAuth(SESSION_SECURITY_SCHEME)
@@ -182,14 +183,13 @@ export class AdminModerationController {
   @ApiOperation({
     operationId: 'adminCancelModerationAction',
     summary:
-      'Cancel an action with a reason (recorded): a hidden item shows again; a profile item is ' +
-      'not restored. A nickname reset’s cancellation restores no nickname but hands the hold of ' +
+      'Cancel an action with a reason (recorded): a hidden item shows again; a restriction ends ' +
+      'at once; a profile item is not restored. A nickname reset’s cancellation restores no nickname but hands the hold of ' +
       'the nickname taken away to the member: other accounts stay held for the rest of the 30 ' +
       'days from the reset, and while that hold stands the member picks that nickname, exactly ' +
       'as it was taken away, with no change interval, even after a pick since the reset, once ' +
       '(taken back and given up again, it keeps the interval, as any other nickname does). One ' +
-      'cancelled already is `cancelled`; one on the acting admin is `own`; an account ' +
-      'restriction is cancelled only by an approved request (`approval_required`)',
+      'cancelled already is `cancelled`; one on the acting admin is `own`, but for a hiding',
   })
   @ApiData(adminModerationActionSchema)
   @ApiErrors(...ACTION_ERRORS)
@@ -207,12 +207,11 @@ export class AdminModerationController {
   @ApiOperation({
     operationId: 'adminShortenRestriction',
     summary:
-      'Bring a standing writing restriction’s end forward (감경) to `endsAt`, with a reason ' +
-      '(recorded, operators only): still to come (`end_passed` otherwise — a lift ends it now) ' +
-      'and earlier than its end now (`not_earlier`; any is, for one with no end). Not a writing ' +
-      'restriction is `not_restriction` — an account restriction `approval_required`, its end ' +
-      'moving only by an approved request — a cancelled one `cancelled`, one ended `ended`, one ' +
-      'on the acting admin `own`. The member reads the new end',
+      'Bring a standing writing or account restriction’s end forward (감경) to `endsAt`, with a ' +
+      'reason (recorded, operators only): still to come (`end_passed` otherwise — a lift ends it ' +
+      'now) and earlier than its end now (`not_earlier`; any is, for one with no end). Not a ' +
+      'restriction is `not_restriction`, a cancelled one `cancelled`, one ended `ended`, one on ' +
+      'the acting admin `own`. The member reads the new end',
   })
   @ApiData(adminModerationActionSchema)
   @ApiErrors(...ACTION_ERRORS)
@@ -235,9 +234,9 @@ export class AdminModerationController {
   @ApiOperation({
     operationId: 'adminLiftRestriction',
     summary:
-      'Lift a standing writing restriction early (조기 해제), with a reason (recorded, operators ' +
-      'only): it ends now and stays on the record as given. Refused as a shortening is ' +
-      '(`not_restriction`, `approval_required`, `cancelled`, `ended`, `own`)',
+      'Lift a standing writing or account restriction early (조기 해제), with a reason (recorded, ' +
+      'operators only): it ends now and stays on the record as given. Refused as a shortening is ' +
+      '(`not_restriction`, `cancelled`, `ended`, `own`)',
   })
   @ApiData(adminModerationActionSchema)
   @ApiErrors(...ACTION_ERRORS)
@@ -274,7 +273,7 @@ export class AdminModerationController {
     summary:
       'Hide a post with a reason: out of every list, its placeholder on its page, no new comment, ' +
       'no edit by its author. Resolves the pending reports on it (조치함). A deleted post is ' +
-      '`deleted`, a hidden one `hidden`, the acting admin’s own `own`',
+      '`deleted`, a hidden one `hidden`',
   })
   @ApiData(adminModerationActionSchema)
   @ApiErrors(...ACTION_ERRORS)

@@ -9,7 +9,7 @@ import { ScheduledMarketList } from './scheduled-market-list';
 const FIRST = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 const SECOND = '9c858901-8a57-4791-81fe-4c455b099bc9';
 
-/** A seed's 개장 예정 market (ADR-0210): no open, no scheduled open, no fill. */
+/** A 개장 예정 market: not opened yet, no fill. */
 const scheduled = (id: string, title: string): MarketSummary => ({
   representativeTheme: null,
   series: null,
@@ -29,7 +29,7 @@ const scheduled = (id: string, title: string): MarketSummary => ({
   statsRevision: '0',
   closeAt: '2027-01-15T00:00:00.000Z',
   openAt: null,
-  scheduledOpenAt: null,
+  scheduledOpenAt: '2026-10-01T00:00:00.000Z',
   resolvedResult: null,
   judgementVersion: null,
   disputeDeadline: null,
@@ -81,8 +81,7 @@ describe('ScheduledMarketList', () => {
       testIdsStartingWith(html, 'market-card-').filter((id) => /-[0-9a-f-]{36}$/.test(id)),
     ).toEqual([`market-card-${FIRST}`, `market-card-${SECOND}`]);
     expect(byTestId(html, `market-card-${FIRST}`)?.text).toContain(copy.marketStatusScheduled);
-    // A seed market has no scheduled open: the card says none.
-    expect(byTestId(html, 'market-card-opens-at')).toBeUndefined();
+    expect(byTestId(html, 'market-card-opens-at')?.text).toContain(copy.marketScheduledOpenAt);
   });
 
   it('keeps the open grid’s test ids to the open grid: its own rungs carry their own', () => {

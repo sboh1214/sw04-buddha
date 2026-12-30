@@ -5,9 +5,8 @@ import { type Logger } from 'pino';
 /**
  * What a job hands its follow-up `market.finalize` to after its transaction COMMITS (#152,
  * ADR-0103): the worker's confirmation of a provisional result (`market.resolve`) registers the
- * payout at once, as the API registered it after ADR-0046's interim judgement. Best effort,
- * never throws — the per-minute `market-finalize-scan` settles a RESOLVED market whose job never
- * made it to Redis.
+ * payout at once. Best effort, never throws — the per-minute `market-finalize-scan` settles a
+ * RESOLVED market whose job never made it to Redis.
  */
 export type EnqueueFinalize = (marketId: string, resolvedAt: Date) => Promise<void>;
 

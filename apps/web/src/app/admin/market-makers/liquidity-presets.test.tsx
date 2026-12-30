@@ -18,7 +18,6 @@ import { LiquidityPresets } from './liquidity-presets';
 const fields = {
   budgetCoin: '10000',
   maxLossCoin: '2000',
-  levels: 1,
   quantity: 10,
   b: 100,
   safetyTicks: 0,
@@ -52,14 +51,13 @@ const forAdmin = (id = 'alice') =>
     [['me'], { id, profile: { role: 'admin' } }],
     [liquidityPresetsKey('alice'), rows],
   ] as const;
-function Selector({ current, marked = true }: { current?: LiquidityPreset; marked?: boolean }) {
+function Selector({ current }: { current?: LiquidityPreset }) {
   const selection = usePresetSelection(current);
   return (
     <PresetSelector
       testId="selection"
       selection={selection}
       settings={{ ...fields, b: 150 }}
-      m15Rules={marked}
       disabled={false}
       apply={() => {}}
     />
@@ -134,41 +132,37 @@ describe('preset selectors and admin history', () => {
     },
   );
 
-  it('warns only for differing explicit values and exposes inherited caps only on marked forms', () => {
+  it('warns only for differing explicit values and shows the caps the version takes', () => {
     const html = renderWithQueries(<Selector current={custom} />, forAdmin());
     expect(byTestId(html, 'selection-warning')?.text).toContain(copy.marketLiquidityB);
     expect(byTestId(html, 'selection-caps')?.text).toContain('5계약');
-    const unmarked = renderWithQueries(<Selector current={custom} marked={false} />, forAdmin());
-    expect(byTestId(unmarked, 'selection-caps')).toBeUndefined();
+    const undecided = renderWithQueries(<Selector current={standard} />, forAdmin());
+    expect(byTestId(undecided, 'selection-caps')?.text).toContain(copy.liquidityPresetUnset);
     expect(presetDifferences(custom, fields)).toEqual([]);
     expect(presetDifferences(standard, { ...fields, b: 120 })).toEqual([]);
     expect(presetDifferences(custom, { ...fields, b: 120 })).toEqual(['b']);
   });
 
-  it('a first pin or changed pin alone is meaningful, a new reason alone is unchanged', () => {
+  it('a changed pin alone is meaningful, a new reason alone is unchanged', () => {
     const text = presetTexts(custom.settings);
-    const pin = presetRef(custom);
-    expect(pin).toEqual({ id: 'custom', version: 2 });
-    for (const preset of [undefined, old, standard, custom]) {
-      const current = { ...fields, ...(preset && { preset }) };
-      const draft = liquidityDraft(text, '기준 버전 선택', current, false, null, null, pin);
+    expect(presetRef(custom)).toEqual({ id: 'custom', version: 2 });
+    const caps = { supplyCaps: { increaseQty: 20, decreaseQty: 100 }, trialCap: 5 };
+    for (const preset of [old, standard, custom]) {
+      const current = { ...fields, ...caps, preset: presetRef(preset) };
+      const draft = liquidityDraft(text, '기준 버전 선택', current, custom);
       expect(draft.ready).toBe(preset !== custom);
     }
-    expect(liquidityDraft(text, ' ', null, false, null, null, pin).ready).toBe(false);
+    expect(liquidityDraft(text, ' ', null, custom).ready).toBe(false);
+    const undecided = liquidityDraft(text, '기준 버전 선택', null, standard);
+    expect(undecided).toMatchObject({ capsUndecided: true, ready: false });
   });
 
-  it('preserves optional cap pairs and trial independently, rejecting partial or invalid quantities', () => {
+  it('takes the three caps together, rejecting missing or invalid quantities', () => {
     const caps = presetCapsText(custom.settings);
     expect(parsePresetCaps(caps)).toEqual({ supplyCaps: custom.settings.supplyCaps, trialCap: 5 });
-    expect(parsePresetCaps({ ...caps, increaseQty: '', decreaseQty: '' })).toEqual({
-      supplyCaps: null,
-      trialCap: 5,
-    });
-    expect(parsePresetCaps({ ...caps, trialCap: '' })?.trialCap).toBeNull();
-    expect(parsePresetCaps({ ...caps, increaseQty: '' })).toBeNull();
-    for (const trialCap of ['0', '-1', '1000001', '1.5', '1e2']) {
-      expect(parsePresetCaps({ ...caps, trialCap })).toBeNull();
-    }
+    for (const field of ['increaseQty', 'decreaseQty', 'trialCap'])
+      for (const value of ['', '0', '-1', '1000001', '1.5', '1e2'])
+        expect(parsePresetCaps({ ...caps, [field]: value })).toBeNull();
   });
 });
 
@@ -184,7 +178,7 @@ describe('preset management writes', () => {
     text: presetTexts(base.settings),
     capText: presetCapsText(base.settings),
   };
-  it('checks actual sensitivity vs volume changes, including future capital and optional caps', () => {
+  it('checks actual sensitivity vs volume changes, including future capital and the caps', () => {
     expect(presetChangeDraft(input).refusal).toBe(copy.liquidityPresetSame);
     const text = { ...input.text, b: '200' };
     expect(presetChangeDraft({ ...input, text }).body).toEqual({
@@ -198,8 +192,14 @@ describe('preset management writes', () => {
       copy.liquidityPresetMixed,
     );
     expect(
-      presetChangeDraft({ ...input, text, capText: { ...input.capText, trialCap: '' } }).refusal,
+      presetChangeDraft({ ...input, text, capText: { ...input.capText, trialCap: '6' } }).refusal,
     ).toBe(copy.liquidityPresetMixed);
+    expect(
+      presetChangeDraft({ ...input, text, capText: { ...input.capText, trialCap: '' } }),
+    ).toMatchObject({
+      capsInvalid: true,
+      body: null,
+    });
     expect(
       presetChangeDraft({ ...input, text: { ...input.text, budgetCoin: '20000' } }).body,
     ).not.toBeNull();

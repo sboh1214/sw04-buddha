@@ -1,8 +1,5 @@
 import { createAuthClient } from 'better-auth/react';
 import { copy } from '@/copy';
-import { safeNextPath } from './next-path';
-
-export { safeNextPath };
 
 /** Synthetic `error.code` for a request that never completed. Not a better-auth code. */
 const NETWORK_ERROR_CODE = 'NETWORK_ERROR';
@@ -61,10 +58,10 @@ export const authClient = createAuthClient({
  * `useSession` is deliberately NOT re-exported here: it lives in `lib/use-session.ts`, which
  * wraps it so the server and the hydrating render agree. This module is imported by SERVER
  * components too (login/page.tsx, set-password/page.tsx and the two beside them read
- * `authNoticeFor` / `safeNextPath` / `verifyLinkErrorCode`), so it must not pull a React hook
+ * `authNoticeFor` / `verifyLinkErrorCode`), so it must not pull a React hook
  * into a Server Component module — importing `useSyncExternalStore` here fails the build.
  */
-export const { signIn, signUp, signOut } = authClient;
+export const { signIn, signOut } = authClient;
 
 /** Social providers wired in apps/api (PLAN 10.2). Order = button order. */
 export const SOCIAL_PROVIDERS = ['google', 'kakao', 'naver'] as const;

@@ -43,7 +43,7 @@ import { MarketPublisher } from '../realtime/market-publisher.js';
 type LedgerRow = typeof schema.ledgerEntries.$inferSelect;
 export type PaymentRow = typeof schema.payments.$inferSelect;
 
-/** UNIQUE (user_id, idempotency_key) on payments (migration 0008). */
+/** UNIQUE (user_id, idempotency_key) on payments. */
 export const PAYMENT_IDEMPOTENCY_UNIQUE = 'payments_user_id_idempotency_key_unique';
 
 /** The provider said no: recorded on the payment row, nothing credited (A-M2-2). */
@@ -62,7 +62,7 @@ export interface LedgerEntryLinks {
   market?: Pick<typeof schema.markets.$inferSelect, 'slug' | 'title' | 'status'> | null;
   /** A fill's event: the caller's own order of the fill (`ownFillOrders`), else null. */
   orderId?: string | null;
-  /** A correction's event: the member's correction record (none for a legacy row). */
+  /** A correction's event: the member's correction record. */
   correction?: {
     id: string;
     userReason: string | null;
@@ -92,32 +92,31 @@ export function toLedgerEntry(
 ): LedgerEntry {
   const seen = ledgerEntryForAccount(row, accountId);
   const side = row.toAccountId === accountId ? 'to' : 'from';
-  const corrected = row.type === 'RECONCILIATION_CORRECTION';
-  const correction = links.correction ?? null;
+  const correction = row.type === 'RECONCILIATION_CORRECTION' ? links.correction : null;
+  if (correction === undefined || (correction === null && row.type === 'RECONCILIATION_CORRECTION'))
+    throw new Error(`Correction entry ${row.id} was read without its correction record`);
   const compensated = row.type === 'JUDGEMENT_COMPENSATION';
   const market = links.market ?? null;
   // The slug and title only while the market is public, as an order's (`toOrder`, ADR-0099).
   const shown = market !== null && isPublicMarketStatus(market.status) ? market : null;
   return {
     id: row.id.toString(),
-    // A person's account takes only these (LEDGER_KIND_SOURCES; migration 0060's pairs): any
-    // other pair is a broken row, and throws.
+    // A person's account takes only these (LEDGER_KIND_SOURCES; `ledger_entry_direction_allowed`):
+    // any other pair is a broken row, and throws.
     kind: ledgerEntryKind(row.type, side),
     amountCoin: serializeCoinAmount(seen.amountCoin),
     balanceAfterCoin: serializeCoinAmount(seen.balanceAfterCoin),
     // The column is a plain varchar; the DTO narrows it to the known ref types.
     // The stored event points at internal audit evidence. Members get only the public correction
     // record and its separately approved reason, never that failure id or an internal memo.
-    // Pre-0065 entries have no correction record: keep their actual ledger history with an
-    // explicit legacy reference, without inventing a completed approval or a public reason.
-    refType: corrected ? 'reconciliation_correction' : (row.refType as LedgerEntry['refType']),
-    refId: corrected ? (correction?.id ?? `legacy:${row.id}`) : row.refId,
+    refType: correction ? 'reconciliation_correction' : (row.refType as LedgerEntry['refType']),
+    refId: correction ? correction.id : row.refId,
     // A market's event carries no memo: a settlement's names the market's title as it was, which
     // a market no longer public may not show (marketTitle is null then). A 판정 오류 보상 names its
     // market too, and answers the reason its request wrote for the members instead (144-12: never
     // the internal reasons, the request, the incident or an admin; `ref_id` is the row's own id).
-    memo: corrected
-      ? (correction?.userReason ?? null)
+    memo: correction
+      ? correction.userReason
       : compensated
         ? (links.compensation?.userReason ?? null)
         : row.marketId === null
@@ -129,18 +128,19 @@ export function toLedgerEntry(
     // The caller's own side of the fill only; a fill neither of whose orders is the caller's
     // names none, and the other side's order is never put in its place.
     orderId: row.refType === 'fill' ? (links.orderId ?? null) : null,
-    correctionEffect: corrected ? correctionEffectOf(correction) : null,
+    correctionEffect: correction ? correctionEffectOf(correction) : null,
     createdAt: row.createdAt.toISOString(),
   };
 }
 
 /**
  * What a correction's ledger row did: `ledger_only` for a replenishment of the ledger to the
- * balance already held (no balance change), `ledger_amount` for every other — a legacy row, with
- * no record, included.
+ * balance already held (no balance change), `ledger_amount` for every other.
  */
-function correctionEffectOf(correction: LedgerEntryLinks['correction']): LedgerCorrectionEffect {
-  return correction?.mode === 'replenish_ledger' && correction.balanceDeltaCoin === 0n
+function correctionEffectOf(
+  correction: NonNullable<LedgerEntryLinks['correction']>,
+): LedgerCorrectionEffect {
+  return correction.mode === 'replenish_ledger' && correction.balanceDeltaCoin === 0n
     ? 'ledger_only'
     : 'ledger_amount';
 }
@@ -430,11 +430,10 @@ export class WalletService {
   private async creditWithin(tx: Tx, input: CreditInput): Promise<CreditTxOutcome> {
     // The lock `recordLedgerEntry` below takes again (a no-op then), held from here. The balance
     // row was seen before the reservation, so a miss here (no ledger account or balance row: a
-    // broken database since migration 0060, which lets the app delete neither) is a 500, not a
-    // client error, which the web answers by keeping its key, so the retry replays the
-    // reservation as in progress instead of buying again. The rollback leaves the payment
-    // pending; the provider has accepted, so that row is the only record that this account is
-    // owed Coin.
+    // broken database, as buddha_app may delete neither) is a 500, not a client error, which the
+    // web answers by keeping its key, so the retry replays the reservation as in progress instead
+    // of buying again. The rollback leaves the payment pending; the provider has accepted, so that
+    // row is the only record that this account is owed Coin.
     try {
       await lockLedgerAccounts(tx, [{ kind: 'user', userId: input.userId }]);
     } catch (error) {

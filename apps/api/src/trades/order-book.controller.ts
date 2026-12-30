@@ -58,11 +58,8 @@ export class MarketBookController {
   @ApiData(orderQuoteSchema)
   // VALIDATION_ERROR: the body (outcome, side, timeInForce, limitPriceCoin 1–99 — required for
   // gtc — exactly one of qty 1–1,000,000 and budgetCoin 1–1,000,000, a budget for an ioc buy only,
-  // and no other field). NOT_FOUND: no public market of that id. ORDER_INTAKE_CLOSED: an immediate
-  // order on an OPEN market with no width (path priceProtection), as the intake answers; a market
-  // not OPEN, or an OPEN one past its close_at by the DB clock (#120), answers its rejected quote
-  // first.
-  @ApiErrors('NOT_FOUND', 'VALIDATION_ERROR', 'ORDER_INTAKE_CLOSED')
+  // and no other field). NOT_FOUND: no public market of that id.
+  @ApiErrors('NOT_FOUND', 'VALIDATION_ERROR')
   quoteOrder(
     @Param('id', { schema: uuidParamSchema }) id: string,
     @Body({ schema: quoteOrderBodySchema }) body: QuoteOrderBody,

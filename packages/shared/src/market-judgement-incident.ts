@@ -34,20 +34,17 @@ import { storableInstantSchema } from './market-rules.js';
  *   `market_judgement_incident` approval request (#171) whose frozen payload is the registration
  *   and changes nothing else: the market row, its judgements and its settlement records never move
  *   (ADR-0165 decision 2). One waits per market at a time; none is taken once one is confirmed
- *   (144-14); it is refused when no admin but the registrant and the paid version's registrant
- *   could decide it (`no_decider`, approvals.ts). The paid version's registrant may register one
- *   (144-4 "사건 등록과 보상 요청은 할 수 있다").
+ *   (144-14).
  * - 오류 확인 (`…/:requestId/confirm`, SETTLED alone — 144-13 "지급 완료 뒤에만") and 기각
- *   (`…/dismiss`, RESOLVED·SETTLING·SETTLED), both with a reason, by an admin who is neither the
- *   registrant (#171), nor the paid version's registrant (144-4, `judgementIncidentDecisionRefusal`
- *   — the 판정 이의 precedent, market-dispute.ts `disputeDecisionRefusal`), nor conflicted on the
- *   market (#143, re-checked for the registrant too, ADR-0120 decision 5). The confirmation writes
- *   the permanent incident (`market_judgement_incidents`, @buddha/db, migration 0080) whose
- *   corrected result readers show in place of the paid one (144-5: the detail's 결과 줄 with a '판정
- *   정정' mark, the theme results, the related markets' VOID filter) and whose 오류 내용, evidence
- *   and collection instant the public judging record publishes (#173 item 13), never an identity
- *   or the reviewer's reason. A dismissed or retracted incident stays in `approval_requests` and
- *   `admin_actions` alone, and another may be registered after it (144-14).
+ *   (`…/dismiss`, RESOLVED·SETTLING·SETTLED), both with a reason, by any admin without a conflict
+ *   on the market (#143, re-checked for the registrant too, ADR-0120 decision 5) — the one who
+ *   registered it, or the paid judgement, included. The confirmation writes the permanent incident
+ *   (`market_judgement_incidents`, @buddha/db) whose corrected result readers show in place of the
+ *   paid one (144-5: the detail's 결과 줄 with a '판정 정정' mark, the theme results, the related markets'
+ *   VOID filter) and whose 오류 내용, evidence and collection instant the public judging record
+ *   publishes (#173 item 13), never an identity or the reviewer's reason. A dismissed or retracted
+ *   incident stays in `approval_requests` and `admin_actions` alone, and another may be registered
+ *   after it (144-14).
  * - 철회 (`…/retract`): the registrant's, in any status, before a decision; a self-declared
  *   conflict retracts the declarer's own waiting incident (ADR-0120 decision 6).
  *
@@ -64,7 +61,6 @@ export const JUDGEMENT_INCIDENT_STATUSES = [
   'settling',
   'settled',
 ] as const satisfies readonly MarketStatus[];
-export type JudgementIncidentStatus = (typeof JUDGEMENT_INCIDENT_STATUSES)[number];
 
 /** The status an incident is confirmed in: 지급 완료 alone (144-13). */
 export const JUDGEMENT_INCIDENT_CONFIRMABLE_STATUS = 'settled' satisfies MarketStatus;
@@ -72,17 +68,14 @@ export const JUDGEMENT_INCIDENT_CONFIRMABLE_STATUS = 'settled' satisfies MarketS
 // ---- refusals -------------------------------------------------------------------------
 /**
  * The refusal details of an incident's registration and decisions (VALIDATION_ERROR, the API's),
- * each message under the path it names — a registration in this order: `status`, `judgement`
- * 'legacy', `correctedResult`, `evidence` 'after now', `incident` 'confirmed', `incident`
- * 'pending', then `no_decider` (approvals.ts); a confirmation or a dismissal: `requestId`
- * 'unknown', the approval engine's own (`decided`, `retracted`, `requester`), `decider`
- * 'registrant', the conflict check (FORBIDDEN `market_conflict`), then for a confirmation `status`
+ * each message under the path it names — a registration in this order: `status`,
+ * `correctedResult`, `evidence` 'after now', `incident` 'confirmed', `incident` 'pending'; a
+ * confirmation or a dismissal: `requestId` 'unknown', the approval engine's own (`decided`,
+ * `retracted`), the conflict check (FORBIDDEN `market_conflict`), then for a confirmation `status`
  * 'not settled' and `incident` 'confirmed':
  * - `status`: a registration or a dismissal on a market whose result is not confirmed — before
  *   RESOLVED, or CANCELLED (`notResultConfirmed`, 144-8); a confirmation before SETTLED
  *   (`notSettled`, 144-13). A 철회 asks no status;
- * - `judgement`: a market judged by the interim route before #152, with no judgement version
- *   (`legacy`, D4: never handled);
  * - `correctedResult`: the paid result itself (`sameResult` — nothing to correct);
  * - `evidence`: a link given twice (`duplicateLink`, on `evidence.links.<index>`, the body's); a
  *   collection instant after the registration's database clock (`collectedAfterNow`, on
@@ -90,18 +83,14 @@ export const JUDGEMENT_INCIDENT_CONFIRMABLE_STATUS = 'settled' satisfies MarketS
  * - `incident`: a confirmed incident of the market exists (`confirmed`, 144-14 — at the
  *   registration and, racing another, at the confirmation); another registration waits
  *   (`pending` — one at a time);
- * - `decider`: the decider registered the paid judgement version (`registrant`, 144-4 — on a
- *   confirmation and a dismissal alike, `judgementIncidentDecisionRefusal`);
  * - `requestId`: the path's request is no `market_judgement_incident` request of the market
  *   (`unknown`).
  */
 export const MARKET_JUDGEMENT_INCIDENT_REFUSALS = {
   status: { notResultConfirmed: 'not result confirmed', notSettled: 'not settled' },
-  judgement: { legacy: 'legacy' },
   correctedResult: { sameResult: 'same result' },
   evidence: { duplicateLink: 'duplicate', collectedAfterNow: 'after now' },
   incident: { confirmed: 'confirmed', pending: 'pending' },
-  decider: { registrant: 'registrant' },
   requestId: { unknown: 'unknown' },
 } as const;
 
@@ -128,25 +117,6 @@ export function judgementIncidentStatusRefusal(
     return MARKET_JUDGEMENT_INCIDENT_REFUSALS.status.notSettled;
   }
   return null;
-}
-
-/**
- * Why `adminId` may not confirm or dismiss an incident for being the paid judgement version's
- * registrant (`paidRegisteredBy`, `market_judgements.registered_by` at `markets.judgement_version`
- * — `AdminMarket.judgement.current.registeredBy`), or null when they may (144-4 "지급한 판정
- * 버전을 등록한 관리자는 그 사건의 검토와 보상 승인을 하지 못한다", as a 판정 이의's decision
- * refuses its version's registrant, `disputeDecisionRefusal`). The registrant of the incident is
- * the approval engine's (`requester`); a conflict is #143's. The service refuses with it
- * (`decider` 'registrant'); the admin screen turns both buttons off by it. Migration 0080 holds the
- * same rule on `approval_requests` and on the incident row.
- */
-export function judgementIncidentDecisionRefusal(
-  adminId: string,
-  paidRegisteredBy: string,
-): RefusalMessage<'decider'> | null {
-  return adminId === paidRegisteredBy
-    ? MARKET_JUDGEMENT_INCIDENT_REFUSALS.decider.registrant
-    : null;
 }
 
 // ---- bodies ---------------------------------------------------------------------------
@@ -193,8 +163,8 @@ export type ConfirmJudgementIncidentBody = z.infer<typeof confirmJudgementIncide
 
 /**
  * `POST /admin/markets/:id/judgement-incidents/:requestId/dismiss` (기각 — 144-3 "기각도 그
- * 검토자가 사유와 함께 한다"): a review decision as a confirmation is (144-4 names both), so the same
- * body and the same exclusions — the reason, the confirmation and the admin on screen.
+ * 검토자가 사유와 함께 한다"): a review decision as a confirmation is, so the same body — the reason,
+ * the confirmation and the admin on screen.
  */
 export const dismissJudgementIncidentBodySchema = z
   .object({
@@ -214,11 +184,12 @@ export type RetractJudgementIncidentBody = ExpectedAccountBody;
 
 // ---- records --------------------------------------------------------------------------
 /**
- * `approval_requests.payload` of an incident (frozen at the insert, migration 0021): the
- * registrant's conflict confirmation, the paid judgement version and its result as they were at
- * the registration, the corrected result and the evidence (the links trimmed, the instant ISO).
- * The description is the request's reason. Migration 0080 holds the confirmed incident row to its
- * `judgementVersion` and `correctedResult`. No `.meta`: no route answers it as is.
+ * `approval_requests.payload` of an incident (frozen at the insert by
+ * `approval_requests_keep_record`): the registrant's conflict confirmation, the paid judgement
+ * version and its result as they were at the registration, the corrected result and the evidence
+ * (the links trimmed, the instant ISO). The description is the request's reason.
+ * `market_judgement_incidents_check` holds the confirmed incident row to its `judgementVersion` and
+ * `correctedResult`. No `.meta`: no route answers it as is.
  */
 export const marketJudgementIncidentRequestPayloadSchema = z.object({
   noConflictConfirmed: z.literal(true),
@@ -283,8 +254,7 @@ const registrationFields = {
 
 /**
  * The incident waiting on a market (`AdminMarket.judgementIncident.pending`): the request, what it
- * says, who registered it and when. Neither its registrant nor the paid version's registrant may
- * decide it.
+ * says, who registered it and when.
  */
 export const marketJudgementIncidentPendingSchema = z
   .object({
@@ -338,14 +308,13 @@ export type MarketJudgementIncidentLogEntry = z.infer<typeof marketJudgementInci
 
 /**
  * `AdminMarket.judgementIncident`, in every status (#144, ADR-0165), read in the detail's
- * snapshot. The paid version's registrant, whom 144-4 excludes, is
- * `AdminMarket.judgement.current.registeredBy` (the paid version stays the current one).
+ * snapshot.
  */
 export const adminMarketJudgementIncidentSchema = z
   .object({
     /**
-     * Whether a registration is taken now: the status is RESOLVED, SETTLING or SETTLED (144-8), the
-     * market has a judgement version (not legacy), and no incident is confirmed (144-14) or waits.
+     * Whether a registration is taken now: the status is RESOLVED, SETTLING or SETTLED (144-8)
+     * and no incident is confirmed (144-14) or waits.
      */
     registrable: z.boolean(),
     /** Whether the status takes a confirmation now: SETTLED (144-13). */
@@ -382,6 +351,8 @@ export type MarketJudgementIncidentQueueKind =
  * compensation is asked on a SETTLED market alone), the paid result and the corrected one (a
  * compensation's from its confirmed incident), who asked and when, and — for a compensation — its
  * frozen list's length and total (null for an incident). Never an account of the list.
+ * `conflicted`: the admin reading the list has a conflict on the market, so may not confirm,
+ * dismiss or approve it (market-conflicts.ts).
  */
 export const adminMarketJudgementIncidentQueueItemSchema = z
   .object({
@@ -399,6 +370,7 @@ export const adminMarketJudgementIncidentQueueItemSchema = z
     accountCount: z.number().int().min(1).nullable(),
     /** A compensation request's total, Coin as a decimal string; null for an incident. */
     totalCoin: coinAmountSchema.nullable(),
+    conflicted: z.boolean(),
   })
   .meta({ id: 'AdminMarketJudgementIncidentQueueItem' });
 export type AdminMarketJudgementIncidentQueueItem = z.infer<

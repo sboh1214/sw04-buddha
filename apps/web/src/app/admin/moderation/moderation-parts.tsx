@@ -29,16 +29,15 @@ import type { Route } from 'next';
 import NextLink from 'next/link';
 import { usePathname } from 'next/navigation';
 import { type ReactNode, useId, useState } from 'react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import { type ModerationVariables, useModerate } from '@/hooks/use-admin-moderation';
 import { useOperatorId } from '@/hooks/use-operator';
 import { nicknameShown } from '@/lib/account-closure';
 import {
-  type AccountRestrictionRequest,
   type AdminModerationAction,
   type AdminReport,
-  type ModerationApproval,
   type ModerationUser,
   type WarningSubject,
 } from '@/lib/api';
@@ -47,28 +46,19 @@ import { formatKst } from '@/lib/datetime';
 import {
   ACCOUNT_RESTRICTION_REASON_OPTIONS,
   ACCOUNT_RESTRICTION_TERM_OPTIONS,
-  ADMIN_ACCOUNT_REQUESTS_PATH,
   ADMIN_LINK_FLAGS_PATH,
   ADMIN_MODERATION_ACTIONS_PATH,
   ADMIN_REPORTS_PATH,
-  APPROVAL_STATUS_PALETTE,
   REPORT_REASON_OPTIONS,
   REPORT_STATUS_PALETTE,
   RESTRICTION_TERM_OPTIONS,
-  accountRequestChangeLabel,
-  accountRequestMemoDraft,
-  accountRequestMootNotice,
-  accountRequestTargetText,
   accountRestrictionDraft,
   accountRestrictionReasonOf,
   actionReasonDraft,
   actionReasonText,
-  adminActionAnchor,
-  adminActionPath,
   adminRestrictionEndText,
   adminTargetPath,
   adminUserModerationPath,
-  approvalStatusLabel,
   cancelDialogBody,
   concernsOperator,
   dismissBatch,
@@ -86,8 +76,7 @@ import {
   reportReasonOf,
   reportStatusLabel,
   reportTargetTypeLabel,
-  requestDecisionLine,
-  requestStanding,
+  restrictionMemoDraft,
   restrictionStanding,
   restrictionTermLabel,
   restrictionTermOf,
@@ -102,23 +91,20 @@ import {
  * the operators' own reason (a cancellation, a dismissal, a restriction's early lift and its 감경
  * with the new end, #185). Times are Korean time without a mark (ADR-0061 #60-8, `formatKst`).
  *
- * 계정 제한 (#139, ADR-0085) goes through the same two: its request with the owner's eight reasons
- * and a required explanation (the action dialog's `reasons: 'account'`), the requests of its 감경,
- * early lift and cancellation, and the approval or rejection of each by another admin (the record
- * dialog, whose reason the approval request keeps — `approval`). The requests are listed by
- * `RequestRows`; an account restriction's row in `ActionRows` names who asked and who approved.
+ * 계정 제한 (#139) goes through the same two — the owner's eight reasons with a required explanation
+ * and the operators' memo in the first (`kind: 'account'`), its 감경, early lift and cancellation in
+ * the second — and each takes a last look before it is sent (`confirm`): it ends a member's waiting
+ * orders, or cannot be taken back.
  */
 
 /**
- * The area's row: the queue, the action log, #187's review list of repeated links, which joined
- * it when the community stack was put back together (ADR-0081 결과 5, ADR-0083 7-12), and the
- * account restriction requests (#139).
+ * The area's row: the queue, the action log and #187's review list of repeated links (ADR-0081 결과
+ * 5, ADR-0083 7-12).
  */
 const AREA_LINKS: readonly { href: string; label: string }[] = [
   { href: ADMIN_REPORTS_PATH, label: copy.adminReportQueue },
   { href: ADMIN_MODERATION_ACTIONS_PATH, label: copy.adminModerationActions },
   { href: ADMIN_LINK_FLAGS_PATH, label: copy.adminLinkFlags },
-  { href: ADMIN_ACCOUNT_REQUESTS_PATH, label: copy.adminAccountRequests },
 ];
 
 export function ModerationNav() {
@@ -178,7 +164,7 @@ export function UserName({ user, link = true }: { user: ModerationUser; link?: b
  * The '탈퇴' marker beside an account its member closed (#140, owner decision 2026-10-23 (2차) 5,
  * ADR-0086): the account stays on the operators' screens — the account list, the member's page —
  * named '탈퇴한 사용자' as every byline names it, and this says apart that it is closed. A closed
- * account is the only one with no nickname (profiles_closed_check, migration 0043).
+ * account is the only one with no nickname (profiles_closed_check).
  */
 export function ClosedBadge() {
   return (
@@ -189,7 +175,7 @@ export function ClosedBadge() {
 }
 
 /**
- * In place of 경고, 작성 제한 and 계정 제한 요청 for a member who closed the account (#140, owner
+ * In place of 경고, 작성 제한 and 계정 제한 for a member who closed the account (#140, owner
  * decision 2026-10-23 (2차) 1): the server takes no new action against a closed account
  * (MODERATION_NOT_ALLOWED `closed`, the same sentence when the page was read before the closure).
  * Hiding the item, dismissing reports and cancelling an earlier action stay where they are.
@@ -251,7 +237,10 @@ export function Line({
   );
 }
 
-/** That the page is about the operator themselves: someone else processes it (decision 4 #50). */
+/**
+ * That the page is about the operator themselves: they hide the item and dismiss its reports here,
+ * but warn, restrict and reset themselves nowhere.
+ */
 export function OwnNotice() {
   return (
     <Alert.Root status="info" data-testid="moderation-own">
@@ -368,33 +357,24 @@ export function ReportRows({ reports }: { reports: readonly AdminReport[] }) {
  * Actions, newest first: the type, the member (`showUser`), what it was about (a link to its
  * page), the reason the member reads, the operator and the time, what a profile action took away
  * (kept for operators, #37-10), how many reports it resolved, and its cancellation. 조치 취소 on one
- * that stands, unless it is about the operator (decision 4 #50) — the server refuses it either way.
+ * that stands — on the operator's own item a hiding's alone, as the server has it (`own`).
  * On an action taken on the admin reading it (`aboutViewer`) the operators who took and cancelled
  * it are withheld — the times alone, and a line that says so (owner decision 2026-10-21).
  *
- * A writing restriction (#185, ADR-0082) also shows its end as it stands now ('무기한' for none),
- * '진행 중' while it stands (`restrictionStanding`), and every change of its end — 감경 and 조기
- * 해제, the end before and after, the operators' reason, who and when (withheld as above). While it
- * stands, and unless it is about the operator, '조기 해제' and '감경' open their dialogs beside 조치
- * 취소. `onOpen` opens a dialog; without it the rows offer nothing.
- *
- * An account restriction (#139, ADR-0085) reads the same, and names who asked for each step and
- * who approved it (`ApprovalLines` — ADR-0085 7-1: the operator who asked is the action's, the
- * approval is another admin's, with their reason and time): its operator is '요청한 운영자', and
- * its approval, its cancellation's and each end change's follow. Its buttons ask: '조기 해제 요청',
- * '감경 요청' and '취소 요청' open the request dialogs — nothing changes until another admin approves
- * (ADR-0056 decision 1-7); the server refuses the writing restriction's direct routes for it.
+ * A writing or an account restriction (#185, #139) also shows its end as it stands now ('무기한' for
+ * none), '진행 중' while it stands (`restrictionStanding`), and every change of its end — 감경 and
+ * 조기 해제, the end before and after, the operators' reason, who and when (withheld as above) — and
+ * an account restriction the operators' memo. While it stands, and unless it is on the operator,
+ * '조기 해제' and '감경' open their dialogs beside 조치 취소. `onOpen` opens a dialog; without it the rows
+ * offer nothing.
  */
 export function ActionRows({
   actions,
   showUser = false,
-  anchors = false,
   onOpen,
 }: {
   actions: readonly AdminModerationAction[];
   showUser?: boolean;
-  /** Each row carries its element id (`adminActionAnchor`), where a request's link lands. */
-  anchors?: boolean;
   onOpen?: (spec: DialogSpec) => void;
 }) {
   const operatorId = useOperatorId();
@@ -411,7 +391,6 @@ export function ActionRows({
         const reason = actionReasonText(action.reason);
         const own = concernsOperator(action.user.id, operatorId);
         const restriction = isRestriction(action.type);
-        const account = isAccountRestriction(action.type);
         const standing = restrictionStanding(action);
         const viewer = action.aboutViewer;
         // A profile action whose item #184's retention deleted once the removed items' period had
@@ -425,7 +404,6 @@ export function ActionRows({
             borderWidth="1px"
             borderRadius="l2"
             p="3"
-            id={anchors ? adminActionAnchor(action.id) : undefined}
             data-testid={`moderation-action-${action.id}`}
           >
             <HStack justify="space-between" align="start" gap="2" flexWrap="wrap">
@@ -467,59 +445,30 @@ export function ActionRows({
                   </ChakraLink>
                 )}
               </HStack>
-              {onOpen !== undefined && own === false && (
-                <HStack gap="1.5" flexWrap="wrap">
-                  {standing && !account && (
-                    <>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => onOpen(liftDialog(action))}
-                        data-testid="moderation-action-lift"
-                      >
-                        {copy.adminModerationLift}
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => onOpen(shortenDialog(action))}
-                        data-testid="moderation-action-shorten"
-                      >
-                        {copy.adminModerationShorten}
-                      </Button>
-                    </>
-                  )}
-                  {standing && account && (
-                    <>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => onOpen(accountLiftDialog(action))}
-                        data-testid="moderation-action-lift-request"
-                      >
-                        {copy.adminModerationAccountLift}
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => onOpen(accountShortenDialog(action))}
-                        data-testid="moderation-action-shorten-request"
-                      >
-                        {copy.adminModerationAccountShorten}
-                      </Button>
-                    </>
-                  )}
-                  {isCancellable(action) &&
-                    (account ? (
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => onOpen(accountCancelDialog(action))}
-                        data-testid="moderation-action-cancel-request"
-                      >
-                        {copy.adminModerationAccountCancel}
-                      </Button>
-                    ) : (
+              {onOpen !== undefined &&
+                (own === false || (own === true && action.type === 'hide')) && (
+                  <HStack gap="1.5" flexWrap="wrap">
+                    {standing && (
+                      <>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => onOpen(liftDialog(action))}
+                          data-testid="moderation-action-lift"
+                        >
+                          {copy.adminModerationLift}
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => onOpen(shortenDialog(action))}
+                          data-testid="moderation-action-shorten"
+                        >
+                          {copy.adminModerationShorten}
+                        </Button>
+                      </>
+                    )}
+                    {isCancellable(action) && (
                       <Button
                         size="xs"
                         variant="outline"
@@ -528,9 +477,9 @@ export function ActionRows({
                       >
                         {copy.adminModerationCancel}
                       </Button>
-                    ))}
-                </HStack>
-              )}
+                    )}
+                  </HStack>
+                )}
             </HStack>
             <Line label={copy.moderationReason}>{reason.reason}</Line>
             {reason.note !== null && <Line label={copy.authoredHiddenNote}>{reason.note}</Line>}
@@ -539,28 +488,13 @@ export function ActionRows({
                 {copy.adminModerationWithheldAction}
               </Text>
             )}
-            <Line
-              label={
-                viewer
-                  ? copy.moderationTakenAt
-                  : account
-                    ? copy.adminModerationRequestedBy
-                    : copy.adminModerationCreatedBy
-              }
-            >
+            <Line label={viewer ? copy.moderationTakenAt : copy.adminModerationCreatedBy}>
               {operatorLineText(action.createdBy, action.createdAt, viewer)}
             </Line>
-            {action.approval !== null && (
-              <ApprovalLines
-                approval={action.approval}
-                aboutViewer={viewer}
-                labels={{
-                  by: copy.adminModerationApprovedBy,
-                  at: copy.adminModerationApprovedAt,
-                  reason: copy.adminModerationApprovalReason,
-                }}
-                testId="moderation-action-approval"
-              />
+            {action.memo !== null && (
+              <Line label={copy.adminModerationAccountMemoLabel} testId="moderation-action-memo">
+                {action.memo}
+              </Line>
             )}
             {(restriction || action.endsAt !== null) && (
               <Line label={copy.moderationEndsAt} testId="moderation-action-ends">
@@ -584,28 +518,10 @@ export function ActionRows({
                     </Text>
                     <Line label={copy.adminModerationEndChangeReason}>{change.reason}</Line>
                     <Line
-                      label={
-                        viewer
-                          ? copy.adminModerationChangedAt
-                          : change.approval !== null
-                            ? copy.adminModerationRequestedBy
-                            : copy.adminModerationChangedBy
-                      }
+                      label={viewer ? copy.adminModerationChangedAt : copy.adminModerationChangedBy}
                     >
                       {operatorLineText(change.createdBy, change.createdAt, viewer)}
                     </Line>
-                    {change.approval !== null && (
-                      <ApprovalLines
-                        approval={change.approval}
-                        aboutViewer={viewer}
-                        labels={{
-                          by: copy.adminModerationApprovedBy,
-                          at: copy.adminModerationApprovedAt,
-                          reason: copy.adminModerationApprovalReason,
-                        }}
-                        testId="moderation-end-change-approval"
-                      />
-                    )}
                   </Stack>
                 ))}
               </Stack>
@@ -641,291 +557,18 @@ export function ActionRows({
             )}
             {action.cancelledAt !== null && (
               <>
-                <Line
-                  label={
-                    viewer
-                      ? copy.moderationCancelledAt
-                      : account
-                        ? copy.adminModerationCancelRequestedBy
-                        : copy.adminModerationCancelledBy
-                  }
-                >
+                <Line label={viewer ? copy.moderationCancelledAt : copy.adminModerationCancelledBy}>
                   {operatorLineText(action.cancelledBy, action.cancelledAt, viewer)}
                 </Line>
                 {action.cancelReason !== null && (
                   <Line label={copy.adminModerationCancelReason}>{action.cancelReason}</Line>
                 )}
-                {action.cancelApproval !== null && (
-                  <ApprovalLines
-                    approval={action.cancelApproval}
-                    aboutViewer={viewer}
-                    labels={{
-                      by: copy.adminModerationCancelApprovedBy,
-                      at: copy.adminModerationCancelApprovedAt,
-                      reason: copy.adminModerationCancelApprovalReason,
-                    }}
-                    testId="moderation-action-cancel-approval"
-                  />
-                )}
               </>
             )}
           </Stack>
         );
       })}
     </Stack>
-  );
-}
-
-/**
- * Another admin's approval of an account restriction's step (#139, ADR-0056 decision 1-7): who
- * approved and when — the time alone for the admin the restriction is on (`aboutViewer`, owner
- * decision 2026-10-21) — and their reason, which operators alone read.
- */
-function ApprovalLines({
-  approval,
-  aboutViewer,
-  labels,
-  testId,
-}: {
-  approval: ModerationApproval;
-  aboutViewer: boolean;
-  labels: { by: string; at: string; reason: string };
-  testId: string;
-}) {
-  return (
-    <Stack gap="1" data-testid={testId}>
-      <Line label={aboutViewer ? labels.at : labels.by}>
-        {operatorLineText(approval.decidedBy, approval.decidedAt, aboutViewer)}
-      </Line>
-      <Line label={labels.reason}>{approval.reason}</Line>
-    </Stack>
-  );
-}
-
-/**
- * Account restriction requests (#139, ADR-0085): each with what it asks — a restriction (its
- * term, the reason and the explanation the member will read, what it is about) or a change of one
- * (a 감경's end, the reason for operators) — the member (`showUser`), who asked and when, and, once
- * decided, the decision with who, when and why. Withheld on one about the admin reading it
- * (`aboutViewer`): the asking and deciding admins, the times alone, and a line that says so.
- *
- * What the reader may do (`requestStanding`): decide — '승인' and '거절', or '거절' alone while the
- * request is moot (`moot`: the restriction outgrew it since — ADR-0085 7-3, the approval would be
- * refused — said by a notice that asks for the rejection, `accountRequestMootNotice`); on their
- * own request, which another admin decides (ADR-0056 decision 1-7, a line says so), '요청 철회'
- * while it waits (owner decision 2026-10-23); nothing on one about themselves (decision 4 #50
- * «다른 운영자만»). Neither of those two is asked to reject a moot one: the notice is the deciding
- * admin's. A retracted request says when (its asking admin is who retracted it). `onOpen` opens a
- * decision's or the retraction's dialog; without it the rows offer nothing.
- */
-export function RequestRows({
-  requests,
-  showUser = false,
-  onOpen,
-  empty,
-}: {
-  requests: readonly AccountRestrictionRequest[];
-  showUser?: boolean;
-  onOpen?: (spec: DialogSpec) => void;
-  empty: string;
-}) {
-  const operatorId = useOperatorId();
-  if (requests.length === 0) {
-    return (
-      <Text color="fg.muted" fontSize="sm" data-testid="account-requests-empty">
-        {empty}
-      </Text>
-    );
-  }
-  return (
-    <Stack as="ul" gap="2" listStyleType="none" data-testid="account-requests">
-      {requests.map((request) => {
-        const standing = requestStanding(request, operatorId);
-        const mootNotice = accountRequestMootNotice(request, standing);
-        const viewer = request.aboutViewer;
-        const decision = requestDecisionLine(request, viewer);
-        return (
-          <Stack
-            as="li"
-            key={request.id}
-            gap="1"
-            borderWidth="1px"
-            borderRadius="l2"
-            p="3"
-            data-testid={`account-request-${request.id}`}
-          >
-            <HStack justify="space-between" align="start" gap="2" flexWrap="wrap">
-              <HStack gap="2" flexWrap="wrap">
-                <Badge
-                  size="sm"
-                  variant="subtle"
-                  colorPalette="orange"
-                  data-testid="account-request-change"
-                >
-                  {accountRequestChangeLabel(request.change)}
-                </Badge>
-                <Badge
-                  size="sm"
-                  variant="subtle"
-                  colorPalette={APPROVAL_STATUS_PALETTE[request.status]}
-                  data-testid="account-request-status"
-                >
-                  {approvalStatusLabel(request.status)}
-                </Badge>
-                {showUser && <UserName user={request.user} />}
-                {request.apply?.subject != null && request.apply.subject.type !== 'profile' && (
-                  <ChakraLink asChild color="brand.fg" fontSize="sm">
-                    <NextLink href={adminTargetPath(request.apply.subject) as Route}>
-                      {reportTargetTypeLabel(request.apply.subject.type)}
-                    </NextLink>
-                  </ChakraLink>
-                )}
-              </HStack>
-              {onOpen !== undefined && standing === 'decide' && (
-                <HStack gap="1.5" flexWrap="wrap">
-                  {request.moot === null && (
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      colorPalette="no"
-                      onClick={() => onOpen(approveDialog(request))}
-                      data-testid="account-request-approve"
-                    >
-                      {copy.adminAccountRequestApprove}
-                    </Button>
-                  )}
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => onOpen(rejectDialog(request))}
-                    data-testid="account-request-reject"
-                  >
-                    {copy.adminAccountRequestReject}
-                  </Button>
-                </HStack>
-              )}
-              {onOpen !== undefined && standing === 'requester' && (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => onOpen(retractDialog(request))}
-                  data-testid="account-request-retract"
-                >
-                  {copy.adminAccountRequestRetract}
-                </Button>
-              )}
-            </HStack>
-            <RequestDetails request={request} />
-            {viewer && (
-              <Text fontSize="sm" color="fg.muted" data-testid="account-request-withheld">
-                {copy.adminAccountRequestAboutMe}
-              </Text>
-            )}
-            <Line
-              label={viewer ? copy.adminAccountRequestRequestedAt : copy.adminModerationRequestedBy}
-            >
-              {operatorLineText(request.requestedBy, request.requestedAt, viewer)}
-            </Line>
-            {standing === 'requester' && (
-              <Text fontSize="sm" color="fg.muted" data-testid="account-request-own">
-                {copy.adminAccountRequestOwn}
-              </Text>
-            )}
-            {mootNotice !== null && (
-              <Alert.Root status="warning" size="sm" data-testid="account-request-moot">
-                <Alert.Indicator />
-                <Alert.Content>
-                  <Alert.Description>{mootNotice}</Alert.Description>
-                </Alert.Content>
-              </Alert.Root>
-            )}
-            {decision !== null && (
-              <>
-                <Line
-                  label={decision.label}
-                  testId={
-                    request.closedByAccountClosure
-                      ? 'account-request-closed-by-closure'
-                      : 'account-request-decided'
-                  }
-                >
-                  {decision.text}
-                </Line>
-                {request.decisionReason !== null && (
-                  <Line label={copy.adminAccountRequestDecisionReason}>
-                    {request.decisionReason}
-                  </Line>
-                )}
-              </>
-            )}
-            {request.retractedAt !== null && (
-              <Line
-                label={copy.adminAccountRequestRetractedAt}
-                testId="account-request-retracted-at"
-              >
-                {formatKst(request.retractedAt)}
-              </Line>
-            )}
-          </Stack>
-        );
-      })}
-    </Stack>
-  );
-}
-
-/**
- * What a request asks for: an `apply`'s term, reason and the explanation the member will read —
- * which is its request's reason too (ADR-0085 7-5), so it is said once — and the operators' memo
- * when it has one (owner decision 2026-10-23: for the operators, never the member; withheld from
- * the admin it is about), or a change's: the restriction it changes as it stands now (when it
- * was given and its end now, linked to its row on the member's page, and its reason — a member can
- * have several, 7-12), a 감경's end asked for, and the reason (operators only).
- */
-function RequestDetails({ request }: { request: AccountRestrictionRequest }) {
-  if (request.apply !== null) {
-    const reason = actionReasonText(request.apply.reason);
-    return (
-      <>
-        <Line label={copy.adminModerationTerm} testId="account-request-term">
-          {restrictionTermLabel(request.apply.days)}
-        </Line>
-        <Line label={copy.moderationReason}>{reason.reason}</Line>
-        {reason.note !== null && <Line label={copy.adminModerationNoteLabel}>{reason.note}</Line>}
-        {request.apply.memo !== null && (
-          <Line label={copy.adminAccountRequestMemo} testId="account-request-memo">
-            {request.apply.memo}
-          </Line>
-        )}
-      </>
-    );
-  }
-  const target = request.target;
-  const targetReason = target === null ? null : actionReasonText(target.reason);
-  return (
-    <>
-      {target !== null && request.actionId !== null && (
-        <Line label={copy.adminAccountRequestTarget} testId="account-request-target">
-          <ChakraLink asChild color="brand.fg">
-            <NextLink href={adminActionPath(request.user.id, request.actionId) as Route}>
-              {accountRequestTargetText(target)}
-            </NextLink>
-          </ChakraLink>
-        </Line>
-      )}
-      {targetReason !== null && (
-        <Line label={copy.adminAccountRequestTargetReason} testId="account-request-target-reason">
-          {targetReason.note === null
-            ? targetReason.reason
-            : `${targetReason.reason} · ${targetReason.note}`}
-        </Line>
-      )}
-      {request.endsAt !== null && (
-        <Line label={copy.adminAccountRequestEndsAt} testId="account-request-ends">
-          {formatKst(request.endsAt)}
-        </Line>
-      )}
-      <Line label={copy.adminAccountRequestReason}>{request.requestReason}</Line>
-    </>
   );
 }
 
@@ -962,19 +605,27 @@ interface ActionSpecBase {
 }
 
 /**
+ * The last look before an account restriction's step is sent (`ConfirmDialog`): what it does, over
+ * what was typed read back. `details` says whom or what it is on.
+ */
+interface ConfirmSpec {
+  title: string;
+  body: string;
+  label: string;
+  details: ReactNode;
+}
+
+/**
  * The dialog an action waits in. `action`: the reason the member reads — a report reason and the
  * explanation (required with '기타') — and, for a warning or a writing restriction, what it is
  * about (`subjects`, under `subjectLabel`), and for a writing restriction its term (`term`: 1, 3, 7
- * or 30 days or 무기한, one required — #185). `account`: an account restriction's request (#139),
- * an action dialog that takes one of its own eight reasons and an explanation required whatever the
- * reason, and its term among ACCOUNT_RESTRICTION_TERM_OPTIONS. `record`: the operators' own reason,
- * never shown to the member — a cancellation, a dismissal, a restriction's early lift and its 감경,
- * which also takes the new end (`end`, Korean time, earlier than the end now and still to come) —
- * and an account restriction's requests and decisions, whose reason an approval request keeps
- * (`approval`: held to its length as well, `recordReasonDraft`). An account restriction's request
- * also takes the operators' memo (optional, never the member's — owner decision 2026-10-23).
- * `confirm`: nothing to type — the retraction of a request by the one who asked (owner decision
- * 2026-10-23: who and when are its record, no reason).
+ * or 30 days or 무기한, one required — #185). `account`: an account restriction (#139), an action
+ * dialog that takes one of its own eight reasons, an explanation required whatever the reason, its
+ * term among ACCOUNT_RESTRICTION_TERM_OPTIONS and the operators' memo (optional, never the member's
+ * — owner decision 2026-10-23). `record`: the operators' own reason, never shown to the member — a
+ * cancellation, a dismissal, a restriction's early lift and its 감경, which also takes the new end
+ * (`end`, Korean time, earlier than the end now and still to come). With `confirm` the form's
+ * button opens the last look, and only that sends.
  */
 export type DialogSpec =
   | (ActionSpecBase & {
@@ -983,19 +634,11 @@ export type DialogSpec =
     })
   | (ActionSpecBase & {
       kind: 'account';
+      confirm: ConfirmSpec;
       build: (
         input: ActionInput<AccountRestrictionReason> & { note: string; memo: string | null },
       ) => ModerationVariables;
     })
-  | {
-      kind: 'confirm';
-      title: string;
-      body: string;
-      success: string;
-      testId: string;
-      details?: ReactNode;
-      build: (input: { expectedAccountId: string }) => ModerationVariables;
-    }
   | {
       kind: 'record';
       title: string;
@@ -1005,8 +648,8 @@ export type DialogSpec =
       details?: ReactNode;
       /** A 감경's new end is asked, earlier than `currentEndsAt` (null: 무기한). */
       end?: { currentEndsAt: string | null };
-      /** The reason is an approval request's or its decision's (#139). */
-      approval?: boolean;
+      /** An account restriction's step takes a last look; every other is sent from the form. */
+      confirm?: ConfirmSpec;
       build: (input: {
         reason: string;
         /** The new end a 감경 asked for (ISO); null for a dialog that asks none. */
@@ -1019,24 +662,25 @@ export type DialogSpec =
  * One action's dialog, pinned while the request runs. Its rules are said under the fields once a
  * send was tried; a refusal under the field it is about or in the dialog, which stays
  * (`moderationFailure`) — the hook re-reads the area either way, so the page under it shows what
- * is so. Sent, it closes with a toast. Every action names the admin on screen (`expectedAccountId`,
- * `useOperatorId` — the `Me` the page is drawn from, never the session's, ADR-0091), and nothing is
- * sent while that admin is unknown; each page holds its dialog for the admin it was opened by
- * (`useHeldForOperator`), so one opened on A's page is gone before it could name B. The refusal as
- * another account's closes it with a toast (`moderationFailure`'s `toast`): the page would drop
- * it, and an alert in it, once the session names the operator really signed in.
+ * is so. A refusal met at the last look (`confirm`) closes it and is said in the form, which kept
+ * what was typed. Sent, it closes with a toast. Every action names the admin on screen
+ * (`expectedAccountId`, `useOperatorId` — the `Me` the page is drawn from, never the session's,
+ * ADR-0091), and nothing is sent while that admin is unknown; each page holds its dialog for the
+ * admin it was opened by (`useHeldForOperator`), so one opened on A's page is gone before it could
+ * name B. The refusal as another account's closes it with a toast (`moderationFailure`'s `toast`):
+ * the page would drop it, and an alert in it, once the session names the operator really signed in.
  */
 export function ModerationDialog({ spec, onClose }: { spec: DialogSpec; onClose: () => void }) {
   const id = useId();
   const moderate = useModerate();
   const operatorId = useOperatorId();
-  // The spec as an action's (a reason the member reads) or as a record's, or neither (`confirm`).
-  const actionSpec = spec.kind === 'action' || spec.kind === 'account' ? spec : undefined;
-  const recordSpec = spec.kind === 'record' ? spec : undefined;
+  // The spec as an action's (a reason the member reads), when it is not a record's.
+  const actionSpec = spec.kind === 'record' ? undefined : spec;
+  const confirmSpec = spec.kind === 'action' ? undefined : spec.confirm;
   // The reason's `<select>` as picked ('' for none), read by the dialog's reasons when sent.
   const [reasonValue, setReasonValue] = useState('');
   const [text, setText] = useState('');
-  // An account restriction request's memo for the operators (optional, never the member's).
+  // An account restriction's memo for the operators (optional, never the member's).
   const [memoText, setMemoText] = useState('');
   const [subjectValue, setSubjectValue] = useState(actionSpec?.subjects?.[0]?.value ?? '');
   // A restriction's term: none picked until the operator picks one (no default term).
@@ -1050,6 +694,11 @@ export function ModerationDialog({ spec, onClose }: { spec: DialogSpec; onClose:
     message: string;
   } | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  // What the last look sends, and reads back, while it is open (`confirm`).
+  const [asking, setAsking] = useState<{
+    variables: ModerationVariables;
+    lines: readonly { label: string; value: string }[];
+  } | null>(null);
   const pending = moderate.isPending;
   const account = spec.kind === 'account';
   const reasonOptions = account ? ACCOUNT_RESTRICTION_REASON_OPTIONS : REPORT_REASON_OPTIONS;
@@ -1060,8 +709,8 @@ export function ModerationDialog({ spec, onClose }: { spec: DialogSpec; onClose:
     note: text,
   });
   const action = account ? accountDraft : reportDraft;
-  const memo = accountRequestMemoDraft(memoText);
-  const record = recordReasonDraft(text, recordSpec?.approval === true);
+  const memo = restrictionMemoDraft(memoText);
+  const record = recordReasonDraft(text);
   const term = restrictionTermOf(termValue, termOptions);
   const reasonError = actionSpec !== undefined && tried ? action.reasonError : null;
   const termError =
@@ -1071,17 +720,31 @@ export function ModerationDialog({ spec, onClose }: { spec: DialogSpec; onClose:
   const textError =
     (fieldError !== null && fieldError.field !== 'endsAt' && fieldError.field !== 'memo'
       ? fieldError.message
-      : null) ??
-    (tried
-      ? recordSpec !== undefined
-        ? record.error
-        : actionSpec !== undefined
-          ? action.noteError
-          : null
-      : null);
+      : null) ?? (tried ? (spec.kind === 'record' ? record.error : action.noteError) : null);
   const endFieldError = fieldError?.field === 'endsAt' ? fieldError.message : endError;
   const memoError =
     fieldError?.field === 'memo' ? fieldError.message : tried && account ? memo.error : null;
+
+  const send = (variables: ModerationVariables) => {
+    void moderate
+      .mutateAsync(variables)
+      .then(() => {
+        toaster.create({ type: 'success', title: spec.success });
+        onClose();
+      })
+      .catch((error: unknown) => {
+        setAsking(null);
+        const failure = moderationFailure(error);
+        if (failure.kind === 'field') setFieldError(failure);
+        else if (failure.kind === 'alert') setRefusal(failure.message);
+        else {
+          // Another account's cookie: the page drops this dialog once the session names the
+          // operator really signed in, so the refusal is a toast that outlives it.
+          toaster.create({ type: 'error', title: failure.message });
+          onClose();
+        }
+      });
+  };
 
   const submit = () => {
     setTried(true);
@@ -1090,9 +753,9 @@ export function ModerationDialog({ spec, onClose }: { spec: DialogSpec; onClose:
     setEndError(null);
     if (operatorId === undefined) return;
     let variables: ModerationVariables;
-    if (spec.kind === 'confirm') {
-      variables = spec.build({ expectedAccountId: operatorId });
-    } else if (spec.kind !== 'record') {
+    // What was typed, for the last look.
+    const lines: { label: string; value: string }[] = [];
+    if (spec.kind !== 'record') {
       if (action.reasonError !== null || action.noteError !== null) return;
       if (spec.term === true && term === undefined) return;
       const subject =
@@ -1108,6 +771,14 @@ export function ModerationDialog({ spec, onClose }: { spec: DialogSpec; onClose:
           days,
           expectedAccountId: operatorId,
         });
+        lines.push(
+          { label: copy.adminModerationTerm, value: restrictionTermLabel(days) },
+          {
+            label: copy.adminModerationReasonLabel,
+            value: reportReasonLabel(accountDraft.reason),
+          },
+          { label: copy.adminModerationNoteLabel, value: accountDraft.note },
+        );
       } else {
         if (reportDraft.reason === null) return;
         variables = spec.build({
@@ -1130,101 +801,63 @@ export function ModerationDialog({ spec, onClose }: { spec: DialogSpec; onClose:
       }
       if (record.error !== null) return;
       variables = spec.build({ reason: record.reason, endsAt, expectedAccountId: operatorId });
+      if (endsAt !== null) {
+        lines.push({ label: copy.adminModerationShortenEndLabel, value: formatKst(endsAt) });
+      }
+      lines.push({ label: copy.adminModerationRecordLabel, value: record.reason });
     }
-    void moderate
-      .mutateAsync(variables)
-      .then(() => {
-        toaster.create({ type: 'success', title: spec.success });
-        onClose();
-      })
-      .catch((error: unknown) => {
-        const failure = moderationFailure(error);
-        if (failure.kind === 'field') setFieldError(failure);
-        else if (failure.kind === 'alert') setRefusal(failure.message);
-        else {
-          // Another account's cookie: the page drops this dialog once the session names the
-          // operator really signed in, so the refusal is a toast that outlives it.
-          toaster.create({ type: 'error', title: failure.message });
-          onClose();
-        }
-      });
+    if (confirmSpec !== undefined) setAsking({ variables, lines });
+    else send(variables);
   };
 
   return (
-    <Dialog.Root
-      open
-      onOpenChange={(details) => {
-        if (!details.open && !pending) onClose();
-      }}
-      lazyMount
-      unmountOnExit
-      closeOnInteractOutside={!pending}
-      closeOnEscape={!pending}
-    >
-      <Portal>
-        <Dialog.Backdrop />
-        <Dialog.Positioner>
-          <Dialog.Content data-testid={spec.testId}>
-            <form
-              noValidate
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!pending) submit();
-              }}
-            >
-              <Dialog.Header>
-                <Dialog.Title>{spec.title}</Dialog.Title>
-              </Dialog.Header>
-              <Dialog.Body>
-                <Stack gap="4">
-                  <Dialog.Description color="fg">{spec.body}</Dialog.Description>
-                  {(spec.kind === 'record' || spec.kind === 'confirm') && spec.details}
-                  {actionSpec?.subjects !== undefined && (
-                    <RadioGroup.Root
-                      name={`${id}-subject`}
-                      value={subjectValue}
-                      onValueChange={(details) => setSubjectValue(details.value ?? '')}
-                      disabled={pending}
-                      colorPalette="brand"
-                      size="sm"
-                    >
-                      <RadioGroup.Label fontWeight="medium" mb="1">
-                        {actionSpec.subjectLabel ?? copy.adminModerationWarnSubject}
-                      </RadioGroup.Label>
-                      <HStack gap="4" flexWrap="wrap">
-                        {actionSpec.subjects.map((option) => (
-                          <RadioGroup.Item
-                            key={option.value}
-                            value={option.value}
-                            data-testid={`moderation-subject-${option.value}`}
-                          >
-                            <RadioGroup.ItemHiddenInput />
-                            <RadioGroup.ItemIndicator />
-                            <RadioGroup.ItemText>{option.label}</RadioGroup.ItemText>
-                          </RadioGroup.Item>
-                        ))}
-                      </HStack>
-                    </RadioGroup.Root>
-                  )}
-                  {actionSpec?.term === true && (
-                    <Field.Root invalid={termError !== null} required>
+    <>
+      <Dialog.Root
+        open
+        onOpenChange={(details) => {
+          if (!details.open && !pending) onClose();
+        }}
+        lazyMount
+        unmountOnExit
+        closeOnInteractOutside={!pending}
+        closeOnEscape={!pending}
+      >
+        <Portal>
+          <Dialog.Backdrop />
+          <Dialog.Positioner>
+            <Dialog.Content data-testid={spec.testId}>
+              <form
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!pending) submit();
+                }}
+              >
+                <Dialog.Header>
+                  <Dialog.Title>{spec.title}</Dialog.Title>
+                </Dialog.Header>
+                <Dialog.Body>
+                  <Stack gap="4">
+                    <Dialog.Description color="fg">{spec.body}</Dialog.Description>
+                    {spec.kind === 'record' && spec.details}
+                    {actionSpec?.subjects !== undefined && (
                       <RadioGroup.Root
-                        name={`${id}-term`}
-                        value={termValue}
-                        onValueChange={(details) => setTermValue(details.value ?? '')}
+                        name={`${id}-subject`}
+                        value={subjectValue}
+                        onValueChange={(details) => setSubjectValue(details.value ?? '')}
                         disabled={pending}
                         colorPalette="brand"
                         size="sm"
                       >
                         <RadioGroup.Label fontWeight="medium" mb="1">
-                          {copy.adminModerationTerm}
+                          {actionSpec.subjectLabel ?? copy.adminModerationWarnSubject}
                         </RadioGroup.Label>
                         <HStack gap="4" flexWrap="wrap">
-                          {termOptions.map((option) => (
+                          {actionSpec.subjects.map((option) => (
                             <RadioGroup.Item
                               key={option.value}
                               value={option.value}
-                              data-testid={`moderation-term-${option.value}`}
+                              data-testid={`moderation-subject-${option.value}`}
                             >
                               <RadioGroup.ItemHiddenInput />
                               <RadioGroup.ItemIndicator />
@@ -1233,56 +866,83 @@ export function ModerationDialog({ spec, onClose }: { spec: DialogSpec; onClose:
                           ))}
                         </HStack>
                       </RadioGroup.Root>
-                      <Field.ErrorText data-testid="moderation-term-error">
-                        {termError}
-                      </Field.ErrorText>
-                    </Field.Root>
-                  )}
-                  {spec.kind === 'record' && spec.end !== undefined && (
-                    <Field.Root invalid={endFieldError !== null} required>
-                      <Field.Label>{copy.adminModerationShortenEndLabel}</Field.Label>
-                      <Input
-                        type="datetime-local"
-                        size="sm"
-                        value={endLocal}
-                        onChange={(event) => {
-                          setEndLocal(event.target.value);
-                          setEndError(null);
-                          setFieldError(null);
-                        }}
-                        disabled={pending}
-                        data-testid="moderation-end"
-                      />
-                      <Field.HelperText>
-                        {`${copy.moderationEndsAt} ${adminRestrictionEndText(spec.end.currentEndsAt)}`}
-                      </Field.HelperText>
-                      <Field.ErrorText data-testid="moderation-end-error">
-                        {endFieldError}
-                      </Field.ErrorText>
-                    </Field.Root>
-                  )}
-                  {actionSpec !== undefined && (
-                    <Field.Root invalid={reasonError !== null} required>
-                      <Field.Label>{copy.adminModerationReasonLabel}</Field.Label>
-                      <NativeSelect.Root size="sm" disabled={pending}>
-                        <NativeSelect.Field
-                          value={reasonValue}
-                          onChange={(event) => setReasonValue(event.target.value)}
-                          data-testid="moderation-reason"
+                    )}
+                    {actionSpec?.term === true && (
+                      <Field.Root invalid={termError !== null} required>
+                        <RadioGroup.Root
+                          name={`${id}-term`}
+                          value={termValue}
+                          onValueChange={(details) => setTermValue(details.value ?? '')}
+                          disabled={pending}
+                          colorPalette="brand"
+                          size="sm"
                         >
-                          <option value="">{copy.adminModerationReasonPlaceholder}</option>
-                          {reasonOptions.map((option) => (
-                            <option key={option.code} value={option.code}>
-                              {option.label}
-                            </option>
-                          ))}
-                        </NativeSelect.Field>
-                        <NativeSelect.Indicator />
-                      </NativeSelect.Root>
-                      <Field.ErrorText>{reasonError}</Field.ErrorText>
-                    </Field.Root>
-                  )}
-                  {spec.kind !== 'confirm' && (
+                          <RadioGroup.Label fontWeight="medium" mb="1">
+                            {copy.adminModerationTerm}
+                          </RadioGroup.Label>
+                          <HStack gap="4" flexWrap="wrap">
+                            {termOptions.map((option) => (
+                              <RadioGroup.Item
+                                key={option.value}
+                                value={option.value}
+                                data-testid={`moderation-term-${option.value}`}
+                              >
+                                <RadioGroup.ItemHiddenInput />
+                                <RadioGroup.ItemIndicator />
+                                <RadioGroup.ItemText>{option.label}</RadioGroup.ItemText>
+                              </RadioGroup.Item>
+                            ))}
+                          </HStack>
+                        </RadioGroup.Root>
+                        <Field.ErrorText data-testid="moderation-term-error">
+                          {termError}
+                        </Field.ErrorText>
+                      </Field.Root>
+                    )}
+                    {spec.kind === 'record' && spec.end !== undefined && (
+                      <Field.Root invalid={endFieldError !== null} required>
+                        <Field.Label>{copy.adminModerationShortenEndLabel}</Field.Label>
+                        <Input
+                          type="datetime-local"
+                          size="sm"
+                          value={endLocal}
+                          onChange={(event) => {
+                            setEndLocal(event.target.value);
+                            setEndError(null);
+                            setFieldError(null);
+                          }}
+                          disabled={pending}
+                          data-testid="moderation-end"
+                        />
+                        <Field.HelperText>
+                          {`${copy.moderationEndsAt} ${adminRestrictionEndText(spec.end.currentEndsAt)}`}
+                        </Field.HelperText>
+                        <Field.ErrorText data-testid="moderation-end-error">
+                          {endFieldError}
+                        </Field.ErrorText>
+                      </Field.Root>
+                    )}
+                    {actionSpec !== undefined && (
+                      <Field.Root invalid={reasonError !== null} required>
+                        <Field.Label>{copy.adminModerationReasonLabel}</Field.Label>
+                        <NativeSelect.Root size="sm" disabled={pending}>
+                          <NativeSelect.Field
+                            value={reasonValue}
+                            onChange={(event) => setReasonValue(event.target.value)}
+                            data-testid="moderation-reason"
+                          >
+                            <option value="">{copy.adminModerationReasonPlaceholder}</option>
+                            {reasonOptions.map((option) => (
+                              <option key={option.code} value={option.code}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </NativeSelect.Field>
+                          <NativeSelect.Indicator />
+                        </NativeSelect.Root>
+                        <Field.ErrorText>{reasonError}</Field.ErrorText>
+                      </Field.Root>
+                    )}
                     <Field.Root
                       invalid={textError !== null}
                       required={spec.kind === 'record' || account}
@@ -1320,64 +980,121 @@ export function ModerationDialog({ spec, onClose }: { spec: DialogSpec; onClose:
                         {textError}
                       </Field.ErrorText>
                     </Field.Root>
-                  )}
-                  {account && (
-                    <Field.Root invalid={memoError !== null}>
-                      <Field.Label>{copy.adminModerationAccountMemoLabel}</Field.Label>
-                      <Textarea
-                        value={memoText}
-                        onChange={(event) => {
-                          setMemoText(event.target.value);
-                          setFieldError(null);
-                        }}
-                        rows={2}
-                        maxLength={MODERATION_REASON_MAX_LENGTH * 2}
-                        disabled={pending}
-                        data-testid="moderation-memo"
-                      />
-                      <Field.HelperText>{copy.adminModerationAccountMemoHint}</Field.HelperText>
-                      <Field.ErrorText data-testid="moderation-memo-error">
-                        {memoError}
-                      </Field.ErrorText>
-                    </Field.Root>
-                  )}
-                  {refusal !== null && (
-                    <Alert.Root status="error" role="alert" data-testid="moderation-error">
-                      <Alert.Indicator />
-                      <Alert.Content>
-                        <Alert.Description>{refusal}</Alert.Description>
-                      </Alert.Content>
-                    </Alert.Root>
-                  )}
-                </Stack>
-              </Dialog.Body>
-              <Dialog.Footer>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={pending}
-                  onClick={onClose}
-                  data-testid="moderation-cancel"
-                >
-                  {copy.cancel}
-                </Button>
-                <Button
-                  type="submit"
-                  size="sm"
-                  colorPalette="no"
-                  loading={pending}
-                  disabled={operatorId === undefined}
-                  data-testid="moderation-submit"
-                >
-                  {copy.adminModerationSubmit}
-                </Button>
-              </Dialog.Footer>
-            </form>
-          </Dialog.Content>
-        </Dialog.Positioner>
-      </Portal>
-    </Dialog.Root>
+                    {account && (
+                      <Field.Root invalid={memoError !== null}>
+                        <Field.Label>{copy.adminModerationAccountMemoLabel}</Field.Label>
+                        <Textarea
+                          value={memoText}
+                          onChange={(event) => {
+                            setMemoText(event.target.value);
+                            setFieldError(null);
+                          }}
+                          rows={2}
+                          maxLength={MODERATION_REASON_MAX_LENGTH * 2}
+                          disabled={pending}
+                          data-testid="moderation-memo"
+                        />
+                        <Field.HelperText>{copy.adminModerationAccountMemoHint}</Field.HelperText>
+                        <Field.ErrorText data-testid="moderation-memo-error">
+                          {memoError}
+                        </Field.ErrorText>
+                      </Field.Root>
+                    )}
+                    {refusal !== null && (
+                      <Alert.Root status="error" role="alert" data-testid="moderation-error">
+                        <Alert.Indicator />
+                        <Alert.Content>
+                          <Alert.Description>{refusal}</Alert.Description>
+                        </Alert.Content>
+                      </Alert.Root>
+                    )}
+                  </Stack>
+                </Dialog.Body>
+                <Dialog.Footer>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={pending}
+                    onClick={onClose}
+                    data-testid="moderation-cancel"
+                  >
+                    {copy.cancel}
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    colorPalette="no"
+                    loading={pending}
+                    disabled={operatorId === undefined}
+                    data-testid="moderation-submit"
+                  >
+                    {copy.adminModerationSubmit}
+                  </Button>
+                </Dialog.Footer>
+              </form>
+            </Dialog.Content>
+          </Dialog.Positioner>
+        </Portal>
+      </Dialog.Root>
+      {confirmSpec !== undefined && asking !== null && (
+        <ConfirmDialog
+          testId={`${spec.testId}-last`}
+          open
+          onClose={() => setAsking(null)}
+          title={confirmSpec.title}
+          confirmLabel={confirmSpec.label}
+          loading={pending}
+          onConfirm={() => {
+            if (!pending) send(asking.variables);
+          }}
+          dismissLabel={copy.adminModerationConfirmBack}
+          initialFocus="dismiss"
+        >
+          <Stack gap="3">
+            <Text>{confirmSpec.body}</Text>
+            {confirmSpec.details}
+            <Stack gap="1">
+              {asking.lines.map((line) => (
+                <Line key={line.label} label={line.label}>
+                  {line.value}
+                </Line>
+              ))}
+            </Stack>
+          </Stack>
+        </ConfirmDialog>
+      )}
+    </>
   );
+}
+
+/** The restriction a dialog changes, above its fields: type, member, time and end. */
+function RestrictionSummary({ action }: { action: AdminModerationAction }) {
+  return (
+    <Text fontSize="sm" fontWeight="medium">
+      {moderationActionLabel(action.type)} · {nicknameShown(action.user.nickname)} ·{' '}
+      {formatKst(action.createdAt)} · {copy.moderationEndsAt}{' '}
+      {adminRestrictionEndText(action.endsAt)}
+    </Text>
+  );
+}
+
+/**
+ * The last look of a standing or an ended account restriction's change: it cannot be taken back.
+ */
+function accountChangeConfirm(
+  action: AdminModerationAction,
+  title: string,
+  label: string,
+): { confirm?: ConfirmSpec } {
+  if (!isAccountRestriction(action.type)) return {};
+  return {
+    confirm: {
+      title,
+      body: copy.adminModerationAccountChangeConfirmBody,
+      label,
+      details: <RestrictionSummary action={action} />,
+    },
+  };
 }
 
 /** The cancellation of `action`, with the operators' reason. */
@@ -1388,11 +1105,18 @@ export function cancelDialog(action: AdminModerationAction): DialogSpec {
     body: cancelDialogBody(action),
     success: copy.adminModerationCancelDone,
     testId: 'moderation-cancel-dialog',
-    details: (
+    details: isAccountRestriction(action.type) ? (
+      <RestrictionSummary action={action} />
+    ) : (
       <Text fontSize="sm" fontWeight="medium">
         {moderationActionLabel(action.type)} · {nicknameShown(action.user.nickname)} ·{' '}
         {formatKst(action.createdAt)}
       </Text>
+    ),
+    ...accountChangeConfirm(
+      action,
+      copy.adminModerationAccountCancelConfirmTitle,
+      copy.adminModerationCancel,
     ),
     build: ({ reason, expectedAccountId }) => ({
       kind: 'cancel',
@@ -1400,17 +1124,6 @@ export function cancelDialog(action: AdminModerationAction): DialogSpec {
       body: { reason, expectedAccountId },
     }),
   };
-}
-
-/** The action a lift or a 감경 is about, above its dialog's fields: type, member, time and end. */
-function RestrictionSummary({ action }: { action: AdminModerationAction }) {
-  return (
-    <Text fontSize="sm" fontWeight="medium">
-      {moderationActionLabel(action.type)} · {nicknameShown(action.user.nickname)} ·{' '}
-      {formatKst(action.createdAt)} · {copy.moderationEndsAt}{' '}
-      {adminRestrictionEndText(action.endsAt)}
-    </Text>
-  );
 }
 
 /**
@@ -1441,13 +1154,19 @@ export function restrictDialog(
 
 /** A standing restriction's early lift (조기 해제, #45-12), with the operators' reason. */
 export function liftDialog(action: AdminModerationAction): DialogSpec {
+  const account = isAccountRestriction(action.type);
   return {
     kind: 'record',
-    title: copy.adminModerationLiftTitle,
-    body: copy.adminModerationLiftBody,
-    success: copy.adminModerationLifted,
+    title: account ? copy.adminModerationAccountLiftTitle : copy.adminModerationLiftTitle,
+    body: account ? copy.adminModerationAccountLiftBody : copy.adminModerationLiftBody,
+    success: account ? copy.adminModerationAccountLifted : copy.adminModerationLifted,
     testId: 'moderation-lift-dialog',
     details: <RestrictionSummary action={action} />,
+    ...accountChangeConfirm(
+      action,
+      copy.adminModerationAccountLiftConfirmTitle,
+      copy.adminModerationLift,
+    ),
     build: ({ reason, expectedAccountId }) => ({
       kind: 'lift',
       actionId: action.id,
@@ -1461,14 +1180,20 @@ export function liftDialog(action: AdminModerationAction): DialogSpec {
  * new end in Korean time and the operators' reason.
  */
 export function shortenDialog(action: AdminModerationAction): DialogSpec {
+  const account = isAccountRestriction(action.type);
   return {
     kind: 'record',
-    title: copy.adminModerationShortenTitle,
+    title: account ? copy.adminModerationAccountShortenTitle : copy.adminModerationShortenTitle,
     body: copy.adminModerationShortenBody,
     success: copy.adminModerationShortened,
     testId: 'moderation-shorten-dialog',
     details: <RestrictionSummary action={action} />,
     end: { currentEndsAt: action.endsAt },
+    ...accountChangeConfirm(
+      action,
+      copy.adminModerationAccountShortenConfirmTitle,
+      copy.adminModerationShorten,
+    ),
     build: ({ reason, endsAt, expectedAccountId }) => ({
       kind: 'shorten',
       actionId: action.id,
@@ -1479,13 +1204,11 @@ export function shortenDialog(action: AdminModerationAction): DialogSpec {
 }
 
 /**
- * A request to restrict `user`'s account (계정 제한, #139, ADR-0085): one of the owner's eight
- * reasons and the explanation the member will read — required whatever the reason (ADR-0069
- * decision 1 #57-12), the request's reason to the approving admin as well (7-5) — its term (1, 3, 7
- * or 30 days or 무기한, none picked until the operator picks one, 7-2) and what it is about
- * (`subjects`, a warning's choices: the item's pending reports are resolved once it is approved,
- * 7-7), and the operators' memo (optional, for the operators and never the member's — owner
- * decision 2026-10-23). Nothing is in force until another admin approves it.
+ * An account restriction on `user` (계정 제한, #139): one of the owner's eight reasons and the
+ * explanation the member will read — required whatever the reason (ADR-0069 decision 1 #57-12) —
+ * its term (1, 3, 7 or 30 days or 무기한, none picked until the operator picks one), what it is
+ * about (`subjects`, a warning's choices: the item's pending reports are resolved by it) and the
+ * operators' memo (optional, never the member's — owner decision 2026-10-23). In force at once.
  */
 export function accountRestrictDialog(
   user: ModerationUser,
@@ -1495,159 +1218,25 @@ export function accountRestrictDialog(
     kind: 'account',
     title: copy.adminModerationAccountRestrictTitle,
     body: copy.adminModerationAccountRestrictBody,
-    success: copy.adminModerationAccountRequested,
+    success: copy.adminModerationAccountRestricted,
     testId: 'moderation-account-restrict-dialog',
     subjects,
     subjectLabel: copy.adminModerationRestrictSubject,
     term: true,
+    confirm: {
+      title: copy.adminModerationAccountRestrictConfirmTitle,
+      body: copy.adminModerationAccountRestrictConfirmBody,
+      label: copy.adminModerationAccountRestrict,
+      details: (
+        <Text fontSize="sm" fontWeight="medium">
+          {nicknameShown(user.nickname)}
+        </Text>
+      ),
+    },
     build: ({ reason, note, memo, subject, days, expectedAccountId }) => ({
       kind: 'account-restrict',
       userId: user.id,
       body: { reason, note, memo, subject, days, expectedAccountId },
-    }),
-  };
-}
-
-/** A request to lift a standing account restriction early, with the operators' reason (#139). */
-export function accountLiftDialog(action: AdminModerationAction): DialogSpec {
-  return {
-    kind: 'record',
-    approval: true,
-    title: copy.adminModerationAccountLiftTitle,
-    body: copy.adminModerationAccountLiftBody,
-    success: copy.adminModerationAccountLiftRequested,
-    testId: 'moderation-account-lift-dialog',
-    details: <RestrictionSummary action={action} />,
-    build: ({ reason, expectedAccountId }) => ({
-      kind: 'account-lift',
-      actionId: action.id,
-      body: { reason, expectedAccountId },
-    }),
-  };
-}
-
-/**
- * A request to bring a standing account restriction's end forward (감경, #45-14 «계정 제한이면 다른
- * 운영자의 승인»): the new end in Korean time and the operators' reason. Checked as a writing
- * restriction's 감경 is when sent, and again when it is approved — the end may have passed by then
- * (the request's `moot`).
- */
-export function accountShortenDialog(action: AdminModerationAction): DialogSpec {
-  return {
-    kind: 'record',
-    approval: true,
-    title: copy.adminModerationAccountShortenTitle,
-    body: copy.adminModerationAccountShortenBody,
-    success: copy.adminModerationAccountShortenRequested,
-    testId: 'moderation-account-shorten-dialog',
-    details: <RestrictionSummary action={action} />,
-    end: { currentEndsAt: action.endsAt },
-    build: ({ reason, endsAt, expectedAccountId }) => ({
-      kind: 'account-shorten',
-      actionId: action.id,
-      // The dialog sends nothing until the end reads (`shortenEndDraft`).
-      body: { endsAt: endsAt ?? '', reason, expectedAccountId },
-    }),
-  };
-}
-
-/**
- * A request to cancel an account restriction (#50's 조치 취소, which for it needs another admin's
- * approval too — one ended already included, ADR-0085 7-4), with the operators' reason.
- */
-export function accountCancelDialog(action: AdminModerationAction): DialogSpec {
-  return {
-    kind: 'record',
-    approval: true,
-    title: copy.adminModerationAccountCancelTitle,
-    body: cancelDialogBody(action),
-    success: copy.adminModerationAccountCancelRequested,
-    testId: 'moderation-account-cancel-dialog',
-    details: <RestrictionSummary action={action} />,
-    build: ({ reason, expectedAccountId }) => ({
-      kind: 'account-cancel',
-      actionId: action.id,
-      body: { reason, expectedAccountId },
-    }),
-  };
-}
-
-/** The request a decision is about, above its dialog's reason: what it asks, and for whom. */
-function RequestSummary({ request }: { request: AccountRestrictionRequest }) {
-  return (
-    <Stack gap="1">
-      <Text fontSize="sm" fontWeight="medium">
-        {accountRequestChangeLabel(request.change)} · {nicknameShown(request.user.nickname)} ·{' '}
-        {formatKst(request.requestedAt)}
-      </Text>
-      <RequestDetails request={request} />
-    </Stack>
-  );
-}
-
-/**
- * The approval of `request` by an admin who neither asked for it nor is the member (ADR-0056
- * decision 1-7), with their reason: what it asks is done at once — an `apply` from now, its term
- * counted from now (ADR-0085 7-1).
- */
-export function approveDialog(request: AccountRestrictionRequest): DialogSpec {
-  return {
-    kind: 'record',
-    approval: true,
-    title: copy.adminAccountRequestApproveTitle,
-    body:
-      request.change === 'apply'
-        ? copy.adminAccountRequestApproveApplyBody
-        : copy.adminAccountRequestApproveBody,
-    success: copy.adminAccountRequestApproved,
-    testId: 'account-request-approve-dialog',
-    details: <RequestSummary request={request} />,
-    build: ({ reason, expectedAccountId }) => ({
-      kind: 'approve',
-      requestId: request.id,
-      body: { reason, expectedAccountId },
-    }),
-  };
-}
-
-/**
- * The rejection of `request`, with the deciding admin's reason: nothing is done — the way another
- * admin closes a request not wanted, or one the restriction outgrew (ADR-0085 7-3).
- */
-export function rejectDialog(request: AccountRestrictionRequest): DialogSpec {
-  return {
-    kind: 'record',
-    approval: true,
-    title: copy.adminAccountRequestRejectTitle,
-    body: copy.adminAccountRequestRejectBody,
-    success: copy.adminAccountRequestRejected,
-    testId: 'account-request-reject-dialog',
-    details: <RequestSummary request={request} />,
-    build: ({ reason, expectedAccountId }) => ({
-      kind: 'reject',
-      requestId: request.id,
-      body: { reason, expectedAccountId },
-    }),
-  };
-}
-
-/**
- * The retraction of `request` by the admin who asked for it, before anyone decides it (owner
- * decision 2026-10-23, ADR-0085): nothing is done, and it closes as 철회됨 with who and when — no
- * reason is asked.
- */
-export function retractDialog(request: AccountRestrictionRequest): DialogSpec {
-  return {
-    kind: 'confirm',
-    title: copy.adminAccountRequestRetractTitle,
-    body: copy.adminAccountRequestRetractBody,
-    success: copy.adminAccountRequestRetracted,
-    testId: 'account-request-retract-dialog',
-    details: <RequestSummary request={request} />,
-    build: ({ expectedAccountId }) => ({
-      kind: 'retract',
-      requestId: request.id,
-      body: { expectedAccountId },
     }),
   };
 }

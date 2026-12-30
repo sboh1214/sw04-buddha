@@ -36,15 +36,20 @@ const PROPOSED_GAP_MINUTES = 60;
  * A seed market as the bulk tool validates it (`seedOpeningOpenItemsInput` in the API) once the
  * seed inserted it at `now` and the bulk prepare gave it its liquidity (ADR-0213, widened to the
  * seed's drafts by ADR-0227): the scheduled open the seed wrote (`seedScheduledOpenAt`), the open
- * items as before #400 (M15-D40), its leaf and tags, the proposed gap, the test value of the 가격
- * 보호 폭 (#119), a liquidity version and no 담당 관리자 (#401: the approval names the approver).
+ * items without the added ones (M15-D40), its leaf and tags, the proposed gap, the test value of
+ * the 가격 보호 폭 (#119), a liquidity version and no 담당 관리자 (#401: the approval names the
+ * approver).
  */
 function approvalInputOf(market: SeedMarket, now: Date) {
   return {
     ...market,
+    backgroundLinks: [],
+    yesExplanation: '',
+    noExplanation: '',
+    judgementAsOf: '',
     fallbackSources: [...market.fallbackSources],
     scheduledOpenAt: seedScheduledOpenAt(new Date(market.closeAt), now).toISOString(),
-    legacyOpenItems: true,
+    seedDraftExempt: true,
     categorySelectable: true,
     tagCount: market.tags.length,
     leadCloseGapMinutes: PROPOSED_GAP_MINUTES,
@@ -258,8 +263,8 @@ describe('seed texts and the 자동 검증 (#405, ADR-0227 결정 7)', () => {
 
   it('pins the markets whose premise cancelled is VOID and postponement NO (I-11, 결과 5)', () => {
     // The owner's question in ADR-0227 결과 5 named eight: an answer changes them all, and a
-    // market that joins or leaves the shape changes the question too. Seven since ADR-0231, which
-    // left the eighth — KBO's national team manager — out with every 스포츠 market (M15-D1).
+    // market that joins or leaves the shape changes the question too. The seven the seed holds: it
+    // has no 스포츠 market (M15-D1).
     expect(cancelledVoidPostponedNo(SEED_MARKETS)).toEqual([]);
     expect(cancelledVoidPostponedNo(SEED_DISPLAY_MARKETS)).toEqual([
       't1-lck-road-to-msi-qualify-2027',

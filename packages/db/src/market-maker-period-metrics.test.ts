@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { marketMakerPeriodMetricsSchema } from '@buddha/shared';
-import { closeDb, createDb } from './client.js';
+import { marketMakerAccountId } from './account-types.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { readMarketMakerPeriodMetrics } from './market-maker-period-metrics.js';
 import { requestMarketMakerRefresh } from './market-maker-runtime.js';
@@ -13,8 +13,9 @@ import {
   createOpenedMarket,
   createUser,
 } from './test/factories.js';
-import { connectTestDb, hasTestDb, testDbUrls, type TestDb } from './test/harness.js';
-import { openOrderIntake, placeTestOrder } from './test/orders.js';
+import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import { enterTestProtection } from './test/market-maker.js';
+import { openOrderIntake, placeTestOrder, type PlaceTestOrderInput } from './test/orders.js';
 import { clockTimestamp } from './tx-helpers.js';
 
 describe.skipIf(!hasTestDb())('opening-to-observation maker metrics (#182)', () => {
@@ -46,7 +47,6 @@ describe.skipIf(!hasTestDb())('opening-to-observation maker metrics (#182)', () 
           budgetCoin: 10_000n,
           maxLossCoin: 5_000n,
           b: 100_000,
-          levels: 3,
           quantity: 10,
           safetyTicks: 1,
         },
@@ -59,7 +59,7 @@ describe.skipIf(!hasTestDb())('opening-to-observation maker metrics (#182)', () 
     const draft = await createMarket(t.db, { status: 'draft' });
     expect(await read(draft.id)).toMatchObject({
       window: { from: null },
-      activity: { coverage: 'unavailable', bot: null, humanIoc: null },
+      activity: { coverage: 'unavailable', bot: null, humanIoc: null, humanUnfilled: null },
       supply: { coverage: 'unavailable', openMs: null, botGapMs: null, combinedGapMs: null },
     });
     const market = await opened();
@@ -68,6 +68,7 @@ describe.skipIf(!hasTestDb())('opening-to-observation maker metrics (#182)', () 
       coverage: 'complete',
       bot: { postedQty: '0', filledQty: '0', fillBp: null },
       humanIoc: { orders: '0', filledOrders: '0', fillBp: null },
+      humanUnfilled: { assets: '0', noQuote: '0', priceLimit: '0', iocRemainder: '0' },
     });
   });
 
@@ -102,6 +103,73 @@ describe.skipIf(!hasTestDb())('opening-to-observation maker metrics (#182)', () 
       coverage: 'complete',
       bot: { postedQty: '20', filledQty: '5', fillBp: '2500' },
       humanIoc: { orders: '2', filledOrders: '2', fillBp: '10000' },
+      humanUnfilled: { assets: '0', noQuote: '0', priceLimit: '0', iocRemainder: '0' },
+    });
+  });
+
+  it('leaves a refused bot order out of the posted quantity', async () => {
+    const market = await opened();
+    await cycle(market.id);
+    const refused = await placeTestOrder(t.db, {
+      ownerId: (await marketMakerAccountId(t.db))!,
+      marketId: market.id,
+      outcome: 'YES',
+      side: 'sell',
+      limitPriceCoin: 60,
+      qty: 7,
+    });
+    expect(refused).toMatchObject({
+      order: { status: 'rejected', rejectReason: 'insufficient_contracts' },
+    });
+    expect((await read(market.id)).activity).toMatchObject({
+      bot: { postedQty: '20', filledQty: '0', fillBp: '0' },
+      humanUnfilled: { assets: '0' },
+    });
+  });
+
+  it('counts why member orders did not fill, never the bot or another market', async () => {
+    const market = await opened();
+    const other = await opened();
+    const take = (ownerId: string, marketId: string, input: Partial<PlaceTestOrderInput>) =>
+      placeTestOrder(t.db, {
+        ownerId,
+        marketId,
+        outcome: 'YES',
+        side: 'buy',
+        timeInForce: 'ioc',
+        limitPriceCoin: 99,
+        qty: 1,
+        ...input,
+      });
+    const rich = await human();
+    await take(rich, market.id, {});
+    await cycle(market.id);
+    await take((await createUser(t.db, { balanceCoin: 10n })).user.id, market.id, {});
+    await take(rich, market.id, { side: 'sell', limitPriceCoin: 1 });
+    await take(rich, market.id, { limitPriceCoin: 2 });
+    await take(rich, market.id, { qty: 40 });
+    await take(rich, other.id, {});
+    expect((await read(market.id)).activity.humanUnfilled).toEqual({
+      assets: '2',
+      noQuote: '1',
+      priceLimit: '1',
+      iocRemainder: '1',
+    });
+  });
+
+  it('counts protection entries by reason, failed trials and alarms on normal flow', async () => {
+    const market = await opened();
+    expect((await read(market.id)).protection).toEqual({
+      entries: { directional_flow: '0', cumulative_risk: '0', trial_timeout: '0' },
+      trials: '0',
+      failedTrials: '0',
+      falseAlarms: '0',
+    });
+    await enterTestProtection(t.db, market.id, 'cumulative_risk');
+    expect((await read(market.id)).protection.entries).toEqual({
+      directional_flow: '0',
+      cumulative_risk: '1',
+      trial_timeout: '0',
     });
   });
 
@@ -126,33 +194,7 @@ describe.skipIf(!hasTestDb())('opening-to-observation maker metrics (#182)', () 
     expect((await read(market.id)).activity).toEqual(after.activity);
   });
 
-  it('keeps missing legacy supply unknown and read-only, while recorded activity is explicitly partial', async () => {
-    const legacy = await createMarket(t.db);
-    // Only this isolated test DB owner removes the observer seed to model a pre-0072 row.
-    const owner = createDb(testDbUrls()!.migrateUrl, { max: 1 });
-    try {
-      await owner
-        .delete(marketMakerSupplyStates)
-        .where(eq(marketMakerSupplyStates.marketId, legacy.id));
-    } finally {
-      await closeDb(owner);
-    }
-    const result = await read(legacy.id);
-    expect(result.activity.coverage).toBe('partial');
-    expect(result.supply).toEqual({
-      basis: 'posted_book',
-      coverage: 'unavailable',
-      observedFrom: null,
-      observedTo: null,
-      openMs: null,
-      botGapMs: null,
-      combinedGapMs: null,
-    });
-    expect(await t.db.select().from(marketMakerSupplyStates)).toEqual([]);
-    expect(await t.db.select().from(marketMakerSupplyIntervals)).toEqual([]);
-  });
-
-  it('clips recorded open time at closeAt and excludes the unobserved legacy prefix', async () => {
+  it('clips recorded open time at closeAt and excludes the unobserved start', async () => {
     const now = await clockTimestamp(t.db);
     const market = await createMarket(t.db, {
       openAt: new Date(now.getTime() - 60_000),
@@ -166,7 +208,8 @@ describe.skipIf(!hasTestDb())('opening-to-observation maker metrics (#182)', () 
       (tx) => readMarketMakerPeriodMetrics(tx, market, new Date(now.getTime() + 60_000)),
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
-    const known = String(market.closeAt.getTime() - state!.firstObservedAt.getTime());
+    // The fixture opened the market a moment after it was first observed as a draft.
+    const known = String(market.closeAt.getTime() - state!.startedAt.getTime());
     expect(result.window.to).toBe(market.closeAt.toISOString());
     expect(result.supply).toEqual({
       basis: 'posted_book',

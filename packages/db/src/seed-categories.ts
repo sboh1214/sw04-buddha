@@ -18,14 +18,11 @@ export interface SeedCategory {
  * top-level categories in its order, spaced by ten, and no sub-category — weather is the tag 날씨
  * under 사회·교육, and sports is left out. Each one has 자동 생성 허용 on and the plan's 주요 대상 as
  * its 범위 설명: nothing generates markets until the generator's own release setting says so
- * ('Claude 생성 켜기', #432 — 미정 means none, M15-D6). Four slugs are the legacy tree's
- * (`LEGACY_CATEGORY_SLUGS`) — 정치 became 정치·정책, 경제 경제·기업, 테크 과학·IT, 문화 문화·엔터 (with
- * 엔터테인먼트) — and 사회·교육 is new (`society`), so a `?category=` link to one of the four opens
- * the category that took it over. Initial data only: the seed inserts it into a database with no
- * category (`seedCategories` in seed.ts), and from then on the operators keep the tree on
- * `/admin/categories` (#17). Its slugs are CATEGORY_SLUGS in their order, and its names and
- * 범위 설명 the plan's (seed-categories.test.ts, with no database; seed.test.ts reads the tree the
- * seed inserts).
+ * ('Claude 생성 켜기', #432 — 미정 means none, M15-D6). Initial data only: the seed inserts it into
+ * a database with no category (`seedCategories` in seed.ts), and from then on the operators keep
+ * the tree on `/admin/categories` (#17). Its slugs are CATEGORY_SLUGS in their order, and its
+ * names and 범위 설명 the plan's (seed-categories.test.ts, with no database; seed.test.ts reads the
+ * tree the seed inserts).
  */
 export const SEED_CATEGORIES = [
   {

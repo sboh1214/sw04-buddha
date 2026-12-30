@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { recordMarketVisit } from './market-visits.js';
-import { marketVisitCollection, marketVisits } from './schema/index.js';
+import { marketVisits } from './schema/index.js';
 import {
   closeAccount,
   createMarket,
@@ -99,16 +99,14 @@ describe.skipIf(!hasTestDb())('recordMarketVisit (#151, ADR-0170; integration)',
   });
 
   it('records a restricted member (95-1)', async () => {
-    const { user: asking } = await createUser(t.db, { role: 'admin' });
-    const { user: approving } = await createUser(t.db, { role: 'admin' });
+    const { user: operator } = await createUser(t.db, { role: 'admin' });
     const id = await member();
     const takenAt = new Date(Date.now() - DAY_MS);
     await createModerationAction(t.db, {
       userId: id,
-      createdBy: asking.id,
+      createdBy: operator.id,
       type: 'account_restriction',
       reason: 'multi_account',
-      approvedBy: approving.id,
       createdAt: takenAt,
       endsAt: new Date(takenAt.getTime() + 7 * DAY_MS),
     });
@@ -131,7 +129,7 @@ describe.skipIf(!hasTestDb())('recordMarketVisit (#151, ADR-0170; integration)',
     expect(await readVisits(t.db)).toEqual([]);
   });
 
-  it('refuses a closed account a new row with the trigger the API maps (0043 race)', async () => {
+  it('refuses a closed account a new row with the trigger the API maps', async () => {
     const id = await member();
     const market = await publicMarket();
     expect(await recordMarketVisit(t.db, { userId: id, marketId: market })).toBe('recorded');
@@ -199,22 +197,5 @@ describe.skipIf(!hasTestDb())('recordMarketVisit (#151, ADR-0170; integration)',
     // The purge's delete is held.
     await t.db.execute(sql`DELETE FROM market_visits WHERE user_id = ${id}`);
     expect(await readVisits(t.db)).toEqual([]);
-  });
-
-  it('lets buddha_app only read the collection start', async () => {
-    await t.asOwner('INSERT INTO market_visit_collection DEFAULT VALUES');
-    expect(await t.db.select().from(marketVisitCollection)).toHaveLength(1);
-    await expect(t.db.insert(marketVisitCollection).values({})).rejects.toSatisfy(denied);
-    await expect(
-      t.db.execute(sql`UPDATE market_visit_collection SET started_at = now()`),
-    ).rejects.toSatisfy(denied);
-    await expect(t.db.execute(sql`DELETE FROM market_visit_collection`)).rejects.toSatisfy(denied);
-    // One row at most, whoever writes.
-    await expect(t.asOwner('INSERT INTO market_visit_collection DEFAULT VALUES')).rejects.toSatisfy(
-      (e) => sqlState(e) === '23505',
-    );
-    await expect(
-      t.asOwner('INSERT INTO market_visit_collection (id) VALUES (false)'),
-    ).rejects.toSatisfy((e) => sqlState(e) === '23514');
   });
 });

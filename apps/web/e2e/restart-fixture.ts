@@ -7,14 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import globalSetup from './global-setup';
 import { test as base } from './helpers';
-import {
-  requireFreePort,
-  restartLifecycle,
-  restartOrigins,
-  type Stack,
-  webDir,
-} from './restart-guards';
-import { restartTtl } from './restart-ttl';
+import { requireFreePort, restartOrigins, type Stack, webDir } from './restart-guards';
 
 const run = promisify(execFile);
 
@@ -168,30 +161,9 @@ function launch(
   };
 }
 
-export const test = base.extend<{ activateTtl: () => Promise<void> }, { stack: Stack }>({
-  // Fixture teardown has its own time budget, even when the test timed out
-  // before the PATCH or approval returned. Keep both admin contexts alive.
-  activateTtl: [
-    async ({ stack, admin, secondAdmin }, provide, info) => {
-      const ttl = await restartTtl(admin, secondAdmin);
-      try {
-        await provide(() => ttl.activate());
-      } finally {
-        await ttl
-          .restore(() => stack.ensureApiForCleanup())
-          .catch((error: unknown) => {
-            if (info.status === 'passed') throw error;
-            info.annotations.push({
-              type: 'cleanup',
-              description: 'Restart TTL restoration failed. Discard this isolated fixture.',
-            });
-          });
-      }
-    },
-    { timeout: 90_000 },
-  ],
-  // Worker-scoped and automatic so that even the reviewer fixture signs in only
-  // after the owned stack and the normal two-admin global setup are ready.
+export const test = base.extend<object, { stack: Stack }>({
+  // Worker-scoped and automatic so that the admin fixture signs in only after
+  // the owned stack and the normal global setup are ready.
   stack: [
     async ({ browserName }, provide, info) => {
       if (browserName !== 'chromium') throw new Error('Restart E2E requires the Chromium runtime');
@@ -227,29 +199,16 @@ export const test = base.extend<{ activateTtl: () => Promise<void> }, { stack: S
           });
         }
         await globalSetup(info.config);
-        await provide(
-          restartLifecycle({
-            async stopApiAndWorker() {
-              // Abrupt transport loss, not a Socket.IO server-initiated disconnect.
-              await Promise.all([owned.get('api')!.stop(true), owned.get('worker')!.stop()]);
-              owned.delete('api');
-              owned.delete('worker');
-            },
-            // Leave enough of the teardown budget for a failed restart, its
-            // disposal, a fresh API launch and the version-checked TTL restore.
-            startApi: () => start('api', 20_000),
-            startWorker: () => start('worker', 20_000),
-            async ensureApiForCleanup() {
-              if (!owned.get('web')?.alive()) throw new Error('Restart E2E no longer owns web');
-              if (!owned.get('api')?.alive()) {
-                owned.delete('api');
-                await start('api', 15_000);
-              }
-              if (!owned.get('web')?.alive() || !owned.get('api')?.alive())
-                throw new Error('Restart E2E cannot verify cleanup ownership');
-            },
-          }),
-        );
+        await provide({
+          async stopApiAndWorker() {
+            // Abrupt transport loss, not a Socket.IO server-initiated disconnect.
+            await Promise.all([owned.get('api')!.stop(true), owned.get('worker')!.stop()]);
+            owned.delete('api');
+            owned.delete('worker');
+          },
+          startApi: () => start('api', 20_000),
+          startWorker: () => start('worker', 20_000),
+        });
       } finally {
         closing = true;
         await Promise.all([...owned.values()].map((child) => child.stop()));

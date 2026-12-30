@@ -55,7 +55,7 @@ export const meSchema = z
       nicknameChangeAvailableAt: z.iso.datetime().nullable(),
       /**
        * The account's interest categories (#58, N04 §2's 관심 카테고리), category ids in id order;
-       * empty while none is chosen. A public profile item once #41 shows the profile (#37-5).
+       * empty while none is chosen. A public profile item (#37-5).
        */
       interestCategoryIds: z.array(z.number().int().min(1)),
       /**

@@ -33,10 +33,10 @@ import { MarketGrid } from '../../market-list';
 
 /**
  * The live half of a theme's page (#81, N05 §7): what the server seeded, kept current by the
- * cache. In N05 §7's order, with series added in #447 — 진행 기간, 공지, 시리즈, 연결 시장 (each card opens
- * its market), 결과 목록 — after the name and the introduction. Headings: the name is the page's
- * `h2` under the nav's `h1`, each section an `h3`, and a market card or a notice title an `h4`
- * (one convention for the outline, A-M4-31).
+ * cache. In N05 §7's order, with the series (#447) — 진행 기간, 공지, 시리즈, 연결 시장 (each card opens its
+ * market), 결과 목록 — after the name and the introduction. Headings: the name is the page's `h2` under
+ * the nav's `h1`, each section an `h3`, and a market card or a notice title an `h4` (one convention
+ * for the outline, A-M4-31).
  */
 export function ThemePage({
   themeId,
@@ -149,10 +149,9 @@ function ThemeSeries({ series }: { series: Theme['series'] }) {
 }
 
 /**
- * The theme's markets as the home's cards (ADR-0069 decision 4: every public status — never a
- * draft or, since #174, one in review — a voided one too, owner decision 2026-10-19, which since
- * #174 is a cancelled one and one whose result is 무효), each joining its market's room so a tick
- * or a status moves it without a request.
+ * The theme's markets as the home's cards (ADR-0069 decision 4: every public status — never a draft
+ * or one in review — a cancelled one and one whose result is 무효 too, owner decision 2026-10-19,
+ * #174), each joining its market's room so a tick or a status moves it without a request.
  */
 function ThemeMarkets({ themeId, now }: { themeId: string; now?: number }) {
   const markets = useThemeMarkets(themeId);

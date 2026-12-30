@@ -5,11 +5,14 @@ import {
   changeDraftGeneration,
   draftSlotAvailable,
   ensureAutomationAccount,
+  readFailedDraft,
   readGeneratedDraft,
   readIssueQueue,
-  recoverAbandonedDrafts,
+  recoverAbandonedRuns,
+  requestDraftRetry,
   similarMarketIds,
   finishIssueDraft,
+  lockReleaseSettings,
   schema,
   type DraftObservation,
 } from '@buddha/db';
@@ -21,15 +24,17 @@ import {
   createUser,
   hasTestDb,
   setReleaseSetting,
+  updateMarketRules,
   waitForLockWaiter,
   type TestDb,
 } from '@buddha/db/test';
 import {
   CLAUDE_DAILY_DRAFT_LIMIT,
   CLAUDE_GENERATION_SETTINGS as keys,
+  LEAD_CLOSE_GAP_SETTING,
   type IssueDraftCandidate,
 } from '@buddha/shared';
-import { eq } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claudeCostUsdE7, claudePeriods, runIssueDraft } from './claude-generation.js';
 import { recordOperationsDigest } from './operations-digest.js';
@@ -41,13 +46,13 @@ const active = () => true;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const sourceName = '공공자료원';
 const privateNote = '운영자만 확인할 검토 사유';
-const reply = (candidate: IssueDraftCandidate) =>
+const reply = (candidate: IssueDraftCandidate, outputTokens = 150) =>
   Response.json({
     type: 'message',
     role: 'assistant',
     model: opus,
     stop_reason: 'end_turn',
-    usage: { input_tokens: 300, output_tokens: 150 },
+    usage: { input_tokens: 300, output_tokens: outputTokens },
     content: [{ type: 'text', text: JSON.stringify(candidate) }],
   });
 
@@ -76,6 +81,9 @@ function candidate(categoryId: number): IssueDraftCandidate {
     scheduledAnnouncementAt: null,
     scheduledJudgementAt: inDays(3),
     longDelayDays: 7,
+    primarySourceId: null,
+    fallbackSourceIds: [],
+    fallbackCondition: null,
   };
 }
 
@@ -120,7 +128,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
 
   // The initial collection is local. A subsequent scan has the same full body
   // in memory, plus explicit permission to send this particular version of the feed.
-  async function observe(title = '한국은행 정례 회의 일정 공고', promote = true) {
+  async function observe(title = '한국은행 정례 회의 일정 공고', promote = true, rest = '') {
     // Numeric UUID segments can resemble a contact number in a URL.
     // These fixtures exercise admission, not private-information rejection.
     const domain = randomUUID().replace(/[0-9]/g, 'x') + '.example.org';
@@ -133,14 +141,13 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
         feedUrl,
         name: sourceName,
         kind: 'official',
-        method: 'rss',
         enabled: true,
         expectedIntervalMinutes: 60,
         updatedAt: new Date(),
       })
       .returning();
     const body =
-      title + '에 관한 상세 자료입니다. 이 문장은 서버에 보관하지 않는 원문 뒷부분입니다.';
+      title + '에 관한 상세 자료입니다. 이 문장은 서버에 보관하지 않는 원문 뒷부분입니다.' + rest;
     const [item] = await t.db
       .insert(schema.collectedItems)
       .values({
@@ -194,6 +201,24 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
 
   const run = (observation: DraftObservation, id: string = randomUUID()) =>
     runIssueDraft(t.db, id, mocked, observation, active);
+  /** The same attempt, admitted and settled that many minutes ago. */
+  async function runEarlier(minutes: number, observation: DraftObservation) {
+    const clock = vi
+      .spyOn(db, 'clockTimestamp')
+      .mockResolvedValue(new Date(Date.now() - minutes * 60_000));
+    try {
+      return await run(observation);
+    } finally {
+      clock.mockRestore();
+    }
+  }
+  const askAgain = (issueId: string, runId: string) =>
+    t.db.transaction((tx) => requestDraftRetry(tx, adminId, issueId, runId));
+  const retryActions = () =>
+    t.db
+      .select()
+      .from(schema.adminActions)
+      .where(eq(schema.adminActions.type, 'issue_draft_retry'));
   const attempts = () => t.db.select().from(schema.issueDraftRuns);
   const receipts = () => t.db.select().from(schema.claudeRuns);
   const markets = () => t.db.select().from(schema.markets);
@@ -315,14 +340,14 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
   });
 
   it('captures the approved observation and creates only an automation-owned draft, once', async () => {
-    const { observation, item } = await observe();
+    const { observation, item, source } = await observe();
     const runId = randomUUID();
     const input = {
       ...observation,
       observedAt: new Date(observation.observedAt),
       memo: privateNote,
     };
-    const draft = candidate(categoryId);
+    const draft = { ...candidate(categoryId), primarySourceId: source.id };
     vi.mocked(fetch).mockResolvedValueOnce(reply(draft));
     const pending = run(input, runId);
     input.body = privateNote;
@@ -337,6 +362,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
     expect(body).not.toContain(observation.feedUrl);
     expect(sentInput(body)).toStrictEqual({
       categories: [{ id: categoryId, slug: 'economy' }],
+      sources: [{ id: item.sourceId, name: sourceName, domain: source.domain }],
       evidence: {
         title: observation.title,
         body: observation.body,
@@ -361,7 +387,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
       judgementTimeZone: 'Asia/Seoul',
     });
     expect(await t.db.select().from(schema.marketSources)).toMatchObject([
-      { marketId: market!.id, priority: 0, name: sourceName, url: item.url },
+      { marketId: market!.id, priority: 0, name: sourceName, url: `https://${source.domain}/` },
     ]);
     const events = await t.db.select().from(schema.marketEvents);
     expect(market!.statusEventId).toBe(events[0]!.id);
@@ -404,7 +430,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
         model: opus,
         kind: 'draft',
         trigger: 'scheduled',
-        promptVersion: 'draft-v2',
+        promptVersion: 'draft-v3',
         status: 'succeeded',
         result: { categoryIds: [categoryId] },
         costUsdE7: claudeCostUsdE7(opus, 300, 150),
@@ -512,7 +538,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
         await waitForLockWaiter(t.db.$client, 'draft waits for approved source');
         if (change === 'disable') await set(keys.enabled.key, false);
         else if (change === 'count') await set(CLAUDE_DAILY_DRAFT_LIMIT.key, 1, 'test');
-        else await set((change === 'daily' ? keys.dailyUsd : keys.monthlyUsd).key, 1);
+        else await set((change === 'daily' ? keys.dailyUsd : keys.monthlyUsd).key, 0.1);
       });
       const stopped = change === 'disable' || change === 'count';
       expect(await pending).toMatchObject(
@@ -523,6 +549,32 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
       expect((await receipts()).some((row) => row.reservedUsdE7 > 0n)).toBe(false);
     },
   );
+
+  it('tells a used-up cap from one too small for this draft, with one record until another starts', async () => {
+    await set(keys.dailyUsd.key, 0.45);
+    const large = (await observe('항만 운항시간 조정', true, ' 자료'.repeat(5_000))).observation;
+    const small = (await observe()).observation;
+    const next = (await observe('과학 위성 발사 예정')).observation;
+    const first = await run(large);
+    expect(first).toMatchObject({ status: 'budget_blocked', exhausted: false });
+    expect(await run(large)).toEqual(first);
+    expect(await receipts()).toMatchObject([{ id: first.runId, status: 'budget_blocked' }]);
+    // This answer costs just over 0.1 USD.
+    vi.mocked(fetch).mockResolvedValueOnce(reply(candidate(categoryId), 5_000));
+    expect((await run(small)).status).toBe('succeeded');
+    const second = await run(large);
+    expect(second).toMatchObject({ status: 'budget_blocked', exhausted: false });
+    expect(second.runId).not.toBe(first.runId);
+    await set(keys.dailyUsd.key, 0.1);
+    expect(await run(next)).toEqual({ ...second, exhausted: true });
+    expect(await receipts()).toHaveLength(3);
+    expect(fetch).toHaveBeenCalledOnce();
+    const alerts = await t.db.select().from(schema.adminAlerts);
+    expect(alerts.filter((row) => row.type === 'claude_budget_limit')).toMatchObject([
+      { params: { period: 'daily', reason: 'insufficient_headroom' } },
+      { params: { period: 'daily', reason: 'reached' } },
+    ]);
+  });
 
   it('reserves the last daily slot in flight and leaves deferred work available for a later scan', async () => {
     const first = (await observe()).observation;
@@ -628,18 +680,15 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
       try {
         await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
         expect(await receipts()).toMatchObject([
-          { id, promptVersion: 'draft-v2-urgent', status: 'running' },
+          { id, promptVersion: 'draft-v3-urgent', status: 'running' },
         ]);
         expect(await t.db.select().from(schema.urgentIssueResults)).toEqual([]);
         if (linked) {
-          await t.db
-            .update(schema.markets)
-            .set({ closeAt: new Date(now - 60_000) })
-            .where(eq(schema.markets.id, linked.id));
+          await updateMarketRules(t.db, linked.id, { closeAt: new Date(now - 60_000) });
           expect((await issue())?.urgent).toBe(false);
         }
-        await recoverAbandonedDrafts(t.db);
-        await recoverAbandonedDrafts(t.db);
+        await recoverAbandonedRuns(t.db);
+        await recoverAbandonedRuns(t.db);
       } finally {
         admission.mockRestore();
         late.resolve(reply(candidate(categoryId)));
@@ -649,8 +698,10 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
       expect(await run(observation, id)).toEqual({ runId: id, status: 'provider_error' });
       expect(fetch).toHaveBeenCalledOnce();
       expect((await markets()).map((market) => market.id)).toEqual(linked ? [linked.id] : []);
+      const sent = vi.mocked(fetch).mock.calls[0]![1]!.body as string;
+      const reservedUsdE7 = claudeCostUsdE7(opus, Buffer.byteLength(sent) + 8_192, 16_000);
       expect(await receipts()).toMatchObject([
-        { id, status: 'provider_error', costUsdE7: null, reservedUsdE7: 40_204_800n },
+        { id, status: 'provider_error', costUsdE7: null, reservedUsdE7 },
       ]);
       const alerts = await t.db.select().from(schema.adminAlerts);
       expect(alerts).toMatchObject([
@@ -692,6 +743,203 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
     expect(await run(reprint)).toMatchObject({ status: 'deferred', scope: 'observation' });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(await attempts()).toHaveLength(1);
+  });
+
+  it('tries a report again after provider failures, three times, and once more when an admin asks', async () => {
+    const { observation } = await observe();
+    const { issueId } = observation;
+    const failures: string[] = [];
+    for (const minutes of [90, 60, 30]) {
+      const failed = await runEarlier(minutes, observation);
+      expect(failed.status).toBe('provider_error');
+      // Claude answers somebody else in between, so this is no outage.
+      const at = new Date(Date.now() - (minutes - 5) * 60_000);
+      await t.db.insert(schema.claudeRuns).values({
+        id: randomUUID(),
+        kind: 'weekly',
+        trigger: 'scheduled',
+        model: opus,
+        promptVersion: 'weekly-v1',
+        fake: false,
+        status: 'invalid_response',
+        reservedUsdE7: 1n,
+        costUsdE7: 1n,
+        inputTokens: 1,
+        outputTokens: 1,
+        startedAt: at,
+        finishedAt: at,
+      });
+      failures.push(failed.runId);
+    }
+    expect(await t.db.select().from(schema.claudeOutages)).toEqual([]);
+    expect(await run(observation)).toMatchObject({ status: 'deferred', scope: 'observation' });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    // Only the last failure needs somebody.
+    const alerts = await t.db.select().from(schema.adminAlerts);
+    expect(alerts.map((row) => row.eventKey)).toEqual(['claude:' + failures[2]!]);
+
+    const failed = { reason: 'provider_error', retryRequestedAt: null };
+    expect(await readFailedDraft(t.db, issueId)).toMatchObject({ runId: failures[2], ...failed });
+    expect(await askAgain(issueId, failures[1]!)).toBe(false);
+    const clicks = [askAgain(issueId, failures[2]!), askAgain(issueId, failures[2]!)];
+    expect((await Promise.all(clicks)).sort()).toEqual([false, true]);
+    expect(await retryActions()).toMatchObject([
+      {
+        adminId,
+        type: 'issue_draft_retry',
+        targetType: 'issue_group',
+        targetId: issueId,
+        payload: { runId: failures[2], failure: 'provider_error' },
+      },
+    ]);
+    // The admin asked for a report collected from now on.
+    expect((await run(observation)).status).toBe('deferred');
+    const fresh = { ...observation, observedAt: new Date(Date.now() + 1_000) };
+    vi.mocked(fetch).mockResolvedValueOnce(reply(candidate(categoryId)));
+    const last = await run(fresh);
+    expect(last.status).toBe('succeeded');
+    expect((await receipts()).find((row) => row.id === last.runId)).toMatchObject({
+      trigger: 'manual',
+    });
+    expect(await readFailedDraft(t.db, issueId)).toBeNull();
+    expect(await askAgain(issueId, last.runId)).toBe(false);
+  });
+
+  it('waits a while before it tries the same report again', async () => {
+    const { observation } = await observe();
+    expect((await runEarlier(10, observation)).status).toBe('provider_error');
+    expect(await run(observation)).toMatchObject({ status: 'deferred', scope: 'observation' });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(await t.db.select().from(schema.adminAlerts)).toEqual([]);
+  });
+
+  it('spends once more after an unusable answer for each request of an admin', async () => {
+    const { observation } = await observe();
+    const { issueId } = observation;
+    const unusable = () => reply({ ...candidate(categoryId), closeAt: '2000-01-01T00:00:00.000Z' });
+    vi.mocked(fetch).mockImplementation(() => Promise.resolve(unusable()));
+    const first = await runEarlier(60, observation);
+    expect(first.status).toBe('invalid_response');
+    expect((await run(observation)).status).toBe('deferred');
+    expect(await askAgain(issueId, first.runId)).toBe(true);
+    const fresh = { ...observation, observedAt: new Date(Date.now() + 1_000) };
+    const second = await run(fresh);
+    expect(second.status).toBe('invalid_response');
+    expect((await run(fresh)).status).toBe('deferred');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(await askAgain(issueId, first.runId)).toBe(false);
+    expect(await askAgain(issueId, second.runId)).toBe(true);
+    // The limits apply to a request as to any other draft.
+    await set(CLAUDE_DAILY_DRAFT_LIMIT.key, 1, 'test');
+    expect(await run({ ...observation, observedAt: new Date(Date.now() + 2_000) })).toMatchObject({
+      status: 'deferred',
+      scope: 'scan',
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  const openChecks = async () =>
+    (await attempts())[0]!.draftChecks!.flatMap((row) => (row.passed ? [] : [row.check]));
+
+  async function official(domain: string, name: string, change: { enabled?: boolean } = {}) {
+    const [row] = await t.db
+      .insert(schema.allowedSources)
+      .values({
+        domain,
+        name,
+        kind: 'official',
+        enabled: true,
+        expectedIntervalMinutes: 60,
+        updatedAt: new Date(),
+        ...change,
+      })
+      .returning();
+    return row!.id;
+  }
+
+  it('cites the registered official sources Claude chose, never the report itself', async () => {
+    const { observation, item, source } = await observe();
+    const bank = await official('bok.or.kr', '한국은행');
+    const statistics = await official('kostat.go.kr', '국가데이터처');
+    const twin = await official('data.bok.or.kr', '한국은행 통계');
+    const off = await official('moef.go.kr', '기획재정부', { enabled: false });
+    vi.mocked(fetch).mockImplementationOnce(async (_url, init) => {
+      const { sources } = sentInput(init?.body) as { sources: { id: number }[] };
+      expect(sources.map(({ id }) => id)).toEqual([source.id, bank, statistics, twin]);
+      expect(sources.map(({ id }) => id)).not.toContain(off);
+      // It stops being official before the answer arrives.
+      await t.db
+        .update(schema.allowedSources)
+        .set({ kind: 'wire' })
+        .where(eq(schema.allowedSources.id, twin));
+      return reply({
+        ...candidate(categoryId),
+        primarySourceId: bank,
+        fallbackSourceIds: [twin, statistics],
+        fallbackCondition: '한국은행 누리집을 볼 수 없을 때 확인한다.',
+      });
+    });
+    expect((await run(observation)).status).toBe('succeeded');
+    const [market] = await markets();
+    expect(market).toMatchObject({
+      backgroundLinks: [item.url],
+      fallbackCondition: '한국은행 누리집을 볼 수 없을 때 확인한다.',
+    });
+    const cited = await t.db
+      .select()
+      .from(schema.marketSources)
+      .orderBy(schema.marketSources.priority);
+    expect(cited).toMatchObject([
+      { priority: 0, name: '한국은행', url: 'https://bok.or.kr/' },
+      { priority: 1, name: '국가데이터처', url: 'https://kostat.go.kr/' },
+    ]);
+    expect(await openChecks()).not.toContain('sourceUrl');
+  });
+
+  it('cites no source that was turned off while Claude answered', async () => {
+    const { observation } = await observe();
+    const [bank, statistics, weather] = [
+      await official('bok.or.kr', '한국은행'),
+      await official('kostat.go.kr', '국가데이터처'),
+      await official('kma.go.kr', '기상청'),
+    ];
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      await t.db
+        .update(schema.allowedSources)
+        .set({ enabled: false })
+        .where(inArray(schema.allowedSources.id, [bank, statistics]));
+      return reply({
+        ...candidate(categoryId),
+        primarySourceId: bank,
+        fallbackSourceIds: [statistics, weather],
+        fallbackCondition: '한국은행 누리집을 볼 수 없을 때 확인한다.',
+      });
+    });
+    expect((await run(observation)).status).toBe('succeeded');
+    expect(await t.db.select().from(schema.marketSources)).toMatchObject([
+      { priority: 1, name: '기상청', url: 'https://kma.go.kr/' },
+    ]);
+    expect(await openChecks()).toContain('sourceUrl');
+  });
+
+  it('leaves the judgement source open when no official source fits', async () => {
+    const { observation } = await observe();
+    vi.mocked(fetch).mockResolvedValueOnce(reply(candidate(categoryId)));
+    expect((await run(observation)).status).toBe('succeeded');
+    expect(await t.db.select().from(schema.marketSources)).toEqual([]);
+    expect(await openChecks()).toContain('sourceUrl');
+  });
+
+  it('tells Claude the lead time, and keeps a draft that misses it for the reviewer', async () => {
+    await set(LEAD_CLOSE_GAP_SETTING.key, 120);
+    const { observation } = await observe();
+    const draft = candidate(categoryId);
+    draft.scheduledAnnouncementAt = new Date(Date.parse(draft.closeAt) + 60 * 60_000).toISOString();
+    vi.mocked(fetch).mockResolvedValueOnce(reply(draft));
+    expect((await run(observation)).status).toBe('succeeded');
+    expect(vi.mocked(fetch).mock.calls[0]![1]!.body).toContain('at least 120 minutes before');
+    expect(await markets()).toMatchObject([{ closeAt: new Date(draft.closeAt) }]);
+    expect(await openChecks()).toContain('leadClose');
   });
 
   async function dismiss(issueId: string, marketId: string, createdAt?: Date) {
@@ -788,10 +1036,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
     expect((await run(observation)).status).toBe('invalid_response');
     expect(await t.db.select().from(schema.issueDraftMatchBlocks)).toHaveLength(2);
     const at = await dismiss(observation.issueId, first.id);
-    await t.db
-      .update(schema.markets)
-      .set({ closeAt: new Date(Date.now() - 60_000) })
-      .where(eq(schema.markets.id, other.id));
+    await updateMarketRules(t.db, other.id, { closeAt: new Date(Date.now() - 60_000) });
     expect((await run({ ...observation, observedAt: new Date(at.getTime() + 1) })).status).toBe(
       'deferred',
     );
@@ -846,11 +1091,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
       let pending!: ReturnType<typeof run>;
       await t.db.transaction(async (tx) => {
         if (phase === 'admission') {
-          await tx
-            .select({ key: schema.releaseSettings.key })
-            .from(schema.releaseSettings)
-            .where(eq(schema.releaseSettings.key, keys.enabled.key))
-            .for('update');
+          await lockReleaseSettings(tx, [keys.enabled.key], 'write');
         } else {
           await tx
             .select({ id: schema.categories.id })
@@ -860,6 +1101,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
         }
         pending = run(observation);
         await waitForLockWaiter(t.db.$client, 'draft waits for ' + phase);
+        await tx.execute(sql`SELECT set_config('buddha.rule_supplement', ${linked.id}, true)`);
         await tx
           .update(schema.markets)
           .set({ closeAt: new Date(now - 60_000) })
@@ -947,7 +1189,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
     expect(await change('request', 1)).toBe(true);
     const id = randomUUID();
     const startedAt = new Date(Date.now() - 16 * 60_000);
-    const reservedUsdE7 = 40_204_800n;
+    const reservedUsdE7 = 3_700_000n;
     await t.db.insert(schema.claudeRuns).values({
       id,
       startedAt,
@@ -955,7 +1197,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
       kind: 'draft',
       trigger: 'manual',
       model: opus,
-      promptVersion: 'draft-v1',
+      promptVersion: 'draft-v3',
       fake: false,
       status: 'running',
     });
@@ -968,8 +1210,8 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
       observedAt: startedAt,
       retryOf: market!.id,
     });
-    await recoverAbandonedDrafts(t.db);
-    await recoverAbandonedDrafts(t.db);
+    await recoverAbandonedRuns(t.db);
+    await recoverAbandonedRuns(t.db);
     expect(await t.db.select().from(schema.adminAlerts)).toMatchObject([
       {
         type: 'generation_failed',

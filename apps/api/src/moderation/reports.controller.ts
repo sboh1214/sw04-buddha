@@ -206,9 +206,8 @@ export class MyModerationController {
       'reason — or an account restriction’s own — and the operator’s explanation), what it was ' +
       'about (the account’s own item, nothing of it once deleted), its end when it has one — for ' +
       'a writing or an account restriction an operator lifted early or shortened, that kind and ' +
-      'the end it was given — and its cancellation. An account restriction is here once another ' +
-      'admin approved it. Never the operator, the approving admin, a report, a reporter, nor why ' +
-      'an end changed',
+      'the end it was given — and its cancellation. Never the operator, a report, a reporter, ' +
+      'nor why an end changed',
   })
   @ApiQuery(CURSOR_QUERY_PARAMS[0])
   @ApiQuery(CURSOR_QUERY_PARAMS[1])
@@ -230,8 +229,7 @@ export class MyModerationController {
       'restriction (`restriction`, what a refused post, comment or edit names) and the account ' +
       'restriction (`accountRestriction`, what a refused order names) — its kind and its end ' +
       '(null: none, until it is lifted), the latest end of those standing, one with no end over ' +
-      'any. Null when none of that kind stands; an account restriction not yet approved is none. ' +
-      'Never the operator, the reason nor a report',
+      'any. Null when none of that kind stands. Never the operator, the reason nor a report',
   })
   @ApiData(myRestrictionSchema)
   @ApiErrors('UNAUTHENTICATED')

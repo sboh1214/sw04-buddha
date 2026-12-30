@@ -125,7 +125,7 @@ const WORKED: Readonly<Record<string, { a: bigint; b: bigint; c: bigint }>> = {
 
 /**
  * 판정 오류 보상 (#144 part 2, ADR-0166; 144-1, 144-2, 144-4, 144-7, 144-12, 144-16, 144-18):
- * migration 0081's ledger type, table and guards, and @buddha/db's amounts, approval checks,
+ * the ledger type, the table and its guards, and @buddha/db's amounts, approval checks,
  * payout writer, notice inputs and readers, on the docker test profile.
  */
 describe.skipIf(!hasTestDb())('the 판정 오류 보상 (#144, docker test profile)', () => {
@@ -172,8 +172,7 @@ describe.skipIf(!hasTestDb())('the 판정 오류 보상 (#144, docker test profi
   /**
    * A market traded the real way (pair mints), judged `paid` by `paidRegistrant` and approved by
    * another admin, confirmed, paid out by the settlement core and SETTLED — then a 판정 오류 사건
-   * to `corrected` registered by one admin and confirmed by another (neither the paid registrant,
-   * 144-4), as PR 1's 오류 확인 writes it.
+   * to `corrected` registered by one admin and confirmed by another, as its 오류 확인 writes it.
    */
   async function settledMarket(
     paid: MarketResult,
@@ -226,7 +225,6 @@ describe.skipIf(!hasTestDb())('the 판정 오류 보상 (#144, docker test profi
       return recordMarketJudgementIncident(tx, {
         marketId: market.id,
         request: approved!,
-        paidRegisteredBy: paidRegistrant,
       });
     });
     return { marketId: market.id, title: market.title, paidRegistrant, incident };
@@ -270,7 +268,7 @@ describe.skipIf(!hasTestDb())('the 판정 오류 보상 (#144, docker test profi
     return rows.map((row) => ({ outcome: row.outcome, qty: row.qty, payoutCoin: row.payoutCoin }));
   }
 
-  /** `judgement_compensation_owed` (migration 0081) for one account. */
+  /** `judgement_compensation_owed` for one account. */
   async function owedInSql(marketId: string, corrected: MarketResult, userId: string) {
     const { rows } = await t.db.execute<{ owed: string }>(
       sql`SELECT judgement_compensation_owed(${marketId}::uuid, ${corrected}::market_result,
@@ -439,7 +437,7 @@ describe.skipIf(!hasTestDb())('the 판정 오류 보상 (#144, docker test profi
       async (paid) => {
         // A correction to the paid result owes Σ qty × unit − Σ payout = 0 for every account
         // exactly when the function's per-contract unit is the one
-        // position_settlements_payout_check (0064) stored, for each (result, outcome) — the worked
+        // position_settlements_payout_check stored, for each (result, outcome) — the worked
         // holdings hold both outcomes.
         const other: MarketResult = paid === 'YES' ? 'NO' : 'YES';
         const market = await workedMarket(paid, other);
@@ -540,7 +538,6 @@ describe.skipIf(!hasTestDb())('the 판정 오류 보상 (#144, docker test profi
       expect(audited.result.passed).toBe(true);
       const before = await paidBooks(market.marketId);
 
-      // The paid version's registrant may ask (144-4 "보상 요청은 할 수 있다").
       const request = await requestCompensation(market, market.paidRegistrant);
       const payload = judgementCompensationPayloadOf(request);
       expect(payload).toMatchObject({ accountCount: 3, totalCoin: '200' });
@@ -661,7 +658,6 @@ describe.skipIf(!hasTestDb())('the 판정 오류 보상 (#144, docker test profi
       await createModerationAction(t.db, {
         userId: b,
         createdBy: await admin(),
-        approvedBy: await admin(),
         type: 'account_restriction',
         reason: 'spam',
       });
@@ -780,7 +776,7 @@ describe.skipIf(!hasTestDb())('the 판정 오류 보상 (#144, docker test profi
       expect(await t.db.select().from(judgementCompensations)).toEqual([]);
       expect(await balanceOf(t.db, b)).toEqual(bBefore);
       // Why the check exists: the payout itself refuses it typed, and the ledger would refuse the
-      // entry as an untyped integrity error inside its INSERT check (migration 0060).
+      // entry as an untyped integrity error inside its INSERT check (`ledger_entries_check`).
       await expect(
         t.db.transaction(async (tx) => {
           await lockMarket(tx, market.marketId);
@@ -945,7 +941,7 @@ describe.skipIf(!hasTestDb())('the 판정 오류 보상 (#144, docker test profi
     });
   });
 
-  // ---- the guards (migration 0081) ------------------------------------------------------
+  // ---- the guards -----------------------------------------------------------------------
 
   /**
    * A payout written by hand in one transaction — the request approved by `by` at the clock, then
@@ -1023,7 +1019,7 @@ describe.skipIf(!hasTestDb())('the 판정 오류 보상 (#144, docker test profi
     return { market, yes, no, requester, request };
   }
 
-  describe('the database’s guards (migration 0081)', () => {
+  describe('the database’s guards', () => {
     it('lets a hand-written payout of the approved list commit, and nothing else', async () => {
       const { market, request } = await oneTarget();
       await rawPayout(market, request.id, await admin());
@@ -1172,35 +1168,17 @@ describe.skipIf(!hasTestDb())('the 판정 오류 보상 (#144, docker test profi
       expect(still!.status).toBe('pending');
     });
 
-    it('refuses the paid version’s registrant as the approver, and lets them reject (144-4, ADR-0120 decision 5)', async () => {
-      const { market, request } = await oneTarget();
-      const decide = (status: 'approved' | 'rejected') =>
-        t.db.transaction(async (tx) => {
-          const at = await clockTimestamp(tx);
-          await tx
-            .update(approvalRequests)
-            .set({
-              status,
-              decidedBy: market.paidRegistrant,
-              decisionReason: '확인',
-              decidedAt: at,
-            })
-            .where(eq(approvalRequests.id, request.id));
-        });
-      await expect(decide('approved')).rejects.toSatisfy(
-        refusedBy('approval_requests_compensation_registrant'),
-      );
-      // Even a hand-written payout behind it: refused at the decision first.
-      await expect(rawPayout(market, request.id, market.paidRegistrant)).rejects.toSatisfy(
-        refusedBy('approval_requests_compensation_registrant'),
-      );
-      // A 반려 is a 정리 목적 반려: allowed.
-      await decide('rejected');
-      const [rejected] = await t.db
-        .select()
-        .from(approvalRequests)
-        .where(eq(approvalRequests.id, request.id));
-      expect(rejected!.status).toBe('rejected');
+    it('takes one admin for the paid version, the request and its approval', async () => {
+      const { market, no } = await oneTarget();
+      const by = market.paidRegistrant;
+      const request = await requestCompensation(market, by);
+      const before = (await balanceOf(t.db, no))!;
+      const done = await approve(market, request.id, by);
+      if (done.outcome !== 'paid') throw new Error(`refused: ${done.reason}`);
+      expect(done.paid.map((paid) => paid.row)).toMatchObject([
+        { userId: no, requestedBy: by, approvedBy: by, outcome: 'paid' },
+      ]);
+      expect((await balanceOf(t.db, no))!.availableCoin).toBe(before.availableCoin + done.paidCoin);
     });
 
     it('refuses the 운영 마켓메이커 and a closed account written paid', async () => {
@@ -1284,7 +1262,7 @@ describe.skipIf(!hasTestDb())('the 판정 오류 보상 (#144, docker test profi
       const { market, request } = await oneTarget();
       await rawPayout(market, request.id, await admin());
       const [row] = await t.db.select().from(judgementCompensations);
-      // buddha_app holds neither privilege (migration 0081's REVOKE).
+      // buddha_app holds neither privilege.
       await expect(
         t.db
           .update(judgementCompensations)

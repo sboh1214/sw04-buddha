@@ -69,12 +69,11 @@ export async function startHealthServer(
       return;
     }
     const ready = isReady();
-    // PLAN M6 "헬스체크 상세" — detail ADDED, semantics untouched. Making this a live probe of
-    // Postgres and Redis the way the API's is (Q-M5-11) would change what a 200 means for a
-    // queue consumer whose normal state between scans is zero open connections, and that is an
-    // owner decision this milestone records rather than takes. `uptimeSeconds` and `queues`
-    // answer the two questions the old one-word body could not — is it restarting, and is it
-    // the worker I think it is — without touching the flag Playwright and CI wait on.
+    // PLAN M6 "헬스체크 상세" — detail only. Making this a live probe of Postgres and Redis the way the
+    // API's is (Q-M5-11) would change what a 200 means for a queue consumer whose normal state
+    // between scans is zero open connections, and that is an owner decision this milestone records
+    // rather than takes. `uptimeSeconds` and `queues` answer two questions — is it restarting, and
+    // is it the worker I think it is — without touching the flag Playwright and CI wait on.
     const tick = checkTick?.() ?? null;
     const body: WorkerHealthBody = {
       status: ready ? 'ok' : 'starting',

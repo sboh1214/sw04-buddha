@@ -7,6 +7,7 @@ import {
   formatRemaining,
   isoToKstLocal,
   kstLocalToIso,
+  minutesText,
   rowAnchor,
   instantWait,
   tickingNow,
@@ -215,6 +216,14 @@ describe('formatRemaining', () => {
   });
 });
 
+describe('minutesText', () => {
+  it('says a length in hours and minutes, leaving out the unit that is zero', () => {
+    expect(minutesText(1_440)).toBe('24시간');
+    expect(minutesText(90)).toBe('1시간 30분');
+    expect(minutesText(45)).toBe('45분');
+  });
+});
+
 describe('instantWait (#175, #142)', () => {
   const at = '2026-12-02T01:00:00.000Z';
   const AT = Date.parse(at);
@@ -246,10 +255,10 @@ describe('tickingNow', () => {
   const closed = (now: number) => now >= CLOSE;
 
   it('advances the server anchor by the browser duration, so a wrong clock cannot move the close', () => {
-    // THE HAZARD: `closeAt` is the SERVER's instant and `Date.now()` is the visitor's, so the old
-    // `Math.max(anchor, Date.now())` compared two machines. Here the browser supplies only the
+    // THE HAZARD: `closeAt` is the SERVER's instant and `Date.now()` is the visitor's, so
+    // `Math.max(anchor, Date.now())` would compare two machines. Here the browser supplies only the
     // elapsed — the one thing its clock measures correctly — and the reading is the same at every
-    // skew, which is the whole point of the change.
+    // skew.
     for (const elapsedMs of [0, 5_000, 9_999, 10_000, 30_000]) {
       const wallNow = anchor + elapsedMs; // a synced browser
       expect(tickingNow(anchor, elapsedMs, wallNow)).toBe(anchor + elapsedMs);
@@ -259,12 +268,12 @@ describe('tickingNow', () => {
     }
   });
 
-  it('keeps a slow browser from trading past the close, which the old floor did not', () => {
-    // A browser a minute BEHIND used to be pinned at the anchor for the whole minute — the panel
-    // went on offering YES/NO in a market that had closed, and the server refused each press.
+  it('keeps a slow browser from trading past the close, which flooring at the anchor would not', () => {
+    // Floored at the anchor, a browser a minute BEHIND would stay pinned there for the whole minute
+    // — the panel offering YES/NO in a market that has closed, the server refusing each press.
     const elapsedMs = 11_000;
     const slowWall = anchor + elapsedMs - 60_000;
-    expect(closed(Math.max(anchor, slowWall))).toBe(false); // the old reading: still open
+    expect(closed(Math.max(anchor, slowWall))).toBe(false); // floored: still open
     expect(closed(tickingNow(anchor, elapsedMs, slowWall))).toBe(true);
   });
 
@@ -274,7 +283,7 @@ describe('tickingNow', () => {
     // 마감 a full minute early, so the visitor simply could not trade an open market.
     const elapsedMs = 5_000;
     const fastWall = anchor + elapsedMs + 60_000;
-    expect(closed(Math.max(anchor, fastWall))).toBe(true); // the old reading: closed, wrongly
+    expect(closed(Math.max(anchor, fastWall))).toBe(true); // a wall-clock reading: closed, wrongly
     expect(closed(tickingNow(anchor, elapsedMs, fastWall))).toBe(false);
   });
 
@@ -295,13 +304,13 @@ describe('the elapsed a ticking clock is given', () => {
   const CLOSE = Date.parse('2026-09-08T12:00:00.000Z');
 
   it('counts from when the reader adopted the anchor, never from the document', () => {
-    // THE REGRESSION this pins, which a first attempt shipped: `performance.now()` BARE is the
-    // DOCUMENT's age, and `next/link` keeps the document — so a visitor who browsed the grid for
-    // five minutes and then opened a card handed the panel `anchor + 300s`. A market 30s from
-    // closing drew 마감 with every trade control gone, for every visitor, skewed clock or not.
+    // THE HAZARD: `performance.now()` BARE is the DOCUMENT's age, and `next/link` keeps the
+    // document — so a visitor who browsed the grid for five minutes and then opened a card would
+    // hand the panel `anchor + 300s`. A market 30s from closing would draw 마감 with every trade
+    // control gone, for every visitor, skewed clock or not.
     const anchor = CLOSE - 30_000; // the detail says: 30 seconds left
     const documentAge = 300_000; // the visitor browsed for five minutes first
-    expect(tickingNow(anchor, documentAge, 0)).toBeGreaterThan(CLOSE); // what bare gave: closed
+    expect(tickingNow(anchor, documentAge, 0)).toBeGreaterThan(CLOSE); // what bare gives: closed
     // Measured from THIS reader's own origin, a reader that just mounted reads the anchor.
     expect(tickingNow(anchor, 0, 0)).toBe(anchor);
     expect(tickingNow(anchor, 0, 0)).toBeLessThan(CLOSE); // open, which is the truth

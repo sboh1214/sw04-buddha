@@ -1,13 +1,11 @@
 import {
+  type LiquidityPreset,
   type LiquidityPresetRef,
-  type M15RulesMarker,
   type MarketLiquiditySettings,
   type MarketStatus,
   type MarketSupplyCaps,
   marketLiquiditySettingsInputSchema,
   MARKET_LIQUIDITY_DEFAULT_SETTINGS,
-  MARKET_MAKER_SUPPLY_CAP_SETTINGS,
-  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   type ReleaseSettingStatus,
 } from '@buddha/shared';
 import { copy } from '@/copy';
@@ -18,7 +16,6 @@ export const LIQUIDITY_FIELDS = [
   'budgetCoin',
   'maxLossCoin',
   'b',
-  'levels',
   'quantity',
   'safetyTicks',
 ] as const satisfies readonly (keyof MarketLiquiditySettings)[];
@@ -52,7 +49,6 @@ export const LIQUIDITY_LABEL: Record<LiquidityField, string> = {
   budgetCoin: copy.marketLiquidityBudget,
   maxLossCoin: copy.marketLiquidityMaxLoss,
   b: copy.marketLiquidityB,
-  levels: copy.marketLiquidityLevels,
   quantity: copy.marketLiquidityQuantity,
   safetyTicks: copy.marketLiquiditySafety,
 };
@@ -60,7 +56,6 @@ export const LIQUIDITY_HINT: Record<LiquidityField, string> = {
   budgetCoin: copy.marketLiquidityBudgetHint,
   maxLossCoin: copy.marketLiquidityMaxLossHint,
   b: copy.marketLiquidityBHint,
-  levels: copy.marketLiquidityLevelsHint,
   quantity: copy.marketLiquidityQuantityHint,
   safetyTicks: copy.marketLiquiditySafetyHint,
 };
@@ -68,20 +63,17 @@ export const LIQUIDITY_ERROR: Record<LiquidityField, string> = {
   budgetCoin: copy.errMarketLiquidityCoin,
   maxLossCoin: copy.errMarketLiquidityMaxLoss,
   b: copy.errMarketLiquidityB,
-  levels: copy.errMarketLiquidityPositiveInteger,
   quantity: copy.errMarketLiquidityPositiveInteger,
   safetyTicks: copy.errMarketLiquiditySafety,
 };
 
 /**
- * Whether the settings are saved in this status: a draft, and since #404 (M15-D10) a market in
- * review (each save a new version, which the approval names) or SCHEDULED (the save releases the
- * approval and sends the market back to review). A seed's SCHEDULED market (ADR-0210,
- * `isSeedScheduled`) is refused by the server and is passed as `seedScheduled`.
+ * Whether the settings are saved in this status: a draft, a market in review (each save a new
+ * version, which the approval names) or SCHEDULED (#404, M15-D10: the save releases the approval
+ * and sends the market back to review).
  */
-export function canEditLiquidity(status: MarketStatus, seedScheduled = false): boolean {
-  if (status === 'scheduled') return !seedScheduled;
-  return status === 'draft' || status === 'review';
+export function canEditLiquidity(status: MarketStatus): boolean {
+  return status === 'draft' || status === 'review' || status === 'scheduled';
 }
 
 /** Coin stays decimal text, including values beyond Number's exact integer range. */
@@ -90,26 +82,18 @@ export function liquidityTexts(settings: MarketLiquiditySettings | null): Liquid
     budgetCoin: settings?.budgetCoin ?? '',
     maxLossCoin: settings?.maxLossCoin ?? '',
     b: settings === null ? '' : String(settings.b),
-    levels: settings === null ? '' : String(settings.levels),
     quantity: settings === null ? '' : String(settings.quantity),
     safetyTicks: settings === null ? '' : String(settings.safetyTicks),
   };
 }
 
 /**
- * The 'M15 운영 규칙' 표시 of a version as the admin reads it (#410, ADR-0232): 적용 or 적용 안 함.
+ * 공급 상한 as the admin reads it (#411, ADR-0235): both caps, or 미정 on a preset without them.
+ * The risk-increasing one is what the bot uses, min(increase cap, 기본 물량 `quantity`)
+ * (ADR-0215 I-4 4), with the recorded cap named when the 기본 물량 is below it.
  */
-export function m15RulesText(m15Rules: boolean): string {
-  return m15Rules ? copy.marketLiquidityM15RulesOn : copy.marketLiquidityM15RulesOff;
-}
-
-/**
- * A version's 공급 상한 as the admin reads it (#411, ADR-0235): both caps, or 없음 — today's plan.
- * The risk-increasing one is what the bot uses, min(increase cap, the version's 기본 물량
- * `quantity`) (ADR-0215 I-4 4), with the recorded cap named when the 기본 물량 is below it.
- */
-export function supplyCapsText(caps: MarketSupplyCaps, quantity: number): string {
-  if (caps === null) return copy.marketLiquiditySupplyCapsNone;
+export function supplyCapsText(caps: MarketSupplyCaps | null, quantity: number): string {
+  if (caps === null) return copy.liquidityPresetUnset;
   const count = (n: number) => n.toLocaleString('ko-KR');
   const text = copy.marketLiquiditySupplyCapsValue
     .replace('{increase}', count(Math.min(caps.increaseQty, quantity)))
@@ -118,73 +102,40 @@ export function supplyCapsText(caps: MarketSupplyCaps, quantity: number): string
   return `${text} ${copy.marketLiquiditySupplyCapsBaseBound.replace('{cap}', count(caps.increaseQty))}`;
 }
 
-export function trialCapText(cap: number | null | undefined): string {
-  return cap === null || cap === undefined
-    ? copy.marketLiquidityTrialCapNone
+export function trialCapText(cap: number | null): string {
+  return cap === null
+    ? copy.liquidityPresetUnset
     : copy.marketLiquidityTrialCapValue.replace('{qty}', cap.toLocaleString('ko-KR'));
 }
 
-/** Undefined means unknown (missing or invalid). Null means the operator left it 미정. */
-function standardCap(
-  rows: readonly ReleaseSetting[] | undefined,
-  definition: typeof MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
-): number | null | undefined {
-  const row = rows?.find(({ key }) => key === definition.key);
-  if (!row) return undefined;
-  if (row.status === 'undecided') return null;
-  return definition.schema.safeParse(row.value).data;
-}
-
-export function standardTrialCap(
-  rows: readonly ReleaseSetting[] | undefined,
-): number | null | undefined {
-  return standardCap(rows, MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING);
-}
-
-/** Both directional caps or neither (#411), independent of the trial cap (#420). */
-export function standardSupplyCaps(
-  rows: readonly ReleaseSetting[] | undefined,
-): MarketSupplyCaps | undefined {
-  const increaseQty = standardCap(rows, MARKET_MAKER_SUPPLY_CAP_SETTINGS.increase);
-  const decreaseQty = standardCap(rows, MARKET_MAKER_SUPPLY_CAP_SETTINGS.decrease);
-  if (increaseQty === undefined || decreaseQty === undefined) return undefined;
-  if (increaseQty === null || decreaseQty === null) return null;
-  return { increaseQty, decreaseQty };
-}
-
-const sameSupplyCaps = (a: MarketSupplyCaps, b: MarketSupplyCaps): boolean =>
-  a === null || b === null
-    ? a === b
-    : a.increaseQty === b.increaseQty && a.decreaseQty === b.decreaseQty;
+/** The chosen preset as a save pins it: its revision and the caps the new version takes. */
+export type LiquidityPresetChoice = LiquidityPresetRef & {
+  settings: Pick<LiquidityPreset['settings'], 'supplyCaps' | 'trialCap'>;
+};
 
 /**
- * The dialog's settings, reason and 'M15 운영 규칙' 표시 (#410, ADR-0232) against the current
- * version: `unchanged` when the six settings and the 표시 are the current version's, so the 표시
- * alone is a new version — and, when `standardCaps` is known (#411, ADR-0235:
- * `standardSupplyCaps`), the 공급 상한 the save would record are the current version's too, as
- * the server reads them. A new preset pin is a change even when the actual settings match.
+ * The dialog's settings and reason against the current version: `unchanged` when the settings, the
+ * preset and the caps it gives are the current version's. A preset with a cap still 미정 gives no
+ * version (`capsUndecided`), as the server refuses it.
  */
 export function liquidityDraft(
   text: LiquidityText,
   reasonText: string,
   current:
-    | (MarketLiquiditySettings &
-        Partial<M15RulesMarker> & {
-          supplyCaps?: MarketSupplyCaps;
-          trialCap?: number | null;
-          preset?: LiquidityPresetRef;
-        })
+    | (MarketLiquiditySettings & {
+        supplyCaps: MarketSupplyCaps;
+        trialCap: number;
+        preset: LiquidityPresetRef;
+      })
     | null,
-  m15Rules = false,
-  standardCaps?: MarketSupplyCaps,
-  trialCap?: number | null,
-  preset?: LiquidityPresetRef,
+  preset?: LiquidityPresetChoice,
 ): {
   settings: MarketLiquiditySettings | null;
   reason: string;
   reasonError: string | null;
   errors: Partial<Record<LiquidityField, string>>;
   unchanged: boolean;
+  capsUndecided: boolean;
   ready: boolean;
 } {
   const errors: Partial<Record<LiquidityField, string>> = {};
@@ -221,23 +172,26 @@ export function liquidityDraft(
         }
       : null;
   const { reason, error: reasonError } = reviewReasonDraft(reasonText);
-  const recorded = m15Rules ? standardCaps : null;
-  const recordedTrial = m15Rules ? trialCap : null;
+  const caps = preset?.settings;
+  const capsUndecided = caps !== undefined && (caps.supplyCaps === null || caps.trialCap === null);
   const unchanged =
     settings !== null &&
     current !== null &&
-    (current.m15Rules ?? false) === m15Rules &&
-    (!preset || (preset.id === current.preset?.id && preset.version === current.preset.version)) &&
     LIQUIDITY_FIELDS.every((field) => settings[field] === current[field]) &&
-    (recordedTrial === undefined || (current.trialCap ?? null) === recordedTrial) &&
-    (recorded === undefined || sameSupplyCaps(current.supplyCaps ?? null, recorded));
+    (preset === undefined ||
+      (preset.id === current.preset.id &&
+        preset.version === current.preset.version &&
+        caps?.trialCap === current.trialCap &&
+        caps.supplyCaps?.increaseQty === current.supplyCaps.increaseQty &&
+        caps.supplyCaps.decreaseQty === current.supplyCaps.decreaseQty));
   return {
     settings,
     reason,
     reasonError,
     errors,
     unchanged,
-    ready: settings !== null && reasonError === null && !unchanged,
+    capsUndecided,
+    ready: settings !== null && reasonError === null && !unchanged && !capsUndecided,
   };
 }
 
@@ -277,8 +231,14 @@ export function liquidityFailure(error: unknown): LiquidityFailure {
     if (path?.[0] === 'baseVersion' || path?.[0] === 'releaseApproval') {
       return { kind: 'alert', message: copy.marketLiquidityStale, refresh: true };
     }
-    if (path?.[0] === 'preset')
-      return { kind: 'alert', message: copy.liquidityPresetStale, refresh: true };
+    if (path?.[0] === 'preset') {
+      const undecided = validationMessage(error) === 'caps_undecided';
+      return {
+        kind: 'alert',
+        message: undecided ? copy.marketLiquidityCapsUndecided : copy.liquidityPresetStale,
+        refresh: true,
+      };
+    }
     if (path?.[0] === 'settings') {
       const field = LIQUIDITY_FIELDS.find((name) => name === path[1]);
       if (field) return { kind: 'field', field, message: LIQUIDITY_ERROR[field], refresh: false };

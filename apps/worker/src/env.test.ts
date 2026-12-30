@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseEnv } from './env.js';
-import { CLAUDE_TIMEOUT_MS } from './jobs/claude-provider.js';
+import { SHUTDOWN_TIMEOUT_MS } from './shutdown.js';
 
 const required = {
   REDIS_URL: 'redis://localhost:6379',
@@ -9,7 +9,7 @@ const required = {
 };
 
 describe('parseEnv', () => {
-  it('keeps keys out of shared env files and allows a paid call to settle during deploy', () => {
+  it('keeps keys out of shared env files and lets the shutdown watchdog fire before the container is killed', () => {
     const read = (path: string) =>
       readFileSync(new URL('../../../' + path, import.meta.url), 'utf8');
     expect(read('.env.example')).not.toMatch(/^\s*ANTHROPIC_API_KEY=/m);
@@ -21,7 +21,7 @@ describe('parseEnv', () => {
     expect(worker).toContain('COLLECTION_KEYS_BASE64:');
     expect(compose.replace(worker, '')).not.toContain('COLLECTION_KEYS_BASE64');
     const seconds = Number(worker.match(/stop_grace_period: (\d+)s/)?.[1]);
-    expect(seconds * 1000).toBeGreaterThan(CLAUDE_TIMEOUT_MS + 15_000);
+    expect(seconds * 1000).toBeGreaterThan(SHUTDOWN_TIMEOUT_MS);
   });
 
   it('accepts the documented .env.example values', () => {

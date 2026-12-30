@@ -71,7 +71,7 @@ function RecordBlock({ entry }: { entry: Extract<RecapEntry, { kind: 'record' }>
   const formatDateTime = useFormatDateTime();
   const { record } = entry;
   return (
-    <Stack gap="2" minW="0" data-testid={blockTestId(entry.outcome)}>
+    <Stack gap="2" minW="0" pt="4" _first={{ pt: 0 }} data-testid={blockTestId(entry.outcome)}>
       <OutcomeBadge outcome={entry.outcome} />
       {/* One column on a phone, the figures beside the two times from lg up: the history's row
           at the detail's breakpoint, as HoldingRow's detail layout — from md the card sits in
@@ -115,7 +115,7 @@ function RecordBlock({ entry }: { entry: Extract<RecapEntry, { kind: 'record' }>
 
 function SoldOutBlock({ entry }: { entry: Extract<RecapEntry, { kind: 'soldOut' }> }) {
   return (
-    <Stack gap="2" minW="0" data-testid={blockTestId(entry.outcome)}>
+    <Stack gap="2" minW="0" pt="4" _first={{ pt: 0 }} data-testid={blockTestId(entry.outcome)}>
       <HStack gap="2" flexWrap="wrap">
         <OutcomeBadge outcome={entry.outcome} />
         <Text fontSize="sm" color="fg.muted" data-testid="market-settled-no-holding">

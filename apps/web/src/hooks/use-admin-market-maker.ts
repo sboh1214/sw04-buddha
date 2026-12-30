@@ -13,6 +13,11 @@ import { isAccessRefusal } from '@/lib/query-client';
 
 export const ADMIN_MARKET_MAKER_KEY = ['admin', 'market-maker'] as const;
 export const adminMarketMakerKey = (id: string) => [...ADMIN_MARKET_MAKER_KEY, id] as const;
+/**
+ * The bot's figures (use-market-maker-metrics.ts), every market's and the overview. Here, as a write
+ * to a market refreshes them from a module the member screens import too.
+ */
+export const MARKET_MAKER_METRICS_KEY = ['admin', 'market-maker-metrics'] as const;
 
 /** Private observations only, with visible-page polling for worker progress. */
 export const consoleMakerKey = (id: string, operator: string) =>

@@ -6,6 +6,7 @@ import {
   type RecentPeriod,
 } from '@buddha/shared';
 import { type QueryClient, matchQuery } from '@tanstack/react-query';
+import type { Route } from 'next';
 import { copy } from '@/copy';
 import { type LedgerEntry, type Me, type Order } from './api';
 import { walletPackageId } from './charge-guide';
@@ -131,6 +132,17 @@ export function myWalletPath(
   if (salesEnabled && filters.packageId !== undefined) query.set('package', filters.packageId);
   const search = query.toString();
   return search === '' ? MY_WALLET_PATH : `${MY_WALLET_PATH}?${search}`;
+}
+
+/** The ledger rows one side's fills in a market wrote: where a fill, an order or a result leads. */
+export function fillLedgerPath(fill: { marketId: string; side: 'buy' | 'sell' }): Route {
+  const kind = fill.side === 'buy' ? 'BUY_FILL' : 'SELL_FILL';
+  return myWalletPath({ kind, market: fill.marketId }) as Route;
+}
+
+/** The ledger row a market's payout wrote. */
+export function payoutLedgerPath(marketId: string): Route {
+  return myWalletPath({ kind: 'SETTLEMENT_PAYOUT', market: marketId }) as Route;
 }
 
 /**
@@ -280,15 +292,22 @@ export function refreshLockedBalance(queryClient: QueryClient, again = 1): void 
 }
 
 /**
- * Whether the wallet says the start Coin is on its way (#70, ADR-0071): only while the account's
- * grant is recorded and waits for the amount — the release setting `grant.start_coin` is undecided
- * (ADR-0069 decision 4 #70: '지갑에도 지급 대기 중임을 보인다'). Nothing once it is paid (the
- * ledger's 시작 지급 row says so), and nothing for an account with no grant record: one that has
- * not finished the onboarding (#58), or verified a number whose start Coin went to an earlier
- * account (#57-1·#57-17) — the wallet promises Coin only where a grant is waiting.
+ * What the wallet says of the start Coin (#70, ADR-0071), or null for nothing. `pending`: the grant
+ * is recorded and waits for its amount — the release setting `grant.start_coin` is undecided
+ * (ADR-0069 decision 4 #70: '지갑에도 지급 대기 중임을 보인다'). `number_used`: the verified number's
+ * start Coin went to an earlier account (#57-1·#57-17), so the 0 Coin has its reason, in the words
+ * of the onboarding's notice. Nothing once it is paid (the ledger's 시작 지급 row says so) and
+ * nothing for an account with no grant record, which has not finished the onboarding (#58).
  *
  * `undefined` is a profile not loaded yet: no notice until it is known.
  */
-export function startGrantPending(me: Pick<Me, 'startGrant'> | undefined): boolean {
-  return me?.startGrant?.status === 'pending';
+export function startGrantNoticeText(me: Pick<Me, 'startGrant'> | undefined): string | null {
+  switch (me?.startGrant?.status) {
+    case 'pending':
+      return copy.walletStartGrantPending;
+    case 'number_used':
+      return copy.onboardingNoticeNumberUsed;
+    default:
+      return null;
+  }
 }

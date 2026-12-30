@@ -52,7 +52,7 @@ const complete: MarketRuleItems = {
   delayHandling: '장기 지연 기한까지 발표가 없으면 무효로 판정한다.',
 };
 
-/** Every item blank, as a market opened before #23 has them. */
+/** Every item blank, as on a new draft. */
 const blank: MarketRuleItems = {
   description: null,
   backgroundLinks: [],
@@ -100,7 +100,7 @@ describe('RULE_ITEMS (#23)', () => {
     expect(ruleItemSchema.safeParse('rules').success).toBe(false);
   });
 
-  it('parses a market’s items, an older row’s blanks included', () => {
+  it('parses a market’s items, blank ones included', () => {
     expect(marketRuleItemsSchema.parse(complete)).toEqual(complete);
     expect(marketRuleItemsSchema.parse(blank)).toEqual(blank);
     const withFallbacks = {
@@ -116,22 +116,22 @@ describe('RULE_ITEMS (#23)', () => {
       }).success,
     ).toBe(false);
     // Required, never defaulted: a mapper that forgot one fails instead of reading as blank.
-    const { eventDeadline: _deadline, ...withoutDeadline } = complete;
-    expect(marketRuleItemsSchema.safeParse(withoutDeadline).success).toBe(false);
-    // But #400's three and #401's links: a rule version recorded before them has none, which
-    // reads as blank.
-    const {
-      backgroundLinks: _links,
-      yesExplanation: _yes,
-      noExplanation: _no,
-      judgementAsOf: _asOf,
-      ...older
-    } = complete;
-    expect(marketRuleItemsSchema.parse(older)).toEqual(older);
-    expect(missingRuleItems(older)).toEqual([...ADDED_RULE_ITEMS]);
-    expect(changedRuleItems(older, { ...older, judgementAsOf: ' ' })).toEqual([]);
-    expect(changedRuleItems(older, { ...older, backgroundLinks: [] })).toEqual([]);
-    expect(changedRuleItems(older, complete)).toEqual([...ADDED_RULE_ITEMS]);
+    for (const item of RULE_ITEMS) {
+      const { [item]: _gone, ...without } = complete;
+      expect(marketRuleItemsSchema.safeParse(without).success, item).toBe(false);
+    }
+    // #400's three and #401's links left blank, as a seed draft holds them.
+    const seeded = {
+      ...complete,
+      backgroundLinks: [],
+      yesExplanation: '',
+      noExplanation: '',
+      judgementAsOf: '',
+    };
+    expect(marketRuleItemsSchema.parse(seeded)).toEqual(seeded);
+    expect(missingRuleItems(seeded)).toEqual([...ADDED_RULE_ITEMS]);
+    expect(changedRuleItems(seeded, { ...seeded, judgementAsOf: ' ' })).toEqual([]);
+    expect(changedRuleItems(seeded, complete)).toEqual([...ADDED_RULE_ITEMS]);
   });
 
   it('compares the 근거 링크 in order, and misses them only when there are none (#401)', () => {
@@ -466,8 +466,8 @@ describe('missingRuleItems (#23)', () => {
   });
 });
 
-describe('missingRuleItems of a market held to the older open items (#400, M15-D40)', () => {
-  it('leaves #400’s three out, and nothing else', () => {
+describe('missingRuleItems of an exempt seed draft (#400, M15-D40)', () => {
+  it('leaves its three exempt items out, and nothing else', () => {
     expect(missingRuleItems(blank, true)).toEqual(
       RULE_ITEMS.filter(
         (item) =>

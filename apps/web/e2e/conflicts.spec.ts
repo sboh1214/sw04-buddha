@@ -26,7 +26,6 @@ import {
   pauseMarket,
   registerCorrection,
   registerJudgement,
-  secondAdminAccount,
   sendJudgementDecision,
   sendJudgementRegistration,
   signIn,
@@ -227,15 +226,15 @@ test.describe('시장 이해관계와 관리자 거래 배제 (#143)', () => {
           eventDeadlineConfirmed: true,
         }),
       );
-      await letToastsGo(member);
-      await member.getByTestId('market-judgement-approve').click();
-      const blocked = member.getByTestId('market-judgement-approve-dialog');
-      await expect(blocked).toContainText(copy.marketConflictRefused);
-      await expect(
-        blocked.getByTestId('market-judgement-approve-confirm-conflict'),
-      ).toHaveAttribute('data-disabled', '');
-      await expect(blocked.getByTestId('market-judgement-approve-dialog-confirm')).toBeDisabled();
-      await blocked.getByTestId('market-judgement-approve-dialog-cancel').click();
+      // The screen says so before a press, with the way to an admin who may judge.
+      await expect(member.getByTestId('market-judgement-blocked')).toContainText(
+        copy.marketConflictBlocked,
+      );
+      await expect(member.getByTestId('market-judgement-blocked-link')).toHaveAttribute(
+        'href',
+        '/admin/admins',
+      );
+      await expect(member.getByTestId('market-judgement-approve')).toBeDisabled();
 
       await page
         .getByTestId('admin-account-row')
@@ -284,20 +283,14 @@ test.describe('시장 이해관계와 관리자 거래 배제 (#143)', () => {
     }
   });
 
-  test('자진 신고가 대기 정정을 철회하고 수용 이의를 되돌리며 다른 두 관리자가 정정을 이어간다 @ac189-6', async ({
+  test('자진 신고가 대기 정정을 철회하고 수용 이의를 되돌리며 이해관계가 없는 관리자가 정정을 이어간다 @ac189-6', async ({
     admin,
-    secondAdmin,
     page,
     browser,
     baseURL,
   }) => {
     test.slow();
     const declaringContext = await browser.newContext({
-      baseURL,
-      viewport: page.viewportSize() ?? undefined,
-      isMobile: page.viewportSize()?.width === 375,
-    });
-    const decidingContext = await browser.newContext({
       baseURL,
       viewport: page.viewportSize() ?? undefined,
       isMobile: page.viewportSize()?.width === 375,
@@ -310,13 +303,12 @@ test.describe('시장 이해관계와 관리자 거래 배제 (#143)', () => {
       const email = freshEmail();
       await signUp(declaring, email);
       declaringId = (await meOf(declaring.request)).id;
-      const firstId = (await meOf(admin)).id;
-      const secondId = (await meOf(secondAdmin)).id;
+      const operatorId = (await meOf(admin)).id;
       await dataOf(
         await admin.post(ADMINS, {
           data: {
             userId: declaringId,
-            expectedAccountId: firstId,
+            expectedAccountId: operatorId,
             reason: '이해관계 신고 흐름을 검증할 임시 관리자',
           },
         }),
@@ -326,12 +318,9 @@ test.describe('시장 이해관계와 관리자 거래 배제 (#143)', () => {
       await closeMarket(admin, market.id);
       const [trader] = await helperTraders(admin);
       await signIn(page, adminAccount.email, adminAccount.password);
-      const deciding = await decidingContext.newPage();
-      await signIn(deciding, secondAdminAccount.email, secondAdminAccount.password);
       // Warm the screens before the one-minute dispute window begins.
       await declaring.goto(`/admin/markets/${market.id}`);
       await page.goto(`/admin/markets/${market.id}`);
-      await deciding.goto(`/admin/markets/${market.id}`);
       await judgeMarket(admin, market.id);
       // A real eligible holder's dispute keeps this market provisional while UI decisions run.
       const dispute = await dataOf<MyDispute>(
@@ -345,23 +334,20 @@ test.describe('시장 이해관계와 관리자 거래 배제 (#143)', () => {
         }),
       );
       disputeId = dispute.id;
-      await deciding.reload();
-      await deciding.getByTestId(`market-judgement-dispute-${dispute.id}-accept`).click();
-      const accept = deciding.getByTestId('market-dispute-accept-dialog');
+      await page.reload();
+      await page.getByTestId(`market-judgement-dispute-${dispute.id}-accept`).click();
+      const accept = page.getByTestId('market-dispute-accept-dialog');
       await accept
         .getByTestId('market-dispute-accept-dialog-reason')
         .fill('출처 발표가 달라 정정이 필요합니다.');
       await expect(accept.getByTestId('market-dispute-accept-dialog-confirm')).toBeDisabled();
       await accept.getByTestId('market-dispute-accept-confirm-conflict').click();
-      const accepted = nextWrite(
-        deciding,
-        `${marketPath(market.id)}/disputes/${dispute.id}/accept`,
-      );
+      const accepted = nextWrite(page, `${marketPath(market.id)}/disputes/${dispute.id}/accept`);
       await accept.getByTestId('market-dispute-accept-dialog-confirm').click();
       const acceptedResponse = await accepted;
       expect(acceptedResponse.request().postDataJSON()).toMatchObject({
         noConflictConfirmed: true,
-        expectedAccountId: secondId,
+        expectedAccountId: operatorId,
       });
       await dataOf(acceptedResponse);
       const pending = await registerCorrection(declaring.request, market.id);
@@ -452,16 +438,14 @@ test.describe('시장 이해관계와 관리자 거래 배제 (#143)', () => {
           eventDeadlineConfirmed: true,
         }),
       );
-      await deciding.reload();
-      await expect(deciding.getByTestId('market-conflict-status')).toHaveText(
-        copy.marketConflictNone,
-      );
-      const corrected = await approveOnScreen(deciding, market.id, secondId);
+      await page.reload();
+      await expect(page.getByTestId('market-conflict-status')).toHaveText(copy.marketConflictNone);
+      const corrected = await approveOnScreen(page, market.id, operatorId);
       expect(corrected.judgement.current).toMatchObject({
         version: 2,
         result: 'NO',
-        registeredBy: { id: firstId },
-        approvedBy: { id: secondId },
+        registeredBy: { id: operatorId },
+        approvedBy: { id: operatorId },
       });
       const disputeHistory = await dataOf<MyDispute[]>(
         await trader.get('/api/v1/me/disputes?limit=100'),
@@ -476,9 +460,9 @@ test.describe('시장 이해관계와 관리자 거래 배제 (#143)', () => {
         await leaveNoJudgement(admin, marketId);
         // If the scenario failed before correction approval, release only this test's dispute.
         if (disputeId) {
-          await secondAdmin.post(`${marketPath(marketId)}/disputes/${disputeId}/dismiss`, {
+          await admin.post(`${marketPath(marketId)}/disputes/${disputeId}/dismiss`, {
             data: {
-              expectedAccountId: (await meOf(secondAdmin)).id,
+              expectedAccountId: (await meOf(admin)).id,
               reason: '실패한 이해관계 E2E의 이의 보류 정리',
               noConflictConfirmed: true,
             },
@@ -487,7 +471,6 @@ test.describe('시장 이해관계와 관리자 거래 배제 (#143)', () => {
       }
       await revokeIfAdmin(admin, declaringId);
       await declaringContext.close();
-      await decidingContext.close();
     }
   });
 });

@@ -19,8 +19,8 @@ import {
 } from './api';
 import {
   type MarketFilters,
-  type MarketSearch,
   type ScheduledListFilters,
+  type SearchFilters,
   homeMarketsQuery,
   publicListQuery,
   scheduledListQuery,
@@ -164,15 +164,16 @@ export async function fetchScheduledMarketsPageServer(
 }
 
 /**
- * One page of a search's results (`GET /markets` with the term, #15), in the same page shape and
- * with the same request as the browser's own `queryFn` (`searchListQuery`, hooks/use-markets.ts):
+ * One page of a search's results (`GET /markets` with the term or the filters, #15), in the same
+ * page shape and with the same request as the browser's own `queryFn` (`searchListQuery`,
+ * hooks/use-markets.ts):
  * the search page reads the first page here and puts it in the HTML when it holds a card (owner
  * decision 2026-10-16, ADR-0066: "서버가 첫 페이지도 그린다"; `seedsSearchResults`). Rejects on
  * failure, which the page's prefetch swallows: the browser then reads the page itself and shows
  * the failure as its own (N02 §3). Pinned per status and order by api.server.test.ts.
  */
 export async function fetchMarketSearchPageServer(
-  search: MarketSearch,
+  search: SearchFilters,
   cursor?: string,
 ): Promise<{ items: MarketSummary[]; nextCursor: string | null }> {
   const { data, meta } = unwrap(
@@ -249,8 +250,8 @@ export const fetchPostServer = cache(async (postId: string): Promise<Post | null
  * `GET /profiles/:publicId` for the public profile page (#41, ADR-0078), memoised for the request
  * like the post, so `generateMetadata` and the page cost one round trip. Public and the same answer
  * for every reader (no cookie rides along, as for every read here). `null` for NOT_FOUND — an
- * unknown public id, anything that cannot be one, and once #140 is there a withdrawn account
- * (#37-16) — which is a 404 to a visitor. Any other failure throws.
+ * unknown public id, anything that cannot be one, and a withdrawn account (#37-16) — which is a 404
+ * to a visitor. Any other failure throws.
  */
 export const fetchProfileServer = cache(async (publicId: string): Promise<PublicProfile | null> => {
   try {

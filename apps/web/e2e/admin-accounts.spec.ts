@@ -9,7 +9,7 @@ import {
   meOf,
   nextMeRead,
   openSetPassword,
-  secondAdminAccount,
+  otherAdminAccount,
   signIn,
   signUp,
   switchAccountUnderScreen,
@@ -20,16 +20,14 @@ import { test } from './admin-role-fixture';
 /**
  * 운영자 계정 (#171, ADR-0056): an admin grants the role on the screen to an account that has a
  * verified email and a verified phone (ADR-0070), and revokes it with a reason; the revoked account
- * is signed out at once and is a member again. A revoke that would leave fewer than two admins
- * is refused, one's own included. A member never reaches the screen or its API.
+ * is signed out at once and is a member again. The last admin cannot be revoked, and the screen
+ * says so. A member never reaches the screen or its API.
  *
- * Role changes run in one project only, in order. Both projects share one database, and the
- * floor of two is checked against exactly the two seeded admins: a third admin granted by the
- * other project at the same moment would let that revoke through.
+ * Role changes run in one project only, in order: both projects share one database.
  *
- * A tab whose account switched to the other seed admin while it showed the screen grants and
- * revokes nothing: each names the admin the screen was drawn for and is refused (a revoke before
- * the two-admin floor is asked, so the seeds stay); a grant being written when
+ * A tab whose account switched to the other admin while it showed the screen grants and
+ * revokes nothing: each names the admin the screen was drawn for and is refused, so both stay
+ * admins; a grant being written when
  * `['me']` turned to the other admin before the session did is dropped; and nothing can be picked
  * — neither 부여 nor 회수 — before `GET /me` has said which admin the screen is (ADR-0091). None
  * changes a role, so all run in both projects.
@@ -37,9 +35,6 @@ import { test } from './admin-role-fixture';
 
 const ADMINS = '/api/v1/admin/admins';
 const CHANGES = '/api/v1/admin/admins/changes';
-
-/** Accounts `freshEmail()` made: the only admins this spec may revoke to tidy up after itself. */
-const E2E_ACCOUNT = /^e2e-\d+-[a-z0-9]+@buddha\.local$/;
 
 /** `{ data }` out of the success envelope, with the body in the message on a failure. */
 async function dataOf<T>(response: APIResponse): Promise<T> {
@@ -101,9 +96,9 @@ test.describe('관리자 권한 부여·회수 (#171)', () => {
   test('관리자가 조건을 갖춘 계정에 사유와 함께 부여하고 회수하면, 그 계정은 로그아웃되고 관리자 기능을 잃는다', async ({
     page,
     browser,
-    secondAdmin,
+    otherAdmin,
   }) => {
-    const secondNickname = await nicknameOf(secondAdmin);
+    const otherNickname = await nicknameOf(otherAdmin);
     const memberContext = await browser.newContext();
     const pendingContext = await browser.newContext();
     try {
@@ -119,8 +114,8 @@ test.describe('관리자 권한 부여·회수 (#171)', () => {
       const pendingEmail = freshEmail();
       await openSetPassword(pendingPage, pendingEmail);
 
-      // The second seeded admin opens the screen from the admin menu.
-      await signIn(page, secondAdminAccount.email, secondAdminAccount.password);
+      // The other admin opens the screen from the admin menu.
+      await signIn(page, otherAdminAccount.email, otherAdminAccount.password);
       await page.goto('/admin/markets');
       await page
         .getByTestId('admin-nav')
@@ -128,9 +123,9 @@ test.describe('관리자 권한 부여·회수 (#171)', () => {
         .click();
       await expect(page).toHaveURL('/admin/admins');
       await expect(adminRow(page, adminAccount.email)).toBeVisible();
-      await expect(adminRow(page, secondAdminAccount.email)).toBeVisible();
+      await expect(adminRow(page, otherAdminAccount.email)).toBeVisible();
       await expect(
-        adminRow(page, secondAdminAccount.email).getByTestId('admin-account-self'),
+        adminRow(page, otherAdminAccount.email).getByTestId('admin-account-self'),
       ).toBeVisible();
 
       const dialog = page.getByTestId('admin-role-dialog');
@@ -182,7 +177,7 @@ test.describe('관리자 권한 부여·회수 (#171)', () => {
       await expect(page.getByText(copy.adminAccountsGrantDone)).toBeVisible();
       await expect(adminRow(page, memberEmail)).toBeVisible();
       await expect(adminRow(page, memberEmail).getByTestId('admin-account-granted')).toContainText(
-        `· ${secondNickname}`,
+        `· ${otherNickname}`,
       );
       await expect(
         page
@@ -196,10 +191,10 @@ test.describe('관리자 권한 부여·회수 (#171)', () => {
       await expect(latest).toContainText(memberEmail);
       await expect(latest.getByTestId('admin-role-change-reason')).toContainText(grantReason);
       await expect(latest.getByTestId('admin-role-change-actor')).toHaveText(
-        `${copy.adminAccountsChangeActor} ${secondNickname}`,
+        `${copy.adminAccountsChangeActor} ${otherNickname}`,
       );
 
-      // Three admins at once, and the new one is in from its next request.
+      // The new one is in from its next request.
       await memberPage.goto('/admin/admins');
       await expect(memberPage.getByTestId('admin-accounts')).toBeVisible();
       await expect(adminRow(memberPage, memberEmail)).toBeVisible();
@@ -238,28 +233,29 @@ test.describe('관리자 권한 부여·회수 (#171)', () => {
     }
   });
 
-  test('관리자가 2명 미만이 되는 회수는 내 계정까지 거절되고, 화면이 까닭을 보인다', async ({
+  test('마지막 관리자의 회수는 거절되고 화면이 까닭을 보이며, 회수는 이 탭의 관리자를 알기 전에는 꺼져 있다', async ({
     page,
     admin,
+    otherAdmin,
   }) => {
-    // A grant or revoke names the admin it is sent as (`expectedAccountId`), as the screen does.
-    const adminId = (await dataOf<{ id: string }>(await admin.get('/api/v1/me'))).id;
-    // An interrupted run of the test above may have left its account an admin, and a third
-    // admin would let the revokes below through: such leftovers go first.
-    for (const leftover of (await dataOf<AdminAccount[]>(await admin.get(ADMINS))).filter(
-      (account) => E2E_ACCOUNT.test(account.email),
-    )) {
-      await dataOf(
-        await admin.post(`${ADMINS}/${leftover.id}/revoke`, {
-          data: { reason: 'e2e 정리', expectedAccountId: adminId },
+    const [me, other] = [await meOf(admin), await meOf(otherAdmin)];
+    // The refusal is this test's own: the database holds other admins, and a revoke that went
+    // through would take one from the suite. The API suite proves the rule itself.
+    const writes = roleWrites(page);
+    await page.route(
+      (url) => url.pathname.startsWith(`${ADMINS}/`) && url.pathname.endsWith('/revoke'),
+      (route) =>
+        route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: 'ROLE_CHANGE_NOT_ALLOWED',
+              message: 'The last admin cannot be revoked',
+              details: [{ path: ['userId'], message: 'min_admins' }],
+            },
+          },
         }),
-      );
-    }
-    const admins = await dataOf<AdminAccount[]>(await admin.get(ADMINS));
-    expect(
-      admins.map((account) => account.email).sort(),
-      'this check needs exactly the two seeded admins (pnpm db:seed on an empty database)',
-    ).toEqual([adminAccount.email, secondAdminAccount.email].sort());
+    );
 
     await signIn(page, adminAccount.email, adminAccount.password);
     // The list can arrive before the session: 회수 stays off until the tab knows which admin it
@@ -275,13 +271,11 @@ test.describe('관리자 권한 부여·회수 (#171)', () => {
       await route.continue().catch(() => undefined); // the tab may have dropped it meanwhile
     });
     await page.goto('/admin/admins');
-    await expect(page.getByTestId('admin-accounts-count')).toHaveText(
-      `${copy.adminTitle} 2${copy.adminAccountsCountUnit}`,
-    );
     const revokeButtons = page
       .getByTestId('admin-accounts-list')
       .getByTestId('admin-account-revoke');
-    await expect(revokeButtons).toHaveCount(2);
+    const theirs = adminRow(page, otherAdminAccount.email).getByTestId('admin-account-revoke');
+    await expect(theirs).toBeVisible();
     for (const button of await revokeButtons.all()) await expect(button).toBeDisabled();
     releaseSession();
     await page.unroute(isSessionRead);
@@ -290,7 +284,7 @@ test.describe('관리자 권한 부여·회수 (#171)', () => {
     const dialog = page.getByTestId('admin-role-dialog');
 
     // The other admin.
-    await adminRow(page, secondAdminAccount.email).getByTestId('admin-account-revoke').click();
+    await theirs.click();
     await dialog.getByTestId('admin-role-reason').fill('e2e 하한 확인');
     await dialog.getByTestId('admin-role-submit').click();
     await expect(dialog.getByTestId('admin-role-refusal')).toHaveText(copy.errAdminRevokeMinAdmins);
@@ -307,26 +301,21 @@ test.describe('관리자 권한 부여·회수 (#171)', () => {
     await expect(dialog.getByTestId('admin-role-refusal')).toHaveText(copy.errAdminRevokeMinAdmins);
     await dialog.getByTestId('admin-role-cancel').click();
     await expect(dialog).toBeHidden();
+    expect(writes).toEqual([
+      {
+        path: `${ADMINS}/${other.id}/revoke`,
+        body: { reason: 'e2e 하한 확인', expectedAccountId: me.id },
+      },
+      {
+        path: `${ADMINS}/${me.id}/revoke`,
+        body: { reason: 'e2e 자기 회수 확인', expectedAccountId: me.id },
+      },
+    ]);
 
-    // Nothing changed, and still signed in.
+    // Still signed in, on the same screen.
     await page.reload();
     await expect(page).toHaveURL('/admin/admins');
-    await expect(
-      page.getByTestId('admin-accounts-list').getByTestId('admin-account-row'),
-    ).toHaveCount(2);
-
-    // The API says why.
-    const second = admins.find((account) => account.email === secondAdminAccount.email);
-    if (second === undefined) throw new Error('the second seeded admin is not listed');
-    const refused = await admin.post(`${ADMINS}/${second.id}/revoke`, {
-      data: { reason: 'e2e 하한 확인', expectedAccountId: adminId },
-    });
-    expect(refused.status()).toBe(409);
-    const { error } = (await refused.json()) as {
-      error: { code: string; details: { message: string }[] };
-    };
-    expect(error.code).toBe('ROLE_CHANGE_NOT_ALLOWED');
-    expect(error.details[0]?.message).toBe('min_admins');
+    await expect(own).toBeVisible();
   });
 });
 
@@ -370,8 +359,7 @@ test('시드가 만든 운영 마켓메이커 계정은 관리자의 사용자 �
 }) => {
   // ADR-0107 결정 2 #73 11항, ADR-0108: the seed made the one 운영 마켓메이커 account (every e2e
   // database is seeded), with no profile — so no admin list, the grant search included, has a row
-  // for it, and nothing an admin could grant (no admin adjusts any balance since #116) — and with
-  // no login method.
+  // for it — and with no login method.
   for (const query of ['', '&status=open']) {
     const users = await dataOf<{ email: string }[]>(
       await admin.get(
@@ -464,7 +452,7 @@ test.describe('탭의 계정이 바뀌는 틈의 부여·회수 (ADR-0091)', () 
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     // ADR-0091 (ADR-0090 결과 5's remaining writes): in the render between the session naming B
     // and SessionCacheGuard's reset the screen is still A's while the session already says B, and
@@ -483,9 +471,9 @@ test.describe('탭의 계정이 바뀌는 틈의 부여·회수 (ADR-0091)', () 
       await signUp(memberPage, memberEmail);
       const member = await meOf(memberPage.request);
       const other = await otherContext.newPage();
-      // B: the second seed admin (onboarded by its fixture), signed in in another browser.
-      const b = await meOf(secondAdmin);
-      await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
+      // B: the other admin (onboarded by its fixture), signed in in another browser.
+      const b = await meOf(otherAdmin);
+      await signIn(other, otherAdminAccount.email, otherAdminAccount.password);
       await signIn(page, adminAccount.email, adminAccount.password);
       const a = await meOf(page.request);
       await page.goto('/admin/admins');
@@ -538,18 +526,18 @@ test.describe('탭의 계정이 바뀌는 틈의 부여·회수 (ADR-0091)', () 
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     // ADR-0091: the same render as the grant's above, for 회수. A revoke naming the session's
     // account would go with B's cookie — B revoking the admin A picked, with A's reason. It names
     // the admin of the `Me` the screen was drawn from, so the server refuses it as another
-    // account's before anything else (the two-admin floor included), and the seeds stay admins.
+    // account's before anything else, and both stay admins.
     const otherContext = await browser.newContext();
     const shownContext = await browser.newContext();
     try {
       const other = await otherContext.newPage();
-      const b = await meOf(secondAdmin);
-      await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
+      const b = await meOf(otherAdmin);
+      await signIn(other, otherAdminAccount.email, otherAdminAccount.password);
       await signIn(page, adminAccount.email, adminAccount.password);
       const a = await meOf(page.request);
       await page.goto('/admin/admins');
@@ -564,7 +552,7 @@ test.describe('탭의 계정이 바뀌는 틈의 부여·회수 (ADR-0091)', () 
 
       const writes = roleWrites(page);
       // A's screen, drawn again after the guard's reset: 나 is A, 회수 offered on B.
-      const revoke = adminRow(page, secondAdminAccount.email).getByTestId('admin-account-revoke');
+      const revoke = adminRow(page, otherAdminAccount.email).getByTestId('admin-account-revoke');
       await expect(revoke).toBeEnabled();
       await revoke.click();
       const dialog = page.getByTestId('admin-role-dialog');
@@ -598,7 +586,7 @@ test.describe('탭의 계정이 바뀌는 틈의 부여·회수 (ADR-0091)', () 
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     // ADR-0091 (ADR-0090 결정 4-2's order): `['me']` turns from A to B in place, before the
     // session does, so SessionCacheGuard resets nothing — a window-focus refetch of `GET /me`
@@ -613,9 +601,9 @@ test.describe('탭의 계정이 바뀌는 틈의 부여·회수 (ADR-0091)', () 
       const memberEmail = freshEmail();
       await signUp(memberPage, memberEmail);
       const other = await otherContext.newPage();
-      // B: the second seed admin (onboarded by its fixture), signed in in another browser.
-      const b = await meOf(secondAdmin);
-      await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
+      // B: the other admin (onboarded by its fixture), signed in in another browser.
+      const b = await meOf(otherAdmin);
+      await signIn(other, otherAdminAccount.email, otherAdminAccount.password);
       await signIn(page, adminAccount.email, adminAccount.password);
       await page.clock.install();
       const writes = roleWrites(page);
@@ -635,7 +623,7 @@ test.describe('탭의 계정이 바뀌는 틈의 부여·회수 (ADR-0091)', () 
       });
       // B's screen: 나 is B, and the grant opened on A's is gone with its reason.
       await expect(
-        adminRow(page, secondAdminAccount.email).getByTestId('admin-account-self'),
+        adminRow(page, otherAdminAccount.email).getByTestId('admin-account-self'),
       ).toBeVisible();
       await expect(dialog).toHaveCount(0);
 

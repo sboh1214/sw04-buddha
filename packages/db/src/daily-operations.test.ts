@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { OPEN_CHECK_GRACE_MS, OPERATIONS_STUCK_AFTER_MINUTES } from '@buddha/shared';
+import {
+  OPEN_CHECK_GRACE_MS,
+  OPEN_RECHECK_VERSION,
+  OPERATIONS_STUCK_AFTER_MINUTES,
+} from '@buddha/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ensureAutomationAccount } from './account-types.js';
 import { readDailyOperationsCounts } from './daily-operations.js';
@@ -212,6 +216,8 @@ describe.skipIf(!hasTestDb())('daily operations (#465)', () => {
         marketId: market.id,
         at: at(30_000),
         reason: 'known_result_hold',
+        holdReasons: ['known_result_hold'],
+        recheckVersion: OPEN_RECHECK_VERSION,
         liquidityVersion: market.currentLiquidityVersion,
         availableCoin: null,
         requiredCoin: null,
@@ -249,7 +255,6 @@ describe.skipIf(!hasTestDb())('daily operations (#465)', () => {
         name: '발표처',
         domain: 'news.example',
         kind: 'official',
-        method: 'rss',
         enabled: true,
         feedUrl,
         expectedIntervalMinutes: 60,
@@ -274,6 +279,7 @@ describe.skipIf(!hasTestDb())('daily operations (#465)', () => {
       url,
       canonicalUrl: url,
       fingerprint: 'a'.repeat(64),
+      titleFingerprint: 'b'.repeat(64),
       publishedAt: at(-1),
     });
     await t.db.insert(issueGroups).values({ id: issueId, leadItemId: itemId });
@@ -282,7 +288,7 @@ describe.skipIf(!hasTestDb())('daily operations (#465)', () => {
       kind: 'draft',
       trigger: 'scheduled',
       model: 'claude-opus-5-5',
-      promptVersion: 'draft-v1',
+      promptVersion: 'draft-v2',
       fake: true,
       status: 'succeeded',
       reservedUsdE7: 1n,
@@ -304,8 +310,9 @@ describe.skipIf(!hasTestDb())('daily operations (#465)', () => {
       lifecycle: 'active',
       draftChecks: [],
     });
+    await t.db.insert(draftReviews).values({ marketId: draft.id, runId, enteredAt: at(-1) });
     expect(await counts()).toEqual({ ...empty, unreviewedDrafts: 1, pendingReviews: 1 });
-    await t.db.insert(draftReviews).values({ runId, enteredAt: at(-1), startedAt: at(0) });
+    await t.db.update(draftReviews).set({ startedAt: at(0) });
     expect(await counts()).toEqual({ ...empty, pendingReviews: 1 });
   });
 });

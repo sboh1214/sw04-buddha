@@ -40,7 +40,6 @@ const settings = {
   budgetCoin: 10_000n,
   maxLossCoin: 5_000n,
   b: 100_000,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
 };
@@ -62,7 +61,7 @@ describe.skipIf(!hasInfra)('real BullMQ → dispatcher → economic rollback →
     await openOrderIntake(t.db, { adminId });
     const {
       market: { id },
-    } = await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings: settings });
+    } = await createOpenedMarket(t.db, { liquiditySettings: settings });
     await setReleaseSetting(t.db, {
       adminId,
       key: RECALC_BATCH_MS_SETTING.key,

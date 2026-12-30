@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
 import { ApiError } from './api';
 import {
-  clearRequestActions,
+  NO_CLEAR_CONFIRMATION,
   signupAllowlistFailure,
   signupAllowlistLines,
   signupAllowlistPhoneError,
   signupAllowlistReasonError,
+  typedClearConfirmation,
 } from './signup-allowlist';
 
 const apiError = (status: number, code: string, details?: unknown) =>
@@ -38,83 +39,44 @@ describe('가입 허용 목록 helpers (#330, ADR-0174)', () => {
     expect(signupAllowlistPhoneError('02-123-4567')).toBe(copy.errSignupAllowlistPhone);
   });
 
+  it('keeps the typed phrase with the list it was typed for, through any refresh', () => {
+    const [seen, refilled] = ['a'.repeat(64), 'b'.repeat(64)];
+    const begun = typedClearConfirmation(NO_CLEAR_CONFIRMATION, '목록', seen);
+    // Another admin refilled the list meanwhile: the rest of the phrase confirms no new list.
+    const typed = typedClearConfirmation(begun, '목록 비우기', refilled);
+    expect(typed).toEqual({ phrase: '목록 비우기', revision: seen });
+    // Emptied and typed anew, it confirms the list on screen by then.
+    const emptied = typedClearConfirmation(typed, '', refilled);
+    expect(typedClearConfirmation(emptied, '목록 비우기', refilled).revision).toBe(refilled);
+  });
+
   it('says why a write was refused', () => {
     const notAllowed = (reason: string) =>
-      signupAllowlistFailure(apiError(409, 'SIGNUP_ALLOWLIST_NOT_ALLOWED', { reason }), 'entries');
+      signupAllowlistFailure(apiError(409, 'SIGNUP_ALLOWLIST_NOT_ALLOWED', { reason }));
     expect(notAllowed('last_entry')).toEqual({ message: copy.errSignupAllowlistLastEntry });
     expect(notAllowed('empty')).toEqual({ message: copy.errSignupAllowlistEmpty });
-    expect(notAllowed('clear_pending')).toEqual({ message: copy.errSignupAllowlistClearPending });
+    expect(notAllowed('stale')).toEqual({ message: copy.errSignupAllowlistStale });
     expect(notAllowed('other')).toEqual({ message: copy.errUnknown });
-    expect(signupAllowlistFailure(apiError(404, 'NOT_FOUND'), 'entries')).toEqual({
+    expect(signupAllowlistFailure(apiError(404, 'NOT_FOUND'))).toEqual({
       message: copy.errSignupAllowlistNotFound,
     });
     expect(
       signupAllowlistFailure(
-        apiError(409, 'APPROVAL_NOT_ALLOWED', [{ path: ['request'], message: 'no_decider' }]),
-        'entries',
-      ),
-    ).toEqual({ message: copy.errSignupAllowlistNoDecider });
-    expect(
-      signupAllowlistFailure(
         apiError(400, 'VALIDATION_ERROR', [{ path: ['reason'], message: 'too short' }]),
-        'entries',
       ),
     ).toEqual({ field: 'reason', message: copy.errSignupAllowlistReason });
     expect(
       signupAllowlistFailure(
         apiError(400, 'VALIDATION_ERROR', [{ path: ['phones', 3], message: 'bad' }]),
-        'entries',
       ),
     ).toEqual({ field: 'phones', message: copy.adminSignupAllowlistBadLines });
     expect(
       signupAllowlistFailure(
         apiError(403, 'FORBIDDEN', [{ path: ['expectedAccountId'], message: 'other' }]),
-        'entries',
       ),
     ).toEqual({ message: copy.sessionChanged });
-    expect(signupAllowlistFailure(new Error('offline'), 'entries')).toEqual({
+    expect(signupAllowlistFailure(new Error('offline'))).toEqual({
       message: copy.errUnknown,
-    });
-  });
-
-  it('says why a decision on the clear was refused, the request gone included', () => {
-    const approval = (message: string) =>
-      signupAllowlistFailure(
-        apiError(409, 'APPROVAL_NOT_ALLOWED', [{ path: ['request'], message }]),
-        'decision',
-      );
-    expect(approval('requester')).toEqual({ message: copy.errApprovalRequester });
-    expect(approval('decided')).toEqual({ message: copy.errApprovalDecided });
-    expect(approval('retracted')).toEqual({ message: copy.errApprovalRetracted });
-    expect(approval('not_requester')).toEqual({ message: copy.errApprovalNotRequester });
-    expect(approval('other')).toEqual({ message: copy.errUnknown });
-    expect(signupAllowlistFailure(apiError(404, 'NOT_FOUND'), 'decision')).toEqual({
-      message: copy.errSignupAllowlistClearNotFound,
-    });
-    expect(
-      signupAllowlistFailure(
-        apiError(400, 'VALIDATION_ERROR', [{ path: ['reason'], message: 'too short' }]),
-        'decision',
-      ),
-    ).toEqual({ field: 'reason', message: copy.errSignupAllowlistReason });
-  });
-
-  it('lets the requester retract the clear and any other admin decide it, nobody while unknown', () => {
-    const request = { requestedBy: { id: 'admin-a', nickname: 'a' } };
-    expect(clearRequestActions(request, 'admin-a')).toEqual({
-      own: true,
-      canDecide: false,
-      canRetract: true,
-    });
-    expect(clearRequestActions(request, 'admin-b')).toEqual({
-      own: false,
-      canDecide: true,
-      canRetract: false,
-    });
-    expect(clearRequestActions(request, undefined)).toEqual({
-      own: false,
-      canDecide: false,
-      canRetract: false,
     });
   });
 

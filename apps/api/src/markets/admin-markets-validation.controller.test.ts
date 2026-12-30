@@ -7,8 +7,7 @@
  * as a passed close), a warning without a 경고 무시 사유 refuses it on `warningReason`, and the run
  * it went through with is stored with the warnings it passed and their reason. A date at or
  * before the scheduled open is a result known by date too, at the approval and the reschedule.
- * The checklist is the three items of meaning. A request pending from before #402 has no stored
- * run: the approval checks it all the same. Skips when TEST_* are unset.
+ * The checklist is the three items of meaning. Skips when TEST_* are unset.
  */
 import { randomUUID } from 'node:crypto';
 import { datedArticle } from '../test/evidence.js';
@@ -19,11 +18,11 @@ import {
   createCategory,
   createMarketInReview,
   setReleaseSetting,
+  setSupplyCapStandards,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
 import {
   MARKET_REVIEW_CHECKLIST,
-  MARKET_REVIEW_RECORDED_CHECKLIST,
   OPEN_AFTER_KNOWN_RESULT,
   PRICE_PROTECTION_TICKS_SETTING,
   REVIEW_VERSION_NOT_LATEST,
@@ -37,6 +36,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { AdminGuard } from '../auth/admin.guard.js';
 import { MarketJobs } from '../jobs/market-jobs.service.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
+import { reviewedOpen } from '../test/review-open.js';
 import { hasTestInfra } from '../test/setup-env.js';
 
 const jsonHeaders = { origin: 'http://localhost:3000', 'content-type': 'application/json' };
@@ -107,6 +107,7 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
       status: 'test',
       value: TEST_PRICE_PROTECTION_TICKS,
     });
+    await setSupplyCapStandards(t.db, { adminId: creator.id, increase: 20, decrease: 100 });
   });
 
   const post = (url: string, who: TestUser, payload: Record<string, unknown> = {}) =>
@@ -163,6 +164,7 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
       version: (await marketRow(id)).contentVersion,
       checklist: [...MARKET_REVIEW_CHECKLIST],
       reason: '검수 통과',
+      ...reviewedOpen((await marketRow(id)).scheduledOpenAt),
       ...payload,
     });
 
@@ -210,7 +212,6 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
         budgetCoin: '10000',
         maxLossCoin: '5000',
         b: 100,
-        levels: 3,
         quantity: 10,
         safetyTicks: 1,
       },
@@ -751,7 +752,11 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
     // The submission is not refused for it: its stored run says so.
     expect((await reviewRunsFor(market.id)).map((run) => run.result)).toEqual(['errors']);
     for (const payload of [{}, { warningReason: '결과는 아직 발표되지 않았다' }]) {
-      const res = await approve(market.id, payload);
+      const res = await approve(market.id, {
+        openTiming: 'immediate',
+        scheduledOpenAt: undefined,
+        ...payload,
+      });
       expect(res.statusCode, JSON.stringify(payload)).toBe(422);
       expect(errorOf(res)).toMatchObject({
         code: 'MARKET_VALIDATION_FAILED',
@@ -800,9 +805,8 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
   });
 
   it('refuses a version whose event deadline comes at or before its scheduled open, though ahead (M15-D9)', async () => {
-    // Approved now, it would open after its 사건 기한, so the dates show its result known by then.
-    // The approval refuses it as the earlier gate; since #406 the open would hold it too
-    // (ADR-0228 결정 1, `known_result_by_date`).
+    // Approved as '예약', it would open after its 사건 기한, so the dates show its result known by
+    // then: refused on the scheduled open, whatever reason is sent.
     const close = week();
     const market = await submitted({
       eventDeadline: iso(close - 3 * DAY_MS),
@@ -818,10 +822,10 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
       },
     ]);
     const res = await approve(market.id, { warningReason: '기한 뒤에 열어도 된다' });
-    expect(res.statusCode).toBe(422);
+    expect(res.statusCode).toBe(400);
     expect(errorOf(res)).toMatchObject({
-      code: 'MARKET_VALIDATION_FAILED',
-      details: [{ path: ['knownResultByDate'], message: 'eventDeadline' }],
+      code: 'VALIDATION_ERROR',
+      details: [{ path: ['scheduledOpenAt'], message: OPEN_AFTER_KNOWN_RESULT }],
     });
     await expectUntouched(market.id);
   });
@@ -882,7 +886,7 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
     expect(await runsFor(market.id)).toEqual([]);
   });
 
-  it('checks a request pending from before #402, which stored no run, all the same', async () => {
+  it('checks the version again at the approval, whether or not a run of it is stored', async () => {
     const { market } = await createMarketInReview(t.db, {
       backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       createdBy: creator.id,
@@ -901,29 +905,18 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
     ]);
   });
 
-  it('holds a market to the open items it is held to: M15-D40 (legacy)', async () => {
+  it('asks a seed draft for the open items it is held to (M15-D40)', async () => {
     const { market } = await createMarketInReview(t.db, {
       backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       createdBy: creator.id,
       categoryId: category.id,
-      legacyOpenItems: true,
+      seedDraftExempt: true,
       yesExplanation: '',
       noExplanation: '',
       judgementAsOf: '',
     });
     const shown = detail(await get(marketUrl(market.id), reviewer));
     expect(shown.review.validation?.result).toBe('passed');
-    expect((await approve(market.id)).statusCode).toBe(200);
-  });
-
-  it('asks the three items of meaning and refuses the eight of before (AC 5)', async () => {
-    const market = await submitted();
-    const old = await approve(market.id, { checklist: [...MARKET_REVIEW_RECORDED_CHECKLIST] });
-    expect(old.statusCode).toBe(400);
-    expect(errorOf(old).code).toBe('VALIDATION_ERROR');
-    expect(errorOf(old).details?.[0]?.path[0]).toBe('checklist');
-    await expectUntouched(market.id);
-    expect(MARKET_REVIEW_CHECKLIST).toEqual(['knownResult', 'ambiguity', 'independence']);
     expect((await approve(market.id)).statusCode).toBe(200);
   });
 });

@@ -1,6 +1,6 @@
 'use client';
 
-import { Badge, Button, Card, Heading, HStack, Link, Stack, Text } from '@chakra-ui/react';
+import { Alert, Badge, Button, Card, Heading, HStack, Link, Stack, Text } from '@chakra-ui/react';
 import { uuidParamSchema, type SeriesDetail, type SeriesOccurrence } from '@buddha/shared';
 import NextLink from 'next/link';
 import { useState } from 'react';
@@ -23,7 +23,7 @@ import { MARKET_STATUS_LABEL } from '@/lib/market-admin';
 import { marketReviewScreenPath } from '@/lib/market-review';
 import { SeriesAccess, SeriesAlert, SeriesReads, useSeriesDenial, writeError } from '../access';
 import { RuleForm, RuleSummary } from '../rule';
-import { labels } from '../series-copy';
+import { labels, SERIES_DRAFT_FAILURE_TEXT } from '../series-copy';
 import { CalendarChange, CalendarReview } from './calendar-review';
 import { SeriesConfirm, type Transition } from './confirm';
 import { renderVersion, Review } from './review';
@@ -186,7 +186,7 @@ function Workspace({
       {!editor && save.isError && <SeriesAlert message={writeError(save.error)} />}
       <Card.Root>
         <Card.Header>
-          <Card.Title>
+          <Card.Title as="h4">
             {labels.rule} · {labels.version(series.ruleVersion)}
           </Card.Title>
         </Card.Header>
@@ -234,7 +234,7 @@ function Workspace({
         </Card.Body>
       </Card.Root>
       <HStack flexWrap="wrap">
-        <Heading size="md" as="h3">
+        <Heading size="md" as="h4">
           {labels.occurrences}
         </Heading>
         {!ended && (
@@ -268,7 +268,7 @@ function Workspace({
           <Card.Root key={id} data-testid={`series-occurrence-${id}`}>
             <Card.Header>
               <HStack flexWrap="wrap">
-                <Card.Title>
+                <Card.Title as="h5">
                   {period.targetStart} – {period.targetEnd}
                 </Card.Title>
                 <Badge>{labels.version(period.ruleVersion)}</Badge>
@@ -290,6 +290,17 @@ function Workspace({
                 <Text fontSize="sm" color="fg.muted">
                   {labels.autoHint}
                 </Text>
+              )}
+              {!marketId && period.draftFailure && period.draftFailedAt && (
+                <Alert.Root status="warning" role="status" data-testid={`series-failure-${id}`}>
+                  <Alert.Indicator />
+                  <Alert.Content>
+                    <Alert.Title>{labels.failed(formatKst(period.draftFailedAt))}</Alert.Title>
+                    <Alert.Description>
+                      {SERIES_DRAFT_FAILURE_TEXT[period.draftFailure]}
+                    </Alert.Description>
+                  </Alert.Content>
+                </Alert.Root>
               )}
               {calendarChange && <CalendarChange period={period} change={calendarChange} />}
               {editor?.kind === 'edit' && editor.id === id ? (

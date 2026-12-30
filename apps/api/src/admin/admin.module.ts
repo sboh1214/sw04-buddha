@@ -1,8 +1,5 @@
 import { JobsModule } from '../jobs/jobs.module.js';
-import {
-  MarketMakerControlController,
-  AllMarketMakerControlsController,
-} from './market-maker-control.controller.js';
+import { MarketMakerControlController } from './market-maker-control.controller.js';
 import { MarketMakerControlService } from './market-maker-control.service.js';
 import { TradingAnomaliesController } from './trading-anomalies.controller.js';
 import { TradingAnomaliesService } from './trading-anomalies.service.js';
@@ -55,7 +52,6 @@ import { ReconciliationCorrectionService } from './reconciliation-corrections.se
   ],
   controllers: [
     MarketMakerControlController,
-    AllMarketMakerControlsController,
     TradingAnomaliesController,
     FillClassificationController,
     AllFillClassificationsController,

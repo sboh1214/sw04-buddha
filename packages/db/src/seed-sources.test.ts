@@ -152,7 +152,6 @@ describe.skipIf(!hasTestDb())('seedSuggestedSources (#434 AC3; integration)', ()
           name: source.name,
           kind: source.kind,
           domain: source.domain,
-          method: source.method,
           feedUrl: null,
           categoryId: source.category === null ? null : tree.get(source.category),
           nightCollection: source.nightCollection,
@@ -172,8 +171,8 @@ describe.skipIf(!hasTestDb())('seedSuggestedSources (#434 AC3; integration)', ()
     expect(await rows()).toEqual(inserted);
   });
 
-  it('files none under a legacy tree, whose top-level categories have sub-categories', async () => {
-    // The deployed site's tree until its reset (M15-Q6): 경제 with its sub-categories, no 사회·교육.
+  it('files none under a tree whose top-level categories have sub-categories', async () => {
+    // An operator's tree: 경제 with a sub-category, no 사회·교육.
     const economy = await createCategory(t.db, { slug: 'economy', nameKo: '경제' });
     await createCategory(t.db, { slug: 'stocks', nameKo: '주식', parentId: economy.id });
     expect(await seedSuggestedSources(t.db)).toMatchObject({ kind: 'inserted' });

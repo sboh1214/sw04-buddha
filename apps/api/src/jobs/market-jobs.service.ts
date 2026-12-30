@@ -98,7 +98,7 @@ function bounded<T>(promise: Promise<T>, what: string): Promise<T> {
  * approved early close, a 되돌리기 from SCHEDULED). A resolve job is delayed to the dispute deadline
  * the judgement's approval fixed (CLOSED → PROVISIONAL) or a correction's approval (#176), and
  * never cancelled: a correction gives a new deadline, so a new job, and the earlier deadline's
- * finds the later one and skips (`not_due`). `market.finalize` is not the API's since #152: the
+ * finds the later one and skips (`not_due`). `market.finalize` is not the API's: the
  * worker registers it after its own confirmation (PROVISIONAL → RESOLVED).
  *
  * Best effort by design, like MarketPublisher: the transition has COMMITted when this runs,
@@ -254,12 +254,7 @@ export class MarketJobs implements OnApplicationShutdown {
     runId: string,
     kind: 'validation' | 'weekly',
   ): Promise<void> {
-    const parsed = claudeGenerationJobDataSchema.safeParse({
-      runId,
-      kind,
-      trigger: 'manual',
-      ...(kind === 'weekly' ? { planVersion: 1 } : {}),
-    });
+    const parsed = claudeGenerationJobDataSchema.safeParse({ runId, kind, trigger: 'manual' });
     if (!parsed.success) throw new Error('Invalid manual generation run ID');
     const jobId = `${JOB_NAMES.claudeGenerate}.${parsed.data.runId}`;
     await bounded(
@@ -296,7 +291,7 @@ export class MarketJobs implements OnApplicationShutdown {
     }
   }
 
-  /** A setting can affect every marked book. Use a single bounded queue
+  /** A setting can affect every bot's book. Use a single bounded queue
    * write, preserving the same per-market deduplication as the fill path. */
   async refreshMarketMakers(
     work: readonly { marketId: string; generation: bigint }[],

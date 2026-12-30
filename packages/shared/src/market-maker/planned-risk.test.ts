@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CONTRACT_TERMS as terms } from '../contract.js';
-import { planMarketMakerQuotes, type MarketMakerPlanInput } from './m15-rules.js';
+import { planMarketMakerQuotes, type MarketMakerPlanInput } from './plan.js';
 import {
   reconcileBotQuotes,
   reservedPnl,
@@ -12,7 +12,7 @@ import { projectMarketMakerStage, sideSupply } from './supply-caps.js';
 
 // At d=0 the first twenty bids on both sides are 48 Coin each. For each
 // settlement result at most one side loses, so the full reservation adds 960.
-const settings = { b: 1_000, levels: 1, quantity: 20, safetyTicks: 1 };
+const settings = { b: 1_000, quantity: 20, safetyTicks: 1 };
 const limits = { maxLoss: 10_000n, reduceAtBp: 7_000, haltAtBp: 9_000, reduceRatioBp: 5_000 };
 const supplyCaps = { increaseQty: 20, decreaseQty: 100 };
 const input = (heldLoss: bigint): MarketMakerPlanInput => ({
@@ -20,8 +20,6 @@ const input = (heldLoss: bigint): MarketMakerPlanInput => ({
   limits,
   supplyCaps,
   terms,
-  m15Rules: true,
-  usePlannedRisk: true,
   book: { coin: 40_000n - heldLoss, invested: 40_000n, recovered: 0n, yesQty: 0, noQty: 0 },
   liveOrders: [],
 });
@@ -109,7 +107,6 @@ describe('the unreduced reservation determines the capped stage (#412, M15-D24)'
 
   it('counts every price in the full capped target after opposite-fill trims', () => {
     // The #411 opposite-fill guard trims one side to ten contracts.
-    // Count prices beyond the first level even with levels=1.
     const base = input(6_600n);
     const book = { ...base.book, yesQty: 1 };
     const request = {
@@ -118,7 +115,11 @@ describe('the unreduced reservation determines the capped stage (#412, M15-D24)'
       settings: { ...settings, b: 20 },
       supplyCaps: { ...supplyCaps, decreaseQty: 10 },
     };
-    const full = planMarketMakerQuotes({ ...request, usePlannedRisk: false }).plan;
+    // The same target with thresholds it cannot reach.
+    const full = planMarketMakerQuotes({
+      ...request,
+      limits: { ...limits, reduceAtBp: 10_000, haltAtBp: 10_000 },
+    }).plan;
     expect(full.stage).toBe('normal');
     expect(full.yesBids.length).toBeGreaterThan(1);
     const target = reconcileBotQuotes(full, []).place;
@@ -146,13 +147,6 @@ describe('the unreduced reservation determines the capped stage (#412, M15-D24)'
         yesBids: { decreasing: Math.min(decreaseQty, 7), increasing: 0 },
         noBids: { decreasing: 0, increasing: 0 },
       });
-    }
-  });
-
-  it('skips projection without a marked capped version and an explicit switch', () => {
-    const base = input(6_040n);
-    for (const patch of [{ m15Rules: false }, { supplyCaps: null }, { usePlannedRisk: false }]) {
-      expect(projectMarketMakerStage({ ...base, ...patch })).toBeUndefined();
     }
   });
 

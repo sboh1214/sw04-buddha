@@ -33,10 +33,7 @@ export const fillClassifications = pgTable(
     baseRevision: bigint({ mode: 'bigint' }).notNull(),
     beforeStatsRevision: bigint({ mode: 'bigint' }).notNull(),
     afterStatsRevision: bigint({ mode: 'bigint' }).notNull(),
-    requestedBy: text()
-      .notNull()
-      .references(() => user.id, { onDelete: 'restrict' }),
-    approvedBy: text()
+    performedBy: text()
       .notNull()
       .references(() => user.id, { onDelete: 'restrict' }),
     performedAt: timestampTz().notNull(),
@@ -55,6 +52,5 @@ export const fillClassifications = pgTable(
       'fill_classifications_stats_check',
       sql`${t.beforeStatsRevision}>=0 AND ${t.afterStatsRevision}=${t.beforeStatsRevision}+1`,
     ),
-    check('fill_classifications_admin_check', sql`${t.requestedBy}<>${t.approvedBy}`),
   ],
 );

@@ -12,7 +12,7 @@ import {
   disputeHoldingText,
   disputeSubmitterName,
 } from './admin-disputes';
-import { ApiError, type AdminMarket, type AdminMarketDispute } from './api';
+import { ApiError, type AdminMarketDispute } from './api';
 
 function refused(status: number, code: ErrorCode, details?: unknown): ApiError {
   return new ApiError(status, { code, message: code, details });
@@ -20,11 +20,6 @@ function refused(status: number, code: ErrorCode, details?: unknown): ApiError {
 
 const REGISTRANT = 'registrant';
 const APPROVER = 'approver';
-
-/** Just what the decision's availability reads of the market: its current judgement. */
-const judged = {
-  judgement: { current: { registeredBy: { id: REGISTRANT } } },
-} as unknown as Pick<AdminMarket, 'judgement'>;
 
 /**
  * 판정 이의's operator side (#175, ADR-0104; ADR-0093 decision 1 #173 items 2·7·13): 이의 접수's
@@ -56,23 +51,21 @@ describe('who may dismiss or accept (#173 item 2)', () => {
   const submitter = { id: 'member', nickname: '낸이' };
   const of = (status: AdminMarketDispute['status']) => ({ status, submitter });
 
-  it('is any admin but the version’s registrant — its approver included — while it is pending', () => {
-    expect(disputeDecisionUnavailable(of('pending'), judged, APPROVER)).toBeNull();
-    expect(disputeDecisionUnavailable(of('pending'), judged, 'third')).toBeNull();
-    expect(disputeDecisionUnavailable(of('pending'), judged, REGISTRANT)).toBe('registrant');
-    // Nor its submitter, given the admin role after disputing.
-    expect(disputeDecisionUnavailable(of('pending'), judged, submitter.id)).toBe('own');
+  it('is any admin but its submitter, the version’s registrant and approver included, while pending', () => {
+    expect(disputeDecisionUnavailable(of('pending'), APPROVER)).toBeNull();
+    expect(disputeDecisionUnavailable(of('pending'), 'third')).toBeNull();
+    expect(disputeDecisionUnavailable(of('pending'), REGISTRANT)).toBeNull();
+    // Not its submitter, given the admin role after disputing.
+    expect(disputeDecisionUnavailable(of('pending'), submitter.id)).toBe('own');
     // Its status first, as the API asks.
-    expect(disputeDecisionUnavailable(of('retracted'), judged, REGISTRANT)).toBe('retracted');
+    expect(disputeDecisionUnavailable(of('retracted'), REGISTRANT)).toBe('retracted');
     for (const status of ['dismissed', 'accepted'] as const) {
-      expect(disputeDecisionUnavailable(of(status), judged, APPROVER), status).toBe('decided');
+      expect(disputeDecisionUnavailable(of(status), APPROVER), status).toBe('decided');
     }
   });
 
-  it('offers nothing until the admin on screen is known, nor with no judgement read', () => {
-    expect(disputeDecisionUnavailable(of('pending'), judged, undefined)).toBeUndefined();
-    const none = { judgement: { current: null } } as unknown as Pick<AdminMarket, 'judgement'>;
-    expect(disputeDecisionUnavailable(of('pending'), none, APPROVER)).toBeUndefined();
+  it('offers nothing until the admin on screen is known', () => {
+    expect(disputeDecisionUnavailable(of('pending'), undefined)).toBeUndefined();
   });
 
   it('counts what holds the confirmation in words', () => {
@@ -85,12 +78,12 @@ describe('who may dismiss or accept (#173 item 2)', () => {
     // #173 item 7: 수용은 곧 정정 — the market waits until the correction (#176).
     expect(DISPUTE_DECISION_DIALOG.accept.body).toContain('정정');
     expect(DISPUTE_DECISION_DIALOG.accept.body).toContain('잠정 결과에 머물고');
-    // A rejected or retracted correction sends it back to 검토 중 (owner answer 2026-11-02, #176):
-    // the 수용 is no longer said to be final.
+    // A rejected or retracted correction sends it back to 검토 중 (owner answer 2026-11-02, #176), so
+    // the 수용 is not said to be final.
     expect(DISPUTE_DECISION_DIALOG.accept.body).toContain('검토 중으로 돌아갑니다');
     expect(DISPUTE_DECISION_DIALOG.accept.body).not.toContain('되돌릴 수 없습니다');
     // #24 makes the decision reason public to every visitor, including the submitter; the
-    // operator's identity stays private even though the reason is no longer submitter-only.
+    // operator's identity stays private.
     expect(copy.adminMarketDisputeDecisionHint).toContain('공개 판정 기록');
     expect(copy.adminMarketDisputeDecisionHint).toContain('모든 방문자');
     expect(copy.adminMarketDisputeDecisionHint).toContain('관리자는 공개하지 않습니다');
@@ -108,11 +101,6 @@ describe('a refused decision (disputeDecisionFailure)', () => {
     expect(disputeDecisionFailure(notAllowed('decided'))).toEqual({
       kind: 'alert',
       message: copy.errAdminDisputeDecided,
-      refresh: true,
-    });
-    expect(disputeDecisionFailure(notAllowed('registrant'))).toEqual({
-      kind: 'alert',
-      message: copy.adminMarketDisputesRegistrant,
       refresh: true,
     });
     expect(disputeDecisionFailure(notAllowed('own'))).toEqual({

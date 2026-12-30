@@ -16,10 +16,12 @@ import { recoverReconciliationHold } from './reconciliation-recovery.js';
 import { balances, ledgerAccounts, ledgerEntries, orders, positions } from './schema/index.js';
 import {
   createApprovalRequest,
+  createConfiguredOpenMarket,
   createMarket,
   createMarketMakerAccount,
   createPosition,
   createUser,
+  setSupplyCapStandards,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import {
@@ -27,8 +29,8 @@ import {
   fundMarketMakerFunds,
   fundTestTreasury,
   mintTestPairs,
-  recordLegacyCorrectionForTest,
-  recordLegacyMarketMakerCapitalForTest,
+  recordUnboundCorrectionForTest,
+  recordUnboundMarketMakerCapitalForTest,
   withLedgerGuardsOff,
 } from './test/ledger.js';
 import { createOrder, openOrderIntake, placeTestOrder } from './test/orders.js';
@@ -37,7 +39,6 @@ const SETTINGS = {
   budgetCoin: 10_000n,
   maxLossCoin: 5_000n,
   b: 100,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
 };
@@ -61,6 +62,7 @@ describe.skipIf(!hasTestDb())('read-only market maker risk snapshot (#128)', () 
     });
   async function configured() {
     const actorId = (await createUser(t.db, { role: 'admin' })).user.id;
+    await setSupplyCapStandards(t.db, { adminId: actorId, increase: 20, decrease: 100 });
     const market = await createMarket(t.db, { createdBy: actorId, status: 'draft' });
     await t.db.transaction((tx) =>
       setMarketLiquidity(tx, {
@@ -82,7 +84,7 @@ describe.skipIf(!hasTestDb())('read-only market maker risk snapshot (#128)', () 
   }
   async function recall(marketId: string, amountCoin: bigint) {
     // Historical partial returns are reader fixtures, never a new terminal recall.
-    await recordLegacyMarketMakerCapitalForTest({
+    await recordUnboundMarketMakerCapitalForTest({
       type: 'BOT_RECALL',
       amountCoin,
       from: fundsRef(marketId),
@@ -92,12 +94,12 @@ describe.skipIf(!hasTestDb())('read-only market maker risk snapshot (#128)', () 
       idempotencyKey: randomUUID(),
     });
   }
-  const legacyCorrection = async (
-    from: Parameters<typeof recordLegacyCorrectionForTest>[0]['from'],
-    to: Parameters<typeof recordLegacyCorrectionForTest>[0]['to'],
+  const unboundCorrection = async (
+    from: Parameters<typeof recordUnboundCorrectionForTest>[0]['from'],
+    to: Parameters<typeof recordUnboundCorrectionForTest>[0]['to'],
     amountCoin: bigint,
   ) =>
-    recordLegacyCorrectionForTest({
+    recordUnboundCorrectionForTest({
       from,
       to,
       amountCoin,
@@ -118,21 +120,15 @@ describe.skipIf(!hasTestDb())('read-only market maker risk snapshot (#128)', () 
     };
   }
 
-  it('keeps missing config, missing global MM and missing funds explicit, without creating them', async () => {
-    const old = await createMarket(t.db);
-    const before = await written();
-    expect(await snapshot(old.id)).toEqual({
-      kind: 'unavailable',
-      marketId: old.id,
-      reason: 'missing_config',
-    });
-    expect(await written()).toEqual(before);
+  it('keeps a missing global MM and missing funds explicit, without creating them', async () => {
     const { market } = await configured();
+    const before = await written();
     expect(await snapshot(market.id)).toEqual({
       kind: 'unavailable',
       marketId: market.id,
       reason: 'missing_market_maker',
     });
+    expect(await written()).toEqual(before);
     await createMarketMakerAccount(t.db);
     expect(await snapshot(market.id)).toEqual({
       kind: 'unavailable',
@@ -173,7 +169,7 @@ describe.skipIf(!hasTestDb())('read-only market maker risk snapshot (#128)', () 
   });
 
   it('includes locked Coin/contracts once and only live MM remainders from this market', async () => {
-    const { market } = await configured();
+    const market = await createConfiguredOpenMarket(t.db, { liquiditySettings: SETTINGS });
     const ownerId = await fundMarketMakerFunds(t.db, market.id, 1_000n);
     const human = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
     await mintTestPairs(t.db, {
@@ -289,14 +285,14 @@ describe.skipIf(!hasTestDb())('read-only market maker risk snapshot (#128)', () 
     const human = (await createUser(t.db)).user.id;
     const treasury = { kind: 'treasury' as const };
     const collateral = { kind: 'market_collateral' as const, marketId: market.id };
-    await legacyCorrection(treasury, fundsRef(market.id), 25n);
-    await legacyCorrection(fundsRef(market.id), treasury, 7n);
+    await unboundCorrection(treasury, fundsRef(market.id), 25n);
+    await unboundCorrection(fundsRef(market.id), treasury, 7n);
     await recall(market.id, 10n);
-    await legacyCorrection(treasury, collateral, 11n);
-    await legacyCorrection(collateral, treasury, 3n);
-    await legacyCorrection(treasury, { kind: 'user', userId: human }, 13n);
-    await legacyCorrection(treasury, fundsRef(other.market.id), 17n);
-    await legacyCorrection(fundsRef(other.market.id), treasury, 5n);
+    await unboundCorrection(treasury, collateral, 11n);
+    await unboundCorrection(collateral, treasury, 3n);
+    await unboundCorrection(treasury, { kind: 'user', userId: human }, 13n);
+    await unboundCorrection(treasury, fundsRef(other.market.id), 17n);
+    await unboundCorrection(fundsRef(other.market.id), treasury, 5n);
     expect((await ready(market.id)).book).toEqual({
       coin: 1_008n,
       yesQty: 0,
@@ -327,7 +323,6 @@ describe.skipIf(!hasTestDb())('read-only market maker risk snapshot (#128)', () 
     'uses approved #93 correction accounting for actual/ledger gap %s',
     async (delta) => {
       const { market, actorId } = await configured();
-      const approver = (await createUser(t.db, { role: 'admin' })).user.id;
       await fundMarketMakerFunds(t.db, market.id, 1_000n);
       const account = (await findLedgerAccount(t.db, fundsRef(market.id)))!;
       await damageActualCoinForTest(account.id, delta);
@@ -349,13 +344,13 @@ describe.skipIf(!hasTestDb())('read-only market maker risk snapshot (#128)', () 
         targetId: String(account.id),
         requestedBy: actorId,
         payload: { failureResultId: String(audit.result.id), candidate, userReason: null },
-        decision: { status: 'approved', by: approver },
+        decision: { status: 'approved', by: actorId },
       });
       const corrected = await t.db.transaction((tx) =>
         applyReconciliationCorrection(tx, {
           approvalId: request.id,
           requestedBy: actorId,
-          approverId: approver,
+          approverId: actorId,
         }),
       );
       expect(corrected.correction.ledgerEntryId === null).toBe(delta < 0n);
@@ -369,15 +364,14 @@ describe.skipIf(!hasTestDb())('read-only market maker risk snapshot (#128)', () 
         targetId: audit.hold.id,
         requestedBy: actorId,
         payload: { holdId: audit.hold.id, failureResultId: String(audit.hold.failureResultId) },
-        decision: { status: 'approved', by: approver },
+        decision: { status: 'approved', by: actorId },
       });
       await t.db.transaction((tx) =>
         recoverReconciliationHold(tx, {
           holdId: audit.hold!.id,
           failureResultId: audit.hold!.failureResultId,
           approvalId: recovery.id,
-          requestedBy: actorId,
-          approverId: approver,
+          approverId: actorId,
         }),
       );
       const expected = delta > 0n ? 1_010n : 1_000n;
@@ -429,30 +423,39 @@ describe.skipIf(!hasTestDb())('read-only market maker risk snapshot (#128)', () 
     });
   });
 
-  it('marks a missing automatic balance row as damaged, even without configuration', async () => {
-    const old = await createMarket(t.db);
-    await fundMarketMakerFunds(t.db, old.id, 100n);
-    const account = (await findLedgerAccount(t.db, fundsRef(old.id)))!;
+  it('marks a missing automatic balance row as damaged', async () => {
+    const { market } = await configured();
+    await fundMarketMakerFunds(t.db, market.id, 100n);
+    const account = (await findLedgerAccount(t.db, fundsRef(market.id)))!;
     await withLedgerGuardsOff((client) =>
       client.query('DELETE FROM balances WHERE account_id=$1', [account.id]),
     );
-    expect(await snapshot(old.id)).toEqual({
+    expect(await snapshot(market.id)).toEqual({
       kind: 'inconsistent',
-      marketId: old.id,
+      marketId: market.id,
       reason: 'missing_balance',
     });
   });
 
-  it('detects Coin and contract lock mismatches before returning missing legacy config', async () => {
-    const old = await createMarket(t.db);
-    const ownerId = await fundMarketMakerFunds(t.db, old.id, 100n);
-    const account = (await findLedgerAccount(t.db, fundsRef(old.id)))!;
-    expect(await snapshot(old.id)).toMatchObject({ kind: 'unavailable', reason: 'missing_config' });
+  it('treats funds in a market without a liquidity version as damaged', async () => {
+    const draft = await createMarket(t.db, { status: 'draft' });
+    await fundMarketMakerFunds(t.db, draft.id, 100n);
+    expect(await snapshot(draft.id)).toEqual({
+      kind: 'inconsistent',
+      marketId: draft.id,
+      reason: 'asset_validation',
+    });
+  });
+
+  it('detects Coin and contract lock mismatches', async () => {
+    const { market } = await configured();
+    const ownerId = await fundMarketMakerFunds(t.db, market.id, 100n);
+    const account = (await findLedgerAccount(t.db, fundsRef(market.id)))!;
     await damageActualCoinForTest(account.id, 1n);
-    expect(await snapshot(old.id)).toMatchObject({ kind: 'inconsistent', reason: 'coin_gap' });
+    expect(await snapshot(market.id)).toMatchObject({ kind: 'inconsistent', reason: 'coin_gap' });
     await damageActualCoinForTest(account.id, -1n);
-    await createOrder(t.db, { marketId: old.id, userId: ownerId });
-    expect(await snapshot(old.id)).toMatchObject({ kind: 'inconsistent', reason: 'coin_lock' });
+    await createOrder(t.db, { marketId: market.id, userId: ownerId });
+    expect(await snapshot(market.id)).toMatchObject({ kind: 'inconsistent', reason: 'coin_lock' });
     const second = await configured();
     await fundMarketMakerFunds(t.db, second.market.id, 100n);
     await createPosition(t.db, {
@@ -524,7 +527,7 @@ describe.skipIf(!hasTestDb())('read-only market maker risk snapshot (#128)', () 
     expect((refusal as { cause?: { code: string } }).cause?.code).toBe('25006');
   });
 
-  it('leaves human-only legacy intake usable when no MM configuration or funds exist', async () => {
+  it('leaves trading between people usable in a market the bot has no funds in', async () => {
     const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     await openOrderIntake(t.db, { adminId });
     const market = await createMarket(t.db, { createdBy: adminId });
@@ -532,7 +535,7 @@ describe.skipIf(!hasTestDb())('read-only market maker risk snapshot (#128)', () 
     const second = (await createUser(t.db, { balanceCoin: 100n })).user.id;
     expect(await snapshot(market.id)).toMatchObject({
       kind: 'unavailable',
-      reason: 'missing_config',
+      reason: 'missing_market_maker',
     });
     expect(
       await placeTestOrder(t.db, {

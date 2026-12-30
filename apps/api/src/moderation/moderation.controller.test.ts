@@ -7,7 +7,8 @@
  * a reporter — and a cancellation shows it again; a dismissal changes nothing the public reads and
  * the reporters read 기각; a warning is a record and a notice; the nickname goes back to an auto
  * nickname (held from the others, kept for operators), the 소개 is emptied and the image removed and
- * kept for operators only; an operator never acts on themselves, another does; every action,
+ * kept for operators only; an operator hides and dismisses reports on their own item as on any,
+ * but never warns, restricts or changes the profile of themselves, another does; every action,
  * cancellation and dismissal is recorded with its reason, operator and time; every admin reads the
  * queue, the pages and every report with its reporter. Two operators at once: one hiding of an item
  * stands, and an action takes the reports it resolves in the order a dismissal does (no deadlock).
@@ -398,21 +399,25 @@ describe.skipIf(!hasTestInfra)('/api/v1 moderation (integration)', () => {
         (await send(`/admin/moderation/comments/${comment.id}/hide`, { reason: 'other' }, admin))
           .statusCode,
       ).toBe(400);
-      // An operator's own post: refused to them, taken by another (decision 4 #50).
-      const own = await createPost(t.db, { marketId: market.id, authorId: admin.id });
-      await report(`/posts/${own.id}`);
-      expect(
-        refusalOf(await send(`/admin/moderation/posts/${own.id}/hide`, { reason: 'spam' }, admin)),
-      ).toBe('own');
-      const byOther = actionOf(
-        await send(`/admin/moderation/posts/${own.id}/hide`, { reason: 'spam' }, other),
-      );
-      expect(byOther).toMatchObject({
-        user: { id: admin.id },
-        createdBy: { id: other.id },
-        reportCount: 1,
-      });
-      expect(hidden.id).not.toBe(byOther.id);
+      // An operator's own post, hidden by themselves or by another.
+      for (const who of [admin, other]) {
+        const own = await createPost(t.db, { marketId: market.id, authorId: admin.id });
+        await report(`/posts/${own.id}`);
+        const onOwn = actionOf(
+          await send(`/admin/moderation/posts/${own.id}/hide`, { reason: 'spam' }, who),
+        );
+        expect(onOwn).toMatchObject({
+          user: { id: admin.id },
+          aboutViewer: who === admin,
+          reportCount: 1,
+        });
+        const [row] = await t.db
+          .select({ by: schema.moderationActions.createdBy })
+          .from(schema.moderationActions)
+          .where(eq(schema.moderationActions.id, onOwn.id));
+        expect(row!.by).toBe(who.id);
+        expect(onOwn.id).not.toBe(hidden.id);
+      }
     });
 
     it('shows the item again once cancelled with a reason, and keeps the reports resolved', async () => {
@@ -476,13 +481,9 @@ describe.skipIf(!hasTestInfra)('/api/v1 moderation (integration)', () => {
       ).toBe(400);
     });
 
-    it('refuses a comment’s hiding on the operator’s own, a deleted and a hidden comment', async () => {
+    it('hides an operator’s own comment, and refuses a deleted and a hidden one', async () => {
       const own = await createComment(t.db, { postId: post.id, authorId: admin.id });
-      expect(
-        refusalOf(
-          await send(`/admin/moderation/comments/${own.id}/hide`, { reason: 'spam' }, admin),
-        ),
-      ).toBe('own');
+      actionOf(await send(`/admin/moderation/comments/${own.id}/hide`, { reason: 'spam' }, admin));
       const deleted = await createComment(t.db, {
         postId: post.id,
         authorId: author.id,
@@ -505,14 +506,14 @@ describe.skipIf(!hasTestInfra)('/api/v1 moderation (integration)', () => {
           await send(`/admin/moderation/comments/${hidden.id}/hide`, { reason: 'spam' }, admin),
         ),
       ).toBe('hidden');
-      expect(await t.db.select().from(schema.moderationActions)).toEqual([]);
+      expect(await t.db.select().from(schema.moderationActions)).toEqual([
+        expect.objectContaining({ commentId: own.id, createdBy: admin.id }),
+      ]);
       const [kept] = await t.db
         .select({ hiddenAt: schema.postComments.hiddenAt })
         .from(schema.postComments)
         .where(eq(schema.postComments.id, deleted.id));
       expect(kept?.hiddenAt).toBeNull();
-      // Another operator hides the operator's own.
-      actionOf(await send(`/admin/moderation/comments/${own.id}/hide`, { reason: 'spam' }, other));
     });
 
     it('answers a second hiding of one item `hidden`, at once and past the item’s lock', async () => {
@@ -706,14 +707,26 @@ describe.skipIf(!hasTestInfra)('/api/v1 moderation (integration)', () => {
       for (const text of ['근거 글', '본문 첫 줄', '댓글']) expect(body).not.toContain(text);
     });
 
-    it('refuses to cancel an action on the operator themselves', async () => {
+    it('lets an operator cancel a hiding of their own item, and no other action on themselves', async () => {
       const own = await createPost(t.db, { marketId: market.id, authorId: admin.id });
       const hidden = actionOf(
         await send(`/admin/moderation/posts/${own.id}/hide`, { reason: 'spam' }, other),
       );
+      const shown = actionOf(
+        await send(`/admin/moderation/actions/${hidden.id}/cancel`, { reason: '내 글' }, admin),
+      );
+      expect(shown.cancelledAt).not.toBeNull();
+      const [row] = await t.db
+        .select({ by: schema.moderationActions.cancelledBy })
+        .from(schema.moderationActions)
+        .where(eq(schema.moderationActions.id, hidden.id));
+      expect(row!.by).toBe(admin.id);
+      const warning = actionOf(
+        await send(`/admin/moderation/users/${admin.id}/warn`, { reason: 'spam' }, other),
+      );
       expect(
         refusalOf(
-          await send(`/admin/moderation/actions/${hidden.id}/cancel`, { reason: '내 글' }, admin),
+          await send(`/admin/moderation/actions/${warning.id}/cancel`, { reason: '취소' }, admin),
         ),
       ).toBe('own');
     });
@@ -812,14 +825,9 @@ describe.skipIf(!hasTestInfra)('/api/v1 moderation (integration)', () => {
       expect(await queue()).toEqual([]);
     });
 
-    it('refuses the operator’s own reports, unknown ones and a missing reason', async () => {
+    it('takes the reports on an operator’s own item from them too, and refuses unknown ones and a missing reason', async () => {
       const own = await createPost(t.db, { marketId: market.id, authorId: admin.id });
       const onOwn = await report(`/posts/${own.id}`);
-      expect(
-        refusalOf(
-          await send('/admin/reports/dismiss', { reportIds: [onOwn.id], reason: '없음' }, admin),
-        ),
-      ).toBe('own');
       const notFound = await send(
         '/admin/reports/dismiss',
         { reportIds: [UNKNOWN], reason: '없음' },
@@ -845,7 +853,7 @@ describe.skipIf(!hasTestInfra)('/api/v1 moderation (integration)', () => {
         await send(
           '/admin/reports/dismiss',
           { reportIds: [onOwn.id, onOwn.id.toUpperCase()], reason: '없음' },
-          other,
+          admin,
         ),
       );
       expect(res.reports.map((row) => row.id)).toEqual([onOwn.id]);
@@ -2026,7 +2034,7 @@ describe.skipIf(!hasTestInfra)('/api/v1 moderation (integration)', () => {
       const deletedAt = new Date(Date.now() - 60_000);
       const purgedAt = new Date();
       await t.db.update(schema.posts).set({ deletedAt }).where(eq(schema.posts.id, post.id));
-      // As the worker's retention.purge leaves it (migration 0044).
+      // As the worker's retention.purge leaves it.
       await t.db
         .update(schema.posts)
         .set({
@@ -2454,7 +2462,6 @@ describe.skipIf(!hasTestInfra)('/api/v1 moderation (integration)', () => {
         createdAt: new Date(Date.now() - 2 * DAY_MS),
         endsAt: new Date(Date.now() - HOUR_MS),
       });
-      const ownPost = await createPost(t.db, { marketId: market.id, authorId: admin.id });
       const pending = await report(`/comments/${comment.id}`);
       expect(hiddenPost.type).toBe('hide');
       const before = await allRows();
@@ -2466,7 +2473,7 @@ describe.skipIf(!hasTestInfra)('/api/v1 moderation (integration)', () => {
       );
       expect((await reportRow(first.id)).status).toBe('actioned');
       const refusals = [
-        await send(`/admin/moderation/posts/${ownPost.id}/hide`, { reason: 'spam' }, admin),
+        await send(`/admin/moderation/users/${admin.id}/warn`, { reason: 'spam' }, admin),
         await send(`/admin/moderation/posts/${post.id}/hide`, { reason: 'spam' }, admin),
         await send(
           `/admin/moderation/actions/${hiddenComment.id}/cancel`,

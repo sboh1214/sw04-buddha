@@ -29,8 +29,8 @@ export type StartGrantNumberRow = typeof startGrantNumbers.$inferSelect;
  * the notice screen then says the number cannot receive its start Coin (오너 결정 2026-10-19,
  * ADR-0072). Asking the record rather than inferring it from a missing row keeps that answer true
  * of an account that got no grant another way (a test's onboarded account). The 운영 마켓메이커
- * never gets one: the database refuses its grant row (`start_grants_human_account`, migration
- * 0059, #115), and it has no `GET /me` to ask.
+ * never gets one: the database refuses its grant row (`start_grants_human_account`, #115), and it
+ * has no `GET /me` to ask.
  *
  * The account's own grant never counts: `GET /me` reads its rows in separate statements, so one
  * that overlaps the nickname step's commit can see no grant of its own in the first and that very
@@ -59,7 +59,7 @@ export async function startGrantHoldsNumber(
 /**
  * What a grant row stands for (#70, ADR-0071): paid (`granted_at`), cancelled when its account
  * withdrew while it waited (`cancelled_at`, owner decision 2026-10-18), or still waiting for its
- * amount. Migration 0031's CHECK keeps the two from being set together.
+ * amount. The CHECK `start_grants_settled_check` keeps the two from being set together.
  */
 export function startGrantStatus(
   row: Pick<StartGrantRow, 'grantedAt' | 'cancelledAt'>,
@@ -169,7 +169,7 @@ export type PayStartGrantResult =
  * Call it on the transaction handle; the payment is that transaction's. Its locks come in the one
  * order every writer of a grant takes them (ADR-0071): the account's 본인확인 record, the grant,
  * the balance.
- * 1. The grant's account, read without a lock (it never changes, migration 0031's trigger), then
+ * 1. The grant's account, read without a lock (it never changes, `start_grants_keep_record`), then
  *    its 본인확인 record (`isPhoneVerified`, FOR KEY SHARE): no Coin to an account that has none
  *    (#70's acceptance: the payment needs #183's record). The lock keeps a withdrawal from deleting
  *    the record — and from cancelling the grant, which takes the record first (`cancelStartGrant`)
@@ -239,7 +239,7 @@ export async function payStartGrant(
     throw new Error(`start grant ${grant.id} has a ledger entry but is not paid`);
   }
   const { entry: ledgerEntry, to: balance } = recorded;
-  // Migration 0031's trigger (0060's body) refuses this unless the entry above is this grant's own.
+  // `start_grants_keep_record` refuses this unless the entry above is this grant's own.
   const [paid] = await tx
     .update(startGrants)
     .set({ amountCoin, ledgerEntryId: ledgerEntry.id, grantedAt })
@@ -278,7 +278,7 @@ export type CancelStartGrantResult =
  * Cancels the start grant of `userId` if it still waits for its amount: the step the withdrawal
  * (#140) takes for the start Coin, inside its own transaction (owner decision 2026-10-18 — a grant
  * pending when its account withdraws is cancelled, and its number is not counted as having
- * received). Internal like the grant: no route calls it; nothing in this build does yet.
+ * received). Internal like the grant: the closure calls it, no route of its own.
  *
  * Call it on the withdrawal's transaction handle BEFORE the withdrawal writes the balance (탈퇴
  * 소멸): the order of ADR-0071 is 본인확인 기록 → grant → balance, which every payer keeps
@@ -289,8 +289,9 @@ export type CancelStartGrantResult =
  *    only after the withdrawal commits, finds no record and pays nothing, and a payment that holds
  *    it already commits first, so this then finds the grant paid (`granted`).
  * 2. The grant row FOR UPDATE, then, if it is pending, `cancelled_at` at the database clock.
- *    Migration 0031's triggers do the rest in the same statement: the grant never changes again
- *    (never paid later, never back to pending) and its numbers are released, kept as history.
+ *    `start_grants_keep_record` and `start_grants_release_numbers` do the rest in the same
+ *    statement: the grant never changes again (never paid later, never back to pending) and its
+ *    numbers are released, kept as history.
  */
 export async function cancelStartGrant(tx: Tx, userId: string): Promise<CancelStartGrantResult> {
   await tx
@@ -331,8 +332,9 @@ export async function cancelStartGrant(tx: Tx, userId: string): Promise<CancelSt
 }
 
 /**
- * The grants still waiting for an amount, oldest first (the partial index of migration 0031),
- * at most `limit` of them: the worker's scan pays them one transaction each.
+ * The grants still waiting for an amount, oldest first (the partial index
+ * `start_grants_pending_created_at_idx`), at most `limit` of them: the worker's scan pays them one
+ * transaction each.
  *
  * Only grants whose account still has its 본인확인 record: `payStartGrant` pays no other. A grant
  * whose account withdrew is cancelled by the withdrawal and is not pending; one whose record went

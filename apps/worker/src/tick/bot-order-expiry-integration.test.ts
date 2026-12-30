@@ -12,15 +12,10 @@ import {
   hasTestDb,
   ledgerAccountBalance,
   openOrderIntake,
-  setReleaseSetting,
+  setBotQuoteTiming,
   type TestDb,
 } from '@buddha/db/test';
-import {
-  BOT_ORDER_RENEW_SECONDS_SETTING,
-  BOT_ORDER_TTL_SECONDS_SETTING,
-  marketBookEvent,
-  marketChannel,
-} from '@buddha/shared';
+import { marketBookEvent, marketChannel } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -41,35 +36,20 @@ describe.skipIf(!hasTestDb())('registered bot order expiry on the worker tick (#
 
   const open = () =>
     createOpenedMarket(t.db, {
-      m15Rules: true,
       liquiditySettings: {
         budgetCoin: 10_000n,
         maxLossCoin: 5_000n,
         b: 100_000,
-        levels: 3,
         quantity: 10,
         safetyTicks: 1,
       },
     });
 
-  async function quotedMarket(ttl: number, renew?: number) {
+  async function quotedMarket(ttl: number, renew: number) {
     await t.reset();
     const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     await openOrderIntake(t.db, { adminId });
-    await setReleaseSetting(t.db, {
-      adminId,
-      key: BOT_ORDER_TTL_SECONDS_SETTING.key,
-      value: ttl,
-      status: 'approved',
-    });
-    if (renew !== undefined) {
-      await setReleaseSetting(t.db, {
-        adminId,
-        key: BOT_ORDER_RENEW_SECONDS_SETTING.key,
-        value: renew,
-        status: 'approved',
-      });
-    }
+    await setBotQuoteTiming(t.db, adminId, ttl, renew);
     const { market } = await open();
     const id = market.id;
     const logger = pino({ level: 'silent' });
@@ -161,7 +141,7 @@ describe.skipIf(!hasTestDb())('registered bot order expiry on the worker tick (#
   });
 
   it('expires the opening quotes, signals the committed book once and queues a fresh generation', async () => {
-    const { id, first, tick, publish, enqueueMarketMaker, refresh } = await quotedMarket(1);
+    const { id, first, tick, publish, enqueueMarketMaker, refresh } = await quotedMarket(2, 1);
     const deadline = Math.max(...first.map((order) => order.expiresAt!.getTime()));
     const wait = deadline - (await clockTimestamp(t.db)).getTime();
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait + 10));

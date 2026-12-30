@@ -146,8 +146,7 @@ interface RegisterVariables {
  * checks it (`incidentDraft`), what each field lacks said once the confirm was pressed — the
  * instant's 'after now' at once, and drawn again as the minute typed comes (`collectedAtWait`).
  * Once the market read takes no registration (`incidentUnregistrable`) the dialog says why and
- * sends nothing. The registrant may be the paid version's registrant (144-4 "사건 등록 … 할 수
- * 있다"); the server refuses a registration no other admin could decide (`no_decider`).
+ * sends nothing.
  */
 function RegisterIncidentDialog({
   market,
@@ -404,8 +403,8 @@ function sendReview(market: AdminMarket, kind: 'confirm' | 'dismiss') {
 }
 
 /**
- * 오류 확인 or 기각 (144-3: a review decision with a reason, by an admin who is neither the
- * registrant nor the paid version's registrant — 144-4 — nor conflicted, #143): the reviewer's
+ * 오류 확인 or 기각 (144-3: a review decision with a reason, by any admin who is not conflicted,
+ * #143, the registrant included): the reviewer's
  * reason (admins only) and the 이해충돌 없음 confirmation, unchecked. 오류 확인 publishes the 판정
  * 정정 at once and cannot be undone; 기각 leaves nothing public, and a new incident may follow.
  */

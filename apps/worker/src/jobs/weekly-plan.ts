@@ -1,20 +1,27 @@
-import { type Db, schema, clockTimestamp } from '@buddha/db';
+import { type Db, schema, clockTimestamp, weeklyPlanReplaced } from '@buddha/db';
 import { and, asc, eq, gt, gte, isNull, lt } from 'drizzle-orm';
 import { runClaudeGeneration } from './claude-generation.js';
 
 const { seriesPlans, calendarEvents: events, series, seriesOccurrences: rounds } = schema;
 
+const DAY = 86_400_000;
+
 // One immutable local snapshot per Monday slot. Redis retries can recover an
 // interruption between the snapshot and admission. The run id stays the same.
+// The other mornings only send the week's plan if it still waits for its call,
+// as one does that an outage of Claude held back.
 export async function runWeeklyPlan(
   db: Db,
-  scheduledAt: Date,
+  at: Date,
   options: Parameters<typeof runClaudeGeneration>[2],
 ) {
-  if (scheduledAt.getUTCDay() !== 1 || scheduledAt.getTime() % 86_400_000 !== 0) {
-    throw new Error('Invalid weekly slot');
-  }
-  const until = new Date(scheduledAt.getTime() + 14 * 86_400_000);
+  if (at.getTime() % DAY !== 0) throw new Error('Invalid weekly slot');
+  const daysLate = (at.getUTCDay() + 6) % 7;
+  const scheduledAt = new Date(at.getTime() - daysLate * DAY);
+  const until = new Date(scheduledAt.getTime() + 14 * DAY);
+  // The queue can keep a job for days. One that comes after the next plan was due is too late.
+  const now = await clockTimestamp(db);
+  if (now < scheduledAt || weeklyPlanReplaced(scheduledAt, now)) return;
   const find = async () =>
     (
       await db
@@ -23,13 +30,12 @@ export async function runWeeklyPlan(
         .where(eq(seriesPlans.scheduledAt, scheduledAt))
     )[0];
   let plan = await find();
+  if (!plan && daysLate) return;
   if (!plan) {
     // Both lists describe the same instant. Insert outside REPEATABLE READ so
     // a concurrent winner can be read without a serialization failure.
     const schedule = await db.transaction(
       async (tx) => {
-        const now = await clockTimestamp(tx);
-        if (now < scheduledAt || now >= until) return null;
         const calendar = await tx
           .select({
             id: events.id,
@@ -77,7 +83,6 @@ export async function runWeeklyPlan(
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
-    if (!schedule) return;
     const [saved] = await db
       .insert(seriesPlans)
       .values({ scheduledAt, until, schedule })

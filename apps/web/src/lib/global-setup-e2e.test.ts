@@ -18,12 +18,13 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@playwright/test', () => ({ request: { newContext: mocks.newContext } }));
 vi.mock('../../e2e/seed-opening-fixture', () => ({ seedOpeningFixture: mocks.open }));
 vi.mock('../../e2e/helpers', () => ({
-  signInFirstSeedAdmin: mocks.signIn,
-  signInSecondSeedAdmin: mocks.signIn,
+  signInSeedAdmin: mocks.signIn,
   ensureDisputeWindow: mocks.configure,
   ensureStartCoin: mocks.configure,
   ensureRegrantSettings: mocks.configure,
   ensureOrderSettings: mocks.configure,
+  ensureGenerationOff: mocks.configure,
+  ensureAdminAlertsOn: mocks.configure,
   ensureCategoryTree: mocks.configure,
   awaitOwnStartGrant: mocks.configure,
 }));
@@ -59,12 +60,12 @@ describe('Playwright global setup (#437)', () => {
   it('seeds the example once after successful profile setup and closes the checked fixture', async () => {
     await globalSetup(config);
     expect(mocks.open).toHaveBeenCalledOnce();
-    expect(mocks.signIn).toHaveBeenCalledTimes(2);
+    expect(mocks.signIn).toHaveBeenCalledOnce();
     expect(mocks.prepareProfile).toHaveBeenCalledBefore(mocks.seedEvidence);
     expect(mocks.seedEvidence).toHaveBeenCalledOnce();
     expect(mocks.seedEvidence).toHaveBeenCalledBefore(mocks.close);
     expect(mocks.close).toHaveBeenCalledOnce();
-    expect(mocks.dispose).toHaveBeenCalledTimes(2);
+    expect(mocks.dispose).toHaveBeenCalledOnce();
   });
 
   it('closes the checked fixture without inserting evidence if profile setup fails', async () => {
@@ -72,6 +73,6 @@ describe('Playwright global setup (#437)', () => {
     await expect(globalSetup(config)).rejects.toThrow('profile conflict');
     expect(mocks.seedEvidence).not.toHaveBeenCalled();
     expect(mocks.close).toHaveBeenCalledOnce();
-    expect(mocks.dispose).toHaveBeenCalledTimes(2);
+    expect(mocks.dispose).toHaveBeenCalledOnce();
   });
 });

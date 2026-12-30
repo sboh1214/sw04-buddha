@@ -11,10 +11,10 @@ import { POST_TITLE_MAX_LENGTH } from './post.js';
  * characters, links and images, '수정됨' once edited, earlier versions kept for operators only, as
  * a post's are), and pin them in the fixed area above the community list only — at most
  * NOTICE_PIN_LIMIT at a time, never unpinned automatically; an unpinned notice stays on the admin
- * screen and can be pinned again. Any admin writes, edits, pins and unpins, with no second admin's
- * approval, and each of the four records its admin and time (`admin_actions`, no reason). A notice
- * is shown as written by '운영팀', never by an operator's nickname, and takes no comments, likes
- * or reports. The theme pages' notices (#81) are another feature.
+ * screen and can be pinned again. Any admin writes, edits, pins and unpins, and each of the four
+ * records its admin and time (`admin_actions`, no reason). A notice is shown as written by '운영팀',
+ * never by an operator's nickname, and takes no comments, likes or reports. The theme pages'
+ * notices (#81) are another feature.
  *
  * The owner's answers of 2026-10-21 (ADR-0077): only a PINNED notice is public — one never pinned
  * or unpinned answers like a missing notice, its images too, and stays on the admin screens; the

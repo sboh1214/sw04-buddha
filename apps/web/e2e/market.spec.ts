@@ -7,12 +7,11 @@ import { selectDetailTab } from './detail-tabs';
 import {
   accountIdOf,
   adminAccount,
-  approveSupplementAsReviewer,
+  approveSupplement,
   closeMarket,
   createMarketNews,
   createOpenMarket,
   dataOf,
-  detailCopyTestId,
   expectNoSideScroll,
   expect,
   expectYellowWarning,
@@ -22,6 +21,7 @@ import {
   placeOrder,
   REALTIME_BUDGET_MS,
   requestSupplement,
+  showActivity,
   signIn,
   signUp,
   subscribed,
@@ -47,8 +47,8 @@ import {
  * the API's answer with a price put in.
  *
  * The frame itself (#122): N02 §4's order at each width, the two columns from md up, the mobile
- * 호가·거래 내역 switch, the 매수 bar on the tab bar and its sheet, the 준비 중 slots (내 거래, 내
- * 대기 주문), which of them only a signed-in reader gets and the one sign-in prompt a visitor gets
+ * 호가·거래 내역 switch, the 매수 bar on the tab bar and its sheet, the personal areas (내 포지션, 내 거래,
+ * 내 대기 주문) that only a signed-in reader gets and the one sign-in prompt a visitor gets
  * instead — '시장 상세 · 375px', '시장 상세 · 1280px' and '시장 상세 · 상태와 로그인' below. The 호가창
  * (#122, ADR-0138) is the public book: YES over NO below lg and side by side at 1280, '호가 없음' on
  * every side of a market nobody quotes, and a closed market's 마감 line; its rows and their moves
@@ -126,18 +126,16 @@ test.describe('시장 상세', () => {
     expect(response.status()).toBe(200);
     const html = await response.text();
 
-    // 질문 — a client component now (`LiveQuestionHeading`, so an admin's title edit reaches
-    // the heading the way it already reaches the chart label), which is why this assertion
-    // is the guard and not a formality: it renders inside the page's HydrationBoundary and
-    // falls back to the row the server fetched (`?? fallback`). Move it above the boundary
-    // and the seed is not there yet — measured, that also strips 시장가격 and the chart out of
-    // this same HTML. Delete the fallback and this line goes red.
+    // 질문 — a client component (`LiveQuestionHeading`, so an admin's title edit reaches the heading
+    // as it reaches the chart label), which is why this assertion is the guard: it renders inside
+    // the page's HydrationBoundary and falls back to the row the server fetched (`?? fallback`).
+    // Move it above the boundary and the seed is not there yet — measured, that also strips 시장가격
+    // and the chart out of this same HTML. Delete the fallback and this line goes red.
     expect(html).toContain(market.title);
     expect(html).toContain('data-testid="market-detail-question"');
 
     // 가격 — hydrated from the seeded `['market', id]` entry, so it reaches the HTML too. With no
-    // fill it is 체결 없음 (N02 §5), and no opening setting may stand in for it: the 50 Coin a
-    // direct-AMM market used to open at must not be anywhere on the page (#125).
+    // fill it is 체결 없음 (N02 §5), and no opening setting may stand in for it.
     expect(html).toContain(copy.noFills);
     expect(html).not.toContain(`${copy.yes} 50 Coin`);
     // …and 체결 없음 is the header's one reading: no NO complement beside it, since there is no
@@ -145,7 +143,7 @@ test.describe('시장 상세', () => {
     expect(html).not.toContain('data-testid="market-probability-no"');
 
     // rules — never collapsed, and never behind a cache BRANCH (PLAN 11.1's Kalshi
-    // principle). `LiveRulesSection` is a client component now, which is fine: it renders
+    // principle). `LiveRulesSection` is a client component, which is fine: it renders
     // inside the page's HydrationBoundary and falls back to the row the server fetched
     // (`?? fallback`), so this holds whether or not the seeded query is readable. Delete
     // that fallback and this assertion goes red, which is why it is not optional polish.
@@ -178,21 +176,16 @@ test.describe('시장 상세', () => {
     expect(html).toContain(copy.marketPriceNotice);
 
     // 주문 영역 of an open market: the order panel's place (#66, ADR-0140), a Skeleton in the
-    // server's HTML — the panel is drawn once the page knows its width and its reader — and
-    // nothing of the old direct-AMM trade panel.
+    // server's HTML — the panel is drawn once the page knows its width and its reader.
     expect(html).toContain('data-testid="order-area"');
     expect(html).toContain('data-testid="order-panel-pending"');
     expect(html).not.toContain('data-testid="order-panel"');
-    expect(html).not.toContain('data-testid="order-area-notice"');
-    expect(html).not.toContain('data-testid="trade-');
 
     /*
      * The frame (#122). 배경 is the server's too, as plain text under its heading. The mobile
      * 매수 bar is in the HTML of an open market with its two entry points and no price on either;
-     * its sheet is not (it mounts on a press). The public judging record (#24) is there,
-     * like 배경 and 규칙, once for each width's place, since the two widths draw them in different
-     * places and each reads its own copy where it is drawn (ADR-0067); CSS shows one. So is 토론's
-     * frame, public too and no longer one of them (#47, ADR-0075) — its heading, 글쓰기 and its
+     * its sheet is not (it mounts on a press). The public judging record (#24) is there
+     * once, like 배경 and 규칙. So is 토론's frame (#47, ADR-0075) — its heading, 글쓰기 and its
      * loading state, for its posts, its count and its empty notice are read in the browser only
      * (owner decision 2026-10-20 1; discussion.spec.ts reads them). The personal
      * areas — 내 포지션, 내 거래, 내 대기 주문 — never are, for nobody, and neither is the one
@@ -217,9 +210,7 @@ test.describe('시장 상세', () => {
     expect(html).toContain('data-testid="market-discussion-loading"');
     expect(html).not.toContain(copy.marketDiscussionEmpty);
     expect(html).not.toContain('data-testid="market-discussion-count"');
-    expect(html).not.toContain('data-testid="market-discussion-coming-soon"');
     expect(html).not.toContain('data-testid="market-related"');
-    expect(html).not.toContain(copy.marketRelatedEmpty);
     for (const section of ['market-background', 'market-rules', 'market-judging-record']) {
       expect(html.split(`data-testid="${section}"`), section).toHaveLength(2);
     }
@@ -238,6 +229,7 @@ test.describe('시장 상세', () => {
       // restored input, a request kept — nor the panel itself, which waits for the session.
       for (const testId of [
         'order-panel',
+        'order-balance',
         'order-holdings',
         'order-sellable',
         'order-shortfall',
@@ -270,6 +262,7 @@ test.describe('시장 상세', () => {
     ] as const) {
       for (const testId of [
         'order-panel',
+        'order-balance',
         'order-holdings',
         'order-sellable',
         'order-sheet',
@@ -310,8 +303,7 @@ test.describe('시장 상세', () => {
     browser,
     admin,
   }) => {
-    // The change used to be A's buy; with no way to trade (#125) it is the admins' 마감 — a pause
-    // and another admin's approved 조기 마감 since #114 (helpers.ts `closeMarket`) — which
+    // The change is the admin's 마감 — a pause and its 조기 마감 (#114, helpers.ts `closeMarket`) — which
     // reaches the readers through the same rooms as `market:status`. In a category no other spec
     // opens markets in (helpers.ts `topLevelCategory`), so B finds it on the home's 신규.
     const market = await createOpenMarket(admin, { topLevelCategory: 3 });
@@ -332,9 +324,9 @@ test.describe('시장 상세', () => {
       // B reads the HOME: its list is the server's prefetch, dehydrated and hydrated under the
       // home's key, and that entry has to take the socket's writes. The market was opened last in
       // its category, so the home's 신규 of that category has it on the first page whatever else
-      // the database holds (`/?q=<tag>` until the home stopped reading `q`, ADR-0066). C reads
-      // the search screen, whose first page is the server's read too, hydrated under the search's
-      // own key (owner decision 2026-10-16, ADR-0066): `/search?q=<tag>` holds exactly this card.
+      // the database holds. C reads the search screen, whose first page is the server's read too,
+      // hydrated under the search's own key (owner decision 2026-10-16, ADR-0066):
+      // `/search?q=<tag>` holds exactly this card.
       const listB = await readerContext.newPage();
       const listBJoined = subscribed(listB, market.id);
       await listB.goto(`/?category=${market.categorySlug}&sort=newest`);
@@ -433,7 +425,7 @@ test.describe('시장 상세', () => {
     await expect(page.getByTestId('market-probability-no')).toHaveCount(0);
     await expect(reading).not.toContainText(`${copy.no} `);
     await expect(page.getByTestId('market-explanation-no')).toContainText(
-      market.ruleItems.noExplanation!,
+      market.ruleItems.noExplanation,
     );
   });
 
@@ -603,7 +595,7 @@ test.describe('시장 상세', () => {
     expect(Math.abs(noAfter.y - noBox.y)).toBeLessThanOrEqual(0.5);
   });
 
-  test('배경은 쓴 줄을 지키는 글자이고(마크다운·HTML 없음), 열린 동안 다른 관리자가 승인한 보충의 배경을 리프레시 없이 따른다', async ({
+  test('배경은 쓴 줄을 지키는 글자이고(마크다운·HTML 없음), 열린 동안 승인된 보충의 배경을 리프레시 없이 따른다', async ({
     admin,
     page,
   }) => {
@@ -616,16 +608,15 @@ test.describe('시장 상세', () => {
     await expect(page.getByTestId('watch-button')).toBeVisible();
 
     // `innerText` is the text as drawn: a `pre-wrap` block keeps the line break where it was
-    // written, an ordinary one folds it into a space. The markup stays characters. Read off the
-    // copy this width draws (ADR-0067).
-    const id = detailCopyTestId(page, 'market-background');
+    // written, an ordinary one folds it into a space. The markup stays characters.
+    const id = 'market-background';
     const section = page.getByTestId(id);
     const text = section.getByTestId(`${id}-text`);
     const drawn = () => text.evaluate((element) => (element as HTMLElement).innerText);
     expect(await drawn()).toBe(description);
     await expect(section.locator('b, strong, em')).toHaveCount(0);
 
-    // While the market is open its 배경 changes by a supplement another admin approves (#80,
+    // While the market is open its 배경 changes by an approved supplement (#80,
     // ADR-0101), and the section follows the live row: the approval's `market:status` refetches
     // it (realtime-provider.tsx), with no reload. Asked for, nothing changes yet.
     await markDocument(page);
@@ -633,7 +624,7 @@ test.describe('시장 상세', () => {
     try {
       await requestSupplement(admin, market.id, { description: rewritten });
       expect(await drawn()).toBe(description);
-      expect((await approveSupplementAsReviewer(admin, market.id)).description).toBe(rewritten);
+      expect((await approveSupplement(admin, market.id)).description).toBe(rewritten);
     } finally {
       await leaveNoSupplement(admin, market.id);
     }
@@ -808,7 +799,7 @@ test.describe('시장 상세 · 실제 체결', () => {
 test.describe('시장 카드', () => {
   test('YES·NO 두 줄과 참여자 0, 배수·거래량·추이 선은 없다', async ({ admin, page }) => {
     const market = await createOpenMarket(admin);
-    // `/search?q=<tag>` holds exactly this market's card (`/?q=` until ADR-0066).
+    // `/search?q=<tag>` holds exactly this market's card.
     await page.goto(`/search?q=${market.tag}`);
     const card = page.getByTestId(`market-card-${market.id}`);
 
@@ -824,16 +815,11 @@ test.describe('시장 카드', () => {
     const traders = card.getByTestId('market-card-traders');
     await expect(traders).toHaveText(`${copy.marketTraders} 0`);
 
-    // What the card no longer draws: no 거래량 and no price trend line (ADR-0061 decision 1,
-    // item 4) — both were on every card, priced or not, so these two fail on the old one.
-    // The payout multiple ('1.59x', O-21) is checked here too, but that line proves little: a
-    // card with no fill never showed one (ADR-0048) and this market has none. The card that has
-    // traded is checked in orders.spec.ts '시장 통계 (#121)' (#61), and the source scan in
-    // lib/market-card.test.ts pins the removal for every card.
+    // What the card does not draw: no 거래량 (ADR-0061 decision 1, item 4) and no payout
+    // multiple (O-21). The card that has traded is checked in orders.spec.ts '시장
+    // 통계 (#121)' (#61).
     await expect(card).not.toContainText(/\d\.\d{2}x/);
     await expect(card).not.toContainText(copy.marketVolume);
-    await expect(card.getByTestId('market-card-volume')).toHaveCount(0);
-    await expect(card.getByTestId('market-card-sparkline')).toHaveCount(0);
 
     // The footer is one line under the two rows and inside the tile, and the page does not
     // scroll sideways at either width.
@@ -879,15 +865,9 @@ test.describe('시장 상세 · 375px', () => {
     admin,
     page,
   }) => {
-    // Deliberately changed by #122 (ADR-0067). AC 5 is PLAN 13 M4's "모바일 뷰포트(375px)에서 상세
-    // 화면 스크롤 없이" the price and the YES/NO buttons are seen. #125 took the trade panel and its
-    // fixed YES/NO bar away, so this test narrowed to the price and the bottom tabs and asserted
-    // there was NO bar (`trade-bar`), the order area being an ordinary block further down saying
-    // 거래 준비 중. The owner's #122 row (ADR-0061 decision 3) brings a bar back on an open market —
-    // YES 매수 · NO 매수 (with their prices since #66), opening the order sheet — so the criterion
-    // as PLAN wrote it holds again: the price and the two buttons are on the first screen. The bar
-    // stands ON the tab bar instead of taking its place, so the tabs #125 added to this test are
-    // still there too.
+    // PLAN 13 M4 AC 5: on a phone's detail the price and the YES/NO buttons are seen without a
+    // scroll. The 매수 bar (#122, ADR-0061 decision 3; YES 매수 · NO 매수 with their prices, opening
+    // the order sheet) stands on the tab bar, so the tabs are there too.
     const market = await createOpenMarket(admin);
     await page.goto(`/markets/${market.slug}`);
 
@@ -925,6 +905,42 @@ test.describe('시장 상세 · 375px', () => {
     const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
     expect(Math.abs(bar.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(bar.width - clientWidth)).toBeLessThanOrEqual(1);
+  });
+
+  test('320px부터 매수 바의 글자와 가격은 각 버튼 안에 들어간다', async ({ admin, page }) => {
+    const market = await createOpenMarket(admin);
+    // The longest price both buttons can hold: 99, against a bid of 1 on the other contract.
+    const [maker] = await helperTraders(admin);
+    for (const outcome of ['YES', 'NO'] as const) {
+      await placeOrder(maker, market.id, crypto.randomUUID(), {
+        outcome,
+        side: 'buy',
+        timeInForce: 'gtc',
+        limitPriceCoin: 1,
+        qty: 1,
+      });
+    }
+    await page.goto(`/markets/${market.slug}`);
+    for (const width of [320, 344, 360, 375]) {
+      await page.setViewportSize({ width, height: 700 });
+      for (const contract of ['yes', 'no']) {
+        const button = page.getByTestId(`order-entry-${contract}`);
+        await expect(button.getByTestId(`order-entry-${contract}-price`)).toHaveText('99.00 Coin');
+        const outside = await button.evaluate((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const [text, box] = [range.getBoundingClientRect(), element.getBoundingClientRect()];
+          return Math.max(
+            box.left - text.left,
+            text.right - box.right,
+            box.top - text.top,
+            text.bottom - box.bottom,
+          );
+        });
+        expect(outside, `${contract} at ${String(width)}px`).toBeLessThanOrEqual(0);
+      }
+      await expectNoSideScroll(page);
+    }
   });
 
   test('매수 바는 끝까지 내려도 마지막 섹션을 가리지 않고, 상세의 끝에서 상세와 함께 올라가 푸터를 가리지 않는다', async ({
@@ -1071,7 +1087,15 @@ test.describe('시장 상세 · 375px', () => {
     // coming back to this market (ADR-0135 D3; order-panel.spec.ts follows the rest).
     await expect(sheet).toHaveAccessibleName('YES 매수');
     await expect(page.getByTestId('order-sheet-title')).toHaveText('YES 매수');
+    // The dialog itself takes the focus, so its name and the question it covers are read, and
+    // every control in it is a target of at least 44px.
+    await expect(sheet).toHaveAccessibleDescription(market.title);
+    await expect(sheet).toBeFocused();
     await expect(sheet.getByTestId('order-panel')).toBeVisible();
+    for (const id of ['order-contract-yes', 'order-side-buy', 'order-qty', 'order-confirm-open']) {
+      const target = await sheet.getByTestId(id).boundingBox();
+      expect(target?.height, id).toBeGreaterThanOrEqual(44);
+    }
     await sheet.getByTestId('order-kind-gtc').click();
     await sheet.getByTestId('order-qty').fill('1');
     await sheet.getByTestId('order-limit').fill('40');
@@ -1169,7 +1193,7 @@ test.describe('시장 상세 · 375px', () => {
     await expect(page.getByTestId('order-sheet')).toHaveCount(0);
   });
 
-  test('요약과 차트 아래에 호가와 거래 내역을 함께 표시하고 상세 정보는 그 아래에 둔다 (#458)', async ({
+  test('요약과 차트 아래에 호가와 거래 내역을 두고 좁은 화면에서는 하나씩 바꿔 보며 상세 정보는 그 아래에 둔다 (#458)', async ({
     admin,
     page,
   }) => {
@@ -1203,8 +1227,8 @@ test.describe('시장 상세 · 375px', () => {
     }
     await expect(page.getByTestId('order-sheet')).toBeHidden();
     await expect(book.getByTestId('market-order-book-reason')).toHaveCount(0);
+    await showActivity(page, 'history');
     await expect(fills).toBeVisible();
-    await expect(book).toBeVisible();
     // A visitor's 거래 내역 is 최근 체결 alone: no 내 거래, and no second sign-in prompt in its place.
     const history = page.getByTestId('market-activity-history');
     await expect(history.getByTestId('market-my-trades')).toHaveCount(0);
@@ -1213,12 +1237,10 @@ test.describe('시장 상세 · 375px', () => {
 });
 
 /**
- * The order of elements on the page, as drawn and as read: each one is drawn (it has a box — the
- * copy of a section that this width hides has none, so it cannot stand in for the drawn one),
+ * The order of elements on the page, as drawn and as read: each one is drawn (it has a box),
  * starts below the one before it, and comes after it in the document, which is the order a screen
  * reader reads and the keyboard walks (WCAG 1.3.2). A CSS `order` that lifts a section on screen
- * only passes the first two and fails the third: that is what the detail had below md before
- * ADR-0067 drew each width's 배경, 규칙 and 공개 판정 기록 from a copy of its own.
+ * only passes the first two and fails the third.
  */
 async function expectInOrder(page: Page, testIds: readonly string[]): Promise<void> {
   const found = await page.evaluate(
@@ -1262,8 +1284,7 @@ async function expectReadingOrder(page: Page, headings: readonly string[]): Prom
 /**
  * Inside 요약, at either width (ADR-0067 decision 2, owner decision 2026-10-17 from the screenshots):
  * the first row — the category trail first, 관심 등록 at its end — then the question under it, then
- * the price with its '시장가격' line (#64, ADR-0139), then 거래량. Before #122 the question was above
- * the first row.
+ * the price with its '시장가격' line (#64, ADR-0139), then 거래량.
  */
 async function expectSummaryOrder(page: Page): Promise<void> {
   await expectInOrder(page, [
@@ -1292,12 +1313,14 @@ async function expectSummaryOrder(page: Page): Promise<void> {
 }
 
 async function expectVisitorLayout(page: Page, title: string) {
+  // A phone draws 최근 체결 behind the switch, the book first.
+  const wide = (page.viewportSize()?.width ?? 0) >= 768;
   await expectInOrder(page, [
     'market-summary',
     'market-core-rules',
     'probability-chart',
     'market-order-book',
-    'market-fills',
+    ...(wide ? ['market-fills'] : []),
     'market-personal-signed-out',
     'market-detail-tabs',
     'market-background',
@@ -1310,7 +1333,7 @@ async function expectVisitorLayout(page: Page, title: string) {
     title,
     copy.marketCoreRules,
     copy.marketOrderBook,
-    copy.marketRecentFills,
+    ...(wide ? [copy.marketRecentFills] : []),
     copy.marketBackground,
     copy.rulesSectionTitle,
     copy.ruleVersionsTitle,
@@ -1426,7 +1449,8 @@ for (const readElsewhere of [false, true]) {
     } finally {
       release.resolve();
     }
-    await expect(page.getByTestId('market-fill-1')).toBeVisible();
+    // On a phone the fills arrive behind the 호가 choice.
+    await expect(page.getByTestId('market-fill-1')).toBeAttached();
     await page.evaluate(
       () =>
         new Promise<void>((resolve) =>
@@ -1569,10 +1593,10 @@ test.describe('시장 상세 · 상태와 로그인', () => {
     );
     await expect(book.getByRole('heading', { level: 3 })).toHaveCount(0);
     await expect(book.getByRole('heading', { level: 2 })).toHaveText(copy.marketOrderBook);
-    // The rest of the frame is the same for every public status (공개 판정 기록: this width's copy).
+    // The rest of the frame is the same for every public status.
     for (const slot of [
       'market-order-book',
-      detailCopyTestId(page, 'market-judging-record'),
+      'market-judging-record',
       'market-discussion',
       'market-news',
     ]) {
@@ -1618,7 +1642,7 @@ test.describe('시장 상세 · 상태와 로그인', () => {
     await expect(page.getByTestId('market-price-notice')).toHaveText(copy.marketPriceNotice);
   });
 
-  test('로그인하지 않으면 개인 영역 대신 그 자리에 로그인 안내 하나가 있고, 로그인하면 내 포지션과 준비 중인 두 자리가 보인다', async ({
+  test('로그인하지 않으면 개인 영역 대신 그 자리에 로그인 안내 하나가 있고, 로그인하면 내 포지션·내 거래·내 대기 주문이 보인다', async ({
     admin,
     page,
   }) => {
@@ -1641,15 +1665,15 @@ test.describe('시장 상세 · 상태와 로그인', () => {
       'href',
       `/login?next=${encodeURIComponent(`/markets/${market.slug}`)}`,
     );
+    await showActivity(page, 'history');
     await expectInOrder(page, ['market-fills', 'market-personal-signed-out', 'market-detail-tabs']);
     // The only 로그인 in the detail, 거래 내역 included: 내 거래 gets no prompt of its own.
     const detail = page.getByTestId('market-detail');
     await expect(page.getByTestId('market-fills')).toBeVisible();
     await expect(detail.getByRole('link', { name: copy.login })).toHaveCount(1);
     await expect(page.getByText(copy.marketPersonalSignedOut)).toHaveCount(1);
-    // No market opens without a 배경 since #23 (an open item), so a detail with no 배경 section —
-    // a market opened before #23 — is no longer one a spec can make: `backgroundText`'s null
-    // (lib/market-detail.test.ts) is what keeps that section out.
+    // No market opens without a 배경 (an open item), so a spec makes no detail without the section:
+    // `backgroundText`'s null (lib/market-detail.test.ts) is what keeps it out.
 
     // The seed admin, whose phone the `admin` fixture verified (helpers.ts).
     await signIn(page, adminAccount.email, adminAccount.password);
@@ -1660,30 +1684,29 @@ test.describe('시장 상세 · 상태와 로그인', () => {
     await expect(position).toContainText(copy.marketMyPosition);
     // A member's detail has the areas and not the prompt.
     await expect(page.getByTestId('market-personal-signed-out')).toHaveCount(0);
-    // 내 포지션 keeps its place after 판정 기록 at both widths (ADR-0067 decision 2).
+    // 내 포지션 is after the fills at both widths (ADR-0067 decision 2).
+    await showActivity(page, 'history');
     await expectInOrder(page, ['market-fills', 'market-my-position']);
     const openOrders = page.getByTestId('market-my-open-orders');
     await expect(openOrders).toBeVisible();
     await expect(openOrders).toContainText(copy.marketMyOpenOrders);
-    // No longer 준비 중 (#123, ADR-0141): this account's live orders here — none.
+    // This account's live orders here — none.
     await expect(openOrders.getByTestId('market-my-open-orders-empty')).toHaveText(
       copy.marketMyOpenOrdersEmpty,
     );
-    await expect(openOrders).not.toContainText(copy.comingSoon);
     // 내 대기 주문 is under 내 포지션 (N02 §4 '내 포지션·대기 주문') and before 토론, at both widths.
     await expectInOrder(page, [
       'market-my-position',
       'market-my-open-orders',
       'market-detail-tabs',
     ]);
-    // 내 거래 is in 거래 내역: beside 최근 체결 from md up, behind the switch below md.
+    // 내 거래 is in 거래 내역, under 최근 체결.
     const myTrades = page.getByTestId('market-activity-history').getByTestId('market-my-trades');
     await expect(myTrades).toBeVisible();
     await expect(myTrades).toContainText(copy.marketMyTrades);
     await expect(myTrades.getByTestId('market-my-trades-empty')).toHaveText(
       copy.marketMyTradesEmpty,
     );
-    await expect(myTrades).not.toContainText(copy.comingSoon);
     // …after 최근 체결 in it, and the two personal slots in the order the owner approved (ADR-0067).
     await expectInOrder(page, [
       'market-fills',

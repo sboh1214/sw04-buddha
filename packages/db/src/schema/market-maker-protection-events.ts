@@ -1,3 +1,4 @@
+import type { MarketMakerProtectionSignal } from '@buddha/shared';
 import { desc, sql } from 'drizzle-orm';
 import {
   bigint,
@@ -6,6 +7,7 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
   pgTable,
   uniqueIndex,
   uuid,
@@ -25,14 +27,11 @@ export const marketMakerProtectionEvents = pgTable(
     marketId: uuid().notNull(),
     state: varchar({ length: 24 }).$type<'protected' | 'trial'>().notNull(),
     reason: varchar({ length: 24 })
-      .$type<
-        | 'directional_flow'
-        | 'cumulative_risk'
-        | 'trial_timeout'
-        | 'trial_exhausted'
-        | 'trial_approved'
-      >()
+      .$type<'directional_flow' | 'cumulative_risk' | 'trial_timeout' | 'trial_approved'>()
       .notNull(),
+    /** What a protection entry saw, over which window and against which settings (08 R07).
+     * `market_maker_protection_events_guard` matches its kind to `reason`. */
+    signal: jsonb().$type<MarketMakerProtectionSignal>(),
     liquidityVersion: integer().notNull(),
     controlGeneration: bigint({ mode: 'bigint' }).notNull(),
     trialActionId: uuid().references(() => adminActions.id, { onDelete: 'restrict' }),
@@ -58,16 +57,16 @@ export const marketMakerProtectionEvents = pgTable(
     check(
       'market_maker_protection_transition_check',
       sql`(
-        ${t.state}='protected' AND ${t.reason} IN ('directional_flow','cumulative_risk','trial_timeout','trial_exhausted')
+        ${t.state}='protected' AND ${t.reason} IN ('directional_flow','cumulative_risk','trial_timeout')
         AND ${t.trialActionId} IS NULL AND ${t.trialAfterFillId} IS NULL
         AND ${t.trialStartImbalance} IS NULL AND ${t.trialFaultCount} IS NULL
-        AND ${t.trialGeneration} IS NULL
+        AND ${t.trialGeneration} IS NULL AND ${t.signal} IS NOT NULL
       ) OR (
         ${t.state}='trial' AND ${t.reason}='trial_approved' AND ${t.trialActionId} IS NOT NULL
         AND ${t.trialAfterFillId} IS NOT NULL AND ${t.trialAfterFillId}>=0
         AND ${t.trialStartImbalance} IS NOT NULL
         AND ${t.trialFaultCount} IS NOT NULL AND ${t.trialFaultCount}>=0
-        AND ${t.trialGeneration} IS NOT NULL AND ${t.trialGeneration}>=2
+        AND ${t.trialGeneration} IS NOT NULL AND ${t.trialGeneration}>=2 AND ${t.signal} IS NULL
       )`,
     ),
     check('market_maker_protection_events_generation_check', sql`${t.controlGeneration} >= 1`),

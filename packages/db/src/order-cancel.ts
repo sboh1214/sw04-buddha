@@ -15,7 +15,7 @@ import {
   type PositionRow,
 } from './contracts.js';
 import { ledgerHeldMarketIds, ledgerHeldMarketSql } from './ledger-held-markets.js';
-import { requestMarketMakerRefresh } from './market-maker-runtime.js';
+import { requestMarketMakerRefresh, retrySkippedQuotes } from './market-maker-runtime.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { orderLockFactsOf, type OrderRow } from './orders.js';
 import { balances, ledgerAccounts, markets, orders, positions, user } from './schema/index.js';
@@ -25,7 +25,7 @@ import { clockTimestamp, lockMarket, lockMarkets } from './tx-helpers.js';
  * 주문 취소 (#178, ADR-0113; ADR-0107 결정 1 #177 7·8·9항, 결정 4 #119·#178 rows, 결정 5 '#119 일시
  * 중단'·'#178 탈퇴'·'#178·#143 관리자 권한' rows, 결정 6 owner answer 2026-11-06): the one cancel
  * processing every flow uses — the member's own cancel (and #129's quote refresh), the pause and
- * the end of a pause (market-pause.ts), the account restriction's approval and the closure (the
+ * the end of a pause (market-pause.ts), an account restriction and the closure (the
  * API's), the admin-role grant (#143's, to come). The second writer of `orders` beside the intake
  * (order-writes.test.ts), every write under the market's `lockMarket`.
  *
@@ -46,7 +46,7 @@ import { clockTimestamp, lockMarket, lockMarkets } from './tx-helpers.js';
  * (market-pause.ts) — either one CLOSED or, with no fill a person's account is on, CANCELLED (#20)
  * — #20's SCHEDULED cancel (market-cancel.ts) and #93's recovery of a closed held market end every
  * live order of every account type so (`expireLockedOrders`), with the same single release, the
- * filled quantity and amount kept, and no cancel reason (migration 0062's `orders_status_check`).
+ * filled quantity and amount kept, and no cancel reason (`orders_status_check`).
  *
  * A market held for a ledger failure (ledger-held-markets.ts) takes no order lock or ledger
  * write until its recovery (결정 4 #178 rows): one order there is answered `held` with nothing
@@ -81,7 +81,13 @@ export interface CancelTouched {
 
 export type CancelOrderResult =
   /** This call ended the order. A timed bot quote already due is written as expired (#424). */
-  | { kind: 'cancelled'; order: OrderRow; touched: CancelTouched }
+  | {
+      kind: 'cancelled';
+      order: OrderRow;
+      touched: CancelTouched;
+      /** Internal durable refresh trigger: a bot level had been skipped behind this quote. */
+      marketMakerGeneration?: bigint;
+    }
   /** The order had ended (filled, cancelled, expired, rejected): as it is, nothing written. */
   | { kind: 'ended'; order: OrderRow }
   /** Live in a market held for a ledger failure: nothing written until its recovery. */
@@ -286,8 +292,8 @@ async function touchedOf(tx: Tx, positions: readonly PositionRow[]): Promise<Can
  * ended order there answers its final state), the owner's Coin account (`lockOrderHolders`, the
  * transaction's first balance row), the clock, then the release and the row (`cancelled`). Any
  * market status: a held CLOSED market's order answers `held`; elsewhere the close has expired
- * them (#120), so an own cancel there answers `ended` — and a live row left from before #120 in a
- * closed market, or a SETTLING market's resting sell, can still be cancelled.
+ * them (#120), so an own cancel there answers `ended`. The status is not judged again: a row that
+ * is still live is cancelled the same way in every status.
  */
 export async function cancelOrder(tx: Tx, input: CancelOrderInput): Promise<CancelOrderResult> {
   assertProcessReason(input.reason);
@@ -314,7 +320,14 @@ export async function cancelOrder(tx: Tx, input: CancelOrderInput): Promise<Canc
     { status: 'cancelled', reason: input.reason },
     at,
   );
-  return { kind: 'cancelled', order: done.ended[0]!, touched: await touchedOf(tx, done.positions) };
+  // The bot's own cancellations belong to a run or a control that sets its generation itself.
+  const retry = row.makerStrategy === null ? await retrySkippedQuotes(tx, row.marketId) : null;
+  return {
+    kind: 'cancelled',
+    order: done.ended[0]!,
+    touched: await touchedOf(tx, done.positions),
+    ...(retry ? { marketMakerGeneration: retry.generation } : {}),
+  };
 }
 
 /**
@@ -385,7 +398,7 @@ async function lockOwnerOrders(
   makerMarkets?: readonly string[],
 ): Promise<LockedOrders> {
   // Both reads must use the same scope. A timing change must never acquire
-  // another market key (in particular an unmarked one) after its first scan.
+  // another market key after its first scan.
   const liveOrders = and(
     eq(orders.userId, ownerId),
     LIVE,
@@ -483,7 +496,7 @@ async function lockOwnerOrders(
 
 /** #422, #426. The exclusive supply lock fences new maker orders while we
  * take market keys, then holder locks. A global stop covers every market.
- * A timing change supplies its already locked subset of marked markets.
+ * A timing change supplies the markets it has locked already.
  * Run the closure within this transaction, using the clock after locking. */
 export async function prepareMakerOrderStop(tx: Tx, marketIds?: readonly string[]) {
   const owner = await marketMakerAccountId(tx);
@@ -551,6 +564,8 @@ async function endLockedOrders(
     const done = await endOrders(tx, entry.marketId, entry.orders, end, options.at);
     ended.push(...done.ended);
     positions.push(...done.positions);
+    // The minute scan delivers it. A market's batch ends or restarts trading, which refreshes.
+    if (locked.scope.kind === 'account') await retrySkippedQuotes(tx, entry.marketId);
   }
   return { ended, held, touched: await touchedOf(tx, positions) };
 }

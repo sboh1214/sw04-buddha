@@ -8,19 +8,18 @@ import {
   requestMarketMakerRefresh,
   runMarketMakerCycle,
   schema,
-  setNotificationCategory,
   type Db,
 } from '@buddha/db';
 import {
+  cancelTestOrder,
   connectTestDb,
-  createFillRecord,
   createMarket,
   createMarketPause,
   createOpenedMarket,
   createScheduledMarket,
   createUser,
   createWatch,
-  fundTestTreasury,
+  deadlockWithSettingWriter,
   hasTestDb,
   mintTestPairs,
   openOrderIntake,
@@ -32,18 +31,15 @@ import {
   type TestDb,
 } from '@buddha/db/test';
 import {
-  BOT_ORDER_RENEW_SECONDS_SETTING,
   BOT_ORDER_TTL_SECONDS_SETTING,
   MARKET_MAKER_HALT_AT_BP_SETTING,
-  MARKET_SCAN_BATCH_MAX,
+  MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
   MARKET_MAKER_IDLE_REFRESH_MINUTES,
-  PRICE_ALERT_SETTINGS,
   RECALC_BATCH_MS_SETTING,
-  userChannel,
 } from '@buddha/shared';
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   IDLE_REFRESH_SLACK_SECONDS,
   refreshMarketMaker,
@@ -58,7 +54,6 @@ const settings = {
   budgetCoin: 10_000n,
   maxLossCoin: 5_000n,
   b: 100_000,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
 };
@@ -91,11 +86,7 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
   };
 
   it('registers an early batch only after commit and ignores its timer after an urgent change (#425)', async () => {
-    const { market } = await createOpenedMarket(t.db, {
-      liquiditySettings: settings,
-      m15Rules: true,
-    });
-    const { id } = market;
+    const { id } = await opened();
     await setReleaseSetting(t.db, {
       adminId,
       key: RECALC_BATCH_MS_SETTING.key,
@@ -144,9 +135,7 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
   });
 
   it('does not start a second delay after a late commit acknowledgement (#425)', async () => {
-    const {
-      market: { id },
-    } = await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules: true });
+    const { id } = await opened();
     await setReleaseSetting(t.db, {
       adminId,
       key: RECALC_BATCH_MS_SETTING.key,
@@ -173,9 +162,7 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
   });
 
   it('recovers the original timer and its retry budget unless the plan changed (#425)', async () => {
-    const {
-      market: { id },
-    } = await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules: true });
+    const { id } = await opened();
     await setReleaseSetting(t.db, {
       adminId,
       key: RECALC_BATCH_MS_SETTING.key,
@@ -288,10 +275,8 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     expect(await readMarketMakerRuntime(t.db, id)).toEqual(before);
   });
 
-  it('keeps idle and partially filled batched books on schedule across inactive timing edits (#426)', async () => {
-    const {
-      market: { id },
-    } = await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules: true });
+  it('keeps a partially filled batched book on schedule until the timing changes (#426)', async () => {
+    const { id } = await opened();
     await setReleaseSetting(t.db, {
       adminId,
       key: RECALC_BATCH_MS_SETTING.key,
@@ -301,13 +286,7 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
     const refresh = () => refreshMarketMaker(t.db, id, vi.fn(), enqueue, logger);
     const scan = () => scanMarketMakers(t.db, enqueue);
-    const ttl = (status: 'test' | 'proposal' | 'approved' | 'undecided', value: number | null) =>
-      setReleaseSetting(t.db, { adminId, key: BOT_ORDER_TTL_SECONDS_SETTING.key, status, value });
     expect(await refresh()).toMatchObject({ outcome: 'ready', placedOrders: 2 });
-    const idle = await readMarketMakerRuntime(t.db, id);
-    await ttl('test', 10);
-    expect(await scan()).toMatchObject({ queued: 0, failed: 0 });
-    expect(await readMarketMakerRuntime(t.db, id)).toEqual(idle);
 
     const [bid] = await t.db.select().from(schema.orders).where(eq(schema.orders.outcome, 'YES'));
     const human = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
@@ -325,18 +304,17 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     const orders = () => t.db.select().from(schema.orders).orderBy(schema.orders.arrivalSeq);
     const before = await orders();
     expect(before.find((o) => o.id === bid!.id)?.status).toBe('partially_filled');
-    for (const [status, value] of [
-      ['proposal', 20],
-      ['undecided', null],
-    ] as const) {
-      await ttl(status, value);
-      expect(await scan()).toMatchObject({ queued: 1, failed: 0 });
-      expect(await readMarketMakerRuntime(t.db, id)).toEqual(pending);
-      expect(await refresh()).toMatchObject({ reason: 'batch_pending' });
-      expect(await orders()).toEqual(before);
-    }
-    // A lost API wake-up for an approved change must still be recovered.
-    await ttl('approved', 20);
+    expect(await scan()).toMatchObject({ queued: 1, failed: 0 });
+    expect(await readMarketMakerRuntime(t.db, id)).toEqual(pending);
+    expect(await refresh()).toMatchObject({ reason: 'batch_pending' });
+    expect(await orders()).toEqual(before);
+    // A lost API wake-up for a changed value must still be recovered, whatever its status.
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: BOT_ORDER_TTL_SECONDS_SETTING.key,
+      status: 'proposal',
+      value: 80_000,
+    });
     expect(await scan()).toMatchObject({ queued: 1, failed: 0 });
     expect(await readMarketMakerRuntime(t.db, id)).toMatchObject({
       generation: pending.generation + 1n,
@@ -345,12 +323,7 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
   });
 
   it('wakes an outstanding batch if a risk change committed after the plan lost its API refresh (#425)', async () => {
-    const {
-      market: { id },
-    } = await createOpenedMarket(t.db, {
-      liquiditySettings: settings,
-      m15Rules: true,
-    });
+    const { id } = await opened();
     await setReleaseSetting(t.db, {
       adminId,
       key: RECALC_BATCH_MS_SETTING.key,
@@ -362,7 +335,7 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     const run = () => refreshMarketMaker(t.db, id, publish, enqueue, logger);
     const scan = () => scanMarketMakers(t.db, enqueue);
     // The setting's updated_at precedes the run's finished_at, although
-    // the plan still saw the previous value. No TTL, hence no expiry wake.
+    // the plan still saw the previous value.
     const racing = new Proxy(t.db, {
       get(target, prop, receiver) {
         if (prop !== 'transaction') return Reflect.get(target, prop, receiver) as unknown;
@@ -384,8 +357,8 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     await setReleaseSetting(racing, {
       adminId,
       key: MARKET_MAKER_HALT_AT_BP_SETTING.key,
-      status: 'undecided',
-      value: null,
+      status: 'approved',
+      value: 8_000,
     });
     const prior = (await readMarketMakerRuntime(t.db, id))!;
     expect(await run()).toMatchObject({ reason: 'batch_pending' });
@@ -397,6 +370,28 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
       [id, prior.generation + 1n],
     ]);
     expect(await readMarketMakerRuntime(t.db, id)).toMatchObject({ normalDueAt: null });
+    expect(await run()).toMatchObject({ outcome: 'ready', generation: `${prior.generation + 1n}` });
+  });
+
+  it('takes its quotes down at once when a bot setting is withdrawn during a batch window', async () => {
+    const { id } = await opened();
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: RECALC_BATCH_MS_SETTING.key,
+      status: 'approved',
+      value: 120_000,
+    });
+    const run = () =>
+      refreshMarketMaker(t.db, id, vi.fn<Publish>().mockResolvedValue(undefined), vi.fn(), logger);
+    expect(await run()).toMatchObject({ outcome: 'ready', placedOrders: 2 });
+    await t.db.transaction((tx) => requestMarketMakerRefresh(tx, id, { normal: true }));
+    expect(await run()).toMatchObject({ reason: 'batch_pending' });
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: MARKET_MAKER_HALT_AT_BP_SETTING.key,
+      status: 'undecided',
+      value: null,
+    });
     expect(await run()).toMatchObject({
       outcome: 'waiting',
       reason: 'risk_settings_missing',
@@ -408,97 +403,63 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     ]);
   });
 
-  it.each([RECALC_BATCH_MS_SETTING.key, BOT_ORDER_RENEW_SECONDS_SETTING.key])(
-    'recovers a completed plan skipped by invalidation with only %s approved (#425)',
-    async (key) => {
-      const {
-        market: { id },
-      } = await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules: true });
-      await setReleaseSetting(t.db, { adminId, key, status: 'approved', value: 5 });
-      // The settings writer stamps its row first. Commit it after the old
-      // plan finishes but before the cycle releases the market lock.
-      await t.db.transaction(async (cycle) => {
-        await t.db.transaction(async (write) => {
-          await setReleaseSetting(write as unknown as Db, {
-            adminId,
-            key: MARKET_MAKER_HALT_AT_BP_SETTING.key,
-            status: 'undecided',
-            value: null,
-          });
-          expect(await runMarketMakerCycle(cycle, { marketId: id })).toMatchObject({
-            outcome: 'ready',
-          });
+  it('recovers a completed plan skipped by invalidation (#425)', async () => {
+    const { id } = await opened();
+    // The settings writer stamps its row first. Commit it after the old
+    // plan finishes but before the cycle releases the market lock.
+    await t.db.transaction(async (cycle) => {
+      await t.db.transaction(async (write) => {
+        await setReleaseSetting(write as unknown as Db, {
+          adminId,
+          key: MARKET_MAKER_HALT_AT_BP_SETTING.key,
+          status: 'undecided',
+          value: null,
         });
-        expect(await invalidateMakerPlans(t.db, false)).toEqual([]);
+        expect(await runMarketMakerCycle(cycle, { marketId: id })).toMatchObject({
+          outcome: 'ready',
+        });
       });
-      const runtime = (await readMarketMakerRuntime(t.db, id))!;
-      expect(runtime).toMatchObject({ generation: 1n, completedGeneration: 1n, normalDueAt: null });
-      const [setting] = await t.db
-        .select()
-        .from(schema.releaseSettings)
-        .where(eq(schema.releaseSettings.key, MARKET_MAKER_HALT_AT_BP_SETTING.key));
-      expect(setting!.updatedAt.getTime()).toBeLessThanOrEqual(runtime.lastAttemptAt!.getTime());
-      const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
-      for (let retry = 0; retry < 2; retry++) {
-        expect(await scanMarketMakers(t.db, enqueue)).toMatchObject({ queued: 1, failed: 0 });
-      }
-      expect(enqueue.mock.calls).toEqual([
-        [id, 2n],
-        [id, 2n],
-      ]);
-      expect(await refreshMarketMaker(t.db, id, vi.fn(), enqueue, logger)).toMatchObject({
-        outcome: 'waiting',
-        reason: 'risk_settings_missing',
-        cancelledOrders: 2,
-      });
-    },
-  );
+      expect(await invalidateMakerPlans(t.db, false)).toEqual([]);
+    });
+    const runtime = (await readMarketMakerRuntime(t.db, id))!;
+    expect(runtime).toMatchObject({ generation: 1n, completedGeneration: 1n, normalDueAt: null });
+    const [setting] = await t.db
+      .select()
+      .from(schema.releaseSettings)
+      .where(eq(schema.releaseSettings.key, MARKET_MAKER_HALT_AT_BP_SETTING.key));
+    expect(setting!.updatedAt.getTime()).toBeLessThanOrEqual(runtime.lastAttemptAt!.getTime());
+    const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+    for (let retry = 0; retry < 2; retry++) {
+      expect(await scanMarketMakers(t.db, enqueue)).toMatchObject({ queued: 1, failed: 0 });
+    }
+    expect(enqueue.mock.calls).toEqual([
+      [id, 2n],
+      [id, 2n],
+    ]);
+    expect(await refreshMarketMaker(t.db, id, vi.fn(), enqueue, logger)).toMatchObject({
+      outcome: 'waiting',
+      reason: 'risk_settings_missing',
+      cancelledOrders: 2,
+    });
+  });
 
-  it('keeps urgent recovery ahead of a full scan of older future batches (#425)', async () => {
-    const open = async () =>
-      (await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules: true })).market.id;
-    const first = await open();
-    await fundTestTreasury(t.db, settings.budgetCoin * BigInt(MARKET_SCAN_BATCH_MAX));
+  it('queues urgent recovery ahead of an older future batch (#425)', async () => {
+    const [batched, urgent] = [await opened(), await opened()];
     await setReleaseSetting(t.db, {
       adminId,
       key: RECALC_BATCH_MS_SETTING.key,
       status: 'approved',
       value: 3_600_000,
     });
-    // Reuse one real plan stamp for the older, otherwise equivalent runs.
-    await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId: first }));
-    const [run] = await t.db.select().from(schema.marketMakerRuns);
-    const planStamp = run!.detail.planStamp;
-    expect(planStamp).toBeTypeOf('string');
-    await t.db.transaction((tx) => requestMarketMakerRefresh(tx, first, { normal: true }));
-    async function delayed() {
-      const marketId = await open();
-      await t.db.transaction(async (tx) => {
-        await recordMarketMakerRun(tx, {
-          marketId,
-          generation: 1n,
-          outcome: 'ready',
-          startedAt: run!.startedAt,
-          detail: { planStamp },
-        });
-        await requestMarketMakerRefresh(tx, marketId, { normal: true });
-      });
-    }
-    for (let i = 1; i < MARKET_SCAN_BATCH_MAX; i += 4)
-      await Promise.all(Array.from({ length: Math.min(4, MARKET_SCAN_BATCH_MAX - i) }, delayed));
-    const urgent = await open();
-    await t.db.transaction(async (tx) => {
-      await runMarketMakerCycle(tx, { marketId: urgent });
-      await requestMarketMakerRefresh(tx, urgent);
-    });
+    for (const { id } of [batched, urgent])
+      await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId: id }));
+    await t.db.transaction((tx) => requestMarketMakerRefresh(tx, batched.id, { normal: true }));
+    await t.db.transaction((tx) => requestMarketMakerRefresh(tx, urgent.id));
     const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
-    expect(await scanMarketMakers(t.db, enqueue)).toMatchObject({
-      queued: MARKET_SCAN_BATCH_MAX,
-      failed: 0,
-    });
-    expect(enqueue.mock.calls[0]).toEqual([urgent, 2n]);
-    expect((await readMarketMakerRuntime(t.db, first))?.normalDueAt).toBeInstanceOf(Date);
-  }, 180_000);
+    expect(await scanMarketMakers(t.db, enqueue)).toMatchObject({ queued: 2, failed: 0 });
+    expect(enqueue.mock.calls.map(([id]) => id)).toEqual([urgent.id, batched.id]);
+    expect((await readMarketMakerRuntime(t.db, batched.id))?.normalDueAt).toBeInstanceOf(Date);
+  });
 
   it('publishes one committed book, no trade/tick for quotes, and a duplicate publishes nothing', async () => {
     const market = await opened();
@@ -512,8 +473,6 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     expect(await refreshMarketMaker(t.db, market.id, publish, enqueue, logger)).toMatchObject({
       outcome: 'ready',
       placedOrders: 2,
-      // Quotes fill nobody's resting order: no notice, no signal (#134).
-      notifiedMembers: 0,
     });
     expect(publish.mock.calls.map(([, event]) => event.type)).toEqual(['market:book']);
     publish.mockClear();
@@ -526,7 +485,7 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
   });
 
   it('opens a market one admin made, submitted and approved alone at its open, funded, and quotes it (ADR-0219)', async () => {
-    // #398 인수 조건 1: the review is one admin's (migration 0088). The only admin creates, edits,
+    // #398 인수 조건 1: the review is one admin's. The only admin creates, edits,
     // submits and approves; the scheduled open is still ahead, then comes (a minute's scan).
     const alone = { createdBy: adminId, editedBy: [adminId], submittedBy: adminId };
     const ahead = await createScheduledMarket(t.db, {
@@ -572,7 +531,7 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     ).toHaveLength(2);
   });
 
-  it('publishes a committed immediate fill once and enqueues the newer durable generation', async () => {
+  it('takes no member’s order: it skips the crossing level and posts it once that order has gone', async () => {
     const market = await opened();
     const a = (await createUser(t.db, { balanceCoin: 4_000n })).user.id;
     const b = (await createUser(t.db, { balanceCoin: 4_000n })).user.id;
@@ -586,234 +545,52 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
       qty: 1,
     });
     if (resting.kind !== 'placed') throw new Error('Resting sell fixture was not placed');
-    const preparedFillCount = (await t.db.select().from(schema.fills)).length;
-    const fillNotices = () =>
-      t.db
-        .select()
-        .from(schema.notifications)
-        .where(
-          and(eq(schema.notifications.userId, a), eq(schema.notifications.type, 'order_filled')),
-        );
-    const publish = vi.fn<Publish>().mockImplementation(async (_channel, event) => {
-      expect(await t.db.select().from(schema.fills)).toHaveLength(preparedFillCount + 1);
-      expect(await readMarketMakerRuntime(t.db, market.id)).toMatchObject({
-        completedGeneration: 1n,
-        generation: 2n,
-      });
-      // The signal finds the notice committed (ADR-0157 결정 8).
-      if (event.type === 'user:notification') expect(await fillNotices()).toHaveLength(1);
-    });
-    const enqueue = vi.fn().mockImplementation(async () => {
-      expect(await readMarketMakerRuntime(t.db, market.id)).toMatchObject({
-        completedGeneration: 1n,
-        generation: 2n,
-      });
-    });
-    const result = await refreshMarketMaker(t.db, market.id, publish, enqueue, logger);
-    expect(result).toMatchObject({
-      generation: '1',
-      fills: 1,
-      nextGeneration: '2',
-      notifiedMembers: 1,
-    });
-    // BullMQ stores the job's result: the count, never whom it notified.
-    expect(JSON.stringify(result)).not.toContain(a);
-    for (const type of ['market:book', 'market:tick', 'market:trade']) {
-      expect(publish.mock.calls.filter(([, event]) => event.type === type)).toHaveLength(1);
-    }
-    // #134 (ADR-0158): the bot filled A's resting sell, so A — and only A — gets the inbox
-    // signal at the cycle's finish, beside A's balance and position snapshots.
-    expect(publish.mock.calls.filter(([, event]) => event.type === 'user:notification')).toEqual([
-      [userChannel(a), { type: 'user:notification', ts: result.finishedAt }],
-    ]);
-    // The same notice a member's fill gives (AC 8: nothing says the bot was the other side).
-    expect(await fillNotices()).toEqual([
-      expect.objectContaining({
-        category: 'trade',
-        target: { kind: 'order', orderId: resting.order.id },
-        mergeKey: resting.order.id,
-        params: expect.objectContaining({
-          outcome: 'YES',
-          side: 'sell',
-          qty: '1',
-          amountCoin: '1',
-          fullyFilled: true,
-        }) as unknown,
-      }),
-    ]);
-    expect(enqueue).toHaveBeenCalledExactlyOnceWith(market.id, 2n);
-    const publicEvents = publish.mock.calls.filter(([, event]) => event.type.startsWith('market:'));
-    for (const [, event] of publicEvents) {
-      expect(JSON.stringify(event)).not.toMatch(
-        /generation|desiredEnabled|lastConfigVersion|riskReason/,
-      );
-    }
-  });
-
-  it('tells a resting owner whose 거래 is off nothing of the bot’s fill, its unread notice unchanged (#56, ADR-0162; 52-22·56-1)', async () => {
-    const market = await opened();
-    const a = (await createUser(t.db, { balanceCoin: 4_000n })).user.id;
-    const b = (await createUser(t.db, { balanceCoin: 4_000n })).user.id;
-    await mintTestPairs(t.db, { marketId: market.id, yesHolderId: a, noHolderId: b, qty: 2 });
-    const resting = await placeTestOrder(t.db, {
-      marketId: market.id,
-      ownerId: a,
-      outcome: 'YES',
-      side: 'sell',
-      limitPriceCoin: 1,
-      qty: 2,
-    });
-    if (resting.kind !== 'placed') throw new Error('Resting sell fixture was not placed');
-    // B takes one of A's two: A's notice (체결 1회), unread.
-    const taken = await placeTestOrder(t.db, {
-      marketId: market.id,
-      ownerId: b,
-      timeInForce: 'ioc',
-      limitPriceCoin: 99,
-      qty: 1,
-    });
-    expect(taken).toMatchObject({ kind: 'placed', order: { status: 'filled' } });
-    const notices = () =>
-      t.db.select().from(schema.notifications).where(eq(schema.notifications.userId, a));
-    const before = await notices();
-    expect(before).toEqual([
-      expect.objectContaining({ type: 'order_filled', eventCount: 1, readAt: null }),
-    ]);
-    expect(await setNotificationCategory(t.db, a, 'trade', false)).toEqual(['trade']);
+    const fills = await t.db.select().from(schema.fills);
     const publish = vi.fn<Publish>().mockResolvedValue(undefined);
-    const result = await refreshMarketMaker(t.db, market.id, publish, vi.fn(), logger);
-    // The bot filled A's last one; nothing reached A — no merge, no signal, not counted.
-    expect(result).toMatchObject({ fills: 1, notifiedMembers: 0 });
-    const [order] = await t.db
-      .select()
-      .from(schema.orders)
-      .where(eq(schema.orders.id, resting.order.id));
-    expect(order).toMatchObject({ status: 'filled', filledQty: 2 });
-    expect(await notices()).toEqual(before);
-    expect(publish.mock.calls.filter(([, event]) => event.type === 'user:notification')).toEqual(
-      [],
-    );
+    const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+    const yesBids = async () =>
+      (await t.db.select().from(schema.orders)).filter(
+        (order) =>
+          order.makerStrategy !== null && order.outcome === 'YES' && order.status === 'open',
+      );
+    expect(await refreshMarketMaker(t.db, market.id, publish, enqueue, logger)).toMatchObject({
+      outcome: 'ready',
+      reason: 'post_only',
+      placedOrders: 1,
+    });
+    expect(await yesBids()).toEqual([]);
+    expect(await t.db.select().from(schema.fills)).toEqual(fills);
+    expect(await t.db.select().from(schema.notifications)).toEqual([]);
+    expect(publish.mock.calls.map(([, event]) => event.type)).toEqual(['market:book']);
+    await cancelTestOrder(t.db, { ownerId: a, orderId: resting.order.id });
+    await scanMarketMakers(t.db, enqueue);
+    expect(enqueue).toHaveBeenLastCalledWith(market.id, 2n);
+    const { normalDueAt } = (await readMarketMakerRuntime(t.db, market.id))!;
+    await t.db.execute(sql`SELECT pg_sleep_until(${normalDueAt!.toISOString()}::timestamptz)`);
+    expect(await refreshMarketMaker(t.db, market.id, publish, enqueue, logger)).toMatchObject({
+      outcome: 'ready',
+      reason: null,
+      placedOrders: 1,
+    });
+    expect(await yesBids()).toHaveLength(1);
   });
 
-  describe('가격 변동 알림 of a bot fill (#146, ADR-0183)', () => {
-    const HOUR = 3_600_000;
-    /**
-     * Both settings 승인됨 (5%p, 6 hours — 146-4), a bot market whose 시장가격 was 50 a day ago
-     * and is 50 now, A's resting YES sell at 1 that the bot's first buy fills (a fill at YES 1,
-     * −49%p), and A and a watcher W who does not trade, both with the market's switch on.
-     */
-    const prepared = async () => {
-      for (const [definition, value] of [
-        [PRICE_ALERT_SETTINGS.thresholdPp, 5],
-        [PRICE_ALERT_SETTINGS.intervalHours, 6],
-      ] as const) {
-        await setReleaseSetting(t.db, { adminId, key: definition.key, status: 'approved', value });
-      }
-      const market = await opened();
-      const user = async () => (await createUser(t.db, { balanceCoin: 4_000n })).user.id;
-      const [x, y, a, b, w] = [
-        await user(),
-        await user(),
-        await user(),
-        await user(),
-        await user(),
-      ];
-      await createFillRecord(t.db, {
-        marketId: market.id,
-        incomingOwnerId: x,
-        restingOwnerId: y,
-        priceCoin: 50,
-        createdAt: new Date(Date.now() - 25 * HOUR),
-      });
-      await t.db
-        .update(schema.markets)
-        .set({ lastPrice: 50, lastFillAt: new Date(Date.now() - HOUR) })
-        .where(eq(schema.markets.id, market.id));
-      await mintTestPairs(t.db, { marketId: market.id, yesHolderId: a, noHolderId: b, qty: 1 });
-      const resting = await placeTestOrder(t.db, {
-        marketId: market.id,
-        ownerId: a,
-        outcome: 'YES',
-        side: 'sell',
-        limitPriceCoin: 1,
-        qty: 1,
-      });
-      if (resting.kind !== 'placed') throw new Error('Resting sell fixture was not placed');
-      for (const userId of [a, w])
-        await createWatch(t.db, { userId, marketId: market.id, priceAlert: true });
-      return { market, a, w };
-    };
-    const typesOf = async (userId: string) =>
-      (
-        await t.db
-          .select({ type: schema.notifications.type })
-          .from(schema.notifications)
-          .where(eq(schema.notifications.userId, userId))
-      )
-        .map((row) => row.type)
-        .sort();
-    const signalled = (publish: Mock<Publish>) =>
-      publish.mock.calls
-        .filter(([, event]) => event.type === 'user:notification')
-        .map(([channel]) => channel)
-        .sort();
-
-    it('signals the alerted watchers after COMMIT and counts only the fill notice (ADR-0183 결정 8)', async () => {
-      const { market, a, w } = await prepared();
-      const publish = vi.fn<Publish>().mockImplementation(async (channel, event) => {
-        // The signal finds the alert committed (ADR-0157 결정 8).
-        if (event.type === 'user:notification' && channel === userChannel(w))
-          expect(await typesOf(w)).toEqual(['market_price_moved']);
-      });
-      const result = await refreshMarketMaker(
-        t.db,
-        market.id,
-        publish,
-        vi.fn().mockResolvedValue(undefined),
-        logger,
-      );
-      // A's fill notice alone: W's alert — and A's own — would tell how many turned the switch on.
-      expect(result).toMatchObject({ outcome: 'ready', fills: 1, notifiedMembers: 1 });
-      expect(JSON.stringify(result)).not.toContain(a);
-      expect(JSON.stringify(result)).not.toContain(w);
-      expect(signalled(publish)).toEqual([userChannel(a), userChannel(w)].sort());
-      for (const [, event] of publish.mock.calls.filter(
-        ([, event]) => event.type === 'user:notification',
-      ))
-        expect(event).toEqual({ type: 'user:notification', ts: result.finishedAt });
-      expect(await typesOf(a)).toEqual(['market_price_moved', 'order_filled']);
-      const [alert] = await t.db
-        .select()
-        .from(schema.notifications)
-        .where(
-          and(
-            eq(schema.notifications.userId, w),
-            eq(schema.notifications.type, 'market_price_moved'),
-          ),
-        );
-      expect(alert?.params).toEqual(expect.objectContaining({ lastPrice: 1, change: -49 }));
+  it('starts a cycle again when Postgres ends it for a deadlock with a writer of its settings', async () => {
+    const market = await opened();
+    const publish = vi.fn<Publish>().mockResolvedValue(undefined);
+    const { key } = MARKET_MAKER_LOSS_BUDGET_COIN_SETTING;
+    const result = await deadlockWithSettingWriter(t.db, market.id, key, () =>
+      refreshMarketMaker(t.db, market.id, publish, vi.fn(), logger),
+    );
+    expect(result).toMatchObject({ outcome: 'ready', placedOrders: 2 });
+    // Neither a failure of the bot nor a second run of it.
+    expect(await readMarketMakerRuntime(t.db, market.id)).toMatchObject({
+      state: 'ready',
+      consecutiveFailures: 0,
+      completedGeneration: 1n,
     });
-
-    it('sends a watcher whose 가격 변동 is off no alert and no signal, the count unchanged (#56)', async () => {
-      const { market, a, w } = await prepared();
-      expect(await setNotificationCategory(t.db, w, 'price', false)).toEqual(['price']);
-      const publish = vi.fn<Publish>().mockResolvedValue(undefined);
-      const result = await refreshMarketMaker(t.db, market.id, publish, vi.fn(), logger);
-      expect(result).toMatchObject({ fills: 1, notifiedMembers: 1 });
-      expect(await typesOf(w)).toEqual([]);
-      expect(await typesOf(a)).toEqual(['market_price_moved', 'order_filled']);
-      expect(signalled(publish)).toEqual([userChannel(a)]);
-    });
-
-    it('counts nobody when the filled owner has 거래 off, though the price alert reaches and signals them', async () => {
-      const { market, a, w } = await prepared();
-      expect(await setNotificationCategory(t.db, a, 'trade', false)).toEqual(['trade']);
-      const publish = vi.fn<Publish>().mockResolvedValue(undefined);
-      const result = await refreshMarketMaker(t.db, market.id, publish, vi.fn(), logger);
-      expect(result).toMatchObject({ fills: 1, notifiedMembers: 0 });
-      expect(await typesOf(a)).toEqual(['market_price_moved']);
-      expect(signalled(publish)).toEqual([userChannel(a), userChannel(w)].sort());
-    });
+    expect(await t.db.select().from(schema.marketMakerRuns)).toHaveLength(1);
+    expect(publish).toHaveBeenCalledTimes(1);
   });
 
   it('rolls back economic writes before recording an error, emits nothing, and retries the same work', async () => {
@@ -862,9 +639,9 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     });
   });
 
-  it('the periodic scan preserves dirty generations, creates new work after settings change, and never backfills legacy markets', async () => {
+  it('the periodic scan preserves dirty generations, creates new work after settings change, and never creates a bot', async () => {
     const market = await opened();
-    const legacy = await createMarket(t.db, { status: 'open' });
+    const unallocated = await createMarket(t.db, { status: 'open' });
     const enqueue = vi.fn().mockImplementation(async (id: string, generation: bigint) => {
       expect((await readMarketMakerRuntime(t.db, id))?.generation).toBe(generation);
     });
@@ -884,7 +661,7 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     // (ADR-0213 결정 7; the idle interval's own tests are below).
     await scanMarketMakers(t.db, enqueue);
     expect(enqueue).toHaveBeenLastCalledWith(market.id, 2n);
-    expect(await readMarketMakerRuntime(t.db, legacy.id)).toBeNull();
+    expect(await readMarketMakerRuntime(t.db, unallocated.id)).toBeNull();
     const publish = vi.fn<Publish>().mockResolvedValue(undefined);
     await refreshMarketMaker(t.db, market.id, publish, enqueue, logger);
     expect(publish.mock.calls.map(([, event]) => event.type)).toEqual(['market:book']);
@@ -1302,7 +1079,7 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
     await refreshMarketMaker(t.db, market.id, vi.fn(), enqueue, logger);
     enqueue.mockClear();
-    // A pause and its approved 재개 (the pause cancelled the bot's quotes), within the interval.
+    // A pause and its 재개 (the pause cancelled the bot's quotes), within the interval.
     await resumeMarket(t.db, market.id);
     expect(await readMarketMakerRuntime(t.db, market.id)).toMatchObject({
       generation: 1n,

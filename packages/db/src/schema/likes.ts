@@ -37,7 +37,7 @@ import { posts } from './posts.js';
  *
  * A withdrawn account's likes stay and keep counting (#37-17): the account and the target are
  * RESTRICT, as the authors and posts of the comments are — the app deletes a like only when its
- * liker takes it back. buddha_app loses UPDATE (migration 0035): a row is never rewritten — moved to
+ * liker takes it back. buddha_app loses UPDATE: a row is never rewritten — moved to
  * another target or account — only inserted or deleted. The operator's number change carries an
  * account's likes to the new number that way: it deletes the rows and inserts them again under the
  * new hash, with their account, target and time (OPERATOR_PHONE_CHANGE_SQL), and where the new

@@ -13,7 +13,7 @@ type Executor = Db | Tx;
  * comments holds, and how many comments a post shows (kept apart, `visibleCommentCountSql`).
  *
  * None of them walks a deleted comment that left every view (Codex review on PR #220): each reads
- * the partial indexes of the comments not deleted (`post_comments_live_*`, migration 0034), so a
+ * the partial indexes of the comments not deleted (`post_comments_live_*`), so a
  * post or a thread whose authors wrote and deleted without end costs what is in view and no more.
  */
 
@@ -70,8 +70,8 @@ export async function commentHasReplies(executor: Executor, commentId: string): 
  * `postHasComments` as a column of a query over posts: `postId` is the outer post's id. Asked as a
  * 댓글 not deleted or a 대댓글 not deleted — each the first row of its partial index, the post's
  * undeleted 댓글 and its undeleted 대댓글 (`anyInOrder`) — rather than as any comment not deleted,
- * which no index holds alone: that walked the post's deleted comments until the first one in view,
- * all of them when none is (Codex review on PR #220).
+ * which no index holds alone: that would walk the post's deleted comments until the first one in
+ * view, all of them when none is.
  */
 export function postHasCommentsSql(postId: SQLWrapper): SQL<boolean> {
   return sql<boolean>`(${anyInOrder(
@@ -98,9 +98,9 @@ export function commentHasRepliesSql(commentId: SQLWrapper): SQL<boolean> {
  * 대댓글 not deleted hangs under it (the placeholder '삭제된 글입니다', #45-5); a deleted 댓글 with
  * nothing in view under it takes no place on a page (ADR-0074 7-2).
  *
- * Two walks, merged (Codex review on PR #220 — the one walk before this read every 댓글 of the
- * post in order, the deleted ones too, and dropped those out of view, so a post whose 댓글 were
- * written and deleted without end cost every page all of them, an empty one too):
+ * Two walks, merged. (One walk of every 댓글 of the post in order, dropping the deleted ones out of
+ * view, would cost every page of a post whose 댓글 were written and deleted without end all of them,
+ * an empty page too.)
  *
  * - the 댓글 not deleted, `limit` at most, down `post_comments_live_post_id_created_at_id_idx`;
  * - the 댓글 that 대댓글 not deleted hang under, in the same order: the post's 대댓글 not deleted
@@ -168,11 +168,10 @@ export function commentPageIdsSql(postId: string, after: Keyset | undefined, lim
  * A post's comment count (#45-7: «댓글 수» on its card; ADR-0074 picked which): the comments the
  * public reads as comments, 댓글 and 대댓글 alike — never a deleted one, nor a hidden one, which shows
  * only as its placeholder. A 대댓글 under a deleted or hidden 댓글 counts: it is read in full.
- * Read from `post_comment_counts`, which the trigger of migration 0034 keeps in every write's
- * transaction (ADR-0074 7-33): one row by its primary key, 0 when the post never had a comment in
- * view — no comment is walked to count them. Before it (Codex review on PR #220) this counted the
- * post's comments in view on every read — every one, for a post page and for each card of a list,
- * however many one account had written. `postId` is the outer post's id.
+ * Read from `post_comment_counts`, which the trigger `post_comment_counts_follow` keeps in every
+ * write's transaction (ADR-0074 7-33): one row by its primary key, 0 when the post never had a
+ * comment in view — no comment is walked to count them, for a post page or a card of a list, however
+ * many one account has written. `postId` is the outer post's id.
  */
 export function visibleCommentCountSql(postId: SQLWrapper): SQL<number> {
   const { postCommentCounts } = schema;

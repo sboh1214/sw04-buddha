@@ -18,9 +18,10 @@ import { ledgerEntries } from './ledger.js';
 import { markets } from './markets.js';
 
 /**
- * One completed control per approval. Migrations 0121 and 0123 bind immediate stop,
- * resume and settings (`market_maker_operation`) to one admin and reason. The original `market_maker_control`
- * still requires two admins for every action. Pending work lives only in approval_requests.
+ * One completed control per approval of kind `market_maker_operation`. One admin asks for and
+ * approves it with one reason; `market_maker_controls_check_insert` and
+ * `market_maker_controls_check_link` bind the stop, the resume, the settings and the budget
+ * increase (with its treasury transfer) to that approval in one transaction.
  */
 export const marketMakerControls = pgTable(
   'market_maker_controls',
@@ -61,10 +62,7 @@ export const marketMakerControls = pgTable(
       'market_maker_controls_action_check',
       sql`${t.action} IN ('stop','resume','settings','increase')`,
     ),
-    check(
-      'market_maker_controls_admin_check',
-      sql`${t.action} IN ('stop','resume','settings') OR ${t.requestedBy} <> ${t.approvedBy}`,
-    ),
+    check('market_maker_controls_admin_check', sql`${t.requestedBy} = ${t.approvedBy}`),
     check(
       'market_maker_controls_generations_check',
       sql`${t.beforeGeneration}>=1 AND ${t.afterGeneration}=${t.beforeGeneration}+1 AND ${t.beforeControlGeneration}>=1 AND ${t.afterControlGeneration}=${t.beforeControlGeneration}+1`,

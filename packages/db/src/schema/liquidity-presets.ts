@@ -16,7 +16,7 @@ import { user } from './auth.js';
 import { timestampTz } from './columns.js';
 
 /** Immutable revisions. An archive is a final revision, retaining every historical pin.
- * Only the built-in standard can have missing core terms or independent (L > A) defaults. */
+ * Only the built-in standard can have missing terms or independent (L > A) defaults. */
 export const liquidityPresetVersions = pgTable(
   'liquidity_preset_versions',
   {
@@ -27,7 +27,6 @@ export const liquidityPresetVersions = pgTable(
     budgetCoin: bigint({ mode: 'bigint' }),
     maxLossCoin: bigint({ mode: 'bigint' }),
     b: doublePrecision(),
-    levels: bigint({ mode: 'number' }),
     quantity: integer(),
     safetyTicks: bigint({ mode: 'number' }),
     supplyIncreaseCap: integer(),
@@ -54,7 +53,7 @@ export const liquidityPresetVersions = pgTable(
     ),
     check(
       'liquidity_preset_custom_check',
-      sql`${t.createdBy} IS NULL OR (${t.budgetCoin} IS NOT NULL AND ${t.maxLossCoin} IS NOT NULL AND ${t.maxLossCoin} <= ${t.budgetCoin} AND ${t.b} IS NOT NULL AND ${t.levels} IS NOT NULL AND ${t.quantity} IS NOT NULL AND ${t.safetyTicks} IS NOT NULL)`,
+      sql`${t.createdBy} IS NULL OR (${t.budgetCoin} IS NOT NULL AND ${t.maxLossCoin} IS NOT NULL AND ${t.maxLossCoin} <= ${t.budgetCoin} AND ${t.b} IS NOT NULL AND ${t.quantity} IS NOT NULL AND ${t.safetyTicks} IS NOT NULL AND ${t.supplyIncreaseCap} IS NOT NULL AND ${t.supplyDecreaseCap} IS NOT NULL AND ${t.trialCap} IS NOT NULL)`,
     ),
     check(
       'liquidity_preset_b_check',
@@ -62,7 +61,7 @@ export const liquidityPresetVersions = pgTable(
     ),
     check(
       'liquidity_preset_ladder_check',
-      sql`${t.levels} BETWEEN 1 AND 9007199254740991 AND ${t.quantity} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))} AND ${t.safetyTicks} BETWEEN 0 AND 9007199254740991`,
+      sql`${t.quantity} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))} AND ${t.safetyTicks} BETWEEN 0 AND 9007199254740991`,
     ),
     check(
       'liquidity_preset_caps_check',

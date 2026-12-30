@@ -30,7 +30,6 @@ const liquiditySettings = {
   budgetCoin: 10_000n,
   maxLossCoin: 5_000n,
   b: 10_000,
-  levels: 3,
   quantity: 20,
   safetyTicks: 1,
 };
@@ -57,7 +56,7 @@ describe.skipIf(!hasTestDb())('scheduled market funding preview (#429)', () => {
       status: value === null ? 'undecided' : 'proposal',
     });
   const scheduled = async () => {
-    const { market } = await createScheduledMarket(t.db, { m15Rules: false, liquiditySettings });
+    const { market } = await createScheduledMarket(t.db, { liquiditySettings });
     await prepareMarketMakerOpening(t.db, market.id);
     return () =>
       t.db.transaction(async (tx) => {
@@ -76,13 +75,8 @@ describe.skipIf(!hasTestDb())('scheduled market funding preview (#429)', () => {
       });
   };
 
-  it('distinguishes missing settings, treasury damage and shortfall without reserving funds', async () => {
+  it('distinguishes a missing treasury, its damage and a shortfall without reserving funds', async () => {
     const empty = await preview();
-    expect(empty(null)).toEqual({
-      requiredCoin: null,
-      availableCoin: null,
-      reason: 'liquidity_missing',
-    });
     expect(empty(10_000n)).toEqual({
       requiredCoin: '10000',
       availableCoin: null,
@@ -90,11 +84,6 @@ describe.skipIf(!hasTestDb())('scheduled market funding preview (#429)', () => {
     });
     await fundTestTreasury(t.db, 10_000n);
     const ready = await preview();
-    expect(ready(null)).toEqual({
-      requiredCoin: null,
-      availableCoin: '10000',
-      reason: 'liquidity_missing',
-    });
     expect(ready(10_001n)).toEqual({
       requiredCoin: '10001',
       availableCoin: '10000',
@@ -111,8 +100,8 @@ describe.skipIf(!hasTestDb())('scheduled market funding preview (#429)', () => {
     });
   });
 
-  it('matches admission on unmarked funding, priority of caps and exact equality', async () => {
-    await createOpenedMarket(t.db, { m15Rules: false, liquiditySettings });
+  it('matches admission on funding, priority of caps and exact equality', async () => {
+    await createOpenedMarket(t.db, { liquiditySettings });
     const open = await scheduled();
     await decide(count.key, 1);
     await decide(amount.key, 19_999);
@@ -131,7 +120,7 @@ describe.skipIf(!hasTestDb())('scheduled market funding preview (#429)', () => {
 
   it('previews a loss stop without writing it and honors its disabled and latched states', async () => {
     await openOrderIntake(t.db, { adminId });
-    const { market } = await createOpenedMarket(t.db, { m15Rules: false, liquiditySettings });
+    const { market } = await createOpenedMarket(t.db, { liquiditySettings });
     await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId: market.id }));
     const open = await scheduled();
     // The active orders reserve 960 Coin. The fixture sets the value without firing the

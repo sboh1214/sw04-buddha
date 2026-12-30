@@ -27,12 +27,11 @@ export function RestrictedText({ endsAtText }: { endsAtText: string | null }) {
 }
 
 /**
- * D13 (ADR-0135; #66 ADR-0140, out of the order panel since #67, ADR-0142): why an admin or a
- * restricted account has 주문 확인 and every '매도' off while the values stay — an admin is told it
- * is one, a restriction names its end and links to 조치·신고 내역. The order panel draws it above
- * the form (`order-account-blocked`), MY above its holdings (`portfolio-account-blocked`). `id` is
- * what the buttons it turns off point at (`aria-describedby`). Nothing for an account that may
- * order.
+ * D13 (ADR-0135; ADR-0140, ADR-0142): why an admin or a restricted account has 주문 확인 and every '매도'
+ * off while the values stay — an admin is told it is one, a restriction names its end and links to
+ * 조치·신고 내역. The order panel draws it above the form (`order-account-blocked`), MY above its
+ * holdings (`portfolio-account-blocked`). `id` is what the buttons it turns off point at
+ * (`aria-describedby`). Nothing for an account that may order.
  */
 export function AccountBlockLine({
   id,

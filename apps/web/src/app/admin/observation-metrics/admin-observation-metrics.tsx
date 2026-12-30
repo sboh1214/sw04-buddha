@@ -28,11 +28,11 @@ import { type AdminObservationMetrics as Metrics } from '@/lib/api';
  * cell, 쓴 계정, 토론이 있는 시장) and 신고 처리 시간 (처리 건수, the median and 90th percentile,
  * 대기), with the line for pending targets older than the shown weeks under it, then #151's 관심
  * 등록 후 재방문 and 결과 조회 (ratio, numerator / denominator) under their own note — windows
- * counted in Korean dates, and 자료 없음 before the visits were collected or after the retention
- * purge reached a window (ADR-0167 결정 8의 6·7). A '자료 없음' week writes it in every value cell and is
- * never 진행 중; a ratio over 0 is '—' (대상 없음). A refresh that failed over the numbers held keeps them
- * under a notice with 다시 시도 (`-stale`). Counts and durations only — no account, market, post or
- * report, no link, no export (95-10), no target or good/bad colour (95-11).
+ * counted in Korean dates, and 자료 없음 once the retention purge reached a window (ADR-0167 결정 8의
+ * 6·7). A '자료 없음' week writes it in every value cell and is never 진행 중; a ratio over 0 is '—'
+ * (대상 없음). A refresh that failed over the numbers held keeps them under a notice with 다시 시도
+ * (`-stale`). Counts and durations only — no account, market, post or report, no link, no export
+ * (95-10), no target or good/bad colour (95-11).
  */
 export function AdminObservationMetrics() {
   const metrics = useAdminObservationMetrics();
@@ -83,8 +83,8 @@ export function AdminObservationMetrics() {
   );
 }
 
-/** The six sections of one answer. Exported for the node render test. */
-export function ObservationTables({ data }: { data: Metrics }) {
+/** The six sections of one answer. */
+function ObservationTables({ data }: { data: Metrics }) {
   const { asOf } = data;
   const pendingEarlier = pendingEarlierLine(data.pendingTargetsEarlier);
   return (

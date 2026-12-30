@@ -12,7 +12,6 @@ import {
   adminAccount,
   changeReleaseSettingAs,
   closeMarket,
-  coinText,
   createDraftMarket,
   createMarketNews,
   createOpenMarket,
@@ -23,7 +22,7 @@ import {
   meOf,
   minuteIsoOf,
   nextMeRead,
-  secondAdminAccount,
+  otherAdminAccount,
   signIn,
   signUp,
   switchAccountUnderScreen,
@@ -39,11 +38,9 @@ import {
  * refuses another account's cookie before anything is read or written. In the render between the
  * session naming B and SessionCacheGuard's reset — held here by `switchAccountUnderScreen`: B's
  * cookie in the tab and the session read again, while `GET /me` still answers as A — A's screen is
- * drawn again from A's `Me`, and a press on it goes with B's cookie. Before this, the server took
- * it from the cookie alone and the write was B's: B submitted the market for review, marked the
- * link, published the theme. Now it is refused as another account's (403 naming
- * `expectedAccountId`), the screen says `copy.sessionChanged`, and nothing is written. A is the
- * first seed admin, B the second.
+ * drawn again from A's `Me`, and a press on it goes with B's cookie: it is refused as another
+ * account's (403 naming `expectedAccountId`), the screen says `copy.sessionChanged`, and nothing is
+ * written. A is the seed admin, B the other admin (`otherAdmin`).
  */
 
 /** `{ data }` out of the success envelope, with the body in the message on a failure. */
@@ -95,14 +92,14 @@ function answerOf(page: Page, method: string, path: string): Promise<number> {
 }
 
 /**
- * The first seed admin (A) opens `path` in `page`; once `ready` says the screen is drawn, the
- * tab's cookie turns to the second seed admin's (B) under A's screen (`switchAccountUnderScreen`).
+ * The seed admin (A) opens `path` in `page`; once `ready` says the screen is drawn, the
+ * tab's cookie turns to the other admin's (B) under A's screen (`switchAccountUnderScreen`).
  * Answers A's account and a cleanup for the `finally`.
  */
-async function underTheSecondAdmin(
+async function underTheOtherAdmin(
   browser: Browser,
   page: Page,
-  secondAdmin: APIRequestContext,
+  otherAdmin: APIRequestContext,
   path: string,
   ready: () => Promise<void>,
 ): Promise<{ a: Me; close: () => Promise<void> }> {
@@ -115,8 +112,8 @@ async function underTheSecondAdmin(
   };
   try {
     const other = await otherContext.newPage();
-    const b = await meOf(secondAdmin);
-    await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
+    const b = await meOf(otherAdmin);
+    await signIn(other, otherAdminAccount.email, otherAdminAccount.password);
     await signIn(page, adminAccount.email, adminAccount.password);
     const a = await meOf(page.request);
     expect(a.id).not.toBe(b.id);
@@ -228,32 +225,6 @@ async function submittedProposal(browser: Browser, prefix: string): Promise<stri
   }
 }
 
-/** A new member, signed up in a browser context of its own: its account and address. */
-async function freshMember(browser: Browser): Promise<{ id: string; email: string }> {
-  const memberContext = await browser.newContext();
-  try {
-    const member = await memberContext.newPage();
-    const email = freshEmail();
-    await signUp(member, email);
-    return { id: (await meOf(member.request)).id, email };
-  } finally {
-    await memberContext.close();
-  }
-}
-
-/** `member`'s available Coin, as the admin's user list reads it. */
-async function availableCoinOf(
-  admin: APIRequestContext,
-  member: { id: string; email: string },
-): Promise<string> {
-  const users = await dataOf<{ id: string; balance: { availableCoin: string } }[]>(
-    await admin.get(`/api/v1/admin/users?q=${encodeURIComponent(member.email)}`),
-  );
-  const row = users.find((user) => user.id === member.id);
-  expect(row, member.email).toBeDefined();
-  return row!.balance.availableCoin;
-}
-
 /** The row of 반복 링크's default list that holds `url`, read on through 더 보기 until it shows. */
 async function linkFlagRow(page: Page, url: string) {
   const row = page.locator(`[data-testid="admin-link-flag-group"][data-url="${url}"]`);
@@ -269,18 +240,18 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const draft = await createDraftMarket(admin);
-    const { a, close } = await underTheSecondAdmin(
+    const { a, close } = await underTheOtherAdmin(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       `/admin/markets/${draft.id}`,
       () => expect(page.getByTestId('market-review-submit')).toBeEnabled(),
     );
     try {
-      // 검수 제출, the one way out of a draft since #21 (ADR-0100), in place of the interim 열기.
+      // 검수 제출, the one way out of a draft (#21, ADR-0100).
       const writes = adminWrites(page);
       const path = `/api/v1/admin/markets/${draft.id}/submit`;
       const answered = answerOf(page, 'POST', path);
@@ -306,19 +277,18 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const market = await createOpenMarket(admin);
-    const { a, close } = await underTheSecondAdmin(
+    const { a, close } = await underTheOtherAdmin(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       `/admin/markets/${market.id}`,
       () => expect(page.getByTestId('market-pause-start')).toBeEnabled(),
     );
     try {
-      // 거래 일시 중단, one admin's at once since #114 (ADR-0102), in place of the interim 마감 —
-      // an early end is a pause and another admin's approved 조기 마감 now.
+      // 거래 일시 중단, one admin's at once (#114, ADR-0102).
       const note = `앞 관리자가 적은 일시 중단 설명 ${market.tag}`;
       const writes = adminWrites(page);
       await page.getByTestId('market-pause-start').click();
@@ -365,14 +335,10 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
-    const { a, close } = await underTheSecondAdmin(
-      browser,
-      page,
-      secondAdmin,
-      '/admin/markets',
-      () => expect(page.getByTestId('market-create')).toBeEnabled(),
+    const { a, close } = await underTheOtherAdmin(browser, page, otherAdmin, '/admin/markets', () =>
+      expect(page.getByTestId('market-create')).toBeEnabled(),
     );
     try {
       const title = `E2E 다른 관리자 ${freshTag()}`;
@@ -412,16 +378,16 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const group = freshTag();
     const first = await createOpenMarket(admin, { group });
     const second = await createOpenMarket(admin, { group });
     const panel = page.getByTestId('admin-related-markets');
-    const { a, close } = await underTheSecondAdmin(
+    const { a, close } = await underTheOtherAdmin(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       `/admin/markets/${first.id}`,
       () => expect(panel.getByTestId('admin-related-empty')).toBeVisible(),
     );
@@ -454,15 +420,15 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const market = await createOpenMarket(admin);
     const panel = page.getByTestId('admin-market-news');
     const submit = panel.getByTestId('admin-market-news-new-submit');
-    const { a, close } = await underTheSecondAdmin(
+    const { a, close } = await underTheOtherAdmin(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       `/admin/markets/${market.id}`,
       () => expect(submit).toBeEnabled(),
     );
@@ -499,7 +465,7 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const tag = freshTag();
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
@@ -521,10 +487,10 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
         data: { marketId: market.id, expectedAccountId: await accountIdOf(admin) },
       }),
     );
-    const { a, close } = await underTheSecondAdmin(
+    const { a, close } = await underTheOtherAdmin(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       `/admin/themes/${theme.id}`,
       () => expect(page.getByTestId('theme-publish')).toBeEnabled(),
     );
@@ -551,13 +517,13 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const { url, openGroups } = await flaggedLink(browser, admin);
-    const { a, close } = await underTheSecondAdmin(
+    const { a, close } = await underTheOtherAdmin(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       '/admin/moderation/link-flags',
       () => expect(page.getByTestId('admin-link-flag-group').first()).toBeVisible(),
     );
@@ -591,12 +557,12 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
-    const { a, close } = await underTheSecondAdmin(
+    const { a, close } = await underTheOtherAdmin(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       '/admin/notices/new',
       () => expect(page.getByTestId('post-title-input')).toBeVisible(),
     );
@@ -630,7 +596,7 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const tag = freshTag();
     const notice = await dataOf<{ id: string }>(
@@ -651,10 +617,10 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
           await admin.get(`/api/v1/admin/notices/${notice.id}`),
         )
       ).pinnedAt;
-    const { a, close } = await underTheSecondAdmin(
+    const { a, close } = await underTheOtherAdmin(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       `/admin/notices/${notice.id}`,
       () => expect(page.getByTestId('admin-notice-pin')).toBeEnabled(),
     );
@@ -684,16 +650,16 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const proposalId = await submittedProposal(browser, 'E2E 관리자 확인');
     const statusNow = async () =>
       (await dataOf<{ status: string }>(await admin.get(`/api/v1/admin/proposals/${proposalId}`)))
         .status;
-    const { a, close } = await underTheSecondAdmin(
+    const { a, close } = await underTheOtherAdmin(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       `/admin/proposals/${proposalId}`,
       () => expect(page.getByTestId('admin-proposal-review')).toBeEnabled(),
     );
@@ -717,7 +683,7 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     // A retention period, moved to a status the worker never applies (only 승인됨 deletes,
     // ADR-0087): were it taken, nothing would act on it — and it is put back below.
@@ -728,10 +694,10 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
       )!;
     const before = await itemNow();
     const target = before.status === 'proposal' ? 'undecided' : 'proposal';
-    const { a, close } = await underTheSecondAdmin(
+    const { a, close } = await underTheOtherAdmin(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       '/admin/settings',
       () => expect(page.getByTestId(`release-setting-edit-${key}`)).toBeVisible(),
     );
@@ -746,6 +712,7 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
       const writes = adminWrites(page);
       const path = `/api/v1/admin/release-settings/${key}`;
       const answered = answerOf(page, 'PATCH', path);
+      await dialog.getByTestId('release-setting-next').click();
       await dialog.getByTestId('release-setting-submit').click();
       expect(await answered).toBe(403);
       await expect(sessionChangedToast(page)).toBeVisible();
@@ -764,11 +731,10 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
       });
     } finally {
       await close();
-      // Put back, whatever happened above — by request and approval when the rule wants two
-      // admins (#331).
+      // Put back, whatever happened above.
       const now = await itemNow();
       if (now.status !== before.status || now.value !== before.value) {
-        await changeReleaseSettingAs({ requester: admin, approver: secondAdmin }, key, {
+        await changeReleaseSettingAs(admin, key, {
           status: before.status,
           value: before.value,
           reason: 'e2e 되돌림',
@@ -781,14 +747,10 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
-    const { a, close } = await underTheSecondAdmin(
-      browser,
-      page,
-      secondAdmin,
-      '/admin/coupons',
-      () => expect(page.getByTestId('coupon-create')).toBeEnabled(),
+    const { a, close } = await underTheOtherAdmin(browser, page, otherAdmin, '/admin/coupons', () =>
+      expect(page.getByTestId('coupon-create')).toBeEnabled(),
     );
     try {
       const code = `E2E-${freshTag().toUpperCase()}`;
@@ -811,7 +773,7 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
   test('쿠폰 발급 양식에 적던 것은 세션이 다른 관리자를 말해 되돌리는 사이 비어 다시 그려져, `GET /me`가 그 관리자로 답한 뒤에도 남지 않는다 (8-18)', async ({
     browser,
     page,
-    secondAdmin,
+    otherAdmin,
   }) => {
     // The session's own order with nothing held: B's cookie in the tab, the session read again, and
     // `GET /me` read again by SessionCacheGuard's reset with B's cookie — the screen is B's then.
@@ -823,8 +785,8 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
     const otherContext = await browser.newContext();
     try {
       const other = await otherContext.newPage();
-      const b = await meOf(secondAdmin);
-      await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
+      const b = await meOf(otherAdmin);
+      await signIn(other, otherAdminAccount.email, otherAdminAccount.password);
       await signIn(page, adminAccount.email, adminAccount.password);
       await page.goto('/admin/coupons');
       await expect(page.getByTestId('coupon-create')).toBeEnabled();
@@ -859,7 +821,7 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const list = async () =>
       dataOf<{ id: string; amountCoin: string; priceKrw: number }[]>(
@@ -875,10 +837,10 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
       (await list()).filter(
         (pack) => pack.amountCoin === '7000' && pack.priceKrw === 6900 && !before.includes(pack.id),
       );
-    const { a, close } = await underTheSecondAdmin(
+    const { a, close } = await underTheOtherAdmin(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       '/admin/charge-packages',
       () => expect(page.getByTestId('package-create')).toBeEnabled(),
     );
@@ -905,45 +867,10 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
       }
     }
   });
-
-  test('사용자 화면에는 잔고 조정이 없고, 그 경로는 어느 방향으로도 없어 회원의 잔고는 그대로다 (#116)', async ({
-    browser,
-    page,
-    admin,
-  }) => {
-    // ADR-0107 결정 2 #73 7항 (ADR-0109): the adjustment Q-PG-8 ① had made name the admin on
-    // screen is gone in both directions — the form, the route and the ledger type. A member's Coin
-    // moves only by the ledger's own events; a gap the audit finds waits for #93's 대사 정정.
-    const member = await freshMember(browser);
-    const before = await availableCoinOf(admin, member);
-    await signIn(page, adminAccount.email, adminAccount.password);
-    await page.goto('/admin/users');
-    await page.getByTestId('admin-user-search').fill(member.email);
-    await page.getByTestId('admin-user-search').press('Enter');
-    const card = page.getByTestId(`admin-user-${member.id}`);
-    await expect(card.getByTestId('admin-user-balance')).toHaveText(coinText(before));
-    // An open account's card: its balance and the way to its moderation page, and no form.
-    await expect(card.getByTestId('admin-user-moderation')).toBeVisible();
-    for (const testId of ['adjust-amount', 'adjust-memo', 'adjust-submit', 'admin-user-closed']) {
-      await expect(card.getByTestId(testId), testId).toHaveCount(0);
-    }
-    await expect(card).not.toContainText('잔고 조정');
-    await expect(card.locator('form')).toHaveCount(0);
-
-    // The route answers as one that never was, a credit and a debit alike.
-    const expectedAccountId = await accountIdOf(admin);
-    for (const amountCoin of ['1234', '-1234']) {
-      const sent = await admin.post(`/api/v1/admin/users/${member.id}/balance-adjust`, {
-        data: { amountCoin, memo: `E2E 조정 없음 ${freshTag()}`, expectedAccountId },
-      });
-      expect(sent.status(), amountCoin).toBe(404);
-    }
-    expect(await availableCoinOf(admin, member)).toBe(before);
-  });
 });
 
 /**
- * An unpublished theme of today with one visible notice, made through the admin API as the first
+ * An unpublished theme of today with one visible notice, made through the admin API as the
  * seed admin. Answers its id, its name and the notice's id.
  */
 async function themeWithNotice(
@@ -996,9 +923,9 @@ async function holdMeReads(page: Page): Promise<{ asked: Promise<unknown>; relea
 }
 
 /**
- * The reverse order (ADR-0090 결정 4-2): the first seed admin (A) opens `path` with the page's
+ * The reverse order (ADR-0090 결정 4-2): the seed admin (A) opens `path` with the page's
  * clock installed; once `ready` says the screen is drawn the spec opens or types what it holds,
- * and `toB` turns `['me']` to the second seed admin (B) in place, before the session does
+ * and `toB` turns `['me']` to the other admin (B) in place, before the session does
  * (`switchMeBeforeSession` — a window-focus refetch of `GET /me` answered with B's cookie while
  * better-auth's session still says A), so SessionCacheGuard resets nothing. `toA`, after `toB`,
  * turns it back the same way: A's cookie in the tab again and `GET /me` read on the next focus —
@@ -1008,7 +935,7 @@ async function holdMeReads(page: Page): Promise<{ asked: Promise<unknown>; relea
 async function aThenBInPlace(
   browser: Browser,
   page: Page,
-  secondAdmin: APIRequestContext,
+  otherAdmin: APIRequestContext,
   path: string,
   ready: () => Promise<void>,
 ): Promise<{
@@ -1027,8 +954,8 @@ async function aThenBInPlace(
   };
   try {
     const other = await otherContext.newPage();
-    const b = await meOf(secondAdmin);
-    await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
+    const b = await meOf(otherAdmin);
+    await signIn(other, otherAdminAccount.email, otherAdminAccount.password);
     await signIn(page, adminAccount.email, adminAccount.password);
     const a = await meOf(page.request);
     expect(a.id).not.toBe(b.id);
@@ -1072,9 +999,9 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
   test('시장 만들기 양식에 앞 관리자가 적던 것은 다른 관리자의 것으로 비어 다시 그려지고, 아무것도 보내지 않는다', async ({
     browser,
     page,
-    secondAdmin,
+    otherAdmin,
   }) => {
-    const { toB, close } = await aThenBInPlace(browser, page, secondAdmin, '/admin/markets', () =>
+    const { toB, close } = await aThenBInPlace(browser, page, otherAdmin, '/admin/markets', () =>
       expect(page.getByTestId('market-create')).toBeEnabled(),
     );
     try {
@@ -1099,14 +1026,14 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const market = await createOpenMarket(admin);
     await closeMarket(admin, market.id);
     const { toB, close } = await aThenBInPlace(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       `/admin/markets/${market.id}`,
       () => expect(page.getByTestId('market-judgement-register')).toBeEnabled(),
     );
@@ -1145,7 +1072,7 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const market = await createOpenMarket(admin);
     const news = await createMarketNews(admin, market.id);
@@ -1153,7 +1080,7 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
     const { toB, close } = await aThenBInPlace(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       `/admin/markets/${market.id}`,
       () => expect(edit).toBeEnabled(),
     );
@@ -1190,13 +1117,13 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const { id: themeId, name, noticeId } = await themeWithNotice(admin, '반대 순서');
     const { toB, close } = await aThenBInPlace(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       `/admin/themes/${themeId}`,
       () => expect(page.getByTestId(`admin-theme-notice-hide-${noticeId}`)).toBeEnabled(),
     );
@@ -1235,7 +1162,7 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const proposalId = await submittedProposal(browser, 'E2E 반대 순서 제안');
     await dataOf(
@@ -1246,7 +1173,7 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
     const { toB, close } = await aThenBInPlace(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       `/admin/proposals/${proposalId}`,
       () => expect(page.getByTestId('admin-proposal-reject-submit')).toBeEnabled(),
     );
@@ -1285,7 +1212,7 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const key = 'retention.market_proposals';
     const itemNow = async () =>
@@ -1294,7 +1221,7 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
       )!;
     const before = await itemNow();
     const target = before.status === 'proposal' ? 'undecided' : 'proposal';
-    const { toB, close } = await aThenBInPlace(browser, page, secondAdmin, '/admin/settings', () =>
+    const { toB, close } = await aThenBInPlace(browser, page, otherAdmin, '/admin/settings', () =>
       expect(page.getByTestId(`release-setting-edit-${key}`)).toBeEnabled(),
     );
     try {
@@ -1325,13 +1252,13 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const { url, openGroups } = await flaggedLink(browser, admin);
     const { toB, close } = await aThenBInPlace(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       '/admin/moderation/link-flags',
       () => expect(page.getByTestId('admin-link-flag-group').first()).toBeVisible(),
     );
@@ -1358,9 +1285,9 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
   test('쿠폰 발급 양식에 앞 관리자가 적던 것은 다른 관리자의 것으로 비어 다시 그려지고, 아무것도 보내지 않는다', async ({
     browser,
     page,
-    secondAdmin,
+    otherAdmin,
   }) => {
-    const { toB, close } = await aThenBInPlace(browser, page, secondAdmin, '/admin/coupons', () =>
+    const { toB, close } = await aThenBInPlace(browser, page, otherAdmin, '/admin/coupons', () =>
       expect(page.getByTestId('coupon-create')).toBeEnabled(),
     );
     try {
@@ -1383,12 +1310,12 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
   test('충전 상품 추가 양식에 앞 관리자가 적던 것은 다른 관리자의 것으로 비어 다시 그려지고, 아무것도 보내지 않는다', async ({
     browser,
     page,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const { toB, close } = await aThenBInPlace(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       '/admin/charge-packages',
       () => expect(page.getByTestId('package-create')).toBeEnabled(),
     );
@@ -1465,7 +1392,7 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
   test('공지 쓰기에서 앞 관리자가 쓰던 공지는 다른 관리자에게 빈 양식으로 다시 그려지고 아무것도 보내지 않으며, 이 탭에 앞 관리자의 것으로 두었다가 그 관리자가 돌아오면 되살린다', async ({
     browser,
     page,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const asked: string[] = [];
     page.on('dialog', (dialog) => {
@@ -1478,7 +1405,7 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
     const { a, b, toB, toA, close } = await aThenBInPlace(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       '/admin/notices/new',
       () => expect(titleInput).toBeEditable(),
     );
@@ -1527,7 +1454,7 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const tag = freshTag();
     const original = `E2E 반대 순서 공지 ${tag}`;
@@ -1549,7 +1476,7 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
     const { a, toB, toA, close } = await aThenBInPlace(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       `/admin/notices/${notice.id}`,
       async () => {
         await expect(titleInput).toHaveValue(original);
@@ -1594,9 +1521,9 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
 });
 
 /**
- * The forward order with nothing held (`switchSessionTo`, ADR-0092 결정 10): the first seed admin
+ * The forward order with nothing held (`switchSessionTo`, ADR-0092 결정 10): the seed admin
  * (A) opens `path` with the page's clock installed; once `ready` says the screen is drawn the spec
- * types what it holds, and `toB` turns the tab's session to the second seed admin (B) first —
+ * types what it holds, and `toB` turns the tab's session to the other admin (B) first —
  * SessionCacheGuard's reset empties `['me']`, and `GET /me` answers as B — and `toA` back the same
  * way; `toAMeFirst` back in the mixed order instead (`switchMeThenSessionTo`, ADR-0092 8-36).
  * Answers both admins, `toB`, `toA`, `toAMeFirst` and a cleanup for the `finally`.
@@ -1604,7 +1531,7 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
 async function aThenBBySession(
   browser: Browser,
   page: Page,
-  secondAdmin: APIRequestContext,
+  otherAdmin: APIRequestContext,
   path: string,
   ready: () => Promise<void>,
 ): Promise<{
@@ -1619,8 +1546,8 @@ async function aThenBBySession(
   const close = () => otherContext.close();
   try {
     const other = await otherContext.newPage();
-    const b = await meOf(secondAdmin);
-    await signIn(other, secondAdminAccount.email, secondAdminAccount.password);
+    const b = await meOf(otherAdmin);
+    await signIn(other, otherAdminAccount.email, otherAdminAccount.password);
     await signIn(page, adminAccount.email, adminAccount.password);
     const a = await meOf(page.request);
     expect(a.id).not.toBe(b.id);
@@ -1642,18 +1569,17 @@ async function aThenBBySession(
 
 test.describe('탭의 세션이 먼저 다른 관리자를 말하는 공지 양식 — 정순서 (ADR-0092 결정 10, 오너 결정 2026-10-26 21:00 답 1 «정순서에서도 A의 초안으로»)', () => {
   // The forward order: the session names B first, and SessionCacheGuard's reset empties `['me']` —
-  // `NoticeWriterGate` puts its placeholder in place of A's form in that very render — then
-  // `GET /me` answers as B. Before this, A's text went with the reset. Now A's form, going, hears
-  // from the guard that the session names B and keeps what A typed in this tab as A's draft for the
-  // hour, as when `['me']` turns first (17:21 답 2): B's form reads none of it, nothing is sent as B,
-  // and A, with the session back, takes it back with the restore notice — also when `GET /me` names
-  // A again before the session does, and the session's reset then takes away the form just drawn
-  // for A with that text in it (8-36).
+  // `NoticeWriterGate` puts its placeholder in place of A's form in that very render — then `GET
+  // /me` answers as B. A's form, going, hears from the guard that the session names B and keeps
+  // what A typed in this tab as A's draft for the hour, as when `['me']` turns first (17:21 답 2):
+  // B's form reads none of it, nothing is sent as B, and A, with the session back, takes it back
+  // with the restore notice — also when `GET /me` names A again before the session does, and the
+  // session's reset then takes away the form just drawn for A with that text in it (8-36).
 
   test('공지 쓰기에서 앞 관리자가 쓰던 공지는 세션이 다른 관리자로 바뀌면 빈 양식으로 다시 그려지고 아무것도 보내지 않으며, 앞 관리자의 것으로 두었다가 세션이 돌아오면 되살린다', async ({
     browser,
     page,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const asked: string[] = [];
     page.on('dialog', (dialog) => {
@@ -1666,7 +1592,7 @@ test.describe('탭의 세션이 먼저 다른 관리자를 말하는 공지 양�
     const { a, toB, toA, close } = await aThenBBySession(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       '/admin/notices/new',
       () => expect(titleInput).toBeEditable(),
     );
@@ -1705,7 +1631,7 @@ test.describe('탭의 세션이 먼저 다른 관리자를 말하는 공지 양�
     browser,
     page,
     admin,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const tag = freshTag();
     const original = `E2E 정순서 공지 ${tag}`;
@@ -1727,7 +1653,7 @@ test.describe('탭의 세션이 먼저 다른 관리자를 말하는 공지 양�
     const { a, toB, toA, close } = await aThenBBySession(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       `/admin/notices/${notice.id}`,
       async () => {
         await expect(titleInput).toHaveValue(original);
@@ -1773,7 +1699,7 @@ test.describe('탭의 세션이 먼저 다른 관리자를 말하는 공지 양�
   test('공지 쓰기에서 세션이 다른 관리자로 바뀐 뒤 앞 관리자가 돌아올 때 `GET /me`가 세션보다 먼저 앞 관리자를 말해도, 되살린 공지는 세션의 되돌리기 뒤에도 양식에 남는다 (ADR-0092 8-36)', async ({
     browser,
     page,
-    secondAdmin,
+    otherAdmin,
   }) => {
     const asked: string[] = [];
     page.on('dialog', (dialog) => {
@@ -1786,7 +1712,7 @@ test.describe('탭의 세션이 먼저 다른 관리자를 말하는 공지 양�
     const { a, toB, toAMeFirst, close } = await aThenBBySession(
       browser,
       page,
-      secondAdmin,
+      otherAdmin,
       '/admin/notices/new',
       () => expect(titleInput).toBeEditable(),
     );

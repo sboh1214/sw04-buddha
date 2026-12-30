@@ -4,8 +4,8 @@ import { NICKNAME_MAX_LENGTH, NICKNAME_MIN_LENGTH } from './constants.js';
 /**
  * Nickname charset (PLAN 17 Q4 default + `_`): Hangul syllables, ASCII letters, digits and
  * underscore. The underscore is required because the auto nickname is `user_XXXX` (PLAN
- * 10.4; prefix from ADR-0052). Recorded as QUESTIONS A-M1 assumption. Uniqueness ignores case
- * (#57-6, below): the database's unique index is on `lower(nickname)`.
+ * 10.4; prefix from ADR-0052). Uniqueness ignores case (#57-6, below): the database's unique
+ * index is on `lower(nickname)`.
  */
 export const NICKNAME_PATTERN = /^[A-Za-z0-9가-힣_]+$/;
 
@@ -31,8 +31,7 @@ export const nicknameSchema = z
  *   word that passes for the operators (NICKNAME_RESERVED_WORDS), both ignoring case, the words
  *   also with underscores put between their letters (`nicknameRuleViolation`). The auto nickname
  *   itself (`user_XXXX`, ADR-0052) stays: the onboarding's nickname step offers it, and confirming
- *   it unchanged sets the nickname. Every other nickname an account already has — an admin's, the
- *   seed's 관리자 included — meets the same rules there (`keptNicknameViolation`).
+ *   it unchanged sets the nickname.
  * - Look-alikes ('adm1n', '0fficial') are not refused: reports take care of impersonation
  *   (오너 결정 2026-10-19 (2차) 7, ADR-0072).
  * - After the onboarding a nickname changes once in NICKNAME_CHANGE_INTERVAL_DAYS; the onboarding's
@@ -47,9 +46,9 @@ export const nicknameSchema = z
 export const AUTO_NICKNAME_PREFIX = 'user_';
 
 /**
- * The auto nickname as the sign-up trigger draws it (ADR-0052, migrations 0019 and 0032): the
+ * The auto nickname as the sign-up trigger draws it (ADR-0052): the
  * prefix and four of its 32 unambiguous upper-case letters and digits (no 0/O/1/I). Exactly that
- * shape, so `user_kim` typed through MY 설정 before #58 is not mistaken for one.
+ * shape, so a typed `user_kim` is not mistaken for one.
  */
 export const AUTO_NICKNAME_PATTERN = /^user_[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/;
 
@@ -106,8 +105,8 @@ export type NicknameRuleViolation = (typeof NICKNAME_RULE_VIOLATIONS)[number];
 /**
  * The rule a nickname a member typed breaks, or null. The prefix is read on the nickname as it is
  * ('my_user_1' is fine); the reserved words with its underscores taken out ('관_리_자' is
- * '관리자'). For a nickname the member chose: what the onboarding's nickname step confirms as it
- * is follows `keptNicknameViolation`.
+ * '관리자'). For a nickname the member chose: the auto nickname the onboarding's nickname step
+ * offers is confirmed as it is.
  */
 export function nicknameRuleViolation(nickname: string): NicknameRuleViolation | null {
   const key = nicknameKey(nickname);
@@ -117,19 +116,6 @@ export function nicknameRuleViolation(nickname: string): NicknameRuleViolation |
     return 'reserved_word';
   }
   return null;
-}
-
-/**
- * The rule the onboarding's nickname step finds broken when the account confirms the nickname it
- * already has, or null (ADR-0072 7-25). The owner's rule (#57-6) lets the offered auto nickname be
- * confirmed as it is, and holds every other nickname to `nicknameRuleViolation` — one typed
- * through MY 설정 before #58, which met only the format, and an admin's (the seed named its admins
- * 관리자, 관리자2) alike: the step refuses it and asks for another (오너 결정 2026-10-19 (2차) 2).
- * The API and the web's nickname step apply this same function.
- */
-export function keptNicknameViolation(nickname: string): NicknameRuleViolation | null {
-  if (isAutoNickname(nickname)) return null;
-  return nicknameRuleViolation(nickname);
 }
 
 /**
@@ -143,14 +129,6 @@ export function keptNicknameViolation(nickname: string): NicknameRuleViolation |
  * - `already_set`: the onboarding's nickname step is done, with another nickname — a change is
  *   `PATCH /me`, under the interval.
  */
-export const NICKNAME_REFUSALS = [
-  'auto_prefix',
-  'reserved_word',
-  'taken',
-  'change_interval',
-  'already_set',
-] as const;
-export type NicknameRefusal = (typeof NICKNAME_REFUSALS)[number];
 export const nicknameNotAllowedDetailsSchema = z.discriminatedUnion('reason', [
   z.object({ reason: z.enum(['auto_prefix', 'reserved_word', 'taken', 'already_set']) }),
   z.object({ reason: z.literal('change_interval'), nextChangeAt: z.iso.datetime() }),

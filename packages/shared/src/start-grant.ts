@@ -36,7 +36,6 @@ export const START_GRANT_MAX_COIN = 1_000_000;
  *   ADR-0072).
  */
 export const START_GRANT_STATUSES = ['pending', 'granted', 'number_used'] as const;
-export type StartGrantStatus = (typeof START_GRANT_STATUSES)[number];
 export const startGrantStatusSchema = z.enum(START_GRANT_STATUSES);
 
 /**
@@ -48,7 +47,6 @@ export const startGrantStatusSchema = z.enum(START_GRANT_STATUSES);
  *   procedure in docs/OPERATIONS.md).
  */
 export const START_GRANT_NUMBER_SOURCES = ['grant', 'operator'] as const;
-export type StartGrantNumberSource = (typeof START_GRANT_NUMBER_SOURCES)[number];
 
 /**
  * `Me.startGrant`: this account's start grant. `amountCoin` and `grantedAt` are set exactly when it

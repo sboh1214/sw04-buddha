@@ -19,17 +19,17 @@ import { type Order } from '@/lib/api';
 import { formatContracts } from '@/lib/market-admin';
 import { myOrderPath } from '@/lib/my';
 import { remainingQty } from '@/lib/my-orders';
-import { averagePriceText, formatContractPrice } from '@/lib/order-confirm';
+import { averagePriceText, formatContractPrice, restingLockRow } from '@/lib/order-confirm';
 import { orderStatusLabel } from '@/lib/order-reasons';
 
 /**
  * 대기 주문 한 줄 (#123, ADR-0141 결정 3): MY's 대기 주문 and the detail's 내 대기 주문 draw the same
  * row — the detail without its market line. The market (or '공개되지 않은 시장'), YES/NO, 매수/매도
  * and the server's state (대기 or 부분 체결: never 취소 완료 while a cancel is in flight, 결정 4);
- * 한도가격, 주문·체결·남은 수량, 평균가 ('—' before a fill) and the server's 접수 시각; the condition
- * line '시장 마감 때 만료' (#177) — or, in a market waiting for a ledger recovery, the line that
- * says why it cannot be cancelled now in its place (ADR-0135 결과 4 #123). Then 주문 취소, or
- * '취소 요청 중' while one is in flight, and 상세.
+ * 한도가격, 주문·체결·남은 수량 and what the rest holds locked (`restingLockRow`), 평균가 ('—' before
+ * a fill) and the server's 접수 시각; the condition line '시장 마감 때 만료' (#177) — or, in a market
+ * waiting for a ledger recovery, the line that says why it cannot be cancelled now in its place
+ * (ADR-0135 결과 4 #123). Then 주문 취소, or '취소 요청 중' while one is in flight, and 상세.
  *
  * 주문 취소 asks a session alone (결정 4, ADR-0113 12-8): none of the order panel's blocks — an
  * account restriction, the admin role, a re-consent, intake closed — turns it off; only a market
@@ -58,6 +58,7 @@ export function PendingOrderRow({
   const yes = order.outcome === 'YES';
   const formatDateTime = useFormatDateTime();
   const remaining = remainingQty(order);
+  const lock = restingLockRow(order);
   return (
     <Stack
       gap="2"
@@ -113,6 +114,11 @@ export function PendingOrderRow({
         <Item label={copy.orderRemainingQty} testId="order-row-remaining">
           {remaining === null ? copy.orderNone : formatContracts(remaining)}
         </Item>
+        {lock !== null && (
+          <Item label={lock.label} testId="order-row-locked">
+            {lock.value}
+          </Item>
+        )}
         <Item label={copy.orderAvgPrice} testId="order-row-avg">
           {averagePriceText(order)}
         </Item>

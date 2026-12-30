@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { adminMarketMakerOperationSchema } from './admin-market-maker.js';
 import {
   MARKET_MAKER_CONTROL_REFUSALS,
   approveMarketMakerTrialBodySchema,
   applyMarketMakerSettingsBodySchema,
   marketMakerSettingsGroup,
   expandMarketMakerTrialBodySchema,
+  increaseMarketMakerBudgetBodySchema,
   marketMakerControlPayloadSchema,
-  requestMarketMakerControlBodySchema,
   switchMarketMakerBodySchema,
 } from './market-maker-controls.js';
 const body = {
@@ -17,34 +16,47 @@ const body = {
   reason: '근거',
   change: { action: 'stop' },
 };
+const settings = {
+  b: 100,
+  maxLossCoin: '80',
+  quantity: 1,
+  safetyTicks: 1,
+  supplyIncreaseCap: 1,
+  supplyDecreaseCap: 2,
+  trialCap: 3,
+};
+const demand = {
+  from: '2026-12-01T00:00:00.000Z',
+  to: '2026-12-02T00:00:00.000Z',
+  independentParticipants: '다른 사람 20명',
+  bidirectionalTrading: '양방향 거래',
+  actualDemand: '주문이 이어짐',
+};
 describe('private fixed maker controls wire', () => {
-  it('admits only a complete version delta, never funding or global risk in the settings action (#426)', () => {
-    const volume = { quantity: 1, levels: 2, safetyTicks: 1, maxLossCoin: '80' };
+  it('admits only the whole version, never funding or global risk in the settings action (#426)', () => {
     const input = (patch: Record<string, unknown>) => ({
       ...body,
-      change: { action: 'settings', settings: { ...volume, ...patch } },
+      change: { action: 'settings', settings: { ...settings, ...patch } },
     });
-    const caps = { supplyIncreaseCap: 1, supplyDecreaseCap: 2, trialCap: 3 };
-    expect(applyMarketMakerSettingsBodySchema.parse(input(caps))).toEqual(input(caps));
-    expect(requestMarketMakerControlBodySchema.safeParse(input(caps)).success).toBe(false);
+    expect(applyMarketMakerSettingsBodySchema.parse(input({}))).toEqual(input({}));
     for (const patch of [
-      { supplyIncreaseCap: 1 },
-      { supplyDecreaseCap: 2 },
+      ...Object.keys(settings).map((key) => ({ [key]: undefined })),
+      { supplyIncreaseCap: null },
       { trialCap: null },
       { trialCap: 0 },
       { b: 0 },
+      { levels: 5 },
       { haltAtBp: 8000 },
       { budgetCoin: '500' },
     ]) {
       expect(applyMarketMakerSettingsBodySchema.safeParse(input(patch)).success).toBe(false);
     }
-    const before = { ...volume, ...caps, b: 100, maxLossCoin: 80n };
+    const before = { ...settings, maxLossCoin: 80n };
     expect(marketMakerSettingsGroup(before, { ...before })).toBe('unchanged');
     expect(marketMakerSettingsGroup(before, { ...before, b: 101 })).toBe('sensitivity');
     for (const change of [
       { maxLossCoin: 81n },
       { quantity: 2 },
-      { levels: 1 },
       { safetyTicks: 2 },
       { supplyIncreaseCap: 2 },
       { supplyDecreaseCap: 1 },
@@ -54,27 +66,52 @@ describe('private fixed maker controls wire', () => {
       expect(marketMakerSettingsGroup(before, { ...before, ...change, b: 101 })).toBe('mixed');
     }
   });
-  it('reads later version history without enabling those changes on older write routes (#426)', () => {
-    const settings = { maxLossCoin: '100', quantity: 2, levels: 1, safetyTicks: 1 };
-    for (const extra of [
-      { b: 200 },
-      { supplyIncreaseCap: 20, supplyDecreaseCap: 100, trialCap: 5 },
-    ]) {
-      const change = { action: 'settings', settings: { ...settings, ...extra } };
-      const history = {
-        change,
-        baseVersion: 1,
-        baseControlGeneration: '1',
-        beforeDesiredEnabled: true,
-        beforeConfig: { ...settings, budgetCoin: '1000', b: 100 },
-        demandSnapshot: null,
-      };
-      expect(marketMakerControlPayloadSchema.parse(history)).toEqual(history);
-      expect(requestMarketMakerControlBodySchema.safeParse({ ...body, change }).success).toBe(
+  it('increases a budget only with an amount and the evidence of its demand', () => {
+    const change = { action: 'increase', additionalCoin: '10000', demand };
+    const input = { ...body, change };
+    expect(increaseMarketMakerBudgetBodySchema.parse({ ...input, reason: ' 근거 ' })).toEqual(
+      input,
+    );
+    for (const patch of [
+      { expectedAccountId: undefined },
+      { reason: '  ' },
+      { baseVersion: 0 },
+      { baseControlGeneration: '0' },
+      { requestId: 'other' },
+      { change: { action: 'increase', additionalCoin: '10000' } },
+      { change: { ...change, action: 'stop' } },
+      { change: { ...change, b: 100 } },
+      { change: { ...change, demand: { ...demand, actualDemand: ' ' } } },
+      { change: { ...change, demand: { ...demand, to: demand.from } } },
+    ])
+      expect(increaseMarketMakerBudgetBodySchema.safeParse({ ...input, ...patch }).success).toBe(
         false,
       );
-      expect(switchMarketMakerBodySchema.safeParse({ ...body, change }).success).toBe(false);
-    }
+  });
+  it('stores each action with the version it changed', () => {
+    const stored = {
+      baseVersion: 1,
+      baseControlGeneration: '1',
+      beforeDesiredEnabled: true,
+      beforeConfig: {
+        budgetCoin: '1000',
+        maxLossCoin: '100',
+        b: 100,
+        quantity: 2,
+        safetyTicks: 1,
+      },
+      demandSnapshot: null,
+    };
+    for (const change of [
+      { action: 'stop' },
+      { action: 'resume' },
+      { action: 'settings', settings },
+      { action: 'increase', additionalCoin: '10000', demand },
+    ])
+      expect(marketMakerControlPayloadSchema.parse({ ...stored, change })).toEqual({
+        ...stored,
+        change,
+      });
   });
   it('restricts immediate operation to a reviewed stop or resume (#422)', () => {
     for (const action of ['stop', 'resume']) {
@@ -89,13 +126,8 @@ describe('private fixed maker controls wire', () => {
       { baseControlGeneration: '9223372036854775807' },
       { change: { action: 'stop', additionalCoin: '1000' } },
       { change: { action: 'resume', trialCap: 10 } },
-      {
-        change: {
-          action: 'settings',
-          settings: { maxLossCoin: '100', quantity: 2, levels: 1, safetyTicks: 1 },
-        },
-      },
-      { change: { action: 'increase', additionalCoin: '1000' } },
+      { change: { action: 'settings', settings } },
+      { change: { action: 'increase', additionalCoin: '1000', demand } },
       { requestId: 'other' },
     ]) {
       expect(switchMarketMakerBodySchema.safeParse({ ...body, ...patch }).success).toBe(false);
@@ -127,54 +159,6 @@ describe('private fixed maker controls wire', () => {
         false,
       );
     }
-  });
-  it('preserves signed YES quantities and UTC trial times without rounding (#421)', () => {
-    const reading = {
-      status: 'observing',
-      totalQty: '9007199254740993',
-      netQty: '-9007199254740993',
-      minQty: 10,
-      biasBp: 4000,
-      windowSeconds: 60,
-      startedAt: '2026-12-15T01:00:00.000Z',
-      deadline: '2026-12-15T01:01:00.000Z',
-    };
-    const parse = (observation: unknown) =>
-      adminMarketMakerOperationSchema.safeParse({
-        state: 'trial',
-        fault: null,
-        trialRequired: false,
-        trial: { limitQty: 5, filledQty: 3, liveQty: 1, remainingQty: 1, observation },
-      });
-    expect(parse(reading).data?.trial?.observation).toEqual(reading);
-    const expired = { ...reading, status: 'expired' };
-    expect(parse(expired).data?.trial?.observation).toEqual(expired);
-    expect(
-      parse({
-        ...reading,
-        status: 'waiting',
-        startedAt: null,
-        deadline: null,
-        totalQty: '0',
-        netQty: '0',
-      }).success,
-    ).toBe(true);
-    expect(
-      parse({ ...reading, status: 'passed', biasBp: 0, totalQty: '10', netQty: '0' }).success,
-    ).toBe(true);
-    expect(parse(undefined).success).toBe(true);
-    for (const patch of [
-      { netQty: '-0' },
-      { netQty: '01' },
-      { totalQty: '-1' },
-      { netQty: 1 },
-      { status: 'expanded' },
-      { minQty: 0 },
-      { biasBp: 10001 },
-      { windowSeconds: 0 },
-      { deadline: 'soon' },
-    ])
-      expect(parse({ ...reading, ...patch }).success).toBe(false);
   });
   it('pins one trial to the reviewed incident and rejects caller-selected quantities (#420)', () => {
     const trial = {
@@ -208,66 +192,23 @@ describe('private fixed maker controls wire', () => {
     expect(MARKET_MAKER_CONTROL_REFUSALS).not.toContain('market_count_limit');
     expect(MARKET_MAKER_CONTROL_REFUSALS).not.toContain('loss_budget');
   });
-  it('requires explicit account, nonempty bounded reason and a fixed operation generation', () => {
-    expect(requestMarketMakerControlBodySchema.safeParse(body).success).toBe(true);
-    for (const patch of [
-      { expectedAccountId: undefined },
-      { reason: '' },
-      { reason: 'x'.repeat(501) },
-      { baseControlGeneration: '0' },
-      { baseVersion: 0 },
-      { baseControlGeneration: '9223372036854775807' },
-    ])
-      expect(requestMarketMakerControlBodySchema.safeParse({ ...body, ...patch }).success).toBe(
-        false,
-      );
-  });
   it.each(['', '0', '-1', '1.2', '1e3', 'Infinity', 'x', '1000000000000001'])(
     'rejects malformed Coin %s without throwing',
     (value) => {
-      expect(() =>
-        requestMarketMakerControlBodySchema.safeParse({
-          ...body,
-          change: {
-            action: 'settings',
-            settings: { maxLossCoin: value, levels: 1, quantity: 1, safetyTicks: 0 },
-          },
-        }),
-      ).not.toThrow();
-      expect(
-        requestMarketMakerControlBodySchema.safeParse({
-          ...body,
-          change: {
-            action: 'settings',
-            settings: { maxLossCoin: value, levels: 1, quantity: 1, safetyTicks: 0 },
-          },
-        }).success,
-      ).toBe(false);
+      const change = { action: 'settings', settings: { ...settings, maxLossCoin: value } };
+      expect(applyMarketMakerSettingsBodySchema.safeParse({ ...body, change }).success).toBe(false);
+      const more = { action: 'increase', additionalCoin: value, demand };
+      expect(increaseMarketMakerBudgetBodySchema.safeParse({ ...body, change: more }).success).toBe(
+        false,
+      );
     },
   );
   it.each(['', '0', '-1', '1.2', 'x', '999999999999999999999999'])(
     'rejects malformed generation %s without throwing',
     (baseControlGeneration) => {
-      expect(() =>
-        requestMarketMakerControlBodySchema.safeParse({ ...body, baseControlGeneration }),
-      ).not.toThrow();
       expect(
-        requestMarketMakerControlBodySchema.safeParse({ ...body, baseControlGeneration }).success,
+        switchMarketMakerBodySchema.safeParse({ ...body, baseControlGeneration }).success,
       ).toBe(false);
     },
   );
-  it('rejects hidden fields, self-selected amounts on stop and missing demand evidence', () => {
-    for (const change of [
-      { action: 'stop', additionalCoin: '10' },
-      { action: 'resume', b: 100 },
-      { action: 'increase', additionalCoin: '10' },
-      {
-        action: 'settings',
-        settings: { maxLossCoin: '100', levels: 1, quantity: 1, safetyTicks: 0, b: 123 },
-      },
-    ])
-      expect(requestMarketMakerControlBodySchema.safeParse({ ...body, change }).success).toBe(
-        false,
-      );
-  });
 });

@@ -231,6 +231,25 @@ export function quoteRows(quoted: Pick<FrozenQuote, 'terms' | 'quote'>): Confirm
   );
 }
 
+/**
+ * What the order pays or receives, on the line beside 주문 제출 (plan 02 §4.2): 확인's own rows,
+ * never a figure of its own. An immediate buy's 예상 지불 and 최대 지출 and an immediate sale's 예상
+ * 수령; a GTC order's figure for the whole quantity, since its 지금 체결분 is 0 while all of it rests.
+ */
+export function confirmTotal(frozen: Pick<FrozenQuote, 'terms' | 'quote'>): string {
+  const buy = frozen.terms.side === 'buy';
+  const ids: readonly ConfirmRowId[] =
+    frozen.terms.timeInForce === 'gtc'
+      ? [buy ? 'pay-full' : 'min-receive']
+      : buy
+        ? ['pay', 'max-spend']
+        : ['pay'];
+  return confirmRows(frozen)
+    .filter((row) => ids.includes(row.id))
+    .map((row) => `${row.label} ${unbroken(row.value)}`)
+    .join(' · ');
+}
+
 /** A figure and its unit as one word: '65.00 Coin' never wraps between the two (결정 2-24). */
 export function unbroken(figure: string): string {
   return figure.replaceAll(' ', '\u00a0');
@@ -332,7 +351,16 @@ export function immediateFillNotice(frozen: Pick<FrozenQuote, 'terms' | 'quote'>
 
 /** The row ids of a result card. */
 export type ResultRowId =
-  'filled-qty' | 'filled-amount' | 'avg' | 'cancelled' | 'limit' | 'resting' | 'locked' | 'unspent';
+  | 'filled-qty'
+  | 'filled-amount'
+  | 'avg'
+  | 'payout-win'
+  | 'net'
+  | 'cancelled'
+  | 'limit'
+  | 'resting'
+  | 'locked'
+  | 'unspent';
 
 export interface ResultRow {
   id: ResultRowId;
@@ -341,7 +369,35 @@ export interface ResultRow {
 }
 
 /**
- * 결과 카드 (결정 2-10): the server's order as it stands — filled quantity, Coin and average, the
+ * What a resting order still holds locked: limit × the resting quantity in Coin for a buy, the
+ * resting contracts for a sell (`orderRemainingLock`, the rule the server locks by; ADR-0140 결정
+ * 2-23). Null once it is not resting, and for a budget order, which never rests. The result card,
+ * MY's 대기 주문 and 주문 상세 all say it with these words.
+ */
+export function restingLockRow(
+  order: Pick<
+    Order,
+    'side' | 'outcome' | 'status' | 'qty' | 'filledQty' | 'protectedLimitPriceCoin'
+  >,
+): { label: string; value: string } | null {
+  if (!isLiveOrderStatus(order.status) || order.qty === null) return null;
+  const lock = orderRemainingLock({
+    side: order.side,
+    outcome: order.outcome,
+    limitPriceCoin: order.side === 'buy' ? order.protectedLimitPriceCoin : null,
+    qty: order.qty,
+    filledQty: order.filledQty,
+    budgetCoin: null,
+    live: true,
+  });
+  return lock.kind === 'coin'
+    ? { label: copy.walletLocked, value: formatCoin(lock.amountCoin) }
+    : { label: copy.orderRestingSellLock, value: formatContracts(lock.qty) };
+}
+
+/**
+ * 결과 카드 (결정 2-10): the server's order as it stands — filled quantity, Coin and average, a
+ * buy's 정답 시 총지급 and 순이익 on what was filled (plan 02 §6.2: 확인's were on the quote), the
  * cancelled quantity (`cancelledQty`: a cancelled or expired quantity order's rest, 0 otherwise),
  * the resting quantity only while it rests (open or partly filled, a quantity order), and a
  * budget order's Coin given back only after a fill (a refused budget order gives back all of it,
@@ -357,6 +413,14 @@ export function resultRows(order: Order): ResultRow[] {
     },
     { id: 'avg', label: copy.orderAvgPrice, value: averagePriceText(order) },
   ];
+  if (order.side === 'buy' && order.filledQty > 0) {
+    const win = BigInt(CONTRACT_TERMS.payoutCoin) * BigInt(order.filledQty);
+    const net = win - parseCoinAmount(order.filledAmountCoin);
+    rows.push(
+      { id: 'payout-win', label: copy.orderPayoutWin, value: formatCoin(win) },
+      { id: 'net', label: copy.orderNet, value: formatCoin(net) },
+    );
+  }
   if (order.cancelledQty > 0) {
     rows.push({
       id: 'cancelled',
@@ -364,20 +428,10 @@ export function resultRows(order: Order): ResultRow[] {
       value: formatContracts(order.cancelledQty),
     });
   }
-  const resting = order.status === 'open' || order.status === 'partially_filled';
-  if (resting && order.qty !== null) {
-    // What rests: at which limit, how much, and what it still holds locked — limit × the resting
-    // quantity in Coin for a buy, the resting contracts for a sell (`orderRemainingLock`, the rule
-    // the server locks by; ADR-0140 결정 2-23). The header's 가용 코인 moved by that much.
-    const lock = orderRemainingLock({
-      side: order.side,
-      outcome: order.outcome,
-      limitPriceCoin: order.side === 'buy' ? order.protectedLimitPriceCoin : null,
-      qty: order.qty,
-      filledQty: order.filledQty,
-      budgetCoin: null,
-      live: isLiveOrderStatus(order.status),
-    });
+  // What rests: at which limit, how much, and what it still holds locked. The header's 가용 코인
+  // moved by that much.
+  const lock = restingLockRow(order);
+  if (lock !== null && order.qty !== null) {
     rows.push(
       {
         id: 'limit',
@@ -389,9 +443,7 @@ export function resultRows(order: Order): ResultRow[] {
         label: copy.orderRestingQty,
         value: formatContracts(order.qty - order.filledQty),
       },
-      lock.kind === 'coin'
-        ? { id: 'locked', label: copy.walletLocked, value: formatCoin(lock.amountCoin) }
-        : { id: 'locked', label: copy.orderRestingSellLock, value: formatContracts(lock.qty) },
+      { id: 'locked', ...lock },
     );
   }
   if (order.unspentCoin !== null && order.filledQty > 0) {

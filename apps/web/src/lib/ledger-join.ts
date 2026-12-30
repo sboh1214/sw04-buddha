@@ -45,7 +45,7 @@ function compareIds(a: string, b: string): number {
  * list's order. `created_at` is stored to the millisecond (`timestampTz`, precision 3), the
  * precision the answer carries, so this is the server's order exactly.
  */
-export function ledgerNewer(a: LedgerOrder, b: LedgerOrder): boolean {
+function ledgerNewer(a: LedgerOrder, b: LedgerOrder): boolean {
   const at = Date.parse(a.createdAt) - Date.parse(b.createdAt);
   if (at !== 0) return at > 0;
   return compareIds(a.id, b.id) > 0;

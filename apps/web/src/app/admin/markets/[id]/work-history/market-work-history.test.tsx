@@ -59,7 +59,12 @@ const ENTRIES: AdminMarketWorkEntry[] = [
     actor: operator,
     reason: '원장을 확인합니다',
     reasonBasis: 'recorded',
-    details: { reason: 'ledger_failure', note: '원장을 확인합니다', resultPublishedAt: null },
+    details: {
+      reason: 'ledger_failure',
+      note: '원장을 확인합니다',
+      nextNoticeAt: '2026-11-05T04:00:00.000Z',
+      resultPublishedAt: null,
+    },
   }),
   entry({
     id: `a:${ACTION}3`,
@@ -181,6 +186,11 @@ describe('MarketWorkHistory', () => {
     expect(part(edit, 'kind')?.text).toBe('수정');
     expect(part(edit, 'label')?.text).toBe('시장 수정');
     expect(part(edit, 'actor')?.text).toBe('운영자1');
+    // The row a phone draws as a grid stays a row of cells, and its 담당자 says what it is.
+    expect(row(edit)?.attributes.role).toBe('row');
+    expect(row(edit)?.text).toContain('담당자 운영자1');
+    expect(html.match(/<td\b/g)).toHaveLength(ENTRIES.length * 5);
+    expect(html.match(/<td\b(?=[^>]*\srole="cell")/g)).toHaveLength(ENTRIES.length * 5);
     expect(part(edit, 'basis')?.text).toBe('사유를 받지 않는 작업 — 바뀐 항목을 남깁니다');
     expect(part(edit, 'changes')?.text).toBe('태그: 서울 → 서울, 물가');
 

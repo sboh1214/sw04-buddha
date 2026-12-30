@@ -87,7 +87,7 @@ describe('timeline card (#468)', () => {
       );
       expect(timer).not.toHaveBeenCalled();
       expect(row(html, 'status')).toBe('개장 예정');
-      expect(row(html, 'open')).toContain(formatInTimeZone(open.scheduledOpenAt!, SEOUL_TIME_ZONE));
+      expect(row(html, 'open')).toContain(formatInTimeZone(open.scheduledOpenAt, SEOUL_TIME_ZONE));
       expect(row(html, 'settled')).toBe('지급예정 시각 미정');
       expect(html.indexOf('공개 예정')).toBeLessThan(html.indexOf('예정 시각 미정'));
       expect(byTestId(html, 'market-judging-record')).toBeUndefined();
@@ -119,14 +119,8 @@ describe('public timeline (#460)', () => {
     expect(rows[3]).toMatchObject({ label: '최종 확인 기한', at: '2026-11-03T08:00:00.000Z' });
     expect(rows.slice(4).every((r) => r.at === null)).toBe(true);
     expect(rows.at(-1)?.note).toBe(copy.marketTimelineBeforePayment);
-    const legacy = marketTimeline({
-      ...open,
-      openAt: null,
-      scheduledJudgementAt: null,
-      longDelayDays: null,
-    });
-    for (const id of ['open', 'judgement', 'final-check'])
-      expect(legacy.find((r) => r.id === id)?.at).toBeNull();
+    const unopened = marketTimeline({ ...open, openAt: null });
+    expect(unopened.find((r) => r.id === 'open')?.at).toBeNull();
   });
 
   it('keeps both dates scheduled when the market never opened, even after closeAt', () => {
@@ -190,36 +184,34 @@ describe('public timeline (#460)', () => {
     expect(rows[1]?.at).toBe(open.closeAt);
   });
 
-  it.each(['closed', 'cancelled'] as const)(
-    'uses the approved early close even when %s',
-    (status) => {
-      const endedAt = '2026-11-01T06:15:00.000Z';
-      const pause = {
-        reason: 'basis_change' as const,
-        note: null,
-        pausedAt: '2026-11-01T06:00:00.000Z',
-        resultPublishedAt: null,
-        reviewResult: null,
-        endKind: 'early_closed' as const,
-        endedAt,
-      };
-      const market = {
-        ...open,
-        status,
-        judgingRecord: {
-          ...open.judgingRecord,
-          pauses: [
-            { ...pause, endKind: 'resumed' as const, endedAt: '2026-11-01T05:00:00.000Z' },
-            pause,
-          ],
-        },
-      };
-      const html = render(market);
-      expect(row(html, 'close')).toContain(copy.judgingEarlyClosedAt);
-      expect(row(html, 'close-viewer-zone')).toBe(formatInTimeZone(endedAt, SEOUL_TIME_ZONE));
-      expect(row(html, 'close')).not.toContain(formatInTimeZone(open.closeAt, SEOUL_TIME_ZONE));
-    },
-  );
+  it.each(['closed', 'cancelled'] as const)('uses the early close even when %s', (status) => {
+    const endedAt = '2026-11-01T06:15:00.000Z';
+    const pause = {
+      notices: [],
+      reason: 'basis_change' as const,
+      note: '발표 일정이 앞당겨졌습니다.',
+      pausedAt: '2026-11-01T06:00:00.000Z',
+      resultPublishedAt: null,
+      reviewResult: null,
+      endKind: 'early_closed' as const,
+      endedAt,
+    };
+    const market = {
+      ...open,
+      status,
+      judgingRecord: {
+        ...open.judgingRecord,
+        pauses: [
+          { ...pause, endKind: 'resumed' as const, endedAt: '2026-11-01T05:00:00.000Z' },
+          pause,
+        ],
+      },
+    };
+    const html = render(market);
+    expect(row(html, 'close')).toContain(copy.judgingEarlyClosedAt);
+    expect(row(html, 'close-viewer-zone')).toBe(formatInTimeZone(endedAt, SEOUL_TIME_ZONE));
+    expect(row(html, 'close')).not.toContain(formatInTimeZone(open.closeAt, SEOUL_TIME_ZONE));
+  });
 
   it('shows the current publication and deadline, and a single anchored record with older versions', () => {
     const html = render(provisional);
@@ -272,7 +264,7 @@ describe('public timeline (#460)', () => {
     );
   });
 
-  it('keeps resolution, payout delay and actual payment distinct, including pre-version settlements', () => {
+  it('keeps resolution, payout delay and actual payment distinct', () => {
     const resolvedAt = '2026-11-01T10:31:00.000Z';
     const settledAt = '2026-11-01T10:37:00.000Z';
     const resolved = {
@@ -294,8 +286,10 @@ describe('public timeline (#460)', () => {
     expect(row(paid, 'resolved-viewer-zone')).toBe(formatInTimeZone(resolvedAt, SEOUL_TIME_ZONE));
     expect(row(paid, 'settled-viewer-zone')).toBe(formatInTimeZone(settledAt, SEOUL_TIME_ZONE));
     expect(row(paid, 'settled')).toContain(copy.marketStatusSettled);
-    const old = marketTimeline({ ...open, status: 'settled', resolvedAt, settledAt });
-    expect(old.some((r) => r.id === 'provisional' || r.id === 'dispute')).toBe(false);
+    expect(row(paid, 'provisional-viewer-zone')).toBe(
+      formatInTimeZone(corrected.publishedAt, SEOUL_TIME_ZONE),
+    );
+    expect(row(paid, 'dispute')).toContain(copy.marketTimelineDisputeEnded);
   });
 
   it.each([{ judgingRecordStale: true }, { publicReadRejected: true }])(

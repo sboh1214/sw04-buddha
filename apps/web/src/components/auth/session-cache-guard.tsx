@@ -30,10 +30,10 @@ export function sessionIdentityChanged(
  * they ran. Any other open tab learns of the switch through better-auth instead: a sign-out is
  * broadcast over localStorage (client/config.mjs -> session-refresh.mjs, a `storage` event in
  * every other tab), and every tab refetches its session on `visibilitychange` (a sign-in is not
- * broadcast, so that is how the new account arrives). Until now such a tab kept the previous
- * account's `['me']`, ledger and payments and rendered them under the new session's identity:
- * not refetched at all inside the 30s staleTime, and even past it TanStack keeps showing the
- * cached rows while the refetch is in flight.
+ * broadcast, so that is how the new account arrives). Without this guard such a tab would keep the
+ * previous account's `['me']`, ledger and payments and render them under the new session's
+ * identity: not refetched at all inside the 30s staleTime, and even past it TanStack keeps showing
+ * the cached rows while the refetch is in flight.
  *
  * Why one guard rather than the user id in every key: PLAN 11.5's keys stay as written, no
  * hook or `invalidateQueries` call needs the session threaded through it, keys added later

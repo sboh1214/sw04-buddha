@@ -18,7 +18,7 @@ export function MakerLimits({ limits }: { limits: Limits }) {
   const budget = limits.lossBudgetCoin;
   return (
     <Stack gap="3" data-testid="maker-console-limits" overflowWrap="anywhere">
-      <Heading as="h3" size="lg">
+      <Heading as="h4" size="md">
         {copy.makerConsoleLimits}
       </Heading>
       <Text fontSize="sm">{copy.makerConsoleLimitHelp}</Text>
@@ -95,13 +95,28 @@ export function MakerLimits({ limits }: { limits: Limits }) {
 type ReadyRisk = Extract<AdminMarketMakerMetricsListItem['risk'], { kind: 'ready' }>;
 
 /** The bar is bounded, the text is not. Compute basis points on the wire
- * integers, independent of holdings utilization or projected stage. */
-export function ReservedLossMeter({ risk }: { risk: ReadyRisk }) {
+ * integers, independent of holdings utilization or projected stage. The marks
+ * are the ratios in force: none while a bot setting is undecided or two contradict. */
+export function ReservedLossMeter({
+  risk,
+  limits,
+}: {
+  risk: ReadyRisk;
+  limits: AdminMarketMakerMetricsListItem['stageLimits'];
+}) {
   const limit = BigInt(risk.maxLossCoin);
   if (limit <= 0n) return null;
   const bp = (BigInt(risk.reservedWorstLossCoin) * 10_000n) / limit;
   const percent = metricsPercent(String(bp));
   const fill = Number(bp > 10_000n ? 10_000n : bp) / 100;
+  const marks = limits ? [...new Set([limits.reduceAtBp, limits.haltAtBp])] : [];
+  const color = !limits
+    ? 'fg.info'
+    : bp >= BigInt(limits.haltAtBp)
+      ? 'fg.error'
+      : bp >= BigInt(limits.reduceAtBp)
+        ? 'fg.warning'
+        : 'fg.info';
   return (
     <Stack gap="2" minW="0" data-testid="maker-console-meter">
       <HStack justify="space-between" flexWrap="wrap" fontWeight="medium" fontSize="sm">
@@ -127,32 +142,36 @@ export function ReservedLossMeter({ risk }: { risk: ReadyRisk }) {
         borderRadius="full"
         overflow="hidden"
       >
-        <Box
-          h="full"
-          w={`${fill}%`}
-          bg={bp >= 9000n ? 'fg.error' : bp >= 7000n ? 'fg.warning' : 'fg.info'}
-        />
-        {['70%', '90%'].map((mark) => (
+        <Box h="full" w={`${fill}%`} bg={color} />
+        {marks.map((mark) => (
           <Box
             key={mark}
             position="absolute"
             top="0"
-            left={mark}
+            left={`${mark / 100}%`}
             h="full"
             borderLeftWidth="2px"
             borderColor="fg"
           />
         ))}
       </Box>
-      <Box position="relative" h="4" fontSize="xs" color="fg.muted">
-        {['70%', '90%'].map((mark) => (
-          <Text key={mark} position="absolute" left={mark} transform="translateX(-50%)">
-            {mark}
-          </Text>
-        ))}
-      </Box>
+      {marks.length > 0 && (
+        <Box position="relative" h="4" fontSize="xs" color="fg.muted">
+          {marks.map((mark) => (
+            <Text
+              key={mark}
+              position="absolute"
+              left={`${mark / 100}%`}
+              transform={mark >= 9500 ? 'translateX(-100%)' : 'translateX(-50%)'}
+              data-testid="maker-console-mark"
+            >
+              {metricsPercent(mark)}
+            </Text>
+          ))}
+        </Box>
+      )}
       <Text color="fg.muted" fontSize="xs">
-        {copy.makerConsoleMeterHint}
+        {marks.length > 0 ? copy.makerConsoleMeterHint : copy.makerConsoleMeterUndecided}
       </Text>
     </Stack>
   );

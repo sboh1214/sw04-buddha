@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { APIRequestContext, Page, WebSocket } from '@playwright/test';
-import type { Order, OrderBook, Position, ReconciliationRun, Sellable } from '@buddha/shared';
+import type {
+  AdminMarketMaker,
+  Order,
+  OrderBook,
+  Position,
+  ReconciliationRun,
+  Sellable,
+} from '@buddha/shared';
 import {
-  TEST_MARKET_LIQUIDITY,
   accountIdOf,
   coinText,
   createDraftMarket,
@@ -15,7 +21,6 @@ import {
   meOf,
   openThroughReview,
   placeOrder,
-  releaseSettingItem,
   signUp,
 } from './helpers';
 import { type BotOrder, botSnapshot, test } from './restart-fixture';
@@ -123,34 +128,25 @@ function observeRecovery(page: Page, marketId: string) {
 
 const live = (rows: BotOrder[]) =>
   rows.filter((o) => ['open', 'partially_filled'].includes(o.status));
+/** What the rows offer at each price: a fill's top-up is an order of its own beside what it left. */
 function levels(rows: BotOrder[]) {
-  return rows.map(({ outcome, side, price, remaining }) => ({ outcome, side, price, remaining }));
+  const offered = new Map<string, number>();
+  for (const { outcome, side, price, remaining } of rows) {
+    const level = `${outcome}:${side}:${String(price)}`;
+    offered.set(level, (offered.get(level) ?? 0) + remaining);
+  }
+  return Object.fromEntries(offered);
 }
 
 test('API와 워커 재시작 후 주문·자산을 복구하고 만료된 봇 호가를 새 묶음 하나로 교체한다 @acM15-9', async ({
   stack,
   admin,
-  activateTtl,
   page,
 }) => {
-  const market = await createDraftMarket(admin, { liquidity: false });
+  const market = await createDraftMarket(admin);
   const id = market.id;
   const expectedAccountId = await accountIdOf(admin);
   const book = () => admin.get(`/api/v1/markets/${id}/book`).then(dataOf<OrderBook>);
-  expect((await releaseSettingItem(admin, 'realtime.bot_order_renew_seconds')).status).toBe(
-    'undecided',
-  );
-  await dataOf(
-    await admin.post(`/api/v1/admin/markets/${id}/liquidity-settings`, {
-      data: {
-        settings: TEST_MARKET_LIQUIDITY,
-        m15Rules: true,
-        baseVersion: null,
-        expectedAccountId,
-        reason: '재시작 후 봇 호가와 회원 잠금 보존 확인',
-      },
-    }),
-  );
   await openThroughReview(admin, id);
   await signUp(page, freshEmail());
   await expect
@@ -194,8 +190,19 @@ test('API와 워커 재시작 후 주문·자산을 복구하고 만료된 봇 �
   await expectMember(page, before);
   await markDocument(page);
 
-  // Activating the TTL removes untimed quotes and schedules a fresh cycle.
-  await activateTtl();
+  // The restart profile's quotes live twelve seconds (market-maker-setup.ts). Read them once the
+  // bot has answered the fill.
+  await expect
+    .poll(
+      async () => {
+        const { runtime } = await admin
+          .get(`/api/v1/admin/markets/${id}/market-maker`)
+          .then(dataOf<AdminMarketMaker>);
+        return runtime?.state === 'ready' && runtime.completedGeneration === runtime.generation;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
   await expect
     .poll(
       async () => {
@@ -219,9 +226,6 @@ test('API와 워커 재시작 후 주문·자산을 복구하고 만료된 봇 �
   expect(down.overlap).toBe(false);
   expect(previous.every((o) => o.strategy === 'pool' && o.deadline && o.deadline > down.now)).toBe(
     true,
-  );
-  expect(new Set(previous.map((o) => `${o.outcome}:${o.side}:${String(o.price)}`)).size).toBe(
-    previous.length,
   );
   const deadline = Math.max(...previous.map((o) => Date.parse(o.deadline!)));
   await delay(deadline - Date.parse(down.now) + 50);
@@ -297,7 +301,9 @@ test('API와 워커 재시작 후 주문·자산을 복구하고 만료된 봇 �
   expect(fresh.every((o) => o.strategy === 'pool' && o.deadline && o.deadline > after.now)).toBe(
     true,
   );
+  // One order a level: the new set replaces the old one whole, its top-up included.
   expect(levels(fresh)).toEqual(levels(previous));
+  expect(fresh).toHaveLength(Object.keys(levels(previous)).length);
   expect(await memberState(member, id)).toEqual(before);
   await expectMember(page, before);
   expect(await documentSurvived(page)).toBe(true);

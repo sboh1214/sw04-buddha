@@ -1,5 +1,4 @@
 import {
-  MARKET_ASSIGNED_ADMIN_SOURCES,
   MARKET_WORK_KINDS,
   formatCoin,
   type MarketEventType,
@@ -52,7 +51,7 @@ import { timeZoneLabel } from './time-zone';
  */
 
 /** The query parameter naming the kind. */
-export const MARKET_WORK_KIND_PARAM = 'kind';
+const MARKET_WORK_KIND_PARAM = 'kind';
 
 type Param = string | string[] | null | undefined;
 
@@ -93,10 +92,7 @@ export const MARKET_WORK_ACTION_LABEL: Readonly<Record<MarketWorkActionType, str
   market_known_result_hold_release: copy.eventKnownResultHoldReleased,
   market_pause: copy.eventPaused,
   market_pause_notice: copy.adminMarketPauseNoticeAdd,
-  market_pause_decision_request: copy.adminMarketWorkPauseDecisionRequest,
-  market_pause_decision_approve: copy.adminMarketWorkPauseDecisionApprove,
-  market_pause_decision_reject: copy.adminMarketWorkPauseDecisionReject,
-  market_pause_decision_retract: copy.adminMarketWorkPauseDecisionRetract,
+  market_pause_decision: copy.adminMarketPauseDecide,
   market_judgement_request: copy.adminMarketWorkJudgementRequest,
   market_judgement_approve: copy.adminMarketWorkJudgementApprove,
   market_judgement_reject: copy.adminMarketWorkJudgementReject,
@@ -109,16 +105,12 @@ export const MARKET_WORK_ACTION_LABEL: Readonly<Record<MarketWorkActionType, str
   market_judgement_incident_retract: copy.adminMarketWorkIncidentRetract,
   market_delay_record: copy.eventJudgementDelayRecorded,
   market_conflict_declare: copy.marketConflictDeclare,
-  market_resolve: copy.adminMarketWorkResolveInterim,
   market_settlement_retry: copy.adminSettlementRetry,
   market_judgement_compensation_request: copy.adminMarketWorkCompensationRequest,
   market_judgement_compensation_approve: copy.adminMarketWorkCompensationApprove,
   market_judgement_compensation_reject: copy.adminMarketWorkCompensationReject,
   market_judgement_compensation_retract: copy.adminMarketWorkCompensationRetract,
-  reconciliation_recovery_request: copy.adminMarketWorkRecoveryRequest,
-  reconciliation_recovery_approve: copy.adminMarketWorkRecoveryApprove,
-  reconciliation_recovery_reject: copy.adminMarketWorkRecoveryReject,
-  reconciliation_recovery_retract: copy.adminMarketWorkRecoveryRetract,
+  reconciliation_recovery: copy.adminMarketWorkRecovery,
   market_submit: copy.eventSubmitted,
   market_draft_discard: copy.adminGeneratedDiscard,
   market_draft_request: copy.adminGeneratedRequest,
@@ -127,10 +119,7 @@ export const MARKET_WORK_ACTION_LABEL: Readonly<Record<MarketWorkActionType, str
   market_reject: copy.adminMarketWorkMarketReject,
   market_revert: copy.eventReverted,
   market_reschedule: copy.eventOpenRescheduled,
-  market_cancel_request: copy.adminMarketWorkCancelRequest,
-  market_cancel_approve: copy.adminMarketWorkCancelApprove,
-  market_cancel_reject: copy.adminMarketWorkCancelReject,
-  market_cancel_retract: copy.adminMarketWorkCancelRetract,
+  market_cancel: copy.adminMarketCancel,
   market_link: copy.adminMarketWorkLink,
   market_unlink: copy.adminMarketWorkUnlink,
   market_recommendation_change: copy.adminMarketWorkRecommendation,
@@ -138,14 +127,9 @@ export const MARKET_WORK_ACTION_LABEL: Readonly<Record<MarketWorkActionType, str
   market_news_update: copy.adminMarketWorkNewsUpdate,
   market_news_delete: copy.adminMarketWorkNewsDelete,
   reconciliation_run: copy.reconciliationRun,
-  fill_classification_request: copy.adminMarketWorkFillClassificationRequest,
-  fill_classification_approve: copy.adminMarketWorkFillClassificationApprove,
-  fill_classification_reject: copy.adminMarketWorkFillClassificationReject,
-  fill_classification_retract: copy.adminMarketWorkFillClassificationRetract,
+  fill_classification: copy.adminMarketWorkFillClassification,
   proposal_adopt: copy.adminMarketWorkProposalAdopt,
   proposal_link: copy.adminMarketWorkProposalLink,
-  market_open: copy.adminMarketWorkOpenInterim,
-  market_close: copy.adminMarketWorkCloseInterim,
 };
 
 /**
@@ -183,8 +167,9 @@ const isCorrectionStep = (
 
 /**
  * An entry's name: MARKET_WORK_LABEL's, but 조기 마감 for an approved early close's `closed` (the
- * event log's `marketEventLabel`), 유동성 설정 for a `market_update` that set the liquidity, and
- * 판정 정정's own names for a correction's registration, approval, 반려 and 철회.
+ * event log's `marketEventLabel`), 유동성 설정 for a `market_update` that set the liquidity, 판정
+ * 정정's own names for a correction's registration, approval, 반려 and 철회, and 재개 or 조기 마감 for
+ * a pause's next path.
  */
 export function marketWorkLabel(entry: Pick<AdminMarketWorkEntry, 'type' | 'details'>): string {
   if (isMarketEventType(entry.type)) return marketEventLabel(entry.type, entry.details);
@@ -193,6 +178,10 @@ export function marketWorkLabel(entry: Pick<AdminMarketWorkEntry, 'type' | 'deta
   }
   if (isCorrectionStep(entry.type) && isJudgementCorrection(entry.type, entry.details)) {
     return JUDGEMENT_CORRECTION_LABEL[entry.type];
+  }
+  if (entry.type === 'market_pause_decision') {
+    const parsed = PAUSE_DECISION.safeParse(entry.details);
+    if (parsed.success) return PAUSE_PATH_LABEL[parsed.data.path];
   }
   return MARKET_WORK_LABEL[entry.type];
 }
@@ -223,9 +212,9 @@ const OPENED_AT_ONCE_SOURCES: readonly unknown[] = ['approval', 'reschedule'];
 /**
  * A system entry's rule, its reason (145-16 "시스템 처리는 그 규칙을 사유로 보인다"): the scheduled
  * open or close, the dispute deadline with nothing left holding the result, the payout's start and
- * end, the ledger failure that paused it (the pause reason's own words), the no-fill cancel's
- * stored sentence, and the close that sends a seed's 개장 예정 market back to a draft (ADR-0210).
- * Null for the step record — its attempts and error stand there — and for a type no rule writes.
+ * end, the ledger failure that paused it (the pause reason's own words) and the no-fill cancel's
+ * stored sentence. Null for the step record — its attempts and error stand there — and for a type
+ * no rule writes.
  */
 export function marketWorkSystemRule(
   entry: Pick<AdminMarketWorkEntry, 'type' | 'details' | 'reason' | 'actor'>,
@@ -241,8 +230,6 @@ export function marketWorkSystemRule(
         : copy.adminMarketWorkRuleOpened,
     closed: () => copy.adminMarketWorkRuleClosed,
     cancelled: () => copy.adminMarketWorkRuleClosed,
-    // ADR-0210: a seed's 개장 예정 market sent back to a draft at its close.
-    seed_withdrawn: () => copy.adminMarketWorkRuleSeedWithdrawn,
     resolved: () => copy.adminMarketWorkRuleResolved,
     settling: () => copy.adminMarketWorkRuleSettling,
     finalized: () => copy.adminMarketWorkRuleFinalized,
@@ -368,19 +355,16 @@ const instant = z.string().refine((iso) => formatKst(iso) !== '');
 /** The stored detail shapes this screen reads into rows (enums.ts ADMIN_ACTION_TYPES' payloads). */
 const RESCHEDULE = z.object({ before: instant, after: instant });
 const PRICE_PROTECTION = z.object({
-  before: priceProtectionTicksSchema.nullable(),
+  before: priceProtectionTicksSchema,
   after: priceProtectionTicksSchema,
 });
 const PAUSE = z.object({
   reason: marketPauseReasonSchema,
-  resultPublishedAt: instant.nullable().optional(),
-  nextNoticeAt: instant.optional(),
+  resultPublishedAt: instant.nullable(),
+  nextNoticeAt: instant,
 });
 const PAUSE_NOTICE = z.object({ nextNoticeAt: instant });
 const PAUSE_DECISION = z.object({ path: marketPausePathSchema });
-const ASSIGNED_ADMIN_CHANGE = z.object({
-  beforeSource: z.enum(MARKET_ASSIGNED_ADMIN_SOURCES).nullable(),
-});
 const KNOWN_RESULT_HOLD_RELEASE = z.object({ setAt: instant });
 const JUDGEMENT_RESULT = z.object({ result: marketResultSchema });
 const CORRECTION = z.object({ correction: marketJudgementCorrectionSchema });
@@ -552,20 +536,9 @@ function actionRows(type: MarketWorkActionType, details: unknown): EventRow[] | 
         { label: copy.eventRulesAfter, value: priceProtectionText(parsed.data.after) },
       ];
     }
-    case 'market_assigned_admin_change': {
-      // #401: the ids are the row's change ('담당 관리자: A → B'); a market that stored none showed
-      // its approver (ADR-0222 I-3), said here.
-      const parsed = ASSIGNED_ADMIN_CHANGE.safeParse(details);
-      if (!parsed.success) return undefined;
-      return parsed.data.beforeSource === 'approver'
-        ? [
-            {
-              label: copy.adminMarketWorkAssignedAdminBefore,
-              value: copy.adminMarketAssignedAdminApprover,
-            },
-          ]
-        : [];
-    }
+    // #401: the ids are the row's change ('담당 관리자: A → B').
+    case 'market_assigned_admin_change':
+      return [];
     // #406 (M15-D12): the hold's reason is the reason column's; its release names when the hold
     // it released was set.
     case 'market_known_result_hold_set':
@@ -578,12 +551,10 @@ function actionRows(type: MarketWorkActionType, details: unknown): EventRow[] | 
     case 'market_pause': {
       const parsed = PAUSE.safeParse(details);
       if (!parsed.success) return undefined;
-      const published = parsed.data.resultPublishedAt ?? null;
+      const published = parsed.data.resultPublishedAt;
       return [
         { label: copy.adminMarketPauseReason, value: PAUSE_REASON_LABEL[parsed.data.reason] },
-        ...(parsed.data.nextNoticeAt
-          ? [{ label: copy.adminMarketPauseNoticeNext, value: formatKst(parsed.data.nextNoticeAt) }]
-          : []),
+        { label: copy.adminMarketPauseNoticeNext, value: formatKst(parsed.data.nextNoticeAt) },
         ...(published === null
           ? []
           : [{ label: copy.adminMarketPauseResultPublishedAt, value: formatKst(published) }]),
@@ -595,13 +566,10 @@ function actionRows(type: MarketWorkActionType, details: unknown): EventRow[] | 
         ? [{ label: copy.adminMarketPauseNoticeNext, value: formatKst(parsed.data.nextNoticeAt) }]
         : undefined;
     }
-    case 'market_pause_decision_request':
-    case 'market_pause_decision_approve':
-    case 'market_pause_decision_reject':
-    case 'market_pause_decision_retract': {
+    case 'market_pause_decision': {
       const parsed = PAUSE_DECISION.safeParse(details);
       return parsed.success
-        ? [{ label: copy.pauseLogPath, value: PAUSE_PATH_LABEL[parsed.data.path] }]
+        ? [{ label: copy.adminMarketPauseDecidePath, value: PAUSE_PATH_LABEL[parsed.data.path] }]
         : undefined;
     }
     case 'market_judgement_request':

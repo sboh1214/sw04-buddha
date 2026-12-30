@@ -16,7 +16,7 @@ const detail: ReconciliationHoldDetail = {
     marketId: null,
     userId: 'holder',
     failureResultId: '10',
-    legacyPauseId: null,
+    pauseId: null,
     startedAt: AT,
     recoveredAt: null,
   },
@@ -34,21 +34,7 @@ const detail: ReconciliationHoldDetail = {
     findings: [],
     facts: {},
   },
-  requests: [
-    {
-      id: '00000000-0000-4000-8000-000000000002',
-      holdId: '00000000-0000-4000-8000-000000000001',
-      failureResultId: '10',
-      requestedBy: { id: 'a', nickname: '요청자' },
-      reason: '복구 확인',
-      requestedAt: AT,
-      status: 'pending',
-      decidedBy: null,
-      decisionReason: null,
-      decidedAt: null,
-      retractedAt: null,
-    },
-  ],
+  recovery: null,
   market: null,
   user: { id: 'holder', nickname: '보유자' },
 };
@@ -59,7 +45,8 @@ const pages = <T>(items: T[]): Pages<T> => ({
 });
 const active = [...ADMIN_RECONCILIATION_KEY, 'holds', false];
 const all = [...ADMIN_RECONCILIATION_KEY, 'holds', true];
-const results = [...ADMIN_RECONCILIATION_KEY, 'results'];
+const results = [...ADMIN_RECONCILIATION_KEY, 'results', false];
+const failures = [...ADMIN_RECONCILIATION_KEY, 'results', true];
 
 describe('committed reconciliation writes stay visible when revalidation fails', () => {
   it('keeps repeated recovery evidence in its original page and excludes unloaded older results', async () => {
@@ -92,6 +79,22 @@ describe('committed reconciliation writes stay visible when revalidation fails',
     ).toEqual(['after49', 'after47']);
     client.clear();
   });
+  it('puts a new result in the mismatches-only list when it did not pass, never when it passed', async () => {
+    const client = new QueryClient();
+    client.setQueryData(results, pages<ReconciliationResult>([]));
+    client.setQueryData(failures, pages<ReconciliationResult>([]));
+    const failed = { ...detail.latestResult!, id: '12', passed: false };
+    const passed = { ...detail.latestResult!, id: '13' };
+    await applyReconciliationWrite(client, { result: failed, hold: null });
+    await applyReconciliationWrite(client, { result: passed, hold: null });
+    const ids = (key: readonly unknown[]) =>
+      client
+        .getQueryData<Pages<ReconciliationResult>>(key)
+        ?.pages.flatMap((page) => page.items.map((item) => item.id));
+    expect(ids(failures)).toEqual(['12']);
+    expect(ids(results)).toEqual(['13', '12']);
+    client.clear();
+  });
   it('does not insert an unloaded older hold above the first cursor', async () => {
     const client = new QueryClient();
     const newest = {
@@ -110,7 +113,7 @@ describe('committed reconciliation writes stay visible when revalidation fails',
     expect(client.getQueryData(reconciliationHoldKey(detail.hold.id))).toEqual(detail);
     client.clear();
   });
-  it('removes a recovered hold from active pages, keeps its approved history, and does not resurrect it', async () => {
+  it('removes a recovered hold from active pages, keeps who recovered it, and does not resurrect it', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(active, pages([detail]));
     client.setQueryData(all, pages([detail]));
@@ -119,15 +122,12 @@ describe('committed reconciliation writes stay visible when revalidation fails',
       ...detail,
       hold: { ...detail.hold, recoveredAt: '2026-11-09T02:00:00.000Z' },
       latestResult: { ...detail.latestResult!, id: '12', source: 'recovery' },
-      requests: [
-        {
-          ...detail.requests[0]!,
-          status: 'approved',
-          decidedAt: AT,
-          decidedBy: { id: 'b', nickname: '승인자' },
-          decisionReason: '확인',
-        },
-      ],
+      recovery: {
+        resultId: '12',
+        recoveredBy: { id: 'b', nickname: '운영자' },
+        reason: '원인을 확인했습니다.',
+        recoveredAt: '2026-11-09T02:00:00.000Z',
+      },
     };
     await applyReconciliationWrite(client, recovered);
     await expect(
@@ -137,21 +137,20 @@ describe('committed reconciliation writes stay visible when revalidation fails',
       [],
     );
     expect(
-      client.getQueryData<Pages<ReconciliationHoldDetail>>(all)?.pages[0]?.items[0]?.requests[0]
-        ?.status,
-    ).toBe('approved');
-    // A slower, earlier manual run must not undo the successful approval.
+      client.getQueryData<Pages<ReconciliationHoldDetail>>(all)?.pages[0]?.items[0]?.recovery,
+    ).toEqual(recovered.recovery);
+    // A slower, earlier manual run must not undo the recovery.
     await applyReconciliationWrite(client, { result: detail.latestResult!, hold: detail.hold });
     expect(client.getQueryData<Pages<ReconciliationHoldDetail>>(active)?.pages[0]?.items).toEqual(
       [],
     );
-    expect(
-      client.getQueryData<ReconciliationHoldDetail>(reconciliationHoldKey(detail.hold.id))?.hold
-        .recoveredAt,
-    ).toBe(recovered.hold.recoveredAt);
+    expect(client.getQueryData(reconciliationHoldKey(detail.hold.id))).toMatchObject({
+      hold: { recoveredAt: recovered.hold.recoveredAt },
+      recovery: recovered.recovery,
+    });
     client.clear();
   });
-  it('applies a passing reaudit without clearing the hold or its waiting request', async () => {
+  it('applies a passing reaudit without clearing the hold', async () => {
     const client = new QueryClient();
     const failed = { ...detail, latestResult: { ...detail.latestResult!, passed: false } };
     client.setQueryData(active, pages([failed]));
@@ -161,7 +160,7 @@ describe('committed reconciliation writes stay visible when revalidation fails',
     const saved = client.getQueryData<Pages<ReconciliationHoldDetail>>(active)?.pages[0]?.items[0];
     expect(saved?.latestResult).toEqual(passed);
     expect(saved?.hold.recoveredAt).toBeNull();
-    expect(saved?.requests[0]?.status).toBe('pending');
+    expect(saved?.recovery).toBeNull();
     expect(client.getQueryData<Pages<ReconciliationResult>>(results)?.pages[0]?.items).toEqual([
       passed,
     ]);

@@ -16,7 +16,7 @@ type Reader = Db | Tx;
  * every new watch (the column's default), gone with an unwatch or the account closure (the row is
  * deleted), off again on a re-watch (a new row) — so neither needs code here. No history is kept
  * (`market_watch_events` records watch and unwatch only), no event and no market lock: the write
- * is one UPDATE of this column, the only one buddha_app may make on a watch (migration 0085), which
+ * is one UPDATE of this column, the only one buddha_app may make on a watch, which
  * changes no key column and so never waits on the market row an event holds, nor makes the
  * price-alert reader under the market lock wait (it takes no row lock, ADR-0183 I-18).
  */

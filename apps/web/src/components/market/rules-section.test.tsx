@@ -11,6 +11,7 @@ const ID = 'rules';
 
 /** A market with every rule item filled in and two fallbacks. */
 const FULL: RulesSectionMarket = {
+  disputeWindowMinutes: null,
   yesCondition: '2026년 11월 30일까지 첫눈이 관측되면 YES입니다.\n서울 관측소 기준입니다.',
   noCondition: '사건 기한까지 첫눈이 관측되지 않으면 NO입니다.',
   eventDeadline: '2026-11-30T14:59:00.000Z',
@@ -33,10 +34,11 @@ const FULL: RulesSectionMarket = {
 };
 
 /**
- * A market opened before #23 and #22: every rule item blank, and no time but the close. #400's
- * items are absent, as a public `Market` may leave them (ADR-0221).
+ * A draft with nothing filled in: every rule item blank, and no time but the close.
  */
 const BLANK: RulesSectionMarket = {
+  judgementAsOf: '',
+  disputeWindowMinutes: null,
   yesCondition: '',
   noCondition: '',
   eventDeadline: null,
@@ -291,7 +293,7 @@ describe('RulesSection', () => {
     expect(second(draw({ ...FULL, judgementTimeZone: 'ROK' }, settledIn(SEOUL_TIME_ZONE)))).toEqual(
       [],
     );
-    // A market opened before #22 has no zone to read it in.
+    // No zone set: none to read it in.
     expect(second(draw(BLANK, settledIn(NEW_YORK)))).toEqual([]);
     // The admin layout holds Seoul and never settles: KST alone, as every admin screen (#22 시간대).
     const preview = draw({ ...FULL, judgementTimeZone: NEW_YORK }, (node) => (
@@ -335,7 +337,7 @@ describe('RulesSection', () => {
     );
   });
 
-  it("shows '—' for every item a market opened before #23 has blank, and still the VOID line", () => {
+  it("shows '—' for every blank item, and still the VOID line", () => {
     const html = draw(BLANK);
     expect(rows(html)).toEqual([
       `${ID}-yes`,
@@ -379,11 +381,10 @@ describe('RulesSection', () => {
   });
 
   it('has a 판정 기준 시점 row only when the market has one, and one 조기 결과 공개 sentence (#400)', () => {
-    // A market from before #400 (the seed's, production's 547 among them, ADR-0214): blank or
-    // absent, no row — its rules read as they did, with the fixed line added (M15-D40).
-    for (const judgementAsOf of [undefined, '', ' \n ']) {
+    // It may stay blank (ADR-0221): no row, with the fixed line all the same.
+    for (const judgementAsOf of ['', ' \n ']) {
       const html = draw({ ...FULL, judgementAsOf });
-      expect(byTestId(html, `${ID}-judgement-as-of`), String(judgementAsOf)).toBeUndefined();
+      expect(byTestId(html, `${ID}-judgement-as-of`)).toBeUndefined();
       expect(byTagName(html, 'dt').map((label) => label.text)).not.toContain(
         copy.rulesJudgementAsOf,
       );

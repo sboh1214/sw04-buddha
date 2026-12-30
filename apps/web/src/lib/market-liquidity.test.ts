@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
 import {
   MARKET_LIQUIDITY_DEFAULT_SETTINGS,
-  MARKET_MAKER_SUPPLY_CAP_SETTINGS,
-  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   RELEASE_REASON_REQUIRED,
   SEED_OPENING_BATCH_REVIEW,
 } from '@buddha/shared';
@@ -16,9 +14,6 @@ import {
   liquidityInitialForm,
   liquidityReleasesApproval,
   liquidityVersionChanged,
-  m15RulesText,
-  standardSupplyCaps,
-  standardTrialCap,
   supplyCapsText,
   trialCapText,
 } from './market-liquidity';
@@ -27,10 +22,12 @@ const settings = {
   budgetCoin: '10000',
   maxLossCoin: '5000',
   b: 100,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
 };
+const caps = { supplyCaps: { increaseQty: 20, decreaseQty: 100 }, trialCap: 5 };
+const preset = { id: 'standard', version: 1, settings: caps };
+const current = { ...settings, ...caps, preset: { id: 'standard', version: 1 } };
 const reason = '첫 검수에 사용할 예산과 호가 범위입니다.';
 const refusal = (path: string[], message: string) =>
   new ApiError(400, {
@@ -51,9 +48,10 @@ describe('관리자 유동성 설정', () => {
         status: 'undecided',
         value: null,
         updatedAt: null,
+        revision: 'unset',
+        holdsMakerStop: false,
         updatedBy: null,
-        approval: definition.approval,
-        pendingRequest: null,
+        launchValue: null,
       }),
     );
     const defaults = rows.map((row) =>
@@ -87,14 +85,11 @@ describe('관리자 유동성 설정', () => {
   });
 
   it('edits before the open, and never retargets an open form to a new version or status', () => {
-    // #404 (M15-D10): in review a new version; on scheduled the save releases the approval — but
-    // not a seed's 개장 예정 market (ADR-0210), which the server refuses.
+    // #404 (M15-D10): in review a new version; on scheduled the save releases the approval.
     for (const status of ['draft', 'review', 'scheduled'] as const) {
       expect(canEditLiquidity(status), status).toBe(true);
       expect(liquidityVersionChanged(status, status, 1, 1), status).toBe(false);
     }
-    expect(canEditLiquidity('scheduled', true)).toBe(false);
-    expect(canEditLiquidity('review', true)).toBe(true);
     for (const status of ['open', 'paused', 'closed', 'settled', 'cancelled'] as const) {
       expect(canEditLiquidity(status)).toBe(false);
       expect(liquidityVersionChanged(status, status, 1, 1)).toBe(true);
@@ -125,7 +120,7 @@ describe('관리자 유동성 설정', () => {
 
   it('requires explicit values and a reason without silently inventing launch settings', () => {
     const blank = liquidityTexts(null);
-    expect(Object.values(blank)).toEqual(['', '', '', '', '', '']);
+    expect(Object.values(blank)).toEqual(['', '', '', '', '']);
     expect(liquidityDraft(blank, '', null)).toMatchObject({
       ready: false,
       settings: null,
@@ -137,109 +132,52 @@ describe('관리자 유동성 설정', () => {
       reason,
     });
     expect(liquidityDraft(liquidityTexts(settings), ' ', null).ready).toBe(false);
-    expect(liquidityDraft(liquidityTexts(settings), reason, settings)).toMatchObject({
+    expect(liquidityDraft(liquidityTexts(settings), reason, current, preset)).toMatchObject({
       ready: false,
       unchanged: true,
     });
   });
 
-  it("counts the 'M15 운영 규칙' 표시 as part of the version: it alone makes a new one (#410)", () => {
+  it('counts the preset and the caps it gives as part of the version', () => {
     const text = liquidityTexts(settings);
-    // A version before migration 0097 has the 표시 false; a missing one reads the same.
-    for (const current of [settings, { ...settings, m15Rules: false }]) {
-      expect(liquidityDraft(text, reason, current)).toMatchObject({
-        unchanged: true,
-        ready: false,
-      });
-      expect(liquidityDraft(text, reason, current, true)).toMatchObject({
+    for (const chosen of [
+      { ...preset, id: 'custom' },
+      { ...preset, version: 2 },
+      { ...preset, settings: { ...caps, trialCap: 4 } },
+      { ...preset, settings: { ...caps, supplyCaps: { increaseQty: 19, decreaseQty: 100 } } },
+      { ...preset, settings: { ...caps, supplyCaps: { increaseQty: 20, decreaseQty: 99 } } },
+    ])
+      expect(liquidityDraft(text, reason, current, chosen)).toMatchObject({
         unchanged: false,
         ready: true,
       });
-    }
-    const marked = { ...settings, m15Rules: true };
-    expect(liquidityDraft(text, reason, marked, true)).toMatchObject({ unchanged: true });
-    expect(liquidityDraft(text, reason, marked, false)).toMatchObject({ unchanged: false });
-    expect(liquidityDraft(text, reason, null, true).ready).toBe(true);
-    expect([m15RulesText(true), m15RulesText(false)]).toEqual([
-      copy.marketLiquidityM15RulesOn,
-      copy.marketLiquidityM15RulesOff,
-    ]);
+    expect(liquidityDraft(text, reason, current, preset).unchanged).toBe(true);
   });
 
-  it('counts the 공급 상한 a marked save would record, as the server does, once they are read (#411)', () => {
-    const row = (
-      definition: (typeof MARKET_MAKER_SUPPLY_CAP_SETTINGS)[keyof typeof MARKET_MAKER_SUPPLY_CAP_SETTINGS],
-      status: ReleaseSetting['status'],
-      value: unknown,
-    ): ReleaseSetting => ({
-      key: definition.key,
-      label: definition.label,
-      unit: definition.unit,
-      description: definition.description,
-      valueSchema: {},
-      status,
-      value,
-      updatedAt: null,
-      updatedBy: null,
-      approval: definition.approval,
-      pendingRequest: null,
-    });
-    const { increase, decrease } = MARKET_MAKER_SUPPLY_CAP_SETTINGS;
-    const caps = { increaseQty: 20, decreaseQty: 100 };
-    // Any status but 미정 counts; either 미정 is none; not read, missing or invalid is unknown.
-    expect(standardSupplyCaps([row(increase, 'test', 20), row(decrease, 'proposal', 100)])).toEqual(
-      caps,
-    );
-    expect(standardSupplyCaps([row(increase, 'test', 20), row(decrease, 'undecided', null)])).toBe(
-      null,
-    );
-    expect(standardSupplyCaps(undefined)).toBeUndefined();
-    expect(standardSupplyCaps([row(increase, 'test', 20)])).toBeUndefined();
-    expect(standardSupplyCaps([row(increase, 'test', 0), row(decrease, 'test', 100)])).toBe(
-      undefined,
-    );
-
-    const trial = MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING;
-    expect(standardTrialCap([row(trial, 'proposal', 5)])).toBe(5);
-    expect(standardTrialCap([row(trial, 'undecided', null)])).toBeNull();
-    expect(standardTrialCap([row(trial, 'test', 0)])).toBeUndefined();
-    expect(standardTrialCap([row(increase, 'test', 20)])).toBeUndefined();
-    expect(trialCapText(null)).toContain('시험 공급 승인 불가');
-    expect(trialCapText(1_000)).toBe('승인 1회당 1,000계약');
-
+  it('makes no version from a preset with a cap still undecided', () => {
     const text = liquidityTexts(settings);
-    const markedNone = { ...settings, m15Rules: true, supplyCaps: null };
-    const markedCaps = { ...markedNone, supplyCaps: caps };
-    // A marked version saved while either was 미정: the same values record the caps now.
-    expect(liquidityDraft(text, reason, markedNone, true, caps)).toMatchObject({
-      unchanged: false,
+    for (const undecided of [
+      { ...caps, trialCap: null },
+      { ...caps, supplyCaps: null },
+    ])
+      for (const base of [null, current])
+        expect(
+          liquidityDraft(text, reason, base, { ...preset, version: 2, settings: undecided }),
+        ).toMatchObject({ capsUndecided: true, ready: false });
+    expect(liquidityDraft(text, reason, null, preset)).toMatchObject({
+      capsUndecided: false,
       ready: true,
     });
-    expect(liquidityDraft(text, reason, markedNone, true, null).unchanged).toBe(true);
-    expect(liquidityDraft(text, reason, markedCaps, true, caps).unchanged).toBe(true);
-    expect(
-      liquidityDraft(text, reason, markedCaps, true, { ...caps, decreaseQty: 50 }).unchanged,
-    ).toBe(false);
-    // Unknown standard values leave the caps out, as before #411.
-    expect(liquidityDraft(text, reason, markedNone, true).unchanged).toBe(true);
-    // An unmarked save records none, whatever the standard values hold.
-    const unmarked = { ...settings, m15Rules: false, supplyCaps: null };
-    expect(liquidityDraft(text, reason, unmarked, false, caps, 5).unchanged).toBe(true);
-    const markedTrial = { ...markedNone, trialCap: 5 };
-    expect(liquidityDraft(text, reason, markedNone, true, null, 5).ready).toBe(true);
-    expect(liquidityDraft(text, reason, markedTrial, true, null, 5).unchanged).toBe(true);
-    expect(liquidityDraft(text, reason, markedTrial, true, null, null).ready).toBe(true);
-    expect(liquidityDraft(text, reason, markedTrial, true, null, 4).ready).toBe(true);
   });
 
   it('shows the risk-increasing cap as the bot uses it: at most the 기본 물량 (#411)', () => {
     const caps = { increaseQty: 20, decreaseQty: 100 };
-    expect(supplyCapsText(null, 10)).toBe(copy.marketLiquiditySupplyCapsNone);
-    expect(supplyCapsText(caps, 20)).toBe(
-      'YES·NO 쪽마다 위험 증가 20계약 · 위험 감소 100계약, 호가 단계 제한 없음',
-    );
+    expect(supplyCapsText(null, 10)).toBe(copy.liquidityPresetUnset);
+    expect(trialCapText(null)).toBe(copy.liquidityPresetUnset);
+    expect(trialCapText(1_000)).toBe('승인 1회당 1,000계약');
+    expect(supplyCapsText(caps, 20)).toBe('YES·NO 쪽마다 위험 증가 20계약 · 위험 감소 100계약');
     expect(supplyCapsText({ increaseQty: 1_000_000, decreaseQty: 100 }, 20_000)).toBe(
-      'YES·NO 쪽마다 위험 증가 20,000계약 · 위험 감소 100계약, 호가 단계 제한 없음 (위험 증가는 기본 물량까지 — 적힌 상한 1,000,000계약)',
+      'YES·NO 쪽마다 위험 증가 20,000계약 · 위험 감소 100계약 (위험 증가는 기본 물량까지 — 적힌 상한 1,000,000계약)',
     );
   });
 
@@ -277,7 +215,7 @@ describe('관리자 유동성 설정', () => {
     for (const [field, value] of [
       ['b', '0'],
       ['b', 'Infinity'],
-      ['levels', '1.5'],
+      ['quantity', '1.5'],
       ['quantity', '0'],
       ['safetyTicks', '-1'],
     ] as const) {
@@ -289,11 +227,10 @@ describe('관리자 유동성 설정', () => {
 
   it('round-trips saved exponent-form b when editing another field, within the shared number domain', () => {
     for (const b of [1e-8, 1e21, 1e-300, 1e300]) {
-      const current = { ...settings, b };
-      const text = { ...liquidityTexts(current), maxLossCoin: '4000' };
-      expect(liquidityDraft(text, reason, current), String(b)).toMatchObject({
+      const text = { ...liquidityTexts({ ...settings, b }), maxLossCoin: '4000' };
+      expect(liquidityDraft(text, reason, { ...current, b }, preset), String(b)).toMatchObject({
         ready: true,
-        settings: { ...current, maxLossCoin: '4000' },
+        settings: { ...settings, b, maxLossCoin: '4000' },
       });
     }
     for (const b of ['1e309', '1e-324', '1e-320', '1e', 'Infinity']) {
@@ -311,6 +248,16 @@ describe('관리자 유동성 설정', () => {
     expect(liquidityFailure(refusal(['baseVersion'], 'stale'))).toEqual({
       kind: 'alert',
       message: copy.marketLiquidityStale,
+      refresh: true,
+    });
+    expect(liquidityFailure(refusal(['preset'], 'stale'))).toEqual({
+      kind: 'alert',
+      message: copy.liquidityPresetStale,
+      refresh: true,
+    });
+    expect(liquidityFailure(refusal(['preset'], 'caps_undecided'))).toEqual({
+      kind: 'alert',
+      message: copy.marketLiquidityCapsUndecided,
       refresh: true,
     });
     expect(liquidityFailure(refusal(['status'], 'review'))).toEqual({

@@ -18,13 +18,17 @@ import {
 import { DailyOperations } from './daily-operations';
 import { OperationsClosing } from './operations-closing';
 import { OperationsFailures } from './operations-failures';
+import { OperationsJudgementApprovals } from './operations-judgement-approvals';
+import { OperationsJudgementIncidents } from './operations-judgement-incidents';
 import { OperationsJudgements } from './operations-judgements';
+import { OperationsSupplements } from './operations-supplements';
 
 /**
  * 운영 대기열 (#145 part 1, ADR-0163; N03 §8): the shared daily checklist (#465),
  * the intro and the fixed line leading to the
  * two lists #145 does not build (개설 검수 → 검수 대기, 이의 접수 — links only, no count and no
- * request); the three lists as tabs — 마감 예정, 판정 대기·지연, 정산 실패 — each a link with its own
+ * request); the lists as tabs — 마감 예정, 판정 대기·지연, 판정 승인 대기,
+ * 판정 오류 사건 검토 대기, 규칙 보충 승인 대기, 정산 실패 — each a link with its own
  * address (`?list=`), and under 마감 예정 its window (24시간·3일·7일, 145-1) and under 판정 대기·지연
  * its filter (전체·지연만, 145-2), links as well. One list read per screen, independent of the daily summary. Every
  * admin's (ADR-0056 1-2); access is checked in the admin layout and by the API on every call.
@@ -102,6 +106,12 @@ export function AdminOperations({ view }: { view: AdminOperationsView }) {
         <OperationsClosing within={view.within} />
       ) : view.list === 'judgements' ? (
         <OperationsJudgements filter={view.filter} />
+      ) : view.list === 'approvals' ? (
+        <OperationsJudgementApprovals />
+      ) : view.list === 'incidents' ? (
+        <OperationsJudgementIncidents />
+      ) : view.list === 'supplements' ? (
+        <OperationsSupplements />
       ) : (
         <OperationsFailures />
       )}

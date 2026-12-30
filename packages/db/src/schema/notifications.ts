@@ -28,7 +28,7 @@ const CATEGORIES_SQL = sql.raw(
   NOTIFICATION_CATEGORIES.map((category) => `'${category}'`).join(', '),
 );
 
-/** NOTIFICATION_CATEGORIES as the SQL array the off-list is held inside (#56, migration 0079). */
+/** NOTIFICATION_CATEGORIES as the SQL array the off-list is held inside (#56). */
 const CATEGORIES_ARRAY_SQL = sql.raw(
   `ARRAY[${NOTIFICATION_CATEGORIES.map((category) => `'${category}'`).join(', ')}]::text[]`,
 );
@@ -42,9 +42,8 @@ const EVENT_KEY_PATTERN_SQL = sql.raw(`'${NOTIFICATION_EVENT_KEY_PATTERN.source}
 /**
  * 알림함 (#53, ADR-0157): one row per open person's account — the gate every notification writer
  * and the account closure meet on. Made with the account by the "user" trigger
- * (`create_profile_for_user`, migration 0078; filled for every open person's account by its
- * backfill): a member and an admin get one, the 운영 마켓메이커 never (#115, 53-5 — the trigger
- * `refuse_operating_account_rows`), nor a closed account (`refuse_closed_account_rows`).
+ * (`create_profile_for_user`): a member and an admin get one, the 운영 마켓메이커 never (#115, 53-5 — the
+ * trigger `refuse_operating_account_rows`), nor a closed account (`refuse_closed_account_rows`).
  *
  * The write path (@buddha/db `createNotifications`) takes the inbox FOR KEY SHARE SKIP LOCKED
  * before it writes: an account with no inbox — the operating account, a closed one — or one a
@@ -58,16 +57,15 @@ const EVENT_KEY_PATTERN_SQL = sql.raw(`'${NOTIFICATION_EVENT_KEY_PATTERN.source}
  * reads it in the same statement and lock (one more column: no statement and no lock added to a
  * producer) and skips an input of an off category (`category_off`). The CHECK holds it to
  * NOTIFICATION_CATEGORIES (`<@` also refuses a NULL element); a new category regenerates it with
- * `notifications_category_check` in its own migration — #146's 가격 변동 (`price`, migration 0085,
- * ADR-0183), which starts on like the three: the opt-in N05 §4 asks for is the per-watched-market
- * switch, off on every watch (`market_watches.price_alert`, 146-2; ADR-0183 I-2). Written only by
- * `setNotificationCategory`, one plain UPDATE (FOR NO KEY UPDATE, which the producers' FOR KEY
- * SHARE never waits on or skips).
+ * `notifications_category_check`. 가격 변동 (`price`, ADR-0183) starts on like the three: the opt-in
+ * N05 §4 asks for is the per-watched-market switch, off on every watch
+ * (`market_watches.price_alert`, 146-2; ADR-0183 I-2). Written only by `setNotificationCategory`,
+ * one plain UPDATE (FOR NO KEY UPDATE, which the producers' FOR KEY SHARE never waits on or skips).
  *
- * buddha_app keeps SELECT, INSERT and DELETE, and UPDATE of `categories_off` only (migration
- * 0079): enough for a row lock (FOR KEY SHARE, FOR UPDATE need UPDATE on some column), and no
- * update of `user_id` — a key update the gate would skip as `no_inbox`, and a way round the
- * inbox's insert-only guards — or of `created_at`.
+ * buddha_app keeps SELECT, INSERT and DELETE, and UPDATE of `categories_off` only: enough for a row
+ * lock (FOR KEY SHARE, FOR UPDATE need UPDATE on some column), and no update of `user_id` — a key
+ * update the gate would skip as `no_inbox`, and a way round the inbox's insert-only guards — or of
+ * `created_at`.
  */
 export const notificationInboxes = pgTable(
   'notification_inboxes',
@@ -110,10 +108,9 @@ export const notificationInboxes = pgTable(
  *   list order and the retention's anchor (53-10), which a merge raises to the latest event's
  *   (134-2) and never lowers; `read_at` when the member first opened it (53-2), kept once set.
  *
- * buddha_app may UPDATE `params`, `event_count`, `occurred_at` and `read_at` only (migration
- * 0078), and the trigger `notifications_kept` holds every role to the rules above. The retention
- * purge deletes by `occurred_at` (`retention.notifications`, approved values only), and the
- * closure with the inbox.
+ * buddha_app may UPDATE `params`, `event_count`, `occurred_at` and `read_at` only, and the trigger
+ * `notifications_kept` holds every role to the rules above. The retention purge deletes by
+ * `occurred_at` (`retention.notifications`, approved values only), and the closure with the inbox.
  */
 export const notifications = pgTable(
   'notifications',

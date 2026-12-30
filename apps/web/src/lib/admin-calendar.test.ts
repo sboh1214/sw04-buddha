@@ -11,6 +11,7 @@ import {
   calendarEditorOptions,
   calendarFormValues,
   calendarSubmission,
+  suggestedRespondFrom,
 } from './admin-calendar';
 import { type AdminCalendarEvent, ApiError } from './api';
 
@@ -18,6 +19,7 @@ const event: AdminCalendarEvent = {
   id: '4bb3d69d-a20b-4024-a714-717808386058',
   title: '발표일',
   category: { id: 4, nameKo: '교육' },
+  respondFrom: '2027-11-03T14:30:00.000Z',
   startsAt: '2027-11-17T14:30:00.000Z',
   endsAt: '2027-11-17T15:30:00.000Z',
   keywords: ['교육부', '수능'],
@@ -39,6 +41,7 @@ describe('operations calendar (#435)', () => {
       categoryId: '4',
       startsAt: '2027-11-17T23:30',
       endsAt: '2027-11-18T00:30',
+      respondFrom: '2027-11-03T23:30',
       keywords: '교육부\n수능',
       memo: '발표 확인',
       sourceIds: [6],
@@ -55,6 +58,7 @@ describe('operations calendar (#435)', () => {
         categoryId: 4,
         startsAt: event.startsAt,
         endsAt: event.endsAt,
+        respondFrom: event.respondFrom,
         memo: event.memo,
         keywords: event.keywords,
         sourceIds: [6],
@@ -62,6 +66,21 @@ describe('operations calendar (#435)', () => {
         expectedAccountId: 'editor',
       },
     });
+  });
+
+  it('suggests a response window two weeks before the start and refuses one that begins later', () => {
+    expect(suggestedRespondFrom(values.startsAt)).toBe(values.respondFrom);
+    // The seconds of a short event are kept, and a half-typed start suggests nothing.
+    expect(suggestedRespondFrom('2027-01-06T12:04:05.006')).toBe('2026-12-23T12:04:05.006');
+    expect(suggestedRespondFrom('')).toBe('');
+    expect(suggestedRespondFrom('2027-02-30T12:00')).toBe('');
+    expect(calendarSubmission({ ...values, respondFrom: values.startsAt }, 'editor')).toMatchObject(
+      { body: { respondFrom: event.startsAt } },
+    );
+    for (const respondFrom of ['', '2027-11-17T23:31'])
+      expect(calendarSubmission({ ...values, respondFrom }, 'editor')).toEqual({
+        errors: ['respondFrom'],
+      });
   });
 
   it('shows linked options missing from cached directories and keeps richer directory labels', () => {
@@ -160,7 +179,7 @@ describe('operations calendar (#435)', () => {
 
   it('reports empty, invalid and duplicate fields before any request', () => {
     expect(calendarSubmission(calendarFormValues(), 'editor')).toEqual({
-      errors: ['title', 'startsAt', 'endsAt', 'categoryId', 'adminIds'],
+      errors: ['title', 'startsAt', 'endsAt', 'respondFrom', 'categoryId', 'adminIds'],
     });
     for (const fields of [
       { startsAt: '2027-02-29T02:30' },

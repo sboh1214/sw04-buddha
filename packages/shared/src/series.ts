@@ -2,13 +2,24 @@ import * as z from 'zod';
 import { hasAccessParameters } from './allowed-sources.js';
 import { uuidSchema } from './api/uuid.js';
 import { approvalReasonSchema } from './approvals.js';
-import { INT4_MAX, MARKET_TEXT_MAX, MARKET_TITLE_MAX } from './constants.js';
+import {
+  INT4_MAX,
+  MARKET_FALLBACK_SOURCES_MAX,
+  MARKET_TEXT_MAX,
+  MARKET_TITLE_MAX,
+} from './constants.js';
 import { marketStatusSchema } from './enums.js';
 import { expectedAccountIdSchema } from './expected-account.js';
 import { createMarketBodySchema } from './market.js';
 import { marketTitleSchema, ruleItemFields } from './market-fields.js';
 import { contentVersionSchema } from './market-review.js';
-import { isBackgroundLink, marketSourceSchema, storableInstantSchema } from './market-rules.js';
+import {
+  backgroundLinksSchema,
+  isBackgroundLink,
+  marketLongDelayDaysSchema,
+  marketSourceSchema,
+  storableInstantSchema,
+} from './market-rules.js';
 import {
   DEFAULT_JUDGEMENT_TIME_ZONE,
   TIME_RULES,
@@ -18,7 +29,7 @@ import {
 } from './market-times.js';
 import { knownResultDates } from './market-validation.js';
 import { jsonbTextProblem } from './release-settings.js';
-import { marketTagsSchema } from './tags.js';
+import { MARKET_TAGS_MIN, marketTagsSchema } from './tags.js';
 import { THEME_DATE_MAX, THEME_DATE_MIN, THEME_NAME_MAX } from './themes.js';
 
 // #446, M15-D5. The target period identifies the occurrence. Rule versions
@@ -26,6 +37,31 @@ import { THEME_DATE_MAX, THEME_DATE_MIN, THEME_NAME_MAX } from './themes.js';
 export const SERIES_STATES = ['draft', 'active', 'paused', 'ended'] as const;
 export const seriesStateSchema = z.enum(SERIES_STATES);
 export type SeriesState = z.infer<typeof seriesStateSchema>;
+
+/** Why the daily run could not draft a round (`series_occurrences.draft_failure`). */
+export const SERIES_DRAFT_FAILURES = [
+  /** The calendar event changed or was cancelled after the round's schedule was confirmed. */
+  'calendar_changed',
+  /** The registered source is filed under another category, or no longer holds the address. */
+  'source_changed',
+  /** Automatic generation may not use the category. */
+  'category_not_allowed',
+  /** The question reads as one about sports (M15-D1). */
+  'sports',
+  /** The template and the schedule give no valid question. */
+  'rule_invalid',
+  'close_passed',
+  /** The close is too near the announcement for `market.lead_close_gap`. */
+  'lead_close',
+  /** The draft-only account does not exist. */
+  'no_automation_account',
+  /** The run itself failed. It tries again the next morning. */
+  'error',
+] as const;
+export const seriesDraftFailureSchema = z
+  .enum(SERIES_DRAFT_FAILURES)
+  .meta({ id: 'SeriesDraftFailure' });
+export type SeriesDraftFailure = z.infer<typeof seriesDraftFailureSchema>;
 
 const positiveInt = z.int().positive().max(INT4_MAX);
 const expected = {
@@ -60,10 +96,17 @@ function validTemplate(max: number) {
   };
 }
 
-const condition = ruleItemFields.yesCondition
-  .unwrap()
-  .min(1)
-  .refine(validTemplate(MARKET_TEXT_MAX));
+const blankable = ruleItemFields.yesCondition.unwrap().refine(validTemplate(MARKET_TEXT_MAX));
+const ruleText = blankable.refine((value) => value !== '', 'required');
+const source = z.strictObject({
+  name: marketSourceSchema.shape.name.min(1).refine(singleLine).refine(noBraces),
+  url: marketSourceSchema.shape.url.refine(sourceAddress, 'use a public source URL'),
+});
+
+/**
+ * Every rule item a question needs (N07 §4.1), so a round's draft lacks only what belongs to one
+ * market: its 담당 관리자 and its 유동성. The texts may hold {start} and {end}.
+ */
 export const seriesRuleSchema = z
   .strictObject({
     title: marketTitleSchema
@@ -73,13 +116,26 @@ export const seriesRuleSchema = z
         'include {start} or {end}',
       )
       .refine(validTemplate(MARKET_TITLE_MAX)),
-    yesCondition: condition,
-    noCondition: condition,
-    primarySource: z.strictObject({
-      name: marketSourceSchema.shape.name.min(1).refine(singleLine).refine(noBraces),
-      url: marketSourceSchema.shape.url.refine(sourceAddress, 'use a public source URL'),
-    }),
-    tags: marketTagsSchema,
+    description: ruleText,
+    backgroundLinks: backgroundLinksSchema
+      .min(1)
+      .refine((links) => links.every(sourceAddress), 'use public links'),
+    yesExplanation: ruleText,
+    noExplanation: ruleText,
+    yesCondition: ruleText,
+    noCondition: ruleText,
+    primarySource: source,
+    fallbackSources: z.array(source).max(MARKET_FALLBACK_SOURCES_MAX),
+    /** Blank exactly while there is no fallback source. */
+    fallbackCondition: blankable,
+    judgementAsOf: ruleText,
+    longDelayDays: marketLongDelayDaysSchema,
+    delayHandling: ruleText,
+    tags: marketTagsSchema.min(MARKET_TAGS_MIN),
+  })
+  .refine((rule) => rule.fallbackSources.length > 0 === (rule.fallbackCondition !== ''), {
+    path: ['fallbackCondition'],
+    message: 'state when a fallback source is used, and only then',
   })
   .meta({ id: 'SeriesRule' });
 export type SeriesRule = z.infer<typeof seriesRuleSchema>;
@@ -134,10 +190,20 @@ function checkTiming(value: SeriesTiming, ctx: z.RefinementCtx) {
 }
 
 const schedule = timing.superRefine(checkTiming);
+const text = ruleItemFields.yesCondition.unwrap();
 const draft = createMarketBodySchema.omit({ expectedAccountId: true }).extend({
-  yesCondition: ruleItemFields.yesCondition.unwrap().min(1),
-  noCondition: ruleItemFields.noCondition.unwrap().min(1),
+  description: text.min(1),
+  backgroundLinks: backgroundLinksSchema,
+  yesExplanation: text.min(1),
+  noExplanation: text.min(1),
+  yesCondition: text.min(1),
+  noCondition: text.min(1),
   primarySource: marketSourceSchema,
+  fallbackSources: z.array(marketSourceSchema).max(MARKET_FALLBACK_SOURCES_MAX),
+  fallbackCondition: text,
+  judgementAsOf: text.min(1),
+  longDelayDays: marketLongDelayDaysSchema,
+  delayHandling: text.min(1),
   tags: marketTagsSchema,
   scheduledOpenAt: instant,
   eventDeadline: instant,
@@ -146,7 +212,7 @@ const draft = createMarketBodySchema.omit({ expectedAccountId: true }).extend({
   judgementTimeZone: z.literal(DEFAULT_JUDGEMENT_TIME_ZONE),
 });
 
-/** Render only the three text fields. No evaluation, fetching, or approval. */
+/** Fill the two dates into the texts. No evaluation, fetching, or approval. */
 export function renderSeriesDraft(rule: SeriesRule, categoryId: number, occurrence: SeriesTiming) {
   const template = seriesRuleSchema.parse(rule);
   const { targetStart, targetEnd, ...times } = schedule.parse(occurrence);
@@ -156,12 +222,22 @@ export function renderSeriesDraft(rule: SeriesRule, categoryId: number, occurren
     categoryId,
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
     title: render(template.title),
+    description: render(template.description),
+    backgroundLinks: template.backgroundLinks,
+    yesExplanation: render(template.yesExplanation),
+    noExplanation: render(template.noExplanation),
     yesCondition: render(template.yesCondition),
     noCondition: render(template.noCondition),
     primarySource: template.primarySource,
+    fallbackSources: template.fallbackSources,
+    fallbackCondition: render(template.fallbackCondition),
+    judgementAsOf: render(template.judgementAsOf),
+    longDelayDays: template.longDelayDays,
+    delayHandling: render(template.delayHandling),
     tags: template.tags,
   });
 }
+export type SeriesDraft = ReturnType<typeof renderSeriesDraft>;
 
 const seriesFields = {
   name: z.string().trim().min(1).max(THEME_NAME_MAX).refine(singleLine),
@@ -276,6 +352,9 @@ export const seriesOccurrenceSchema = z
     calendarEventId: z.uuid(),
     calendarUpdatedAt: z.iso.datetime(),
     calendarChange: seriesCalendarChangeSchema.nullable(),
+    /** Why the last daily run could not draft this round, and when. Null once it has a draft. */
+    draftFailure: seriesDraftFailureSchema.nullable(),
+    draftFailedAt: z.iso.datetime().nullable(),
     autoCreated: z.boolean(),
     marketId: z.uuid().nullable(),
     marketStatus: marketStatusSchema.nullable(),

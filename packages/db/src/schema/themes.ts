@@ -21,7 +21,7 @@ import { markets } from './markets.js';
  *
  * A theme is unpublished and never deleted (the owner's '공개 뒤' row), and a notice is hidden and
  * never deleted (owner decision 2026-10-19): buddha_app holds no DELETE on `themes` or
- * `theme_notices` (migration 0045). Taking a market out of a theme deletes its `theme_markets`
+ * `theme_notices`. Taking a market out of a theme deletes its `theme_markets`
  * row, as an unlink does in `market_links` (ADR-0068). The history of every write — who and when,
  * no reason — is `admin_actions` (the `theme_*` types), written in the same transaction as the
  * change.
@@ -30,8 +30,7 @@ import { markets } from './markets.js';
  * (RESTRICT, markets are never deleted) and no rule, order, fill, position or settlement path
  * reads them (N05 §7). The admin columns are RESTRICT like `admin_actions.admin_id`.
  *
- * #409 (ADR-0230, M15-D3) widens the theme into the plan's 주제 with migration 0096, which
- * changes constraints and adds nullable columns and rewrites no row: the period may be none
+ * #409 (ADR-0230, M15-D3) widens the theme into the plan's 주제: the period may be none
  * (both dates NULL), a market in several themes has one representative theme
  * (`theme_markets.representative_*`), and the recommended themes have an admin's order
  * (`themes.featured_position`). The two new writes are recorded like the others
@@ -129,9 +128,8 @@ export const themeMarkets = pgTable(
      * When an admin made this theme the market's representative one (대표 주제, #409, M15-D3),
      * and who; both NULL on every other row of the market — the set row is the representative,
      * at most one per market (`theme_markets_representative_unique`). Setting another theme
-     * clears this one's; taking the market out deletes the row and so the representative. Rows
-     * before 0096 have none: a market in one theme has that theme without a set row, one in
-     * several has none until an admin sets it (`representativeThemeId`, @buddha/shared).
+     * clears this one's; taking the market out deletes the row and so the representative. A market
+     * in one theme has that theme without a set row, one in several has none until an admin sets it.
      */
     representativeAt: timestampTz(),
     representativeBy: text().references(() => user.id, { onDelete: 'restrict' }),

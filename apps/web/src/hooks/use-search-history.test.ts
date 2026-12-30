@@ -231,7 +231,7 @@ describe('searchHistoryWriteOptions', () => {
     expect(sessionAsked).toBe(1);
   });
 
-  it('undoes each failed delete on its own when two are in flight (Codex on #212)', async () => {
+  it('undoes each failed delete on its own when two are in flight', async () => {
     // Deleting a, then b; both fail, the first failure first. Restoring each write's snapshot
     // would leave [b] — a hidden though neither delete happened — and the read after them fails
     // in the same outage, so nothing would correct it.
@@ -284,8 +284,8 @@ describe('searchHistoryWriteOptions', () => {
     // The press names the account whose list the screen drew, and every write of it — the entry
     // dropped at the press, the rollback — goes into that account's list: user-b's, read after
     // `['me']` turned to user-b (in place, or after SessionCacheGuard's reset), is left alone. One
-    // entry for both — the key before ADR-0091 — would hide user-a's entry in user-b's list, and
-    // put user-a's terms back over it.
+    // entry for both would hide user-a's entry in user-b's list, and put user-a's terms back over
+    // it.
     const queryClient = seeded('user-a');
     const theirs = [entry('z', '남의 검색')];
     queryClient.setQueryData(searchHistoryKey('user-b'), theirs);

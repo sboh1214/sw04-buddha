@@ -16,18 +16,18 @@ import { mediaObjects } from './media-objects.js';
 
 /**
  * One row per person's account. Created together with the account's user ledger account and its
- * `balances` row by the AFTER INSERT trigger on "user" (migrations 0002, 0060; PLAN 10.4: same
- * transaction); the 운영 마켓메이커 gets neither (0059, 0060).
- * Nickname is mandatory from day one (PLAN 6.3); charset: nicknameSchema in @buddha/shared.
- * Unique ignoring case (#58, ADR-0069 decision 1 #57-6): the unique index is on `lower(nickname)`,
- * so 'Abc' keeps 'abc' out (`nicknameKey` in @buddha/shared is the same comparison).
+ * `balances` row by the AFTER INSERT trigger on "user" (`create_profile_for_user`; PLAN 10.4: same
+ * transaction); the 운영 마켓메이커 gets neither. Nickname is mandatory from day one (PLAN 6.3); charset:
+ * nicknameSchema in @buddha/shared. Unique ignoring case (#58, ADR-0069 decision 1 #57-6): the
+ * unique index is on `lower(nickname)`, so 'Abc' keeps 'abc' out (`nicknameKey` in @buddha/shared
+ * is the same comparison).
  *
  * The row outlives the member's closure of the account (#140, ADR-0069 decision 1 #57-17 and
  * decision 3 #37-16): `closed_at` marks it, and the public items are gone — no nickname (null only
  * then), no 소개, no image (the interest categories are deleted with it) — so every public face made
  * from it is '탈퇴한 사용자' (`postAuthorOf` in apps/api) and its profile answers as for no account.
  * The public id stays: nothing shows it any more, and it is never handed to another account. A
- * closed row never changes again (migration 0043).
+ * closed row never changes again (`profiles_keep_closed`).
  */
 export const profiles = pgTable(
   'profiles',
@@ -40,10 +40,9 @@ export const profiles = pgTable(
     /**
      * The account's public id (#46, ADR-0069 decision 3 #37-2 and decision 5): what public answers
      * name the account by — a post's author, #41's `/u/<publicId>` — so the account id never
-     * leaves the server in one. Drawn by the database for every new row (`gen_public_id()`,
-     * migration 0033, which gave the existing rows theirs too) and never changed: a link keeps
-     * pointing at the same person when the nickname changes. PUBLIC_ID_PATTERN in @buddha/shared
-     * is the CHECK's shape.
+     * leaves the server in one. Drawn by the database for every new row (`gen_public_id()`) and
+     * never changed: a link keeps pointing at the same person when the nickname changes.
+     * PUBLIC_ID_PATTERN in @buddha/shared is the CHECK's shape.
      */
     publicId: varchar({ length: 10 })
       .notNull()
@@ -59,8 +58,8 @@ export const profiles = pgTable(
      */
     timeZone: varchar({ length: 64 }),
     /**
-     * When the onboarding's nickname step was done (#58): the nickname offered — the auto one, or
-     * a seeded one — confirmed as it is, or another chosen. Null until then: the nickname step is
+     * When the onboarding's nickname step was done (#58): the auto nickname offered confirmed as
+     * it is, or another chosen. Null until then: the nickname step is
      * what is left. Not a change (#57-6): `nickname_changed_at` stays as it was. Written once and
      * kept through closure: the start of the 첫 체결 전환 cohort (#96, ADR-0169, owner answer 96-1).
      */
@@ -114,7 +113,7 @@ export const profiles = pgTable(
      * database clock; null while it is open. Set once, never cleared (#57-17: no restoration), and
      * at the commit that sets it the closure is whole: the Coin forfeited, the sign-in methods,
      * sessions, verified number, watchlist and search history gone, the address replaced
-     * (migration 0043's `profiles_closed_completely`). What #184's retention of the account's
+     * (`profiles_closed_completely`). What #184's retention of the account's
      * remaining records counts from (decision 4 #184 «탈퇴 시각부터»).
      */
     closedAt: timestampTz(),
@@ -123,8 +122,7 @@ export const profiles = pgTable(
   },
   (t) => [
     /**
-     * Uniqueness ignoring case (#57-6). Replaced the exact `profiles_nickname_unique` in migration
-     * 0032, which gave the case variants already there auto nicknames first. A violation names
+     * Uniqueness ignoring case (#57-6). A violation names
      * this index (`NICKNAME_UNIQUE_INDEX` in apps/api), and the auto nickname's generator retries
      * on it as on any unique violation.
      */

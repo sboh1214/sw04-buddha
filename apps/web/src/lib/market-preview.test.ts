@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { type Category, type CreateMarketFields, type MarketSummary } from './api';
+import {
+  type Category,
+  type CreateMarketFields,
+  type MarketCardRow,
+  type MarketSummary,
+} from './api';
 import { toPreviewMarket, toPreviewRules, toReviewPreviewMarket } from './market-preview';
 
 const categories: Category[] = [
@@ -208,7 +213,7 @@ describe('toPreviewMarket', () => {
 describe('toReviewPreviewMarket (#403, ADR-0225)', () => {
   it('draws a draft or a market in review as the card it is being made into', () => {
     for (const status of ['draft', 'review'] as const) {
-      const stored: MarketSummary = { ...traded, status, scheduledOpenAt: null };
+      const stored: MarketCardRow = { ...traded, status, scheduledOpenAt: null };
       const card = toReviewPreviewMarket(stored);
       // The row as stored: its id, slug, title, category, image and times.
       expect(card.id, status).toBe(traded.id);
@@ -263,6 +268,7 @@ describe('toPreviewRules', () => {
       noExplanation: '첫눈이 오지 않는다',
     };
     expect(toPreviewRules(full)).toEqual({
+      disputeWindowMinutes: null,
       yesCondition: '기상청이 서울의 첫눈을 발표하면 YES',
       noCondition: '사건 기한까지 발표가 없으면 NO',
       eventDeadline: '2026-11-30T14:59:00.000Z',
@@ -293,6 +299,7 @@ describe('toPreviewRules', () => {
 
   it('draws an item the body leaves out as not filled in: blank, null, no fallback', () => {
     expect(toPreviewRules({ ...body, yesCondition: undefined })).toEqual({
+      disputeWindowMinutes: null,
       yesCondition: '',
       noCondition: '',
       eventDeadline: null,

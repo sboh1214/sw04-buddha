@@ -24,8 +24,8 @@ import { system } from './system';
  * A palette edit that drops one of them below its threshold fails the suite instead of waiting for
  * a Lighthouse run.
  *
- * Since #396 (ADR-0217) every design is measured, in both modes, on the one list of pairs in
- * design-checks.ts: the members' clean, the candidate 돌맹, and the look before it (`current`).
+ * Every design is measured (ADR-0217), in both modes, on the one list of pairs in design-checks.ts:
+ * the members' clean, the candidate 돌맹, and the look before it (`current`).
  */
 
 /** The two modes; a design paints each under its own condition (theme/designs.ts). */
@@ -79,9 +79,8 @@ const CHECKS = contrastChecks({
 
 /**
  * The one set of misses the suite keeps: the `current` design's YES focus ring, teal.500 in light
- * mode, which the look before #396 drew and this design must go on drawing value for value. The
- * ring was never measured before (only brand's was); M15-D35 moves the members' clean and 돌맹,
- * whose rings pass, and leaves the old look as it was.
+ * mode, which this design keeps value for value. The members' clean and 돌맹 have rings that pass
+ * (M15-D35).
  */
 const KNOWN_MISSES = [
   'current light yes.focusRing on bg: 2.49:1 < 3:1',
@@ -195,11 +194,10 @@ describe('warning notices', () => {
 
   /**
    * The recipe decides only while no screen paints over it: a `colorPalette` (or a colour, a
-   * background, raw styles) on a notice's part beats the recipe's `status` variant, which is how
-   * the verification notice used to pick its own palette. So no part of an alert or a toast —
-   * `Alert.Root`, `Alert.Indicator`, …, `Toast.Root`, … — carries one, nor a spread that could
-   * hand it one: the status alone decides its colours, on every screen and not only on the three
-   * the e2e suite measures in a browser (`expectYellowWarning`).
+   * background, raw styles) on a notice's part beats the recipe's `status` variant, so no part of
+   * an alert or a toast — `Alert.Root`, `Alert.Indicator`, …, `Toast.Root`, … — carries one, nor a
+   * spread that could hand it one: the status alone decides its colours, on every screen and not
+   * only on the three the e2e suite measures in a browser (`expectYellowWarning`).
    */
   const NOTICE_PART = /^(Alert|Toast)\.[A-Z]\w*$/;
   const PAINT_PROPS = new Set([

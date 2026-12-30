@@ -36,10 +36,9 @@ const db = {} as Db;
 const now = new Date('2026-12-10T00:00:00Z');
 const entry = { generation: 7n, enteredAt: new Date(now.getTime() + 35), bookChanged: true };
 
-function market(id: string, ...deadlines: (Date | null)[]): TickMarket {
+function market(id: string, ...deadlines: Date[]): TickMarket {
   return {
     id,
-    m15Rules: true,
     status: 'open',
     closeAt: new Date(now.getTime() + 1_000),
     runtime: {
@@ -93,9 +92,8 @@ describe('market maker protection and trial observation on the shared tick (#419
     trialCheck.mockReset().mockResolvedValue(null);
   });
 
-  it('skips the batch read when no marked market is still trading', async () => {
+  it('skips the batch read when no market is still trading', async () => {
     const { tick } = harness(
-      { ...market('legacy'), m15Rules: false },
       { ...market('paused'), status: 'paused' },
       { ...market('closing'), closeAt: now },
     );
@@ -114,7 +112,7 @@ describe('market maker protection and trial observation on the shared tick (#419
 
   it('batches active markets once at DB time, without checking every market separately', async () => {
     const active = Array.from({ length: 547 }, (_, i) => market(String(i)));
-    const { tick } = harness(...active, { ...market('legacy'), m15Rules: false });
+    const { tick } = harness(...active);
     await tick.runOnce(now.getTime() + 5_000);
     expect(candidates).toHaveBeenCalledExactlyOnceWith(
       db,
@@ -243,12 +241,10 @@ describe('in-place renewal after safety checks (#425)', () => {
     renew.mockReset().mockResolvedValue(1);
   });
 
-  it('does no renewal reads for legacy, untimed, expired, inactive or unfinished markets', async () => {
+  it('does no renewal reads for orderless, expired, inactive or unfinished markets', async () => {
     const sample = market('timed', later);
     const { tick } = harness(
-      { ...sample, m15Rules: false },
       market('no-orders'),
-      market('no-ttl', null),
       market('expired', now),
       { ...sample, id: 'paused', status: 'paused' },
       { ...sample, id: 'closed', closeAt: now },

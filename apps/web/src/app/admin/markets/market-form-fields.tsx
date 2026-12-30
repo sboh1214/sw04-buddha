@@ -18,7 +18,7 @@ import { MarketTimeFields } from './market-time-fields';
  * unsaved draft has no detail, so use the applied setting once it has a title. */
 function usePreviewDisputeWindow(base: AdminMarket | undefined, title: string): number | null {
   const settings = useReleaseSettings(!base && title.trim() !== '');
-  if (base) return base.disputeWindowMinutes ?? null;
+  if (base) return base.disputeWindowMinutes;
   if (settings.isError) return null;
   const setting = settings.data?.find((item) => item.key === DISPUTE_WINDOW_SETTING.key);
   if (!setting || setting.status === 'undecided') return null;
@@ -72,8 +72,8 @@ interface MarketFormFieldsProps {
  * judgement time zone as another (`MarketTimeFields`, the close time among them), the category,
  * the tags and the 담당 관리자 (#401); then the image, which the check does not ask for.
  *
- * The 미리보기 beneath them (Q-M3-6) is fed from the same `watch()`, so both screens got it at
- * once and neither can show a stale card.
+ * The 미리보기 beneath them (Q-M3-6) is fed from the same `watch()`, so neither screen can show a
+ * stale card.
  *
  * On an open market (`versionItemsLocked`, #80) the question, the rule items and the times stay on
  * screen but off — the e2e and the admin read them there — and the 규칙 보충 panel above is where
@@ -125,7 +125,7 @@ export function MarketFormFields({
       <MarketRuleFields
         form={form}
         disabled={versionItemsOff}
-        hint={versionItemsLocked ? null : undefined}
+        hint={versionItemsOff ? null : undefined}
       />
 
       <MarketTimeFields

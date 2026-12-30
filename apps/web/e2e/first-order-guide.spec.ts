@@ -87,6 +87,11 @@ test.describe('첫 주문 안내 (#59)', () => {
       await expect(guide.getByTestId('first-order-guide-protection')).toContainText(
         copy.orderMaxBuyPrice,
       );
+      // The open guide pushes the amount's rows down: the bar says it beside 주문 제출, unscrolled.
+      let total = review.getByTestId('order-review-total');
+      await expect(total).toContainText(`${copy.orderPay} 60 Coin · ${copy.orderMaxSpend}`);
+      await expect(total).toBeInViewport({ ratio: 0.95 });
+      await expect(review.getByTestId('order-submit')).toBeInViewport({ ratio: 0.95 });
 
       // Back to 수정 and a limit buy at 30 instead: payout, resting and partial fill.
       await review.getByTestId('order-review-edit').click();
@@ -97,6 +102,9 @@ test.describe('첫 주문 안내 (#59)', () => {
         await expect(guide.getByTestId(`first-order-guide-${topic}`), topic).toBeVisible();
       }
       await expect(guide.getByTestId('first-order-guide-protection')).toHaveCount(0);
+      total = review.getByTestId('order-review-total');
+      await expect(total).toHaveText(`${copy.orderPayFull} 30 Coin`);
+      await expect(total).toBeInViewport({ ratio: 0.95 });
       // It rests: taken. The guide is done for this account.
       await review.getByTestId('order-submit').click();
       await expect(panel.getByTestId('order-result')).toHaveAttribute('data-status', 'open');

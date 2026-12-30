@@ -107,7 +107,7 @@ describe('outcomeRows', () => {
     expect(Object.keys(no).sort()).toEqual(['accessibleName', 'percent']);
   });
 
-  it('names each row by the words the badge used to show', () => {
+  it('names each row by the words of its price', () => {
     // "YES 63 Coin" / "NO 37 Coin": the reading in words, never the colour alone (PLAN 11.2).
     const [yes, no] = readings(63);
     expect(yes.accessibleName).toBe(formatYesPrice(63));
@@ -207,8 +207,7 @@ describe('opensAtLine', () => {
     );
   });
 
-  it('is nothing for a market made before #22, nor in any other status', () => {
-    expect(opensAtLine({ status: 'scheduled', scheduledOpenAt: null })).toBeNull();
+  it('is nothing in any other status', () => {
     for (const status of PUBLIC_STATUSES.filter((status) => status !== 'scheduled')) {
       expect(opensAtLine({ status, scheduledOpenAt: AT }), status).toBeNull();
     }
@@ -354,8 +353,7 @@ describe("the card's screen text (O-21 in ADR-0047, ADR-0062)", () => {
   });
 
   it('prints no payout multiple and not the sentence it was read out with', () => {
-    // An e2e card has no fill (no order path before #119), and a card with no fill never showed
-    // a multiple (ADR-0048), so the e2e cannot tell the removal from the old card; this can.
+    // Read from the source, so it holds for a card in any state, with a fill or without one.
     const sources = cardSources(CARD);
     expect(sources).toEqual(
       expect.arrayContaining([

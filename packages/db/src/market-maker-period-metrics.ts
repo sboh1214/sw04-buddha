@@ -3,6 +3,7 @@ import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { isHumanAccountTypeSql } from './account-types.js';
 import type { Db } from './client.js';
+import { readProtectionCounts } from './market-maker-protection-counts.js';
 import { marketEvents, marketMakerSupplyStates, user, type markets } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -18,7 +19,19 @@ export async function readMarketMakerPeriodMetrics(
 ): Promise<MarketMakerPeriodMetrics> {
   const unavailable: MarketMakerPeriodMetrics = {
     window: { from: market.openAt?.toISOString() ?? null, to: asOf.toISOString() },
-    activity: { basis: 'recorded_orders', coverage: 'unavailable', bot: null, humanIoc: null },
+    activity: {
+      basis: 'recorded_orders',
+      coverage: 'unavailable',
+      bot: null,
+      humanIoc: null,
+      humanUnfilled: null,
+    },
+    protection: {
+      entries: { directional_flow: '0', cumulative_risk: '0', trial_timeout: '0' },
+      trials: '0',
+      failedTrials: '0',
+      falseAlarms: '0',
+    },
     supply: {
       basis: 'posted_book',
       coverage: 'unavailable',
@@ -46,9 +59,8 @@ export async function readMarketMakerPeriodMetrics(
   const to = new Date(
     Math.min(asOf.getTime(), market.closeAt.getTime(), closed?.at.getTime() ?? Infinity),
   );
-  // A posting's initial resting quantity excludes immediate incoming fills. A GTC self-trade
-  // cancellation never posted its remainder. Subsequent resting fills are the same cohort's
-  // numerator, so a repost is new quantity and an immediate fill is not invented posted supply.
+  // The bot's orders only rest, so each accepted one posted its whole quantity and its fills are the
+  // same cohort's numerator: a repost is new quantity.
   const participant = alias(user, 'u');
   const {
     rows: [activity],
@@ -57,27 +69,37 @@ export async function readMarketMakerPeriodMetrics(
     filled: string;
     ioc: string;
     full: string;
+    assets: string;
+    noQuote: string;
+    priceLimit: string;
+    iocRemainder: string;
   }>(sql`WITH cohort AS (
     SELECT o.*,${isHumanAccountTypeSql(participant.accountType)} AS human,
-      coalesce((SELECT sum(f.qty::bigint) FROM fills f WHERE f.incoming_order_id=o.id),0) AS incoming,
       coalesce((SELECT sum(f.qty::bigint) FROM fills f WHERE f.resting_order_id=o.id),0) AS resting
     FROM orders o JOIN "user" u ON u.id=o.user_id
     WHERE o.market_id=${market.id} AND o.created_at>=${market.openAt} AND o.created_at<=${to}
   ) SELECT
-    coalesce(sum(qty-incoming) FILTER(WHERE NOT human AND time_in_force='gtc'
-      AND status<>'rejected' AND cancel_reason IS DISTINCT FROM 'self_trade'),0)::text AS posted,
-    coalesce(sum(resting) FILTER(WHERE NOT human AND time_in_force='gtc'
-      AND status<>'rejected' AND cancel_reason IS DISTINCT FROM 'self_trade'),0)::text AS filled,
+    coalesce(sum(qty) FILTER(WHERE NOT human AND status<>'rejected'),0)::text AS posted,
+    coalesce(sum(resting) FILTER(WHERE NOT human),0)::text AS filled,
     count(*) FILTER(WHERE human AND time_in_force='ioc')::text AS ioc,
-    count(*) FILTER(WHERE human AND time_in_force='ioc' AND status='filled')::text AS full
+    count(*) FILTER(WHERE human AND time_in_force='ioc' AND status='filled')::text AS full,
+    count(*) FILTER(WHERE human AND reject_reason IN ('insufficient_coin','insufficient_contracts'))::text AS assets,
+    count(*) FILTER(WHERE human AND reject_reason='no_quote')::text AS "noQuote",
+    count(*) FILTER(WHERE human AND reject_reason='price_limit')::text AS "priceLimit",
+    count(*) FILTER(WHERE human AND cancel_reason='ioc_remainder')::text AS "iocRemainder"
     FROM cohort`);
   if (!activity) throw new Error('Market maker activity aggregate is missing');
+  const { entries, trials, failedTrials, falseAlarms } = await readProtectionCounts(tx, {
+    from: market.openAt,
+    to,
+    marketId: market.id,
+  });
   const result: MarketMakerPeriodMetrics = {
     ...unavailable,
     window: { from: market.openAt.toISOString(), to: to.toISOString() },
     activity: {
       basis: 'recorded_orders',
-      coverage: market.openedLiquidityVersion === null ? 'partial' : 'complete',
+      coverage: 'complete',
       bot: {
         postedQty: activity.posted,
         filledQty: activity.filled,
@@ -88,7 +110,14 @@ export async function readMarketMakerPeriodMetrics(
         filledOrders: activity.full,
         fillBp: bp(activity.full, activity.ioc),
       },
+      humanUnfilled: {
+        assets: activity.assets,
+        noQuote: activity.noQuote,
+        priceLimit: activity.priceLimit,
+        iocRemainder: activity.iocRemainder,
+      },
     },
+    protection: { entries, trials, failedTrials, falseAlarms },
   };
   const [state] = await tx
     .select()

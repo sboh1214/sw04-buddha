@@ -58,6 +58,27 @@ export function initialOrderInput(outcome: Outcome = 'YES'): OrderInput {
   return { outcome, side: 'buy', kind: 'ioc', size: 'qty', qty: '', budget: '', limit: '' };
 }
 
+/**
+ * The input after `patch`: a new choice clears what was typed for the old one (plan 02 §6.1), and
+ * what the patch itself carries stands.
+ *
+ * - Another contract or direction: the quantity, the budget and the limit.
+ * - 지정가 has no budget and 즉시 거래 no limit; a quantity fits both.
+ * - 수량 and 금액 are one size: the one left is cleared.
+ */
+export function nextInput(before: OrderInput, patch: Partial<OrderInput>): OrderInput {
+  const next: OrderInput = { ...before, ...patch };
+  if (next.kind === 'gtc' && before.kind !== 'gtc') next.size = 'qty';
+  const otherTrade = next.outcome !== before.outcome || next.side !== before.side;
+  const otherKind = next.kind !== before.kind;
+  const otherSize = next.size !== before.size;
+  if (otherTrade || (otherSize && before.size === 'qty')) next.qty = patch.qty ?? '';
+  if (otherTrade || (otherKind && next.kind === 'gtc') || (otherSize && before.size === 'budget'))
+    next.budget = patch.budget ?? '';
+  if (otherTrade || (otherKind && next.kind === 'ioc')) next.limit = patch.limit ?? '';
+  return next;
+}
+
 /** Whether the input is a budget order: an immediate buy with 금액 chosen. */
 export function isBudgetInput(input: Pick<OrderInput, 'side' | 'kind' | 'size'>): boolean {
   return input.side === 'buy' && input.kind === 'ioc' && input.size === 'budget';
@@ -220,8 +241,6 @@ export interface OrderFailure {
   restrictedEndsAt?: string | null;
   /** FORBIDDEN for the account on screen not being the cookie's. */
   anotherAccount?: boolean;
-  /** ORDER_INTAKE_CLOSED for a market with no 가격 보호 폭 (its IOC only). */
-  noWidth?: boolean;
 }
 
 /**
@@ -308,7 +327,7 @@ export type PlaceOutcome =
   /** The id names an order with other terms: read it back and show it. */
   | { next: 'lookup' };
 
-export function failureOf(error: ApiError): OrderFailure {
+function failureOf(error: ApiError): OrderFailure {
   const failure: OrderFailure = { code: error.code };
   const details: unknown = error.details;
   if (error.code === 'RATE_LIMITED' && typeof details === 'object' && details !== null) {
@@ -320,17 +339,7 @@ export function failureOf(error: ApiError): OrderFailure {
     failure.restrictedEndsAt = typeof endsAt === 'string' ? endsAt : null;
   }
   if (isForAnotherAccount(error)) failure.anotherAccount = true;
-  if (error.code === 'ORDER_INTAKE_CLOSED' && noWidthRefusal(error)) failure.noWidth = true;
   return failure;
-}
-
-/** ORDER_INTAKE_CLOSED with `priceProtection` named: a market with no width refuses its IOC. */
-export function noWidthRefusal(error: unknown): boolean {
-  if (!isApiError(error, 'ORDER_INTAKE_CLOSED') || !Array.isArray(error.details)) return false;
-  const first: unknown = error.details[0];
-  if (typeof first !== 'object' || first === null) return false;
-  const path: unknown = (first as { path?: unknown }).path;
-  return Array.isArray(path) && path[0] === 'priceProtection';
 }
 
 /**
@@ -419,6 +428,8 @@ export interface OrderPanelState {
   step: OrderStep;
   /** Set by a restore, so the panel says '입력한 주문을 되살렸습니다' until the next edit. */
   restored: boolean;
+  /** A book price turned 즉시 거래 into 지정가: the panel says so until the next edit or step. */
+  switchedToLimit: boolean;
   /** The mobile sheet below md (`OrderSheetState`): open, and the contract it was opened on. */
   sheet: OrderSheetState;
   /**
@@ -432,6 +443,7 @@ export const INITIAL_ORDER_PANEL: OrderPanelState = {
   input: initialOrderInput(),
   step: { name: 'editing' },
   restored: false,
+  switchedToLimit: false,
   sheet: INITIAL_ORDER_SHEET,
   outcomeFocus: false,
 };
@@ -439,7 +451,8 @@ export const INITIAL_ORDER_PANEL: OrderPanelState = {
 export type OrderAction =
   | { type: 'edit'; patch: Partial<OrderInput> }
   | { type: 'openSheet'; outcome: Outcome }
-  | { type: 'bookPrice'; outcome: Outcome; priceCoin: number; sheet: boolean }
+  /** A pressed level of the book: an ask buys at its price, a bid sells (`side`). */
+  | { type: 'bookPrice'; outcome: Outcome; side: OrderSide; priceCoin: number; sheet: boolean }
   | {
       type: 'cardBuy';
       outcome: Outcome;
@@ -476,6 +489,8 @@ export type OrderAction =
   | { type: 'resend'; request: PendingOrderRequest }
   | { type: 'discard' }
   | { type: 'newOrder' }
+  /** '시장으로 돌아가기' of a result in the sheet. */
+  | { type: 'backToMarket' }
   | { type: 'areaGone' }
   /** `to`: the account now on screen, null for none (`panelOwnerChanged`). */
   | { type: 'accountChanged'; to: string | null };
@@ -504,9 +519,10 @@ export function orderPanelReducer(state: OrderPanelState, action: OrderAction): 
       if (stepBusy(step) || step.name === 'confirm') return state;
       return {
         ...state,
-        input: { ...state.input, ...action.patch },
+        input: nextInput(state.input, action.patch),
         step: step.name === 'editing' ? step : { name: 'editing' },
         restored: false,
+        switchedToLimit: false,
       };
     case 'cardBuy': {
       // Input can change or recovery can begin while account and book reads
@@ -538,10 +554,16 @@ export function orderPanelReducer(state: OrderPanelState, action: OrderAction): 
         return state;
       return {
         ...state,
-        input: { ...state.input, kind: 'gtc', limit: String(action.priceCoin) },
+        input: nextInput(state.input, {
+          side: action.side,
+          kind: 'gtc',
+          limit: String(action.priceCoin),
+        }),
         step: { name: 'editing' },
         sheet: action.sheet ? openOrderSheet(action.outcome) : state.sheet,
         restored: false,
+        // Another price keeps the line: the order is still the one the book switched.
+        switchedToLimit: state.switchedToLimit || state.input.kind === 'ioc',
       };
     }
     case 'openSheet': {
@@ -552,7 +574,8 @@ export function orderPanelReducer(state: OrderPanelState, action: OrderAction): 
       return {
         ...state,
         sheet,
-        input: { ...state.input, outcome: action.outcome, side: 'buy' },
+        input: nextInput(state.input, { outcome: action.outcome, side: 'buy' }),
+        switchedToLimit: false,
         step: step.name === 'result' || step.name === 'failed' ? step : { name: 'editing' },
       };
     }
@@ -560,13 +583,14 @@ export function orderPanelReducer(state: OrderPanelState, action: OrderAction): 
       // A holding's '매도' (F6): `openSheet`'s rules with the direction sell — a request in flight
       // keeps its terms and only the sheet opens; 확인 goes back to 입력 on the new choice; a
       // result or a failure stays on screen. The quantity is not filled in: the owner chose the
-      // contract and the direction, nothing more.
+      // contract and the direction, nothing more ('전량' beside the field does that).
       const sheet = action.sheet ? openOrderSheet(action.outcome) : state.sheet;
       if (stepBusy(step)) return { ...state, sheet };
       return {
         ...state,
         sheet,
-        input: { ...state.input, outcome: action.outcome, side: 'sell' },
+        input: nextInput(state.input, { outcome: action.outcome, side: 'sell' }),
+        switchedToLimit: false,
         step: step.name === 'result' || step.name === 'failed' ? step : { name: 'editing' },
       };
     }
@@ -578,6 +602,7 @@ export function orderPanelReducer(state: OrderPanelState, action: OrderAction): 
         input: action.input,
         step: { name: 'editing' },
         restored: true,
+        switchedToLimit: false,
         sheet: action.openSheet ? openOrderSheet(action.input.outcome) : state.sheet,
         outcomeFocus: false,
       };
@@ -591,6 +616,7 @@ export function orderPanelReducer(state: OrderPanelState, action: OrderAction): 
       return {
         ...state,
         restored: false,
+        switchedToLimit: false,
         step: {
           name: 'confirm',
           frozen: action.frozen,
@@ -716,7 +742,17 @@ export function orderPanelReducer(state: OrderPanelState, action: OrderAction): 
         : state;
     case 'newOrder':
       return step.name === 'result' || step.name === 'failed'
-        ? { ...state, step: { name: 'editing' } }
+        ? { ...state, step: { name: 'editing' }, switchedToLimit: false }
+        : state;
+    case 'backToMarket':
+      // The result ends with its sheet: the book under it takes no press while one is shown.
+      return step.name === 'result'
+        ? {
+            ...state,
+            step: { name: 'editing' },
+            switchedToLimit: false,
+            sheet: closeOrderSheet(state.sheet),
+          }
         : state;
     case 'areaGone':
       // The market stopped taking orders under the panel: what was typed or frozen goes; a
@@ -746,14 +782,13 @@ export function orderPanelReducer(state: OrderPanelState, action: OrderAction): 
 
 /**
  * Why 주문 확인 is off, in the order they are told (ADR-0140 결정 2-9): an account that may not
- * order (D13), a market with no 가격 보호 폭 for an IOC (ADR-0135 결과 4), then the quote's own
- * reason — 금액 부족, 호가 없음 (D9), 가격 한도 — and last a sell over the holding (D11). The
- * window between close and the worker's close is the caller's, ahead of all of these.
+ * order (D13), then the quote's own reason — 금액 부족, 호가 없음 (D9), 가격 한도 — and last a sell
+ * over the holding (D11). The window between close and the worker's close is the caller's, ahead
+ * of all of these.
  */
 export type OrderBlockReason =
   | 'admin'
   | 'restricted'
-  | 'no_width'
   | 'budget_too_small'
   | 'no_quote'
   | 'price_limit'
@@ -765,8 +800,6 @@ export interface OrderBlockFacts {
   input: OrderInput;
   /** The quote for the input as it is, if one has answered. */
   quote: OrderQuote | undefined;
-  /** The quote was refused because the market has no 가격 보호 폭. */
-  noWidth: boolean;
   /** The best price the chosen side meets, before a quote has answered (D9). */
   bestOpposite: number | null | undefined;
   /** D13, from `me` and the restriction. */
@@ -796,7 +829,6 @@ export function quoteStopReason(quote: Pick<OrderQuote, 'rejectReason' | 'stop'>
 export function orderBlock(facts: OrderBlockFacts): OrderBlockReason | null {
   const { input, quote } = facts;
   if (facts.account !== null) return facts.account;
-  if (input.kind === 'ioc' && facts.noWidth) return 'no_width';
   if (input.kind === 'ioc') {
     if (quote === undefined) {
       // Before a quote: the side's best alone says 호가 없음 (D9). Never budget ÷ price.
@@ -817,7 +849,7 @@ export function orderBlock(facts: OrderBlockFacts): OrderBlockReason | null {
 
 /** The reasons a block offers '지정가로 바꾸기' with. */
 export function blockOffersGtc(reason: OrderBlockReason | null): boolean {
-  return reason === 'no_quote' || reason === 'price_limit' || reason === 'no_width';
+  return reason === 'no_quote' || reason === 'price_limit';
 }
 
 /**
@@ -849,7 +881,7 @@ export function quoteStatusReason(quote: OrderQuote | undefined): MarketStatusRe
 // ---- a holding's sell entry (#67) -------------------------------------------------------------
 
 /** The query a holding's '매도' in MY opens the market's detail with (ADR-0142, F6). */
-export const SELL_INTENT_PARAMS = { order: 'order', contract: 'contract' } as const;
+const SELL_INTENT_PARAMS = { order: 'order', contract: 'contract' } as const;
 
 /** `?order=sell&contract=yes|no`: the detail's address for a holding's '매도' (F6). */
 export function sellIntentQuery(outcome: Outcome): string {

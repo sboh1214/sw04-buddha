@@ -14,7 +14,7 @@ import {
  * The toast that says a card took its draft back: one id for MY 설정, so the 소개 and the interest
  * categories taken back together say it once (the toaster updates a toast with the same id).
  */
-export const PROFILE_DRAFT_RESTORED_TOAST_ID = 'profile-draft-restored';
+const PROFILE_DRAFT_RESTORED_TOAST_ID = 'profile-draft-restored';
 
 /**
  * A MY 설정 card's draft that the page kept on its way to the onboarding step (owner decisions

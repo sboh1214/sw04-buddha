@@ -6,7 +6,6 @@ import { type RetentionPurge } from './api';
 import { isPrivateQueryKey } from './market-keys';
 import {
   ADMIN_RELEASE_SETTINGS_PATH,
-  ADMIN_RETENTION_PATH,
   retentionCountText,
   retentionPeriodText,
   retentionPurgeKindLabel,
@@ -37,8 +36,6 @@ describe('보존기간 처리 기록 (#184, ADR-0087)', () => {
     expect(retentionPurgeKindLabel('phone_verification_records')).toBe('본인확인 기록');
     // The nickname holds' period is #57-6's fixed 30 days: the name says so.
     expect(retentionPurgeKindLabel('nickname_holds')).toContain('30일');
-    // The requests go by the name the admin screens give them (the list, its menu).
-    expect(retentionPurgeKindLabel('approval_requests')).toBe(copy.adminAccountRequests);
     // A withdrawn member's items still hidden, emptied (owner decision 2026-10-24 3).
     expect(retentionPurgeKindLabel('hidden_posts')).toBe('숨긴 글 원문');
     expect(retentionPurgeKindLabel('hidden_comments')).toBe('숨긴 댓글 원문');
@@ -80,9 +77,9 @@ describe('보존기간 처리 기록 (#184, ADR-0087)', () => {
     // written last first.
     const records = [
       record(7, LATER, 'consent_records', 0, 365),
-      record(6, LATER, 'approval_requests', 1, 1_825),
-      record(5, LATER, 'moderation_actions', 2, 1_825),
-      record(4, LATER, 'approval_requests', 2, 1_825),
+      record(6, LATER, 'moderation_actions', 1, 1_825),
+      record(5, LATER, 'reports', 2, 1_825),
+      record(4, LATER, 'moderation_actions', 2, 1_825),
       record(3, LATER, 'post_revisions', 12, 90),
       record(2, LATER, 'post_revisions', 500, 90),
       record(1, LATER, 'nickname_holds', 3, 30),
@@ -109,18 +106,17 @@ describe('보존기간 처리 기록 (#184, ADR-0087)', () => {
             failed: false,
           },
           {
-            key: 'moderation_actions:1825',
-            kind: 'moderation_actions',
-            label: copy.adminRetentionKindModerationActions,
+            key: 'reports:1825',
+            kind: 'reports',
+            label: copy.adminRetentionKindReports,
             count: 2,
             periodDays: 1_825,
             failed: false,
           },
-          // The requests the actions came in by and those decided without one: one line.
           {
-            key: 'approval_requests:1825',
-            kind: 'approval_requests',
-            label: copy.adminRetentionKindApprovalRequests,
+            key: 'moderation_actions:1825',
+            kind: 'moderation_actions',
+            label: copy.adminRetentionKindModerationActions,
             count: 3,
             periodDays: 1_825,
             failed: false,
@@ -294,7 +290,6 @@ describe('보존기간 처리 기록 (#184, ADR-0087)', () => {
   });
 
   it('points the operator at the periods: the release settings screen, which lists them', () => {
-    expect(ADMIN_RETENTION_PATH).toBe('/admin/retention');
     expect(ADMIN_RELEASE_SETTINGS_PATH).toBe('/admin/settings');
     // Only an approved period deletes, and the screen says so, with the nickname holds' rule.
     expect(copy.adminRetentionSettingsNotice).toContain('승인됨');

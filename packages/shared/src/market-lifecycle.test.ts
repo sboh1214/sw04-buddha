@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MARKET_STATUSES, type MarketStatus } from './enums.js';
 import {
-  INTERIM_MARKET_TRANSITIONS,
   MARKET_LIFECYCLE_TRANSITIONS,
   PRE_CLOSE_MARKET_STATUSES,
   canTransitionMarket,
@@ -16,7 +15,7 @@ function allowedPairs(): string[] {
 }
 
 describe('market lifecycle transitions (N03 §3, ADR-0093, #174)', () => {
-  it("is exactly N03 §3's order, OPEN ↔ PAUSED and ADR-0093's additions, no interim edge", () => {
+  it("is exactly N03 §3's order, OPEN ↔ PAUSED and ADR-0093's additions", () => {
     expect(allowedPairs().sort()).toEqual(
       [
         // N03 §3, in order.
@@ -41,26 +40,25 @@ describe('market lifecycle transitions (N03 §3, ADR-0093, #174)', () => {
         'paused>cancelled',
         // #404 (ADR-0226): an approval released by an edit before the open.
         'scheduled>review',
-        // No interim edge: #21 removed the direct open from a draft, #152 the immediate judgement.
       ].sort(),
     );
   });
 
   it('lets a draft reach SCHEDULED only through the review, the seed included (ADR-0227)', () => {
-    // ADR-0210's straight draft → scheduled of the seed is gone (M15-D15): every way into SCHEDULED
-    // is the approval from REVIEW, and a draft never reaches OPEN straight either.
+    // Every way into SCHEDULED is the approval from REVIEW, and a draft never reaches OPEN straight
+    // either.
     expect(MARKET_LIFECYCLE_TRANSITIONS.draft).toEqual(['review']);
     expect(MARKET_STATUSES.filter((from) => canTransitionMarket(from, 'scheduled'))).toEqual([
       'review',
     ]);
-    // Out of SCHEDULED to a draft: the 되돌리기 and the worker's seed withdraw share the edge.
+    // Out of SCHEDULED to a draft: the 되돌리기.
     expect(canTransitionMarket('scheduled', 'draft')).toBe(true);
     expect(canTransitionMarket('draft', 'open')).toBe(false);
   });
 
   it('sends an approved SCHEDULED market back to REVIEW alone, never an open one (#404)', () => {
     // M15-D10: the release of an approval by an edit before the open. After the open the rules
-    // change by the two-admin supplement (ADR-0101) and no edge leads back to REVIEW.
+    // change by an approved supplement (ADR-0101) and no edge leads back to REVIEW.
     expect(MARKET_STATUSES.filter((from) => canTransitionMarket(from, 'review'))).toEqual([
       'draft',
       'scheduled',
@@ -70,9 +68,8 @@ describe('market lifecycle transitions (N03 §3, ADR-0093, #174)', () => {
   });
 
   it('judges a closed market only through PROVISIONAL (#152, #173 item 1)', () => {
-    // ADR-0046's immediate judgement by one admin is gone: another admin's approval publishes the
-    // provisional result, and the worker confirms it at its dispute deadline.
-    expect(INTERIM_MARKET_TRANSITIONS).toEqual([]);
+    // An approved judgement publishes the provisional result, and the worker confirms it at its
+    // dispute deadline.
     expect(canTransitionMarket('closed', 'resolved')).toBe(false);
     expect(MARKET_LIFECYCLE_TRANSITIONS.closed).toEqual(['provisional']);
     expect(MARKET_LIFECYCLE_TRANSITIONS.provisional).toEqual(['resolved']);
@@ -85,14 +82,12 @@ describe('market lifecycle transitions (N03 §3, ADR-0093, #174)', () => {
   });
 
   it('opens a market only from SCHEDULED, besides the resume of a paused one (#21)', () => {
-    // The interim draft → open is gone: a draft reaches OPEN only through SCHEDULED — review and
-    // approval (the seed's straight draft → scheduled of ADR-0210 is gone too, ADR-0227).
+    // A draft reaches OPEN only through SCHEDULED: review and approval.
     expect(canTransitionMarket('draft', 'open')).toBe(false);
     expect(MARKET_STATUSES.filter((from) => canTransitionMarket(from, 'open'))).toEqual([
       'scheduled',
       'paused',
     ]);
-    expect(INTERIM_MARKET_TRANSITIONS.some((edge) => edge.to === 'open')).toBe(false);
   });
 
   it('never reopens a closed market and never goes back from a confirmed result', () => {
@@ -116,13 +111,6 @@ describe('market lifecycle transitions (N03 §3, ADR-0093, #174)', () => {
     expect(MARKET_LIFECYCLE_TRANSITIONS.settled).toEqual([]);
     expect(MARKET_LIFECYCLE_TRANSITIONS.cancelled).toEqual([]);
     for (const status of MARKET_STATUSES) expect(canTransitionMarket(status, status)).toBe(false);
-  });
-
-  it('names the issue that removes each interim edge, none of which is a lifecycle edge', () => {
-    for (const edge of INTERIM_MARKET_TRANSITIONS) {
-      expect(edge.until).toMatch(/^#\d+$/);
-      expect(MARKET_LIFECYCLE_TRANSITIONS[edge.from]).not.toContain(edge.to);
-    }
   });
 
   it('reaches every status from a draft', () => {

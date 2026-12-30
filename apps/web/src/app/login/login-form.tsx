@@ -89,7 +89,7 @@ export function LoginForm({ next, notice }: { next: string; notice?: string | un
               </Alert.Root>
               {/* An account whose link was never clicked has no password yet, so the failure
                   above is indistinguishable from a typo (ADR-0024). */}
-              <Text fontSize="xs" color="fg.subtle">
+              <Text fontSize="xs" color="fg.muted">
                 {copy.loginResendHint}{' '}
                 <Link asChild colorPalette="brand" color="colorPalette.fg">
                   <NextLink href={{ pathname: '/signup', query: nextQuery(next) }}>
@@ -101,7 +101,7 @@ export function LoginForm({ next, notice }: { next: string; notice?: string | un
                   Re-registering is silent for a verified address, so reset is the way back.
                   Named, not linked — the link itself is the one on the password field, and a
                   second link with the same name would break e2e locators. */}
-              <Text fontSize="xs" color="fg.subtle">
+              <Text fontSize="xs" color="fg.muted">
                 {copy.loginSetPasswordHint}
               </Text>
             </Stack>

@@ -17,6 +17,7 @@ import {
   DISPUTE_WINDOW_SETTING,
   FILLS_RECENT_LIMIT,
   HOME_COMBINED_MARKET_LIMIT,
+  HOME_FEATURED_LIMIT,
   HOME_CLOSING_LIMIT,
   HOME_SETTLED_LIMIT,
   TICKS_MAX_POINTS,
@@ -32,7 +33,6 @@ import {
   tickBucketSeconds,
   uuidParamSchema,
   type Category,
-  type FeaturedMarkets,
   type Fill,
   type HomeMarkets,
   type HomeMarketsQuery,
@@ -82,16 +82,10 @@ import { readPublicRuleVersions } from './market-supplement.js';
 
 export type MarketRow = typeof schema.markets.$inferSelect;
 
-/** A legacy result with no judgement version must never borrow today's window.
+/** Whether the market shows today's dispute window: only before its judgement, which fixes its own.
  * The admin preview also includes drafts and markets still in review. */
-export function usesCurrentDisputeWindow(
-  row: Pick<MarketRow, 'judgementVersion' | 'resolvedResult' | 'status'>,
-): boolean {
-  return (
-    row.judgementVersion === null &&
-    row.resolvedResult === null &&
-    (isPreCloseMarketStatus(row.status) || row.status === 'closed')
-  );
+export function usesCurrentDisputeWindow(row: Pick<MarketRow, 'status'>): boolean {
+  return isPreCloseMarketStatus(row.status) || row.status === 'closed';
 }
 /** The handle `db.transaction` hands its callback; @buddha/db exports no alias for it. */
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -107,13 +101,6 @@ type SampledRow = {
   tsMs: string;
   pYesBp: number;
 };
-
-/**
- * Every point of the price history is a fill (#121, ADR-0116: the history is the `fills` rows,
- * ADR-0107 결정 1 #177 11항), so every point's trigger is a trade: the open's 50% and a judgement
- * are no point. `'resolve'` stays a reserved value nothing serves.
- */
-const FILL_TRIGGER: PriceTick['trigger'] = 'trade';
 
 /**
  * A fill's YES value as a point's basis points (`yes_price_coin × 100`, lossless: a YES value is
@@ -175,7 +162,7 @@ export function displayStateOf(
  *   정정 still holds once its 이의 기한 has come (#175, ADR-0104, owner answer 2026-11-03; #176);
  * - `disputeUnderReview` '이의 검토 중' (#173 item 12): PROVISIONAL with a 판정 이의 holding it;
  * - `disputeOpen`: PROVISIONAL before its 이의 기한 — 판정 이의 are taken (#173 items 5·6);
- * - `judgementVersion` and `disputeDeadline`, the current judgement's, public since #175 (#173
+ * - `judgementVersion` and `disputeDeadline`, the current judgement's, public (#173
  *   items 6·13: the deadline and the submission link are shown to anonymous visitors).
  */
 export function toMarketSummary(
@@ -203,8 +190,9 @@ export function toMarketSummary(
     statsRevision: row.statsRevision.toString(),
     closeAt: row.closeAt.toISOString(),
     openAt: row.openAt?.toISOString() ?? null,
-    // The detail's 예정 개장 시각 (`timesOf`), which the card draws while SCHEDULED (#61).
-    scheduledOpenAt: row.scheduledOpenAt?.toISOString() ?? null,
+    // The detail's 예정 개장 시각 (`timesOf`), which the card draws while SCHEDULED (#61). A public
+    // market has one (`markets_approved_terms_check`); a draft's null is the admin list's alone.
+    scheduledOpenAt: (row.scheduledOpenAt?.toISOString() ?? null)!,
     resolvedResult: row.resolvedResult,
     judgementVersion: row.judgementVersion,
     disputeDeadline: display.disputeDeadline,
@@ -311,7 +299,8 @@ export function timesOf(row: MarketRow): MarketTimes {
  * (`toMarketSummary`) and the record's '갱신 대기' alike, so `judgementDelayed` and
  * `judgementDelay` never disagree. `lastPrice24hAgo` is the 시장가격 a day before the answer
  * (`marketPriceAt` at `DAY_AGO`, #121, ADR-0116), read by the caller in the same snapshot as the
- * row: the change badge's baseline, null when no fill came by then, whatever the status.
+ * row: the change badge's baseline, null when no fill came by then, whatever the status. The
+ * caller adds the dispute window (`usesCurrentDisputeWindow`).
  */
 export function toMarket(
   row: CardMarket,
@@ -323,11 +312,21 @@ export function toMarket(
   lastPrice24hAgo: number | null,
   judgingRecord: MarketJudgingRecord,
   nowMs: number = Date.now(),
-): Market {
+): Omit<Market, 'disputeWindowMinutes'> {
+  const rules = ruleItemsOf(row, sources);
+  const times = timesOf(row);
   return {
     ...toMarketSummary(row, category, nowMs),
-    ...ruleItemsOf(row, sources),
-    ...timesOf(row),
+    ...rules,
+    ...times,
+    // A public market has each of these (`markets_approved_terms_check`); a draft's null is the
+    // admin detail's alone (`adminMarketSchema`).
+    description: rules.description!,
+    eventDeadline: rules.eventDeadline!,
+    longDelayDays: rules.longDelayDays!,
+    scheduledOpenAt: times.scheduledOpenAt!,
+    scheduledJudgementAt: times.scheduledJudgementAt!,
+    judgementTimeZone: times.judgementTimeZone!,
     tags,
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     settledAt: row.settledAt?.toISOString() ?? null,
@@ -522,33 +521,17 @@ export class MarketService {
     );
   }
 
-  /** Select assignments and their public contents in the same statement. */
-  private featuredRows(reader: Db | Tx, at?: Date) {
+  /** The home's featured markets in slot order: open ones whose assignment is live at `at`. */
+  private featuredRows(tx: Tx, at: Date) {
     const { markets, categories, marketRecommendations: r } = schema;
-    return reader
-      .select({ ...marketWithCategory, slot: r.slot, expiresAt: r.expiresAt })
+    return tx
+      .select(marketWithCategory)
       .from(r)
       .innerJoin(markets, eq(markets.id, r.marketId))
       .innerJoin(categories, eq(categories.id, markets.categoryId))
       .where(and(isNotNull(r.slot), activeMarketRecommendationSql(at)))
       .orderBy(asc(r.slot))
-      .limit(3);
-  }
-
-  async featured(): Promise<FeaturedMarkets> {
-    const rows = await this.featuredRows(this.db);
-    const nowMs = Date.now();
-    const prices = await readPublicBestAsks(
-      this.db,
-      rows.map(({ market }) => market.id),
-    );
-    return {
-      items: rows.map(({ market, category, expiresAt, slot }) => ({
-        ...toMarketSummary(market, category, nowMs),
-        operatorRecommendation: { slot, expiresAt: expiresAt.toISOString() },
-        bestAsks: prices.get(market.id),
-      })),
-    };
+      .limit(HOME_FEATURED_LIMIT);
   }
 
   /**
@@ -668,8 +651,8 @@ export class MarketService {
           )
           .limit(1);
         if (!row) throw new AppError('NOT_FOUND', { message: 'Market not found' });
-        // #460: use the same transaction as the public check. Never reconstruct a missing
-        // historical window (including pre-#152 results) from today's release setting.
+        // #460: use the same transaction as the public check. A judged market keeps the window its
+        // judgement was published with, never today's release setting.
         let disputeWindowMinutes = row.publishedWindow;
         if (usesCurrentDisputeWindow(row.market)) {
           const reading = await this.settings.get(DISPUTE_WINDOW_SETTING, tx);
@@ -756,8 +739,7 @@ export class MarketService {
    * Price history for the chart (PLAN 7.1, 11.4). At most TICKS_MAX_POINTS points, ascending.
    *
    * The points are the market's fills (#121, ADR-0116): each one's YES value at its server time,
-   * read off `fills_market_id_created_at_id_idx` — the key shape `price_ticks` had (0010), which
-   * nothing reads or writes any more.
+   * read off `fills_market_id_created_at_id_idx`.
    *
    * `raw` preserves the endpoints and extrema among the newest TICKS_SCAN_MAX
    * rows (A-M3-20) and fills out the sample by the newest-anchored stride (A-M3-25).
@@ -807,8 +789,8 @@ export class MarketService {
         ? new Date(to.getTime() - query.windowSeconds * 1_000)
         : (market.openAt ?? market.createdAt);
     const from = new Date(Math.min(requestedFrom.getTime(), to.getTime()));
-    // Both paths filter explicit and relative starts. Raw preserves the
-    // historical behavior with no lower bound when neither is supplied.
+    // Both paths filter explicit and relative starts. Raw has no lower bound when neither is
+    // supplied.
     const filterFrom =
       query.from !== undefined
         ? new Date(query.from)
@@ -885,7 +867,6 @@ export class MarketService {
       quantity: row.quantity,
       ts: new Date(Number(row.tsMs)).toISOString(),
       pYesBp: row.pYesBp,
-      trigger: FILL_TRIGGER,
     }));
   }
 
@@ -1000,7 +981,6 @@ export class MarketService {
         quantity: row.quantity,
         ts: row.ts.toISOString(),
         pYesBp: row.pYesBp,
-        trigger: FILL_TRIGGER,
       })),
     };
   }

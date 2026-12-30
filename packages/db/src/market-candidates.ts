@@ -42,7 +42,7 @@ function titleKeys(rows: SQL) {
  * P44 (#437): exact questions also match across categories. For near matches require the
  * same category and compatible observation dates (a draft may have no date). Materialize
  * each title's keys once per read, even when checking a whole bulk preview. Only the five
- * best ids per question leave PostgreSQL. pg_trgm is available since migration 0033.
+ * best ids per question leave PostgreSQL.
  */
 function candidatePairs(executor: Executor, subjects: SQL) {
   const others = sql`select ${fields} from ${markets}

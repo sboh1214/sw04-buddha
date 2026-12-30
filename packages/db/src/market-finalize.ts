@@ -28,12 +28,12 @@ import { TransactionBusyError } from './transaction-retry.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 /*
- * The payout core of a SETTLING market (ADR-0046, ADR-0118; #145, ADR-0163): the step transaction
- * the worker's `finalizeMarket` ran inline until #145, moved here unchanged so the operator's 정산
- * 다시 시도 (145-7 "매 분 자동 재시도와 같은 검사를 하고, 지급액이나 검사를 바꾸지 못한다") runs the
- * SAME function — its checks hold by construction and no request field can reach them. Its
- * production callers are exactly the worker's finalize (apps/worker/src/jobs/market-finalize.ts)
- * and the API's retry service (a static pin in judgement-notifications.test.ts).
+ * The payout core of a SETTLING market (ADR-0046, ADR-0118; #145, ADR-0163): the step
+ * transactions of the worker's `finalizeMarket` and of the operator's 정산 다시 시도 (145-7 "매 분
+ * 자동 재시도와 같은 검사를 하고, 지급액이나 검사를 바꾸지 못한다") are the SAME function, so its checks hold by construction
+ * and no request field can reach them. Its production callers are exactly the worker's finalize
+ * (apps/worker/src/jobs/market-finalize.ts) and the API's retry service (a static pin in
+ * judgement-notifications.test.ts).
  *
  * Concurrency (ADR-0163): both callers run under the market's `pg_advisory_xact_lock` and re-read
  * the status under it, so they serialize — whichever comes second finds `settled` (the worker
@@ -98,9 +98,8 @@ export type SettleSettlingMarketResult =
  * Marks one step `done` in the transaction that ran it (ADR-0046): `completed_at` is the step's
  * instant and `attempts` counts this run; `last_error` is left as it was, so the reason of an
  * earlier failed attempt stays readable after the retry succeeded. An upsert because a missing
- * row counts as pending — the confirmation writes one per step (`resolveProvisionalMarket`, #152;
- * the interim judgement before it), but a market judged before the table existed, or a row lost
- * to a bug, must not block the settlement for good.
+ * row counts as pending — the confirmation writes one per step (`resolveProvisionalMarket`, #152),
+ * but a row lost to a bug must not block the settlement for good.
  */
 async function completeStep(
   tx: Tx,

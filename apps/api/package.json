@@ -11,7 +11,6 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:watch": "vitest",
     "openapi:export": "node dist/openapi-export.js",
     "phone-hash": "node dist/identity/phone-hash-cli.js"
   },

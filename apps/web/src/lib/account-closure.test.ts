@@ -100,6 +100,20 @@ describe('the confirmation screen', () => {
     expect(copy.closureStartGrant).not.toMatch(/한도|신고|좋아요|제안|빈도/);
   });
 
+  it('says that waiting orders are cancelled, only while some lock Coin, under what goes at once', () => {
+    expect(copy.closureOrders).toBe('대기 주문은 탈퇴할 때 모두 취소됩니다.');
+    expect(closureLines(check({ lockedCoin: '3000000' })).map((line) => line.testId)).toEqual([
+      'closure-deleted',
+      'closure-orders',
+      'closure-phone-records',
+      'closure-kept',
+      'closure-privacy-pointer',
+    ]);
+    expect(closureLines(check({ lockedCoin: '0' })).map((line) => line.testId)).not.toContain(
+      'closure-orders',
+    );
+  });
+
   it('tells only an account with a market proposal 접수 or 검토 that the operators process it and it will not see it (#77, owner decision 2026-10-24)', () => {
     const line = { testId: 'closure-proposals', text: copy.closureProposals };
     expect(copy.closureProposals).toBe(
@@ -207,17 +221,38 @@ describe('what refuses a closure', () => {
         formatKst,
       ),
     ).toEqual([
-      { message: CLOSURE_REFUSAL_TEXT.admin, restricted: false },
-      { message: CLOSURE_REFUSAL_TEXT.orders_awaiting_recovery, restricted: false },
+      { message: CLOSURE_REFUSAL_TEXT.admin, restricted: false, positions: false },
+      {
+        message: CLOSURE_REFUSAL_TEXT.orders_awaiting_recovery,
+        restricted: false,
+        positions: false,
+      },
       {
         message: `계정 제한 중에는 탈퇴할 수 없습니다(${formatKst(END)}까지).`,
         restricted: true,
+        positions: false,
       },
     ]);
     // 무기한: until it is lifted (decision 4 #140 «무기한이면 풀릴 때까지»).
     expect(
       closureBlockers(check({ restriction: { kind: 'writing', endsAt: null } }), formatKst),
-    ).toEqual([{ message: '작성 제한 중에는 탈퇴할 수 없습니다(무기한).', restricted: true }]);
+    ).toEqual([
+      {
+        message: '작성 제한 중에는 탈퇴할 수 없습니다(무기한).',
+        restricted: true,
+        positions: false,
+      },
+    ]);
+  });
+
+  it('says contracts can be sold as well as settled, with the way to 보유 계약', () => {
+    const [blocker] = closureBlockers(check({ refusals: ['unsettled_contracts'] }), formatKst);
+    expect(blocker).toEqual({
+      message:
+        '정산되지 않은 계약이 있는 동안에는 탈퇴할 수 없습니다. 모두 매도하거나 정산이 끝난 뒤에 탈퇴할 수 있습니다.',
+      restricted: false,
+      positions: true,
+    });
   });
 });
 

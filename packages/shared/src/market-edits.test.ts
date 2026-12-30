@@ -32,7 +32,7 @@ const complete: RulesEditedValues = {
   judgementTimeZone: 'Asia/Seoul',
 };
 
-/** Every item blank, as a market opened before #23 and #22 has them. */
+/** Every item blank, as on a new draft. */
 const blank: RulesEditedValues = {
   description: null,
   backgroundLinks: [],

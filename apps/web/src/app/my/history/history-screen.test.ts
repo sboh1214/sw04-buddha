@@ -4,11 +4,11 @@ import { describe, expect, it } from 'vitest';
 import { SRC } from '@/test/screen-text';
 
 /**
- * The history's market filter (#124, ADR-0143 결정 6) is the shared `MarketFilterBar` since #69
- * (ADR-0144 결정 2-9; its rules are pinned in app/my/market-filter.test.ts). The screen needs the
- * app router, which this node-only runner does not mount, so what the move must keep is read off
- * the source: the same test ids and words, the period first on the line, and a change that writes
- * the address with the other filters kept.
+ * The history's market filter (#124, ADR-0143 결정 6) is the shared `MarketFilterBar` (ADR-0144 결정
+ * 2-9; its rules are pinned in app/my/market-filter.test.ts). The screen needs the app router,
+ * which this node-only runner does not mount, so what the move must keep is read off the source:
+ * the same test ids and words, the period first on the line, and a change that writes the address
+ * with the other filters kept.
  */
 describe('HistoryScreen market control', () => {
   const source = readFileSync(path.join(SRC, 'app/my/history/history-screen.tsx'), 'utf8');

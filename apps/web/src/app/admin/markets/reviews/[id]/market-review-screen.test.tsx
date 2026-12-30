@@ -39,12 +39,11 @@ const LIQUIDITY_V1 = {
   budgetCoin: '8000',
   maxLossCoin: '5000',
   b: 100,
-  levels: 3,
   quantity: 10,
   safetyTicks: 1,
-  m15Rules: false,
-  supplyCaps: null,
-  trialCap: null,
+  preset: { id: 'standard', version: 1, name: '표준', deviated: false },
+  supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+  trialCap: 5,
   reason: '첫 예산 근거',
   createdAt: '2026-10-30T00:00:00.000Z',
   createdBy: SUBMITTER,
@@ -67,6 +66,9 @@ const inReview: AdminMarket = {
   title: '서울에 12월 첫눈이 올까?',
   description: '기상청은 서울의 첫눈을 관측소에서 발표합니다. 작년에는 11월에 왔습니다.',
   backgroundLinks: ['https://www.weather.go.kr/w/index.do'],
+  yesExplanation: '',
+  noExplanation: '',
+  disputeWindowMinutes: null,
   yesCondition: '기상청이 12월 31일까지 서울의 첫눈을 발표하면 YES',
   noCondition: '발표가 없으면 NO',
   judgementAsOf: '기상청 발표 시각 기준',
@@ -112,7 +114,6 @@ const inReview: AdminMarket = {
   assignedAdmin: {
     id: SUBMITTER.id,
     nickname: SUBMITTER.nickname,
-    source: 'assigned',
     isAdmin: true,
   },
   openReadiness: { hold: null, knownResultHold: null, warnings: [] },
@@ -137,8 +138,7 @@ const inReview: AdminMarket = {
   },
   ruleVersions: [],
   supplement: { pending: null, log: [] },
-  pause: { history: [], pending: null, log: [] },
-  cancel: { pending: null, log: [] },
+  pause: { history: [] },
   judgementVersion: null,
   disputeDeadline: null,
   disputeOpen: false,
@@ -495,16 +495,16 @@ describe('ReviewScreenBody', () => {
     );
   });
 
-  it('previews each member-facing explanation and omits missing or blank legacy rows', () => {
+  it('previews each member-facing explanation and omits a missing or blank one', () => {
     const yesExplanation = '첫눈이 옵니다.';
     const noExplanation = '첫눈이 오지 않습니다.';
     const both = draw({ ...inReview, yesExplanation, noExplanation });
     expect(byTestId(both, 'market-review-preview-explanation-yes')?.text).toContain(yesExplanation);
     expect(byTestId(both, 'market-review-preview-explanation-no')?.text).toContain(noExplanation);
     expect(draw(inReview)).not.toContain('market-review-preview-explanation-');
-    const old = draw({ ...inReview, yesExplanation: '   ', noExplanation });
-    expect(byTestId(old, 'market-review-preview-explanation-yes')).toBeUndefined();
-    expect(byTestId(old, 'market-review-preview-explanation-no')?.text).toContain(noExplanation);
+    const blank = draw({ ...inReview, yesExplanation: '   ', noExplanation });
+    expect(byTestId(blank, 'market-review-preview-explanation-yes')).toBeUndefined();
+    expect(byTestId(blank, 'market-review-preview-explanation-no')?.text).toContain(noExplanation);
   });
 
   it('ranks the preview’s cards under its heading, so the panels after it stay the screen’s', () => {
@@ -679,6 +679,10 @@ describe('ReviewScreenBody', () => {
       liquidity: { ...inReview.liquidity, current: { ...LIQUIDITY_V2, preset } },
     });
     const cell = byTestId(html, 'market-operations-preset');
+    // The row says 프리셋 already; the value does not say it again.
+    expect(byTestId(html, 'market-operations-preset-row')?.text).toMatch(
+      new RegExp(`^${copy.liquidityPreset}${preset.name}`),
+    );
     expect(cell?.text).toContain(preset.name);
     expect(cell?.text).toContain(`${copy.marketLiquidityVersion} 4`);
     expect(cell?.text).toContain(LIQUIDITY_V2.reason);
@@ -694,20 +698,7 @@ describe('ReviewScreenBody', () => {
     expect(value('market-operations-bot-version')).toContain(`${copy.contentVersionName}2`);
     expect(value('market-operations-budget')).toContain(formatCoin(10_000n));
     expect(value('market-operations-budget')).not.toContain(formatCoin(8_000n));
-    // #410 (ADR-0232): the current version's 'M15 운영 규칙' 표시, read-only.
-    expect(value('market-operations-m15-rules')).toContain(copy.marketLiquidityM15RulesOff);
-    expect(value('market-operations-trial-cap')).toBeUndefined();
-    const marked = draw({
-      ...inReview,
-      liquidity: {
-        ...inReview.liquidity,
-        current: { ...LIQUIDITY_V2, m15Rules: true, trialCap: 5 },
-      },
-    });
-    expect(byTestId(marked, 'market-operations-m15-rules')?.text).toContain(
-      copy.marketLiquidityM15RulesOn,
-    );
-    expect(byTestId(marked, 'market-operations-trial-cap')?.text).toContain('승인 1회당 5계약');
+    expect(value('market-operations-trial-cap')).toContain('승인 1회당 5계약');
     expect(value('market-operations-assigned-admin-value')).toBe(SUBMITTER.nickname);
     expect(value('market-operations-scheduled-open-at')).toContain(
       formatKst(inReview.scheduledOpenAt ?? ''),
@@ -730,9 +721,7 @@ describe('ReviewScreenBody', () => {
     expect(byTestId(bare, 'market-operations-budget')?.text).toContain(
       copy.adminMarketOperationsNone,
     );
-    expect(byTestId(bare, 'market-operations-m15-rules')?.text).toContain(
-      copy.adminMarketOperationsNone,
-    );
+    expect(byTestId(bare, 'market-operations-trial-cap')).toBeUndefined();
   });
 });
 

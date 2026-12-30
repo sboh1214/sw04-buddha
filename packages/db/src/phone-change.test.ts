@@ -60,7 +60,6 @@ import { connectTestDb, hasTestDb, testDbUrls, type TestDb } from './test/harnes
 import { splitPsqlStatements, writePsqlVariables } from './test/operator.js';
 
 const OPERATIONS = readFileSync(new URL('../../../docs/OPERATIONS.md', import.meta.url), 'utf8');
-const DECISIONS = readFileSync(new URL('../../../docs/DECISIONS.md', import.meta.url), 'utf8');
 
 /** The index a waiting grant of another account refuses the INSERT with (owner, 2026-10-19). */
 const LIVE_NUMBER = 'start_grant_numbers_phone_hash_live_idx';
@@ -653,7 +652,6 @@ describe('the operator phone change (docs/OPERATIONS.md)', () => {
       '처음에 찾은 것과 같은 `id`에 `verified` = `t`가 아니면 거절한다',
     );
     expect(text.slice(compared)).toContain('5단계의 `user_id`는 이 다시 찾은 `id`다');
-    expect(text).not.toContain('찾아 둔 `id`');
     expect(sectionOf('**5. 바꾸고 기록하기.**', '```sql')).toContain(
       '1단계에서 답장의 주소로 다시 찾은 계정의 id',
     );
@@ -729,7 +727,6 @@ describe('the operator phone change (docs/OPERATIONS.md)', () => {
     );
     // Nothing the owner has answered is left undecided; what is left is a request from an address
     // that is no member's or not authenticated, which is not known to be the member's.
-    expect(OPERATIONS).not.toContain('무엇을 알릴지는 정하지 않았다');
     expect(intro).toContain(
       '어느 계정의 가입 이메일도 아닌 주소에서 왔거나 발신 인증을 통과하지 못한 요청에 회신할지는 정하지 않았다(ADR-0071 결과 4)',
     );
@@ -742,7 +739,6 @@ describe('the operator phone change (docs/OPERATIONS.md)', () => {
     expect(head).toContain(
       "그 계정에 보일 안내는 '이미 받았다'가 아니라 '이 번호로는 시작 Coin을 받을 수 없습니다'이고, 그 안내는 온보딩(#58)이 그린다(오너 결정 2026-10-19 4차의 답 3, ADR-0071 결과 5)",
     );
-    expect(OPERATIONS).not.toContain('무엇을 보일지는 정하지 않았다');
   });
 
   it('says COMMIT or ROLLBACK on every row of its result table, which states what it matches', () => {
@@ -808,13 +804,6 @@ describe('the operator phone change (docs/OPERATIONS.md)', () => {
     expect(OPERATIONS).toContain('표의 `DO`에서 오류는 첫 `DO`(거절)의 것이다');
     expect(sectionOf('**하지 않는 것.**', '**로컬.**')).toContain(
       '좋아요를 옮기는 둘째 `DO`를 빼면',
-    );
-    // What the first commit said — the likes stay under the old number — is gone, and so is what
-    // the second said — the inherited likes stay there (owner decision 2026-10-21).
-    expect(OPERATIONS).not.toContain('좋아요의 해시를 손으로 고치지 않는다');
-    expect(OPERATIONS).not.toContain('#49)는 바뀌지 않는다');
-    expect(OPERATIONS).not.toContain(
-      '자기 것으로 보던 좋아요(행의 계정이 그 탈퇴한 계정이다)는 옮기지 않는다',
     );
   });
 
@@ -882,9 +871,6 @@ describe('the operator phone change (docs/OPERATIONS.md)', () => {
     expect(sectionOf('**하지 않는 것.**', '**로컬.**')).toContain(
       '`UPDATE 0`은 알림일 뿐이고, 막는 것은 그 거절이다',
     );
-    // What said the UPDATE itself keeps another number's likes where they are is gone.
-    expect(OPERATIONS).not.toContain('다른 번호의 좋아요를 옮기지 않는다');
-    expect(OPERATIONS).not.toContain('`UPDATE`가 `old_phone`으로 막는다');
   });
 
   it('says the change carries the account’s pending and recent reports to the new number, and the table reads the same', () => {
@@ -909,11 +895,6 @@ describe('the operator phone change (docs/OPERATIONS.md)', () => {
     expect(sectionOf('**3. 새 번호와 옛 번호의 해시.**', '**4. psql.**')).toContain(
       '이어받은 좋아요와 신고, 시장 제안도 새 번호로 옮기고',
     );
-    // What the first commit said — the reports stay where they are, and it is asked — is gone, and
-    // so is what said the inherited ones stay for want of the old number's hash.
-    expect(OPERATIONS).not.toContain('그 계정의 신고(`reports`, #50)는 옮기지 않는다');
-    expect(OPERATIONS).not.toContain('신고도 그래야 하는지는 오너에게 묻는 중이다');
-    expect(OPERATIONS).not.toContain('이어받은 신고는 이 절차로는 옮기지 않는다');
     expect(OPERATIONS).toContain('셋째 `DO`는 그 계정의 처리 전 신고와 지난 24시간의 신고를');
     expect(sectionOf('**하지 않는 것.**', '**로컬.**')).toContain('신고를 옮기는 셋째 `DO`를 빼면');
   });
@@ -937,8 +918,6 @@ describe('the operator phone change (docs/OPERATIONS.md)', () => {
     expect(changes).toContain('5단계의 넷째 `DO`가 하고, 결과는 `DO` 한 줄이라 읽을 것이 없다');
     expect(changes).toContain('운영자 검토 목록에 이미 오른 항목(`link_flags`)은');
     expect(sectionOf('**하지 않는 것.**', '**로컬.**')).toContain('기록을 옮기는 넷째 `DO`를 빼면');
-    // What the first commit said — the records stay under the old number — is gone.
-    expect(OPERATIONS).not.toContain('`link_uses`)은 옮기지 않는다');
   });
 
   it('says the change carries the account’s waiting and recent market proposals to the new number, and the table reads the same', () => {
@@ -968,42 +947,6 @@ describe('the operator phone change (docs/OPERATIONS.md)', () => {
     expect(donts).toContain('다섯 `DO`는 앞의 `SET LOCAL` 세 줄이 넘긴 값으로 보므로');
     expect(donts).toContain('시장 제안을 옮기는 다섯째 `DO`를 빼면');
     expect(donts).toContain('제안의 해시도 손으로 고치지 않는다');
-    // What said four DO blocks is gone.
-    expect(OPERATIONS).not.toContain('네 `DO`');
-  });
-
-  it('is recorded on the status line of ADR-0071, which owns it, as eleven statements now', () => {
-    // ADR-0071 says step 5 is six statements (7-20, decision 8). ADR-0076 added the likes' DO
-    // block, the old number's SET LOCAL line, the UPDATE's check of the old number and the first DO
-    // block's refusal of an `UPDATE 0`, ADR-0081 the reports' one, ADR-0083 the records' one and
-    // ADR-0089 the proposals' one, and each records so on ADR-0071's status line rather than
-    // rewriting it (ADR-0047 결과 1), so that a reader of ADR-0071 learns of the move of the likes,
-    // of the reports, of the records and of the proposals, and of the old number's two lines.
-    const start = DECISIONS.indexOf('\n## ADR-0071 ');
-    const adr = DECISIONS.slice(start, DECISIONS.indexOf('\n## ADR-0072 ', start));
-    const status = /^- 상태: (.+)$/m.exec(adr)?.[1] ?? '';
-    expect(statementsIn(OPERATOR_PHONE_CHANGE_SQL)).toHaveLength(11);
-    expect(status).toContain('일부 대체됨(ADR-0076: 결정 7-20의 5단계 한 트랜잭션');
-    expect(status).toContain('둘째 `DO`');
-    expect(status).toContain("'여섯 문장'은 여덟 문장이다");
-    expect(status).toContain('`old_phone`·`old_hash`');
-    expect(status).toContain('`--psql-old`');
-    // And that ADR-0071's DO block (7-26) refuses an `UPDATE 0` first now, read first (7-24).
-    expect(status).toContain('결정 7-26의 `DO`가 그 앞에서 `UPDATE 0`도 거절하고');
-    expect(status).toContain(
-      "표를 읽는 법에 '첫 줄이 `UPDATE 0`이면 뒤에 무엇이 찍히든 그 줄'이 더해졌다",
-    );
-    expect(status).toContain('일부 대체됨(ADR-0081: 결정 7-20의 5단계 한 트랜잭션');
-    expect(status).toContain('셋째 `DO`');
-    expect(status).toContain("ADR-0076이 고친 '여덟 문장'은 아홉 문장이다");
-    expect(status).not.toContain("'일곱 문장'은 여덟 문장이다");
-    expect(status).toContain('일부 대체됨(ADR-0083: 결정 7-20의 5단계 한 트랜잭션');
-    expect(status).toContain('넷째 `DO`');
-    expect(status).toContain("ADR-0081이 고친 '아홉 문장'은 열 문장이다");
-    expect(status).toContain('일부 대체됨(ADR-0089: 결정 7-20의 5단계 한 트랜잭션');
-    expect(status).toContain('다섯째 `DO`');
-    expect(status).toContain('ADR-0089의 오너 결정 2026-10-25 1 «신고처럼 옮김»');
-    expect(status).toContain("ADR-0083이 고친 '열 문장'은 열한 문장이다");
   });
 
   it('turns psql’s ON_ERROR_ROLLBACK off just before it, so a refusal aborts it all', () => {
@@ -1668,7 +1611,7 @@ describe.skipIf(!hasTestDb())('the operator phone change (integration)', () => {
     expect(await precheck(on)).toEqual(FREE);
     expect(await change(on)).toEqual({ updated: 1, inserted: 0, held: [], next: 'COMMIT' });
     expect(await phoneOf(user.id)).toBe(listedPhone);
-    // A waiting grant of another account is refused first, as before.
+    // A waiting grant of another account is refused first.
     expect(await precheck({ user_id: user.id, new_phone: phone, new_hash: n })).toEqual({
       ...WAITING_ELSEWHERE,
       not_listed: true,
@@ -2984,9 +2927,10 @@ describe.skipIf(!hasTestDb())('the operator phone change (integration)', () => {
     expect(hashes.get(withdrawnOnNew.id)).toBe(newHash);
     expect(hashes.get(mineSettled.id)).toBe(oldHash);
 
-    // The keep-record trigger (migration 0046) takes a hash change from the number change's
-    // transaction alone — to the new hash its SET LOCAL lines name, of the account's proposal or a
-    // withdrawn proposer's under the old hash they name — and with nothing else of the row.
+    // The keep-record trigger (`market_proposals_keep_record`) takes a hash change from the number
+    // change's transaction alone — to the new hash its SET LOCAL lines name, of the account's
+    // proposal or a withdrawn proposer's under the old hash they name — and with nothing else of
+    // the row.
     const keeps = 'keeps the number it was submitted with';
     const alone = "changes its number's hash alone";
     const update = async (

@@ -36,9 +36,9 @@ describe('member correction history', () => {
     );
     expect(byTestId(html, 'ledger-amount')?.text).toContain('+10 Coin');
   });
-  it('does not guess the actual effect of a legacy or a ledger-amount correction entry', () => {
-    // `ledger_amount` is every correction that is not a pure replenishment, a legacy row with no
-    // record included; null never reaches a correction, and reads the same.
+  it('does not guess the actual effect of a ledger-amount correction entry', () => {
+    // `ledger_amount` is every correction that is not a pure replenishment; null never reaches a
+    // correction, and reads the same.
     for (const correctionEffect of ['ledger_amount', null] as const) {
       const html = renderWithQueries(<LedgerRow entry={{ ...ledger, correctionEffect }} />);
       expect(byTestId(html, 'ledger-correction-effect')?.text).toBe(
@@ -47,7 +47,7 @@ describe('member correction history', () => {
       expect(html).not.toContain(copy.reconciliationCorrectionReplenishHint);
     }
   });
-  it('shows the member-facing reason the correction was given, and no reason for a legacy row', () => {
+  it('shows the member-facing reason the correction was given, and no reason when the entry has none', () => {
     const reason = renderWithQueries(
       <LedgerRow entry={{ ...ledger, memo: memberCorrection.userReason }} />,
     );

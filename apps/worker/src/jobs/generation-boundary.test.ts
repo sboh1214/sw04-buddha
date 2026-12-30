@@ -11,6 +11,8 @@ const allowedImports = new Map([
   [
     '@buddha/db',
     [
+      'claimClaudeRetry',
+      'claudeCallsStopped',
       'clockTimestamp',
       'enqueueAdminAlert',
       'enqueueGenerationFailure',
@@ -23,7 +25,9 @@ const allowedImports = new Map([
       'lockArticleApprovals',
       'lockSemanticSettlement',
       'planIssueDraft',
+      'readArticleReceipt',
       'reserveIssueDraft',
+      'settleClaudeOutage',
       'finishIssueDraft',
       'draftSlotAvailable',
       'readAutoGenerationCategories',
@@ -36,7 +40,10 @@ const allowedImports = new Map([
       'CATEGORY_SLUG_MAX',
       'CATEGORY_SLUG_PATTERN',
       'CLAUDE_GENERATION_SETTINGS',
+      'DRAFT_FALLBACK_SOURCES_MAX',
       'INT4_MAX',
+      'MARKET_TITLE_MAX',
+      'TAG_NAME_MAX',
       'reviewedGenerationText',
       'hasGenerationPhone',
       'hasGenerationCredential',
@@ -48,12 +55,12 @@ const allowedImports = new Map([
       'issueDraftOutputSchema',
       'RELEASE_SETTINGS',
       'SEMANTIC_WARNINGS',
-      'semanticWarningSchema',
       'SPORTS_CATEGORY_SLUG',
     ],
   ],
-  ['drizzle-orm', ['and', 'eq', 'gte', 'lt', 'sql']],
+  ['drizzle-orm', ['and', 'desc', 'eq', 'gte', 'lt', 'sql']],
   ['@buddha/shared/public-http', ['publicUrl']],
+  ['node:crypto', ['randomUUID']],
 ]);
 
 const sourceName = (path: string) => path.replace(/^\.\//, '').replace(/\.js$/, '.ts');
@@ -128,10 +135,11 @@ function forbiddenMemberAccess(node: ts.Node): boolean {
   } else if (ts.isElementAccessExpression(node)) {
     key = node.argumentExpression;
     if (!ts.isStringLiteralLike(key)) {
-      // The only variable keys here select daily/monthly figures. A handle
-      // can have any name, so reader[key] cannot be cleared by spelling alone.
+      // The only variable keys here select daily/monthly figures and the limits of a kind.
+      // A handle can have any name, so reader[key] cannot be cleared by spelling alone.
       return (
-        !ts.isNumericLiteral(key) && !['total![period]', 'budget[period]'].includes(node.getText())
+        !ts.isNumericLiteral(key) &&
+        !['total![period]', 'budget[period]', 'CLAUDE_LIMITS[task.kind]'].includes(node.getText())
       );
     }
   } else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
@@ -229,7 +237,10 @@ function forbiddenHelperUse(node: ts.Identifier): boolean {
     case 'planIssueDraft':
     case 'reserveIssueDraft':
     case 'draftSlotAvailable':
-    case 'finishIssueDraft': {
+    case 'finishIssueDraft':
+    case 'readArticleReceipt':
+    case 'claudeCallsStopped':
+    case 'claimClaudeRetry': {
       const allowed = {
         loadSeriesPlanInput: ['tx', 'input.runId', 'input.trigger'],
         recordSeriesPlanInputs: ['tx', 'input.runId', 'weekly.approvalIds'],
@@ -238,6 +249,10 @@ function forbiddenHelperUse(node: ts.Identifier): boolean {
         reserveIssueDraft: ['tx', 'input.runId', 'plan'],
         draftSlotAvailable: ['tx', 'budget.at', 'options.fake'],
         finishIssueDraft: ['tx', 'runId', 'candidate'],
+        // An article's own latest run, and whether the provider answers. No content.
+        readArticleReceipt: ['tx', 'task.itemId'],
+        claudeCallsStopped: ['tx', 'budget.at', 'options.fake', 'options.behind?.()'],
+        claimClaudeRetry: ['tx', 'budget.at', 'options.fake'],
       }[node.text];
       return (
         node.getSourceFile().fileName !== sourceName(entryPoint) ||
@@ -257,9 +272,22 @@ function forbiddenHelperUse(node: ts.Identifier): boolean {
         call.arguments.length !== 3 ||
         call.arguments[0]?.getText() !== 'tx' ||
         call.arguments[1]?.getText() !== 'task.approvalIds' ||
-        call.arguments[2]?.getText() !== 'input.runId' ||
+        call.arguments[2]?.getText() !== 'task.itemId' ||
         !ts.isAwaitExpression(call.parent) ||
         ts.findAncestor(call, ts.isFunctionDeclaration)?.name?.text !== 'admit'
+      );
+    // Only how the call ended. It answers whether an outage is open.
+    case 'settleClaudeOutage':
+      return (
+        node.getSourceFile().fileName !== sourceName(entryPoint) ||
+        !ts.isCallExpression(call) ||
+        call.expression !== node ||
+        call.arguments[0]?.getText() !== 'tx' ||
+        !call.arguments[1] ||
+        !ts.isObjectLiteralExpression(call.arguments[1]) ||
+        call.arguments[1].properties.map((field) => field.name?.getText()).join(',') !==
+          'fake,startedAt,finishedAt,failure,scheduled' ||
+        ts.findAncestor(call, ts.isFunctionDeclaration)?.name?.text !== 'run'
       );
     // The failure helper reads only the run and its issue urgency and
     // returns no receipt, recipient, content or other data to generation.
@@ -434,13 +462,7 @@ describe('generation authority (#433)', () => {
     inspect(file);
     expect(calls).toEqual([
       ['runClaudeGeneration', 'db', 'input', 'options'],
-      [
-        'runArticleClassification',
-        'db',
-        "{ runId, kind: 'classification', trigger: 'scheduled' }",
-        'options',
-        'task',
-      ],
+      ['runArticleClassification', 'db', 'input', 'options', 'task'],
       [
         'runIssueDraft',
         'db',
@@ -523,10 +545,14 @@ describe('generation authority (#433)', () => {
     'async function run() { await loadSemanticInput(tx, input.runId) }',
     'async function run() { await lockSemanticSettlement(tx, id) }',
     'async function run() { lockSemanticSettlement(tx, runId) }',
-    'await lockArticleApprovals(tx, task.approvalIds, input.runId)',
-    'async function admit() { await lockArticleApprovals(tx, input.approvalIds, input.runId) }',
-    'async function admit() { await lockArticleApprovals(tx, task.approvalIds, task.runId) }',
-    'async function admit() { lockArticleApprovals(tx, task.approvalIds, input.runId) }',
+    'await lockArticleApprovals(tx, task.approvalIds, task.itemId)',
+    'async function admit() { await lockArticleApprovals(tx, input.approvalIds, task.itemId) }',
+    'async function admit() { await lockArticleApprovals(tx, task.approvalIds, input.runId) }',
+    'async function admit() { lockArticleApprovals(tx, task.approvalIds, task.itemId) }',
+    'async function admit() { await readArticleReceipt(tx, input.itemId) }',
+    'async function run() { await readArticleReceipt(tx, task.itemId) }',
+    'async function run() { await settleClaudeOutage(tx, call) }',
+    'async function run() { await settleClaudeOutage(tx, { fake, startedAt, finishedAt, failure, scheduled, title }) }',
     'const dailyUsd = operationalSetting; const monthlyUsd = other; const values = await getReleaseSettings(tx, RELEASE_SETTINGS, [dailyUsd, monthlyUsd])',
     'const send = enqueueAdminAlert; await send(tx, alert)',
     "await enqueueAdminAlert(tx, { type: 'ledger_failure' })",

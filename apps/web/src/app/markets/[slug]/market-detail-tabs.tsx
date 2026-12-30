@@ -6,9 +6,9 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { copy } from '@/copy';
 import {
   JUDGING_RECORD_ANCHOR,
-  REVEAL_JUDGING_RECORD,
   MARKET_DETAIL_TABS,
   ORDER_COLUMN_TOP,
+  REVEAL_FRAGMENT,
   type MarketDetailTab,
   detailTabForHash,
   detailTabPath,
@@ -33,13 +33,12 @@ export function MarketDetailTabs({ panels }: { panels: Record<MarketDetailTab, R
   );
 
   useEffect(() => {
-    const showRecord = () => select({ tab: 'timeline', anchor: JUDGING_RECORD_ANCHOR });
     function follow(event?: HashChangeEvent) {
       const { hash, pathname } = window.location;
       // A history traversal between pages can fire hashchange as well.
       if (event?.oldURL && new URL(event.oldURL).pathname !== pathname) return;
       const tab = detailTabForHash(hash);
-      if (hash === `#${JUDGING_RECORD_ANCHOR}`) showRecord();
+      if (hash === `#${JUDGING_RECORD_ANCHOR}`) select({ tab, anchor: JUDGING_RECORD_ANCHOR });
       else if (tab !== 'rules' || hash === '#rules') select({ tab, anchor: triggerId(tab) });
       else select({ tab: 'rules' });
     }
@@ -47,11 +46,12 @@ export function MarketDetailTabs({ panels }: { panels: Record<MarketDetailTab, R
       drawnPages.add(bfcacheId);
       follow();
     }
+    const reveal = () => follow();
     window.addEventListener('hashchange', follow);
-    window.addEventListener(REVEAL_JUDGING_RECORD, showRecord);
+    window.addEventListener(REVEAL_FRAGMENT, reveal);
     return () => {
       window.removeEventListener('hashchange', follow);
-      window.removeEventListener(REVEAL_JUDGING_RECORD, showRecord);
+      window.removeEventListener(REVEAL_FRAGMENT, reveal);
     };
   }, [bfcacheId]);
 

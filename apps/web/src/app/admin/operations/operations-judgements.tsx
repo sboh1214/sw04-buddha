@@ -8,9 +8,10 @@ import { useAdminOperationsJudgements } from '@/hooks/use-admin-operations';
 import { disputeHoldingText } from '@/lib/admin-disputes';
 import {
   ADMIN_DISPUTES_QUEUE_PATH,
-  ADMIN_JUDGEMENT_APPROVALS_PATH,
   ADMIN_OPERATIONS_LIST_TEXT,
+  MARKET_JUDGEMENT_ANCHOR,
   OPERATIONS_STAGE_LABEL,
+  adminMarketIssuePath,
   adminMarketPath,
   judgementRowLinks,
   noDelayRecordText,
@@ -19,6 +20,7 @@ import {
 import { type AdminAwaitingJudgementMarket } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { MARKET_STATUS_LABEL, MARKET_STATUS_PALETTE } from '@/lib/market-admin';
+import { JudgingBlockedBadge } from './judging-blocked-badge';
 import { OperationsQueue } from './operations-queue';
 
 const PREFIX = 'admin-operations-judgement';
@@ -31,8 +33,9 @@ const PREFIX = 'admin-operations-judgement';
  * and the 지연 기록 dialog are), its status and stage (판정 등록 전 · 판정 승인 대기 · 이의·정정 대기),
  * '판정 지연' when it reads so, the scheduled judgement, the current episode's 지연 사유 and 다음 검토
  * (갱신 대기 once that has passed, ADR-0106 결정 10-2), and on a 거래 마감 row the 장기 지연 기한 and
- * whether it was reached (145-17). Approval stays where it is (145-2): a waiting registration or
- * correction links to 판정 승인 대기, a holding dispute to 이의 접수. Reaching any of these times
+ * whether it was reached (145-17); '이해충돌로 판정 불가' marks a market the admin on screen may not
+ * judge (#143). Approval stays where it is (145-2): a waiting registration or correction links to
+ * the market's 판정 panel, a holding dispute to 이의 접수. Reaching any of these times
  * changes nothing (AC 3): the list only reads.
  */
 export function OperationsJudgements({ filter }: { filter: OperationsJudgementFilter }) {
@@ -74,7 +77,7 @@ function JudgementRow({ row }: { row: AdminAwaitingJudgementMarket }) {
       data-stage={row.stage}
       data-delayed={row.delayed ? 'true' : 'false'}
     >
-      <Table.Cell minW="48" wordBreak="break-word">
+      <Table.Cell minW="48" whiteSpace="normal" wordBreak="break-word">
         <Stack gap="1">
           <ChakraLink asChild fontWeight="semibold">
             <NextLink href={adminMarketPath(row.id)} data-testid={`${PREFIX}-link-${row.id}`}>
@@ -86,7 +89,7 @@ function JudgementRow({ row }: { row: AdminAwaitingJudgementMarket }) {
               {links.approvals && (
                 <ChakraLink asChild colorPalette="brand" color="colorPalette.fg">
                   <NextLink
-                    href={ADMIN_JUDGEMENT_APPROVALS_PATH}
+                    href={adminMarketIssuePath(row.id, MARKET_JUDGEMENT_ANCHOR)}
                     data-testid={`${PREFIX}-to-approvals-${row.id}`}
                   >
                     {copy.adminOperationsToApprovals}
@@ -131,6 +134,7 @@ function JudgementRow({ row }: { row: AdminAwaitingJudgementMarket }) {
                 {copy.adminOperationsDelayed}
               </Badge>
             )}
+            {row.conflicted && <JudgingBlockedBadge testId={`${PREFIX}-blocked-${row.id}`} />}
           </HStack>
           {row.status === 'provisional' && (
             <Text fontSize="sm" color="fg.muted" data-testid={`${PREFIX}-holds-${row.id}`}>
@@ -143,7 +147,7 @@ function JudgementRow({ row }: { row: AdminAwaitingJudgementMarket }) {
         </Stack>
       </Table.Cell>
       <Table.Cell whiteSpace="nowrap" data-testid={`${PREFIX}-scheduled-${row.id}`}>
-        {row.scheduledJudgementAt === null ? '—' : formatKst(row.scheduledJudgementAt)}
+        {formatKst(row.scheduledJudgementAt)}
       </Table.Cell>
       <Table.Cell minW="48" data-testid={`${PREFIX}-delay-${row.id}`}>
         {row.delay === null ? (

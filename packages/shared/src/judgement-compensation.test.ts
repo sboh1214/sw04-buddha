@@ -27,11 +27,7 @@ import {
   sameJudgementCompensationRecipients,
   type JudgementCompensationRecord,
 } from './judgement-compensation.js';
-import {
-  MARKET_JUDGEMENT_INCIDENT_APPROVAL_KIND,
-  MARKET_JUDGEMENT_INCIDENT_REFUSALS,
-  judgementIncidentDecisionRefusal,
-} from './market-judgement-incident.js';
+import { MARKET_JUDGEMENT_INCIDENT_APPROVAL_KIND } from './market-judgement-incident.js';
 import { MARKET_JUDGEMENT_APPROVAL_KIND } from './market-judgement.js';
 import { settlementPayoutPerContract } from './market-settlement.js';
 
@@ -310,20 +306,12 @@ describe('the compensation request and its decisions (#144, ADR-0166)', () => {
       market: { held: 'held' },
       compensation: { pending: 'pending', paid: 'paid' },
       recipients: { none: 'none', stale: 'stale', blocked: 'blocked' },
-      decider: { registrant: 'registrant' },
       requestId: { unknown: 'unknown' },
     });
     for (const [path, messages] of Object.entries(MARKET_JUDGEMENT_COMPENSATION_REFUSALS)) {
       const values = Object.values(messages);
       expect(new Set(values).size, path).toBe(values.length);
     }
-    // 144-4 on the approval is the incident's refusal, from the same shared function.
-    expect(MARKET_JUDGEMENT_COMPENSATION_REFUSALS.decider.registrant).toBe(
-      MARKET_JUDGEMENT_INCIDENT_REFUSALS.decider.registrant,
-    );
-    expect(judgementIncidentDecisionRefusal('admin-1', 'admin-1')).toBe(
-      MARKET_JUDGEMENT_COMPENSATION_REFUSALS.decider.registrant,
-    );
   });
 
   it('takes a request with the two reasons and a fresh conflict confirmation — no account, no amount (144-1, 144-12)', () => {

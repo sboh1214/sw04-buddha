@@ -6,19 +6,13 @@ import {
   type SignupAllowlistRefusal,
 } from '@buddha/shared';
 import { copy } from '@/copy';
-import {
-  isApiError,
-  isForAnotherAccount,
-  type SignupAllowlistClearRequest,
-  validationField,
-  validationMessage,
-} from './api';
+import { isApiError, isForAnotherAccount, validationField } from './api';
 
 /**
  * Pure helpers behind 가입 허용 목록 (`/admin/signup-allowlist`, #330, ADR-0174): reading the pasted
  * lines of an add (I1 — one bad line sends nothing, and says which), the reason and the typed
- * confirmation, what a refusal says, and who may do what with the clear that waits. The rules are
- * the server's (SignupAllowlistService); the screen states them and shows the refusal it gets.
+ * confirmation, and what a refusal says. The rules are the server's (SignupAllowlistService); the
+ * screen states them and shows the refusal it gets.
  */
 
 /** What the add form sends, or why it sends nothing. */
@@ -47,10 +41,30 @@ export function signupAllowlistPhoneError(phone: string): string | undefined {
   return phoneSchema.safeParse(phone).success ? undefined : copy.errSignupAllowlistPhone;
 }
 
+/** The clear's phrase as typed, and the revision of the list it confirms. */
+export interface ClearConfirmation {
+  phrase: string;
+  revision: string;
+}
+
+export const NO_CLEAR_CONFIRMATION: ClearConfirmation = { phrase: '', revision: '' };
+
+/**
+ * The phrase confirms the list on screen when its typing began (`revision`), and keeps that one
+ * whatever the list is refreshed to: the clear names it, and the server refuses another (`stale`).
+ */
+export function typedClearConfirmation(
+  held: ClearConfirmation,
+  phrase: string,
+  revision: string,
+): ClearConfirmation {
+  return { phrase, revision: held.phrase === '' ? revision : held.revision };
+}
+
 const REFUSAL_MESSAGE: Readonly<Record<SignupAllowlistRefusal, string>> = {
   last_entry: copy.errSignupAllowlistLastEntry,
   empty: copy.errSignupAllowlistEmpty,
-  clear_pending: copy.errSignupAllowlistClearPending,
+  stale: copy.errSignupAllowlistStale,
 };
 
 /**
@@ -60,26 +74,7 @@ const REFUSAL_MESSAGE: Readonly<Record<SignupAllowlistRefusal, string>> = {
 export type SignupAllowlistFailure =
   { field: 'reason' | 'phone' | 'phones' | 'confirmation'; message: string } | { message: string };
 
-/**
- * Which write was refused: an entry write (add, remove, the clear's request) or a decision on the
- * clear that waits (approve, reject, retract). NOT_FOUND means the number for a removal and the
- * request for a decision.
- */
-export type SignupAllowlistWrite = 'entries' | 'decision';
-
-/** The two-person rule's refusals (APPROVAL_NOT_ALLOWED), as the other approval screens say them. */
-const APPROVAL_MESSAGE: Readonly<Record<string, string>> = {
-  no_decider: copy.errSignupAllowlistNoDecider,
-  requester: copy.errApprovalRequester,
-  decided: copy.errApprovalDecided,
-  retracted: copy.errApprovalRetracted,
-  not_requester: copy.errApprovalNotRequester,
-};
-
-export function signupAllowlistFailure(
-  error: unknown,
-  write: SignupAllowlistWrite,
-): SignupAllowlistFailure {
+export function signupAllowlistFailure(error: unknown): SignupAllowlistFailure {
   if (isApiError(error, 'VALIDATION_ERROR')) {
     const field = validationField(error);
     if (field === 'reason') return { field, message: copy.errSignupAllowlistReason };
@@ -92,39 +87,9 @@ export function signupAllowlistFailure(
     const details = signupAllowlistNotAllowedDetailsSchema.safeParse(error.details);
     return { message: details.success ? REFUSAL_MESSAGE[details.data.reason] : copy.errUnknown };
   }
-  if (isApiError(error, 'NOT_FOUND')) {
-    return {
-      message:
-        write === 'decision'
-          ? copy.errSignupAllowlistClearNotFound
-          : copy.errSignupAllowlistNotFound,
-    };
-  }
-  if (isApiError(error, 'APPROVAL_NOT_ALLOWED')) {
-    const reason = validationMessage(error);
-    return {
-      message:
-        reason !== undefined && Object.hasOwn(APPROVAL_MESSAGE, reason)
-          ? APPROVAL_MESSAGE[reason]!
-          : copy.errUnknown,
-    };
-  }
+  if (isApiError(error, 'NOT_FOUND')) return { message: copy.errSignupAllowlistNotFound };
   if (isApiError(error, 'UNAUTHENTICATED')) return { message: copy.errUnauthenticated };
   if (isForAnotherAccount(error)) return { message: copy.sessionChanged };
   if (isApiError(error, 'FORBIDDEN')) return { message: copy.adminOnly };
   return { message: copy.errUnknown };
-}
-
-/**
- * What the admin on screen may do with the clear that waits (330-2): its requester may retract it
- * and decides nothing of it; any other admin approves or rejects it. Nothing while the admin on
- * screen is unknown (`GET /me` has not answered).
- */
-export function clearRequestActions(
-  request: Pick<SignupAllowlistClearRequest, 'requestedBy'>,
-  operatorId: string | undefined,
-): { own: boolean; canDecide: boolean; canRetract: boolean } {
-  if (operatorId === undefined) return { own: false, canDecide: false, canRetract: false };
-  const own = request.requestedBy.id === operatorId;
-  return { own, canDecide: !own, canRetract: own };
 }

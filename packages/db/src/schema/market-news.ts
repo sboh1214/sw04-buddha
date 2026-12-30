@@ -13,11 +13,11 @@ import { markets } from './markets.js';
  * first (82-4). News is never the market's official source (ADR-0061 #60-19): the rules' sources
  * are `market_sources`, and nothing of the link review or the judgement reads this table.
  *
- * - One admin adds, edits and deletes, with no reason and no second admin (82-6), and only while
- *   the market is scheduled, open or paused and before its close (82-7) — checked under
- *   `lockMarket` against the database clock by the one reader and writer, @buddha/db
- *   `market-news.ts`, which the API's news service calls. No order, tick, judgement, pause,
- *   settlement or notification code reads it (AC 6).
+ * - An admin adds, edits and deletes, with no reason asked (82-6), and only while the market is
+ *   scheduled, open or paused and before its close (82-7) — checked under `lockMarket` against the
+ *   database clock by the one reader and writer, @buddha/db `market-news.ts`, which the API's news
+ *   service calls. No order, tick, judgement, pause, settlement or notification code reads it (AC
+ *   6).
  * - A delete removes the row (82-6 "삭제하면 목록에서 없어진다"), so buddha_app keeps every
  *   privilege on it, as on `market_links`. Who added, edited or deleted an item, when, and the
  *   deleted or replaced values are the `market_news_*` rows of `admin_actions`, written in the same
@@ -29,8 +29,7 @@ import { markets } from './markets.js';
  *   visible, NFC, and for the title no D21/D22 word (82-10, @buddha/shared market-news.ts).
  *
  * Both FKs are RESTRICT like every other reference to a market or an admin (markets and accounts
- * are never deleted). No drizzle relation names this table (relations.ts): a `with: { news }` on a
- * market would be a read path the AC 6 scan cannot see.
+ * are never deleted).
  */
 export const marketNews = pgTable(
   'market_news',

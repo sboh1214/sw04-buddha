@@ -58,7 +58,7 @@ export class AdminMarketOpeningsController {
             budgetCoin: v.budgetCoin,
           })
           .from(m)
-          .leftJoin(v, and(eq(v.marketId, m.id), eq(v.version, m.currentLiquidityVersion)))
+          .innerJoin(v, and(eq(v.marketId, m.id), eq(v.version, m.currentLiquidityVersion)))
           .where(eq(m.status, 'scheduled'))
           .orderBy(asc(m.scheduledOpenAt), asc(m.id));
         if (!rows.length) return { asOf, markets: [] };
@@ -80,7 +80,8 @@ export class AdminMarketOpeningsController {
           markets: rows.map(({ market, budgetCoin }, i) => ({
             id: market.id,
             title: market.title,
-            scheduledOpenAt: market.scheduledOpenAt?.toISOString() ?? null,
+            // `markets_approved_terms_check`: a SCHEDULED market has one.
+            scheduledOpenAt: market.scheduledOpenAt!.toISOString(),
             closeAt: market.closeAt.toISOString(),
             openReadiness: readiness[i]!,
             budget: budgetFor(budgetCoin),

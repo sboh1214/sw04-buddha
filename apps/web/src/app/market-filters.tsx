@@ -5,7 +5,7 @@ import { type WatchlistSort } from '@buddha/shared';
 import type { Route } from 'next';
 import { useRouter } from 'next/navigation';
 import { copy } from '@/copy';
-import { useCategories } from '@/hooks/use-markets';
+import { useCategories } from '@/hooks/use-categories';
 import { type Category } from '@/lib/api';
 import { groupCategories } from '@/lib/category-tree';
 import {
@@ -25,11 +25,10 @@ import { SubcategoryChips } from './subcategory-sidebar';
  * The home screen's headline bar (PLAN 11.3, ADR-0041 Kalshi's category page): the `h2` that
  * names what the grid shows on the left, and on the right the 관심 시장 toggle and the 정렬 select
  * as pill controls (ADR-0065). There is no status control: the home lists open markets only and
- * the other statuses are the search screen's (ADR-0061 decision 1, item 13). The search box and
- * the top-level category tabs that used to live here are the header's now (nav.tsx: the search
- * field in row 1, the categories in row 2), and the leaves of the chosen category are the
- * sidebar's (subcategory-sidebar.tsx) — on a phone, the chip row this component draws under the
- * headline.
+ * the other statuses are the search screen's (ADR-0061 decision 1, item 13). The search box and the
+ * top-level category tabs are the header's (nav.tsx: the search field in row 1, the categories in
+ * row 2), and the leaves of the chosen category are the sidebar's (subcategory-sidebar.tsx) — on a
+ * phone, the chip row this component draws under the headline.
  *
  * Every control writes to the URL and reads its value back out of the `filters` prop the server
  * normalised — never out of local state. That is the whole design: the query string is the single

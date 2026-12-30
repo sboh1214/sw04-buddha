@@ -1,8 +1,8 @@
 import { QueryClient, QueryObserver, type QueryKey } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import type { AdminMarketMaker, MarketMakerControlWrite } from '@/lib/api';
-import { marketMaker } from '@/test/market-maker';
-import { makerControlApproved, makerControlRequest } from '@/test/market-maker-control';
+import { idleOperation, marketMaker } from '@/test/market-maker';
+import { makerExecution } from '@/test/market-maker-control';
 import {
   adminMarketMakerKey,
   consoleGenerationKey,
@@ -11,14 +11,9 @@ import {
 import { adminMarketKey } from './use-admin-markets';
 import { makerMetricsKey, makerMetricsListKey, makerOverviewKey } from './use-market-maker-metrics';
 import { treasuryBalanceKey } from './use-treasury';
-import {
-  CONTROL_KEY,
-  applyControlWrite,
-  controlDetailKey,
-  currentMaker,
-} from './use-market-maker-controls';
+import { CONTROL_KEY, applyControlWrite, currentMaker } from './use-market-maker-controls';
 const fresh: MarketMakerControlWrite = {
-  request: makerControlApproved,
+  execution: makerExecution,
   marketMaker: {
     ...marketMaker,
     runtime: {
@@ -30,7 +25,7 @@ const fresh: MarketMakerControlWrite = {
     },
   },
 };
-type Action = NonNullable<MarketMakerControlWrite['request']['execution']>['action'];
+type Action = MarketMakerControlWrite['execution']['action'];
 const derivedKeys = (operator = 'admin-b'): readonly QueryKey[] => [
   makerMetricsKey(operator, marketMaker.marketId),
   makerOverviewKey(operator),
@@ -40,10 +35,7 @@ const derivedKeys = (operator = 'admin-b'): readonly QueryKey[] => [
 ];
 const executed = (action: Action): MarketMakerControlWrite => ({
   ...fresh,
-  request: {
-    ...fresh.request,
-    execution: { ...fresh.request.execution!, action },
-  },
+  execution: { ...makerExecution, action },
 });
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -106,17 +98,16 @@ describe('committed maker control cache', () => {
     }
   });
 
-  it('applies the trial snapshot without inventing a request, invalidating only this operator’s metrics', async () => {
+  it('applies the trial snapshot, invalidating only this operator’s metrics', async () => {
     const client = new QueryClient();
     try {
       const operator = 'admin-b';
       const snapshot: AdminMarketMaker = {
         ...fresh.marketMaker,
         operation: {
+          ...idleOperation,
           state: 'trial',
-          trialRequired: false,
-          fault: null,
-          trial: { limitQty: 5, filledQty: 0, liveQty: 0, remainingQty: 5 },
+          trial: { limitQty: 5, filledQty: 0, liveQty: 0, remainingQty: 5, observation: null },
         },
       };
       const key = adminMarketMakerKey(snapshot.marketId);
@@ -213,29 +204,6 @@ describe('committed maker control cache', () => {
       client.clear();
     }
   });
-  it.each(['pending', 'rejected', 'retracted', 'approved'] as const)(
-    'does not refetch economic snapshots for a %s response without execution',
-    async (status) => {
-      const client = new QueryClient();
-      try {
-        client.setQueryData(['me'], { id: 'admin-b' });
-        // A late pending answer may retain an approved cached row; it is still not a new execution.
-        client.setQueryData(
-          controlDetailKey('admin-b', marketMaker.marketId, fresh.request.id),
-          fresh,
-        );
-        for (const key of derivedKeys()) client.setQueryData(key, { cached: true });
-        await applyControlWrite(client, 'admin-b', {
-          ...fresh,
-          request: { ...fresh.request, status, execution: null },
-        });
-        for (const key of derivedKeys())
-          expect(client.getQueryState(key)?.isInvalidated).toBe(false);
-      } finally {
-        client.clear();
-      }
-    },
-  );
   it('does not invalidate either operator or shared economic caches after an account switch', async () => {
     const client = new QueryClient();
     try {
@@ -249,20 +217,13 @@ describe('committed maker control cache', () => {
       client.clear();
     }
   });
-  it('retains committed terminal status and the runtime snapshot through a late pending response and GET failure', async () => {
+  it('retains the committed runtime snapshot through a late older response and GET failure', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     try {
       client.setQueryData(['me'], { id: 'admin-b' });
       client.setQueryData(adminMarketMakerKey(marketMaker.marketId), marketMaker);
-      const pending = [...CONTROL_KEY, 'admin-b', marketMaker.marketId, 'list', false];
-      const all = [...CONTROL_KEY, 'admin-b', marketMaker.marketId, 'list', true];
-      for (const key of [pending, all])
-        client.setQueryData(key, {
-          pages: [{ items: [makerControlRequest], nextCursor: null }],
-          pageParams: [undefined],
-        });
       await applyControlWrite(client, 'admin-b', fresh);
-      await applyControlWrite(client, 'admin-b', { request: makerControlRequest, marketMaker });
+      await applyControlWrite(client, 'admin-b', { ...fresh, marketMaker });
       await expect(
         client.fetchQuery({
           queryKey: adminMarketMakerKey(marketMaker.marketId),
@@ -272,18 +233,6 @@ describe('committed maker control cache', () => {
       expect(client.getQueryData(adminMarketMakerKey(marketMaker.marketId))).toEqual(
         fresh.marketMaker,
       );
-      expect(
-        client.getQueryData<MarketMakerControlWrite>(
-          controlDetailKey('admin-b', marketMaker.marketId, makerControlRequest.id),
-        )?.request.status,
-      ).toBe('approved');
-      expect(
-        client.getQueryData<{ pages: { items: unknown[] }[] }>(pending)?.pages[0]?.items,
-      ).toEqual([]);
-      expect(
-        client.getQueryData<{ pages: { items: { status: string }[] }[] }>(all)?.pages[0]?.items[0]
-          ?.status,
-      ).toBe('approved');
     } finally {
       client.clear();
     }
@@ -310,12 +259,12 @@ describe('committed maker control cache', () => {
     const client = new QueryClient();
     const stopped: AdminMarketMaker = {
       ...fresh.marketMaker,
-      operation: { state: 'manual_stop', fault: null, trialRequired: false },
+      operation: { ...idleOperation, state: 'manual_stop' },
       operationAsOf: '2026-11-11T00:01:00.010Z',
     };
     const held: AdminMarketMaker = {
       ...stopped,
-      operation: { state: 'fault', fault: 'ledger_hold', trialRequired: true },
+      operation: { ...idleOperation, state: 'fault', fault: 'ledger_hold', trialRequired: true },
       operationAsOf: '2026-11-11T00:01:00.011Z',
     };
     try {

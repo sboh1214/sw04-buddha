@@ -3,23 +3,23 @@
 import { Box, Card, Heading, Link as ChakraLink, Stack, Text } from '@chakra-ui/react';
 import { copy } from '@/copy';
 import { useMarket } from '@/hooks/use-markets';
-import { type Market } from '@/lib/api';
+import { type Market, type PreviewTerms } from '@/lib/api';
 import { backgroundLinksShown, backgroundText } from '@/lib/market-detail';
 
 /**
  * 배경 (N02 §4 질문·배경·규칙…, #122): the market's `description`, which the public DTO has always
  * carried and no screen drew. Plain text on a `pre-wrap` block exactly like 규칙 (rules-section.tsx):
  * no markdown renderer exists in this repo, and one for a paragraph would be a dependency plus an
- * HTML-injection surface. Under it, since #401 (ADR-0222; N07 §4.1 '배경 | … 근거 링크 포함'), its
- * 근거 링크: each address as its own text, opening in a new tab with no referrer, no opener and no
- * follow (`rel`), as 규칙's sources do; only an http(s) one is drawn (`backgroundLinksShown`). A
- * market with neither a description nor a link has no 배경 section at all (`backgroundText`); one
- * without links shows no list.
+ * HTML-injection surface. Under it, its 근거 링크 (#401, ADR-0222; N07 §4.1 '배경 | … 근거 링크 포함'): each
+ * address as its own text, opening in a new tab with no referrer, no opener and no follow (`rel`),
+ * as 규칙's sources do; only an http(s) one is drawn (`backgroundLinksShown`). A market with neither
+ * a description nor a link has no 배경 section at all (`backgroundText`); one without links shows no
+ * list.
  *
- * Live for the reason `LiveRulesSection` is: the description changes while a market is open — by
- * an approved supplement since #80 (ADR-0101) — and the rest of the screen follows the
- * `['market', id]` row. The server's row is the fallback,
- * and this renders inside the page's `HydrationBoundary`, so the text is in the server's HTML.
+ * Live for the reason `LiveRulesSection` is: the description changes while a market is open — by an
+ * approved supplement (#80, ADR-0101) — and the rest of the screen follows the `['market', id]`
+ * row. The server's row is the fallback, and this renders inside the page's `HydrationBoundary`, so
+ * the text is in the server's HTML.
  */
 export function LiveBackgroundSection({ fallback }: { fallback: Market }) {
   const market = useMarket(fallback.id).data ?? fallback;
@@ -39,7 +39,7 @@ export function BackgroundSection({
   testId,
   headingAs = 'h2',
 }: {
-  market: Pick<Market, 'description' | 'backgroundLinks'>;
+  market: Pick<PreviewTerms, 'description'> & Pick<Market, 'backgroundLinks'>;
   testId: string;
   headingAs?: 'h2' | 'h3' | 'h4';
 }) {

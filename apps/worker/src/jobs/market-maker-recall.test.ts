@@ -132,7 +132,7 @@ describe.skipIf(!hasTestDb())('automatic terminal recall (#181)', () => {
     });
   });
 
-  it('records hold waiting without asset changes, rotates the scan, and proceeds only after actual two-admin recovery', async () => {
+  it('records hold waiting without asset changes, rotates the scan, and proceeds only after an actual recovery', async () => {
     const m = await terminal();
     const funds = (await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId: m.id }))!;
     await damageActualCoinForTest(funds.id, -1n);
@@ -151,24 +151,22 @@ describe.skipIf(!hasTestDb())('automatic terminal recall (#181)', () => {
     expect(await recalls()).toEqual([]);
     const other = await createMarket(t.db, { status: 'cancelled' });
     expect(await selectPendingMarketMakerRecallIds(t.db, 1)).toEqual([other.id]);
-    const a = (await createUser(t.db, { role: 'admin' })).user.id;
-    const b = (await createUser(t.db, { role: 'admin' })).user.id;
+    const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     const hold = failed.hold!;
     const approval = await createApprovalRequest(t.db, {
       kind: 'reconciliation_recovery',
       targetType: 'reconciliation_hold',
       targetId: hold.id,
       payload: { holdId: hold.id, failureResultId: String(hold.failureResultId) },
-      requestedBy: a,
-      decision: { status: 'approved', by: b },
+      requestedBy: adminId,
+      decision: { status: 'approved', by: adminId },
     });
     await t.db.transaction((tx) =>
       recoverReconciliationHold(tx, {
         holdId: hold.id,
         failureResultId: hold.failureResultId,
         approvalId: approval.id,
-        requestedBy: a,
-        approverId: b,
+        approverId: adminId,
       }),
     );
     expect(await recallPendingMarketMakers(t.db, logger)).toMatchObject({

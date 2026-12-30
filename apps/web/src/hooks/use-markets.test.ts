@@ -19,7 +19,7 @@ import {
   MARKETS_KEY,
   MARKET_KEY,
   type MarketFilters,
-  type MarketSearch,
+  type SearchFilters,
   dehydratePublic,
   holdingMarketsKey,
   homeMarketsKey,
@@ -130,25 +130,28 @@ const otherCard: MarketSummary = { ...card, id: OTHER_ID, slug: 'other' };
 const detail: Market = {
   ...summary,
   lastPrice24hAgo: null,
-  description: null,
+  description: '배경',
+  backgroundLinks: [],
+  yesExplanation: '',
+  noExplanation: '',
+  judgementAsOf: '',
+  disputeWindowMinutes: null,
   yesCondition: '한국은행 발표 기준.',
   noCondition: '',
-  eventDeadline: null,
+  eventDeadline: '2026-11-30T00:00:00.000Z',
   primarySource: null,
   fallbackSources: [],
   fallbackCondition: '',
-  longDelayDays: null,
+  longDelayDays: 14,
   delayHandling: '',
-  // #22's times: none, as on a market opened before them.
-  scheduledOpenAt: null,
+  scheduledOpenAt: '2026-10-01T00:00:00.000Z',
   scheduledAnnouncementAt: null,
-  scheduledJudgementAt: null,
-  judgementTimeZone: null,
+  scheduledJudgementAt: '2026-12-01T00:00:00.000Z',
+  judgementTimeZone: 'Asia/Seoul',
   resolvedAt: null,
   settledAt: null,
   tags: [],
-  // No rule version (#80): not opened yet, or opened before #80 (D4).
-  ruleVersion: null,
+  ruleVersion: 1,
   judgingRecord: {
     versions: [],
     pauses: [],
@@ -269,8 +272,8 @@ describe('the request each list sends', () => {
   /** Spies on `api.GET` with an empty last page, and answers the query of every call. */
   function sentQueries() {
     // `as never`: the spy's type is the generated client's answer for every GET path at once
-    // (since #46 an image route among them), which no one answer satisfies; the call is checked
-    // by what it sent, below.
+    // (an image route among them), which no one answer satisfies; the call is checked by what it
+    // sent, below.
     const spy = vi.spyOn(api, 'GET').mockResolvedValue({
       data: { data: [], meta: { nextCursor: null } },
       response: new Response(null, { status: 200 }),
@@ -471,7 +474,13 @@ describe('compact public home sections (#456)', () => {
         type: 'market:book',
         marketId: ID,
         ts: tick().ts,
-        snapshot: { marketId: ID, marketRejectReason: null, contracts },
+        snapshot: {
+          marketId: ID,
+          readStartedAt: '2026-09-07T00:01:00.000Z',
+          asOf: '2026-09-07T00:01:00.000Z',
+          marketRejectReason: null,
+          contracts,
+        },
       },
       [MARKETS_KEY],
       recheck,
@@ -947,7 +956,7 @@ describe('a status event that arrives during an unseeded first fetch', () => {
 });
 
 describe('the search screen’s results (#15, ADR-0066)', () => {
-  const search: MarketSearch = { ...DEFAULT_SEARCH_FILTERS, q: '금리', status: 'closed' };
+  const search: SearchFilters = { ...DEFAULT_SEARCH_FILTERS, q: '금리', status: 'closed' };
 
   it('keys a search on its own entry, asks with no cursor first and holds no previous search', () => {
     const options = marketSearchInfiniteQueryOptions(search);
@@ -986,7 +995,7 @@ describe('the home’s 개장 예정 section (ADR-0210)', () => {
     ...card,
     status: 'scheduled',
     openAt: null,
-    scheduledOpenAt: null,
+    scheduledOpenAt: '2026-10-01T00:00:00.000Z',
     lastPrice: null,
     lastFillAt: null,
     statusEventId: '1',
@@ -1081,16 +1090,16 @@ describe('the home’s 개장 예정 section (ADR-0210)', () => {
     }
   });
 
-  it('leaves a seed market sent back to a draft as it was, for the next read to drop', () => {
-    // ADR-0210: the worker withdraws a seed's 개장 예정 market at its close and publishes `draft`,
-    // which no member sees — so no card is relabelled 초안; the list's next read leaves it out.
+  it('leaves a market sent back to a draft as it was, for the next read to drop', () => {
+    // An admin's 되돌리기 of a 개장 예정 market publishes `draft`, which no member sees — so no card is
+    // relabelled 초안; the list's next read leaves it out.
     const queryClient = getQueryClient();
     const key = scheduledMarketsKey({});
     try {
       queryClient.setQueryData<MarketPages>(key, pagesOf([scheduledCard]));
-      const withdrawn = statusEvent({ status: 'draft', statusEventId: '2' });
+      const reverted = statusEvent({ status: 'draft', statusEventId: '2' });
       queryClient.setQueriesData<MarketPages>({ queryKey: MARKETS_KEY }, (held) =>
-        applyToPages(held, (row) => applyStatus(row, withdrawn)),
+        applyToPages(held, (row) => applyStatus(row, reverted)),
       );
       expect(queryClient.getQueryData<MarketPages>(key)?.pages[0]?.items[0]?.status).toBe(
         'scheduled',
@@ -1758,7 +1767,7 @@ describe('MY’s holdings read their markets 50 to a request (#300, ADR-0147)', 
     client.clear();
   });
 
-  it('starts a new set of held markets from the cached chunks’ rows, and still reads it (codex)', async () => {
+  it('starts a new set of held markets from the cached chunks’ rows, and still reads it', async () => {
     const client = getQueryClient();
     forgetHoldingReads();
     // [A, B] was read, and A has since ticked; B is sold out, so the set is [A] — a new key.
@@ -1790,7 +1799,7 @@ describe('MY’s holdings read their markets 50 to a request (#300, ADR-0147)', 
     client.clear();
   });
 
-  it('owes nothing after a first read that fails: no read past the retry policy (codex)', async () => {
+  it('owes nothing after a first read that fails: no read past the retry policy', async () => {
     const client = getQueryClient();
     const key = holdingMarketsKey([OTHER_ID, THIRD_ID]);
     let fail: (error: Error) => void = () => undefined;
@@ -1818,7 +1827,7 @@ describe('MY’s holdings read their markets 50 to a request (#300, ADR-0147)', 
     client.clear();
   });
 
-  it('seeds a tie from the chunk answered last, whatever order the cache holds them in (codex)', () => {
+  it('seeds a tie from the chunk answered last, whatever order the cache holds them in', () => {
     const client = getQueryClient();
     forgetHoldingReads();
     // [A, B] was read after a dispute's decision (the same status key, new flags); [A, C], an
@@ -1854,7 +1863,7 @@ describe('MY’s holdings read their markets 50 to a request (#300, ADR-0147)', 
     client.clear();
   });
 
-  it('never counts a cancelled read as the chunk’s answer (codex)', async () => {
+  it('never counts a cancelled read as the chunk’s answer', async () => {
     forgetHoldingReads();
     vi.spyOn(api, 'GET').mockResolvedValue({
       data: { data: [card], meta: { nextCursor: null } },

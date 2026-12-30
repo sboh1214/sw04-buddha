@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   classificationFillIdSchema,
   classificationRevisionSchema,
-  requestFillClassificationBodySchema,
-  decideFillClassificationBodySchema,
+  classifyFillBodySchema,
   fillClassificationPayloadSchema,
 } from './fill-classification.js';
 import { marketStatsEventSchema } from './market-stats.js';
@@ -12,15 +11,13 @@ const body = {
   expectedAccountId: 'operator',
   action: 'mark',
   baseRevision: '0',
-  reason: '독립 확인한 체결 근거',
+  reason: '확인한 체결 근거',
 };
 describe('fixed fill classification contracts', () => {
   it('accepts explicit fixed revisions and trims the private reason', () => {
-    expect(requestFillClassificationBodySchema.parse({ ...body, reason: '  근거  ' }).reason).toBe(
-      '근거',
-    );
+    expect(classifyFillBodySchema.parse({ ...body, reason: '  근거  ' }).reason).toBe('근거');
     expect(
-      requestFillClassificationBodySchema.safeParse({
+      classifyFillBodySchema.safeParse({
         ...body,
         action: 'clear',
         baseRevision: '9223372036854775806',
@@ -38,20 +35,12 @@ describe('fixed fill classification contracts', () => {
     expect(classificationFillIdSchema.safeParse(value).success).toBe(false);
   });
   it('cannot broaden a fixed fill into a filter, silently change action, or omit the account/reason', () => {
-    expect(requestFillClassificationBodySchema.safeParse({ ...body, marketId: 'x' }).success).toBe(
-      false,
-    );
-    expect(requestFillClassificationBodySchema.safeParse({ ...body, action: 'all' }).success).toBe(
-      false,
-    );
+    expect(classifyFillBodySchema.safeParse({ ...body, marketId: 'x' }).success).toBe(false);
+    expect(classifyFillBodySchema.safeParse({ ...body, action: 'all' }).success).toBe(false);
     expect(
-      requestFillClassificationBodySchema.safeParse({ ...body, expectedAccountId: undefined })
-        .success,
+      classifyFillBodySchema.safeParse({ ...body, expectedAccountId: undefined }).success,
     ).toBe(false);
-    expect(
-      decideFillClassificationBodySchema.safeParse({ expectedAccountId: 'operator', reason: ' ' })
-        .success,
-    ).toBe(false);
+    expect(classifyFillBodySchema.safeParse({ ...body, reason: ' ' }).success).toBe(false);
     expect(
       fillClassificationPayloadSchema.safeParse({
         fillId: '1',

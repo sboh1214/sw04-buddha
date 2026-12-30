@@ -31,8 +31,6 @@ export async function issueBlocksOpening(tx: Tx, marketId: string) {
       title: markets.title,
       yesCondition: markets.yesCondition,
       eventDeadline: markets.eventDeadline,
-      visibility: markets.visibility,
-      groupId: markets.groupId,
     })
     .from(markets)
     .leftJoin(issueDraftRuns, eq(markets.id, issueDraftRuns.marketId))
@@ -46,9 +44,7 @@ export async function issueBlocksOpening(tx: Tx, marketId: string) {
   if (!question.issueId) {
     // Only the reverse case (live generated question, manual opening)
     // belongs here. Leave comparisons between manual questions to review.
-    return (
-      question.visibility === 'public' && !question.groupId && duplicatesOpenDraft(tx, question)
-    );
+    return duplicatesOpenDraft(tx, question);
   }
   return (await reviewGeneratedQuestion(tx, question.issueId, question)) !== null;
 }

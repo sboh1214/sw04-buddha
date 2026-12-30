@@ -72,7 +72,7 @@ it.each(
     [{ ...idea, activate: true }],
   ].map((rows) => [rows] as const),
 )('refuses invalid suggestion set %# while retaining usage', async (rows) => {
-  const send = prepare();
+  const { send } = prepare();
   const result = await send({
     fake: false,
     apiKey: 'stub',
@@ -132,6 +132,13 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
       await setReleaseSetting(t.db, { adminId: admin, key, value, status: 'approved' });
     }
   }
+  const turnOff = () =>
+    setReleaseSetting(t.db, {
+      adminId: admin,
+      key: keys.enabled.key,
+      value: false,
+      status: 'approved',
+    });
   async function manual() {
     const [plan] = await t.db
       .insert(plans)
@@ -160,6 +167,7 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
             { title: '마지막 날', start: 13, end: 15 },
           ].map(({ title, start, end }) => ({
             title,
+            respondFrom: at(start),
             startsAt: at(start),
             endsAt: at(end),
             updatedBy: admin,
@@ -177,13 +185,23 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
   }
 
   it('keeps the 14 day local schedule when generation is disabled and ignores cancelled or inactive rows', async () => {
+    await turnOff();
     const [event] = await calendar();
     const rule: SeriesRule = {
-      title: '통계 발표',
+      title: '{start} 통계 발표',
+      description: '매달 나오는 통계다.',
+      backgroundLinks: ['https://example.org/schedule'],
+      yesExplanation: '늘었다.',
+      noExplanation: '늘지 않았다.',
       yesCondition: '증가',
       noCondition: '유지',
       primarySource: { name: '통계', url: 'https://example.org/rate' },
-      tags: ['통계'],
+      fallbackSources: [],
+      fallbackCondition: '',
+      judgementAsOf: '처음 나온 값을 따른다.',
+      longDelayDays: 7,
+      delayHandling: '늦어지면 7일간 기다린다.',
+      tags: ['통계', '경제'],
     };
     const [source] = await t.db
       .insert(schema.allowedSources)
@@ -192,7 +210,6 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
         domain: 'example.org',
         categoryId,
         kind: 'official',
-        method: 'rss',
         expectedIntervalMinutes: 60,
         enabled: false,
       })
@@ -272,7 +289,7 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
     expect(await t.db.select().from(rounds)).toEqual([]);
     expect(await t.db.select().from(schema.markets)).toEqual([]);
   });
-  it('rejects a forged run, mismatched trigger, expired slot and a non-Monday timer', async () => {
+  it('rejects a forged run, mismatched trigger, expired slot and a timer off the hour', async () => {
     await configure();
     const input = await manual();
     for (const data of [
@@ -281,9 +298,8 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
     ] as const) {
       expect((await runClaudeGeneration(t.db, data, fake)).status).toBe('invalid_input');
     }
-    await runWeeklyPlan(t.db, at(-14), fake);
-    await runWeeklyPlan(t.db, at(7), fake);
-    await expect(runWeeklyPlan(t.db, at(1), fake)).rejects.toThrow();
+    for (const days of [-14, -7, 7]) await runWeeklyPlan(t.db, at(days), fake);
+    await expect(runWeeklyPlan(t.db, at(1 / 24), fake)).rejects.toThrow();
     expect(await t.db.select().from(plans)).toHaveLength(1);
     expect(await t.db.select().from(ideas)).toEqual([]);
   });
@@ -305,12 +321,7 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
         pending = runClaudeGeneration(t.db, input, { fake: false, apiKey: 'stub' });
         await waitForLockWaiter(t.db.$client, 'weekly request waits for ' + lock);
         if (lock === 'theme') {
-          await setReleaseSetting(t.db, {
-            adminId: admin,
-            key: keys.enabled.key,
-            value: false,
-            status: 'approved',
-          });
+          await turnOff();
         }
       });
       expect((await pending).status).toBe(lock === 'theme' ? 'disabled' : 'no_categories');
@@ -320,7 +331,7 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
   );
 
   it('holds manual suggestions to the selected eligible category and daily budget', async () => {
-    await configure(1);
+    await configure(0.1);
     const input = await manual();
     expect((await runClaudeGeneration(t.db, input, fake)).status).toBe('budget_blocked');
     await t.db
@@ -355,6 +366,114 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
       expect(await t.db.select().from(runs)).toMatchObject([{ reservedUsdE7: 0n }]);
     },
   );
+  describe('while Claude gives no answers', () => {
+    const live = { fake: false, apiKey: 'stub' };
+    const { claudeOutages } = schema;
+    /** An outage of the last two hours whose next try is due in that many minutes. */
+    async function outage(minutes: number) {
+      const since = new Date(Date.now() - 2 * 3_600_000);
+      const [row] = await t.db
+        .insert(claudeOutages)
+        .values({
+          fake: false,
+          cause: 'auth',
+          startedAt: since,
+          failedAt: since,
+          waitMinutes: 60,
+          retryAt: new Date(Date.now() + minutes * 60_000),
+        })
+        .returning();
+      return row!;
+    }
+    const refuse = () => vi.mocked(fetch).mockResolvedValueOnce(new Response('', { status: 401 }));
+
+    it('keeps the plan of a week that began in an outage for a later morning', async () => {
+      await configure();
+      await outage(30);
+      await runWeeklyPlan(t.db, monday, live);
+      expect(fetch).not.toHaveBeenCalled();
+      await runWeeklyPlan(t.db, at(1), live);
+      expect(fetch).not.toHaveBeenCalled();
+      const [plan] = await t.db.select().from(plans);
+      expect(plan).toMatchObject({ scheduledAt: monday });
+      // No receipt: the plan still waits for its one call.
+      expect(await t.db.select().from(runs)).toEqual([]);
+
+      await t.db.update(claudeOutages).set({ endedAt: new Date() });
+      const date = koreanDateAt(at(13));
+      vi.mocked(fetch).mockResolvedValue(
+        response({ ideas: [{ ...idea, categoryId, targetStart: date, targetEnd: date }] }),
+      );
+      for (const day of [2, 3]) await runWeeklyPlan(t.db, at(day), live);
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(await t.db.select().from(plans)).toEqual([plan]);
+      expect(await t.db.select().from(runs)).toMatchObject([
+        { id: plan!.id, trigger: 'scheduled', status: 'succeeded' },
+      ]);
+      expect(await t.db.select().from(ideas)).toMatchObject([{ planId: plan!.id }]);
+    });
+
+    it('never sends the plan of an earlier week, however late its retry arrives', async () => {
+      await configure();
+      const [plan] = await t.db
+        .insert(plans)
+        .values({
+          scheduledAt: at(-7),
+          until: at(7),
+          schedule: { calendar: [], occurrences: [] },
+        })
+        .returning();
+      // Last Sunday's job, kept in the queue until this week's plan was due.
+      await runWeeklyPlan(t.db, at(-1), live);
+      expect(await t.db.select().from(runs)).toEqual([]);
+      // Admission checks it again, since the hour may pass while it waits for a lock.
+      const late = { runId: plan!.id, kind: 'weekly', trigger: 'scheduled' } as const;
+      expect((await runClaudeGeneration(t.db, late, live)).status).toBe('invalid_input');
+      expect(fetch).not.toHaveBeenCalled();
+      await runWeeklyPlan(t.db, monday, fake);
+      expect(await t.db.select().from(ideas)).toHaveLength(1);
+    });
+
+    it('takes the next try of the outage and says when the week got no answer', async () => {
+      await configure();
+      const { id } = await outage(-1);
+      refuse();
+      await runWeeklyPlan(t.db, monday, live);
+      expect(await t.db.select().from(runs)).toMatchObject([
+        { status: 'provider_error', failure: 'auth' },
+      ]);
+      expect(await t.db.select().from(claudeOutages)).toMatchObject([
+        { id, waitMinutes: 120, endedAt: null },
+      ]);
+      // Unlike an article or a draft, this plan is not tried again.
+      const alerts = await t.db.select().from(schema.adminAlerts);
+      expect(alerts.filter((row) => row.type !== 'claude_unavailable')).toMatchObject([
+        { type: 'generation_failed', params: { kind: 'weekly', reason: 'provider_error' } },
+      ]);
+    });
+
+    it.each([30, -1])(
+      'sends what an admin asks for and leaves the next try, due in %i minutes, alone',
+      async (minutes) => {
+        await configure();
+        const open = await outage(minutes);
+        refuse();
+        expect((await runClaudeGeneration(t.db, await manual(), live)).status).toBe(
+          'provider_error',
+        );
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(await t.db.select().from(claudeOutages)).toEqual([open]);
+      },
+    );
+  });
+
+  it('writes no plan on another day of the week', async () => {
+    await configure();
+    await runWeeklyPlan(t.db, at(1), fake);
+    expect(await t.db.select().from(plans)).toEqual([]);
+    expect(await t.db.select().from(runs)).toEqual([]);
+  });
+
   it.each(['scheduled', 'manual'] as const)(
     'projects only exact approved inputs for %s and records invalid billed output',
     async (trigger) => {

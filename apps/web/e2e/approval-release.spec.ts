@@ -2,23 +2,20 @@ import type { APIRequestContext, Page, Request } from '@playwright/test';
 import { copy } from '../src/copy';
 import { formatKst } from '../src/lib/datetime';
 import type { AdminMarket } from '../src/lib/api';
-import { test as roleTest } from './admin-role-fixture';
 import {
   REVIEW_CHECKLIST,
   TEST_MARKET_LIQUIDITY,
   accountIdOf,
   adminAccount,
-  approveAsReviewer,
+  approveReview,
   createDraftMarket,
   dataOf,
   expect,
-  freshEmail,
   kstLocalOf,
   meOf,
-  secondAdminAccount,
+  otherAdminAccount,
   sendBackToDraft,
   signIn,
-  signUp,
   submitForReview,
   test,
   workerProbeDisabled,
@@ -69,13 +66,13 @@ function logTypes(page: Page): Promise<(string | null)[]> {
     .evaluateAll((entries) => entries.map((entry) => entry.getAttribute('data-type')));
 }
 
-/** A market made by `admin`, its scheduled open an hour ahead, approved by the other admin. */
+/** A market `admin` made and approved, its scheduled open an hour ahead. */
 async function approvedMarket(admin: APIRequestContext) {
   const market = await createDraftMarket(admin, {
     times: { scheduledOpenAt: minuteIso(Date.now() + HOUR_MS) },
   });
   await submitForReview(admin, market.id);
-  const approved = await approveAsReviewer(admin, market.id);
+  const approved = await approveReview(admin, market.id);
   expect(approved.status).toBe('scheduled');
   return { market, approved };
 }
@@ -224,7 +221,8 @@ test.describe('승인 해제와 공개 방식 (#404)', () => {
 
   test('승인된 개장 예정 시장의 예정 개장 시각을 사유와 함께 바꾸면 승인이 유지되고, 담당 관리자를 사유와 함께 바꿔도 그대로다', async ({
     admin,
-    secondAdmin,
+    // The 담당 관리자 the market is handed over to.
+    otherAdmin,
     page,
   }) => {
     const { market, approved } = await approvedMarket(admin);
@@ -246,7 +244,7 @@ test.describe('승인 해제와 공개 방식 (#404)', () => {
       // --- the 담당 관리자 with a reason, by its own route (#401): still approved.
       const changed = await admin.post(`/api/v1/admin/markets/${market.id}/assigned-admin`, {
         data: {
-          assignedAdminId: (await meOf(secondAdmin)).id,
+          assignedAdminId: (await meOf(otherAdmin)).id,
           reason: `담당 교대 ${market.tag}`,
           expectedAccountId: await accountIdOf(admin),
         },
@@ -280,7 +278,7 @@ test.describe('승인 해제와 공개 방식 (#404)', () => {
     const immediate = await createDraftMarket(admin, { times: { scheduledOpenAt: null } });
     const scheduled = await createDraftMarket(admin, { times: { scheduledOpenAt: null } });
     try {
-      // A draft with no scheduled open is submitted: no missing item since #404 (M15-D11).
+      // A draft with no scheduled open is submitted: no missing item (#404, M15-D11).
       await submitForReview(admin, immediate.id);
       await submitForReview(admin, scheduled.id);
       await signIn(page, adminAccount.email, adminAccount.password);
@@ -351,45 +349,6 @@ test.describe('승인 해제와 공개 방식 (#404)', () => {
   });
 });
 
-/** Only this scenario needs the third role. Hold the shared role lock through teardown. */
-const threeAdmins = roleTest.extend<{ thirdAdmin: Page }>({
-  thirdAdmin: async ({ admin, secondAdmin, browser, baseURL }, provide) => {
-    test.skip(workerProbeDisabled(), 'WORKER_HEALTH_PORT=0: no worker probe to wait on');
-    const admins = '/api/v1/admin/admins';
-    const expectedAccountId = await accountIdOf(admin);
-    const seeds = [expectedAccountId, await accountIdOf(secondAdmin)].sort();
-    const ids = async () =>
-      (await dataOf<{ id: string }[]>(await admin.get(admins))).map(({ id }) => id).sort();
-    expect(await ids()).toEqual(seeds);
-    const extra = await browser.newPage({ baseURL });
-    try {
-      await signUp(extra, freshEmail());
-      const userId = await accountIdOf(extra.request);
-      try {
-        await dataOf(
-          await admin.post(admins, {
-            data: { userId, expectedAccountId, reason: '동시 승인을 확인할 임시 관리자' },
-          }),
-        );
-        expect(await ids()).toEqual([...seeds, userId].sort());
-        await provide(extra);
-      } finally {
-        // Even if the grant response was lost, revoke only this fixture's account.
-        if ((await ids()).includes(userId)) {
-          await dataOf(
-            await admin.post(`${admins}/${userId}/revoke`, {
-              data: { expectedAccountId, reason: '동시 승인 시험 종료' },
-            }),
-          );
-        }
-        expect(await ids()).toEqual(seeds);
-      }
-    } finally {
-      await extra.close();
-    }
-  },
-});
-
 async function immediateConfirmation(page: Page, id: string, yesCondition: string, reason: string) {
   await page.goto(`/admin/markets/reviews/${id}`);
   await expect(page.getByTestId('market-review-preview-core-yes')).toHaveText(yesCondition);
@@ -415,82 +374,92 @@ async function openedOnce(page: Page, admin: APIRequestContext, id: string, yesC
   return opened;
 }
 
-threeAdmins(
-  '관리자 세 명 중 두 명이 동시에 승인해도 한 명의 승인만 기록되고 한 번만 개장한다 @acM15-2',
-  async ({ admin, page, thirdAdmin }) => {
-    threeAdmins.slow();
-    await signIn(page, secondAdminAccount.email, secondAdminAccount.password);
-    const market = await createDraftMarket(admin, { times: { scheduledOpenAt: null } });
-    try {
-      const submitted = await submitForReview(admin, market.id);
-      const requestId = submitted.review.pending!.requestId;
-      const version = submitted.review.contentVersion.version;
-      const reviewers = await Promise.all(
-        [page, thirdAdmin].map(async (reviewer, index) => {
-          const reason = `검토자 ${index + 1}이 즉시 공개를 승인합니다 ${market.tag}`;
-          const confirm = await immediateConfirmation(
-            reviewer,
-            market.id,
-            market.yesCondition,
-            reason,
-          );
-          return { reviewer, confirm, reason, id: await accountIdOf(reviewer.request) };
-        }),
-      );
-      expect(new Set([await accountIdOf(admin), ...reviewers.map(({ id }) => id)]).size).toBe(3);
-
-      // Both forms must already have issued their POST before either reaches the real API.
-      const release = Promise.withResolvers<boolean>();
-      const pending = reviewers.map(async ({ reviewer, confirm, reason, id }) => {
-        await reviewer.route(
-          `**/api/v1/admin/markets/${market.id}/approve`,
-          async (route) => {
-            if (await release.promise) await route.continue();
-            else await route.abort();
-          },
-          { times: 1 },
-        );
-        const sent = nextWrite(reviewer, market.id, 'approve');
-        await confirm.click();
-        const request = await sent;
-        expect(request.postDataJSON()).toMatchObject({
-          expectedAccountId: id,
-          requestId,
-          version,
+test('두 관리자가 동시에 승인해도 한 명의 승인만 기록되고 한 번만 개장한다 @acM15-2', async ({
+  admin,
+  // Two people approve the same market at the same time.
+  otherAdmin,
+  browser,
+  page,
+}) => {
+  test.skip(workerProbeDisabled(), 'WORKER_HEALTH_PORT=0: no worker probe to wait on');
+  test.slow();
+  const otherContext = await browser.newContext();
+  const market = await createDraftMarket(admin, { times: { scheduledOpenAt: null } });
+  try {
+    const otherPage = await otherContext.newPage();
+    await signIn(page, adminAccount.email, adminAccount.password);
+    await signIn(otherPage, otherAdminAccount.email, otherAdminAccount.password);
+    const submitted = await submitForReview(admin, market.id);
+    const requestId = submitted.review.pending!.requestId;
+    const version = submitted.review.contentVersion.version;
+    const reviewers = await Promise.all(
+      [page, otherPage].map(async (reviewer, index) => {
+        const reason = `검토자 ${index + 1}이 즉시 공개를 승인합니다 ${market.tag}`;
+        const confirm = await immediateConfirmation(
+          reviewer,
+          market.id,
+          market.yesCondition,
           reason,
-          openTiming: 'immediate',
-        });
-        return request;
+        );
+        return { reviewer, confirm, reason, id: await accountIdOf(reviewer.request) };
+      }),
+    );
+    expect(reviewers.map(({ id }) => id)).toEqual([
+      await accountIdOf(admin),
+      await accountIdOf(otherAdmin),
+    ]);
+
+    // Both forms must already have issued their POST before either reaches the real API.
+    const release = Promise.withResolvers<boolean>();
+    const pending = reviewers.map(async ({ reviewer, confirm, reason, id }) => {
+      await reviewer.route(
+        `**/api/v1/admin/markets/${market.id}/approve`,
+        async (route) => {
+          if (await release.promise) await route.continue();
+          else await route.abort();
+        },
+        { times: 1 },
+      );
+      const sent = nextWrite(reviewer, market.id, 'approve');
+      await confirm.click();
+      const request = await sent;
+      expect(request.postDataJSON()).toMatchObject({
+        expectedAccountId: id,
+        requestId,
+        version,
+        reason,
+        openTiming: 'immediate',
       });
-      const writes = await Promise.all(pending).catch((error: unknown) => {
-        release.resolve(false);
-        throw error;
-      });
-      release.resolve(true);
-      const responses = await Promise.all(writes.map((request) => request.response()));
-      expect(responses.map((response) => response?.status()).sort()).toEqual([200, 400]);
-      const refused = responses.find((response) => response?.status() === 400)!;
-      expect(await refused.json()).toMatchObject({
-        error: { code: 'VALIDATION_ERROR', details: [{ path: ['status'] }] },
-      });
-      const winner = reviewers[responses.findIndex((response) => response?.ok())]!;
-      const opened = await openedOnce(winner.reviewer, admin, market.id, market.yesCondition);
-      expect(opened.review.pending).toBeNull();
-      expect(opened.review.log.filter(({ type }) => type === 'approved')).toMatchObject([
-        { actor: { id: winner.id }, version, reason: winner.reason, openTiming: 'immediate' },
-      ]);
-      expect(opened.events.filter(({ type }) => type === 'approved')).toMatchObject([
-        { actorId: winner.id, payload: { approvalId: requestId, version } },
-      ]);
-    } finally {
-      await sendBackToDraft(admin, market.id);
-    }
-  },
-);
+      return request;
+    });
+    const writes = await Promise.all(pending).catch((error: unknown) => {
+      release.resolve(false);
+      throw error;
+    });
+    release.resolve(true);
+    const responses = await Promise.all(writes.map((request) => request.response()));
+    expect(responses.map((response) => response?.status()).sort()).toEqual([200, 400]);
+    const refused = responses.find((response) => response?.status() === 400)!;
+    expect(await refused.json()).toMatchObject({
+      error: { code: 'VALIDATION_ERROR', details: [{ path: ['status'] }] },
+    });
+    const winner = reviewers[responses.findIndex((response) => response?.ok())]!;
+    const opened = await openedOnce(winner.reviewer, admin, market.id, market.yesCondition);
+    expect(opened.review.pending).toBeNull();
+    expect(opened.review.log.filter(({ type }) => type === 'approved')).toMatchObject([
+      { actor: { id: winner.id }, version, reason: winner.reason, openTiming: 'immediate' },
+    ]);
+    expect(opened.events.filter(({ type }) => type === 'approved')).toMatchObject([
+      { actorId: winner.id, payload: { approvalId: requestId, version } },
+    ]);
+  } finally {
+    await sendBackToDraft(admin, market.id);
+    await otherContext.close();
+  }
+});
 
 test('승인 뒤 YES 조건을 바꾸면 이전 버전은 공개할 수 없고 새 버전을 다시 승인해야 개장한다 @acM15-3', async ({
   admin,
-  secondAdmin,
   page,
 }) => {
   test.skip(workerProbeDisabled(), 'WORKER_HEALTH_PORT=0: no worker probe to wait on');
@@ -520,14 +489,15 @@ test('승인 뒤 YES 조건을 바꾸면 이전 버전은 공개할 수 없고 �
     });
 
     // Name the current request so only the old content version can block immediate publication.
-    const stale = await secondAdmin.post(`${path}/approve`, {
+    const stale = await admin.post(`${path}/approve`, {
       data: {
         requestId,
         version,
         checklist: REVIEW_CHECKLIST,
         openTiming: 'immediate',
+        expectedScheduledOpenAt: edited.scheduledOpenAt,
         reason: '이전 검토 화면에서 승인합니다.',
-        expectedAccountId: await accountIdOf(secondAdmin),
+        expectedAccountId: await accountIdOf(admin),
       },
     });
     expect(stale.status()).toBe(400);
@@ -546,7 +516,7 @@ test('승인 뒤 YES 조건을 바꾸면 이전 버전은 공개할 수 없고 �
     expect(waiting.events.some(({ type }) => type === 'opened')).toBe(false);
     expect((await page.request.get(`/api/v1/markets/${market.slug}`)).status()).toBe(404);
 
-    // The author may independently approve the corrected rules (M15-Q7).
+    // The author approves the corrected rules (M15-Q7).
     await signIn(page, adminAccount.email, adminAccount.password);
     const reason = `바뀐 YES 조건을 확인했습니다 ${market.tag}`;
     const confirm = await immediateConfirmation(page, market.id, yesCondition, reason);
@@ -566,7 +536,7 @@ test('승인 뒤 YES 조건을 바꾸면 이전 버전은 공개할 수 없고 �
         sinceVersion: version,
         changedItems: ['yesCondition'],
       },
-      { actor: { id: await accountIdOf(secondAdmin) }, version },
+      { actor: { id: await accountIdOf(admin) }, version },
     ]);
   } finally {
     await sendBackToDraft(admin, market.id);

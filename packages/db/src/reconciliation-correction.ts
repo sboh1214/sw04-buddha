@@ -8,10 +8,8 @@ import { reassessMarketMakerLossBudget } from './market-maker-loss-budget.js';
 import { balances, reconciliationCorrections } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
-export type ReconciliationCorrectionRow = typeof reconciliationCorrections.$inferSelect;
 export class ReconciliationCorrectionError extends Error {
-  readonly code:
-    'not_found' | 'stale' | 'approval' | 'requester' | 'insufficient_treasury' | 'unsupported';
+  readonly code: 'not_found' | 'stale' | 'approval' | 'insufficient_treasury' | 'unsupported';
   constructor(code: ReconciliationCorrectionError['code']) {
     super(`Reconciliation correction: ${code}`);
     this.name = 'ReconciliationCorrectionError';
@@ -23,7 +21,7 @@ function rethrow(error: unknown): never {
   let cause: unknown = error;
   for (let depth = 0; depth < 5 && cause instanceof Error; depth++) {
     const code = cause.message.match(
-      /reconciliation_correction:(not_found|stale|approval|requester|insufficient_treasury|unsupported)/,
+      /reconciliation_correction:(not_found|stale|approval|insufficient_treasury|unsupported)/,
     )?.[1];
     if (code)
       throw new ReconciliationCorrectionError(code as ReconciliationCorrectionError['code']);

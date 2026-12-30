@@ -355,7 +355,7 @@ describe('a box going away', () => {
     // Another box of the post is not that one.
     expect(commentDraftLandedSince(edit, ACCOUNT, before)).toBe(false);
     expect(commentDraftLandedSince({ ...reply, parentId: parent }, ACCOUNT, before)).toBe(true);
-    // Nor is the same box of another account (Codex review on PR #220): the write was A's.
+    // Nor is the same box of another account: the write was A's.
     expect(commentDraftLandedSince(reply, OTHER, before)).toBe(false);
   });
 

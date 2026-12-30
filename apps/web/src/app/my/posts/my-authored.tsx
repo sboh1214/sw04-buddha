@@ -44,7 +44,7 @@ export function MyAuthored() {
  * label that names the list, `labelledBy`) — one body, so the preview cannot read differently from
  * the tab (ADR-0054).
  */
-export function MyPostsBody({
+function MyPostsBody({
   limit,
   labelledBy,
   testId = 'my-posts-list',
@@ -67,7 +67,7 @@ export function MyPostsBody({
 }
 
 /** The 댓글 tab's body, for the tab and for the summary's preview. */
-export function MyCommentsBody({
+function MyCommentsBody({
   limit,
   labelledBy,
   testId = 'my-comments-list',
@@ -138,12 +138,12 @@ function MyCommentItem({ comment }: { comment: MyComment }) {
 }
 
 /**
- * 내 글's preview on `/my` (ADR-0054 decision 2, the 준비 중 of #16 until now): the newest
- * `limit` posts and the newest `limit` comments, each under its tab's name — the way 거래·정산
- * 이력's preview shows its two lists — and the section's 전체 보기 to the tab. The names are labels,
- * not headings, so each card's title stays an `h4` under the section's `h3`; each label names its
- * list (`aria-labelledby`), so moving by lists a screen reader hears '댓글' with the 댓글 list, which
- * no heading would otherwise announce (ADR-0080 7-12).
+ * 내 글's preview on `/my` (ADR-0054 decision 2): the newest `limit` posts and the newest `limit`
+ * comments, each under its tab's name — the way 거래·정산 이력's preview shows its two lists — and the
+ * section's 전체 보기 to the tab. The names are labels, not headings, so each card's title stays an
+ * `h4` under the section's `h3`; each label names its list (`aria-labelledby`), so moving by lists a
+ * screen reader hears '댓글' with the 댓글 list, which no heading would otherwise announce (ADR-0080
+ * 7-12).
  */
 export function MyAuthoredPreview({ limit }: { limit: number }) {
   const postsLabel = useId();

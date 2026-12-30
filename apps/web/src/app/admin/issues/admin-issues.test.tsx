@@ -113,6 +113,7 @@ const detail: AdminIssueDetail = {
   },
   candidates: [candidate],
   requests: [complete],
+  failedDraft: null,
 };
 const decision = (action: IssueAction, current = true) =>
   renderWithQueries(
@@ -312,6 +313,32 @@ describe('urgent requests and issue details (#443)', () => {
     expect(urgentPollDelay([{ ...pending, status: 'queued' }])).toBe(3000);
     expect(urgentPollDelay([complete, { ...pending, status: 'failed' }])).toBe(false);
     expect(urgentPollDelay()).toBe(false);
+  });
+
+  it('offers one more attempt only after a failed draft, and says when one is waiting', () => {
+    expect(byTestId(drawDetail(), 'issue-failed-draft')).toBeUndefined();
+    const failed = {
+      runId: pending.id,
+      failedAt: '2026-12-01T10:00:00.000Z',
+      reason: 'provider_error' as const,
+      retryRequestedAt: null,
+    };
+    const html = drawDetail({ ...detail, failedDraft: failed });
+    const card = byTestId(html, 'issue-failed-draft')?.text;
+    expect(card).toContain(formatKst(failed.failedAt));
+    expect(card).toContain(copy.adminAlertsProviderError);
+    expect(card).toContain(copy.adminIssueDraftRetryHint);
+    expect(byTestId(html, 'issue-draft-retry')?.text).toBe('초안 다시 만들기');
+    const retryRequestedAt = '2026-12-01T11:00:00.000Z';
+    const waiting = drawDetail({
+      ...detail,
+      failedDraft: { ...failed, reason: 'invalid_response', retryRequestedAt },
+    });
+    expect(byTestId(waiting, 'issue-draft-retry')).toBeUndefined();
+    expect(byTestId(waiting, 'issue-failed-draft')?.text).toContain(formatKst(retryRequestedAt));
+    expect(byTestId(waiting, 'issue-failed-draft')?.text).toContain(
+      copy.adminAlertsInvalidResponse,
+    );
   });
 
   it('refreshes after a completion on the first replacement read, without waiting for a poll', () => {
@@ -595,6 +622,13 @@ describe('urgent requests and issue details (#443)', () => {
     expect(writes.POST).toHaveBeenCalledWith('/api/v1/admin/issues/{id}/dismiss', {
       params: { path: { id } },
       body: { ...body, marketId: candidate.id },
+    });
+    const retry = { expectedAccountId: me.id, runId: pending.id };
+    writes.POST.mockResolvedValueOnce({ response: new Response(null, { status: 204 }) });
+    await sendIssueRequest({ kind: 'retry', id, body: retry });
+    expect(writes.POST).toHaveBeenLastCalledWith('/api/v1/admin/issues/{id}/draft-retry', {
+      params: { path: { id } },
+      body: retry,
     });
   });
 

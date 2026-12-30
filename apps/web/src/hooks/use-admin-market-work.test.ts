@@ -6,10 +6,10 @@ import {
 } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type AdminMarket, api } from '@/lib/api';
+import { ADMIN_MARKET_KEY } from '@/lib/market-keys';
 import { getQueryClient } from '@/lib/query-client';
 import { ADMIN_OPERATIONS_KEY } from './use-admin-operations';
 import {
-  ADMIN_MARKET_KEY,
   adminMarketHeaderQueryOptions,
   adminMarketKey,
   adminMarketQueryOptions,

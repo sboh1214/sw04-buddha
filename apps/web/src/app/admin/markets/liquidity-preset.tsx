@@ -19,20 +19,28 @@ export function presetLabel({ name, version }: Pick<LiquidityPreset, 'name' | 'v
   return `${name} · ${copy.marketLiquidityVersion} ${version}`;
 }
 
+/** `labelled`: in a row already named 프리셋, so it says only the preset, in the row's own size. */
 export function PresetRecord({
   preset,
   testId,
   reason,
+  labelled = false,
 }: {
-  preset: LiquidityPresetPin | undefined;
+  preset: LiquidityPresetPin;
   testId: string;
   reason?: string;
+  labelled?: boolean;
 }) {
-  if (!preset) return null;
   return (
-    <Stack gap="1" fontSize="sm" overflowWrap="anywhere" data-testid={testId}>
+    <Stack
+      gap="1"
+      fontSize={labelled ? 'inherit' : 'sm'}
+      overflowWrap="anywhere"
+      data-testid={testId}
+    >
       <Text>
-        {copy.liquidityPreset} · {presetLabel(preset)}
+        {!labelled && `${copy.liquidityPreset} · `}
+        {presetLabel(preset)}
       </Text>
       {preset.deviated && (
         <>
@@ -108,7 +116,6 @@ export function PresetDefaultsRecovery({
 export function PresetSelector({
   selection,
   settings,
-  m15Rules,
   disabled,
   standardDisabled = false,
   testId,
@@ -116,7 +123,6 @@ export function PresetSelector({
 }: {
   selection: ReturnType<typeof usePresetSelection>;
   settings: MarketLiquiditySettings | null;
-  m15Rules: boolean;
   disabled: boolean;
   standardDisabled?: boolean;
   testId: string;
@@ -184,23 +190,21 @@ export function PresetSelector({
           >
             {copy.liquidityPresetApply}
           </Button>
-          {m15Rules && (
-            <Stack gap="1" data-testid={`${testId}-caps`}>
-              <Text>
-                {copy.marketLiquiditySupplyCaps} ·{' '}
-                {supplyCapsText(
-                  selected.settings.supplyCaps,
-                  settings?.quantity ??
-                    selected.settings.quantity ??
-                    selected.settings.supplyCaps?.increaseQty ??
-                    0,
-                )}
-              </Text>
-              <Text>
-                {copy.marketLiquidityTrialCap} · {trialCapText(selected.settings.trialCap)}
-              </Text>
-            </Stack>
-          )}
+          <Stack gap="1" data-testid={`${testId}-caps`}>
+            <Text>
+              {copy.marketLiquiditySupplyCaps} ·{' '}
+              {supplyCapsText(
+                selected.settings.supplyCaps,
+                settings?.quantity ??
+                  selected.settings.quantity ??
+                  selected.settings.supplyCaps?.increaseQty ??
+                  0,
+              )}
+            </Text>
+            <Text>
+              {copy.marketLiquidityTrialCap} · {trialCapText(selected.settings.trialCap)}
+            </Text>
+          </Stack>
           {differences.length > 0 && (
             <Text color="fg.warning" role="status" data-testid={`${testId}-warning`}>
               {copy.liquidityPresetChanged}{' '}

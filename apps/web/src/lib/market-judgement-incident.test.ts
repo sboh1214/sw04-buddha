@@ -14,7 +14,6 @@ import {
   incidentResultChoices,
   incidentReviewUnavailable,
   incidentUnregistrable,
-  paidRegistrantOf,
   showsJudgementIncidentPanel,
 } from './market-judgement-incident';
 
@@ -98,7 +97,6 @@ describe('the 판정 오류 사건 panel (#144, ADR-0165)', () => {
   it('says why a registration is not taken, in the order the server refuses', () => {
     expect(incidentUnregistrable(market('provisional'))).toBe('status');
     expect(incidentUnregistrable(market('cancelled'))).toBe('status');
-    expect(incidentUnregistrable(market('settled', {}, { judgementVersion: null }))).toBe('legacy');
     // 144-14: none after a confirmed one, even with none waiting.
     expect(incidentUnregistrable(market('settled', { confirmed }))).toBe('confirmed');
     expect(incidentUnregistrable(market('settled', { pending }))).toBe('pending');
@@ -107,34 +105,20 @@ describe('the 판정 오류 사건 panel (#144, ADR-0165)', () => {
     }
   });
 
-  it('names the paid version’s registrant from the current judgement (144-4)', () => {
-    expect(paidRegistrantOf(market('settled'))).toBe(PAID_REGISTRANT.id);
-    expect(
-      paidRegistrantOf({ judgement: { ...market('settled').judgement, current: null } }),
-    ).toBeNull();
-  });
-
-  it('offers 오류 확인 and 기각 to neither registrant, and 오류 확인 only once paid (144-4, 144-13)', () => {
+  it('offers 오류 확인 and 기각 to any admin, and 오류 확인 only once paid (144-13)', () => {
     const settled = market('settled', { pending });
     expect(incidentReviewUnavailable(settled, 'confirm', undefined)).toBe('operator');
-    // The incident's registrant: the approval engine's `requester` (#171).
-    expect(incidentReviewUnavailable(settled, 'confirm', INCIDENT_REGISTRANT.id)).toBe('own');
-    expect(incidentReviewUnavailable(settled, 'dismiss', INCIDENT_REGISTRANT.id)).toBe('own');
-    // The paid version's registrant: both decisions (144-4 '검토' = 오류 확인·기각).
-    expect(incidentReviewUnavailable(settled, 'confirm', PAID_REGISTRANT.id)).toBe('registrant');
-    expect(incidentReviewUnavailable(settled, 'dismiss', PAID_REGISTRANT.id)).toBe('registrant');
-    expect(incidentReviewUnavailable(settled, 'confirm', REVIEWER)).toBeNull();
-    expect(incidentReviewUnavailable(settled, 'dismiss', REVIEWER)).toBeNull();
+    // Its registrant and the paid version's included.
+    for (const admin of [INCIDENT_REGISTRANT.id, PAID_REGISTRANT.id, REVIEWER]) {
+      expect(incidentReviewUnavailable(settled, 'confirm', admin), admin).toBeNull();
+      expect(incidentReviewUnavailable(settled, 'dismiss', admin), admin).toBeNull();
+    }
     // 결과 확정·지급 중: 기각 yes, 오류 확인 waits for 지급 완료.
     for (const status of ['resolved', 'settling'] as const) {
       const unpaid = market(status, { pending });
       expect(incidentReviewUnavailable(unpaid, 'confirm', REVIEWER), status).toBe('status');
       expect(incidentReviewUnavailable(unpaid, 'dismiss', REVIEWER), status).toBeNull();
     }
-    // The paid registrant may register one (144-4 "사건 등록 … 할 수 있다"): the incident's own
-    // registrant is then the same admin, and `own` is what the panel says.
-    const self = market('settled', { pending: { ...pending, requestedBy: PAID_REGISTRANT } });
-    expect(incidentReviewUnavailable(self, 'confirm', PAID_REGISTRANT.id)).toBe('own');
   });
 
   it('offers every result but the paid one', () => {
@@ -262,10 +246,8 @@ describe('what a refused incident write says', () => {
     for (const [path, message, said] of [
       [['status'], 'not result confirmed', copy.errMarketJudgementIncidentStatus],
       [['status'], 'not settled', copy.errMarketJudgementIncidentNotSettled],
-      [['judgement'], 'legacy', copy.errMarketJudgementIncidentLegacy],
       [['incident'], 'confirmed', copy.errMarketJudgementIncidentConfirmed],
       [['incident'], 'pending', copy.errMarketJudgementIncidentPending],
-      [['decider'], 'registrant', copy.errMarketJudgementIncidentRegistrant],
       [['requestId'], 'unknown', copy.errMarketJudgementIncidentUnknown],
     ] as const) {
       expect(incidentFailure(refused([...path], message)), message).toEqual({
@@ -275,11 +257,9 @@ describe('what a refused incident write says', () => {
       });
     }
     for (const [reason, said] of [
-      ['requester', copy.errMarketJudgementIncidentRequester],
       ['decided', copy.errApprovalDecided],
       ['retracted', copy.errApprovalRetracted],
       ['not_requester', copy.errApprovalNotRequester],
-      ['no_decider', copy.errMarketJudgementIncidentNoDecider],
     ] as const) {
       expect(
         incidentFailure(

@@ -41,9 +41,8 @@ export function rateLimitScope(reflector: Reflector, context: ExecutionContext):
  * case — a developer's own stack, or a rewrite on the same host — and it is built in. The web
  * server on ANOTHER host is the same case with a routable address, and it is named:
  * `RATE_LIMIT_UNCOUNTED_PEERS` (config/env.ts) lists the peers that are proxies whose
- * forwarding is not trusted. The first shape of this knew only loopback, so a split web/API
- * deployment counted every visitor as the web host and the whole site shared one 100/min
- * window (PR #8 review). Direct clients — the Expo app (ADR-0017), anything dialling the API
+ * forwarding is not trusted. Without it a split web/API deployment would count every visitor as
+ * the web host, and the whole site would share one 100/min window. Direct clients — the Expo app (ADR-0017), anything dialling the API
  * origin over HTTP — always present a real address and are always counted; the Socket.IO
  * handshake is not, because engine.io takes it off the raw HTTP server before Fastify sees it
  * (ADR-0034, A-M6-3).

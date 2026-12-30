@@ -2,9 +2,9 @@ import { copy } from '@/copy';
 
 /**
  * KST at the edges, UTC on the wire — PLAN 7 ("시각은 ISO 8601 UTC. 클라이언트가 KST로 표시")
- * and PLAN 12's "마감 시각(KST 입력, UTC 저장)" for the market form M3 still has to build. That
- * is still every admin screen and the input below (ADR-0061 #60-8). A member screen reads times
- * in the member's own zone since ADR-0063 (`formatInTimeZone`, through `useFormatDateTime`).
+ * and PLAN 12's "마감 시각(KST 입력, UTC 저장)" for the market form. That is every admin screen and the
+ * input below (ADR-0061 #60-8). A member screen reads times in the member's own zone (ADR-0063;
+ * `formatInTimeZone`, through `useFormatDateTime`).
  *
  * The offset is written out rather than derived from a timezone database: Seoul has been a
  * fixed UTC+9 with no DST since 1988, so `+09:00` is exact for every date these controls can
@@ -252,6 +252,15 @@ function unitPair(
   return minor === 0 ? head : `${head} ${String(minor)}${minorUnit}`;
 }
 
+/** A length kept in minutes, in hours and minutes: `24시간`, `1시간 30분`, `45분`. */
+export function minutesText(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return [hours && `${hours}${copy.unitHour}`, remainder && `${remainder}${copy.unitMinute}`]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /**
  * The instant a ticking clock should report, given the ANCHOR it started from and how long the
  * browser has observed since. The 마감 countdown reads it, and an order panel's close gate must
@@ -259,14 +268,12 @@ function unitPair(
  *
  * THE HAZARD it closes: the two numbers being compared come from DIFFERENT MACHINES. `closeAt`
  * is the server's, and `Date.now()` is the visitor's — a browser whose clock is wrong is wrong
- * about the close by exactly its skew, in whichever direction the skew runs. The panel used to
- * take `Math.max(anchor, Date.now())`, which is not a repair: a browser running BEHIND is pinned
- * at the anchor and its clock never advances until the skew is spent, so it goes on offering
- * trades in a market that has closed; one running AHEAD wins the `Math.max` outright and draws
- * 마감 over a market that is still open, which is the worse half — the first costs a round trip
- * the server refuses, the second takes the trade away. A-M4-23
- * recorded the first and dismissed the second as "only at the instant the countdown reaches
- * zero", which measurement did not bear out: a 60s-fast browser reads 마감 a full minute early.
+ * about the close by exactly its skew, in whichever direction the skew runs. `Math.max(anchor,
+ * Date.now())` is not a repair: a browser running BEHIND is pinned at the anchor and its clock
+ * never advances until the skew is spent, so it goes on offering trades in a market that has
+ * closed; one running AHEAD wins the `Math.max` outright and draws 마감 over a market that is still
+ * open, which is the worse half — the first costs a round trip the server refuses, the second takes
+ * the trade away: a 60s-fast browser reads 마감 a full minute early.
  *
  * So the browser is asked only for a DURATION, which is the one thing its clock measures
  * correctly, and it is added to a server instant. `elapsedMs` must come from a MONOTONIC source
@@ -279,26 +286,26 @@ function unitPair(
  * anchor adopted LATE is read as the present; `rowAnchor` below is what keeps a late reader from
  * adopting one at all.
  *
- * `performance.now()` BARE was tried and is WRONG, and naming it is the point of this paragraph:
- * bare is the DOCUMENT's age, and a `next/link` navigation keeps the document. The grid links to
- * the detail that way (market-card.tsx), so a visitor who browsed for five minutes before
- * clicking a card landed on a detail reading five minutes AHEAD of the anchor — measured, a
- * market 30s from closing drew 마감. That is the fast-clock half of the
- * hazard above, reintroduced for every visitor whether or not their clock is wrong.
+ * `performance.now()` BARE is WRONG, and naming it is the point of this paragraph: bare is the
+ * DOCUMENT's age, and a `next/link` navigation keeps the document. The grid links to the detail
+ * that way (market-card.tsx), so a visitor who browsed for five minutes before clicking a card
+ * would land on a detail reading five minutes AHEAD of the anchor — measured, a market 30s from
+ * closing draws 마감. That is the fast-clock half of the hazard above, for every visitor whether or
+ * not their clock is wrong.
  *
  * What a per-instance origin leaves uncounted is the head of the visit: the anchor is stamped
  * before the response is serialized, transferred, parsed and hydrated, so the clock runs that far
  * BEHIND. That direction is the safe one — the server decides a close on its own clock
- * (A-M3-16) — where the old reading was wrong by the visitor's whole skew, minutes or hours, in
+ * (A-M3-16) — where a wall-clock reading is wrong by the visitor's whole skew, minutes or hours, in
  * the direction that takes the trade away.
  *
  * A suspend is the other residue, in the other direction: `performance.now()` may stop while wall
  * time passes, so a resumed tab reads behind. Advancing by `Math.max(monotonic, wallDelta)` would
- * close it and was REJECTED, because it re-opens the failure this exists to remove — on the very
- * machine this is for, the one whose clock is wrong, an NTP correction lands inside the wall
- * delta, and a measured 60s forward step then draws 마감 60s early on an open market. A resumed
- * tab is behind in every other way too and the server still refuses the late trade; a corrected
- * clock is not, and being shown 마감 on a live market takes the trade away with no recourse.
+ * close it and is REJECTED, because it re-opens the failure this exists to remove — on the very
+ * machine this is for, the one whose clock is wrong, an NTP correction lands inside the wall delta,
+ * and a measured 60s forward step then draws 마감 60s early on an open market. A resumed tab is
+ * behind in every other way too and the server still refuses the late trade; a corrected clock is
+ * not, and being shown 마감 on a live market takes the trade away with no recourse.
  *
  * With NO anchor the wall clock is all there is, and the caller gets it back unchanged: a card
  * on the home grid renders the badge with no `now` and is display-only.

@@ -14,10 +14,9 @@ export const metadata: Metadata = { title: `${copy.adminTitle} | ${copy.appName}
 /**
  * PLAN 12: everything under /admin is admin-only. The check runs on the server so a member
  * never receives the page at all; the API enforces the same rule on every call (AdminGuard).
- * M3 adds markets, payments and audit failures. 판정 and its settlement steps live on the market
- * detail (ADR-0046); M5's dispute list went with the dispute stage, and #175's 이의 접수 (ADR-0104)
- * is the members' 판정 이의, decided on the market detail's 판정 panel. The menu is N07 §9's five
- * areas and 기타 관리 (#395, ADR-0216): `AdminNav`, its entries in lib/admin-nav.ts.
+ * 판정 and its settlement steps live on the market detail (ADR-0046); 이의 접수 (ADR-0104) is the
+ * members' 판정 이의, decided on the market detail's 판정 panel. The menu is N07 §9's five areas and
+ * 기타 관리 (#395, ADR-0216): `AdminNav`, its entries in lib/admin-nav.ts.
  */
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   if (!(await getServerSession())) {

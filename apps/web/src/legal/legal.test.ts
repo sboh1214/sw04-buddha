@@ -5,13 +5,10 @@ import {
   CONSENT_DOCUMENTS,
   CONTRACT_TERMS,
   LEGAL_FIRST_EFFECTIVE_DATE,
-  LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
   LINK_REPEAT_WINDOW_SECONDS,
   NICKNAME_HOLD_DAYS,
   PAYMENT_REFUND_WINDOW_DAYS,
   POLICY_RETENTION_DAYS,
-  PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE,
-  PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE,
   RETENTION_PERIODS,
   type RetentionPeriod,
   WRITE_LIMIT_DAY_SECONDS,
@@ -50,13 +47,9 @@ import {
   GOOGLE_MAIL_PROCESSOR_ADDRESS,
   PRIVACY,
 } from './privacy';
-import { PRIVACY_2026_11_28 } from './privacy-2026-11-28';
-import { PRIVACY_2026_11_29 } from './privacy-2026-11-29';
-import { PRIVACY_2026_11_30 } from './privacy-2026-11-30';
 import { REFUND } from './refund';
 import { SERVICE_FACTS, SERVICE_FACT_LIST } from './service-facts';
 import { TERMS } from './terms';
-import { TERMS_2026_11_28 } from './terms-2026-11-28';
 import { UnknownTemplateKeyError, fillTemplate, templateKeys } from './template';
 import {
   LEGAL_DOCUMENT_KINDS,
@@ -146,8 +139,8 @@ describe('BUSINESS_INFO', () => {
     for (const key of OWNER_SUPPLIED_KEYS) expect(BUSINESS_INFO).toHaveProperty(key);
     expect(UNDECIDED).toBe('미정');
     // The six business facts (Q-PG-2, taken at #149 — owner answer 137-8), the customer centre's
-    // address and the privacy officer's title (133-5). The rest went with #137: no expiry (a
-    // sentence, #73-16), no paid section (D9), one address for the officer, a 시행일 per document.
+    // address and the privacy officer's title (133-5). Nothing else is open: no expiry (a sentence,
+    // #73-16), no paid section (D9), one address for the officer, a 시행일 per document.
     expect([...OWNER_SUPPLIED_KEYS].sort()).toEqual(
       [
         'companyName',
@@ -238,40 +231,38 @@ describe('effectiveDateText', () => {
     expect(effectiveDateText('2026-11-28')).toBe('2026년 11월 28일');
     expect(effectiveDateText('2027-01-05')).toBe('2027년 1월 5일');
     expect(() => effectiveDateText('미정')).toThrow();
-    expect(() => effectiveDateText('draft-2026-10-18')).toThrow();
+    expect(() => effectiveDateText('2027-1-5')).toThrow();
   });
 });
+
+/** A document's strings without its own 시행일: moving the launch day rewrites no word of it. */
+function undatedStrings(doc: LegalDocument): string[] {
+  return legalDocumentStrings(doc).map((string) =>
+    string.replaceAll(effectiveDateText(effectiveDateOf(doc)), '{시행일}'),
+  );
+}
 
 function fingerprint(strings: readonly string[]): string {
   return createHash('sha256').update(JSON.stringify(strings)).digest('hex').slice(0, 16);
 }
 
 /**
- * The words of every listed version, placeholders unfilled (owner answer 137-2c): a version that
- * took effect is never rewritten — not by an edit of its module, nor of a sentence, a constant or a
- * retention figure it reads (service-facts.ts, copy.ts, POLICY_RETENTION_DAYS …). An archived
- * version is a literal copy (versions.ts), so its pin never moves; add one here when a version is
- * archived. #137's three versions took effect on LEGAL_FIRST_EFFECTIVE_DATE: their pins never move,
- * and the next revision of each freezes it (the policy's is in privacy-2026-11-28.ts, the terms' in
- * terms-2026-11-28.ts). #339's (ADR-0181) took effect on 2026-11-29 and is frozen in
- * privacy-2026-11-29.ts, #137's mail service revision (ADR-0182) on 2026-11-30 and is frozen in
- * privacy-2026-11-30.ts, their pins unchanged. #357's revision (ADR-0200) of the terms and the
- * policy has not taken effect until its pull request is merged and deployed, and is re-pinned with
- * PINNED (consent-texts.test.ts) if its 시행일 (LEGAL_HIDE_REQUEST_EFFECTIVE_DATE), which its
- * 부칙 writes out, moves to the deploy day.
+ * The words of every listed version, placeholders unfilled and its own 시행일 left out (owner answer
+ * 137-2c): a version that took effect is never rewritten — not by an edit of its module, nor of a
+ * sentence, a constant or a retention figure it reads (service-facts.ts, copy.ts,
+ * POLICY_RETENTION_DAYS …). An archived version is a literal copy (versions.ts), so its pin never
+ * moves; add one here when a version is archived. Until the launch the first versions have not
+ * taken effect: a change of their words is re-pinned here and in PINNED (consent-texts.test.ts),
+ * and setting the launch day (LEGAL_FIRST_EFFECTIVE_DATE) moves no pin.
  */
 const VERSION_FINGERPRINTS: Readonly<Record<string, string>> = {
-  [`terms:${LEGAL_FIRST_EFFECTIVE_DATE}`]: '88d1d59a8646b5eb',
-  [`terms:${LEGAL_HIDE_REQUEST_EFFECTIVE_DATE}`]: '4165d9834c1c2b63',
-  [`privacy:${LEGAL_FIRST_EFFECTIVE_DATE}`]: '2eb446a4f4d62e91',
-  'privacy:2026-11-29': '037f491e1904d9a6',
-  [`privacy:${PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE}`]: 'c08c857ab33dccd2',
-  [`privacy:${LEGAL_HIDE_REQUEST_EFFECTIVE_DATE}`]: '8f09ebf1e76b8d77',
-  [`refund:${LEGAL_FIRST_EFFECTIVE_DATE}`]: '59a9c170d1ed38da',
+  [`terms:${LEGAL_FIRST_EFFECTIVE_DATE}`]: 'ba29a15109842416',
+  [`privacy:${LEGAL_FIRST_EFFECTIVE_DATE}`]: 'd3b5a44dcd3fed96',
+  [`refund:${LEGAL_FIRST_EFFECTIVE_DATE}`]: 'c28b27c9846737df',
 };
 
 describe('the versions of the three documents (owner answer 137-2c, #137)', () => {
-  it('lists each document oldest first, the module in force last, never the drafts', () => {
+  it('lists each document oldest first, the module in force last', () => {
     expect(currentLegalDocument('terms')).toBe(TERMS);
     expect(currentLegalDocument('privacy')).toBe(PRIVACY);
     expect(currentLegalDocument('refund')).toBe(REFUND);
@@ -283,40 +274,23 @@ describe('the versions of the three documents (owner answer 137-2c, #137)', () =
         expect(date, kind).toMatch(/^\d{4}-\d{2}-\d{2}$/);
         expect(legalDocumentOn(kind, date)?.effectiveDate, kind).toBe(date);
       }
-      // The drafts of 2026-10-18 never took effect (their 시행일 was 미정).
-      expect(legalDocumentOn(kind, 'draft-2026-10-18'), kind).toBeUndefined();
+      expect(legalDocumentOn(kind, '2000-01-01'), kind).toBeUndefined();
       expect(legalVersionParams(kind), kind).toEqual(dates.map((date) => ({ date })));
       expect(legalVersionPath(kind, dates.at(-1)!)).toBe(`/${kind}/${dates.at(-1)!}`);
     }
-    // #137's revision is the first that takes effect; #339's (ADR-0181) the policy's second,
-    // #137's mail service revision (ADR-0182) its third and #357's (ADR-0200) its fourth and the
-    // terms' second, each earlier one archived before it as a literal copy.
-    expect(LEGAL_VERSIONS.terms.map(effectiveDateOf)).toEqual([
-      LEGAL_FIRST_EFFECTIVE_DATE,
-      LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
-    ]);
-    expect(LEGAL_VERSIONS.terms[0]).toBe(TERMS_2026_11_28);
-    expect(LEGAL_VERSIONS.privacy.map(effectiveDateOf)).toEqual([
-      LEGAL_FIRST_EFFECTIVE_DATE,
-      PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE,
-      PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE,
-      LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
-    ]);
-    expect(LEGAL_VERSIONS.privacy[0]).toBe(PRIVACY_2026_11_28);
-    expect(LEGAL_VERSIONS.privacy[1]).toBe(PRIVACY_2026_11_29);
-    expect(LEGAL_VERSIONS.privacy[2]).toBe(PRIVACY_2026_11_30);
-    expect(LEGAL_VERSIONS.refund.map(effectiveDateOf)).toEqual([LEGAL_FIRST_EFFECTIVE_DATE]);
+    // One version of each until the first revision after the launch, dated by the one constant.
+    for (const kind of LEGAL_DOCUMENT_KINDS) {
+      expect(LEGAL_VERSIONS[kind].map(effectiveDateOf), kind).toEqual([LEGAL_FIRST_EFFECTIVE_DATE]);
+    }
   });
 
   it('is what a consent record names: the 시행일 of the version in force (#57-5)', () => {
     expect(currentConsentVersion('terms')).toBe(effectiveDateOf(currentLegalDocument('terms')));
     expect(currentConsentVersion('privacy')).toBe(effectiveDateOf(currentLegalDocument('privacy')));
-    // Every version a terms or privacy record may name from #137 on is a listed version.
+    // Every version a terms or privacy record may name is a listed version.
     for (const item of ['terms', 'privacy'] as const) {
       const listed = LEGAL_VERSIONS[item].map(effectiveDateOf);
-      const named = CONSENT_DOCUMENTS[item].versions
-        .map(({ version }) => version)
-        .filter((version) => !version.startsWith('draft-'));
+      const named = CONSENT_DOCUMENTS[item].versions.map(({ version }) => version);
       expect(named, item).toEqual(listed);
     }
   });
@@ -326,7 +300,7 @@ describe('the versions of the three documents (owner answer 137-2c, #137)', () =
       LEGAL_DOCUMENT_KINDS.flatMap((kind) =>
         LEGAL_VERSIONS[kind].map((doc) => [
           `${kind}:${effectiveDateOf(doc)}`,
-          fingerprint(legalDocumentStrings(doc)),
+          fingerprint(undatedStrings(doc)),
         ]),
       ),
     );
@@ -379,7 +353,7 @@ describe('legal document contents (#137, ADR-0176)', () => {
       ).toEqual([]);
     }
     expect(ALL_TEXT).not.toMatch(/청약철회|쿠폰|구매|스마트로|카드|PG|결제대행/);
-    // The old rules and statutes of the paid sections are gone (D9).
+    // No rule or statute of the paid sections (D9).
     for (const gone of ['전혀 쓰지 않았을 것', '사용 가능 잔고', '「민법」', '5년', '3년']) {
       expect(ALL_TEXT, gone).not.toContain(gone);
     }
@@ -607,6 +581,10 @@ describe('legal document contents (#137, ADR-0176)', () => {
     }
     expect(privacy).toContain('공개 출시 때 목록을 비우며 모두 지웁니다');
     expect(privacy).toContain('서비스 개선을 위한 통계(관측 지표)');
+    // The admin alerts (`admin_alert.outbound`): who gets them, and where.
+    expect(privacy).toContain(
+      '관리자 권한이 있는 계정에는 서비스 운영에 필요한 알림을 본인확인한 휴대전화 번호와 확인된 이메일 주소로 보냅니다.',
+    );
     expect(privacy).not.toMatch(/순위|랭킹/);
     expect(privacy).toContain('알리고(㈜알리는사람들)');
     expect(privacy).toContain('Amazon Web Services');
@@ -685,7 +663,6 @@ describe('legal document contents (#137, ADR-0176)', () => {
     expect(officerText).not.toContain('{{phone}}');
     expect(officerText).not.toContain('전화');
     expect(raw.filter((string) => string.includes('{{phone}}'))).toHaveLength(2);
-    expect(text(PRIVACY_2026_11_29)).not.toContain('고객센터 전화');
     expect(copy.footerPrivacyOfficer).toContain('{{privacyOfficer}}');
     expect(copy.footerPrivacyOfficer).toContain('{{email}}');
   });
@@ -694,16 +671,9 @@ describe('legal document contents (#137, ADR-0176)', () => {
     const privacy = text(PRIVACY);
     expect(privacy).toContain('로그아웃하거나 탈퇴할 때 지웁니다');
     expect(privacy).toContain('만료된 세션은 그 쿠키로 다시 접속할 때 지우며');
-    // #339 (ADR-0181): the expired sessions nobody returns to are kept for their period no more.
+    // The expired sessions nobody returns to are kept for their period, not as long as the account.
     expect(privacy).not.toContain('계정이 있는 동안 남습니다');
-    expect(text(PRIVACY_2026_11_28)).toContain(
-      '다시 접속하지 않은 만료 세션은 계정이 있는 동안 남습니다',
-    );
-    // #137's mail service revision (ADR-0182): #339's version had no mail service, and said every
-    // channel was encrypted.
-    expect(text(PRIVACY_2026_11_29)).not.toContain('Google Workspace');
-    expect(text(PRIVACY_2026_11_29)).not.toContain('국외 이전');
-    expect(text(PRIVACY_2026_11_29)).toContain('모든 통신 구간을 암호화(HTTPS)');
+    // The mail travels as other mail does, so not every channel is said to be encrypted.
     expect(privacy).not.toContain('모든 통신 구간을 암호화');
     expect(privacy).toContain('서버 로그의 용량 한도 안에서 오래된 것부터 지우며');
     expect(privacy).toContain(`자동 백업은 지금 설정으로 최근 ${String(DAILY_BACKUPS_KEPT)}개까지`);
@@ -815,7 +785,11 @@ describe("the customer centre's mail at Google Workspace (#137, ADR-0182)", () =
   it('names Google Workspace as a processor, beside the hosting kept in Korea (137-11)', () => {
     expect(GOOGLE_MAIL_PROCESSOR).toBe('Google Asia Pacific Pte. Ltd.');
     expect(tableRows(PRIVACY, '개인정보 처리 업무의 위탁')).toEqual([
-      ['알리고(㈜알리는사람들)', '본인확인 인증번호 문자(SMS) 발송', '휴대전화 번호, 문자의 내용'],
+      [
+        '알리고(㈜알리는사람들)',
+        '본인확인 인증번호와 관리자 운영 알림 문자(SMS) 발송',
+        '휴대전화 번호, 문자의 내용',
+      ],
       [
         '{{hostingProvider}}',
         '서버와 데이터베이스 운영(호스팅), 이미지 저장, 백업, 이메일 발송(Amazon SES)',
@@ -943,14 +917,14 @@ describe("the customer centre's mail at Google Workspace (#137, ADR-0182)", () =
   });
 });
 
-describe("#357's revision: the request to hide and the early-result tips (ADR-0196, ADR-0200)", () => {
+describe('the request to hide and the early-result tips (ADR-0196, ADR-0200)', () => {
   const REQUEST =
     '회원이 아닌 사람을 포함해 누구나 자신의 권리를 침해한 글·댓글의 숨김을 고객센터 이메일({{email}})로 요청할 수 있습니다. 요청에는 요청하는 사람, 대상 글·댓글, 침해의 내용과 그 근거를 적습니다. 운영자는 그 글·댓글이 제13조의 금지 행위인지 제2항에 따라 판단하고, 금지 행위이면 숨깁니다. 회사는 요청한 사람에게 숨겼는지를 이메일로 알립니다. 숨김을 받은 회원은 제4항에 따라 제재 이의를 낼 수 있습니다.';
 
   it('terms: anyone asks by email, judged under the rules as they are, and is told (357-6)', () => {
     const article = (heading: string) =>
       TERMS.sections.findIndex((section) => section.heading === heading);
-    // 제14조 keeps its six 항 and adds the seventh; no article moves (ADR-0196 결정 7).
+    // 제14조's seventh and last 항 (ADR-0196 결정 7).
     const actions = TERMS.sections[article('운영 조치와 제재 이의')]!;
     expect(
       sectionHeading('article', article('운영 조치와 제재 이의'), '운영 조치와 제재 이의'),
@@ -959,17 +933,11 @@ describe("#357's revision: the request to hide and the early-result tips (ADR-01
     const list = actions.blocks[0]!;
     expect(list.kind === 'list' && list.items).toHaveLength(7);
     expect(list.kind === 'list' && list.items[6]).toBe(REQUEST);
-    expect(TERMS.sections.map((section) => section.heading)).toEqual(
-      TERMS_2026_11_28.sections.map((section) => section.heading),
-    );
     // The 항 it points at: the prohibited post (제13조 7호), the operator's judgement case by case
     // (제2항) and the appeal (제4항) — no temporary hide and no new power (ADR-0196 결정 6).
     expect(text(TERMS)).toContain('다른 사람의 권리를 침해하는 글을 올리는 행위');
     expect(text(TERMS)).toContain('운영자가 건마다 판단합니다');
     expect(text(TERMS)).not.toMatch(/임시|30일 이내|즉시 중단|수령인/);
-    // #137's version had no route for one who is not a member.
-    expect(text(TERMS_2026_11_28)).not.toContain('회원이 아닌 사람');
-    expect(legalDocumentStrings(TERMS_2026_11_28)).not.toContain(REQUEST);
   });
 
   it('privacy: the purposes, the mail and phone rows, and what only mail can do (357-3, 357-6, 363-2)', () => {
@@ -994,12 +962,6 @@ describe("#357's revision: the request to hide and the early-result tips (ADR-01
     expect(privacy).toContain(
       '이 경우 메일로만 할 수 있는 휴대전화 번호 변경, 제재 이의, 권리침해 글의 숨김 요청, 위임장 제출은 할 수 없습니다.',
     );
-    // The items are as they were: the mail's row already holds whatever a sender sends.
-    expect(rows.map(([item]) => item)).toEqual(
-      tableRows(PRIVACY_2026_11_30, '처리하는 개인정보와 보유 기간').map(([item]) => item),
-    );
-    expect(text(PRIVACY_2026_11_30)).not.toContain('조기 결과 제보');
-    expect(text(PRIVACY_2026_11_30)).not.toContain('숨김 요청');
   });
 });
 

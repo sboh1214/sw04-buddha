@@ -23,10 +23,9 @@ import { type MarketRow } from './market.service.js';
  * The rules a market's version items are written under (#23 rule items, #22 times; #80, ADR-0101:
  * the title, the rule items and the times are its rule version's items), shared by the two paths
  * that write them — a draft's PATCH (MarketAdminService.update) and an open or paused market's
- * supplement (MarketSupplementService, ADR-0093 decision 2 #172 items 14·15), which took over the
- * open market's checks the PATCH made until #80 with the same messages: how a body's values merge
- * with the stored ones, the columns they become, the switch condition, the close in the future,
- * the time order, the lead close and RULES_REQUIRED.
+ * supplement (MarketSupplementService, ADR-0093 decision 2 #172 items 14·15): how a body's values
+ * merge with the stored ones, the columns they become, the switch condition, the close in the
+ * future, the time order, the lead close and RULES_REQUIRED.
  */
 
 /** The handle `db.transaction` hands its callback; @buddha/db exports no alias for it. */
@@ -67,21 +66,20 @@ type RequiredWhileOpen = RuleItem | 'judgementTimeZone';
 /**
  * PLAN 12: a market trades against its rules, so a supplement may not leave a rule item missing on
  * an open or paused market that it had filled (#23, ADR-0097), nor clear its judgement time zone
- * (#22, ADR-0098) — the PATCH's rule until #80 moved the open market's rules to the supplement:
- * one issue per such item, in RULE_ITEMS order, the zone last, 'required while open'. An item
- * missing already — every one, on a market opened before #23, and the zone on one opened before
- * #22 — blocks no other change, and sending null for it again is no change. (A draft without them
- * is refused review by the open-items check, `openItemsMissing`.)
+ * (#22, ADR-0098): one issue per such item, in RULE_ITEMS order, the zone last, 'required while
+ * open'. An item missing already — an added one (ADDED_RULE_ITEMS) a seed market opened without —
+ * blocks no other change, and sending it blank again is no change. (A draft without them is refused
+ * review by the open-items check, `openItemsMissing`.)
  */
 export function assertRulesKept(
-  before: Pick<MarketRuleContent, RuleItem | 'judgementTimeZone'>,
+  before: Pick<MarketRuleContent, RuleItem>,
   after: Pick<MarketRuleContent, RuleItem | 'judgementTimeZone'>,
 ): void {
   const missingBefore = missingRuleItems(before);
   const newlyMissing: RequiredWhileOpen[] = missingRuleItems(after).filter(
     (item) => !missingBefore.includes(item),
   );
-  if (before.judgementTimeZone !== null && after.judgementTimeZone === null) {
+  if (after.judgementTimeZone === null) {
     newlyMissing.push('judgementTimeZone');
   }
   if (newlyMissing.length === 0) return;
@@ -98,16 +96,15 @@ export type RuleItemsBody = Pick<WithoutExpectedAccount<UpdateMarketBody>, RuleI
  * The rule items a write leaves (#23): the body's value of each item it sends, the stored one of
  * each it does not — null clears a nullable item, and `fallbackSources` replaces the whole ordered
  * list, as does `backgroundLinks` (#401). The event deadline as an ISO instant, as `ruleItemsOf`
- * reads it back. #400's and #401's items (ADDED_RULE_ITEMS) are always there, blank or none when
- * neither has one.
+ * reads it back.
  */
 export function withRuleItems(stored: MarketRuleItems, body: RuleItemsBody): MarketRuleItems {
   const { eventDeadline } = body;
   return {
     description: body.description === undefined ? stored.description : body.description,
-    backgroundLinks: body.backgroundLinks ?? stored.backgroundLinks ?? [],
-    yesExplanation: body.yesExplanation ?? stored.yesExplanation ?? '',
-    noExplanation: body.noExplanation ?? stored.noExplanation ?? '',
+    backgroundLinks: body.backgroundLinks ?? stored.backgroundLinks,
+    yesExplanation: body.yesExplanation ?? stored.yesExplanation,
+    noExplanation: body.noExplanation ?? stored.noExplanation,
     yesCondition: body.yesCondition ?? stored.yesCondition,
     noCondition: body.noCondition ?? stored.noCondition,
     eventDeadline:
@@ -119,7 +116,7 @@ export function withRuleItems(stored: MarketRuleItems, body: RuleItemsBody): Mar
     primarySource: body.primarySource === undefined ? stored.primarySource : body.primarySource,
     fallbackSources: body.fallbackSources ?? stored.fallbackSources,
     fallbackCondition: body.fallbackCondition ?? stored.fallbackCondition,
-    judgementAsOf: body.judgementAsOf ?? stored.judgementAsOf ?? '',
+    judgementAsOf: body.judgementAsOf ?? stored.judgementAsOf,
     longDelayDays: body.longDelayDays === undefined ? stored.longDelayDays : body.longDelayDays,
     delayHandling: body.delayHandling ?? stored.delayHandling,
   };
@@ -146,23 +143,20 @@ export function withTimes(stored: MarketTimeItems, body: TimesBody): MarketTimeI
   };
 }
 
-/**
- * The rule items of a full rule text (#80), in RULE_ITEMS order; #400's blank and #401's none when
- * a version recorded before them has them not.
- */
+/** The rule items of a full rule text (#80), in RULE_ITEMS order. */
 export function ruleItemsOfContent(content: MarketRuleContent): MarketRuleItems {
   return {
     description: content.description,
-    backgroundLinks: content.backgroundLinks ?? [],
-    yesExplanation: content.yesExplanation ?? '',
-    noExplanation: content.noExplanation ?? '',
+    backgroundLinks: content.backgroundLinks,
+    yesExplanation: content.yesExplanation,
+    noExplanation: content.noExplanation,
     yesCondition: content.yesCondition,
     noCondition: content.noCondition,
     eventDeadline: content.eventDeadline,
     primarySource: content.primarySource,
     fallbackSources: content.fallbackSources,
     fallbackCondition: content.fallbackCondition,
-    judgementAsOf: content.judgementAsOf ?? '',
+    judgementAsOf: content.judgementAsOf,
     longDelayDays: content.longDelayDays,
     delayHandling: content.delayHandling,
   };
@@ -215,14 +209,14 @@ export function timeColumns(times: MarketTimeItems) {
 export function ruleItemColumns(items: MarketRuleItems) {
   return {
     description: items.description,
-    backgroundLinks: items.backgroundLinks ?? [],
-    yesExplanation: items.yesExplanation ?? '',
-    noExplanation: items.noExplanation ?? '',
+    backgroundLinks: items.backgroundLinks,
+    yesExplanation: items.yesExplanation,
+    noExplanation: items.noExplanation,
     yesCondition: items.yesCondition,
     noCondition: items.noCondition,
     eventDeadline: items.eventDeadline === null ? null : new Date(items.eventDeadline),
     fallbackCondition: items.fallbackCondition,
-    judgementAsOf: items.judgementAsOf ?? '',
+    judgementAsOf: items.judgementAsOf,
     longDelayDays: items.longDelayDays,
     delayHandling: items.delayHandling,
   } satisfies MarketRowWrite;
@@ -248,9 +242,9 @@ export function sentTimeFields(
  * 2026-10-31 A1), in whole minutes (`timeRuleViolations`, TIME_ORDER_RULES). A write whose result
  * breaks one is VALIDATION_ERROR naming both ends of each broken rule, the fields the body sent
  * first (`timeRuleIssues`). Only a rule with an end the body sends is checked: the database CHECKs
- * of migration 0051 keep the stored ones in order, and this refusal comes before them, so a CHECK
- * violation is a bug and never an answer. On a supplement it is also what keeps an extended close
- * at or before the unchanged scheduled judgement (owner answer 2026-10-31 A2).
+ * keep the stored ones in order, and this refusal comes before them, so a CHECK violation is a bug
+ * and never an answer. On a supplement it is also what keeps an extended close at or before the
+ * unchanged scheduled judgement (owner answer 2026-10-31 A2).
  */
 export function assertTimeOrder(times: TimeRuleInput, sent: ReadonlySet<TimeRuleField>): void {
   const broken = timeRuleViolations(times, null).filter(

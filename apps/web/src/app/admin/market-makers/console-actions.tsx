@@ -10,7 +10,7 @@ import { CONTROL_LABEL } from '@/lib/market-maker-controls';
 import {
   canSwitch,
   trialApprovalSnapshot,
-  RequestDialogBody,
+  ControlDialogBody,
   TrialDialog,
 } from '../markets/[id]/market-maker-controls';
 import { ReviewDialogShell } from '../markets/[id]/market-review-dialogs';
@@ -32,11 +32,11 @@ const stageReady = (row: Row) => row.risk.kind === 'ready' && row.risk.stageStat
 export function consoleActions(row: Row): { action: Action; eligible: boolean }[] {
   const { status, runtime, operation } = row;
   if (
-    row.controlWindowOpen !== true ||
-    !runtime?.controlGeneration ||
+    !row.controlWindowOpen ||
+    !runtime ||
     row.configVersion === null ||
     (status !== 'open' && status !== 'paused') ||
-    operation?.state === 'ended'
+    operation.state === 'ended'
   )
     return [];
   const actions: { action: Action; eligible: boolean }[] = [];
@@ -44,22 +44,22 @@ export function consoleActions(row: Row): { action: Action; eligible: boolean }[
   // policy alone must never prevent stopping a bot.
   const clear =
     row.risk.kind === 'ready' &&
-    operation?.fault !== 'assets' &&
-    operation?.fault !== 'ledger_hold' &&
-    operation?.fault !== 'ledger_failure';
-  if (operation?.trialRequired) {
+    operation.fault !== 'assets' &&
+    operation.fault !== 'ledger_hold' &&
+    operation.fault !== 'ledger_failure';
+  if (operation.trialRequired) {
     actions.push({
       action: 'trial',
       eligible: clear && status === 'open' && stageReady(row) && !!operation.incidentKey,
     });
-  } else if (operation?.state === 'trial' && operation.trial?.observation?.status === 'passed') {
+  } else if (operation.state === 'trial' && operation.trial?.observation?.status === 'passed') {
     actions.push({
       action: 'expand',
       eligible: clear && status === 'open' && stageReady(row) && runtime.desiredEnabled,
     });
   }
   if (runtime.desiredEnabled) actions.push({ action: 'stop', eligible: clear });
-  else if (!operation?.trialRequired && status === 'open')
+  else if (!operation.trialRequired && status === 'open')
     actions.push({ action: 'resume', eligible: clear && stageReady(row) });
   return actions;
 }
@@ -104,13 +104,11 @@ export function ConsoleActions({
 }
 
 function observed(row: Row) {
-  return (
-    row.operation && {
-      ...row.operation,
-      controlGeneration: row.operationControlGeneration,
-      stageReady: stageReady(row),
-    }
-  );
+  return {
+    ...row.operation,
+    controlGeneration: row.operationControlGeneration,
+    stageReady: stageReady(row),
+  };
 }
 
 /** Both the clicked row and subsequent polls must still agree with the
@@ -125,8 +123,8 @@ export function consoleSnapshot(
   if (
     !current ||
     !maker?.config ||
-    row.controlWindowOpen !== true ||
-    maker.controlWindowOpen !== true ||
+    !row.controlWindowOpen ||
+    !maker.controlWindowOpen ||
     !maker.runtime ||
     current.marketId !== row.marketId ||
     maker.marketId !== row.marketId ||
@@ -134,28 +132,27 @@ export function consoleSnapshot(
     maker.readiness.blockers.includes('market_not_open') !== (row.status !== 'open') ||
     row.configVersion !== current.configVersion ||
     row.configVersion !== maker.config.version ||
-    !row.runtime?.controlGeneration ||
+    !row.runtime ||
     row.runtime.controlGeneration !== current.runtime?.controlGeneration ||
     row.runtime.controlGeneration !== maker.runtime.controlGeneration ||
     row.operationControlGeneration !== current.operationControlGeneration ||
-    (row.operationControlGeneration !== undefined &&
-      row.operationControlGeneration !== maker.runtime.controlGeneration) ||
+    row.operationControlGeneration !== maker.runtime.controlGeneration ||
     [current.operation, maker.operation].some(
       (observed) =>
-        row.operation?.state !== observed?.state ||
-        row.operation?.incidentKey !== observed?.incidentKey ||
-        row.operation?.trialRequired !== observed?.trialRequired ||
-        row.operation?.fault !== observed?.fault,
+        row.operation.state !== observed.state ||
+        row.operation.incidentKey !== observed.incidentKey ||
+        row.operation.trialRequired !== observed.trialRequired ||
+        row.operation.fault !== observed.fault,
     ) ||
-    row.runtime?.desiredEnabled !== current.runtime?.desiredEnabled ||
-    current.runtime?.desiredEnabled !== maker.runtime.desiredEnabled ||
+    row.runtime.desiredEnabled !== current.runtime?.desiredEnabled ||
+    current.runtime.desiredEnabled !== maker.runtime.desiredEnabled ||
     !consoleActions(current).some((choice) => choice.action === action && choice.eligible)
   )
     return undefined;
   if (action === 'stop' || action === 'resume') {
     return canSwitch(maker, action, current.status, observed(current)) ? maker : undefined;
   }
-  if (maker.stageSettings.status !== 'ready') return undefined;
+  if (maker.settings.status !== 'ready') return undefined;
   const read = (item: Row) =>
     trialApprovalSnapshot(
       { status: item.status, updatedAt: item.asOf },
@@ -302,11 +299,11 @@ export function ConsoleActionDialog({
           onClose={close}
         />
       ) : (
-        <RequestDialogBody
+        <ControlDialogBody
           notice={notice}
           onDenied={deny}
           current={query}
-          target={{ kind: 'request', action, maker: base }}
+          target={{ kind: 'control', action, maker: base }}
           blocked={!snapshot}
           status={row.status}
           onClose={close}

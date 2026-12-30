@@ -78,7 +78,7 @@ function DraftQueue({ queue, operator }: { queue: DraftReviewsQuery['queue']; op
     <Card.Root as="section" minW="0" data-testid={`draft-queue-${queue}`}>
       <Card.Body gap="3" minW="0">
         <HStack flexWrap="wrap" justify="space-between">
-          <Heading as="h4" size="md">
+          <Heading as="h5" size="sm">
             {title}
           </Heading>
           <Button
@@ -107,18 +107,24 @@ function DraftQueue({ queue, operator }: { queue: DraftReviewsQuery['queue']; op
               <Stack key={offset} as="ul" gap="3" listStyleType="none" maxH="96" overflowY="auto">
                 {read.data.reviews.map((review) => (
                   <Stack
-                    key={review.runId}
+                    key={review.marketId}
                     as="li"
                     gap="2"
                     pt="2"
                     borderTopWidth="1px"
-                    data-testid={`draft-row-${review.runId}`}
+                    data-testid={`draft-row-${review.marketId}`}
                   >
                     <Link asChild fontWeight="medium" overflowWrap="anywhere">
                       <NextLink href={marketReviewScreenPath(review.marketId)}>
                         {review.title}
                       </NextLink>
                     </Link>
+                    <Text fontSize="sm" color="fg.muted" overflowWrap="anywhere">
+                      {review.origin.kind === 'series'
+                        ? copy.adminDraftReviewFromSeries
+                        : copy.adminDraftReviewFromIssue}{' '}
+                      · {review.origin.title}
+                    </Text>
                     <DraftReviewProgress review={review} operator={operator} />
                   </Stack>
                 ))}
@@ -162,7 +168,7 @@ export function AdminDraftReviews() {
   if (!operator) return null;
   return (
     <Stack gap="3" data-testid="admin-draft-reviews">
-      <Heading as="h3" size="lg">
+      <Heading as="h4" size="md">
         {copy.adminDraftReviews}
       </Heading>
       <Text fontSize="sm">

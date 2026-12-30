@@ -22,7 +22,12 @@ import {
   positions,
 } from './schema/index.js';
 import { contractBook, positionOf } from './test/contracts.js';
-import { createMarket, createUser, setReleaseSetting } from './test/factories.js';
+import {
+  createMarket,
+  createUser,
+  setReleaseSetting,
+  setSupplyCapStandards,
+} from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { fundMarketMakerFunds, ledgerAccountBalance, ledgerSupply } from './test/ledger.js';
 import {
@@ -40,7 +45,7 @@ import { clockTimestamp, lockMarket } from './tx-helpers.js';
 /**
  * #128 at the real intake: a market's cumulative reservation, per-fill clipping and remainder
  * cancellation, replay precedence, market-lock serialization, and atomic asset writes. The
- * unsafe resting orders below model reservations made before the risk gate: their assets are
+ * unsafe resting orders below model reservations that passed no risk gate: their assets are
  * fully locked, but their risk is too large. No immutable configuration is lowered or rewritten.
  * These are explicit test settings, not release defaults or a decision on public depth.
  */
@@ -59,6 +64,7 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
     await t.reset();
     adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     await openOrderIntake(t.db, { adminId });
+    await setSupplyCapStandards(t.db, { adminId, increase: 100, decrease: 100 });
   });
 
   const member = async () => (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
@@ -79,7 +85,6 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
           budgetCoin: 1_000n,
           maxLossCoin: maxLoss,
           b: 100,
-          levels: 3,
           quantity: 10,
           safetyTicks: 1,
         },
@@ -93,6 +98,7 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
         .set({
           status: 'open',
           openAt: await clockTimestamp(tx),
+          ruleVersion: 1,
           openedLiquidityVersion: config.version,
         })
         .where(eq(markets.id, draft.id));
@@ -169,11 +175,11 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
   }
 
   /**
-   * An asset-backed legacy bid, deliberately bypassing only the new admission gate. Reuse the
+   * An asset-backed bid, deliberately bypassing only the risk admission. Reuse the
    * public fixture's order checks/arrival key and the real contract lock, in one market-locked
    * transaction. createOrder starts a nested savepoint on this transaction handle.
    */
-  async function legacyBid(m: RiskMarket, price: number, qty: number, outcome: Outcome = 'NO') {
+  async function ungatedBid(m: RiskMarket, price: number, qty: number, outcome: Outcome = 'NO') {
     return t.db.transaction(async (tx) => {
       await lockMarket(tx, m.id);
       const locked = await contracts.lockForOrder(tx, {
@@ -181,7 +187,7 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
         ownerId: m.mm,
         lock: { kind: 'coin', amountCoin: BigInt(price) * BigInt(qty) },
       });
-      if (!locked.locked) throw new Error(`legacy bid has no assets: ${locked.reason}`);
+      if (!locked.locked) throw new Error(`ungated bid has no assets: ${locked.reason}`);
       return createOrder(tx as unknown as Db, {
         marketId: m.id,
         userId: m.mm,
@@ -312,7 +318,7 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
       qty: 2,
     });
     const accepted = await placed(original);
-    await legacyBid(m, 40, 10);
+    await ungatedBid(m, 40, 10);
     await t.db.transaction(async (tx) => {
       await lockMarket(tx, m.id);
       await tx.update(markets).set({ status: 'paused' }).where(eq(markets.id, m.id));
@@ -331,7 +337,6 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
     expect(await placeTestOrder(t.db, { ...original, qty: 1 })).toEqual({ kind: 'conflict' });
     expect(await placeTestOrder(t.db, { ...original, requestId: randomUUID() })).toEqual({
       kind: 'closed',
-      why: 'intake',
     });
     expect(await written()).toEqual(before);
     await openOrderIntake(t.db, { adminId });
@@ -343,8 +348,8 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
 
   it('caps a bot fill, cancels only its unsafe remainder, then fills the next human and bot quotes', async () => {
     const m = await riskMarket(140n);
-    const first = await legacyBid(m, 40, 10);
-    const last = await legacyBid(m, 20, 2);
+    const first = await ungatedBid(m, 40, 10);
+    const last = await ungatedBid(m, 20, 2);
     const human = await placed({
       ownerId: await member(),
       marketId: m.id,
@@ -374,7 +379,7 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
 
   it('checks the full resting allowance even when the incoming order asks for only one contract', async () => {
     const m = await riskMarket();
-    const unsafe = await legacyBid(m, 40, 10);
+    const unsafe = await ungatedBid(m, 40, 10);
     const done = await placed(input(await member(), m.id));
     expect(done.order).toMatchObject({ status: 'filled', filledQty: 1 });
     expect(done.cancelledBotOrderIds).toEqual([unsafe.id]);
@@ -402,8 +407,8 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
 
   it('advances after a zero-risk allowance and fills a later bot order on the updated reservation', async () => {
     const m = await riskMarket();
-    const zero = await legacyBid(m, 50, 10);
-    const next = await legacyBid(m, 40, 10);
+    const zero = await ungatedBid(m, 50, 10);
+    const next = await ungatedBid(m, 40, 10);
     const done = await placed(input(await member(), m.id, { qty: 2, limitPriceCoin: 60 }));
     expect(done.fills.map((fill) => [fill.restingOrderId, fill.qty, fill.priceCoin])).toEqual([
       [next.id, 2, 60],
@@ -417,8 +422,8 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
 
   it('reports a zero-fill cancellation as a book change with no trade, tick or ledger movement', async () => {
     const m = await riskMarket();
-    const zero = await legacyBid(m, 50, 10);
-    const beyond = await legacyBid(m, 40, 10);
+    const zero = await ungatedBid(m, 50, 10);
+    const beyond = await ungatedBid(m, 40, 10);
     const buyer = await member();
     const before = await written();
     const stats = await marketStats(m.id);
@@ -454,8 +459,8 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
     'does not persist reference-probe cancellations when the actual walk stops at %s',
     async (reason) => {
       const m = await riskMarket();
-      await legacyBid(m, 50, 10);
-      await legacyBid(m, 40, 10);
+      await ungatedBid(m, 50, 10);
+      await ungatedBid(m, 40, 10);
       const buyer = await member();
       const beforeBook = await readLiveBook(t.db, m.id);
       const beforeFunds = await funds(m);
@@ -480,7 +485,7 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
     const m = await riskMarket();
     const buyer = await member();
     await placed({ ownerId: buyer, marketId: m.id, outcome: 'NO', limitPriceCoin: 50 });
-    await legacyBid(m, 40, 10);
+    await ungatedBid(m, 40, 10);
     const beforeBook = await readLiveBook(t.db, m.id);
     const done = await placed(input(buyer, m.id));
     expect(done.order).toMatchObject({ status: 'rejected', rejectReason: 'self_trade' });
@@ -523,8 +528,8 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
 
   it('rolls back fills, risk cancellations and releases together when the caller fails', async () => {
     const m = await riskMarket();
-    const zero = await legacyBid(m, 50, 10);
-    const capped = await legacyBid(m, 40, 10);
+    const zero = await ungatedBid(m, 50, 10);
+    const capped = await ungatedBid(m, 40, 10);
     const buyer = await member();
     const request = input(buyer, m.id, { qty: 2 });
     const before = await written();
@@ -545,7 +550,7 @@ describe.skipIf(!hasTestDb())('market maker risk at order intake (#128)', () => 
 
   it('rolls back the first fill and pending risk releases when a later actual fill throws', async () => {
     const m = await riskMarket();
-    await legacyBid(m, 40, 10);
+    await ungatedBid(m, 40, 10);
     await placed({
       ownerId: await member(),
       marketId: m.id,

@@ -23,9 +23,28 @@ export const storedReleaseSettingValue = sql<unknown>`${releaseSettings.value}::
 );
 
 /**
+ * Holds the settings `keys` until the transaction ends: `write` for the one change of a key at a
+ * time, `read` for work that must keep them as it reads them. In key order, in one statement, and
+ * an advisory lock because a key nobody has changed yet has no row to lock.
+ */
+export async function lockReleaseSettings(
+  tx: Tx,
+  keys: readonly string[],
+  mode: 'read' | 'write',
+): Promise<void> {
+  if (keys.length === 0) return;
+  const lock = sql.raw(mode === 'write' ? 'pg_advisory_xact_lock' : 'pg_advisory_xact_lock_shared');
+  const names = [...keys].sort().map((key) => sql`${`release_setting:${key}`}`);
+  await tx.execute(
+    sql`SELECT ${lock}(hashtext(name)) FROM unnest(ARRAY[${sql.join(names, sql`, `)}]::text[]) AS name`,
+  );
+}
+
+/**
  * The one way server code reads a release setting (#170): the stored row of `definition`, through
  * `readReleaseSetting` (@buddha/shared) — so only the very definition object `registry` holds is
- * read, `undecided` comes back with no value and any other status with the value its schema types.
+ * read, a key with no row reads as the value in force from the start or `undecided`, `undecided`
+ * comes back with no value and any other status with the value its schema types.
  * apps/api reads through `ReleaseSettingsService.get` (its injected registry), the worker calls
  * this with RELEASE_SETTINGS, and a write here that reads one inside its own transaction takes the
  * registry from its caller (`placeOrder`'s `order.accepting`: the API passes its injected one,

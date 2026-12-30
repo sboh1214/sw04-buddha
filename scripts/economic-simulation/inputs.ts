@@ -68,11 +68,11 @@ export function validateCandidate(c: Candidate) {
     budgetCoin: String(c.budgetCoin),
     maxLossCoin: String(c.maxLossCoin),
     b: c.b,
-    levels: c.levels,
     quantity: c.quantity,
     safetyTicks: c.safetyTicks,
   });
   assertRiskLimits(limitsOf(c));
+  if (!Number.isInteger(c.levels) || c.levels < 1) throw new RangeError('invalid levels');
   if (
     c.startCoin < 1n ||
     c.startCoin > 1000000n ||

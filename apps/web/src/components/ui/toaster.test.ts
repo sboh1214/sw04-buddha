@@ -363,7 +363,7 @@ describe('where a toast stands below md (ADR-0140 결정 2-24)', () => {
     const bar = readFileSync(new URL('../market/order-entry-bar.tsx', import.meta.url), 'utf8');
     expect(bar).toContain('data-testid="order-entry-bar"');
     // The sheet is built to the height the toast clears, and is in the page only while open.
-    expect(bar).toContain('maxH={ORDER_SHEET_MAX_HEIGHT} data-testid="order-sheet"');
+    expect(bar).toMatch(/maxH=\{ORDER_SHEET_MAX_HEIGHT\}[^>]*data-testid="order-sheet"/);
     expect(bar).toMatch(/lazyMount\s+unmountOnExit|unmountOnExit\s+lazyMount/);
   });
 

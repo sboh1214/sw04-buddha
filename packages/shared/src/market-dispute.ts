@@ -31,17 +31,17 @@ import {
  *   counts, so a dispute is never edited by retracting and submitting again ('고칠 수는 없다').
  *   An account restriction or a writing restriction leaves it open (#173 item 6, ADR-0069 #45-12);
  *   an unfinished onboarding refuses it (ONBOARDING_REQUIRED, #57 item 8). An admin may not
- *   dispute: admins never trade and decide disputes (#173 item 15). Nobody can until #119 opens
- *   orders: no fill exists before it.
+ *   dispute: admins never trade and decide disputes (#173 item 15).
  * - 철회 (`POST /me/disputes/:id/retract`, signed in is enough): the submitter's own, while it is
  *   pending and the deadline is ahead. After the deadline it is the reason the market waits.
- * - 기각·수용 (`POST /admin/markets/:id/disputes/:disputeId/dismiss`, `…/accept`): one admin who is
- *   not the registrant of the dispute's judgement version — its approver may (#173 item 2) — with
- *   a reason the submitter reads (#173 item 7). A dismissal is final. Accepting is a correction
- *   (#173 item 7, market-judgement.ts): the accepted dispute keeps holding the market until a
- *   correction is approved, which moves the version past it (it stays accepted); a correction
- *   registered for it that is rejected or retracted sends it back to pending, to be dismissed or
- *   accepted again with a new correction (owner answer 2026-11-02; #176, ADR-0105).
+ * - 기각·수용 (`POST /admin/markets/:id/disputes/:disputeId/dismiss`, `…/accept`): one admin with no
+ *   conflict on the market who did not submit the dispute — the admin who registered or approved
+ *   the judgement may — with a reason the submitter reads (#173 item 7). A dismissal is final.
+ *   Accepting is a correction (#173 item 7, market-judgement.ts): the accepted dispute keeps
+ *   holding the market until a correction is approved, which moves the version past it (it stays
+ *   accepted); a correction registered for it that is rejected or retracted sends it back to
+ *   pending, to be dismissed or accepted again with a new correction (owner answer 2026-11-02;
+ *   #176, ADR-0105).
  * - 정정으로 종결 (#173 item 8): a correction's approval closes the replaced version's pending
  *   disputes (`closed_by_correction`); their submitters may dispute the new version within its
  *   new deadline — one per member per version.
@@ -70,7 +70,7 @@ export const DISPUTE_LINKS_MAX = JUDGEMENT_EVIDENCE_LINKS_MAX;
 /** A 근거 링크's length, as a judgement's evidence link (`JUDGEMENT_EVIDENCE_LINK_MAX`). */
 export const DISPUTE_LINK_MAX = JUDGEMENT_EVIDENCE_LINK_MAX;
 
-/** The reason's length (the M5 dispute's `DISPUTE_REASON_MAX`, ADR-0046 before it dropped it). */
+/** The reason's length. */
 export const DISPUTE_REASON_MAX = 2_000;
 
 // ---- statuses -------------------------------------------------------------------------
@@ -96,27 +96,6 @@ export type MarketDisputeStatus = (typeof MARKET_DISPUTE_STATUSES)[number];
 export const marketDisputeStatusSchema = z
   .enum(MARKET_DISPUTE_STATUSES)
   .meta({ id: 'MarketDisputeStatus' });
-
-/**
- * Where each status may go: a pending dispute is dismissed, accepted or retracted, or closed by a
- * correction's approval (#173 item 8); an accepted one goes back to pending when the correction
- * registered for it is rejected or retracted (owner answer 2026-11-02; #176, ADR-0105) — its
- * decision cleared, its submission kept — and is decided again. Nothing leaves the others. The
- * database holds the same (`market_disputes_keep_record`).
- */
-export const MARKET_DISPUTE_TRANSITIONS: Readonly<
-  Record<MarketDisputeStatus, readonly MarketDisputeStatus[]>
-> = {
-  pending: ['dismissed', 'accepted', 'retracted', 'closed_by_correction'],
-  dismissed: [],
-  accepted: ['pending'],
-  retracted: [],
-  closed_by_correction: [],
-};
-
-export function canMoveMarketDispute(from: MarketDisputeStatus, to: MarketDisputeStatus): boolean {
-  return MARKET_DISPUTE_TRANSITIONS[from].includes(to);
-}
 
 /**
  * The statuses that hold a PROVISIONAL market's confirmation, of its current judgement version
@@ -164,10 +143,9 @@ export const MARKET_DISPUTE_DECISION_ACTION_TYPES = {
  * - `duplicate`: the submitter has a dispute of that version already, a retracted one included.
  * A retraction (DISPUTE_RETRACTION_REFUSALS): `decided` (dismissed, accepted or closed by a
  * correction, #176), `retracted`, or `deadline_passed`. A decision (DISPUTE_DECISION_REFUSALS):
- * `retracted`, `decided` (as a retraction's), `registrant` — the deciding admin registered the
- * dispute's judgement version (#173 item 2; its approver may decide) — or `own`: the deciding
- * admin submitted the dispute (an account given the admin role after it disputed). A dispute of
- * another account or market is NOT_FOUND.
+ * `retracted`, `decided` (as a retraction's) or `own`: the deciding admin submitted the dispute (an
+ * account given the admin role after it disputed). A dispute of another account or market is
+ * NOT_FOUND.
  */
 export const DISPUTE_NOT_ALLOWED_REASONS = [
   'not_provisional',
@@ -178,7 +156,6 @@ export const DISPUTE_NOT_ALLOWED_REASONS = [
   'duplicate',
   'decided',
   'retracted',
-  'registrant',
   'own',
 ] as const;
 export type DisputeNotAllowedReason = (typeof DISPUTE_NOT_ALLOWED_REASONS)[number];
@@ -211,14 +188,10 @@ export const DISPUTE_RETRACTION_REFUSALS = [
 ] as const satisfies readonly DisputeNotAllowedReason[];
 export type DisputeRetractionRefusal = (typeof DISPUTE_RETRACTION_REFUSALS)[number];
 
-/**
- * A decision's refusals: a dispute no longer pending, a decider who registered its version, or
- * one who submitted it.
- */
+/** A decision's refusals: a dispute no longer pending, or a decider who submitted it. */
 export const DISPUTE_DECISION_REFUSALS = [
   'retracted',
   'decided',
-  'registrant',
   'own',
 ] as const satisfies readonly DisputeNotAllowedReason[];
 export type DisputeDecisionRefusal = (typeof DISPUTE_DECISION_REFUSALS)[number];
@@ -244,22 +217,18 @@ export function disputeRetractionRefusal(
 
 /**
  * Why `adminId` may not dismiss or accept a dispute — its status first (pending alone: again once
- * a rejected or retracted correction sent it back, #176), then whether `adminId` registered the
- * dispute's judgement version (`registeredBy`, `market_judgements.registered_by`; #173 item 2),
- * then whether `adminId` submitted it (`submittedBy`: an admin never submits, but a member given
- * the role after disputing would decide their own) — or null when they may. The decision refuses
- * with it; the admin screen turns the buttons off by it. Admins who declared an interest (#173
- * item 15) are #143's to add.
+ * a rejected or retracted correction sent it back, #176), then whether `adminId` submitted it
+ * (`submittedBy`: an admin never submits, but a member given the role after disputing would decide
+ * their own) — or null when they may. The decision refuses with it; the admin screen turns the
+ * buttons off by it. An admin with a conflict on the market is refused apart (market-conflicts.ts).
  */
 export function disputeDecisionRefusal(
   dispute: { status: MarketDisputeStatus },
   adminId: string,
-  registeredBy: string,
   submittedBy: string,
 ): DisputeDecisionRefusal | null {
   if (dispute.status === 'retracted') return 'retracted';
   if (dispute.status !== 'pending') return 'decided';
-  if (adminId === registeredBy) return 'registrant';
   if (adminId === submittedBy) return 'own';
   return null;
 }
@@ -331,10 +300,9 @@ export const retractDisputeBodySchema = expectedAccountBodySchema;
 export type RetractDisputeBody = ExpectedAccountBody;
 
 /**
- * `POST /admin/markets/:id/disputes/:disputeId/dismiss` and `…/accept` (one admin other than the
- * version's registrant): the reason the submitter reads (#173 item 7) and #24 publishes without
- * the decider (#173 item 13) — required and trimmed, 1..500 (approvals.ts) — and the admin on
- * screen.
+ * `POST /admin/markets/:id/disputes/:disputeId/dismiss` and `…/accept` (one admin): the reason the
+ * submitter reads (#173 item 7) and #24 publishes without the decider (#173 item 13) — required and
+ * trimmed, 1..500 (approvals.ts) — and the admin on screen.
  */
 export const decideDisputeBodySchema = z
   .object({
@@ -352,13 +320,11 @@ export type DecideDisputeBody = z.infer<typeof decideDisputeBodySchema>;
  * links or reason (#173 item 13).
  */
 export interface MarketDisputeDecisionActionPayload {
-  noConflictConfirmed?: true;
+  noConflictConfirmed: true;
   disputeId: string;
   judgementVersion: number;
   reason: string;
 }
-export type MarketDisputeDismissActionPayload = MarketDisputeDecisionActionPayload;
-export type MarketDisputeAcceptActionPayload = MarketDisputeDecisionActionPayload;
 
 // ---- read models ----------------------------------------------------------------------
 /**
@@ -474,16 +440,10 @@ export type AdminMarketDisputes = z.infer<typeof adminMarketDisputesSchema>;
  * `GET /admin/market-disputes` (이의 접수): `pending` — 검토 대기, the oldest submission first, a
  * dispute a rejected correction reopened among them by its submission — or `decided` — 처리됨,
  * every dispute no longer pending (dismissed, accepted, retracted or closed by a correction), the
- * newest ending first (ADMIN_DISPUTE_LIST_STATUS_MEMBERS).
+ * newest ending first.
  */
 export const ADMIN_DISPUTE_LIST_STATUSES = ['pending', 'decided'] as const;
 export type AdminDisputeListStatus = (typeof ADMIN_DISPUTE_LIST_STATUSES)[number];
-
-/** The dispute statuses each half of the list holds. */
-export const ADMIN_DISPUTE_LIST_STATUS_MEMBERS = {
-  pending: ['pending'],
-  decided: ['dismissed', 'accepted', 'retracted', 'closed_by_correction'],
-} as const satisfies Record<AdminDisputeListStatus, readonly MarketDisputeStatus[]>;
 
 /** `GET /admin/market-disputes` (no `.meta`: query DTO), `pending` unless named. */
 export const adminDisputeListQuerySchema = cursorQuerySchema.extend({

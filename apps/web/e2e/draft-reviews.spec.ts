@@ -36,10 +36,9 @@ test('긴급 초안 담당 경합과 사유가 필요한 이관·해제는 공�
     draftChecks: [],
   };
   const row: DraftReview = {
-    runId: draft.runId,
-    issueId: draft.issueId,
     marketId: id,
     title: saved.title,
+    origin: { kind: 'issue', id: draft.issueId, title: '보도된 이슈' },
     urgent: true,
     status: 'draft',
     enteredAt: '2026-12-14T13:55:00.000Z',
@@ -53,10 +52,10 @@ test('긴급 초안 담당 경합과 사유가 필요한 이관·해제는 공�
   const other = { id: 'other', nickname: '먼저 검토한 관리자', isAdmin: true };
   const next = { id: 'next', nickname: '교대 관리자', isAdmin: true };
   const mine = { id: expectedAccountId, nickname: '내 검토 계정', isAdmin: true };
-  const general = {
+  const general: DraftReview = {
     ...row,
-    runId: randomUUID(),
     marketId: randomUUID(),
+    origin: { kind: 'series', id: randomUUID(), title: '월간 지표' },
     title: '일반 초안',
     urgent: false,
     targetAt: null,
@@ -68,7 +67,7 @@ test('긴급 초안 담당 경합과 사유가 필요한 이관·해제는 공�
         data: {
           ...saved,
           generatedDraft: draft,
-          assignedAdmin: { ...other, nickname: '공개 담당자', source: 'assigned' },
+          assignedAdmin: { ...other, nickname: '공개 담당자' },
         },
       },
     }),
@@ -85,7 +84,7 @@ test('긴급 초안 담당 경합과 사유가 필요한 이관·해제는 공�
       });
     },
   );
-  await page.route('**' + path + '/' + row.runId, (route) => {
+  await page.route('**' + path + '/' + row.marketId, (route) => {
     if (route.request().method() === 'PUT') {
       writes.push(route.request().postDataJSON());
       row.revision++;
@@ -105,11 +104,11 @@ test('긴급 초안 담당 경합과 사유가 필요한 이관·해제는 공�
   const alert: AdminAlert = {
     id: randomUUID(),
     type: 'draft_review_ready',
-    eventKey: 'draft:' + draft.runId,
+    eventKey: 'draft:' + id,
     urgency: 'urgent',
     createdAt: row.enteredAt,
     deliveries: [],
-    params: { marketId: id, runId: draft.runId, issueId: draft.issueId },
+    params: { marketId: id },
   };
   await page.route(
     (url) => url.pathname === '/api/v1/admin/alerts',
@@ -117,10 +116,12 @@ test('긴급 초안 담당 경합과 사유가 필요한 이관·해제는 공�
   );
   await signIn(page, adminAccount.email, adminAccount.password);
   await page.goto('/admin/markets/reviews');
-  const urgent = page.getByTestId('draft-row-' + row.runId);
+  const urgent = page.getByTestId('draft-row-' + row.marketId);
   await expect(urgent).toContainText(copy.adminDraftReviewUnclaimed);
   await expect(urgent).toContainText('9시간 14분 경과');
+  await expect(urgent).toContainText(row.origin.title);
   await expect(page.getByTestId('draft-queue-general')).toContainText(general.title);
+  await expect(page.getByTestId('draft-queue-general')).toContainText(general.origin.title);
   await expectNoSideScroll(page);
   await urgent.getByRole('link').click();
   const marker = page.getByTestId('draft-review-marker');

@@ -3,14 +3,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, isApiError, isForAnotherAccount, type SignupAllowlist, unwrap } from '@/lib/api';
 import { useSession } from '@/lib/use-session';
+import { immediateMakerWrite } from './use-market-maker-controls';
 
 /**
- * 가입 허용 목록 (#330, ADR-0174). Under the `admin` root (`PRIVATE_QUERY_ROOTS`): the list, its
- * summary and the clear that waits are one answer, and every write answers the list as it left it.
+ * 가입 허용 목록 (#330, ADR-0174). Under the `admin` root (`PRIVATE_QUERY_ROOTS`): the list and its
+ * summary are one answer, and every write answers the list as it left it.
  */
 export const SIGNUP_ALLOWLIST_KEY = ['admin', 'signup-allowlist'] as const;
 
-/** `GET /admin/signup-allowlist`: the entries, the summary #149 reads and the waiting clear. */
+/** `GET /admin/signup-allowlist`: the entries and the summary #149 reads. */
 export function useSignupAllowlist() {
   return useQuery({
     queryKey: SIGNUP_ALLOWLIST_KEY,
@@ -48,83 +49,46 @@ interface Operator {
   expectedAccountId: string;
 }
 
-/** `POST /admin/signup-allowlist`: numbers (digits or as typed), one reason. */
+/**
+ * The writes. Each is confirmed for the list on screen, so none is sent later than it was
+ * confirmed: with the connection lost it is refused at once (`immediateMakerWrite`).
+ */
+export const signupAllowlistWrites = {
+  /** `POST /admin/signup-allowlist`: numbers (digits or as typed), one reason. */
+  add: immediateMakerWrite(
+    async (body: Operator & { phones: string[]; reason: string }) =>
+      unwrap(await api.POST('/api/v1/admin/signup-allowlist', { body })).data,
+  ),
+  /** `POST /admin/signup-allowlist/remove`: one number, with a reason — never the last. */
+  remove: immediateMakerWrite(
+    async (body: Operator & { phone: string; reason: string }) =>
+      unwrap(await api.POST('/api/v1/admin/signup-allowlist/remove', { body })).data,
+  ),
+  /**
+   * `POST /admin/signup-allowlist/clear`: every entry of the list on screen (`expectedRevision`)
+   * goes, with a reason and the typed phrase.
+   */
+  clear: immediateMakerWrite(
+    async (body: Operator & { expectedRevision: string; reason: string; confirmation: string }) =>
+      unwrap(await api.POST('/api/v1/admin/signup-allowlist/clear', { body })).data,
+  ),
+};
+
 export function useAddSignupAllowlist() {
   const { settle, onError } = useAllowlistWrite();
   return useMutation({
-    mutationFn: async (body: Operator & { phones: string[]; reason: string }) =>
-      unwrap(await api.POST('/api/v1/admin/signup-allowlist', { body })).data,
+    ...signupAllowlistWrites.add,
     onSuccess: (result) => settle(result.allowlist),
     onError,
   });
 }
 
-/** `POST /admin/signup-allowlist/remove`: one number, with a reason — never the last. */
 export function useRemoveSignupAllowlist() {
   const { settle, onError } = useAllowlistWrite();
-  return useMutation({
-    mutationFn: async (body: Operator & { phone: string; reason: string }) =>
-      unwrap(await api.POST('/api/v1/admin/signup-allowlist/remove', { body })).data,
-    onSuccess: settle,
-    onError,
-  });
+  return useMutation({ ...signupAllowlistWrites.remove, onSuccess: settle, onError });
 }
 
-/** `POST /admin/signup-allowlist/clear-requests`: ask another admin to empty the list. */
-export function useRequestSignupAllowlistClear() {
+export function useClearSignupAllowlist() {
   const { settle, onError } = useAllowlistWrite();
-  return useMutation({
-    mutationFn: async (body: Operator & { reason: string; confirmation: string }) =>
-      unwrap(await api.POST('/api/v1/admin/signup-allowlist/clear-requests', { body })).data,
-    onSuccess: (result) => settle(result.allowlist),
-    onError,
-  });
-}
-
-export interface ClearDecisionVariables extends Operator {
-  requestId: string;
-  decision: 'approve' | 'reject';
-  reason: string;
-}
-
-/** Another admin's approval (every entry goes) or 반려 of the waiting clear. */
-export function useDecideSignupAllowlistClear() {
-  const { settle, onError } = useAllowlistWrite();
-  return useMutation({
-    mutationFn: async ({
-      requestId,
-      decision,
-      reason,
-      expectedAccountId,
-    }: ClearDecisionVariables) =>
-      unwrap(
-        decision === 'approve'
-          ? await api.POST('/api/v1/admin/signup-allowlist/clear-requests/{requestId}/approve', {
-              params: { path: { requestId } },
-              body: { reason, expectedAccountId },
-            })
-          : await api.POST('/api/v1/admin/signup-allowlist/clear-requests/{requestId}/reject', {
-              params: { path: { requestId } },
-              body: { reason, expectedAccountId },
-            }),
-      ).data,
-    onSuccess: (result) => settle(result.allowlist),
-    onError,
-  });
-}
-
-/** Its requester's retraction of the waiting clear. */
-export function useRetractSignupAllowlistClear() {
-  const { settle, onError } = useAllowlistWrite();
-  return useMutation({
-    mutationFn: async ({ requestId, expectedAccountId }: Operator & { requestId: string }) =>
-      unwrap(
-        await api.POST('/api/v1/admin/signup-allowlist/clear-requests/{requestId}/retract', {
-          params: { path: { requestId } },
-          body: { expectedAccountId },
-        }),
-      ).data,
-    onSuccess: (result) => settle(result.allowlist),
-    onError,
-  });
+  return useMutation({ ...signupAllowlistWrites.clear, onSuccess: settle, onError });
 }

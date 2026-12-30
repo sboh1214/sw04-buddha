@@ -11,7 +11,6 @@ import {
   dataOf,
   documentSurvived,
   expect,
-  expectDecided,
   freshEmail,
   freshTag,
   inboxOf,
@@ -42,7 +41,7 @@ import {
  * their thread nobody; hiding the latest reply keeps the notice with no name (135-4) and tells its
  * author of the hide. 2: a dismissal tells nobody and a reporter is never told (135-1, 52-17); a
  * hide, a warning, a writing restriction, its 감경 and 조기 해제, the hide's cancellation and an
- * approved account restriction and its cancellation each tell the member its kind and, for a
+ * account restriction and its cancellation each tell the member its kind and, for a
  * restriction, its own end (52-16, 135-2, 135-6) — never the operator, the reporter, a reason or a
  * note; re-sent writes are refused and add nothing (AC 6). 3: a proposal's 채택 and 반려 tell its
  * proposer with the question (52-19); 검토 시작 and a later market link do not.
@@ -275,17 +274,15 @@ test.describe('커뮤니티 알림 (#135)', () => {
     }
   });
 
-  test('나에게 내린 운영 조치(숨김·경고·작성 제한과 그 감경·조기 해제·숨김 취소·승인된 계정 제한과 그 취소)는 종류와 그 조치의 끝나는 때만으로 조치·신고 내역에 이어 오고, 기각과 신고자에게는 오지 않으며, 다시 보낸 처리는 거절되어 아무것도 더하지 않는다', async ({
+  test('나에게 내린 운영 조치(숨김·경고·작성 제한과 그 감경·조기 해제·숨김 취소·계정 제한과 그 취소)는 종류와 그 조치의 끝나는 때만으로 조치·신고 내역에 이어 오고, 기각과 신고자에게는 오지 않으며, 다시 보낸 처리는 거절되어 아무것도 더하지 않는다', async ({
     admin,
-    secondAdmin,
     browser,
     page,
   }) => {
-    test.slow(); // two members and ten operator writes, two of them approvals
+    test.slow(); // two members and the operator's writes, each checked in the member's inbox
     const tag = freshTag();
     const rContext = await browser.newContext();
     const operator = await accountIdOf(admin);
-    const approver = await accountIdOf(secondAdmin);
     /** The restrictions in force, cancelled by the `finally` if a step failed. */
     const standing = { writing: null as string | null, account: null as string | null };
     try {
@@ -308,9 +305,11 @@ test.describe('커뮤니티 알림 (#135)', () => {
         return ((await res.json()) as { data: { id: string } }).data.id;
       };
       /** An operator write answered 200 with the action: its id and end. */
-      const act = async (path: string, data: Record<string, unknown>, by = admin) => {
-        const res = await by.post(path, {
-          data: { ...data, expectedAccountId: by === admin ? operator : approver },
+      const act = async (path: string, data: Record<string, unknown>) => {
+        const res = await admin.post(path, {
+          // An account restriction's request id; the other actions read none.
+          headers: { 'Idempotency-Key': crypto.randomUUID() },
+          data: { ...data, expectedAccountId: operator },
         });
         expect(res.status(), await res.text()).toBe(200);
         return (await res.json()) as { data: unknown };
@@ -450,30 +449,20 @@ test.describe('커뮤니티 알림 (#135)', () => {
       await page.goto('/my/notifications');
       await expect(rowTitle(page, cancelled.id)).toHaveText('운영 조치 취소: 숨김');
 
-      // --- An account restriction: asked by the admin (nothing yet), approved by the second —
-      // M's count rises by one without a reload; no orders_cancelled (M has no order).
+      // --- An account restriction: in force at once — M's count rises by one without a reload; no
+      // orders_cancelled (M has no order).
       await openCounted(page, '/my');
       const unread = await unreadCountOf(m);
       await expect(myUnread(page)).toHaveText(String(unread));
       await page.waitForTimeout(REALTIME_BUDGET_MS);
-      held = await sayingsOf(m);
-      const asked = (
+      const account = (
         (await act(`/api/v1/admin/moderation/users/${mMe.id}/account-restriction`, {
           reason: 'abnormal_trading',
           note,
           days: 7,
           subject: null,
-        })) as { data: { id: string } }
+        })) as { data: { id: string; endsAt: string } }
       ).data;
-      expect(await sayingsOf(m)).toEqual(held);
-      const requests = '/api/v1/admin/moderation/account-restriction-requests';
-      const approvePath = `${requests}/${asked.id}/approve`;
-      const approval = { reason: `승인합니다 ${tag}` };
-      const account = (
-        (await act(approvePath, approval, secondAdmin)) as {
-          data: { action: { id: string; endsAt: string } };
-        }
-      ).data.action;
       standing.account = account.id;
       await expectUnread(page, unread + 1);
       const accountNotice = noticeAbout(await inboxOf(m), 'moderation_action_taken', account.id);
@@ -484,20 +473,9 @@ test.describe('커뮤니티 알림 (#135)', () => {
       });
       expect(noticesOf(await inboxOf(m), 'orders_cancelled')).toEqual([]);
 
-      // --- The approval sent again: refused as decided, nothing new.
-      held = await sayingsOf(m);
-      await expectDecided(
-        await secondAdmin.post(approvePath, { data: { ...approval, expectedAccountId: approver } }),
-      );
-      expect(await sayingsOf(m)).toEqual(held);
-
-      // --- Its cancellation, asked and approved: '운영 조치 취소: 계정 제한'.
-      const cancelAsked = (
-        (await act(`/api/v1/admin/moderation/actions/${account.id}/account-restriction/cancel`, {
-          reason: reasonText,
-        })) as { data: { id: string } }
-      ).data;
-      await act(`${requests}/${cancelAsked.id}/approve`, approval, secondAdmin);
+      // --- Its cancellation: '운영 조치 취소: 계정 제한'; sent again, refused and nothing new.
+      const accountCancelPath = `/api/v1/admin/moderation/actions/${account.id}/cancel`;
+      await act(accountCancelPath, { reason: reasonText });
       standing.account = null;
       const accountCancelled = noticeAbout(
         await inboxOf(m),
@@ -505,6 +483,9 @@ test.describe('커뮤니티 알림 (#135)', () => {
         account.id,
       );
       expect(accountCancelled.params).toEqual({ action: 'account_restriction' });
+      held = await sayingsOf(m);
+      await expectRefused(accountCancelPath, { reason: reasonText }, 'cancelled');
+      expect(await sayingsOf(m)).toEqual(held);
 
       // --- Eight notices, every one under 커뮤니티 and naming no one: never the operators, the
       // reporter, a reason or a note (135-2, #45 13항); R heard nothing throughout (52-17).
@@ -523,44 +504,25 @@ test.describe('커뮤니티 알림 (#135)', () => {
       for (const secret of [
         adminMe.id,
         adminMe.profile.nickname,
-        approver,
         rMe.id,
         rMe.profile.nickname,
         rMe.profile.publicId,
         note,
         reasonText,
-        approval.reason,
         `신고 설명 ${tag}`,
       ]) {
         expect(said).not.toContain(secret);
       }
       expect(await communityNoticesOf(r)).toEqual([]);
     } finally {
-      // Nothing left in force on a persistent database if a step failed: a writing restriction
-      // cancelled, an account restriction's cancellation asked and approved (best effort).
-      const cleanup = { reason: `시험 정리 ${tag}` };
-      if (standing.writing !== null) {
+      // Nothing left in force on a persistent database if a step failed (best effort).
+      for (const id of [standing.writing, standing.account]) {
+        if (id === null) continue;
         await admin
-          .post(`/api/v1/admin/moderation/actions/${standing.writing}/cancel`, {
-            data: { ...cleanup, expectedAccountId: operator },
+          .post(`/api/v1/admin/moderation/actions/${id}/cancel`, {
+            data: { reason: `시험 정리 ${tag}`, expectedAccountId: operator },
           })
           .catch(() => undefined);
-      }
-      if (standing.account !== null) {
-        const asked = await admin
-          .post(`/api/v1/admin/moderation/actions/${standing.account}/account-restriction/cancel`, {
-            data: { ...cleanup, expectedAccountId: operator },
-          })
-          .then((res) => res.json() as Promise<{ data?: { id: string } }>)
-          .catch(() => ({ data: undefined }));
-        if (asked.data !== undefined) {
-          await secondAdmin
-            .post(
-              `/api/v1/admin/moderation/account-restriction-requests/${asked.data.id}/approve`,
-              { data: { ...cleanup, expectedAccountId: approver } },
-            )
-            .catch(() => undefined);
-        }
       }
       await rContext.close();
     }

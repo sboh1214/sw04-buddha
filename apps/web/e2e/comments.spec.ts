@@ -1439,8 +1439,8 @@ test.describe('댓글·대댓글', () => {
     await page.unroute(commentPages);
 
     // A read of the pages that lands — a new 댓글's — takes the thread back to 300: the text goes to
-    // the thread's end with what it said. 답글 더 보기 then reads the 361st hidden — an operator hid
-    // it meanwhile (no hiding before #50: its page is rewritten) — so its edit does not open, and
+    // the thread's end with what it said. 답글 더 보기 then reads the 361st hidden — as if an
+    // operator hid it meanwhile (its page is rewritten) — so its edit does not open, and
     // the text stays, under its placeholder now, with why, read out as new; leaving asks first
     // (오너 결정 2026-10-22 (2차) 답 2: «아니면 그 글자를 맞는 까닭과 함께 따로 둔다»).
     await box.getByTestId('comment-input').fill(`또 새 댓글 ${tag}`);
@@ -1478,9 +1478,8 @@ test.describe('댓글·대댓글', () => {
     // read of the pages that lands (another new 댓글's) takes the thread back to 300: the text goes
     // to the thread's end with what it said, not read out again. 답글 더 보기 to the thread's end
     // then finds nothing of it: the text says it is gone, read out as new where it stands — it did
-    // not move (오너 결정 2026-10-22 (2차) 답 2: «맞는 까닭», ADR-0074 7-30 — before, it kept saying
-    // why the 답글 was not editable, or that it was not read yet). Leaving asks first while it is
-    // shown; closed, leaving asks nothing.
+    // not move (오너 결정 2026-10-22 (2차) 답 2: «맞는 까닭», ADR-0074 7-30). Leaving asks first while
+    // it is shown; closed, leaving asks nothing.
     const me = await meOf(page.request);
     const deleted = await page.request.post(`/api/v1/comments/${mine}/delete`, {
       data: { expectedAccountId: me.id },
@@ -2999,15 +2998,13 @@ test.describe('탭의 세션이 먼저 다른 회원을 말하는 글 화면의 
 });
 
 test.describe('계정이 바뀌었다 돌아온 글 화면의 콘솔 — 되살린 댓글 상자의 알림과 React의 flushSync (ADR-0092 8-37)', () => {
-  // The comment drafts taken back after an account switch are said in a toast raised from an
-  // effect (`useCommentDraftsTakenBack`). The toaster stores its toasts with React's `flushSync`,
-  // which React cannot run while it runs effects: in development each such toast logged 'flushSync
-  // was called from inside a lifecycle method' once for each subscriber of the store — four on the
-  // return, eight in the mixed order, whose second raise (the same id) updates the toast. The toast
-  // is now raised once the effects are over (`toastAfterCommit`): said as before, nothing logged.
-  // React logs it in development only — against the local `next dev` these fail without the fix;
-  // the CI's run against `next start` cannot see it, and the source guard in
-  // components/ui/toaster.test.ts holds it there.
+  // The comment drafts taken back after an account switch are said in a toast raised from an effect
+  // (`useCommentDraftsTakenBack`). The toaster stores its toasts with React's `flushSync`, which
+  // React cannot run while it runs effects: a toast raised there logs 'flushSync was called from
+  // inside a lifecycle method' in development. So the toast is raised once the effects are over
+  // (`toastAfterCommit`), and nothing is logged. React logs it in development only: CI's run
+  // against `next start` cannot see it, and the source guard in components/ui/toaster.test.ts holds
+  // it there.
 
   test('세션이 먼저 다른 회원으로 바뀌었다가 앞 계정으로 돌아와 새 댓글·답글·수정 상자에 쓰던 것을 되살리고 알려도 — 정순서도, `GET /me`가 세션보다 먼저 답하는 섞인 순서도 — 콘솔에 flushSync 오류가 없다', async ({
     admin,

@@ -1,7 +1,4 @@
 import {
-  APPROVAL_REFUSALS,
-  type ApprovalRefusal,
-  type ApprovalStatus,
   MARKET_PAUSE_PATHS,
   MARKET_PAUSE_REASONS,
   MARKET_PAUSE_REFUSALS,
@@ -24,8 +21,6 @@ import { nicknameShown } from './account-closure';
 import {
   type AdminMarket,
   type AdminMarketPause,
-  type MarketPauseDecisionLogEntry,
-  type MarketPauseDecisionPending,
   isApiError,
   isApiUnreachable,
   isForAnotherAccount,
@@ -39,13 +34,12 @@ import { reviewReasonDraft } from './market-review';
 /**
  * The pure half of the 거래 일시 중단 screens (#114, ADR-0102; ADR-0093 decision 1 #173 items 1–4·13,
  * decision 2 #172 items 14·15, decision 3 '#114 조기 결과의 공개 시각', and the owner's answers Q1·Q2
- * of 2026-11-02): whether the admin detail offers a pause or a next-path request and why not, the
- * pause a 의미 변경 반려 suggests, who on screen may decide the request waiting and whether it can be
- * approved, the 일시 중단 기록's rows, what each write may send and what a refusal says. The panel
- * and its dialogs (app/admin/markets/[id]/market-pause-*.tsx) and the 일시 중단 결정 대기 queue draw
- * them. Admin-only (excluded-features.test.ts): the note, the publication instant and the operators
- * are never a member's (#24 decides what the public judging record shows). The reason and review
- * result names are lib/market-admin.ts's, which the 이벤트 로그 reads too.
+ * of 2026-11-02): whether the admin detail offers a pause or its next path and why not, the pause a
+ * 의미 변경 반려 suggests, the 일시 중단 기록's rows, what each write may send and what a refusal says.
+ * The panel and its dialogs (app/admin/markets/[id]/market-pause-*.tsx) draw them. Admin-only
+ * (excluded-features.test.ts): the operators and the reason a pause ended for are never a member's
+ * (#24 decides what the public judging record shows). The reason and review result names are
+ * lib/market-admin.ts's, which the 이벤트 로그 reads too.
  */
 
 /** 중단 사유's line under its choice in the pause dialog (`basis_change`'s says Q2's case). */
@@ -55,7 +49,7 @@ export const PAUSE_REASON_HINT: Record<MarketPauseReason, string> = {
   basis_change: copy.pauseReasonBasisChangeHint,
 };
 
-/** 검토 결과's line under its choice in the request dialog (Q1; 판정 불가 is 조기 마감 alone). */
+/** 검토 결과's line under its choice in the 재개·조기 마감 dialog (Q1; 판정 불가 is 조기 마감 alone). */
 export const PAUSE_REVIEW_RESULT_HINT: Record<MarketPauseReviewResult, string> = {
   judgeable: copy.pauseReviewJudgeableHint,
   not_judgeable: copy.pauseReviewNotJudgeableHint,
@@ -65,6 +59,12 @@ export const PAUSE_REVIEW_RESULT_HINT: Record<MarketPauseReviewResult, string> =
 export const PAUSE_PATH_LABEL: Record<MarketPausePath, string> = {
   resume: copy.pausePathResume,
   early_close: copy.pausePathEarlyClose,
+};
+
+/** 다음 경로's line under its choice in the 재개·조기 마감 dialog: what happens at once. */
+export const PAUSE_PATH_HINT: Record<MarketPausePath, string> = {
+  resume: copy.pausePathResumeHint,
+  early_close: copy.pausePathEarlyCloseHint,
 };
 
 /** How a pause ended, the 일시 중단 기록's badge; one still lasting is 진행 중 (`pauseEndLabel`). */
@@ -79,26 +79,13 @@ export function pauseEndLabel(pause: Pick<AdminMarketPause, 'endKind'>): string 
   return pause.endKind === null ? copy.pauseOngoing : PAUSE_END_KIND_LABEL[pause.endKind];
 }
 
-/** How a next-path request ended, its badge (`approval_requests.status`). */
-export const PAUSE_DECISION_STATUS_LABEL: Record<ApprovalStatus, string> = {
-  pending: copy.pauseDecisionStatusPending,
-  approved: copy.pauseDecisionStatusApproved,
-  rejected: copy.pauseDecisionStatusRejected,
-  retracted: copy.pauseDecisionStatusRetracted,
-};
-
 /**
  * Whether the admin detail draws the 거래 일시 중단 panel: on a market OPEN (to pause it) or PAUSED,
- * and on any that has a pause or a request — a closed market keeps its history, and a request still
- * waiting at the close is shown for its 반려 or 철회. Not before the open: nothing trades yet.
+ * and on any that has a pause — a closed market keeps its history. Not before the open: nothing
+ * trades yet.
  */
 export function showsPausePanel(market: Pick<AdminMarket, 'status' | 'pause'>): boolean {
-  return (
-    market.status === 'open' ||
-    market.status === 'paused' ||
-    market.pause.history.length > 0 ||
-    market.pause.log.length > 0
-  );
+  return market.status === 'open' || market.status === 'paused' || market.pause.history.length > 0;
 }
 
 /** The pause lasting now: the newest, while it has no end (at most one has none). */
@@ -119,24 +106,23 @@ function closeHasCome(closeAt: string, at: number): boolean {
  * `readAt`, the instant the row was read (a market stays OPEN past its close until the worker
  * closes it, and the API refuses a pause then by its clock). `null` when it is offered.
  */
-export type PauseUnavailable = 'status' | 'closed' | 'unsupported';
+export type PauseUnavailable = 'status' | 'closed';
 
 export function pauseUnavailable(
-  market: Pick<AdminMarket, 'status' | 'closeAt' | 'pause'>,
+  market: Pick<AdminMarket, 'status' | 'closeAt'>,
   readAt: number,
 ): PauseUnavailable | null {
   if (market.status !== 'open') return 'status';
-  if (closeHasCome(market.closeAt, readAt)) return 'closed';
-  // The old API silently strips an unfamiliar nextNoticeAt on manual pause.
-  return market.pause.noticesSupported === true ? null : 'unsupported';
+  return closeHasCome(market.closeAt, readAt) ? 'closed' : null;
 }
 
 // A notice describes the current pause, even past close while the worker has
-// yet to end it. A pending resume or early close is independent of its updates.
+// yet to end it.
 export function pauseNoticeTarget(market: Pick<AdminMarket, 'status' | 'pause'>) {
   const pause = currentPause(market);
-  if (!pause || market.status !== 'paused' || market.pause.noticesSupported !== true) return null;
-  return { pauseId: pause.id, expectedRevision: pause.notices?.[0]?.revision ?? 0 };
+  if (!pause || market.status !== 'paused') return null;
+  // A pause the server made itself has no notice until an admin adds the first.
+  return { pauseId: pause.id, expectedRevision: pause.notices[0]?.revision ?? 0 };
 }
 
 export function pauseNoticeChanged(
@@ -184,64 +170,18 @@ export function pauseNoticeDraft(
 }
 
 /**
- * Why 재개·조기 마감 요청 is not offered, in the API's order: `status` — not PAUSED (or no pause
- * lasting); `closed` — its close has come by `readAt` (the worker closes it on schedule, #173 item
- * 3); `pending` — one waits already (one at a time), which the panel shows instead. `null` when it
- * is offered.
+ * Why 재개·조기 마감 is not offered, in the API's order: `status` — not PAUSED (or no pause lasting);
+ * `closed` — its close has come by `readAt` (the worker closes it on schedule, #173 item 3). `null`
+ * when it is offered.
  */
-export type PauseDecisionUnavailable = 'status' | 'closed' | 'pending';
+export type PauseDecisionUnavailable = 'status' | 'closed';
 
 export function pauseDecisionUnavailable(
   market: Pick<AdminMarket, 'status' | 'closeAt' | 'pause'>,
   readAt: number,
 ): PauseDecisionUnavailable | null {
   if (market.status !== 'paused' || currentPause(market) === null) return 'status';
-  if (closeHasCome(market.closeAt, readAt)) return 'closed';
-  return market.pause.pending === null ? null : 'pending';
-}
-
-/**
- * Why the waiting request cannot be approved as the row read at `readAt` stands, or `null` when it
- * can (the approval checks each again at its own instant, in this order):
- * - `closed`: the market is no longer PAUSED — the worker closed it at its close — or its close has
- *   come (the worker is about to): the request is moot;
- * - `stale`: the request decides a pause that is not the current one;
- * - `early_close_only`: a path the pause's reason refuses (`pauseDecisionRefusal`'s `path`) — the
- *   재개 of an `early_result` pause asked before ADR-0223, which the request refuses now.
- * Either way its 반려 or its 철회 ends it, which any status takes.
- */
-export type PauseDecisionUnapprovable = 'closed' | 'stale' | 'early_close_only';
-
-export function pauseDecisionUnapprovable(
-  market: Pick<AdminMarket, 'status' | 'closeAt' | 'pause'>,
-  pending: Pick<MarketPauseDecisionPending, 'pauseId' | 'path' | 'reviewResult'>,
-  readAt: number,
-): PauseDecisionUnapprovable | null {
-  if (market.status !== 'paused' || closeHasCome(market.closeAt, readAt)) return 'closed';
-  const current = currentPause(market);
-  if (current?.id !== pending.pauseId) return 'stale';
-  // The path alone: a review result the reason refuses was refused at the request, always.
-  return pauseDecisionRefusal(current.reason, pending)?.path === 'path' ? 'early_close_only' : null;
-}
-
-/** What the waiting request says above its 승인, turned off (`pauseDecisionUnapprovable`). */
-export const PAUSE_DECISION_UNAPPROVABLE_NOTE: Record<PauseDecisionUnapprovable, string> = {
-  closed: copy.adminMarketPausePendingClosed,
-  stale: copy.adminMarketPausePendingStale,
-  early_close_only: copy.adminMarketPausePendingEarlyCloseOnly,
-};
-
-/**
- * Whether the admin on screen asked for the waiting request — who may not approve or reject it and
- * alone may retract it (approvals.ts `requester`, `not_requester`) — or `undefined` until `GET /me`
- * has said who is on screen (`useOperatorId`): the panel offers no decision until then. The admin
- * who paused is not excluded (#173 item 2: only the requester is).
- */
-export function isPauseDecisionRequester(
-  pending: Pick<MarketPauseDecisionPending, 'requestedBy'>,
-  operatorId: string | undefined,
-): boolean | undefined {
-  return operatorId === undefined ? undefined : pending.requestedBy.id === operatorId;
+  return closeHasCome(market.closeAt, readAt) ? 'closed' : null;
 }
 
 /** Who did a step: the nickname, '탈퇴한 사용자' for an account gone since, 시스템 for the worker. */
@@ -291,8 +231,8 @@ export function pauseOffer(
 /**
  * One pause of the 일시 중단 기록 (`AdminMarket.pause.history`) as rows below its badge: the reason,
  * the note, the publication instant of an early result, who paused it and when; then the review
- * result, when it ended and who approved its end — each absent where it has none (the worker's
- * close at `close_at` has no approver). `time` renders an instant (the admin's KST).
+ * result, when it ended, who ended it and why — each absent where it has none (nobody ends the
+ * worker's close at `close_at`). `time` renders an instant (the admin's KST).
  */
 export function pauseRows(pause: AdminMarketPause, time: (iso: string) => string): EventRow[] {
   const rows: EventRow[] = [
@@ -320,37 +260,8 @@ export function pauseRows(pause: AdminMarketPause, time: (iso: string) => string
   if (pause.endedBy !== null) {
     rows.push({ label: copy.pauseLogEndedBy, value: pauseActorName(pause.endedBy) });
   }
-  return rows;
-}
-
-/**
- * One next-path request of the 일시 중단 기록 (`AdminMarket.pause.log`) as rows below its status,
- * requester and time: the path, the review result, the reason; then how it ended — the decider, the
- * decision's instant and reason, the 철회's instant. Each absent where it has none.
- */
-export function pauseDecisionLogRows(
-  entry: MarketPauseDecisionLogEntry,
-  time: (iso: string) => string,
-): EventRow[] {
-  const rows: EventRow[] = [{ label: copy.pauseLogPath, value: PAUSE_PATH_LABEL[entry.path] }];
-  if (entry.reviewResult !== null) {
-    rows.push({
-      label: copy.pauseLogReviewResult,
-      value: PAUSE_REVIEW_RESULT_LABEL[entry.reviewResult],
-    });
-  }
-  rows.push({ label: copy.adminMarketPauseRequestReason, value: entry.reason });
-  if (entry.decidedBy !== null) {
-    rows.push({ label: copy.pauseLogDecidedBy, value: pauseActorName(entry.decidedBy) });
-  }
-  if (entry.decidedAt !== null) {
-    rows.push({ label: copy.pauseLogDecidedAt, value: time(entry.decidedAt) });
-  }
-  if (entry.decisionReason !== null) {
-    rows.push({ label: copy.pauseLogDecisionReason, value: entry.decisionReason });
-  }
-  if (entry.retractedAt !== null) {
-    rows.push({ label: copy.pauseLogRetractedAt, value: time(entry.retractedAt) });
+  if (pause.endReason !== null) {
+    rows.push({ label: copy.pauseLogEndReason, value: pause.endReason });
   }
   return rows;
 }
@@ -435,7 +346,7 @@ export function publishedAtWait(publishedLocal: string, now: number): number | n
 }
 
 /**
- * 재개·조기 마감 요청 as the dialog holds it, for a pause of `pauseReason`: the path, the review
+ * 재개·조기 마감 as the dialog holds it, for a pause of `pauseReason`: the path, the review
  * result — asked for a 실질 기준 변경 pause alone (`pauseReasonNeedsReview`), null otherwise — and the
  * reason. `refusal` is what the API would refuse the pair for (`pauseDecisionRefusal`: no review
  * result where one is needed, 재개 with 판정 불가 or of an early result); `resumeOff` says what
@@ -479,10 +390,10 @@ export function pauseDecisionDraft(
 }
 
 /**
- * The toast of an approval that went through, from the status the market was answered in: 재개, or
- * an early close — CANCELLED when no person's account had filled (#20, ADR-0117).
+ * The toast of a 재개 or an early close that went through, from the status the market was answered
+ * in — CANCELLED when no person's account had filled (#20, ADR-0117).
  */
-export function pauseApprovalSuccess(status: MarketStatus): string {
+export function pauseDecisionSuccess(status: MarketStatus): string {
   if (status === 'open') return copy.adminMarketPauseResumed;
   return status === 'cancelled'
     ? copy.adminMarketPauseEarlyCancelled
@@ -492,31 +403,15 @@ export function pauseApprovalSuccess(status: MarketStatus): string {
 // ---- what a refusal says ---------------------------------------------------------------------
 
 /**
- * The two-person rule's refusals as the pause's next path says them: the requester's in its own
- * words, the rest as every approval screen says them (`creator` and `editor` are the review's,
- * which no pause meets).
+ * The write a refusal answers: the pause (`POST …/pause`, whose `reason` is the 중단 사유), a public
+ * notice, or its next path (`POST …/pause-decisions`, which names the pause it decides and whose
+ * `reason` is the text).
  */
-const PAUSE_REFUSAL_MESSAGES: Readonly<Record<ApprovalRefusal, string>> = {
-  requester: copy.adminMarketPauseExcludedRequester,
-  decided: copy.errApprovalDecided,
-  retracted: copy.errApprovalRetracted,
-  not_requester: copy.errApprovalNotRequester,
-  creator: copy.errApprovalCreator,
-  editor: copy.errApprovalEditor,
-  no_decider: copy.errApprovalNoDecider,
-};
-
-/**
- * The write a refusal answers: the pause (`POST …/pause`, whose `reason` is the 중단 사유), the
- * next-path request (`POST …/pause-decisions`, which names the pause it was asked on) or a
- * decision of it (its approval, 반려 or 철회) — the last two's `reason` is the text. The request
- * and its approval each meet `pause` 'stale', and say it in their own words.
- */
-export type PauseWrite = 'pause' | 'notice' | 'request' | 'decision';
+export type PauseWrite = 'pause' | 'notice' | 'decision';
 
 /**
  * The fields of the pause's dialogs a refusal can land under. Not the review result: both its
- * refusals are said above the buttons (`pauseFailure`), and the request dialog's draft keeps the
+ * refusals are said above the buttons (`pauseFailure`), and the decision dialog's draft keeps the
  * confirm off until the pair is one the pause's reason allows (`pauseDecisionDraft`).
  */
 export type PauseField =
@@ -531,19 +426,16 @@ export type PauseField =
 /**
  * Where a refused pause write is said (#114):
  * - `field`: under the input it is about — the 중단 사유, the note, the publication instant
- *   (required, only an early result's, after the pause, unreadable), the request's path (재개 with
- *   판정 불가 or of an early result), the reason;
+ *   (required, only an early result's, after the pause, unreadable), the path (재개 with 판정 불가
+ *   or of an early result), the reason;
  * - `alert`: in the dialog, which stays — the market's state (not OPEN for a pause, not PAUSED for
- *   a request or an approval, its close come by the clock, another request waiting), the pause
- *   no longer the current one (the request's own — the screen's pause was resumed and another
- *   made, before or after the dialog opened — or, at the approval, the one the request named), a
- *   review result refused either way (required, or one the pause's reason takes none of: the
- *   dialog's draft checks the same rules for the pause it names, so only a client other than the
- *   dialog gets there — no input is to blame), an unknown request, the approval of an early
- *   result's 재개 asked before ADR-0223, APPROVAL_NOT_ALLOWED by its reason (the requester,
- *   decided, retracted, no other admin to decide), the market gone, a
- *   session ended or a role revoked, a request that never reached the API. `refresh` when the
- *   screen behind is out of date: the caller reads the detail again;
+ *   its next path, its close come by the clock), the pause no longer the current one (the screen's
+ *   was resumed and another made, before or after the dialog opened), a ledger that does not pass
+ *   its check yet, a review result refused either way (required, or one the pause's reason takes
+ *   none of: the dialog's draft checks the same rules for the pause it names, so only a client
+ *   other than the dialog gets there — no input is to blame), the market gone, a session ended or
+ *   a role revoked, a request that never reached the API. `refresh` when the screen behind is out
+ *   of date: the caller reads the detail again;
  * - `toast`: the cookie of another account (ADR-0092): nothing was done, the dialog closes and the
  *   session is asked again.
  */
@@ -567,10 +459,6 @@ export function pauseFailure(error: unknown, write: PauseWrite): PauseFailure {
   if (isApiError(error, 'UNAUTHENTICATED')) return alert(copy.errUnauthenticated);
   // Not the account check above: AdminGuard's, once another admin revoked this one's role.
   if (isApiError(error, 'FORBIDDEN')) return alert(copy.adminOnly);
-  if (isApiError(error, 'APPROVAL_NOT_ALLOWED')) {
-    const refusal = APPROVAL_REFUSALS.find((reason) => reason === validationMessage(error));
-    return alert(refusal === undefined ? copy.errUnknown : PAUSE_REFUSAL_MESSAGES[refusal], true);
-  }
   if (isApiError(error, 'NOT_FOUND')) return alert(copy.adminMarketNotFound, true);
   if (!isApiError(error, 'VALIDATION_ERROR')) {
     return alert(isApiUnreachable(error) ? copy.errNetwork : copy.errUnknown);
@@ -602,16 +490,11 @@ export function pauseFailure(error: unknown, write: PauseWrite): PauseFailure {
     case 'pauseId':
       return alert(copy.errMarketPauseNoticeChanged, true);
     case 'pause':
-      if (write === 'notice') return alert(copy.errMarketPauseNoticeChanged, true);
-      if (message !== refused.pause.stale) return alert(copy.errMarketPauseDecisionPending, true);
-      // The pause the request names (the screen's) was resumed and the market paused again: ask
-      // again on the pause now. The approval's is the request's own pause: 반려 or 철회 ends it.
+      // The pause the write names (the screen's) was resumed and the market paused again.
       return alert(
-        write === 'request' ? copy.errMarketPauseRequestStale : copy.errMarketPauseDecisionStale,
+        write === 'notice' ? copy.errMarketPauseNoticeChanged : copy.errMarketPauseDecisionStale,
         true,
       );
-    case 'requestId':
-      return alert(copy.errMarketPauseUnknown, true);
     case 'reason':
       return write === 'pause'
         ? field('pauseReason', copy.errMarketPauseReason)
@@ -639,9 +522,6 @@ export function pauseFailure(error: unknown, write: PauseWrite): PauseFailure {
           return field('resultPublishedAt', copy.errMarketPausePublishedAtTime);
       }
     case 'path':
-      // At the approval, the 재개 of an early result asked before ADR-0223: the decision's dialog
-      // has no path to point at, and only a 반려 or a 철회 ends that request.
-      if (write === 'decision') return alert(copy.errMarketPauseDecisionEarlyCloseOnly, true);
       return field(
         'path',
         message === refused.path.earlyCloseOnly

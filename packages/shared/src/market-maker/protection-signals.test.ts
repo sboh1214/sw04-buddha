@@ -1,43 +1,42 @@
 import { describe, expect, it } from 'vitest';
-import { hasMakerFlowBias, observeMakerLoss, type MakerFlowGroup } from './protection-signals.js';
+import {
+  hasMakerFlowBias,
+  makerFlowBiasBp,
+  makerFlowTotals,
+  observeMakerLoss,
+  type MakerFlowGroup,
+} from './protection-signals.js';
 
-const yes = (qty: bigint): MakerFlowGroup => ({
-  outcome: 'YES',
-  side: 'buy',
-  makerIncoming: true,
-  qty,
-});
-const no = (qty: bigint): MakerFlowGroup => ({
-  outcome: 'NO',
-  side: 'buy',
-  makerIncoming: true,
-  qty,
-});
+/** The bot buys YES from a member's sale of it, and NO from a member's sale of that. */
+const yes = (qty: bigint): MakerFlowGroup => ({ outcome: 'YES', side: 'sell', qty });
+const no = (qty: bigint): MakerFlowGroup => ({ outcome: 'NO', side: 'sell', qty });
 
 describe('short-term maker flow (#419)', () => {
+  // The incoming member order, and the way the resting bot moved.
   const directions = [
-    ['YES', 'buy', true, 'yes'],
-    ['NO', 'sell', true, 'yes'],
-    ['NO', 'buy', false, 'yes'],
-    ['YES', 'sell', false, 'yes'],
-    ['NO', 'buy', true, 'no'],
-    ['YES', 'sell', true, 'no'],
-    ['YES', 'buy', false, 'no'],
-    ['NO', 'sell', false, 'no'],
+    ['YES', 'sell', 'yes'],
+    ['NO', 'buy', 'yes'],
+    ['NO', 'sell', 'no'],
+    ['YES', 'buy', 'no'],
   ] as const;
   it.each(directions)(
-    'combines %s %s (maker incoming=%s) as %s with each other group',
-    (outcome, side, makerIncoming, direction) => {
-      const group = { outcome, side, makerIncoming, qty: 15n };
-      for (const [other, action, incoming, expected] of directions) {
-        if (other === outcome && action === side && incoming === makerIncoming) continue;
-        const partner = { outcome: other, side: action, makerIncoming: incoming, qty: 15n };
+    'combines a member %s %s as %s with each other group',
+    (outcome, side, direction) => {
+      const group = { outcome, side, qty: 15n };
+      for (const [other, action, expected] of directions) {
+        if (other === outcome && action === side) continue;
+        const partner = { outcome: other, side: action, qty: 15n };
         // Equal quantities either cancel completely or reinforce to 100%.
         expect(hasMakerFlowBias([group, partner], 30, 10_000)).toBe(direction === expected);
         expect(hasMakerFlowBias([partner, group], 30, 1)).toBe(direction === expected);
       }
     },
   );
+  it('reports the bias it compared, rounded down', () => {
+    expect(makerFlowBiasBp(makerFlowTotals([]))).toBe(0);
+    expect(makerFlowBiasBp(makerFlowTotals([yes(27n), no(3n)]))).toBe(8_000);
+    expect(makerFlowBiasBp(makerFlowTotals([yes(1n), no(2n)]))).toBe(3_333);
+  });
   it.each([
     [27n, 3n, true],
     [26n, 4n, false],

@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
   expireUrgentRequests,
+  matchesDuty,
   readDraftQueue,
-  recoverAbandonedDrafts,
+  readDutyEvents,
+  recoverAbandonedRuns,
+  servesDuty,
   getReleaseSetting,
   readCollectionKeywords,
   readCollectionSources,
@@ -14,6 +17,7 @@ import {
 import { CLAUDE_DAILY_DRAFT_LIMIT, RELEASE_SETTINGS } from '@buddha/shared';
 import { runIssueDraft } from '../jobs/claude-generation.js';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { CLAUDE_LIMITS } from '../jobs/claude-provider.js';
 import { collectSource, recordDisabledCollection } from './collect.js';
 import { collectionKeyReader } from './credentials.js';
 import { triageArchived, triageItem, type ClassifierConfig } from './triage.js';
@@ -35,7 +39,10 @@ export function draftingPool(
   enabled: boolean,
   active: () => boolean,
   slot: number,
+  /** How many feeds can supply a draft. Any other would leave part of each window unused. */
   feedCount: number,
+  /** Whether one more draft may still begin. */
+  fits: () => boolean = () => true,
 ) {
   // Interleave the feeds' first items, then their second items, and so on.
   // Each slot starts where the last 128 positions ended, even across nights
@@ -79,9 +86,13 @@ export function draftingPool(
     waiting.sort((a, b) => a.round - b.round || a.rank - b.rank);
     waiting.splice(MAX_WAITING);
   }
+  // A draft can take minutes, so each admission checks the time again, and at night
+  // whether an admin is still on duty for the event of its issue.
   async function finish(
     report?: (issueId: string, result: Awaited<ReturnType<typeof runIssueDraft>>) => void,
+    night = false,
   ) {
+    const startable = () => active() && fits();
     if (!waiting.length || !active()) return;
     const { collectedItems: items, issueEvidence: links } = schema;
     const rows = await db
@@ -108,9 +119,7 @@ export function draftingPool(
         observed.publishedAt.getTime() !== row.item.publishedAt.getTime() ||
         observed.canonicalUrl !== row.item.canonicalUrl ||
         row.item.fingerprint !== observed.fingerprint ||
-        (row.item.titleFingerprint === null
-          ? row.item.title !== observed.title
-          : row.item.titleFingerprint !== observed.titleFingerprint)
+        row.item.titleFingerprint !== observed.titleFingerprint
       )
         continue;
       const group = candidates.get(row.issueId) ?? [];
@@ -122,7 +131,7 @@ export function draftingPool(
       const entries = candidates.get(issue.id)!;
       entries.sort((a, b) => b.observed.publishedAt.getTime() - a.observed.publishedAt.getTime());
       for (const input of entries) {
-        if (!active()) return;
+        if (!startable()) return;
         const { observed, review, body } = input;
         const result = await runIssueDraft(
           db,
@@ -136,12 +145,17 @@ export function draftingPool(
             title: observed.title,
             body,
             observedAt: observed.collectedAt,
+            night,
           },
-          active,
+          startable,
           input.urgentRequest,
         );
         report?.(issue.id, result);
-        if (result.status === 'budget_blocked') return;
+        // The draft of another article may still fit in what is left of the cap.
+        if (result.status === 'budget_blocked') {
+          if (result.exhausted) return;
+          continue;
+        }
         if (result.status === 'deferred') {
           if (result.scope === 'scan') return;
           if (result.scope === 'issue') break;
@@ -169,42 +183,68 @@ function activeSlot(scheduledAt: Date, now: number): Mode | undefined {
   return minute % 15 === 0 && age < 15 * MINUTE ? 'general' : undefined;
 }
 
+// A draft may take its whole time limit. Start one only if it would still end within the
+// slot of this scan, before the next scan is due on the same queue.
+function draftFits(scheduledAt: Date, mode: Mode) {
+  const now = Date.now();
+  return [now, now + CLAUDE_LIMITS.draft.timeoutMs].every(
+    (at) => activeSlot(scheduledAt, at) === mode,
+  );
+}
+
 /** Use the same 23:00 final minute for a new urgent request and an ordinary scan. */
 export function generalCollectionOpen(now: number) {
   const interval = 15 * MINUTE;
   return activeSlot(new Date(Math.floor(now / interval) * interval), now) === 'general';
 }
 
-function eligible(mode: Mode, source: CollectionSource) {
-  return mode === 'general' || (source.kind === 'official' && source.nightCollection);
-}
+const archived = (source: CollectionSource) => source.kind === 'official' && source.nightCollection;
 
-// One consecutive index per general slot, including across nights.
-function generalSlot(scheduledAt: Date) {
+// One consecutive index per slot of a mode, across days: 61 general slots a day, 8 at night.
+function slotIndex(scheduledAt: Date, mode: Mode) {
   const local = scheduledAt.getTime() + KST;
-  const day = 24 * 60 * MINUTE;
-  const slot = ((local % day) - 8 * 60 * MINUTE) / (15 * MINUTE);
-  return Math.floor(local / day) * 61 + slot;
+  const hour = 60 * MINUTE;
+  const day = Math.floor(local / (24 * hour));
+  const time = local % (24 * hour);
+  return mode === 'archive' ? day * 8 + time / hour : day * 61 + (time - 8 * hour) / (15 * MINUTE);
 }
 
 /** Only the four collection responses and the two active classifications hold
  * full text outside this bounded buffer. Never hold a fetch slot waiting for
  * a classifier. Deferred items can use a fresh observation on the next scan. */
 function classificationPool(db: Db, active: () => boolean) {
-  const waiting: { input: Evidence; rank: number; round: number; bytes: number }[] = [];
+  type Job = { input: Evidence; rank: number; round: number; bytes: number; held?: true };
+  const waiting: Job[] = [];
   const running = new Map<number, Promise<unknown>>();
   let bytes = 0;
   let failed = false;
+  // Claude takes no article for now. Those that need a call are held for a later scan, unless
+  // a call that was still under way gets an answer. The others are grouped without one.
+  let stopped = false;
+
+  // A late feed's first article can displace an earlier feed's hundredth.
+  function enqueue(jobs: Job[]) {
+    for (const job of jobs) bytes += job.bytes;
+    waiting.push(...jobs);
+    waiting.sort((a, b) => a.round - b.round || a.rank - b.rank);
+  }
 
   function dispatch() {
     while (running.size < CLASSIFIERS && active()) {
       // Preserve order within a feed and serve other feeds before its next round.
-      const index = waiting.findIndex(({ input }) => !running.has(input.source.id));
+      const index = waiting.findIndex(
+        ({ input, held }) => !running.has(input.source.id) && !(stopped && held),
+      );
       if (index < 0) return;
       const job = waiting.splice(index, 1)[0]!;
       bytes -= job.bytes;
       const { input } = job;
-      const task = triageItem(db, input.observed.id, input)
+      const task = triageItem(db, input.observed.id, input, (outcome) => {
+        if (outcome === 'classified') stopped = false;
+        if (outcome !== 'stopped') return;
+        stopped = true;
+        enqueue([{ ...job, held: true }]);
+      })
         .catch(() => {
           failed = true;
         })
@@ -220,24 +260,24 @@ function classificationPool(db: Db, active: () => boolean) {
     if (!batch.size || !active()) return;
     // One read per response (at most 100 items). Already attached entries and
     // duplicates owned by another feed must not consume any waiting capacity.
-    const { collectedItems, issueEvidence } = schema;
+    // An article whose call failed before goes last, so it cannot keep an outage going.
+    const { claudeRuns, collectedItems, issueEvidence } = schema;
+    const calls = db.$count(claudeRuns, eq(claudeRuns.itemId, collectedItems.id));
     const rows = await db
       .select({ id: collectedItems.id, sourceId: collectedItems.sourceId })
       .from(collectedItems)
       .leftJoin(issueEvidence, eq(issueEvidence.itemId, collectedItems.id))
       .where(and(inArray(collectedItems.id, [...batch.keys()]), isNull(issueEvidence.itemId)))
-      .orderBy(collectedItems.collectedAt, collectedItems.id);
+      .orderBy(calls, collectedItems.collectedAt, collectedItems.id);
     if (!active()) return;
-    let round = 0;
+    const jobs: Job[] = [];
     for (const { id, sourceId } of rows) {
       const input = batch.get(id)!;
       if (input.source.id !== sourceId) continue;
       const size = Buffer.byteLength(input.body) + Buffer.byteLength(input.observed.title);
-      waiting.push({ input, rank, round: round++, bytes: size });
-      bytes += size;
+      jobs.push({ input, rank, round: jobs.length, bytes: size });
     }
-    // A late feed's first article can displace an earlier feed's hundredth.
-    waiting.sort((a, b) => a.round - b.round || a.rank - b.rank);
+    enqueue(jobs);
     while (waiting.length > MAX_WAITING || bytes > MAX_WAITING_BYTES) {
       bytes -= waiting.pop()!.bytes;
     }
@@ -248,7 +288,7 @@ function classificationPool(db: Db, active: () => boolean) {
     while (running.size) await Promise.all(running.values());
     if (failed) throw new Error('evidence_consumer_failed');
   }
-  return { submit, finish };
+  return { submit, finish, stopped: () => stopped };
 }
 
 export const fold = (value: string) =>
@@ -303,19 +343,29 @@ export async function runScheduledCollection(
 
   try {
     await expireUrgentRequests(db);
-    if (mode === 'general') await recoverAbandonedDrafts(db);
-    const { targets, keywords, reviews } = await db.transaction(
+    await recoverAbandonedRuns(db);
+    const day = mode === 'general';
+    const { sources, keywords, reviews, duty } = await db.transaction(
       async (tx) => ({
-        targets: (await readCollectionSources(tx)).filter((source) => eligible(mode, source)),
-        keywords: mode === 'general' ? await readCollectionKeywords(tx) : [],
-        reviews: mode === 'general' ? await readFeedApprovals(tx) : [],
+        sources: await readCollectionSources(tx),
+        keywords: day ? await readCollectionKeywords(tx) : [],
+        reviews: await readFeedApprovals(tx),
+        // Nobody would look at a night's draft unless an admin is on duty for its event.
+        duty: day ? [] : await readDutyEvents(tx, new Date()),
       }),
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
+    const reviewOf = (source: CollectionSource) =>
+      reviews.find((row) => row.sourceId === source.id && row.feedUrl === source.feedUrl);
+    // Whether the articles of a feed are read now, rather than only archived.
+    const consumed = (source: CollectionSource) =>
+      day || (reviewOf(source) !== undefined && servesDuty(duty, source.category?.id ?? null));
+    const eligible = (source: CollectionSource) => archived(source) || consumed(source);
+    const targets = sources.filter(eligible);
     const active = () => !drain?.aborted && activeSlot(scheduledAt, Date.now()) === mode;
     if (!targets.length) {
       await recordDisabledCollection(db);
-      if (mode === 'general') await triageArchived(db, [], scheduledAt, active);
+      if (day) await triageArchived(db, [], scheduledAt, active);
       return { mode, status: 'disabled' as const, ...counts };
     }
 
@@ -325,30 +375,37 @@ export async function runScheduledCollection(
     const currentRunIds: string[] = [];
     const keyFor = collectionKeyReader();
     const allowed = (source: CollectionSource) =>
-      activeSlot(scheduledAt, Date.now()) === mode && eligible(mode, source);
+      activeSlot(scheduledAt, Date.now()) === mode && eligible(source);
     const pool = classificationPool(db, active);
-    const enabled = mode === 'general' && reviews.length > 0 && (await draftsEnabled(db, options));
-    const slot = mode === 'general' ? generalSlot(scheduledAt) : 0;
-    const drafts = draftingPool(db, enabled, active, slot, targets.length);
+    // Once an outage holds an article back, the call that tries again is not left to a later
+    // article or a draft of this scan. The next scan starts over with the first in order.
+    const queued: ClassifierConfig = { ...options, behind: pool.stopped };
+    const drafting = targets.filter((source) => consumed(source) && reviewOf(source) !== undefined);
+    const enabled = drafting.length > 0 && (await draftsEnabled(db, options));
+    const slot = slotIndex(scheduledAt, mode);
+    const drafts = draftingPool(db, enabled, active, slot, drafting.length, () =>
+      draftFits(scheduledAt, mode),
+    );
     const first = slot % targets.length;
     let next = 0;
     let unavailable = false;
     // Preserve evidence even without a keyword match. A calendar or existing market
-    // can take precedence over a keyword (#439). Night collection has no consumer.
+    // can take precedence over a keyword (#439). At night only the articles about an
+    // event with an admin on duty have a consumer. The others wait for the morning.
     async function run() {
       while (next < targets.length) {
         if (!active()) return;
         const rank = next++;
-        const feedIndex = (first + rank) % targets.length;
-        const target = targets[feedIndex]!;
+        const target = targets[(first + rank) % targets.length]!;
         const batch = new Map<string, Evidence>();
-        const review = reviews.find((row) => row.sourceId === target.id);
+        const review = reviewOf(target);
         try {
           const result = await collectSource(
             db,
             target.id,
-            mode === 'general'
+            consumed(target)
               ? (item, body, redirected) => {
+                  if (!day && !matchesDuty(duty, item, body)) return Promise.resolve();
                   if (matches(target, item.title, body)) matchingIds.add(item.id);
                   if (active())
                     batch.set(item.id, {
@@ -356,7 +413,7 @@ export async function runScheduledCollection(
                       body,
                       source: target,
                       redirected,
-                      options,
+                      options: queued,
                       review,
                       active,
                     });
@@ -370,10 +427,10 @@ export async function runScheduledCollection(
             },
           );
           counts[result.status]++;
-          if (mode === 'general' && result.status === 'succeeded') {
+          if (consumed(target) && result.status === 'succeeded') {
             refreshed.push(target);
             currentRunIds.push(result.id);
-            drafts.collect(batch, feedIndex);
+            drafts.collect(batch, drafting.indexOf(target));
             await pool.submit(batch, rank);
           }
         } catch {
@@ -388,10 +445,8 @@ export async function runScheduledCollection(
     if (unavailable) throw new Error('collection_record_failed');
     counts.matchedItems = matchingIds.size;
     if (next < targets.length) return { mode, status: 'incomplete' as const, ...counts };
-    if (mode === 'general') {
-      await triageArchived(db, refreshed, scheduledAt, active, currentRunIds);
-      await drafts.finish();
-    }
+    if (day) await triageArchived(db, refreshed, scheduledAt, active, currentRunIds);
+    await drafts.finish(undefined, !day);
     const status = counts.failed ? 'failed' : counts.succeeded ? 'succeeded' : 'disabled';
     return { mode, status, ...counts };
   } catch {

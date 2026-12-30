@@ -26,12 +26,12 @@ import { markets } from './markets.js';
  * a market (markets are never deleted). Only a public market can be watched; one that goes back to
  * DRAFT from SCHEDULED (#78's 되돌리기) keeps its rows, its switches included.
  *
- * buddha_app keeps SELECT, INSERT and DELETE, and UPDATE of `price_alert` only (migration 0085, as
- * 0079 did for the inbox's `categories_off`): no app write moves a watch's account, market or
- * `watched_at`. The switch's UPDATE changes no key column, so its foreign keys take no lock on the
- * market row (an insert's takes it FOR KEY SHARE) and it never waits on an event holding the market
- * FOR UPDATE; the readers under the market lock (#54's `marketAudience`, #146's
- * `priceAlertAudience`) take no row lock, so nothing waits on it either (ADR-0183 I-18).
+ * buddha_app keeps SELECT, INSERT and DELETE, and UPDATE of `price_alert` only (as of the inbox's
+ * `categories_off`): no app write moves a watch's account, market or `watched_at`. The switch's
+ * UPDATE changes no key column, so its foreign keys take no lock on the market row (an insert's
+ * takes it FOR KEY SHARE) and it never waits on an event holding the market FOR UPDATE; the readers
+ * under the market lock (#54's `marketAudience`, #146's `priceAlertAudience`) take no row lock, so
+ * nothing waits on it either (ADR-0183 I-18).
  */
 export const marketWatches = pgTable(
   'market_watches',
@@ -53,7 +53,7 @@ export const marketWatches = pgTable(
      * new watch. A watch is a row: an unwatch deletes it, a re-watch inserts a new one (off again),
      * and the account closure deletes every one. Kept but unused once the market has reached its
      * close (146-8: hidden). Written only by `setPriceAlert` (@buddha/db price-alert-switch.ts —
-     * buddha_app may UPDATE this column only, migration 0085); read without a lock by the producer
+     * buddha_app may UPDATE this column only); read without a lock by the producer
      * under the market lock (price-notifications.ts `priceAlertAudience`).
      */
     priceAlert: boolean().notNull().default(false),
@@ -81,7 +81,7 @@ export const marketWatches = pgTable(
 /**
  * The history behind `market_watches` (#95: the owner keeps 등록·해제 as events; the list shows
  * only current watches). Append-only like `ledger_entries` and `payment_events`: buddha_app holds
- * INSERT/SELECT only (migration 0023). `action`: WATCH_EVENT_ACTIONS in @buddha/shared, held to
+ * INSERT/SELECT only. `action`: WATCH_EVENT_ACTIONS in @buddha/shared, held to
  * that list by a CHECK as well, since a row written wrong could never be corrected.
  *
  * Both FKs are RESTRICT like every append-only record's (`ledger_entries`, `admin_actions`,

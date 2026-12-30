@@ -14,7 +14,7 @@ interface MarketRuleFieldsProps {
   disabled: boolean;
   /**
    * The group's hint: by default the draft's (blank items save, 검수 제출 needs them all); the 규칙
-   * 보충 form passes its own, and an open market's edit, whose items are off, none (`null`).
+   * 보충 form passes its own, and an edit form whose items are off none (`null`).
    */
   hint?: string | null;
 }

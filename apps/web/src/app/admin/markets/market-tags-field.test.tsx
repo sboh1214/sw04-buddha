@@ -41,6 +41,8 @@ describe('MarketTagsField', () => {
     const locked = draw({ tags: ['AI'] }, true);
     expect(byTestId(locked, 'market-tags-input')?.attributes).toHaveProperty('disabled');
     expect(byTestId(locked, 'market-tags-add')?.attributes).toHaveProperty('disabled');
-    expect(byTestId(locked, 'market-tags-remove-0')?.attributes).toHaveProperty('disabled');
+    // The chip stays to be read, without its ✕.
+    expect(byTestId(locked, 'market-tags-item-0')?.text).toBe('AI');
+    expect(byTestId(locked, 'market-tags-remove-0')).toBeUndefined();
   });
 });

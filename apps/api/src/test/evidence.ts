@@ -16,6 +16,7 @@ export async function datedArticle(db: Db, url = 'https://www.bok.or.kr/portal/m
       title: '발표 자료',
       excerpt: '발표 요약',
       fingerprint: createHash('sha256').update(url).digest('hex'),
+      titleFingerprint: createHash('sha256').update('발표 자료').digest('hex'),
       publishedAt: new Date('2026-09-01T00:00:00Z'),
     })
     .onConflictDoNothing();

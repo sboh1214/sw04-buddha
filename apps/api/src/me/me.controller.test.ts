@@ -409,15 +409,4 @@ describe.skipIf(!hasTestInfra)('/api/v1/me (integration)', () => {
       expect(await storedZone(user.id)).toBe('Pacific/Chatham');
     });
   });
-
-  it('serves no unverified contact any more: PUT /me/contact is gone (ADR-0070)', async () => {
-    const res = await t.app.inject({
-      method: 'PUT',
-      url: '/api/v1/me/contact',
-      headers: { cookie: user.cookie, origin: 'http://localhost:3000' },
-      payload: { realName: '홍길동', phone: '01012345678', expectedAccountId: user.id },
-    });
-    expect(res.statusCode).toBe(404);
-    expect(await t.db.select().from(schema.phoneVerifications)).toEqual([]);
-  });
 });

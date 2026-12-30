@@ -83,8 +83,8 @@ function marketRefOf(row: MarketRow): DisputeMarketRef {
  * - 철회 (`retract`, signed in is enough): the submitter's own, while pending and the deadline
  *   ahead (#173 item 6). Neither a submission nor a retraction tells anyone: the member's own act
  *   (#188, ADR-0160).
- * - 기각·수용 (`decide`): one admin who did not register the dispute's judgement version — its
- *   approver may (#173 item 2) — with a reason the submitter reads (#173 item 7), written with its
+ * - 기각·수용 (`decide`): one admin with no conflict on the market, the registrant and the approver
+ *   of its judgement included, with a reason the submitter reads (#173 item 7), written with its
  *   `admin_actions` row (`market_dispute_dismiss|accept`, payload the dispute, its version and the
  *   reason — never the submitter's body), and the submitter's `market_dispute_decided` notice
  *   (#188, ADR-0160; 52-14, 188-3: the decision and its public reason) keyed by that row. An
@@ -204,14 +204,13 @@ export class MarketDisputeService {
    * 기각 (`dismiss`) or 수용 (`accept`) of the market's dispute `disputeId` by `adminId` (`POST
    * /admin/markets/:id/disputes/:disputeId/dismiss|accept`): NOT_FOUND for a dispute of no such
    * market; DISPUTE_NOT_ALLOWED `retracted` or `decided` for one no longer pending, then
-   * `registrant` for the admin who registered its judgement version and `own` for its submitter
-   * (`disputeDecisionRefusal`); FORBIDDEN for an admin whose role was revoked while it waited.
-   * Writes the decision (`decideMarketDispute`: a dismissal takes one off the hold count) and its
-   * `admin_actions` row at the database clock after the locks, then, last, the transaction's one
-   * `createNotifications` call (#188, ADR-0160; 52-14, 188-3·188-4): the submitter's
-   * `market_dispute_decided` — `dismissed` or `accepted` with the public reason, keyed by the
-   * decision's `admin_actions` row (a dispute decided again after a reopen is told again) — and
-   * answers the admin detail, which carries no list of who was told (ADR-0064). After COMMIT
+   * `own` for its submitter (`disputeDecisionRefusal`); FORBIDDEN for an admin whose role was
+   * revoked while it waited. Writes the decision (`decideMarketDispute`: a dismissal takes one off
+   * the hold count) and its `admin_actions` row at the database clock after the locks, then, last,
+   * the transaction's one `createNotifications` call (#188, ADR-0160; 52-14, 188-3·188-4): the
+   * submitter's `market_dispute_decided` — `dismissed` or `accepted` with the public reason, keyed
+   * by the decision's `admin_actions` row (a dispute decided again after a reopen is told again) —
+   * and answers the admin detail, which carries no list of who was told (ADR-0064). After COMMIT
    * `market:status` (unchanged), `market.resolve` with no delay after a dismissal that left nothing
    * holding past the deadline, and `user:notification` to the submitter when the notice reached
    * them.
@@ -238,24 +237,7 @@ export class MarketDisputeService {
       if (decider?.role !== 'admin') throw new AppError('FORBIDDEN', { message: 'Admin only' });
       const dispute = await lockedDispute(tx, marketId, disputeId);
       const now = await clockTimestamp(tx);
-      const [judgement] = await tx
-        .select({ registeredBy: marketJudgements.registeredBy })
-        .from(marketJudgements)
-        .where(
-          and(
-            eq(marketJudgements.marketId, marketId),
-            eq(marketJudgements.version, dispute.judgementVersion),
-          ),
-        );
-      if (!judgement) {
-        throw new AppError('INTERNAL', { message: `Dispute ${disputeId} has no judgement` });
-      }
-      const refusal = disputeDecisionRefusal(
-        dispute,
-        adminId,
-        judgement.registeredBy,
-        dispute.userId,
-      );
+      const refusal = disputeDecisionRefusal(dispute, adminId, dispute.userId);
       if (refusal !== null) throw disputeNotAllowed(refusal);
       await assertMarketDecisionEligibility(tx, marketId, adminId, body.noConflictConfirmed);
       const result = await decideMarketDispute(tx, {
@@ -393,7 +375,7 @@ export class MarketDisputeService {
     deadline: Date | null,
     now: Date,
   ): MyDispute {
-    // markets_provisional_check and the judgement's NOT NULL: a disputed version has its deadline.
+    // markets_judged_check and the judgement's NOT NULL: a disputed version has its deadline.
     if (deadline === null) {
       throw new AppError('INTERNAL', { message: `Dispute ${row.id} has no deadline` });
     }

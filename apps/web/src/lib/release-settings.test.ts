@@ -1,7 +1,5 @@
 import {
-  MARKET_MAKER_TIMING_SETTINGS,
-  RELEASE_SETTING_CHANGE_BASES,
-  RELEASE_SETTINGS,
+  ORDER_ACCEPTING_SETTING,
   RELEASE_SETTING_REASON_MAX_LENGTH,
   RELEASE_SETTING_STATUSES,
   RELEASE_SETTING_STATUS_LABELS,
@@ -16,6 +14,9 @@ import {
   RELEASE_SETTING_STATUS_HINT,
   formatReleaseSettingState,
   formatReleaseSettingValue,
+  formatReleaseSettingWithUnit,
+  intakeCloseForm,
+  launchValuePlan,
   parseReleaseSettingValueText,
   releaseSettingChangeRefusal,
   releaseSettingFormDefaults,
@@ -27,14 +28,8 @@ import {
   releaseSettingValueText,
   releaseSettingsView,
   replaceReleaseSetting,
+  toApplyLaunchValuesBody,
   toReleaseSettingChangeBody,
-  RELEASE_SETTING_BASIS_TEXT,
-  changeRequestActions,
-  releaseSettingApprovalSummary,
-  releaseSettingChangePreview,
-  releaseSettingDecisionReasonError,
-  releaseSettingPathBadge,
-  releaseSettingRequestFailure,
 } from './release-settings';
 
 const INTEGER = {
@@ -49,6 +44,8 @@ const OBJECT = {
   properties: { hours: { type: 'integer' } },
 };
 
+const UPDATED_AT = '2026-12-16T01:02:03.456Z';
+
 function item(overrides: Partial<ReleaseSetting> = {}): ReleaseSetting {
   return {
     key: 'test.grant_coin',
@@ -59,9 +56,10 @@ function item(overrides: Partial<ReleaseSetting> = {}): ReleaseSetting {
     status: 'undecided',
     value: null,
     updatedAt: null,
+    revision: 'unset',
+    holdsMakerStop: false,
     updatedBy: null,
-    approval: { group: 'observation' },
-    pendingRequest: null,
+    launchValue: null,
     ...overrides,
   };
 }
@@ -118,9 +116,11 @@ describe('formatReleaseSettingValue', () => {
     expect(formatReleaseSettingValue(10000)).toBe('10,000');
     expect(formatReleaseSettingValue(0.25)).toBe('0.25');
     expect(formatReleaseSettingValue(1e-100)).toBe('1e-100');
+    expect(formatReleaseSettingValue('40000')).toBe('40,000');
     expect(formatReleaseSettingValue('24h')).toBe('24h');
     expect(formatReleaseSettingValue('')).toBe('""');
-    expect(formatReleaseSettingValue(true)).toBe('true');
+    expect(formatReleaseSettingValue(true)).toBe('참');
+    expect(formatReleaseSettingValue(false)).toBe('거짓');
     expect(formatReleaseSettingValue([1, 2])).toBe('[1,2]');
     expect(formatReleaseSettingValue({ hours: 24 })).toBe('{"hours":24}');
   });
@@ -133,11 +133,11 @@ describe('formatReleaseSettingValue', () => {
 });
 
 describe('value input', () => {
-  it('takes a string item as written and everything else as JSON', () => {
+  it('takes a string item as written, a flag as a choice and everything else as JSON', () => {
     expect(releaseSettingValueInput(STRING)).toEqual({ kind: 'text', multiline: false });
     expect(releaseSettingValueInput(INTEGER)).toEqual({ kind: 'json', multiline: false });
     expect(releaseSettingValueInput({ type: 'boolean' })).toEqual({
-      kind: 'json',
+      kind: 'flag',
       multiline: false,
     });
     expect(releaseSettingValueInput(OBJECT)).toEqual({ kind: 'json', multiline: true });
@@ -194,7 +194,13 @@ describe('value input', () => {
       releaseSettingFormSchema(STRING).safeParse({ ...values, status: 'approved' }).success,
     ).toBe(true);
     expect(toReleaseSettingChangeBody({ ...values, status: 'approved' }, empty, 'admin-1')).toEqual(
-      { status: 'approved', value: '', reason: '승인', expectedAccountId: 'admin-1' },
+      {
+        status: 'approved',
+        value: '',
+        reason: '승인',
+        expectedAccountId: 'admin-1',
+        expectedRevision: 'unset',
+      },
     );
     expect(releaseSettingFormUnchanged(values, empty)).toBe(true);
     expect(releaseSettingFormUnchanged({ status: 'test', value: ' ' }, empty)).toBe(false);
@@ -238,30 +244,21 @@ describe('releaseSettingFormSchema', () => {
 });
 
 describe('toReleaseSettingChangeBody', () => {
-  it.each(MARKET_MAKER_TIMING_SETTINGS)(
-    'pins the displayed revision for timing edits ($key)',
-    ({ key }) => {
-      for (const updatedAt of [null, '2026-12-16T01:02:03.456Z']) {
-        const snapshot = item({ key, updatedAt });
-        for (const status of ['test', 'approved', 'undecided'] as const)
-          expect(
-            toReleaseSettingChangeBody(
-              { status, value: '30', reason: '검토' },
-              snapshot,
-              'admin-1',
-            ),
-          ).toMatchObject({
-            status,
-            expectedUpdatedAt: updatedAt,
-            expectedAccountId: 'admin-1',
-          });
-      }
-    },
-  );
+  it('names the revision the dialog opened on, whichever item and status it is', () => {
+    for (const revision of ['unset', `${UPDATED_AT}/2`])
+      for (const status of ['test', 'approved', 'undecided'] as const)
+        expect(
+          toReleaseSettingChangeBody(
+            { status, value: '30', reason: '검토' },
+            item({ revision }),
+            'admin-1',
+          ),
+        ).toMatchObject({ status, expectedRevision: revision });
+  });
 
   it('sends no value while 미정, and the parsed value otherwise — as the admin on screen', () => {
     // ADR-0092: every change names the admin on screen, which the server checks.
-    const account = { expectedAccountId: 'admin-1' };
+    const account = { expectedAccountId: 'admin-1', expectedRevision: 'unset' };
     expect(
       toReleaseSettingChangeBody(
         { status: 'undecided', value: '24', reason: '보류' },
@@ -339,13 +336,42 @@ describe('releaseSettingFormUnchanged (owner decision: a change to the current s
   });
 });
 
+describe('intakeCloseForm', () => {
+  it('turns an open intake to false at the status it has, and offers nothing else', () => {
+    const intake = item({
+      key: ORDER_ACCEPTING_SETTING.key,
+      valueSchema: { type: 'boolean' },
+      status: 'approved',
+      value: true,
+    });
+    for (const status of ['approved', 'test', 'proposal'] as const)
+      expect(intakeCloseForm({ ...intake, status })).toEqual({
+        status,
+        value: 'false',
+        reason: '',
+      });
+    expect(intakeCloseForm({ ...intake, value: false })).toBeNull();
+    expect(intakeCloseForm({ ...intake, status: 'undecided', value: null })).toBeNull();
+    expect(intakeCloseForm({ ...intake, key: 'other' })).toBeNull();
+  });
+});
+
 describe('releaseSettingChangeRefusal', () => {
-  it('asks to recheck a stale edit, without directing the editor to reject a request', () => {
+  it.each([
+    ['stale', copy.errReleaseSettingStale],
+    ['maker_timing_unavailable', copy.errMakerTimingUnavailable],
+    ['loss_budget_unavailable', copy.errReleaseSettingLossBudgetUnavailable],
+  ])('says why the server refused (%s) and closes the dialog', (reason, toast) => {
     expect(
-      releaseSettingChangeRefusal(
-        apiError(409, 'RELEASE_SETTING_NOT_ALLOWED', { reason: 'stale' }),
-      ),
-    ).toEqual({ toast: copy.errReleaseSettingEditStale, tone: 'error', keepDialog: false });
+      releaseSettingChangeRefusal(apiError(409, 'RELEASE_SETTING_NOT_ALLOWED', { reason })),
+    ).toEqual({ toast, tone: 'error', keepDialog: false });
+  });
+  it('asks to try again and keeps the dialog when the server was busy', () => {
+    expect(releaseSettingChangeRefusal(apiError(409, 'TRANSACTION_BUSY'))).toEqual({
+      toast: copy.errTransactionBusy,
+      tone: 'error',
+      keepDialog: true,
+    });
   });
   it('puts a refused reason or value under its field', () => {
     expect(
@@ -459,355 +485,43 @@ describe('replaceReleaseSetting', () => {
   });
 });
 
-// ---- 묶음별 승인 (#331, ADR-0175) -------------------------------------------------------------
+describe('launch values', () => {
+  const items = [
+    item({ key: 'awaits', launchValue: 24 }),
+    item({ key: 'none' }),
+    item({ key: 'in-force', status: 'approved', value: 5, launchValue: 5 }),
+    item({ key: 'decided', status: 'test', value: 3, launchValue: 10, updatedAt: UPDATED_AT }),
+    item({
+      key: 'cleared',
+      launchValue: false,
+      updatedAt: UPDATED_AT,
+      revision: UPDATED_AT,
+    }),
+  ];
 
-/** The shipped item of `key`, as the list answers it. */
-function shipped(key: string, overrides: Partial<ReleaseSetting> = {}): ReleaseSetting {
-  const definition = RELEASE_SETTINGS.get(key)!;
-  return item({
-    key,
-    label: definition.label,
-    approval: definition.approval,
-    ...overrides,
+  it('sets every 미정 item that has a launch value and leaves the others 미정', () => {
+    const { applied, left } = launchValuePlan(items);
+    // `false` is a value, and an item an admin set back to 미정 is set like one never decided.
+    expect(applied.map(({ key }) => key)).toEqual(['awaits', 'cleared']);
+    expect(left.map(({ key }) => key)).toEqual(['none']);
   });
-}
 
-describe('releaseSettingApprovalSummary (#331)', () => {
-  it('says each item’s rule in one line, by its group and direction', () => {
-    const summary = (key: string) =>
-      releaseSettingApprovalSummary(RELEASE_SETTINGS.get(key)!.approval);
-    expect(summary('market_maker.concentration_top_n')).toBe(
-      copy.adminReleaseSettingRuleObservation,
-    );
-    expect(summary('order.accepting')).toBe(copy.adminReleaseSettingRuleIntake);
-    expect(summary('reconciliation.auto_pause')).toBe(copy.adminReleaseSettingRuleAutoPause);
-    expect(summary('retention.notifications')).toBe(copy.adminReleaseSettingRuleRetention);
-    expect(summary('grant.start_coin')).toBe(copy.adminReleaseSettingRuleLower);
-    expect(summary('grant.regrant_wait_hours')).toBe(copy.adminReleaseSettingRuleHigher);
-    expect(summary('order.rate_limit')).toBe(copy.adminReleaseSettingRuleRateLimit);
-    expect(summary('market.dispute_window')).toBe(copy.adminReleaseSettingRuleDisputeWindow);
-    expect(summary('market.lead_close_gap')).toBe(copy.adminReleaseSettingRuleNoDirection);
-    expect(summary('market_maker.halt_at_bp')).toBe(copy.adminReleaseSettingRuleStage);
-    for (const key of [
-      'claude.enabled',
-      'claude.model',
-      'claude.daily_usd',
-      'claude.monthly_usd',
-      'claude.daily_draft_limit',
-    ])
-      expect(summary(key)).toBe(copy.adminReleaseSettingRuleClaude);
-    // 봇 운영 (#411–#415, #419–#421, #424, M15-Q7): one admin with a reason, either way.
-    for (const key of [
-      'market_maker.default_supply_increase_cap',
-      'market_maker.default_supply_decrease_cap',
-      'market_maker.default_trial_cap',
-      'market_maker.use_planned_risk',
-      'market_maker.max_funded_markets',
-      'market_maker.max_allocated_coin',
-      'market_maker.max_reserved_loss_coin',
-      'market_maker.loss_budget_coin',
-      'market_maker.protection_window_seconds',
-      'market_maker.protection_min_qty',
-      'market_maker.protection_bias_bp',
-      'market_maker.protection_loss_coin',
-      'market_maker.protection_hold_seconds',
-      'market_maker.trial_window_seconds',
-      'market_maker.trial_min_qty',
-      'market_maker.trial_bias_bp',
-      'realtime.bot_order_ttl_seconds',
-      'realtime.bot_order_renew_seconds',
-      'realtime.recalc_batch_ms',
-    ])
-      expect(summary(key)).toBe(copy.adminReleaseSettingRuleBotOperation);
-    // Every basis has its sentence.
-    expect(Object.keys(RELEASE_SETTING_BASIS_TEXT)).toEqual([...RELEASE_SETTING_CHANGE_BASES]);
-    expect(releaseSettingPathBadge('one_admin')).toBe(copy.adminReleaseSettingPathOneBadge);
-    expect(releaseSettingPathBadge('two_admin')).toBe(copy.adminReleaseSettingPathTwoBadge);
-    expect(releaseSettingPathBadge(null)).toBe(NO_VALUE);
-  });
-});
-
-describe('releaseSettingChangePreview (#331)', () => {
-  it('starts with an empty draft count and previews direct approval by one admin (#441)', () => {
-    const limit = shipped('claude.daily_draft_limit', { unit: '개', valueSchema: INTEGER });
-    expect(releaseSettingFormDefaults(limit).value).toBe('');
+  it('sends exactly the listed items at the revisions and values the admin read', () => {
     expect(
-      releaseSettingChangePreview({ status: 'approved', value: '10' }, limit, [limit]),
-    ).toMatchObject({
-      path: 'one_admin',
-      basis: 'claude',
-      approvedHint: false,
-      blocked: false,
+      toApplyLaunchValuesBody(launchValuePlan(items).applied, ' 출시 준비 ', 'admin-1'),
+    ).toEqual({
+      reason: '출시 준비',
+      expectedAccountId: 'admin-1',
+      settings: [
+        { key: 'awaits', expectedRevision: 'unset', expectedValue: 24 },
+        { key: 'cleared', expectedRevision: UPDATED_AT, expectedValue: false },
+      ],
     });
   });
 
-  it('previews approval, increases and clearing of a Claude limit as one admin (#432)', () => {
-    const cap = shipped('claude.daily_usd', {
-      status: 'approved',
-      value: 1,
-      valueSchema: { type: 'number', multipleOf: 0.01 },
-    });
-    for (const draft of [
-      { status: 'approved', value: '1.25' },
-      { status: 'undecided', value: '' },
-    ] as const) {
-      expect(releaseSettingChangePreview(draft, cap, [cap])).toMatchObject({
-        path: 'one_admin',
-        basis: 'claude',
-        approvedHint: false,
-        blocked: false,
-      });
-    }
-  });
-
-  it('previews one admin for a lowering and two for a raise, nothing while unreadable or unchanged', () => {
-    const start = shipped('grant.start_coin', { status: 'test', value: 1000 });
-    const one = releaseSettingChangePreview({ status: 'test', value: '900' }, start, [start]);
-    expect(one).toMatchObject({ path: 'one_admin', basis: 'reduce', blocked: false });
-    expect(one?.message).toContain(copy.adminReleaseSettingPathOne);
-    const two = releaseSettingChangePreview({ status: 'test', value: '1100' }, start, [start]);
-    expect(two).toMatchObject({ path: 'two_admin', basis: 'increase' });
-    expect(two?.message).toContain(copy.adminReleaseSettingPathTwo);
-    expect(releaseSettingChangePreview({ status: 'test', value: 'x' }, start, [start])).toBeNull();
-    expect(
-      releaseSettingChangePreview({ status: 'test', value: '1000' }, start, [start]),
-    ).toBeNull();
-  });
-
-  it('previews one admin for a 봇 운영 value raised, lowered or cleared (#411, M15-Q7)', () => {
-    const cap = shipped('market_maker.default_supply_increase_cap', { status: 'test', value: 20 });
-    for (const value of ['10', '30']) {
-      expect(releaseSettingChangePreview({ status: 'test', value }, cap, [cap])).toMatchObject({
-        path: 'one_admin',
-        basis: 'bot_operation',
-      });
-    }
-    expect(
-      releaseSettingChangePreview({ status: 'approved', value: '20' }, cap, [cap]),
-    ).toMatchObject({ path: 'two_admin', basis: 'approved_target' });
-  });
-
-  it.each([
-    ['market_maker.default_trial_cap', 1_000_000],
-    ['market_maker.max_funded_markets', 3],
-    ['market_maker.max_allocated_coin', 120_000],
-    ['market_maker.max_reserved_loss_coin', 30_000],
-    ['market_maker.loss_budget_coin', Number.MAX_SAFE_INTEGER],
-    ['market_maker.protection_window_seconds', 2_147_483_647],
-    ['market_maker.protection_min_qty', 2_147_483_647],
-    ['market_maker.protection_bias_bp', 10_000],
-    ['market_maker.protection_loss_coin', Number.MAX_SAFE_INTEGER],
-    ['market_maker.protection_hold_seconds', 2_147_483_647],
-    ['market_maker.trial_window_seconds', 2_147_483_647],
-    ['market_maker.trial_min_qty', 2_147_483_647],
-    ['market_maker.trial_bias_bp', 10_000],
-  ] as const)(
-    'previews %s as a bot-operation value with two admins for approval (#413–#415, #419–#421)',
-    (key, maximum) => {
-      const minimum = key === 'market_maker.trial_bias_bp' ? 0 : 1;
-      const cap = shipped(key, {
-        status: 'test',
-        value: minimum,
-        valueSchema: { type: 'integer', minimum, maximum },
-      });
-      for (const draft of [
-        { status: 'test', value: String(maximum) },
-        { status: 'undecided', value: '' },
-      ] as const) {
-        expect(releaseSettingChangePreview(draft, cap, [cap])).toMatchObject({
-          path: 'one_admin',
-          basis: 'bot_operation',
-        });
-      }
-      expect(
-        releaseSettingChangePreview({ status: 'approved', value: String(minimum) }, cap, [cap]),
-      ).toMatchObject({ path: 'two_admin', basis: 'approved_target' });
-    },
-  );
-
-  it('previews enabling, disabling, resetting and approving automatic pauses (#423)', () => {
-    const flag = shipped('reconciliation.auto_pause', {
-      valueSchema: { type: 'boolean' },
-      status: 'undecided',
-      value: null,
-    });
-    const on = { ...flag, status: 'test', value: true } as const;
-    expect(
-      releaseSettingChangePreview({ status: 'test', value: 'true' }, flag, [flag]),
-    ).toMatchObject({
-      path: 'one_admin',
-      basis: 'enter_tightens',
-    });
-    for (const item of [flag, on])
-      expect(
-        releaseSettingChangePreview({ status: 'test', value: 'false' }, item, [item]),
-      ).toMatchObject({
-        path: 'two_admin',
-        basis: item === flag ? 'enter_value' : 'increase',
-      });
-    expect(releaseSettingChangePreview({ status: 'undecided', value: '' }, on, [on])).toMatchObject(
-      {
-        path: 'two_admin',
-        basis: 'undecided_loosens',
-      },
-    );
-    expect(
-      releaseSettingChangePreview({ status: 'approved', value: 'true' }, on, [on]),
-    ).toMatchObject({
-      path: 'two_admin',
-      basis: 'approved_target',
-    });
-  });
-
-  it('previews the planned-risk switch and keeps false distinct from undecided (#412)', () => {
-    const flag = shipped('market_maker.use_planned_risk', {
-      valueSchema: { type: 'boolean' },
-      status: 'test',
-      value: false,
-    });
-    expect(releaseSettingFormDefaults(flag).value).toBe('false');
-    for (const draft of [
-      { status: 'test', value: 'true' },
-      { status: 'undecided', value: '' },
-    ] as const) {
-      expect(releaseSettingChangePreview(draft, flag, [flag])).toMatchObject({
-        path: 'one_admin',
-        basis: 'bot_operation',
-      });
-    }
-    expect(
-      releaseSettingChangePreview({ status: 'approved', value: 'false' }, flag, [flag]),
-    ).toMatchObject({ path: 'two_admin', basis: 'approved_target' });
-  });
-
-  it('blocks a two-admin change while the item has a waiting request', () => {
-    const waiting = shipped('grant.start_coin', {
-      status: 'test',
-      value: 1000,
-      pendingRequest: { id: 'r' } as ReleaseSetting['pendingRequest'],
-    });
-    expect(
-      releaseSettingChangePreview({ status: 'test', value: '1100' }, waiting, [waiting])?.blocked,
-    ).toBe(true);
-    // A one-admin change is never blocked (I-d).
-    expect(
-      releaseSettingChangePreview({ status: 'test', value: '900' }, waiting, [waiting])?.blocked,
-    ).toBe(false);
-  });
-
-  it('says how to make a lowering of an approved value one admin’s (331-6)', () => {
-    const approved = shipped('grant.start_coin', { status: 'approved', value: 1000 });
-    expect(
-      releaseSettingChangePreview({ status: 'approved', value: '900' }, approved, [approved]),
-    ).toMatchObject({ path: 'two_admin', approvedHint: true });
-    expect(
-      releaseSettingChangePreview({ status: 'approved', value: '1100' }, approved, [approved]),
-    ).toMatchObject({ path: 'two_admin', approvedHint: false });
-  });
-
-  it('reads the three risk stages from the list (331-2)', () => {
-    const reduce = shipped('market_maker.reduce_at_bp', { status: 'test', value: 7000 });
-    const halt = shipped('market_maker.halt_at_bp', { status: 'test', value: 9000 });
-    const ratio = shipped('market_maker.reduce_ratio_bp', { status: 'test', value: 5000 });
-    const list = [reduce, halt, ratio];
-    expect(
-      releaseSettingChangePreview({ status: 'test', value: '9500' }, reduce, list),
-    ).toMatchObject({ path: 'one_admin', basis: 'stage_stop' });
-    expect(
-      releaseSettingChangePreview({ status: 'test', value: '8000' }, reduce, list),
-    ).toMatchObject({ path: 'two_admin', basis: 'increase' });
-  });
-});
-
-describe('the change requests (#331)', () => {
-  it('explains a failed loss budget release on both a direct change and an approval (#415)', () => {
-    const error = apiError(409, 'RELEASE_SETTING_NOT_ALLOWED', {
-      reason: 'loss_budget_unavailable',
-    });
-    expect(releaseSettingChangeRefusal(error)).toEqual({
-      toast: copy.errReleaseSettingLossBudgetUnavailable,
-      tone: 'error',
-      keepDialog: false,
-    });
-    expect(releaseSettingRequestFailure(error)).toEqual({
-      message: copy.errReleaseSettingLossBudgetUnavailable,
-    });
-  });
-
-  it('maps the new refusals of a change to a toast that closes the dialog', () => {
-    expect(
-      releaseSettingChangeRefusal(
-        apiError(409, 'RELEASE_SETTING_NOT_ALLOWED', { reason: 'request_pending' }),
-      ),
-    ).toEqual({ toast: copy.errReleaseSettingRequestPending, tone: 'error', keepDialog: false });
-    expect(
-      releaseSettingChangeRefusal(
-        apiError(409, 'APPROVAL_NOT_ALLOWED', [{ path: ['request'], message: 'no_decider' }]),
-      ),
-    ).toEqual({ toast: copy.errReleaseSettingNoDecider, tone: 'error', keepDialog: false });
-  });
-
-  it('maps a refused decision or retraction', () => {
-    expect(
-      releaseSettingRequestFailure(
-        apiError(409, 'RELEASE_SETTING_NOT_ALLOWED', { reason: 'stale' }),
-      ),
-    ).toEqual({ message: copy.errReleaseSettingStale });
-    expect(
-      releaseSettingRequestFailure(
-        apiError(409, 'RELEASE_SETTING_NOT_ALLOWED', { reason: 'requester_ineligible' }),
-      ),
-    ).toEqual({ message: copy.errReleaseSettingRequesterIneligible });
-    for (const [reason, message] of [
-      ['requester', copy.errApprovalRequester],
-      ['decided', copy.errApprovalDecided],
-      ['retracted', copy.errApprovalRetracted],
-      ['not_requester', copy.errApprovalNotRequester],
-    ] as const) {
-      expect(
-        releaseSettingRequestFailure(
-          apiError(409, 'APPROVAL_NOT_ALLOWED', [{ path: ['request'], message: reason }]),
-        ),
-      ).toEqual({ message });
-    }
-    expect(
-      releaseSettingRequestFailure(
-        apiError(400, 'VALIDATION_ERROR', [{ path: ['reason'], message: 'x' }]),
-      ),
-    ).toEqual({ field: 'reason', message: copy.errReleaseSettingDecisionReason });
-    expect(releaseSettingRequestFailure(apiError(404, 'NOT_FOUND'))).toEqual({
-      message: copy.errReleaseSettingRequestNotFound,
-    });
-    expect(releaseSettingDecisionReasonError('  ')).toBe(copy.errReleaseSettingDecisionReason);
-    expect(releaseSettingDecisionReasonError('확인')).toBeUndefined();
-  });
-
-  it('lets the requester retract and any other admin decide, never a stale approval', () => {
-    const request = {
-      requestedBy: { id: 'a', nickname: null },
-      status: 'pending',
-      stale: false,
-    } as const;
-    expect(changeRequestActions(request, 'a')).toEqual({
-      own: true,
-      canApprove: false,
-      canReject: false,
-      canRetract: true,
-    });
-    expect(changeRequestActions(request, 'b')).toEqual({
-      own: false,
-      canApprove: true,
-      canReject: true,
-      canRetract: false,
-    });
-    expect(changeRequestActions({ ...request, stale: true }, 'b').canApprove).toBe(false);
-    expect(changeRequestActions({ ...request, status: 'approved' }, 'b')).toMatchObject({
-      canApprove: false,
-      canReject: false,
-    });
-    expect(changeRequestActions(request, undefined)).toMatchObject({
-      canApprove: false,
-      canRetract: false,
-    });
+  it('writes a value with its unit, and no unit without a value', () => {
+    expect(formatReleaseSettingWithUnit(10000, 'Coin')).toBe('10,000 Coin');
+    expect(formatReleaseSettingWithUnit(true, null)).toBe('참');
+    expect(formatReleaseSettingWithUnit(null, 'Coin')).toBe(NO_VALUE);
   });
 });

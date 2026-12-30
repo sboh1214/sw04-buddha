@@ -409,7 +409,6 @@ export type CommentNotAllowedDetails = z.infer<typeof commentNotAllowedDetailsSc
  * hidden comment cannot be edited, it can be deleted).
  */
 export const COMMENT_NOT_EDITABLE_REASONS = ['hidden'] as const;
-export type CommentNotEditableReason = (typeof COMMENT_NOT_EDITABLE_REASONS)[number];
 export const commentNotEditableDetailsSchema = z
   .object({ reason: z.enum(COMMENT_NOT_EDITABLE_REASONS) })
   .meta({ id: 'CommentNotEditableDetails' });

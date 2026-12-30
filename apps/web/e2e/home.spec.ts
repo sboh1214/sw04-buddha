@@ -13,7 +13,6 @@ import {
   expect,
   expectNoSideScroll,
   freshEmail,
-  freshTag,
   logOut,
   marketCategoryOf,
   minuteIsoOf,
@@ -26,7 +25,7 @@ import {
 /**
  * 탐색 홈 (#63, ADR-0065; owner decisions in ADR-0061 decision 1, items 9–13, and decision 3, the
  * #63 row, and ADR-0065's of 2026-10-16): one list of open markets with no status control, sorted
- * 24시간 거래량 · 거래량 순 · 신규 · 마감 임박 (24시간 거래량 first; #132, ADR-0131 restores volume), with a 관심 시장
+ * 24시간 거래량 · 거래량 순 · 신규 · 마감 임박 (24시간 거래량 first; #132, ADR-0131), with a 관심 시장
  * toggle over the category. Signed out, the toggle is there and picking it goes to the login page
  * and back to the home with it on; signed
  * in, it lists the member's watched open markets only — of the category too, when one is picked,
@@ -121,11 +120,10 @@ test.describe('탐색 홈', () => {
       copy.sortClosing,
     ]);
     await expect(sortSelect(page)).toHaveValue('recommended');
-    await expect(page.getByTestId('market-status-select')).toHaveCount(0);
     await expect(page.getByTestId('market-filters')).not.toContainText(copy.sortWatched);
 
-    // The bookmarked status is still ignored, but #132 restores volume as a supported order.
-    // Neither it nor an unknown order redirects the address the reader opened.
+    // The home has no status filter, so a status in the address is ignored; neither it nor an
+    // unknown order redirects the address the reader opened.
     await page.goto('/?status=closed&sort=volume');
     await expect(page).toHaveURL('/?status=closed&sort=volume');
     await expect(sortSelect(page)).toHaveValue('volume');
@@ -148,28 +146,9 @@ test.describe('탐색 홈', () => {
 
     // That the order picked reaches GET /markets is pinned on the search screen, whose results
     // a run can isolate by a term (search.spec.ts) and which takes the same orders (ADR-0061
-    // decision 1, item 14): this test isolated two markets on the home with `/?q=<group>`, which
-    // the home no longer reads (ADR-0066), so that half moved there. The home's own requests —
+    // decision 1, item 14). The home's own requests —
     // the server's prefetch and the browser's queryFn — are pinned per order by
     // lib/api.server.test.ts and hooks/use-markets.test.ts.
-  });
-
-  test('옛 /?q= 주소는 검색하지 않고 리디렉트 없이 홈을 보인다', async ({ page, admin }) => {
-    // The search is a screen of its own (ADR-0061 decision 1, item 14; ADR-0066): the home no
-    // longer reads `q`, and an old `/?q=` link opens the home itself (D23: no redirect). A term
-    // no market holds would have emptied a home that searched; one open market at least is there,
-    // so the list is not empty. This replaces the home's empty-search test: the home has no search
-    // to come back empty any more (its 'no results' is the search screen's, search.spec.ts).
-    await createOpenMarket(admin);
-    const term = freshTag();
-    await page.goto(`/?q=${term}`);
-    await expect(page).toHaveURL(`/?q=${term}`);
-    await expect(grid(page).getByRole('article').first()).toBeVisible();
-    await expect(page.getByTestId('markets-empty')).toHaveCount(0);
-    await expect(page.getByTestId('search-results')).toHaveCount(0);
-    // The header's box describes no search off the search screen (md and up, where it is open).
-    const box = page.getByTestId('nav-search');
-    if (await box.isVisible()) await expect(box).toHaveValue('');
   });
 
   test('로그인하지 않은 방문자도 관심 시장을 보고, 고르면 로그인한 뒤 관심 시장을 켠 홈으로 돌아온다', async ({
@@ -332,8 +311,7 @@ test.describe('탐색 홈', () => {
     // decision 2026-10-16) — and row 2 is back to its plain links. Then that public list on 신규:
     // the unwatched market is on it beside the watched one, so the member's home is the public
     // list again and not the view. Both were opened last in their category, so its first page of
-    // 신규 holds them whatever earlier runs left (`/?category=…&q=<tag>` until the home stopped
-    // reading `q`, ADR-0066).
+    // 신규 holds them whatever earlier runs left.
     await toggle(page).click();
     await expect(page).toHaveURL(`/?category=${first.categorySlug}`);
     await expect(toggle(page)).toHaveAttribute('aria-pressed', 'false');

@@ -36,38 +36,39 @@ const sqlList = (values: readonly string[]) =>
 const REASONS_SQL = sqlList(MARKET_PAUSE_REASONS);
 const REVIEW_RESULTS_SQL = sqlList(MARKET_PAUSE_REVIEW_RESULTS);
 const END_KINDS_SQL = sqlList(MARKET_PAUSE_END_KINDS);
-/** The ends an approved next path gives (`resumed`, `early_closed`): an approver and a request. */
+/** The ends an admin's next path gives (`resumed`, `early_closed`): that admin and a request. */
 const APPROVED_END_KINDS_SQL = sqlList(Object.values(MARKET_PAUSE_PATH_END_KINDS));
 
 /**
  * 거래 일시 중단 (#114, ADR-0102; ADR-0093 decision 1 #173 items 1–4·13, decision 3 '#114 조기 결과의
  * 공개 시각'): one row per pause of a market, written by `pauseMarket` (@buddha/db) in the
  * transaction of its OPEN → PAUSED `paused` event, and ended once, by `endMarketPause` (재개 or 조기
- * 마감, approved by an admin other than the requester) or by the worker's close at `close_at`
- * (`endPauseAtClose`). A market may pause again after a resume, so it may have several; at most one
- * lasts (no end) at a time — the partial unique index below — and it is the current pause of a
- * PAUSED market.
+ * 마감, one admin) or by the worker's close at `close_at` (`endPauseAtClose`). A market may pause
+ * again after a resume, so it may have several; at most one lasts (no end) at a time — the partial
+ * unique index below — and it is the current pause of a PAUSED market.
  *
  * - `reason`: MARKET_PAUSE_REASONS, these three only (#173 item 3). `note`: what happened, as the
- *   pausing admin wrote it (approvalReasonSchema's 1–500, trimmed); admins only for now.
+ *   pausing admin wrote it (approvalReasonSchema's 1–500, trimmed), or the system's fixed sentence;
+ *   the public judging record shows it.
  * - `result_published_at`: for `early_result` alone, the instant the operator confirmed the result
  *   was published (decision 3, UTC), never after the pause.
  * - `paused_at`, `paused_by`, `pause_event_id`: the pause's instant (the DB clock after the market
- *   lock), the admin and its `paused` event.
- * - `review_result`: MARKET_PAUSE_REVIEW_RESULTS — the review a `basis_change` pause's approved
- *   next path carried (owner answer Q1, 2026-11-02), and only then; `not_judgeable` ends only in an
+ *   lock), the admin (null for the reconciliation's own stop) and its `paused` event.
+ * - `review_result`: MARKET_PAUSE_REVIEW_RESULTS — the review a `basis_change` pause's next path
+ *   carried (owner answer Q1, 2026-11-02), and only then; `not_judgeable` ends only in an
  *   early close (#173 item 4: no reopening on rules that cannot judge it, VOID only after the
  *   close, #152).
  * - The end, all null while the pause lasts: `end_kind` (MARKET_PAUSE_END_KINDS), `ended_at` (never
  *   before the pause), `end_event_id` (the `resumed` or `closed` event); for `resumed` and
- *   `early_closed` also `ended_by` (the approver) and `end_approval_id` (the approved
+ *   `early_closed` also `ended_by` (the admin) and `end_approval_id` (the approved
  *   `market_pause_decision` request, one pause each); neither for `closed_at_close`, the worker's.
  *
- * Permanent facts (N04 §5): no retention, nothing deletes one. A trigger (migration 0054) refuses
- * a DELETE whoever writes and lets an UPDATE only end a lasting pause — its end columns and the
- * review result, once, with every other column as the pause wrote it; buddha_app has no DELETE
- * either. The market, the events, the request and the accounts RESTRICT. #24 reads the reason and
- * the pause and end times for the public judging record (#173 item 13).
+ * Permanent facts (N04 §5): no retention, nothing deletes one. A trigger
+ * (`market_pauses_keep_record`) refuses a DELETE whoever writes and lets an UPDATE only end a
+ * lasting pause — its end columns and the review result, once, with every other column as the pause
+ * wrote it; buddha_app has no DELETE either. The market, the events, the request and the accounts
+ * RESTRICT. #24 reads the reason and the pause and end times for the public judging record (#173
+ * item 13).
  */
 export const marketPauses = pgTable(
   'market_pauses',
@@ -87,7 +88,7 @@ export const marketPauses = pgTable(
     reviewResult: varchar({ length: 40 }).$type<MarketPauseReviewResult>(),
     endKind: varchar({ length: 40 }).$type<MarketPauseEndKind>(),
     endedAt: timestampTz(),
-    /** The approving admin; null for the worker's close at `close_at`. */
+    /** The admin who ended it; null for the worker's close at `close_at`. */
     endedBy: text().references(() => user.id, { onDelete: 'restrict' }),
     endEventId: bigint({ mode: 'number' }).references(() => marketEvents.id, {
       onDelete: 'restrict',
@@ -114,15 +115,15 @@ export const marketPauses = pgTable(
     check('market_pauses_review_result_check', sql`${t.reviewResult} IN (${REVIEW_RESULTS_SQL})`),
     check('market_pauses_end_kind_check', sql`${t.endKind} IN (${END_KINDS_SQL})`),
     /**
-     * The end: kind, instant and event together or none, never before the pause; an approver and an
-     * approved request exactly for an approved path's end.
+     * The end: kind, instant and event together or none, never before the pause; an admin and an
+     * approved request exactly for a next path's end.
      */
     check(
       'market_pauses_end_check',
       sql`(${t.endKind} IS NULL) = (${t.endedAt} IS NULL) AND (${t.endKind} IS NULL) = (${t.endEventId} IS NULL) AND (${t.endedAt} IS NULL OR ${t.endedAt} >= ${t.pausedAt}) AND (coalesce(${t.endKind}, '') IN (${APPROVED_END_KINDS_SQL})) = (${t.endApprovalId} IS NOT NULL) AND (coalesce(${t.endKind}, '') IN (${APPROVED_END_KINDS_SQL})) = (${t.endedBy} IS NOT NULL)`,
     ),
     /**
-     * The review result: exactly a `basis_change` pause ended by an approved path has one, and
+     * The review result: exactly a `basis_change` pause ended by a next path has one, and
      * `not_judgeable` only by an early close.
      */
     check(
@@ -133,13 +134,13 @@ export const marketPauses = pgTable(
     uniqueIndex('market_pauses_market_id_lasting_unique')
       .on(t.marketId)
       .where(sql`${t.endedAt} IS NULL`),
-    /** A market's pauses, the newest first (`readMarketPauses`, the admin detail). */
+    /** A market's pauses, the newest first (the admin detail). */
     index('market_pauses_market_id_paused_at_idx').on(t.marketId, t.pausedAt),
   ],
 );
 
 /** #462. The initial public notice and its later revisions are immutable.
- * A pause created by the system or an older API starts without a notice. */
+ * A pause the reconciliation made starts without one. */
 export const marketPauseNotices = pgTable(
   'market_pause_notices',
   {

@@ -722,15 +722,10 @@ describe.skipIf(!hasTestDb())('커뮤니티 알림 against the test database (#1
     });
 
     it('joins #134’s orders_cancelled in an account restriction’s one call: two types under one key (A1, ADR-0158 결과 6)', async () => {
-      const [admin, approver, target] = [
-        await member('admin'),
-        await member('admin'),
-        await member(),
-      ];
+      const [admin, target] = [await member('admin'), await member()];
       const action = await createModerationAction(t.db, {
         userId: target,
         createdBy: admin,
-        approvedBy: approver,
         type: 'account_restriction',
         reason: 'abnormal_trading',
         createdAt: AT,
@@ -908,19 +903,24 @@ const EVENTS: Record<
     files: [COMMENTS],
     holds: [BUILDS_REPLY, WRITES],
   },
-  'M1–M7/A1 an action — insert into moderation_actions (52-16)': {
+  'M1–M7 an action — insert into moderation_actions (52-16)': {
     writes: (source) => writeOf('moderationActions', 'insert').test(source),
-    files: [ACCOUNT_RESTRICTIONS, MODERATION],
+    files: [MODERATION],
     holds: [BUILDS_ACTION, WRITES],
   },
-  'M8/A2 a cancellation (and M9/A3 the new end) — update of moderation_actions (52-16)': {
+  'A1 an account restriction — recorded through ModerationService (52-16)': {
+    writes: (source) => /\bmoderation\s*\.\s*record\s*\(/.test(source),
+    files: [ACCOUNT_RESTRICTIONS],
+    holds: [BUILDS_ACTION, WRITES],
+  },
+  'M8 a cancellation (and M9 the new end) — update of moderation_actions (52-16)': {
     writes: (source) => writeOf('moderationActions', 'update').test(source),
-    files: [ACCOUNT_RESTRICTIONS, MODERATION],
+    files: [MODERATION],
     holds: [BUILDS_CANCEL, WRITES],
   },
-  'M9/A3 a 감경 or 조기 해제 — insert into restriction_end_changes (52-16, 135-5 (h))': {
+  'M9 a 감경 or 조기 해제 — insert into restriction_end_changes (52-16, 135-5 (h))': {
     writes: (source) => writeOf('restrictionEndChanges', 'insert').test(source),
-    files: [ACCOUNT_RESTRICTIONS, MODERATION],
+    files: [MODERATION],
     holds: [BUILDS_END_CHANGE, WRITES],
   },
   'P1/P2 채택·반려 — market_proposals set adopted or rejected (52-19)': {
@@ -990,7 +990,7 @@ describe('who tells of a reply, an action or a proposal’s decision (#135, stat
     }
   });
 
-  it('builds and writes the notice in every production writer of a #135 event (R1–R2, M1–M9, A1–A3, P1–P2)', () => {
+  it('builds and writes the notice in every production writer of a #135 event (R1–R2, M1–M9, A1, P1–P2)', () => {
     const problems: string[] = [];
     for (const [event, spec] of Object.entries(EVENTS)) {
       const writers = writersOf(spec.writes);

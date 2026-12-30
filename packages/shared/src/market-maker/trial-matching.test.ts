@@ -12,10 +12,10 @@ import { trialFilledQty, trialLiveQty } from './trial.js';
 
 const bot = { id: 'bot', human: false };
 const human = { id: 'human', human: true };
-const other = { id: 'other', human: true };
 const trial: BotMatchSnapshot = {
   book: { coin: 10_000n, invested: 10_000n, recovered: 0n, yesQty: 2, noQty: 0 },
   limits: { maxLoss: 5_000n },
+  supplyCaps: { increaseQty: 20, decreaseQty: 100 },
   trialRemainingQty: 5,
 };
 const buy: OrderTerms = {
@@ -35,11 +35,6 @@ const bid = (arrival: number, qty: number, priceCoin = 60): BookOrder => ({
   priceCoin,
   remainingQty: qty,
 });
-const seller = (arrival: number, qty: number, priceCoin = 40): BookOrder => ({
-  ...bid(arrival, qty, priceCoin),
-  side: 'sell',
-  owner: other,
-});
 const live = (row: BookOrder): LiveBotOrder => ({
   id: row.id,
   outcome: row.outcome,
@@ -57,6 +52,7 @@ function planned(result: RiskIntakeMatchPlan) {
   if (result.kind !== 'planned') throw new Error('Expected executable plan');
   return result;
 }
+const quote = { timeInForce: 'gtc', limitPriceCoin: 50 } as const;
 const refused = { kind: 'bot_risk_rejected', reason: 'loss_limit' };
 
 describe('trial match and depth (#420)', () => {
@@ -97,37 +93,27 @@ describe('trial match and depth (#420)', () => {
     const next = { ...trial, book: first.projectedBook, trialRemainingQty: remaining };
     const rest = bid(1, 2);
     expect(trialLiveQty(next.book, [live(rest)])).toBe(2);
-    expect(run([rest], next, { outcome: 'NO', qty: 1 }, bot)).toMatchObject(refused);
-    expect(run([], next, { outcome: 'NO', qty: 2 }, bot).kind).toBe('planned');
-    expect(run([], next, { outcome: 'NO', qty: 3 }, bot)).toMatchObject(refused);
+    expect(run([rest], next, { ...quote, outcome: 'NO', qty: 1 }, bot)).toMatchObject(refused);
+    expect(run([], next, { ...quote, outcome: 'NO', qty: 2 }, bot).kind).toBe('planned');
+    expect(run([], next, { ...quote, outcome: 'NO', qty: 3 }, bot)).toMatchObject(refused);
   });
 
-  it('checks an incoming GTC in full, with all earlier risk-increasing reservations', () => {
+  it('checks a new quote in full, with all earlier risk-increasing reservations', () => {
     const state = {
       ...trial,
       liveOrders: [{ ...live(bid(1, 3)), outcome: 'YES' as const, cancelPending: true }],
     };
-    const terms = { outcome: 'NO', timeInForce: 'gtc', limitPriceCoin: 50 } as const;
-    const result = planned(run([seller(2, 1)], state, { ...terms, qty: 4 }, bot));
-    expect(result.plan.result).toMatchObject({ filledQty: 1, remainingQty: 3, remainder: 'rest' });
-    expect(run([seller(2, 1)], state, { ...terms, qty: 5 }, bot)).toMatchObject(refused);
-  });
-
-  it('charges each increasing budget fill once and refuses the entire IOC on a later excess', () => {
-    const terms = { outcome: 'NO', budgetCoin: 500n, qty: null } as const;
-    const state = { ...trial, trialRemainingQty: 2 };
-    const fits = planned(run([seller(1, 3), seller(2, 1, 45)], state, terms, bot));
-    expect(fits.plan.result.filledQty).toBe(4);
-    const rejected = run([seller(1, 3), seller(2, 2, 45)], state, terms, bot);
-    expect(rejected).toMatchObject(refused);
-    expect(rejected).not.toHaveProperty('plan');
+    const terms = { ...quote, outcome: 'NO' } as const;
+    const result = planned(run([], state, { ...terms, qty: 4 }, bot));
+    expect(result.plan.result).toMatchObject({ filledQty: 0, remainingQty: 4, remainder: 'rest' });
+    expect(run([], state, { ...terms, qty: 5 }, bot)).toMatchObject(refused);
   });
 
   it('continues only decreasing trades after exhaustion, with a stricter protection rule taking priority', () => {
     const state = { ...trial, trialRemainingQty: 0 };
-    expect(run([], state, { qty: 1 }, bot)).toMatchObject(refused);
-    expect(run([], state, { outcome: 'NO', qty: 3 }, bot)).toMatchObject(refused);
-    expect(run([], state, { side: 'sell', limitPriceCoin: 10, qty: 2 }, bot).kind).toBe('planned');
+    expect(run([], state, { ...quote, qty: 1 }, bot)).toMatchObject(refused);
+    expect(run([], state, { ...quote, outcome: 'NO', qty: 3 }, bot)).toMatchObject(refused);
+    expect(run([], state, { ...quote, side: 'sell', qty: 2 }, bot).kind).toBe('planned');
     const mixed = { ...bid(2, 1, 50), side: 'sell' as const, outcome: 'YES' as const };
     const result = planned(run([bid(1, 2), mixed], state));
     expect(result.plan.result.filledQty).toBe(2);

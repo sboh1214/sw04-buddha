@@ -2,9 +2,9 @@
  * 공개 직전 재확인과 공개 보류 (#406, ADR-0228; N07 §4.4, M15-D12·D9·D14) through the admin routes
  * against the docker `test` profile: a due 개장 예정 market the open's re-check holds shows '공개
  * 보류' with its reasons on the admin detail and list while members keep seeing 개장 예정 — a
- * 승인 버전 changed after the approval (AC1), a treasury shortfall no reason releases (AC2), no
- * liquidity setting (AC3); a 담당 관리자 who lost the admin role is a '공개 준비 경고' that holds
- * nothing (AC4); a market scheduled before #406 opens at its time (AC5); and the '결과 선공개 의심'
+ * 승인 버전 changed after the approval (AC1), a treasury shortfall no reason releases (AC2), a
+ * required bot setting still 미정 (AC3); a 담당 관리자 who lost the admin role is a '공개 준비 경고'
+ * that holds nothing (AC4); a market nothing holds opens at its time (AC5); and the '결과 선공개 의심'
  * hold, set by one admin and released by one, with its records. The worker's open is run as its
  * job runs it (`openScheduledMarket`, source `job`). Skips when TEST_* are unset.
  */
@@ -19,7 +19,7 @@ import {
   completeOnboarding,
   createMarket,
   createScheduledMarket,
-  createSeedScheduledMarket,
+  deadlockWithSettingWriter,
   forceContentVersionForTest,
   prepareMarketMakerOpening,
 } from '@buddha/db/test';
@@ -27,6 +27,7 @@ import {
   KNOWN_RESULT_HOLD_ACTIVE,
   KNOWN_RESULT_HOLD_CHANGED,
   KNOWN_RESULT_HOLD_NOT_ACTIVE,
+  MARKET_MAKER_REQUIRED_SETTINGS,
   OPEN_RECHECK_VERSION,
   adminMarketOpeningsSchema,
   marketOpenJobId,
@@ -169,7 +170,11 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
 
   it('keeps an old hold visible beyond the first page and orders upcoming markets by time (#429)', async () => {
     const now = Date.now();
-    const old = await createMarket(t.db, { status: 'scheduled', assignedAdminId: first.id });
+    const { market: old } = await createScheduledMarket(t.db, {
+      assignedAdminId: first.id,
+      submittedAt: new Date(now - 20 * MINUTE_MS),
+      scheduledOpenAt: new Date(now - 10 * MINUTE_MS),
+    });
     await createMarket(t.db, { status: 'draft', createdBy: first.id });
     for (let n = 21; n > 0; n--) {
       await createScheduledMarket(t.db, {
@@ -183,8 +188,8 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
     expect(markets[0]).toMatchObject({
       id: old.id,
       title: old.title,
-      openReadiness: { hold: { reasons: ['liquidity_missing'] } },
-      budget: { requiredCoin: null, reason: 'liquidity_missing' },
+      openReadiness: { hold: { reasons: ['not_checked'] } },
+      budget: { requiredCoin: '10000' },
     });
     const upcoming = markets.slice(1);
     expect(upcoming.map((row) => row.scheduledOpenAt)).toEqual(
@@ -195,8 +200,7 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
   });
 
   it('AC5: shows a due market nothing holds as waiting, then 확인 대기 once the worker has not reached it, and opens it as before', async () => {
-    // An approval from before #399 (no 승인 버전), no attempt row: a market scheduled before #406.
-    // Due a minute ago, it waits for the open: no 공개 보류 (ADR-0228 I-12).
+    // Due a minute ago and never attempted, it waits for the open: no 공개 보류 (ADR-0228 I-12).
     const { market } = await createScheduledMarket(t.db, { assignedAdminId: first.id });
     expect((await detail(market.id)).openReadiness).toEqual({
       hold: null,
@@ -218,6 +222,7 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
         recheckVersion: null,
         requiredCoin: null,
         availableCoin: null,
+        settingKeys: [],
       },
       knownResultHold: null,
       warnings: [],
@@ -236,7 +241,6 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
 
   it('AC1: holds a market whose 내용 버전 moved after its approval and says so on the detail and list', async () => {
     const { market } = await createScheduledMarket(t.db, {
-      approvedVersion: 'current',
       assignedAdminId: first.id,
     });
     await prepareMarketMakerOpening(t.db, market.id);
@@ -308,90 +312,79 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
     expect(await workerOpen(short.id)).toBe('opened');
   });
 
-  it('AC3: shows a market with no liquidity setting held for it, read live as the scan leaves it out', async () => {
-    const legacy = await createMarket(t.db, { status: 'scheduled', assignedAdminId: first.id });
-    expect((await detail(legacy.id)).openReadiness.hold?.reasons).toEqual(['liquidity_missing']);
-    expect((await listed(legacy.id))?.openReadiness.hold?.reasons).toEqual(['liquidity_missing']);
-    // Asked directly (a stray job), the open records every reason it finds — here the risk stage
-    // settings are undecided too.
-    expect(await workerOpen(legacy.id)).toBe('liquidity_missing');
-    expect((await detail(legacy.id)).openReadiness.hold).toMatchObject({
-      reasons: ['liquidity_missing', 'risk_settings_missing'],
+  it('AC3: holds a due market while a required bot setting is undecided', async () => {
+    const { market } = await createScheduledMarket(t.db, { assignedAdminId: first.id });
+    expect(await workerOpen(market.id)).toBe('risk_settings_missing');
+    expect((await detail(market.id)).openReadiness.hold).toMatchObject({
+      reasons: ['risk_settings_missing'],
       recheckVersion: OPEN_RECHECK_VERSION,
     });
+    expect((await listed(market.id))?.openReadiness.hold?.reasons).toEqual([
+      'risk_settings_missing',
+    ]);
+    await prepareMarketMakerOpening(t.db, market.id);
+    expect(await workerOpen(market.id)).toBe('opened');
   });
 
-  it('refuses a reschedule to an instant come of a market with no liquidity setting, a 결과 선공개 의심 hold or not (#406 review)', async () => {
-    const legacy = await createMarket(t.db, { status: 'scheduled', assignedAdminId: first.id });
-    const minute = Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS;
-    const reschedule = (minutesAgo: number) =>
-      post(`${marketUrl(legacy.id)}/reschedule`, first, {
-        scheduledOpenAt: new Date(minute - minutesAgo * MINUTE_MS).toISOString(),
-        reason: '개장 시각을 앞당긴다',
-      });
-    const expectRefused = (res: Res) => {
-      expect(res.statusCode).toBe(422);
-      expect(errorOf(res)).toMatchObject({
-        code: 'OPEN_ITEMS_MISSING',
-        details: [{ path: ['liquidity'], message: 'required' }],
-      });
-    };
-    expectRefused(await reschedule(2));
-    // The hold sorts before `liquidity_missing` among the attempt's reasons: refused alike.
-    const set = await post(`${marketUrl(legacy.id)}/known-result-hold`, first, {
-      reason: '발표가 이미 났다는 제보',
+  it('opens on another try when Postgres ends a reschedule for a deadlock with a writer of a bot setting', async () => {
+    const { market } = await createScheduledMarket(t.db, {
+      assignedAdminId: first.id,
+      scheduledOpenAt: new Date(Date.now() + 60 * MINUTE_MS),
     });
-    expect(set.statusCode).toBe(200);
-    expectRefused(await reschedule(3));
-    const after = await detail(legacy.id);
-    expect(after.scheduledOpenAt).toBe(legacy.scheduledOpenAt!.toISOString());
-    expect(after.openReadiness.hold?.reasons).toEqual(['known_result_hold', 'liquidity_missing']);
-    expect((await actionsFor(legacy.id)).map((row) => row.type)).toEqual([
-      'market_known_result_hold_set',
+    await prepareMarketMakerOpening(t.db, market.id);
+    const minute = Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS;
+    const res = await deadlockWithSettingWriter(
+      t.db,
+      market.id,
+      MARKET_MAKER_REQUIRED_SETTINGS.lossBudgetCoin.key,
+      async () =>
+        post(`${marketUrl(market.id)}/reschedule`, first, {
+          scheduledOpenAt: new Date(minute).toISOString(),
+          reason: '개장 시각을 앞당긴다',
+        }),
+    );
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json<{ data: AdminMarket }>().data.status).toBe('open');
+    expect(
+      await t.db
+        .select({ marketId: schema.marketMakerAllocations.marketId })
+        .from(schema.marketMakerAllocations),
+    ).toEqual([{ marketId: market.id }]);
+    expect((await eventsFor(market.id)).map((event) => event.type)).toEqual([
+      'submitted',
+      'approved',
+      'open_rescheduled',
+      'opened',
+    ]);
+    expect((await actionsFor(market.id)).map((row) => row.type)).toEqual([
+      // The liquidity its creator set.
+      'market_update',
+      'market_reschedule',
     ]);
   });
 
-  it('AC4: warns when the 담당 관리자 — stored or the approver — lost the admin role, and opens anyway', async () => {
+  it('AC4: warns when the 담당 관리자 lost the admin role, and opens anyway', async () => {
     const stored = await makeAdmin();
-    const approver = await makeAdmin();
-    const { market: named } = await createScheduledMarket(t.db, {
+    const { market } = await createScheduledMarket(t.db, {
       assignedAdminId: stored.id,
-      scheduledOpenAt: new Date(Date.now() + 60 * MINUTE_MS),
+      scheduledOpenAt: new Date(Date.now() - MINUTE_MS),
     });
-    // One approved before #401 stores none and reads its approver (ADR-0222 I-3).
-    const { market: legacy } = await createScheduledMarket(t.db, {
-      assignedAdminId: null,
-      approvedBy: approver.id,
-    });
-    for (const id of [named.id, legacy.id]) {
-      expect((await detail(id)).openReadiness.warnings).toEqual([]);
-    }
+    expect((await detail(market.id)).openReadiness.warnings).toEqual([]);
     await t.db
       .update(schema.profiles)
       .set({ role: 'user' })
       .where(eq(schema.profiles.userId, stored.id));
-    await t.db
-      .update(schema.profiles)
-      .set({ role: 'user' })
-      .where(eq(schema.profiles.userId, approver.id));
-    const shown = await detail(named.id);
-    expect(shown.assignedAdmin).toMatchObject({
-      id: stored.id,
-      source: 'assigned',
-      isAdmin: false,
-    });
+    const shown = await detail(market.id);
+    expect(shown.assignedAdmin).toMatchObject({ id: stored.id, isAdmin: false });
     expect(shown.openReadiness).toMatchObject({
       hold: null,
       warnings: ['assigned_admin_not_admin'],
     });
-    expect((await listed(named.id))?.openReadiness.warnings).toEqual(['assigned_admin_not_admin']);
-    const approved = await detail(legacy.id);
-    expect(approved.assignedAdmin).toMatchObject({ id: approver.id, source: 'approver' });
-    expect(approved.openReadiness.warnings).toEqual(['assigned_admin_not_admin']);
+    expect((await listed(market.id))?.openReadiness.warnings).toEqual(['assigned_admin_not_admin']);
     // A warning, not a hold (ADR-0228 I-5).
-    await prepareMarketMakerOpening(t.db, legacy.id);
-    expect(await workerOpen(legacy.id)).toBe('opened');
-    expect((await detail(legacy.id)).openReadiness.warnings).toEqual([]);
+    await prepareMarketMakerOpening(t.db, market.id);
+    expect(await workerOpen(market.id)).toBe('opened');
+    expect((await detail(market.id)).openReadiness.warnings).toEqual([]);
   });
 
   it('holds a market on a 결과 선공개 의심 set by one admin, released by another, with their records', async () => {
@@ -440,6 +433,8 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
       marketOpenJobId(market.id, new Date(market.scheduledOpenAt!)),
     );
     expect((await actionsFor(market.id)).map((row) => [row.type, row.adminId])).toEqual([
+      // The liquidity its creator set.
+      ['market_update', market.createdBy],
       ['market_known_result_hold_set', first.id],
       ['market_known_result_hold_release', second.id],
     ]);
@@ -524,22 +519,11 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
       reason: '새 제보',
     });
     expect((await actionsFor(market.id)).map((row) => row.type)).toEqual([
+      'market_update',
       'market_known_result_hold_set',
       'market_known_result_hold_release',
       'market_known_result_hold_set',
     ]);
-  });
-
-  it('refuses the hold on a seed 개장 예정 market, as its reschedule (ADR-0210)', async () => {
-    const seed = await createSeedScheduledMarket(t.db, { createdBy: first.id });
-    const res = await post(`${marketUrl(seed.id)}/known-result-hold`, first, { reason: '제보' });
-    expect(res.statusCode).toBe(400);
-    expect(errorOf(res).details).toEqual([{ path: ['status'], message: 'seed scheduled' }]);
-    // Nothing recorded: its 검수 기록 stays empty, as the screens read a seed 개장 예정 market by.
-    const shown = await detail(seed.id);
-    expect(shown.review.log).toEqual([]);
-    expect(shown.openReadiness.knownResultHold).toBeNull();
-    expect(await actionsFor(seed.id)).toEqual([]);
   });
 
   it('reads nothing of the 공개 준비 on a market past its open', async () => {

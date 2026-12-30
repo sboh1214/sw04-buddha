@@ -35,25 +35,19 @@ import { formatContracts, formatPricePerContract } from '@/lib/market-admin';
 export interface RecentFillsProps {
   /** The market's canonical lower-cased uuid — the fills route takes a uuid only. */
   marketId: string;
-  /**
-   * Off while the market cannot have fills to read, e.g. a draft in the admin preview: the
-   * public route answers 404 for one, which is not a failure worth rendering.
-   */
-  enabled?: boolean;
   'data-testid'?: string;
 }
 
 export function RecentFills({
   marketId,
-  enabled = true,
   'data-testid': testId = 'market-fills',
 }: RecentFillsProps) {
-  const fills = usePublicMarketFills(marketId, enabled);
+  const fills = usePublicMarketFills(marketId);
   const formatDateTime = useFormatDateTime();
   // Four states, not three: `listView` is where `stale` stops being folded into `ready`.
   const view = listView(fills);
-  // `view` no longer narrows `data` for the compiler the way the old `isPending`/`isLoadingError`
-  // ladder did, and a `stale` list renders its rows by design — so the rows are read once here.
+  // `view` does not narrow `data` for the compiler, and a `stale` list renders its rows by
+  // design — so the rows are read once here.
   const rows = fills.data ?? [];
   return (
     <Card.Root data-testid={testId}>

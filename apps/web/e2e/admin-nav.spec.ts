@@ -21,7 +21,6 @@ const OFF_MENU = [
   '/admin/markets/seed-opening',
   '/admin/moderation/actions',
   '/admin/moderation/link-flags',
-  '/admin/moderation/account-restriction-requests',
   '/admin/notices/new',
   '/admin/charge-packages',
   '/admin/coupons',
@@ -99,11 +98,14 @@ test.describe('관리자 메뉴 (#395)', () => {
     await page.goto('/admin/markets');
     const nav = page.getByTestId('admin-nav');
 
-    // Each link of the menu, clicked: its screen, the menu still above it.
+    // Each link of the menu, clicked: its screen, the menu still above it with that link alone
+    // marked, and the screen's one title.
     for (const link of MENU_LINKS) {
       await nav.getByRole('link', { name: link.label, exact: true }).click();
       await expect(page, link.href).toHaveURL(link.href);
       await expect(nav).toBeVisible();
+      await expect(nav.locator('[aria-current="page"]')).toHaveText([link.label]);
+      await expect(page.getByRole('heading', { level: 3 }), link.href).toHaveCount(1);
     }
 
     // Every address, loaded afresh: the menu's and the ones it does not list, as they were.

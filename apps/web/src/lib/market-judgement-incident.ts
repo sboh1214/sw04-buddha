@@ -1,7 +1,5 @@
 import {
   APPROVAL_REASON_MAX_LENGTH,
-  APPROVAL_REFUSALS,
-  type ApprovalRefusal,
   type ApprovalStatus,
   JUDGEMENT_EVIDENCE_LINKS_MAX,
   JUDGEMENT_EVIDENCE_LINK_MAX,
@@ -12,7 +10,6 @@ import {
   type MarketStatus,
   STORABLE_INSTANT_MIN,
   duplicateLinkIndexes,
-  judgementIncidentDecisionRefusal,
   judgementIncidentStatusRefusal,
 } from '@buddha/shared';
 import { copy } from '@/copy';
@@ -28,6 +25,7 @@ import {
 import { kstLocalToIso } from './datetime';
 import { MARKET_RESULT_LABEL, judgementVersionName } from './market-admin';
 import { isHttpUrl } from './market-form';
+import { judgingApprovalRefusal } from './market-judgement';
 
 /**
  * The pure half of the admin detail's 판정 오류 사건 (#144 part 1, ADR-0165; owner answers 144-3,
@@ -59,17 +57,15 @@ export function showsJudgementIncidentPanel(
 
 /**
  * Why the market takes no registration now (`AdminMarket.judgementIncident.registrable` false), in
- * the order the server refuses: the status (before 결과 확정, or 취소 — 144-8), a market judged
- * before #152 (`legacy`, D4), a confirmed incident (144-14: none is taken after it) or a waiting
- * one (one at a time). Null when it takes one.
+ * the order the server refuses: the status (before 결과 확정, or 취소 — 144-8), a confirmed incident
+ * (144-14: none is taken after it) or a waiting one (one at a time). Null when it takes one.
  */
-export type IncidentUnregistrable = 'status' | 'legacy' | 'confirmed' | 'pending';
+export type IncidentUnregistrable = 'status' | 'confirmed' | 'pending';
 
 export function incidentUnregistrable(
-  market: Pick<AdminMarket, 'status' | 'judgementVersion' | 'judgementIncident'>,
+  market: Pick<AdminMarket, 'status' | 'judgementIncident'>,
 ): IncidentUnregistrable | null {
   if (judgementIncidentStatusRefusal(market.status, 'register') !== null) return 'status';
-  if (market.judgementVersion === null) return 'legacy';
   if (market.judgementIncident.confirmed !== null) return 'confirmed';
   if (market.judgementIncident.pending !== null) return 'pending';
   return null;
@@ -77,7 +73,6 @@ export function incidentUnregistrable(
 
 const UNREGISTRABLE_NOTE: Readonly<Record<IncidentUnregistrable, string>> = {
   status: copy.adminMarketJudgementIncidentUnregistrableStatus,
-  legacy: copy.adminMarketJudgementIncidentUnregistrableLegacy,
   confirmed: copy.adminMarketJudgementIncidentUnregistrableConfirmed,
   pending: copy.adminMarketJudgementIncidentUnregistrablePending,
 };
@@ -87,15 +82,6 @@ export function incidentUnregistrableNote(reason: IncidentUnregistrable): string
   return UNREGISTRABLE_NOTE[reason];
 }
 
-/**
- * The paid judgement version's registrant (`AdminMarket.judgement.current.registeredBy`): the
- * paid version stays the current one (the market row never moves, ADR-0165 decision 2). Null on a
- * market with no current judgement, where no incident is registered.
- */
-export function paidRegistrantOf(market: Pick<AdminMarket, 'judgement'>): string | null {
-  return market.judgement.current?.registeredBy.id ?? null;
-}
-
 /** The two review decisions on the waiting incident (144-3). */
 export type IncidentReview = 'confirm' | 'dismiss';
 
@@ -103,27 +89,19 @@ export type IncidentReview = 'confirm' | 'dismiss';
  * Why the admin on screen may not press 오류 확인 or 기각 on the waiting incident, or null when
  * they may — the server refuses each again:
  * - `operator`: `GET /me` has not said who is on screen yet (ADR-0092);
- * - `own`: they registered it (#171, the approval engine's `requester`);
- * - `registrant`: they registered the paid judgement version (144-4,
- *   `judgementIncidentDecisionRefusal` — the service's own rule, `decider` 'registrant');
  * - `status`: a 오류 확인 before SETTLED (144-13 "지급이 끝난 뒤 확인할 수 있습니다"), or either
  *   decision outside RESOLVED·SETTLING·SETTLED.
- * A conflict on the market is #143's, which the dialog's confirmation and the server check.
+ * Its registrant may decide it too. A conflict on the market is #143's, which the panel, the
+ * dialog's confirmation and the server check.
  */
-export type IncidentReviewUnavailable = 'operator' | 'own' | 'registrant' | 'status';
+export type IncidentReviewUnavailable = 'operator' | 'status';
 
 export function incidentReviewUnavailable(
-  market: Pick<AdminMarket, 'status' | 'judgement' | 'judgementIncident'>,
+  market: Pick<AdminMarket, 'status' | 'judgementIncident'>,
   kind: IncidentReview,
   operatorId: string | undefined,
 ): IncidentReviewUnavailable | null {
-  const pending = market.judgementIncident.pending;
   if (operatorId === undefined) return 'operator';
-  if (pending !== null && pending.requestedBy.id === operatorId) return 'own';
-  const paid = paidRegistrantOf(market);
-  if (paid !== null && judgementIncidentDecisionRefusal(operatorId, paid) !== null) {
-    return 'registrant';
-  }
   if (kind === 'confirm' && !market.judgementIncident.confirmable) return 'status';
   if (judgementIncidentStatusRefusal(market.status, kind) !== null) return 'status';
   return null;
@@ -295,21 +273,6 @@ export const INCIDENT_DECISION_TEXTS: Readonly<Record<IncidentDecision, Incident
 
 // ---- what a refusal says ---------------------------------------------------------------------
 
-/**
- * The approval engine's refusals as the incident says them: its registrant's in its own words, and
- * `no_decider` naming every admin a registration leaves out — the registrant, the paid version's
- * registrant (144-4) and the conflicted (#143) — not a conflict alone, as the judgement's says.
- */
-const INCIDENT_APPROVAL_REFUSAL: Readonly<Record<ApprovalRefusal, string>> = {
-  requester: copy.errMarketJudgementIncidentRequester,
-  decided: copy.errApprovalDecided,
-  retracted: copy.errApprovalRetracted,
-  not_requester: copy.errApprovalNotRequester,
-  creator: copy.errApprovalCreator,
-  editor: copy.errApprovalEditor,
-  no_decider: copy.errMarketJudgementIncidentNoDecider,
-};
-
 /** The fields a refusal can land under: the registration's and the decision's reason. */
 export type IncidentField = 'correctedResult' | 'description' | 'links' | 'collectedAt' | 'reason';
 
@@ -319,11 +282,10 @@ export type IncidentField = 'correctedResult' | 'description' | 'links' | 'colle
  *   description, a link (`index`: not http(s), too long, given twice — or, without one, their
  *   count), the collection instant (unreadable, after the server's clock), a decision's reason;
  * - `alert`: in the dialog, which stays — the status (not 결과 확정 onwards; a 오류 확인 before
- *   지급 완료, 144-13), a legacy market, a confirmed incident (144-14) or another waiting, the
- *   paid version's registrant as the decider (144-4), an unknown request, the approval engine's
- *   refusals (the registrant, decided, retracted, no other admin to decide — `no_decider`), a
- *   conflict (#143) or a revoked role, the market gone, a session ended, a request that never
- *   reached the API or an internal error. `refresh` when the screen behind is out of date;
+ *   지급 완료, 144-13), a confirmed incident (144-14) or another waiting, an unknown request, the
+ *   approval engine's refusals (decided, retracted, another admin's), a conflict (#143) or a
+ *   revoked role, the market gone, a session ended, a request that never reached the API or an
+ *   internal error. `refresh` when the screen behind is out of date;
  * - `toast`: the cookie of another account (ADR-0092): nothing was done, the dialog closes.
  */
 export type IncidentFailure =
@@ -350,13 +312,7 @@ export function incidentFailure(error: unknown): IncidentFailure {
   if (isApiError(error, 'VALIDATION_ERROR') && validationField(error) === 'noConflictConfirmed') {
     return alert(copy.marketConflictConfirmRequired);
   }
-  if (isApiError(error, 'APPROVAL_NOT_ALLOWED')) {
-    const refusal = APPROVAL_REFUSALS.find((reason) => reason === validationMessage(error));
-    return alert(
-      refusal === undefined ? copy.errUnknown : INCIDENT_APPROVAL_REFUSAL[refusal],
-      true,
-    );
-  }
+  if (isApiError(error, 'APPROVAL_NOT_ALLOWED')) return alert(judgingApprovalRefusal(error), true);
   if (isApiError(error, 'NOT_FOUND')) return alert(copy.adminMarketNotFound, true);
   if (!isApiError(error, 'VALIDATION_ERROR')) {
     return alert(isApiUnreachable(error) ? copy.errNetwork : copy.errUnknown);
@@ -372,8 +328,6 @@ export function incidentFailure(error: unknown): IncidentFailure {
           : copy.errMarketJudgementIncidentStatus,
         true,
       );
-    case 'judgement':
-      return alert(copy.errMarketJudgementIncidentLegacy, true);
     case 'incident':
       return alert(
         message === refused.incident.confirmed
@@ -381,8 +335,6 @@ export function incidentFailure(error: unknown): IncidentFailure {
           : copy.errMarketJudgementIncidentPending,
         true,
       );
-    case 'decider':
-      return alert(copy.errMarketJudgementIncidentRegistrant, true);
     case 'requestId':
       return alert(copy.errMarketJudgementIncidentUnknown, true);
     case 'correctedResult':

@@ -5,16 +5,16 @@ import { updatedAt } from './columns.js';
 import { ledgerAccounts } from './ledger-accounts.js';
 
 /**
- * Coin balances: one row per ledger account (#116, ADR-0109), born with it at 0 by migration
- * 0060's trigger. Invariant (PLAN 5.6): `ledger_coin` is the account's ledger sum — Coin in minus
- * Coin out, its latest event's total after — and changes only with a `ledger_entries` row in the
- * same transaction (`recordLedgerEntry`, @buddha/db; 0060's deferred triggers check it at COMMIT);
- * available_coin + locked_coin moves only together with it (0060's `balances_keep_ledger_gap`, at
- * every UPDATE), so the two are equal unless an owner-level write made them differ — an account
- * that then keeps its difference and still takes its events (ADR-0107 결정 2 #73 10항) until #93's
- * 대사 정정 closes it. `locked_coin` holds live orders' locks (#118, ADR-0110), which move Coin
- * between the two buckets of one account (`lockCoin`, `releaseCoin`) and are no ledger event
- * (ADR-0107 결정 2 #73 1항 주문 잠금).
+ * Coin balances: one row per ledger account (#116, ADR-0109), born with it at 0 by the trigger
+ * `ledger_accounts_open_balance`. Invariant (PLAN 5.6): `ledger_coin` is the account's ledger sum —
+ * Coin in minus Coin out, its latest event's total after — and changes only with a `ledger_entries`
+ * row in the same transaction (`recordLedgerEntry`, @buddha/db; the deferred trigger
+ * `balances_follow_ledger` checks it at COMMIT); available_coin + locked_coin moves only together
+ * with it (`balances_keep_ledger_gap`, at every UPDATE), so the two are equal unless an owner-level
+ * write made them differ — an account that then keeps its difference and still takes its events
+ * (ADR-0107 결정 2 #73 10항) until #93's 대사 정정 closes it. `locked_coin` holds live orders' locks
+ * (#118, ADR-0110), which move Coin between the two buckets of one account (`lockCoin`,
+ * `releaseCoin`) and are no ledger event (ADR-0107 결정 2 #73 1항 주문 잠금).
  * buddha_app may UPDATE the three amounts and `updated_at` only, and never INSERT or DELETE a row.
  */
 export const balances = pgTable(
@@ -25,7 +25,7 @@ export const balances = pgTable(
       .references(() => ledgerAccounts.id, { onDelete: 'restrict' }),
     /**
      * The owner of a `user` ledger account, copied once when the row is born (null for every
-     * other kind), so a person's balance is read by account id as before.
+     * other kind), so a person's balance is read by account id.
      */
     userId: text()
       .unique('balances_user_id_unique')

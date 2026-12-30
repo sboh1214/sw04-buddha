@@ -1,7 +1,5 @@
 import {
   APPROVAL_REASON_MAX_LENGTH,
-  APPROVAL_REFUSALS,
-  APPROVAL_STATUSES,
   MARKET_PAUSE_END_KINDS,
   MARKET_PAUSE_PATHS,
   MARKET_PAUSE_REASONS,
@@ -15,25 +13,19 @@ import {
   type AdminMarket,
   type AdminMarketPause,
   ApiError,
-  type MarketPauseDecisionLogEntry,
-  type MarketPauseDecisionPending,
   type MarketSupplementLogEntry,
 } from './api';
 import { formatKst, isoToKstLocal } from './datetime';
 import {
-  PAUSE_DECISION_STATUS_LABEL,
-  PAUSE_DECISION_UNAPPROVABLE_NOTE,
   PAUSE_END_KIND_LABEL,
+  PAUSE_PATH_HINT,
   PAUSE_PATH_LABEL,
   PAUSE_REASON_HINT,
   PAUSE_REVIEW_RESULT_HINT,
   currentPause,
-  isPauseDecisionRequester,
   pauseActorName,
-  pauseApprovalSuccess,
   pauseDecisionDraft,
-  pauseDecisionLogRows,
-  pauseDecisionUnapprovable,
+  pauseDecisionSuccess,
   pauseDecisionUnavailable,
   pauseDraft,
   pauseEndLabel,
@@ -59,7 +51,7 @@ const refused = (path: string, message: string) =>
 
 const PAUSER = { id: 'pauser', nickname: '멈춘이' };
 const REQUESTER = { id: 'requester', nickname: '요청한이' };
-const APPROVER = { id: 'approver', nickname: '승인한이' };
+const DECIDER = { id: 'decider', nickname: '정한이' };
 const PAUSE_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
 const OLD_PAUSE_ID = 'a1b2c3d4-0000-4000-8000-000000000002';
 const PAUSED_AT = '2026-11-05T03:00:00.000Z';
@@ -75,40 +67,34 @@ const lasting: AdminMarketPause = {
   resultPublishedAt: null,
   pausedAt: PAUSED_AT,
   pausedBy: PAUSER,
+  notices: [],
   reviewResult: null,
   endKind: null,
   endedAt: null,
   endedBy: null,
+  endReason: null,
 };
 
-/** An earlier pause for an early result, resumed by an approval. */
+/** An earlier pause for a ledger failure, resumed by an admin. */
 const resumed: AdminMarketPause = {
   id: OLD_PAUSE_ID,
-  reason: 'early_result',
-  note: '결과가 먼저 보도되었습니다.',
-  resultPublishedAt: '2026-11-03T00:30:00.000Z',
+  reason: 'ledger_failure',
+  note: '원장 점검이 어긋났습니다.',
+  resultPublishedAt: null,
   pausedAt: '2026-11-03T01:00:00.000Z',
   pausedBy: PAUSER,
+  notices: [],
   reviewResult: null,
   endKind: 'resumed',
   endedAt: '2026-11-04T00:00:00.000Z',
-  endedBy: APPROVER,
-};
-
-const pending: MarketPauseDecisionPending = {
-  requestId: 'r1',
-  pauseId: PAUSE_ID,
-  path: 'early_close',
-  reviewResult: 'judgeable',
-  reason: '일정이 당겨져 마감을 당깁니다.',
-  requestedBy: REQUESTER,
-  requestedAt: '2026-11-05T04:00:00.000Z',
+  endedBy: DECIDER,
+  endReason: '점검을 다시 통과했습니다.',
 };
 
 const open = {
   status: 'open',
   closeAt: '2026-11-29T15:00:00.000Z',
-  pause: { noticesSupported: true, history: [], pending: null, log: [] },
+  pause: { history: [] },
   supplement: { pending: null, log: [] },
 } satisfies Pick<AdminMarket, 'status' | 'closeAt' | 'pause' | 'supplement'>;
 
@@ -117,34 +103,16 @@ type Market = Pick<AdminMarket, 'status' | 'closeAt' | 'pause' | 'supplement'>;
 const paused: Market = {
   ...open,
   status: 'paused',
-  pause: { noticesSupported: true, history: [lasting, resumed], pending: null, log: [] },
-};
-
-const waiting: Market = {
-  ...paused,
-  pause: {
-    ...paused.pause,
-    pending,
-    log: [
-      {
-        ...pending,
-        status: 'pending',
-        decidedBy: null,
-        decidedAt: null,
-        decisionReason: null,
-        retractedAt: null,
-      },
-    ],
-  },
+  pause: { history: [lasting, resumed] },
 };
 
 describe('the names', () => {
-  it('names every reason hint, review result hint, path, end and request status', () => {
+  it('names every reason hint, review result hint, path, path hint and end', () => {
     expect(Object.keys(PAUSE_REASON_HINT)).toEqual([...MARKET_PAUSE_REASONS]);
     expect(Object.keys(PAUSE_REVIEW_RESULT_HINT)).toEqual([...MARKET_PAUSE_REVIEW_RESULTS]);
     expect(Object.keys(PAUSE_PATH_LABEL)).toEqual([...MARKET_PAUSE_PATHS]);
     expect(Object.keys(PAUSE_END_KIND_LABEL)).toEqual([...MARKET_PAUSE_END_KINDS]);
-    expect(Object.keys(PAUSE_DECISION_STATUS_LABEL).sort()).toEqual([...APPROVAL_STATUSES].sort());
+    expect(Object.keys(PAUSE_PATH_HINT)).toEqual([...MARKET_PAUSE_PATHS]);
     expect(PAUSE_PATH_LABEL).toEqual({ resume: '재개', early_close: '조기 마감' });
     expect(PAUSE_END_KIND_LABEL).toEqual({
       resumed: '재개',
@@ -176,50 +144,43 @@ describe('the names', () => {
     }
   });
 
-  it('says a request changes nothing but the close still comes on schedule (#173 items 1·3)', () => {
-    // The worker closes a paused market at its close without an approval; the request then
-    // waits for its 반려 or 철회 — so nothing may say the market stays as it is until approved.
-    expect(copy.adminMarketPauseRequestBody).toContain('승인되기 전에는 일시 중단이 이어지고');
-    expect(copy.adminMarketPauseRequestBody).toContain('승인 없이도 시장이 마감됩니다');
-    expect(copy.adminMarketPauseRequestBody).not.toContain('아무것도 바뀌지 않습니다');
-  });
-
-  it('says the approved early close and the close at close_at cancel a market no person traded (#20)', () => {
+  it('says a decision takes effect at once, and an early close cancels a market no person traded (#20)', () => {
+    expect(copy.adminMarketPauseDecideBody).toContain('바로 처리합니다');
+    expect(PAUSE_PATH_HINT.resume).toContain('거래가 바로 다시 열리고');
     // endMarketPause and the close job both go PAUSED → CANCELLED with no human fill, whatever
-    // the review result; the request side may not promise only a close and a judgement.
-    expect(copy.adminMarketPauseRequestBody).toContain(
-      '사용자가 낀 체결이 한 건도 없던 시장은 어느 쪽이든 마감 대신 취소되어',
+    // the review result: neither place may promise only a close and a judgement.
+    expect(PAUSE_PATH_HINT.early_close).toContain(
+      '사용자가 낀 체결이 한 건도 없던 시장은 마감 대신 취소되어',
     );
-    expect(copy.adminMarketPauseRequestUnavailableClosed).toContain(
+    expect(copy.adminMarketPauseDecideUnavailableClosed).toContain(
       '사용자가 낀 체결이 없던 시장은 취소됩니다',
     );
-    expect(copy.adminMarketPauseApproveEarlyCloseBody).toContain('마감 대신 취소되어');
+  });
+
+  it('names no second person: one admin pauses, resumes and closes early', () => {
+    const texts = Object.entries(copy).filter(([key]) =>
+      /^(adminMarketPause|errMarketPause|pausePath)/.test(key),
+    );
+    expect(texts.length).toBeGreaterThan(0);
+    for (const [key, text] of texts) {
+      expect(text, key).not.toMatch(/다른 관리자|승인|요청|철회/);
+    }
   });
 });
 
 describe('what the panel offers', () => {
-  it('draws on an open or paused market, and on any with a pause or a request', () => {
+  it('draws on an open or paused market, and on any with a pause', () => {
     for (const status of MARKET_STATUSES) {
       expect(showsPausePanel({ status, pause: open.pause }), status).toBe(
         status === 'open' || status === 'paused',
       );
     }
     expect(showsPausePanel({ status: 'closed', pause: paused.pause })).toBe(true);
-    expect(
-      showsPausePanel({
-        status: 'closed',
-        pause: {
-          history: [],
-          pending: null,
-          log: [{ ...waiting.pause.log[0]!, status: 'retracted' }],
-        },
-      }),
-    ).toBe(true);
   });
 
   it('reads the current pause as the newest while it has no end', () => {
     expect(currentPause(paused)).toEqual(lasting);
-    expect(currentPause({ pause: { ...paused.pause, history: [resumed] } })).toBeNull();
+    expect(currentPause({ pause: { history: [resumed] } })).toBeNull();
     expect(currentPause(open)).toBeNull();
   });
 
@@ -232,69 +193,18 @@ describe('what the panel offers', () => {
     }
   });
 
-  it('offers 재개·조기 마감 요청 on a paused market before its close, one at a time', () => {
+  it('offers 재개·조기 마감 on a paused market before its close', () => {
     expect(pauseDecisionUnavailable(paused, BEFORE_CLOSE)).toBeNull();
     expect(pauseDecisionUnavailable(paused, AFTER_CLOSE)).toBe('closed');
-    expect(pauseDecisionUnavailable(waiting, BEFORE_CLOSE)).toBe('pending');
     expect(pauseDecisionUnavailable(open, BEFORE_CLOSE)).toBe('status');
     // A paused row with no pause lasting (only a factory makes one): nothing to decide.
-    expect(
-      pauseDecisionUnavailable(
-        { ...paused, pause: { ...paused.pause, history: [] } },
-        BEFORE_CLOSE,
-      ),
-    ).toBe('status');
-  });
-
-  it('approves the waiting request only while paused, before the close, on the current pause', () => {
-    expect(pauseDecisionUnapprovable(waiting, pending, BEFORE_CLOSE)).toBeNull();
-    // Closed at its close by the worker, or the close come: moot, 반려 or 철회 ends it.
-    expect(pauseDecisionUnapprovable(waiting, pending, AFTER_CLOSE)).toBe('closed');
-    expect(pauseDecisionUnapprovable({ ...waiting, status: 'closed' }, pending, BEFORE_CLOSE)).toBe(
-      'closed',
+    expect(pauseDecisionUnavailable({ ...paused, pause: { history: [] } }, BEFORE_CLOSE)).toBe(
+      'status',
     );
-    expect(
-      pauseDecisionUnapprovable(waiting, { ...pending, pauseId: OLD_PAUSE_ID }, BEFORE_CLOSE),
-    ).toBe('stale');
-    expect(PAUSE_DECISION_UNAPPROVABLE_NOTE.closed).toBe(copy.adminMarketPausePendingClosed);
-    expect(PAUSE_DECISION_UNAPPROVABLE_NOTE.stale).toBe(copy.adminMarketPausePendingStale);
   });
 
-  it('turns off the approval of an early result’s 재개 asked before ADR-0223, its early close not', () => {
-    const early = { ...lasting, reason: 'early_result' as const, resultPublishedAt: PAUSED_AT };
-    const resume = { ...pending, path: 'resume' as const, reviewResult: null };
-    const onEarly = { ...waiting, pause: { ...waiting.pause, history: [early, resumed] } };
-    expect(pauseDecisionUnapprovable(onEarly, resume, BEFORE_CLOSE)).toBe('early_close_only');
-    expect(
-      pauseDecisionUnapprovable(onEarly, { ...resume, path: 'early_close' }, BEFORE_CLOSE),
-    ).toBeNull();
-    // The close and a stale pause are said first, as the approval refuses them first.
-    expect(pauseDecisionUnapprovable(onEarly, resume, AFTER_CLOSE)).toBe('closed');
-    expect(
-      pauseDecisionUnapprovable(onEarly, { ...resume, pauseId: OLD_PAUSE_ID }, BEFORE_CLOSE),
-    ).toBe('stale');
-    // A ledger failure's and a judgeable basis change's 재개 stay approvable.
-    for (const [reason, reviewResult] of [
-      ['ledger_failure', null],
-      ['basis_change', 'judgeable'],
-    ] as const) {
-      const other = { ...waiting, pause: { ...waiting.pause, history: [{ ...lasting, reason }] } };
-      expect(
-        pauseDecisionUnapprovable(other, { ...resume, reviewResult }, BEFORE_CLOSE),
-        reason,
-      ).toBeNull();
-    }
-    expect(PAUSE_DECISION_UNAPPROVABLE_NOTE.early_close_only).toBe(
-      copy.adminMarketPausePendingEarlyCloseOnly,
-    );
-    expect(copy.adminMarketPausePendingEarlyCloseOnly).toContain('반려하거나 철회해 끝내세요');
-  });
-
-  it('tells the requester apart once the admin on screen is known', () => {
-    expect(isPauseDecisionRequester(pending, REQUESTER.id)).toBe(true);
-    // The admin who paused is not excluded (#173 item 2: the requester alone is).
-    expect(isPauseDecisionRequester(pending, PAUSER.id)).toBe(false);
-    expect(isPauseDecisionRequester(pending, undefined)).toBeUndefined();
+  it('names an account gone since and the worker', () => {
+    expect(pauseActorName(PAUSER)).toBe('멈춘이');
     expect(pauseActorName({ nickname: null })).toBe(copy.postAuthorFormer);
     expect(pauseActorName(null)).toBe(copy.eventSystem);
   });
@@ -311,7 +221,7 @@ describe('pauseOffer (#172 item 15: the 의미 변경 반려 leads to the pause)
     reason: '조건을 고칩니다.',
     settlementImpact: '없음',
     status: 'rejected',
-    decidedBy: APPROVER,
+    decidedBy: DECIDER,
     decidedAt: '2026-11-06T01:00:00.000Z',
     decisionReason: '조건의 뜻이 바뀝니다.',
     rejectReason: 'meaning_change',
@@ -321,19 +231,13 @@ describe('pauseOffer (#172 item 15: the 의미 변경 반려 leads to the pause)
   const afterReject: Market = { ...open, supplement: { pending: null, log: [rejected] } };
 
   it('suggests 실질 기준 변경 with the 반려’s 설명 on an open market not paused since', () => {
-    expect(
-      pauseOffer(
-        { ...afterReject, pause: { ...afterReject.pause, noticesSupported: undefined } },
-        BEFORE_CLOSE,
-      ),
-    ).toBeNull();
     expect(pauseOffer(afterReject, BEFORE_CLOSE)).toEqual({
       reason: 'basis_change',
       note: '조건의 뜻이 바뀝니다.',
     });
     // A pause before the 반려 (resumed since) does not answer it.
     expect(
-      pauseOffer({ ...afterReject, pause: { ...open.pause, history: [resumed] } }, BEFORE_CLOSE),
+      pauseOffer({ ...afterReject, pause: { history: [resumed] } }, BEFORE_CLOSE),
     ).not.toBeNull();
   });
 
@@ -344,18 +248,12 @@ describe('pauseOffer (#172 item 15: the 의미 변경 반려 leads to the pause)
       endedAt: '2026-11-06T03:00:00.000Z',
     };
     expect(
-      pauseOffer(
-        { ...afterReject, pause: { ...open.pause, history: [pausedSince] } },
-        BEFORE_CLOSE,
-      ),
+      pauseOffer({ ...afterReject, pause: { history: [pausedSince] } }, BEFORE_CLOSE),
     ).toBeNull();
-    // A 반려 while paused (resumed since): whoever approved the 재개 decided after it.
+    // A 반려 while paused (resumed since): whoever resumed it decided after it.
     const resumedSince = { ...resumed, endedAt: '2026-11-06T02:00:00.000Z' };
     expect(
-      pauseOffer(
-        { ...afterReject, pause: { ...open.pause, history: [resumedSince] } },
-        BEFORE_CLOSE,
-      ),
+      pauseOffer({ ...afterReject, pause: { history: [resumedSince] } }, BEFORE_CLOSE),
     ).toBeNull();
     expect(
       pauseOffer(
@@ -379,18 +277,18 @@ describe('pauseOffer (#172 item 15: the 의미 변경 반려 leads to the pause)
 });
 
 describe('the 일시 중단 기록’s rows', () => {
-  it('says a pause: reason, note, publication instant, who and when, then how it ended', () => {
+  it('says a pause: reason, note, who and when, then how it ended, who ended it and why', () => {
     const time = (iso: string) => formatKst(iso);
     expect(pauseRows(resumed, time)).toEqual([
-      { label: '중단 사유', value: '사건 선공개(조기 결과)' },
+      { label: '중단 사유', value: '담보·원장 장애' },
       { label: '설명', value: resumed.note },
-      { label: '결과 공개 시각', value: formatKst('2026-11-03T00:30:00.000Z') },
       { label: '중단한 관리자', value: '멈춘이' },
       { label: '중단 시각', value: formatKst(resumed.pausedAt) },
       { label: '끝난 시각', value: formatKst('2026-11-04T00:00:00.000Z') },
-      { label: '승인한 관리자', value: '승인한이' },
+      { label: '끝낸 관리자', value: '정한이' },
+      { label: '끝낸 사유', value: '점검을 다시 통과했습니다.' },
     ]);
-    // Lasting: no end. Closed by the worker at its close: an end with no approver.
+    // Lasting: no end. Closed by the worker at its close: an end nobody made, with no reason.
     expect(pauseRows(lasting, time).map((row) => row.label)).toEqual([
       '중단 사유',
       '설명',
@@ -399,7 +297,6 @@ describe('the 일시 중단 기록’s rows', () => {
     ]);
     const closedAtClose: AdminMarketPause = {
       ...lasting,
-      reviewResult: null,
       endKind: 'closed_at_close',
       endedAt: '2026-11-29T15:00:00.000Z',
     };
@@ -410,49 +307,29 @@ describe('the 일시 중단 기록’s rows', () => {
       '중단 시각',
       '끝난 시각',
     ]);
+  });
+
+  it('says an early result’s publication instant and a basis change’s review result', () => {
+    const time = (iso: string) => formatKst(iso);
+    const early: AdminMarketPause = {
+      ...lasting,
+      reason: 'early_result',
+      resultPublishedAt: '2026-11-05T02:30:00.000Z',
+    };
+    expect(pauseRows(early, time).slice(0, 3)).toEqual([
+      { label: '중단 사유', value: '사건 선공개(조기 결과)' },
+      { label: '설명', value: lasting.note },
+      { label: '결과 공개 시각', value: formatKst('2026-11-05T02:30:00.000Z') },
+    ]);
     const earlyClosed: AdminMarketPause = {
       ...lasting,
       reviewResult: 'not_judgeable',
       endKind: 'early_closed',
       endedAt: '2026-11-06T00:00:00.000Z',
-      endedBy: APPROVER,
+      endedBy: DECIDER,
+      endReason: '기존 규칙으로 판정할 수 없습니다.',
     };
     expect(pauseRows(earlyClosed, time)).toContainEqual({ label: '검토 결과', value: '판정 불가' });
-  });
-
-  it('says a request: path, review result, reason, then how it ended', () => {
-    const time = (iso: string) => formatKst(iso);
-    const approved: MarketPauseDecisionLogEntry = {
-      ...pending,
-      status: 'approved',
-      decidedBy: APPROVER,
-      decidedAt: '2026-11-05T05:00:00.000Z',
-      decisionReason: '확인했습니다.',
-      retractedAt: null,
-    };
-    expect(pauseDecisionLogRows(approved, time)).toEqual([
-      { label: '경로', value: '조기 마감' },
-      { label: '검토 결과', value: '기존 규칙으로 판정 가능' },
-      { label: '요청 사유', value: pending.reason },
-      { label: '결정한 관리자', value: '승인한이' },
-      { label: '결정 시각', value: formatKst('2026-11-05T05:00:00.000Z') },
-      { label: '결정 사유', value: '확인했습니다.' },
-    ]);
-    const retracted: MarketPauseDecisionLogEntry = {
-      ...pending,
-      path: 'resume',
-      reviewResult: null,
-      status: 'retracted',
-      decidedBy: null,
-      decidedAt: null,
-      decisionReason: null,
-      retractedAt: '2026-11-05T05:00:00.000Z',
-    };
-    expect(pauseDecisionLogRows(retracted, time)).toEqual([
-      { label: '경로', value: '재개' },
-      { label: '요청 사유', value: pending.reason },
-      { label: '철회 시각', value: formatKst('2026-11-05T05:00:00.000Z') },
-    ]);
   });
 });
 
@@ -495,14 +372,13 @@ describe('the initial announcement and later updates (#462)', () => {
     expect(pauseNoticeDraft('  첫 공지 ', true, next, now).publication?.note).toBe('첫 공지');
   });
 
-  it('targets only this open pause and its last revision, regardless of pending decisions', () => {
-    const initial = pauseNoticeTarget(waiting);
+  it('targets only this open pause and its last revision', () => {
+    const initial = pauseNoticeTarget(paused);
     expect(initial).toEqual({ pauseId: lasting.id, expectedRevision: 0 });
     expect(pauseNoticeChanged(initial, paused)).toBe(false);
     const updated = {
-      ...waiting,
+      ...paused,
       pause: {
-        ...waiting.pause,
         history: [{ ...lasting, notices: [{ ...announcement, revision: 2 }, announcement] }],
       },
     };
@@ -511,17 +387,11 @@ describe('the initial announcement and later updates (#462)', () => {
     expect(pauseNoticeChanged(initial, open)).toBe(true);
     expect(
       pauseNoticeChanged(initial, {
-        ...waiting,
-        pause: { ...waiting.pause, history: [{ ...lasting, id: resumed.id }] },
-      }),
-    ).toBe(true);
-    expect(
-      pauseNoticeChanged(initial, {
         ...paused,
-        pause: { ...paused.pause, noticesSupported: undefined },
+        pause: { history: [{ ...lasting, id: resumed.id }] },
       }),
     ).toBe(true);
-    expect(pauseNoticeChanged(null, waiting)).toBe(true);
+    expect(pauseNoticeChanged(null, paused)).toBe(true);
   });
 
   it('explains rejected times and stale append targets, refreshing only the latter', () => {
@@ -707,11 +577,11 @@ describe('what each write may send', () => {
     expect(publishedAtWait(local('2026-11-09T03:00:00.000Z'), NOW)).toBe(24 * 60 * 60 * 1_000);
   });
 
-  it('says what an approval did by the status it answered', () => {
-    expect(pauseApprovalSuccess('open')).toBe(copy.adminMarketPauseResumed);
-    expect(pauseApprovalSuccess('closed')).toBe(copy.adminMarketPauseEarlyClosed);
+  it('says what a decision did by the status it answered', () => {
+    expect(pauseDecisionSuccess('open')).toBe(copy.adminMarketPauseResumed);
+    expect(pauseDecisionSuccess('closed')).toBe(copy.adminMarketPauseEarlyClosed);
     // #20: an early close with no fill of a person's account cancels the market.
-    expect(pauseApprovalSuccess('cancelled')).toBe(copy.adminMarketPauseEarlyCancelled);
+    expect(pauseDecisionSuccess('cancelled')).toBe(copy.adminMarketPauseEarlyCancelled);
   });
 });
 
@@ -743,28 +613,6 @@ describe('pauseFailure', () => {
     });
   });
 
-  it('says each two-person refusal, the requester’s in the panel’s words, and reads again', () => {
-    for (const refusal of APPROVAL_REFUSALS) {
-      const failure = pauseFailure(
-        apiError(409, 'APPROVAL_NOT_ALLOWED', [{ path: ['request'], message: refusal }]),
-        'decision',
-      );
-      expect(failure, refusal).toMatchObject({ kind: 'alert', refresh: true });
-    }
-    expect(
-      pauseFailure(
-        apiError(409, 'APPROVAL_NOT_ALLOWED', [{ path: ['request'], message: 'requester' }]),
-        'decision',
-      ),
-    ).toMatchObject({ message: copy.adminMarketPauseExcludedRequester });
-    expect(
-      pauseFailure(
-        apiError(409, 'APPROVAL_NOT_ALLOWED', [{ path: ['request'], message: 'no_decider' }]),
-        'decision',
-      ),
-    ).toMatchObject({ message: copy.errApprovalNoDecider });
-  });
-
   it('says the market’s state as the pause and the next path each meet it, and reads again', () => {
     const { status, closeAt, pause } = MARKET_PAUSE_REFUSALS;
     expect(pauseFailure(refused('status', status.notOpen), 'pause')).toEqual({
@@ -776,36 +624,19 @@ describe('pauseFailure', () => {
       message: copy.errMarketPauseClosed,
       refresh: true,
     });
-    // The request meets the market's state as its approval does.
-    for (const write of ['request', 'decision'] as const) {
-      expect(pauseFailure(refused('status', status.notPaused), write), write).toEqual({
-        kind: 'alert',
-        message: copy.errMarketPauseDecisionStatus,
-        refresh: true,
-      });
-      expect(pauseFailure(refused('closeAt', closeAt.closed), write), write).toMatchObject({
-        message: copy.errMarketPauseDecisionClosed,
-        refresh: true,
-      });
-    }
-    expect(pauseFailure(refused('pause', pause.pending), 'request')).toMatchObject({
-      message: copy.errMarketPauseDecisionPending,
-      refresh: true,
-    });
-    // 'stale' in each one's words: the approval's request was asked on another pause (반려 or 철회
-    // ends it); the request's dialog opened before a resume and another pause (ask again).
-    expect(pauseFailure(refused('pause', pause.stale), 'decision')).toMatchObject({
-      message: copy.errMarketPauseDecisionStale,
-      refresh: true,
-    });
-    expect(pauseFailure(refused('pause', pause.stale), 'request')).toEqual({
+    expect(pauseFailure(refused('status', status.notPaused), 'decision')).toEqual({
       kind: 'alert',
-      message: copy.errMarketPauseRequestStale,
+      message: copy.errMarketPauseDecisionStatus,
       refresh: true,
     });
-    expect(copy.errMarketPauseRequestStale).not.toContain('승인');
-    expect(pauseFailure(refused('requestId', 'unknown'), 'decision')).toMatchObject({
-      message: copy.errMarketPauseUnknown,
+    expect(pauseFailure(refused('closeAt', closeAt.closed), 'decision')).toMatchObject({
+      message: copy.errMarketPauseDecisionClosed,
+      refresh: true,
+    });
+    // The dialog opened before a resume and another pause: decide again on the pause now.
+    expect(pauseFailure(refused('pause', pause.stale), 'decision')).toEqual({
+      kind: 'alert',
+      message: copy.errMarketPauseDecisionStale,
       refresh: true,
     });
   });
@@ -817,13 +648,11 @@ describe('pauseFailure', () => {
       field: 'pauseReason',
       message: copy.errMarketPauseReason,
     });
-    for (const write of ['request', 'decision'] as const) {
-      expect(pauseFailure(refused('reason', 'Too small'), write), write).toEqual({
-        kind: 'field',
-        field: 'reason',
-        message: copy.errMarketReviewReason,
-      });
-    }
+    expect(pauseFailure(refused('reason', 'Too small'), 'decision')).toEqual({
+      kind: 'field',
+      field: 'reason',
+      message: copy.errMarketReviewReason,
+    });
     expect(pauseFailure(refused('note', 'Too small'), 'pause')).toEqual({
       kind: 'field',
       field: 'note',
@@ -846,7 +675,7 @@ describe('pauseFailure', () => {
         message: said,
       });
     }
-    expect(pauseFailure(refused('path', path.earlyCloseOnly), 'request')).toEqual({
+    expect(pauseFailure(refused('path', path.earlyCloseOnly), 'decision')).toEqual({
       kind: 'field',
       field: 'path',
       message: copy.errMarketPauseEarlyCloseOnly,
@@ -854,29 +683,25 @@ describe('pauseFailure', () => {
     // The field's words cover both cases: 판정 불가, and an early result's pause (ADR-0223).
     expect(copy.errMarketPauseEarlyCloseOnly).toContain('판정 불가');
     expect(copy.errMarketPauseEarlyCloseOnly).toContain('사건 선공개');
-    // At the approval, an early result's 재개 asked before ADR-0223: no path field in that dialog.
-    expect(pauseFailure(refused('path', path.earlyCloseOnly), 'decision')).toEqual({
-      kind: 'alert',
-      message: copy.errMarketPauseDecisionEarlyCloseOnly,
-      refresh: true,
-    });
-    expect(pauseFailure(refused('path', 'Invalid option'), 'request')).toEqual({
+    expect(pauseFailure(refused('path', 'Invalid option'), 'decision')).toEqual({
       kind: 'field',
       field: 'path',
       message: copy.errMarketPausePath,
     });
     // The dialog asks for a review result exactly on a 실질 기준 변경 pause and names it: either
     // refusal says the screen and the server disagree on the pause, so no field takes it.
-    expect(pauseFailure(refused('reviewResult', reviewResult.required), 'request')).toEqual({
+    expect(pauseFailure(refused('reviewResult', reviewResult.required), 'decision')).toEqual({
       kind: 'alert',
       message: copy.errMarketPauseReviewRequired,
       refresh: true,
     });
-    expect(pauseFailure(refused('reviewResult', reviewResult.basisChangeOnly), 'request')).toEqual({
-      kind: 'alert',
-      message: copy.errMarketPauseReviewOnly,
-      refresh: true,
-    });
+    expect(pauseFailure(refused('reviewResult', reviewResult.basisChangeOnly), 'decision')).toEqual(
+      {
+        kind: 'alert',
+        message: copy.errMarketPauseReviewOnly,
+        refresh: true,
+      },
+    );
     expect(pauseFailure(refused('somethingElse', 'x'), 'decision')).toEqual({
       kind: 'alert',
       message: copy.errMarketInvalid,
@@ -884,18 +709,16 @@ describe('pauseFailure', () => {
     });
   });
 
-  it('explains failed reconciliation and stale recovery evidence on pause writes and refreshes the market', () => {
-    for (const write of ['request', 'decision'] as const) {
-      for (const [reason, message] of [
-        ['not_passed', copy.reconciliationNotPassed],
-        ['stale', copy.reconciliationStale],
-      ] as const) {
-        expect(pauseFailure(refused('reconciliation', reason), write)).toEqual({
-          kind: 'alert',
-          message,
-          refresh: true,
-        });
-      }
+  it('explains failed reconciliation and stale recovery evidence and refreshes the market', () => {
+    for (const [reason, message] of [
+      ['not_passed', copy.reconciliationNotPassed],
+      ['stale', copy.reconciliationStale],
+    ] as const) {
+      expect(pauseFailure(refused('reconciliation', reason), 'decision')).toEqual({
+        kind: 'alert',
+        message,
+        refresh: true,
+      });
     }
   });
 });

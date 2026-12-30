@@ -2,7 +2,6 @@
 
 import {
   Alert,
-  Badge,
   Button,
   Card,
   DataList,
@@ -24,11 +23,10 @@ import { useMarketMakerMetrics } from '@/hooks/use-market-maker-metrics';
 import { ANCHOR_SCROLL_MARGIN_TOP, MARKET_MAKER_RECALL_ANCHOR } from '@/lib/admin-operations';
 import type { AdminMarketMaker } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
-import { formatReleaseSettingState } from '@/lib/release-settings';
+import { settingLabels } from '@/lib/release-settings';
 import {
   MARKET_MAKER_BLOCKER_LABEL,
   MARKET_MAKER_STAGE_LABEL,
-  MARKET_MAKER_STATE_LABEL,
   marketMakerReason,
   operationTimeDelta,
 } from '@/lib/market-maker';
@@ -155,26 +153,7 @@ export function MarketMakerFacts({
           <Text>{copy.marketMakerNoRuntime}</Text>
         ) : (
           <>
-            {operation ? (
-              <MakerOperation operation={operation} runtime={runtime} />
-            ) : (
-              <>
-                <Badge
-                  alignSelf="start"
-                  colorPalette={
-                    runtime.state === 'error'
-                      ? 'red'
-                      : runtime.state === 'ready'
-                        ? 'green'
-                        : 'orange'
-                  }
-                  data-testid="market-maker-state"
-                >
-                  {MARKET_MAKER_STATE_LABEL[runtime.state]}
-                </Badge>
-                {runtime.reason && <Text fontSize="sm">{marketMakerReason(runtime.reason)}</Text>}
-              </>
-            )}
+            <MakerOperation operation={operation} runtime={runtime} />
             {BigInt(runtime.generation) > BigInt(runtime.completedGeneration) && (
               <Text fontSize="sm" data-testid="market-maker-pending">
                 {copy.marketMakerPending}
@@ -187,7 +166,7 @@ export function MarketMakerFacts({
         <Text fontWeight="medium">{copy.marketMakerCurrentConditions}</Text>
         {data.readiness.blockers.length === 0 ? (
           <Text fontSize="sm">
-            {operation?.state || operation?.trialRequired
+            {operation.state || operation.trialRequired
               ? copy.marketMakerNoOtherBlockers
               : copy.marketMakerNoBlockers}
           </Text>
@@ -208,22 +187,11 @@ export function MarketMakerFacts({
         ))}
         <DataList.Item flexDirection={{ base: 'column', md: 'row' }}>
           <DataList.ItemLabel>{copy.marketMakerStageSettings}</DataList.ItemLabel>
-          <DataList.ItemValue>
-            {MARKET_MAKER_STAGE_LABEL[data.stageSettings.status]}
+          <DataList.ItemValue overflowWrap="anywhere" data-testid="market-maker-settings">
+            {MARKET_MAKER_STAGE_LABEL[data.settings.status]}
+            {data.settings.keys.length > 0 && `: ${settingLabels(data.settings.keys)}`}
           </DataList.ItemValue>
         </DataList.Item>
-        {(
-          [
-            [copy.marketMakerReduceAt, data.stageSettings.reduceAtBp],
-            [copy.marketMakerHaltAt, data.stageSettings.haltAtBp],
-            [copy.marketMakerReduceRatio, data.stageSettings.reduceRatioBp],
-          ] as const
-        ).map(([label, reading]) => (
-          <DataList.Item key={label} flexDirection={{ base: 'column', md: 'row' }}>
-            <DataList.ItemLabel>{label}</DataList.ItemLabel>
-            <DataList.ItemValue>{formatReleaseSettingState(reading)}</DataList.ItemValue>
-          </DataList.Item>
-        ))}
         {runtime &&
           (
             [
@@ -264,12 +232,12 @@ export function MarketMakerFacts({
           {opening.reason && <Text fontSize="sm">{marketMakerReason(opening.reason)}</Text>}
           {opening.requiredCoin !== null && (
             <Text fontSize="sm">
-              {copy.marketMakerRequiredCoin} {formatCoin(BigInt(opening.requiredCoin))}
+              {copy.marketMakerRequiredCoin}: {formatCoin(BigInt(opening.requiredCoin))}
             </Text>
           )}
           {opening.availableCoin !== null && (
             <Text fontSize="sm">
-              {copy.marketMakerAvailableCoin} {formatCoin(BigInt(opening.availableCoin))}
+              {copy.marketMakerAvailableCoin}: {formatCoin(BigInt(opening.availableCoin))}
             </Text>
           )}
         </Stack>
@@ -309,13 +277,13 @@ export function MarketMakerPanel({
   const delta = serverDelta || metrics.dataUpdatedAt - query.dataUpdatedAt;
   const newerMetrics =
     delta > 0 || (delta === 0 && query.isRefetchError && !metrics.isRefetchError);
-  const fromMetrics = !!metrics.data?.operation && (!query.data?.operation || newerMetrics);
+  const fromMetrics = !!metrics.data && (!query.data || newerMetrics);
   const operation = fromMetrics ? metrics.data?.operation : query.data?.operation;
   const metricsReady =
     metrics.data?.risk.kind === 'ready' && metrics.data.risk.stageStatus === 'ready';
-  const controlReady = query.data?.stageSettings.status === 'ready';
+  const controlReady = query.data?.settings.status === 'ready';
   // Arrival order cannot settle a disagreement within one DB millisecond.
-  const tied = !!metrics.data?.operation && !!query.data?.operation && !serverDelta;
+  const tied = !!metrics.data && !!query.data && !serverDelta;
   const observed = operation && {
     ...operation,
     controlGeneration: fromMetrics ? metricsVersion : controlVersion,
@@ -335,7 +303,7 @@ function ExecutionPanel({
   operation,
 }: {
   query: ReturnType<typeof useAdminMarketMaker>;
-  operation: AdminMarketMaker['operation'];
+  operation: AdminMarketMaker['operation'] | undefined;
 }) {
   return (
     <Card.Root data-testid="market-maker-panel">
@@ -350,7 +318,7 @@ function ExecutionPanel({
             loading={query.isFetching}
             onClick={() => void query.refetch()}
           >
-            {copy.retry}
+            {copy.refresh}
           </Button>
         </HStack>
         <Text color="fg.muted" fontSize="sm">

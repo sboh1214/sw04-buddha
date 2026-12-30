@@ -42,25 +42,24 @@ export type JudgementCompensationOutcome = (typeof JUDGEMENT_COMPENSATION_OUTCOM
  *   market (144-14), so once per market — whatever happens to the requests (144-2).
  * - `user_id` / `amount_coin`: the account and what the correction owes it — Σ qty × the corrected
  *   result's per-contract payout − Σ the paid payouts over its settlement records of the market,
- *   above 0 (144-1). Migration 0081's trigger recomputes it (`judgement_compensation_owed`), so no
- *   one writes an amount the settlement records do not support ("관리자는 금액을 고치지 않는다").
+ *   above 0 (144-1). `judgement_compensations_check` recomputes it (`judgement_compensation_owed`),
+ *   so no one writes an amount the settlement records do not support ("관리자는 금액을 고치지 않는다").
  * - `outcome` (`JUDGEMENT_COMPENSATION_OUTCOMES`) and `ledger_entry_id`: a `paid` row names its
  *   JUDGEMENT_COMPENSATION entry (UNIQUE: one entry backs one row), a `closed` one none (144-7).
  * - `user_reason`: 회원에게 보일 사유 (144-12), the request's, copied into each row — the wallet reads
  *   it beside the entry. Never the internal reasons, never an admin.
  * - `approval_id` / `requested_by` / `approved_by`: the approved request, its requester and its
- *   approver (#171: never the same; 144-4: never the paid judgement version's registrant). Admins
- *   only: no member-facing read names them.
+ *   approver, who may be the requester. Admins only: no member-facing read names them.
  * - `applied_txid` / `created_at`: the approving transaction (`pg_current_xact_id()`) and the
  *   decision's instant (the request's `decided_at`, every entry's `created_at`).
  *
  * Permanent facts (N04 §5): buddha_app may INSERT and SELECT only, and a trigger refuses an UPDATE
- * or a DELETE whoever writes. Migration 0081's triggers hold a row to its approved request (kind,
- * target, requester, approver, instant, the frozen recipient and amount, the members' reason), its
- * confirmed incident, the recomputed amount, a person's account, the closure read under the lock,
- * a market not ledger-held (#93), and a `paid` row to its own entry; an entry of the type to its
- * row; and an approved request to exactly its listed rows, all written by the approving
- * transaction.
+ * or a DELETE whoever writes. `judgement_compensations_check` holds a row to its approved request
+ * (kind, target, requester, approver, instant, the frozen recipient and amount, the members'
+ * reason), its confirmed incident, the recomputed amount, a person's account, the closure read
+ * under the lock, a market not ledger-held (#93), and a `paid` row to its own entry; an entry of
+ * the type to its row; and an approved request to exactly its listed rows, all written by the
+ * approving transaction.
  */
 export const judgementCompensations = pgTable(
   'judgement_compensations',
@@ -118,8 +117,6 @@ export const judgementCompensations = pgTable(
       'judgement_compensations_user_reason_check',
       sql`btrim(${t.userReason}) <> '' AND char_length(${t.userReason}) <= ${literal(APPROVAL_REASON_MAX_LENGTH)}`,
     ),
-    /** Two people (#171). */
-    check('judgement_compensations_approver_check', sql`${t.approvedBy} <> ${t.requestedBy}`),
     /** An account's compensation in a market: the recap's and the wallet's reads. */
     index('judgement_compensations_market_id_user_id_idx').on(t.marketId, t.userId),
     /** An approval's rows: the completeness check at COMMIT and the admin's list. */
